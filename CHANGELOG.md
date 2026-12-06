@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Releases now include the phone apps: each GitHub release has the Android APK (debug, plus a signed APK when the owner turns signing on) and the unsigned iOS IPA next to the Windows MSI, each with a .sha256 file. The release is published only when all three platforms build.
+
 ## [0.5.5] - 2026-12-06
 
 ### Fixed

@@ -88,7 +88,85 @@ Peeper downloads the MSI in the background and installs it silently with "Instal
 ([ADR-0039](adr/0039-auto-update.md)). It refuses an MSI whose SHA-256 does not match the
 `.sha256` asset or whose UpgradeCode or product name is not Peeper's, so never change either.
 
-There are two ways to publish. Both produce the same two assets and the same kind of release.
+A release made by GitHub Actions also carries the phone apps (see
+[Assets on a release](#assets-on-a-release)). Peeper only reads the two Windows assets above.
+
+There are two ways to publish. Both produce the same two Windows assets and the same kind of
+release; only GitHub Actions builds the phone apps.
+
+### Assets on a release
+
+Every `v*` tag publishes these files on one release. Each file has a `<file>.sha256` next to it
+with the same bytes as the MSI's: `<64 lowercase hex>  <file name>`, LF, no BOM.
+
+| File | Platform | What it is |
+|------|----------|------------|
+| `Peeper-<version>-x64.msi` | Windows 10/11 x64 | The installer, smoke-tested on the runner. Not code-signed. |
+| `Peeper-<version>-android-debug.apk` | Android | Debug build, signed with the runner's throwaway debug key. Always there. |
+| `Peeper-<version>-android.apk` | Android | Release build signed with your own keystore. Only when the optional signed build ran (see below). |
+| `Peeper-<version>-ios-unsigned.ipa` | iOS | Unsigned. It must be re-signed by a sideload tool before it runs. |
+
+There is no Android App Bundle (`.aab`): the build makes none, and an AAB is only for store
+upload. Nothing is uploaded to Google Play or App Store Connect; the phone apps are for sideload
+only (AGENTS.md).
+
+Check a download before you install it:
+
+```powershell
+Get-FileHash Peeper-0.5.6-android-debug.apk -Algorithm SHA256   # compare with the .sha256 file
+```
+
+```sh
+sha256sum --check Peeper-0.5.6-android-debug.apk.sha256
+```
+
+#### Install the APK (sideload)
+
+1. On the phone, download `Peeper-<version>-android.apk` if the release has it, otherwise
+   `Peeper-<version>-android-debug.apk`.
+2. Open it. Android asks you to allow installs from that app (Files or the browser); allow it.
+3. Open Peeper.
+
+Or from a PC with USB debugging on: `adb install -r Peeper-<version>-android-debug.apk`.
+Each debug APK is signed with a new debug key, so Android refuses to update one debug build with
+another: uninstall Peeper first (its phone data goes with it). The signed APK updates in place.
+More in [mobile.md](mobile.md#install-the-android-app-on-a-phone).
+
+#### Install the IPA (sideload)
+
+The `.ipa` is unsigned and does not run as it is. Open it with
+[AltStore](https://altstore.io), [SideStore](https://sidestore.io) or
+[Sideloadly](https://sideloadly.io); they re-sign it with your Apple ID and install it. With a
+free Apple ID the signature lasts 7 days and at most 3 such apps fit on a device. More in
+[mobile.md](mobile.md#install-the-ios-app-on-a-phone).
+
+#### Optional signing (secrets)
+
+The release needs no secrets. The workflow never contains secret values; you add them in GitHub
+(Settings, Environments) and they are used only when present.
+
+| Where | Name | Kind | Used for |
+|-------|------|------|----------|
+| Repository | `ANDROID_SIGNED_BUILD` | variable | `true` turns on the signed Android build (job `android-release` in `mobile.yml`) |
+| Environment `android-release` | `ANDROID_KEYSTORE_BASE64` | secret | the release keystore (`.p12`), base64 |
+| Environment `android-release` | `ANDROID_KEYSTORE_PASSWORD` | secret | the keystore password |
+| Environment `android-release` | `ANDROID_KEY_ALIAS` | secret | the key alias |
+| Environment `android-release` | `ANDROID_KEY_PASSWORD` | secret | the key password |
+
+How to make the keystore is in [mobile.md](mobile.md#android-your-own-release-keystore). Let the
+`android-release` Environment deploy from `main` **and** from `v*` tags, or the release run cannot
+use it. If you add yourself as a required reviewer there, every release run waits for your
+approval of that job. With the variable unset, or any of the four secrets missing, the job ends
+green without a signed APK and the release has only the debug APK.
+
+iOS: the release always ships the unsigned IPA. The signed iOS build (`ios-signed` in `ios.yml`,
+secrets `BUILD_CERTIFICATE_BASE64`, `P12_PASSWORD`, `BUILD_PROVISION_PROFILE_BASE64`,
+`KEYCHAIN_PASSWORD`, `APPLE_TEAM_ID`, `APP_BUNDLE_ID` and, for an upload, `ASC_KEY_ID`,
+`ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64` in the Environment `ios-release`, variable
+`IOS_SIGNED_BUILD`) does not run for a release on purpose: an ad hoc IPA carries a profile that
+lists your devices' IDs, which must not go on a public release, and the release pipeline never
+uploads to App Store Connect. Run it by hand from the iOS workflow if you want a signed IPA for
+yourself ([mobile.md](mobile.md#ios-pick-how-you-want-to-distribute)).
 
 ### From GitHub Actions (default)
 
@@ -101,20 +179,37 @@ There are two ways to publish. Both produce the same two assets and the same kin
    git push origin v0.5.5
    ```
 
-3. The **Release** workflow (`.github/workflows/release.yml`) starts on the tag. Job `build`
-   (read-only token) checks that the tagged commit is already on `main` (a tag on any other
-   commit fails the run) and that the tag is exactly `v<Cargo.toml version>`, installs the pinned
-   toolchain, downloads the tools and WiX fresh (the release workflow uses no caches, so nothing
-   a pull request or an earlier run wrote can reach the MSI), builds the MSI with `scripts\installer.ps1`, runs
-   `scripts\installer-smoke.ps1`, writes the `.sha256` byte for byte as `release.ps1` does and
-   uploads both files as a workflow artifact. Job `publish` (the only one with `contents: write`)
-   re-checks the hash and runs `gh release create --verify-tag --latest --generate-notes` with
-   the built-in `GITHUB_TOKEN`. No personal token or repository secret is involved.
+3. The **Release** workflow (`.github/workflows/release.yml`) starts on the tag. All jobs except
+   `publish` have a read-only token, and no job restores or saves a cache, so nothing a pull
+   request or an earlier run wrote can reach a release.
+   - `gate` checks that the tagged commit is already on `main` (a tag on any other commit fails
+     the run) and that the tag is exactly `v<Cargo.toml version>`. The build jobs start only
+     after it passes.
+   - `windows` installs the pinned toolchain, downloads the tools and WiX fresh, builds the MSI
+     with `scripts\installer.ps1`, runs `scripts\installer-smoke.ps1`, writes the `.sha256` byte
+     for byte as `release.ps1` does and uploads both files as a workflow artifact.
+   - `android` runs `mobile.yml` as a reusable workflow (`workflow_call`, input `release: true`):
+     the host tests of `camdeck-mobile`, the Android crate check, Gradle unit tests and lint, the
+     debug APK, and the signed release APK when it is turned on (see above).
+   - `ios` runs `ios.yml` the same way: the iOS crate check, the PeeperKit tests and the unsigned
+     IPA.
+   - `publish` (the only job with `contents: write`) needs all four. It names the files as in the
+     table above, writes the phone apps' `.sha256` files, checks every hash, then creates the
+     release as a **draft** with every asset and the generated notes, and only then publishes it
+     as latest (`gh release create --verify-tag --draft`, then `gh release edit --draft=false
+     --latest`), with the built-in `GITHUB_TOKEN`. No personal token is involved.
 4. Open the release, replace the generated notes with notes written for users if needed (they are
-   what Peeper shows under "What's new"), and check that both assets are attached.
+   what Peeper shows under "What's new"), and check that the assets are attached.
 
-A failed run leaves no release behind. Fix the cause, delete the tag
-(`git push origin :refs/tags/v0.5.5`) and tag again; do not move a tag that has a release.
+If any job fails (Windows, Android, iOS, or the optional signed APK), `publish` does not run and
+there is no release, so the previous release stays latest; there is never a partial latest
+release. Re-run the failed jobs from the Actions page if the cause was the runner, or fix the
+cause, delete the tag (`git push origin :refs/tags/v0.5.5`) and tag again; do not move a tag that
+has a release. If `publish` itself fails halfway, the release is at most a draft, which Peeper
+ignores; a re-run of the workflow reuses that draft, replaces its assets and then publishes it.
+If the release already exists and is published (for example made by `scripts\release.ps1`, which
+pushes the tag and so starts this workflow too), `publish` keeps every asset that is already
+there and only adds the missing ones (the phone apps).
 The MSI is not code-signed (see below), so the run only proves that the build and the smoke test
 pass on a clean runner.
 
@@ -134,7 +229,9 @@ or on `origin`, when the MSI name does not match the `Cargo.toml` version, or wh
 not signed in. Then it writes the `.sha256` next to the MSI, creates and pushes the annotated
 tag, and runs `gh release create` with both files (release notes from `-NotesFile`, or
 generated by GitHub). The release notes are what Peeper shows under "What's new", so write
-them for users. The repository must be public, or Peeper cannot read its releases without a
+them for users. The pushed tag also starts the Release workflow, which adds the
+Android and iOS files to that release when its builds pass (it never replaces the MSI you
+uploaded). The repository must be public, or Peeper cannot read its releases without a
 token (it never sends one).
 
 `git push origin <tag>` used to die with exit code 128 when the script ran under a wrapper that
