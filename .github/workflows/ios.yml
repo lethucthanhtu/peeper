@@ -11,6 +11,10 @@
 # The runner is macos-26 with Xcode 26.x selected explicitly: since 2026-04-28 App Store Connect
 # and TestFlight accept only builds made with the iOS 26 SDK (Xcode 26 or later).
 # The Android build is in mobile.yml. The Windows gate stays in ci.yml.
+# release.yml calls this workflow (workflow_call, input release: true) on a v* tag and publishes the
+# unsigned IPA on the GitHub release. With release: true the ios job uses no Rust cache, and
+# ios-signed does not run: an ad hoc profile lists device IDs, so a signed IPA must not go on a
+# public release, and the release pipeline never uploads to App Store Connect (sideload only).
 # Every third-party action is pinned to a full commit SHA; Dependabot keeps the pins current.
 name: iOS
 
@@ -41,13 +45,19 @@ on:
           - release-testing
           - app-store-connect
         default: release-testing
+  workflow_call:
+    inputs:
+      release:
+        description: 'Called by release.yml: build without caches, skip the signed build'
+        type: boolean
+        default: false
 
 # Read-only by default; neither job needs more.
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-ios-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -86,6 +96,7 @@ jobs:
 
       # main saves the cache; pull requests only restore it.
       - name: Cache cargo
+        if: ${{ !inputs.release }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: mobile-ios
@@ -195,7 +206,7 @@ jobs:
   ios-signed:
     name: ios-signed (archive, export, optional upload)
     needs: ios
-    if: github.event_name != 'pull_request' && vars.IOS_SIGNED_BUILD == 'true'
+    if: github.event_name != 'pull_request' && vars.IOS_SIGNED_BUILD == 'true' && !inputs.release
     runs-on: macos-26
     environment: ios-release
     timeout-minutes: 60

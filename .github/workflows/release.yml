@@ -1,13 +1,25 @@
-# Release for Peeper: pushing a tag v<version> builds the MSI, smoke-tests it and publishes the
-# GitHub release that "Check for updates" in Peeper reads (ADR-0024).
+# Release for Peeper: pushing a tag v<version> builds Windows, Android and iOS and publishes them on
+# one GitHub release. "Check for updates" in Peeper reads the Windows assets (ADR-0024).
 #   tag:     v<version>, and <version> must equal [workspace.package] version in Cargo.toml
-#   assets:  Peeper-<version>-x64.msi and Peeper-<version>-x64.msi.sha256 ("<sha256>  <msi name>")
+#   assets:  Peeper-<version>-x64.msi                 Windows installer, smoke-tested
+#            Peeper-<version>-android-debug.apk       debug APK for sideload (always)
+#            Peeper-<version>-android.apk             release APK signed with the owner's keystore
+#                                                     (only when mobile.yml's android-release ran)
+#            Peeper-<version>-ios-unsigned.ipa        unsigned IPA for AltStore, SideStore, Sideloadly
+#            and a "<sha256>  <file name>" .sha256 file next to each of them
 #   release: a normal release (not a draft, not a prerelease), marked latest
-# scripts\release.ps1 does the same from a developer machine; see docs/release.md.
+# No store upload of any kind (mobile is sideload only, AGENTS.md). See docs/release.md.
 #
-# Two jobs, so the job that compiles code and runs build scripts never holds a write token:
-#   build    contents: read    builds the MSI, runs the installer smoke test, writes the .sha256
-#   publish  contents: write   re-checks the hash and creates the release with the built-in token
+# Jobs. Only publish holds a write token; every job that compiles code or runs build scripts is read-only.
+#   gate     contents: read    the tagged commit is on main and the tag matches Cargo.toml
+#   windows  contents: read    builds the MSI, runs the installer smoke test, writes the .sha256
+#   android  contents: read    mobile.yml (workflow_call, release: true): host tests, debug APK,
+#                              optional signed release APK (Environment android-release)
+#   ios      contents: read    ios.yml (workflow_call, release: true): PeeperKit tests, unsigned IPA
+#   publish  contents: write   needs all four; re-checks every hash, then creates the release as a
+#                              draft, uploads every asset and only then publishes it as latest
+# If any build job fails, publish does not run and no release (and no partial latest release) exists.
+# No job in this run restores or saves a cache.
 name: Release
 
 on:
@@ -26,17 +38,15 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
-    name: build and smoke-test the MSI
-    runs-on: windows-latest
-    timeout-minutes: 90
+  gate:
+    name: check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     env:
-      CAMDECK_TOOLS: ${{ github.workspace }}\tools
-      CAMDECK_WIX: ${{ github.workspace }}\.wix
       TAG: ${{ github.ref_name }}
     steps:
       - name: Check out
@@ -62,6 +72,22 @@ jobs:
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "version '$version' in Cargo.toml is not major.minor.patch" }
           if ($env:TAG -cne "v$version") { throw "tag '$($env:TAG)' does not match Cargo.toml version $version (expected v$version)" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+  windows:
+    name: build and smoke-test the MSI
+    needs: gate
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CAMDECK_TOOLS: ${{ github.workspace }}\tools
+      CAMDECK_WIX: ${{ github.workspace }}\.wix
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install the pinned Rust toolchain
         shell: pwsh
@@ -108,7 +134,7 @@ jobs:
       - name: Write the SHA-256 file
         shell: pwsh
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.gate.outputs.version }}
         run: |
           $msi = Join-Path $PWD "target\dist\Peeper-$($env:VERSION)-x64.msi"
           if (-not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw "missing $msi" }
@@ -127,39 +153,116 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The mobile builds reuse their CI workflows. A called workflow can only lower these permissions.
+  # The signing secrets stay in their protected Environments, which the called jobs name themselves,
+  # so no secrets are passed from here.
+  android:
+    name: android
+    needs: gate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/mobile.yml
+    with:
+      release: true
+
+  ios:
+    name: ios
+    needs: gate
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ios.yml
+    with:
+      release: true
+
   publish:
     name: publish the GitHub release
-    needs: build
+    needs: [gate, windows, android, ios]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: write
     env:
       TAG: ${{ github.ref_name }}
-      VERSION: ${{ needs.build.outputs.version }}
+      VERSION: ${{ needs.gate.outputs.version }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Download the release assets
+      # One folder per artifact: peeper-release-assets (windows), peeper-android-debug,
+      # peeper-android-release (only when the signed build ran) and peeper-ios-unsigned.
+      - name: Download the build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: peeper-release-assets
-          path: release-assets
+          pattern: peeper-*
+          path: artifacts
 
-      - name: Verify the assets
+      # Renames the mobile files to Peeper-<version>-<platform>.<ext> and writes their .sha256 with
+      # the same bytes as the MSI's: "<64 hex>  <file name>", LF, no BOM.
+      - name: Collect and name the assets
         run: |
           set -euo pipefail
-          cd release-assets
-          test "$(ls | wc -l)" -eq 2
-          test -f "Peeper-${VERSION}-x64.msi"
-          test -f "Peeper-${VERSION}-x64.msi.sha256"
-          sha256sum --check "Peeper-${VERSION}-x64.msi.sha256"
+          mkdir release-assets
+          only_file() {
+            local dir="$1" glob="$2" n
+            n="$(find "$dir" -maxdepth 1 -type f -name "$glob" | wc -l)"
+            test "$n" -eq 1 || { echo "::error::expected one $glob in $dir, found $n"; exit 1; }
+            find "$dir" -maxdepth 1 -type f -name "$glob"
+          }
+          add() {
+            local src="$1" name="$2"
+            cp "$src" "release-assets/$name"
+            (cd release-assets && printf '%s  %s\n' "$(sha256sum "$name" | cut -d' ' -f1)" "$name" > "$name.sha256")
+          }
+          cp "artifacts/peeper-release-assets/Peeper-${VERSION}-x64.msi" \
+             "artifacts/peeper-release-assets/Peeper-${VERSION}-x64.msi.sha256" release-assets/
+          add "$(only_file artifacts/peeper-android-debug '*.apk')" "Peeper-${VERSION}-android-debug.apk"
+          if [ -d artifacts/peeper-android-release ]; then
+            add "$(only_file artifacts/peeper-android-release '*.apk')" "Peeper-${VERSION}-android.apk"
+          else
+            echo "::notice title=No signed APK::mobile.yml did not build a signed release APK, so only the debug APK is published."
+          fi
+          add "$(only_file artifacts/peeper-ios-unsigned '*.ipa')" "Peeper-${VERSION}-ios-unsigned.ipa"
+          ls -l release-assets
 
-      # Not a draft and not a prerelease: Peeper ignores both. --verify-tag refuses to create a tag.
+      - name: Verify the assets
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          for f in "Peeper-${VERSION}-x64.msi" "Peeper-${VERSION}-android-debug.apk" "Peeper-${VERSION}-ios-unsigned.ipa"; do
+            test -s "$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          n=0
+          for sum in *.sha256; do
+            sha256sum --check --strict "$sum"
+            n=$((n + 1))
+          done
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq $((n * 2))
+
+      # The release stays a draft until every asset is attached, so Peeper (which ignores drafts and
+      # prereleases) never sees a release without its .sha256, and no half-filled release is ever
+      # latest. --verify-tag refuses to create a tag. A re-run reuses a draft left by a failed run.
+      # A release that is already published (for example by scripts/release.ps1) keeps its assets;
+      # only assets it does not have yet are added.
       - name: Create the release
         run: |
           set -euo pipefail
-          gh release create "$TAG" \
-            "release-assets/Peeper-${VERSION}-x64.msi" \
-            "release-assets/Peeper-${VERSION}-x64.msi.sha256" \
-            --verify-tag --title "Peeper ${VERSION}" --latest --generate-notes
+          existing="$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
+            | jq -s --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] | first // empty')"
+          if [ -z "$existing" ]; then
+            gh release create "$TAG" release-assets/* \
+              --verify-tag --draft --title "Peeper ${VERSION}" --generate-notes
+            gh release edit "$TAG" --draft=false --latest
+          elif [ "$(jq -r '.draft' <<< "$existing")" = "true" ]; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --draft=false --latest
+          else
+            have="$(jq -r '.assets[].name' <<< "$existing")"
+            for f in release-assets/*; do
+              name="$(basename "$f")"
+              if grep -qxF "$name" <<< "$have"; then
+                echo "::notice title=Asset kept::$name is already on the published release; not replaced."
+              else
+                gh release upload "$TAG" "$f"
+              fi
+            done
+          fi
+          gh release view "$TAG" --json isDraft,isPrerelease,assets --jq '{isDraft, isPrerelease, assets: [.assets[].name]}'

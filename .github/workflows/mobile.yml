@@ -9,6 +9,9 @@
 #                secrets are not set. Secrets live in the protected GitHub Environment
 #                `android-release`. The owner-only setup steps are in docs/mobile.md.
 # The iOS build is in ios.yml. The Windows gate stays in ci.yml.
+# release.yml calls this workflow (workflow_call, input release: true) on a v* tag and publishes the
+# debug APK, and the signed release APK when it was built, on the GitHub release. With release: true
+# no job restores or saves a cache (Rust or Gradle), so nothing an earlier run wrote reaches a release.
 # Every third-party action is pinned to a full commit SHA; Dependabot keeps the pins current.
 name: Mobile
 
@@ -33,13 +36,19 @@ on:
       - 'deny.toml'
       - '.github/workflows/mobile.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        description: 'Called by release.yml: build without caches'
+        type: boolean
+        default: false
 
-# Read-only by default; no job here needs more.
+# Read-only by default; no job here needs more. A caller cannot raise this.
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-mobile-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -64,6 +73,7 @@ jobs:
 
       # main saves the cache; pull requests only restore it.
       - name: Cache cargo
+        if: ${{ !inputs.release }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: mobile-host
@@ -98,6 +108,7 @@ jobs:
           rustup show
 
       - name: Cache cargo
+        if: ${{ !inputs.release }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: mobile-android
@@ -114,7 +125,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+          cache: ${{ !inputs.release && 'gradle' || '' }}
 
       # The mobile gate (ADR-0042), as scripts/check-mobile.ps1 does on Windows: every non-UI
       # crate must build for Android. ring compiles C, so cc-rs gets the NDK clang.
@@ -195,7 +206,7 @@ jobs:
           rustup show
 
       - name: Cache cargo
-        if: steps.gate.outputs.signed == 'true'
+        if: steps.gate.outputs.signed == 'true' && !inputs.release
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: mobile-android-release
@@ -214,7 +225,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+          cache: ${{ !inputs.release && 'gradle' || '' }}
 
       - name: Build the native library (release)
         if: steps.gate.outputs.signed == 'true'
