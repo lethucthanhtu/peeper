@@ -38,8 +38,8 @@ pub const TOOL: f32 = 42.0;
 pub const PILL_PAD: f32 = space::S6;
 /// The bars hide after this long without pointer movement.
 pub const HIDE_AFTER_SECS: f64 = 3.0;
-/// The bars fade in and out over this long.
-const FADE_SECS: f32 = 0.2;
+/// The bars fade in and out over this long: the one UI DNA motion (§4), shared with tile chrome.
+const FADE_SECS: f32 = tile::FADE_SECS;
 
 /// What the fullscreen view remembers between frames.
 #[derive(Debug, Default)]
@@ -389,8 +389,13 @@ fn top_bar(ui: &mut egui::Ui, rect: Rect, top: &TopInfo<'_>) -> Vec<Msg> {
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(name_w);
             let galley = ui.painter().layout_job(job);
-            let (r, _) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+            let elided = galley.elided;
+            let (r, name_resp) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
             ui.painter().galley(r.min, galley, color::TEXT);
+            // A cut name shows in full on hover (ui-dna §2.7).
+            if elided {
+                name_resp.on_hover_text(top.name);
+            }
             for c in &chips {
                 chip(ui, c);
             }
@@ -452,8 +457,8 @@ pub fn chip_list(top: &TopInfo<'_>) -> Vec<TopChip> {
 }
 
 const CHIP_H: f32 = 24.0;
-const CHIP_PAD: f32 = 9.0;
-const CHIP_DOT: f32 = 7.0;
+const CHIP_PAD: f32 = space::S10;
+const CHIP_DOT: f32 = space::S6;
 
 fn chip_width(ui: &egui::Ui, label: &str) -> f32 {
     let g = ui
@@ -707,6 +712,91 @@ mod tests {
 
     fn dev(n: usize) -> DeviceId {
         DeviceId::lan(&format!("cam-{n}"))
+    }
+
+    #[test]
+    fn the_bars_fade_over_the_one_ui_dna_motion_of_0_12_seconds() {
+        assert_eq!(FADE_SECS, 0.12);
+        assert_eq!(FADE_SECS, tile::FADE_SECS, "one fade for all chrome");
+    }
+
+    #[test]
+    fn the_chip_padding_and_dot_sit_on_the_spacing_scale() {
+        let scale = [
+            space::XXS,
+            space::XS,
+            space::S6,
+            space::SM,
+            space::S10,
+            space::MD,
+            space::S14,
+            space::LG,
+            space::S20,
+            space::XL,
+        ];
+        assert!(scale.contains(&CHIP_PAD), "CHIP_PAD {CHIP_PAD}");
+        assert!(scale.contains(&CHIP_DOT), "CHIP_DOT {CHIP_DOT}");
+    }
+
+    #[test]
+    fn a_truncated_camera_name_shows_in_full_in_its_tooltip() {
+        let long = "Front garden camera with the very long name that cannot fit";
+        let info = TopInfo {
+            slot: 0,
+            name: long,
+            state: TileState::Live,
+            resolution: None,
+            recording: None,
+        };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(420.0, TOP_H));
+        let run = |ctx: &egui::Context, time: f64, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 200.0),
+                )),
+                time: Some(time),
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                top_bar(ui, rect, &info);
+            });
+            out.textures_delta.clear();
+            out
+        };
+        // How many times the full name is painted: the elided label, plus the tooltip.
+        let painted = |out: &egui::FullOutput| {
+            let mut n = 0;
+            for s in &out.shapes {
+                visit_text(&s.shape, &mut |t| n += usize::from(t == long));
+            }
+            n
+        };
+        for i in 0..3 {
+            run(&ctx, f64::from(i) * 0.1, vec![]);
+        }
+        let plain = painted(&run(&ctx, 0.3, vec![]));
+        assert_eq!(plain, 1, "the name is painted once, elided, without hover");
+        // The name starts right after the back button; rest the pointer on it until the tooltip
+        // delay has passed.
+        let pos = egui::pos2(150.0, TOP_H / 2.0);
+        let mut best = plain;
+        run(&ctx, 0.4, vec![egui::Event::PointerMoved(pos)]);
+        for n in 1..=10 {
+            best = best.max(painted(&run(&ctx, 0.4 + 0.2 * f64::from(n), vec![])));
+        }
+        assert!(best >= 2, "hovering the elided name shows it in full");
+    }
+
+    fn visit_text(shape: &egui::Shape, f: &mut impl FnMut(&str)) {
+        match shape {
+            egui::Shape::Text(t) => f(t.galley.text()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| visit_text(s, f)),
+            _ => {}
+        }
     }
 
     #[test]
