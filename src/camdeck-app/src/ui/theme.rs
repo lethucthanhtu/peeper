@@ -2433,9 +2433,22 @@ mod tests {
                 "{name}: eco on the toolbar"
             );
         }
-        // A custom accent changes the accent tokens only, never the eco ones.
-        let violet = derive_accent([140, 90, 230], ThemeMode::Dark);
-        assert_ne!(violet.accent, DARK.eco);
+        // Every accent choice changes the accent tokens only, never the eco ones, so Eco stays
+        // green even with the Green or Teal accent.
+        for (mode, base) in [(ThemeMode::Dark, &DARK), (ThemeMode::Light, &LIGHT)] {
+            assert_ne!(
+                base.eco, base.accent,
+                "{mode:?}: eco is not the default accent"
+            );
+            for pref in AccentPref::ALL {
+                let Some(seed) = accent_seed(pref, Some([0, 120, 215])) else {
+                    continue;
+                };
+                let p = derived_palette(mode, seed, base);
+                assert_eq!(p.eco, base.eco, "{mode:?} {pref:?}: eco");
+                assert_eq!(p.eco_soft, base.eco_soft, "{mode:?} {pref:?}: eco_soft");
+            }
+        }
     }
 
     #[test]
