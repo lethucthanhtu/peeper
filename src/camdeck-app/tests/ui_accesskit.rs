@@ -297,6 +297,57 @@ fn add_camera_is_the_one_entry_point_and_holds_the_import() {
     );
 }
 
+/// Opens the camera picker of the first empty tile with a click and returns its rows.
+fn open_empty_tile_picker(harness: &mut Harness<'_, WindowHs>) -> usize {
+    harness
+        .query_all_by_label(i18n::assign_camera())
+        .next()
+        .expect("an empty tile")
+        .click();
+    harness.run();
+    harness.query_all_by_role(Role::MenuItem).count()
+}
+
+#[test]
+fn shortcuts_still_fire_while_an_empty_tiles_picker_is_open() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+    assert!(open_empty_tile_picker(&mut harness) > 0, "the picker is open");
+
+    // N (notifications) and 3 (the 3 x 3 layout) still act with the picker open.
+    harness.key_press(EguiKey::N);
+    harness.run();
+    harness.key_press(EguiKey::Num3);
+    harness.run();
+    let msgs = &harness.state().msgs;
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Msg::ToggleNotificationCenter)),
+        "N opened the notifications: {msgs:?}"
+    );
+    assert!(
+        msgs.iter().any(|m| matches!(
+            m,
+            Msg::SetGrid(camdeck_config::model::Grid::G9)
+        )),
+        "3 set the 3 x 3 layout: {msgs:?}"
+    );
+
+    // Escape still closes the picker.
+    harness.state_mut().msgs.clear();
+    assert!(open_empty_tile_picker(&mut harness) > 0, "open again");
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert_eq!(
+        harness.query_all_by_role(Role::MenuItem).count(),
+        0,
+        "Escape closed the picker"
+    );
+}
+
 struct EditableAreaTiles;
 
 impl TileSource for EditableAreaTiles {
