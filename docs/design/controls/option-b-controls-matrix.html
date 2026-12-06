@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Option B — Unified Controls tab with Dual-Column Matrix (Peeper)</title>
+<style>
+  :root {
+    --bg-app: #141517;
+    --bg-panel: #1C1E21;
+    --bg-raised: #25282C;
+    --bg-card: #2A2D32;
+    --bg-input: #141517;
+    --bg-hover: #2E3238;
+    --bg-active: #383D44;
+    --bg-rail: #25282C;
+    --border: #2F3338;
+    --border-strong: #7E8590;
+    --text: #ECEAE6;
+    --text-muted: #B4B1AA;
+    --text-faint: #9C998F;
+    --accent: #5B9BFF;
+    --accent-fill: #2868D6;
+    --accent-fill-hover: #215CC4;
+    --accent-soft: #263245;
+    --on-accent: #FFFFFF;
+    --success: #3DD68C;
+    --warning: #F5B544;
+    --warning-bg: #42300C;
+    --r-md: 6px;
+    --r-control: 10px;
+    --r-card: 16px;
+    --r-pill: 9999px;
+    --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font: 400 14px/20px var(--font);
+    background: #090A0C;
+    color: var(--text);
+    min-height: 100vh;
+    padding: 20px 24px 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  .demo-bar {
+    width: 100%; max-width: 940px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 14px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px;
+    font-size: 12.5px; color: var(--text-muted);
+  }
+  .demo-bar strong { color: var(--text); font-weight: 600; }
+  .demo-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .demo-pill {
+    height: 28px; padding: 0 10px; border-radius: var(--r-pill);
+    background: var(--bg-raised); border: 1px solid var(--border);
+    color: var(--text-muted); font-size: 12px; font-weight: 600;
+  }
+  .demo-pill:hover { background: var(--bg-hover); color: var(--text); }
+  .demo-pill.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .demo-link { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .demo-link:hover { text-decoration: underline; }
+
+  .window {
+    width: 100%; max-width: 940px; height: 700px;
+    background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-card);
+    box-shadow: 0 12px 28px rgba(0,0,0,0.58);
+    display: flex; flex-direction: column; overflow: hidden;
+    transition: max-width 0.12s ease-out;
+  }
+  .window.narrow { max-width: 540px; }
+
+  .win-header {
+    height: 52px; flex: 0 0 52px; padding: 0 16px 0 20px;
+    background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .win-title { font-size: 20px; line-height: 26px; font-weight: 600; }
+  .win-close { width: 28px; height: 28px; border-radius: var(--r-pill); display: grid; place-items: center; color: var(--text-muted); }
+  .win-close:hover { background: var(--bg-hover); color: var(--text); }
+
+  .win-body { flex: 1; min-height: 0; display: flex; }
+  .nav-rail {
+    width: 216px; flex: 0 0 216px; background: var(--bg-panel); border-right: 1px solid var(--border);
+    padding: 12px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px;
+  }
+  .window.narrow .nav-rail { width: 184px; flex-basis: 184px; }
+  .nav-item {
+    position: relative; height: 38px; flex: 0 0 38px; width: 100%; border-radius: var(--r-md);
+    display: flex; align-items: center; padding: 0 12px 0 38px; color: var(--text-muted);
+    font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;
+  }
+  .nav-item svg {
+    position: absolute; left: 12px; width: 16px; height: 16px;
+    stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .nav-item:hover { background: var(--bg-hover); color: var(--text); }
+  .nav-item.active { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+  .nav-item.active svg { color: var(--accent); }
+  .nav-item.active::before {
+    content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px;
+    border-radius: 0 2px 2px 0; background: var(--accent);
+  }
+  .nav-note { margin-top: auto; padding: 10px 8px 2px; font-size: 11.5px; color: var(--text-faint); }
+
+  .pane { flex: 1; min-width: 0; background: var(--bg-app); padding: 18px 20px 24px; overflow-y: auto; }
+  .pane-title { font-size: 16px; line-height: 22px; font-weight: 600; }
+  .pane-sub { font-size: 12.5px; line-height: 18px; color: var(--text-muted); margin: 2px 0 14px; }
+
+  .card {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--r-card);
+    padding: 6px 16px;
+  }
+  .divider { height: 1px; background: var(--border); }
+  .sec-label { font-size: 12.5px; line-height: 18px; font-weight: 600; color: var(--text-muted); margin: 14px 0 6px; }
+
+  .summary-row {
+    min-height: 44px; padding: 6px 0; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: var(--r-pill); background: var(--success); display: inline-block; margin-right: 8px; }
+  .hw-drawer { padding: 8px 0 6px; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; }
+  .window.narrow .hw-drawer { grid-template-columns: 1fr; }
+  .hw-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--text-muted); }
+
+  .toggle {
+    width: 40px; height: 22px; border-radius: var(--r-pill);
+    background: var(--bg-active); border: 1px solid var(--border-strong); position: relative;
+  }
+  .toggle::after {
+    content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px;
+    border-radius: var(--r-pill); background: #fff; transition: transform 0.12s ease-out;
+  }
+  .toggle.on { background: var(--accent-fill); border-color: var(--accent-fill); }
+  .toggle.on::after { transform: translateX(18px); }
+
+  /* Dual-column matrix */
+  .matrix-head, .matrix-row {
+    display: grid;
+    grid-template-columns: minmax(140px, 1.3fr) minmax(135px, 1fr) minmax(135px, 1fr);
+    align-items: center;
+    gap: 10px;
+  }
+  .matrix-head {
+    padding: 8px 0 6px;
+    font-size: 11.5px; font-weight: 600; color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+  }
+  .matrix-row { min-height: 44px; padding: 6px 0; }
+  .cell { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+
+  /* Narrow fallback warning visual */
+  .window.narrow .matrix-head { display: none; }
+  .window.narrow .matrix-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 10px 0;
+  }
+  .cell-tag { display: none; font-size: 11.5px; color: var(--text-faint); width: 64px; flex: 0 0 64px; }
+  .window.narrow .cell-tag { display: inline-block; }
+
+  .kbd {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 22px; min-width: 28px; padding: 0 8px; border-radius: var(--r-md);
+    background: var(--bg-active); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 11.5px; color: var(--text);
+  }
+  .unbound { font-size: 12px; color: var(--text-faint); }
+  .dash { font-size: 12px; color: var(--text-faint); }
+  .capture-cell {
+    display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: var(--r-md);
+    background: var(--accent-soft); border: 1.5px dashed var(--accent); font-size: 12px; color: var(--text);
+  }
+  .btn {
+    height: 28px; padding: 0 10px; border-radius: var(--r-control);
+    font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .btn-secondary { background: var(--bg-hover); border: 1px solid var(--border-strong); color: var(--text); }
+  .btn-secondary:hover { background: var(--bg-active); }
+  .btn-ghost { color: var(--accent); }
+  .btn-ghost:hover { background: var(--accent-soft); }
+  .btn-primary { background: var(--accent-fill); color: var(--on-accent); }
+  .btn-primary:hover { background: var(--accent-fill-hover); }
+
+  .conflict-box {
+    margin: 4px 0 8px; padding: 10px 12px; border-radius: var(--r-control);
+    background: var(--warning-bg); border: 1px solid var(--warning);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .conflict-title { font-size: 12px; font-weight: 600; color: var(--warning); }
+  .conflict-desc { font-size: 11.5px; color: var(--text-muted); }
+
+  .tradeoff-banner {
+    margin-top: 14px; padding: 10px 12px; border-radius: var(--r-control);
+    background: var(--bg-panel); border: 1px solid var(--border);
+    font-size: 12px; color: var(--text-muted);
+  }
+  .tradeoff-banner strong { color: var(--warning); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <div class="demo-group">
+    <a class="demo-link" href="index.html">&larr; All options</a>
+    <span>&middot;</span>
+    <strong>Option B: Unified Controls (Side-by-Side Keyboard + Gamepad Matrix)</strong>
+  </div>
+  <div class="demo-group">
+    <button class="demo-pill" id="btn-narrow">Test 540 px narrow squeeze</button>
+  </div>
+</div>
+
+<main class="window" id="win" aria-label="Settings dialog Option B">
+  <header class="win-header">
+    <h1 class="win-title">Settings</h1>
+    <button class="win-close" aria-label="Close settings">
+      <svg width="12" height="12" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"><path d="M3 3l10 10M13 3L3 13"/></svg>
+    </button>
+  </header>
+
+  <div class="win-body">
+    <nav class="nav-rail" role="tablist" aria-label="Settings sections">
+      <button class="nav-item" role="tab"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2"/></svg>Appearance</button>
+      <button class="nav-item" role="tab"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M2 9.5h12"/></svg>Storage</button>
+      <button class="nav-item" role="tab"><svg viewBox="0 0 16 16"><path d="M4 7a4 4 0 0 1 8 0v3l1.5 1.5H2.5L4 10V7z"/></svg>Notifications</button>
+      <button class="nav-item active" role="tab" aria-selected="true"><svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="7.5" rx="3.5"/><path d="M5 7v3M3.5 8.5h3"/></svg>Controls</button>
+      <button class="nav-item" role="tab"><svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>Detection</button>
+      <button class="nav-item" role="tab"><svg viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.5"/><path d="M2 13a4 4 0 0 1 8 0"/></svg>Accounts &amp; bridges</button>
+      <button class="nav-item" role="tab"><svg viewBox="0 0 16 16"><path d="M5.5 10.5l5-5"/></svg>MCP</button>
+      <button class="nav-item" role="tab"><svg viewBox="0 0 16 16"><path d="M8 2v5.5"/><path d="M4.6 4.2a5.5 5.5 0 1 0 6.8 0"/></svg>Start-up &amp; updates</button>
+      <button class="nav-item" role="tab"><svg viewBox="0 0 16 16"><path d="M2 4.5h12M2 8h12M2 11.5h12"/></svg>Advanced</button>
+      <div class="nav-note">9 tabs &middot; scrollable rail</div>
+    </nav>
+
+    <section class="pane">
+      <h2 class="pane-title">Controls</h2>
+      <p class="pane-sub">See keyboard shortcuts and gamepad bindings side by side for every action.</p>
+
+      <div class="card">
+        <div class="summary-row">
+          <div>
+            <span class="dot"></span><strong>Xbox Wireless Controller</strong>
+            <span style="color:var(--text-muted);font-size:12.5px;margin-left:6px">Connected &middot; Deadzone 20% &middot; Speed 60%</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button class="btn btn-ghost" id="btn-hw">Controller settings</button>
+            <button class="toggle on" role="switch" aria-checked="true" aria-label="Use gamepad" onclick="toggleSwitch(this)"></button>
+          </div>
+        </div>
+        <div class="hw-drawer hidden" id="hw-drawer">
+          <div class="hw-item"><span>Deadzone</span><input type="range" min="5" max="50" value="20" style="accent-color:var(--accent)"></div>
+          <div class="hw-item"><span>PTZ speed</span><input type="range" min="10" max="100" value="60" style="accent-color:var(--accent)"></div>
+          <div class="hw-item"><span>Invert vertical tilt</span><button class="toggle" role="switch" aria-checked="false" onclick="toggleSwitch(this)"></button></div>
+          <div class="hw-item"><span>Background input</span><button class="toggle" role="switch" aria-checked="false" onclick="toggleSwitch(this)"></button></div>
+        </div>
+      </div>
+
+      <div class="sec-label">Camera</div>
+      <div class="card">
+        <div class="matrix-head">
+          <span>Action</span>
+          <span>Keyboard</span>
+          <span>Gamepad</span>
+        </div>
+        <div class="matrix-row">
+          <span>Take a snapshot</span>
+          <div class="cell"><span class="cell-tag">Keyboard</span><span class="kbd">S</span><button class="btn btn-secondary">Change</button></div>
+          <div class="cell"><span class="cell-tag">Gamepad</span><span class="kbd">X</span><button class="btn btn-secondary">Change</button></div>
+        </div>
+        <div class="divider"></div>
+        <div class="matrix-row">
+          <span>Start or stop recording</span>
+          <div class="cell"><span class="cell-tag">Keyboard</span><span class="kbd">R</span><button class="btn btn-secondary">Change</button></div>
+          <div class="cell"><span class="cell-tag">Gamepad</span><span class="capture-cell">Press a button&hellip;</span><button class="btn btn-secondary">Cancel</button></div>
+        </div>
+        <div class="divider"></div>
+        <div class="matrix-row">
+          <span>Hold to talk</span>
+          <div class="cell"><span class="cell-tag">Keyboard</span><span class="kbd">Space</span><button class="btn btn-secondary">Change</button></div>
+          <div class="cell"><span class="cell-tag">Gamepad</span><span class="kbd">RT</span><button class="btn btn-ghost">Reset</button><button class="btn btn-secondary">Change</button></div>
+        </div>
+        <div class="divider"></div>
+        <div class="matrix-row">
+          <span>Mute or unmute</span>
+          <div class="cell"><span class="cell-tag">Keyboard</span><span class="kbd">M</span><button class="btn btn-secondary">Change</button></div>
+          <div class="cell"><span class="cell-tag">Gamepad</span><span class="kbd">Y</span><button class="btn btn-secondary">Change</button></div>
+        </div>
+      </div>
+
+      <div class="sec-label">View</div>
+      <div class="card">
+        <div class="matrix-head">
+          <span>Action</span>
+          <span>Keyboard</span>
+          <span>Gamepad</span>
+        </div>
+        <div class="matrix-row">
+          <span>Toggle fullscreen</span>
+          <div class="cell"><span class="cell-tag">Keyboard</span><span class="kbd">F</span><button class="btn btn-secondary">Change</button></div>
+          <div class="cell"><span class="cell-tag">Gamepad</span><span class="kbd">A</span><button class="btn btn-secondary">Change</button></div>
+        </div>
+        <div class="divider"></div>
+        <div class="matrix-row">
+          <span>Search cameras</span>
+          <div class="cell"><span class="cell-tag">Keyboard</span><span class="kbd">Ctrl+K</span><button class="btn btn-secondary">Change</button></div>
+          <div class="cell"><span class="cell-tag">Gamepad</span><span class="unbound">Not set</span><button class="btn btn-secondary">Change</button></div>
+        </div>
+        <div class="conflict-box" role="alert">
+          <div style="display:flex;align-items:flex-start;gap:8px">
+            <svg width="16" height="16" viewBox="0 0 16 16" style="flex:0 0 16px;margin-top:1px;stroke:var(--warning);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8L8 2.2z"/><path d="M8 6.2v3.2M8 11.3h.01"/></svg>
+            <div>
+              <div class="conflict-title">Conflict: X is used by &ldquo;Take a snapshot&rdquo;.</div>
+              <div class="conflict-desc">&ldquo;Take a snapshot&rdquo; will become Not set.</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-primary">Use X here</button>
+            <button class="btn btn-secondary">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec-label">Gamepad navigation</div>
+      <div class="card">
+        <div class="matrix-row">
+          <span>Back / close overlay</span>
+          <div class="cell"><span class="cell-tag">Keyboard</span><span class="dash">&mdash;</span></div>
+          <div class="cell"><span class="cell-tag">Gamepad</span><span class="kbd">B</span><button class="btn btn-secondary">Change</button></div>
+        </div>
+        <div class="divider"></div>
+        <div class="matrix-row">
+          <span>Cycle grid layout</span>
+          <div class="cell"><span class="cell-tag">Keyboard</span><span class="dash">&mdash;</span></div>
+          <div class="cell"><span class="cell-tag">Gamepad</span><span class="kbd">View</span><button class="btn btn-secondary">Change</button></div>
+        </div>
+      </div>
+
+      <div class="tradeoff-banner">
+        <strong>Layout trade-off:</strong> Great side-by-side overview at 940 px, but toggle <em>540 px narrow squeeze</em> above to see why dual-column rows lose reserved Reset slots and force every action into a 3-line stack at minimum dialog width or 150% text scale. Also shows an empty Gamepad column to keyboard-only users.
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+function toggleSwitch(el) {
+  const on = el.classList.toggle("on");
+  el.setAttribute("aria-checked", String(on));
+}
+document.getElementById("btn-hw").onclick = () => {
+  document.getElementById("hw-drawer").classList.toggle("hidden");
+};
+document.getElementById("btn-narrow").onclick = function() {
+  const w = document.getElementById("win");
+  w.classList.toggle("narrow");
+  this.classList.toggle("on", w.classList.contains("narrow"));
+};
+</script>
+</body>
+</html>
