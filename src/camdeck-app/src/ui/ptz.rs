@@ -869,10 +869,14 @@ fn presets<'a>(
                     let width = menu::fit_width(PRESET_LIST_W, ui.ctx().content_rect().width());
                     ui.set_width(width);
                     if list.is_empty() {
-                        ui.label(
-                            egui::RichText::new(i18n::ptz_no_presets())
-                                .color(theme::palette().text_muted),
-                        );
+                        // Match the popup's own palette: in light mode it may inherit the dark
+                        // style of the button, and the light muted grey is unreadable on it.
+                        let muted = if ui.visuals().dark_mode {
+                            theme::dark().text_muted
+                        } else {
+                            theme::palette().text_muted
+                        };
+                        ui.label(egui::RichText::new(i18n::ptz_no_presets()).color(muted));
                     }
                     for (i, p) in list.iter().enumerate() {
                         let label = resolve_preset_name(i, p, user_names);
