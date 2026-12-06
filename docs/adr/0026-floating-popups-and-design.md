@@ -39,6 +39,9 @@ The owner requested:
      fallback for the session instead of panicking.
 
 3. **Window chrome, modality, and z-order.**
+   - *Superseded in part by ADR-0048 (2026-12-06): the z-order and modality rules of this decision
+     and of the 2026-12-04 update below no longer apply. Popups are now owned windows, and only
+     the confirmations and the picture lightbox dim the main window.*
    - Popup decorations mirror the main window's `[ui] system_title_bar` setting live. Frameless
      popups provide a Beeper-style draggable header bar (`ViewportCommand::StartDrag`), a 1 px
      outer border, and edge/corner resize handles for resizable dialogs.
@@ -82,6 +85,10 @@ The owner requested:
 - **No new dependencies:** Built purely on `eframe 0.37` / `egui` already in the workspace.
 
 ## Update 2026-12-04: popups are no longer always on top
+
+> Superseded in part by ADR-0048 (2026-12-06): the "raised once on arrival" rule below is removed.
+> Popups are owned windows of the main window and are not topmost. **Keep popups on top** stays as
+> the opt-in described here.
 
 The owner reported "the popup is always on top". The rule in decision 3 set
 `WindowLevel::AlwaysOnTop` on every frame while any Peeper window had focus, so a popup (Settings,
