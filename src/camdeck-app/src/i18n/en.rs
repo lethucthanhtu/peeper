@@ -174,6 +174,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::QuickFailed => "Couldn't change the setting",
         Key::DetectionGroup => "Detection",
         Key::DetectionSensitivity => "Sensitivity",
+        Key::DetectionSensitivityUp => "Increase sensitivity",
+        Key::DetectionSensitivityDown => "Decrease sensitivity",
         Key::DetectionHuman => "Human",
         Key::DetectionVehicle => "Vehicle",
         Key::NightVisionGroup => "Night vision",

@@ -252,6 +252,8 @@ define_keys! {
     QuickFailed,
     DetectionGroup,
     DetectionSensitivity,
+    DetectionSensitivityUp,
+    DetectionSensitivityDown,
     DetectionHuman,
     DetectionVehicle,
     NightVisionGroup,
@@ -2218,6 +2220,14 @@ pub fn detection_group() -> &'static str {
 
 pub fn detection_sensitivity() -> &'static str {
     t(Key::DetectionSensitivity)
+}
+
+pub fn detection_sensitivity_up() -> &'static str {
+    t(Key::DetectionSensitivityUp)
+}
+
+pub fn detection_sensitivity_down() -> &'static str {
+    t(Key::DetectionSensitivityDown)
 }
 
 pub fn detection_human() -> &'static str {
