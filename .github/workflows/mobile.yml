@@ -6,8 +6,8 @@
 #   android-release  Optional. Builds a release APK signed with the owner's keystore, so updates
 #                install over the previous build. It never runs for pull requests, only runs when
 #                the repository variable ANDROID_SIGNED_BUILD is 'true', and skips cleanly when the
-#                secrets are not set. Secrets live in the protected GitHub Environment
-#                `android-release`. The owner-only setup steps are in docs/mobile.md.
+#                secrets are not set (in a release run that is an error instead). Secrets live in
+#                the protected GitHub Environment `android-release`. The owner-only setup steps are in docs/mobile.md.
 # The iOS build is in ios.yml. The Windows gate stays in ci.yml.
 # release.yml calls this workflow (workflow_call, input release: true) on a v* tag and publishes the
 # debug APK, and the signed release APK when it was built, on the GitHub release. With release: true
@@ -170,7 +170,8 @@ jobs:
   # Optional signed release APK. Opt in by setting the repository variable ANDROID_SIGNED_BUILD to
   # 'true' and the four secrets in the `android-release` Environment (restrict that Environment to
   # main and to release tags). Pull requests never reach this job, so a fork cannot read the
-  # secrets. Without the secrets every step after the check is skipped and the job ends green.
+  # secrets. Without the secrets every step after the check is skipped and the job ends green,
+  # except in a release run (release.yml), where it fails so no release ships without the signed APK.
   android-release:
     name: android-release (signed release APK)
     needs: android
@@ -186,12 +187,18 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RELEASE: ${{ inputs.release }}
         run: |
           missing=""
           for v in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             [ -n "${!v}" ] || missing="$missing $v"
           done
-          if [ -n "$missing" ]; then
+          # A release with signing turned on must ship the signed APK: missing secrets there are a
+          # setup error (for example an Environment that does not allow v* tags), not a skip.
+          if [ -n "$missing" ] && [ "$RELEASE" = "true" ]; then
+            echo "::error title=Signed Android build required::ANDROID_SIGNED_BUILD is true but these secrets are missing for this release run:${missing}. Check that the android-release Environment allows v* tags, or set ANDROID_SIGNED_BUILD to false to release with the debug APK only."
+            exit 1
+          elif [ -n "$missing" ]; then
             echo "::notice title=Signed Android build skipped::Missing secrets:${missing}. The debug APK from the android job is the result."
             echo "signed=false" >> "$GITHUB_OUTPUT"
           else

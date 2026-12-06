@@ -165,8 +165,10 @@ The release needs no secrets. The workflow never contains secret values; you add
 How to make the keystore is in [mobile.md](mobile.md#android-your-own-release-keystore). Let the
 `android-release` Environment deploy from `main` **and** from `v*` tags, or the release run cannot
 use it. If you add yourself as a required reviewer there, every release run waits for your
-approval of that job. With the variable unset, or any of the four secrets missing, the job ends
-green without a signed APK and the release has only the debug APK.
+approval of that job. With the variable unset, the job does not run and the release has only the
+debug APK. With the variable set to `true` but any of the four secrets missing (or not visible to
+the tag, because the Environment does not allow `v*` tags), the job fails in a release run and no
+release is published; in normal CI it ends green without a signed APK.
 
 iOS: the release always ships the unsigned IPA. The signed iOS build (`ios-signed` in `ios.yml`,
 secrets `BUILD_CERTIFICATE_BASE64`, `P12_PASSWORD`, `BUILD_PROVISION_PROFILE_BASE64`,
