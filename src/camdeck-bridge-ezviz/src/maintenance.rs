@@ -5,7 +5,7 @@
 use camdeck_bridge::proto::methods::{self as m, ControlCaps, StorageCard, StorageResult};
 use camdeck_bridge_sdk::{RpcError, not_supported};
 
-use crate::api::{CloudStorage, CloudStorageState};
+use crate::api::{ApiError, CloudStorage, CloudStorageState};
 use crate::errors::rpc_err;
 use crate::session::Accounts;
 
@@ -22,7 +22,8 @@ pub async fn reboot(accounts: &Accounts, serial: &str, caps: &ControlCaps) -> Re
         .map_err(|e| rpc_err(&e))
 }
 
-/// Reads the camera's storage cards; an empty list means no card.
+/// Reads the camera's storage cards; an empty list means no card. A reply that does
+/// not say (`ApiError::Protocol`) is an empty list too, but leaves the SD state unknown.
 pub async fn storage(
     accounts: &Accounts,
     serial: &str,
@@ -31,12 +32,22 @@ pub async fn storage(
     if !caps.device_settings.as_ref().is_some_and(|d| d.storage) {
         return Err(not_supported("storage"));
     }
-    let cards = accounts
+    let read = accounts
         .on_camera(serial, |api, s, serial| {
             Box::pin(async move { api.storage(&s, &serial).await })
         })
-        .await
-        .map_err(|e| rpc_err(&e))?;
+        .await;
+    let cards = match read {
+        Ok(cards) => {
+            accounts.set_sd_card(serial, Some(!cards.is_empty())).await;
+            cards
+        }
+        Err(ApiError::Protocol(_)) => {
+            accounts.set_sd_card(serial, None).await;
+            Vec::new()
+        }
+        Err(error) => return Err(rpc_err(&error)),
+    };
     Ok(StorageResult {
         cards: cards.into_iter().map(to_wire).collect(),
     })

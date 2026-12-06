@@ -33,7 +33,7 @@ pub const POLL_EVERY: Duration = Duration::from_secs(120);
 /// (`docs/recon/ezviz-alarms.md` §2); `events.subscribe` covers every device at once
 /// (ADR-0016), so this list is informational for the core's filters, not a per-device
 /// subscription knob.
-pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
+pub fn to_wire(account_id: &str, d: &CloudDevice, sd_card: Option<bool>) -> WireDevice {
     WireDevice {
         id: device_id(&d.serial),
         account_id: account_id.to_string(),
@@ -65,7 +65,7 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
             playback: Some(PlaybackCaps {
                 sd: true,
                 cloud: d.cloud_plan,
-                sd_card: None,
+                sd_card,
             }),
             snapshot: false,
             audio: Some(AudioCaps {
@@ -78,14 +78,14 @@ pub fn to_wire(account_id: &str, d: &CloudDevice) -> WireDevice {
                     .map(str::to_string)
                     .collect(),
             }),
-            controls: caps(&d.controls),
+            controls: caps(&d.controls, sd_card),
         },
     }
 }
 
 /// The v2 control flags for a camera: every flag is gated on what the device reports.
 #[must_use]
-pub fn caps(c: &CloudControls) -> ControlCaps {
+pub fn caps(c: &CloudControls, sd_card: Option<bool>) -> ControlCaps {
     let mut night_vision_modes = Vec::new();
     if c.night_vision_model {
         night_vision_modes.push("smart".to_string());
@@ -117,7 +117,7 @@ pub fn caps(c: &CloudControls) -> ControlCaps {
             status_led: pick(&c.switches, &STATUS_LED).is_some(),
         }),
         // Every camera has SD playback, which the app remuxes into a clip.
-        clip_export: true,
+        clip_export: sd_card != Some(false),
         detection_area: c.detection_area,
         ..ControlCaps::default()
     }
@@ -147,6 +147,7 @@ pub struct DeviceBook {
     /// Account ids in connection order.
     order: Vec<String>,
     cache: HashMap<String, Entry>,
+    sd_cards: HashMap<String, Option<bool>>,
 }
 
 impl DeviceBook {
@@ -201,6 +202,17 @@ impl DeviceBook {
         diff(&before, &self.visible())
     }
 
+    /// Records whether a camera has an SD card (`None`: unknown) and returns what changed
+    /// in the deduplicated view.
+    pub fn set_sd_card(&mut self, serial: &str, sd_card: Option<bool>) -> Vec<Delta> {
+        if self.sd_card_of(serial) == sd_card {
+            return Vec::new();
+        }
+        let before = self.visible();
+        self.sd_cards.insert(serial.to_string(), sd_card);
+        diff(&before, &self.visible())
+    }
+
     /// The deduplicated devices, optionally of one account only.
     pub fn list(&self, account_id: Option<&str>) -> Vec<WireDevice> {
         self.visible_ordered()
@@ -233,6 +245,10 @@ impl DeviceBook {
         })
     }
 
+    fn sd_card_of(&self, serial: &str) -> Option<bool> {
+        self.sd_cards.get(serial).copied().flatten()
+    }
+
     /// Every serial the book knows, with the owning account.
     fn visible_ordered(&self) -> Vec<WireDevice> {
         let mut seen = std::collections::HashSet::new();
@@ -243,7 +259,7 @@ impl DeviceBook {
             };
             for d in &entry.devices {
                 if seen.insert(d.serial.clone()) {
-                    out.push(to_wire(account, d));
+                    out.push(to_wire(account, d, self.sd_card_of(&d.serial)));
                 }
             }
         }
@@ -321,7 +337,7 @@ mod tests {
 
     #[test]
     fn wire_device_fields() {
-        let w = to_wire("ezv-1", &cam("S1", "Hall"));
+        let w = to_wire("ezv-1", &cam("S1", "Hall"), None);
         assert_eq!(w.id, "ezviz:S1");
         assert_eq!(w.account_id, "ezv-1");
         assert_eq!(w.manufacturer.as_deref(), Some("EZVIZ"));
@@ -335,24 +351,28 @@ mod tests {
         assert_eq!(names, ["main", "sub"]);
         let pb = w.capabilities.playback.expect("playback caps");
         assert!(pb.sd && !pb.cloud);
+        assert_eq!(pb.sd_card, None);
         assert!(w.capabilities.controls.clip_export);
         let planned = CloudDevice {
             cloud_plan: true,
             ..cam("S3", "planned")
         };
-        let pb = to_wire("ezv-1", &planned)
+        let pb = to_wire("ezv-1", &planned, None)
             .capabilities
             .playback
             .expect("playback");
         assert!(pb.sd && pb.cloud);
-        let fixed = to_wire("ezv-1", &fixed("S2"));
+        let fixed = to_wire("ezv-1", &fixed("S2"), None);
         assert!(fixed.capabilities.ptz.is_none());
     }
 
     #[test]
     fn every_camera_reports_listen_but_not_talk() {
         for d in [cam("S1", "Hall"), fixed("S2")] {
-            let audio = to_wire("ezv-1", &d).capabilities.audio.expect("audio caps");
+            let audio = to_wire("ezv-1", &d, None)
+                .capabilities
+                .audio
+                .expect("audio caps");
             assert!(audio.listen, "the remote stream carries audio");
             assert!(!audio.talk, "no push-to-talk");
         }
@@ -361,7 +381,7 @@ mod tests {
     #[test]
     fn every_camera_reports_every_alarm_kind() {
         for d in [cam("S1", "Hall"), fixed("S2")] {
-            let events = to_wire("ezv-1", &d)
+            let events = to_wire("ezv-1", &d, None)
                 .capabilities
                 .events
                 .expect("event caps");
@@ -374,7 +394,7 @@ mod tests {
 
     #[test]
     fn controls_become_v2_flags() {
-        let bare = to_wire("a", &cam("S1", "x")).capabilities.controls;
+        let bare = to_wire("a", &cam("S1", "x"), None).capabilities.controls;
         assert!(!bare.privacy && !bare.siren && !bare.tracking);
         let dev = bare.device_settings.expect("device settings");
         assert!(dev.reboot && dev.storage && !dev.status_led);
@@ -386,7 +406,7 @@ mod tests {
             },
             ..cam("S1", "x")
         };
-        let c = to_wire("a", &d).capabilities.controls;
+        let c = to_wire("a", &d, None).capabilities.controls;
         assert!(c.privacy && c.siren && !c.tracking && !c.image_flip);
     }
 
@@ -396,7 +416,7 @@ mod tests {
             presets: false,
             ..cam("S1", "x")
         };
-        let ptz = to_wire("a", &d).capabilities.ptz.unwrap();
+        let ptz = to_wire("a", &d, None).capabilities.ptz.unwrap();
         assert!(ptz.continuous && !ptz.presets);
     }
 
@@ -461,6 +481,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn playback_sd_follows_storage() {
+        let mut book = DeviceBook::new();
+        book.connect("a");
+        book.update("a", vec![cam("S1", "x")]);
+        let sd_state = |deltas: &[Delta]| {
+            let wire = deltas[0].updated.first().expect("updated device");
+            (
+                wire.capabilities
+                    .playback
+                    .as_ref()
+                    .expect("playback")
+                    .sd_card,
+                wire.capabilities.controls.clip_export,
+            )
+        };
+        let d = book.set_sd_card("S1", Some(true));
+        assert_eq!(d.len(), 1);
+        assert_eq!(sd_state(&d), (Some(true), true));
+        assert!(book.set_sd_card("S1", Some(true)).is_empty());
+        let d = book.set_sd_card("S1", Some(false));
+        assert_eq!(sd_state(&d), (Some(false), false));
+        assert_eq!(
+            book.list(None)[0]
+                .capabilities
+                .playback
+                .as_ref()
+                .unwrap()
+                .sd_card,
+            Some(false)
+        );
+        let d = book.set_sd_card("S1", None);
+        assert_eq!(sd_state(&d), (None, true));
+        assert!(book.set_sd_card("S9", None).is_empty());
+    }
+
+    #[tokio::test]
     async fn removing_the_first_account_hands_a_shared_camera_to_the_second() {
         let mut book = DeviceBook::new();
         book.connect("first");
@@ -496,7 +552,7 @@ mod tests {
     #[test]
     fn flags_follow_switch_rows_and_support_ext() {
         assert_eq!(
-            caps(&CloudControls::default()),
+            caps(&CloudControls::default(), None),
             ControlCaps {
                 device_settings: Some(DeviceSettingsCaps {
                     reboot: true,
@@ -507,27 +563,33 @@ mod tests {
                 ..ControlCaps::default()
             }
         );
-        let led = caps(&CloudControls {
-            switches: vec![sw(3, true)],
-            ..CloudControls::default()
-        });
+        let led = caps(
+            &CloudControls {
+                switches: vec![sw(3, true)],
+                ..CloudControls::default()
+            },
+            None,
+        );
         assert!(led.device_settings.is_some_and(|d| d.status_led));
-        let c = caps(&CloudControls {
-            switches: vec![sw(21, false), sw(25, true)],
-            siren: true,
-            alarm_light: false,
-            image_flip: false,
-            detection_sensitivity: true,
-            human_detection: true,
-            vehicle_detection: false,
-            night_vision_model: true,
-            night_vision_off: false,
-            smart_fill_light: false,
-            image_flip_iot: false,
-            image_flip_iot_target: None,
-            defence_mode: false,
-            detection_area: true,
-        });
+        let c = caps(
+            &CloudControls {
+                switches: vec![sw(21, false), sw(25, true)],
+                siren: true,
+                alarm_light: false,
+                image_flip: false,
+                detection_sensitivity: true,
+                human_detection: true,
+                vehicle_detection: false,
+                night_vision_model: true,
+                night_vision_off: false,
+                smart_fill_light: false,
+                image_flip_iot: false,
+                image_flip_iot_target: None,
+                defence_mode: false,
+                detection_area: true,
+            },
+            None,
+        );
         assert!(c.privacy && c.tracking && c.siren);
         assert!(c.detection_area);
         assert!(!c.alarm_light && !c.image_flip);
@@ -535,12 +597,15 @@ mod tests {
         assert!(c.night_vision);
         assert_eq!(c.night_vision_modes, ["smart", "color", "ir"]);
 
-        let c = caps(&CloudControls {
-            switches: vec![sw(303, false)],
-            smart_fill_light: true,
-            defence_mode: false,
-            ..CloudControls::default()
-        });
+        let c = caps(
+            &CloudControls {
+                switches: vec![sw(303, false)],
+                smart_fill_light: true,
+                defence_mode: false,
+                ..CloudControls::default()
+            },
+            None,
+        );
         assert!(c.alarm_light && !c.privacy && !c.tracking);
         assert!(c.night_vision);
         assert_eq!(c.night_vision_modes, ["smart", "ir"]);
