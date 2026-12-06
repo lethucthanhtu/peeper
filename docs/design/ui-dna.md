@@ -444,7 +444,7 @@ Semibold 600 `BODY` label.
     | Shortcuts | `Keyboard` | Shortcut remap rows |
     | Local detection | `Cpu` | On-device detection options |
     | Start-up and updates | `Power` | Start-up, tray and update options |
-    | MCP | `Plug` | AI agent access and control, the HTTP switch and token, Connect an AI app |
+    | MCP | `Plug` | AI agent access and control, the local port and token, Connect an AI app |
     | Advanced | `Sliders` | Eco mode, Decoding, Log level, Data folder |
 
   - Put a setting on the tab named for its job. Do not park a feature on Advanced because no tab

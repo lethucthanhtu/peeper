@@ -5,6 +5,12 @@ estimates for one developer who knows the codebase (about plus or minus 50 perce
 measurements. Facts read from the repo are cited by path; facts read on the web are listed in
 "Sources" with what I could not verify.
 
+Update 2026-12-06: after this report was written, MCP moved into `peeper.exe` over loopback
+HTTP (ADR-0047). `peeper-mcp.exe`, its stdio mode and the MCP named pipe are gone, so the MCP
+pipe, owner check and Flatpak stdio notes below describe 0.5.5 and need no port. Because
+HTTP is plain sockets, MCP has no Windows-only IPC left to move. The web POC pipe (ADR-0045) is a
+separate case.
+
 ## 1. Short answer
 
 - A port is **feasible and mostly mechanical**. The UI (egui/eframe with glow), RTSP (retina),
@@ -31,7 +37,7 @@ Line counts include inline tests. "Gate" says how the code is excluded on other 
 | `src/camdeck-app/src/snap_layouts.rs` | 522 | Windows 11 Snap Layouts flyout (`WM_NCHITTEST`) | cut on other OSes |
 | `src/camdeck-app/src/ui/titlebar.rs` | 417 | custom frameless title bar with Windows-sized caption buttons (default); `system_title_bar = true` already restores native chrome (`state.rs:243`) | default to native decorations on mac and Linux |
 | `src/camdeck-app/src/autostart.rs` | 477 | `HKCU\...\Run` value; has a `RunKey` trait (line 37) so tests fake it | LaunchAgent / SMAppService, XDG `.desktop` (`auto-launch` 0.6.1 does both) |
-| `src/camdeck-app/src/mcp_pipe.rs` | 277 | named pipe, SDDL DACL, `reject_remote_clients`, current-user SID | Unix socket in a 0700 directory, mode 0600, peer uid check |
+| `src/camdeck-app/src/mcp_pipe.rs` | 277 | named pipe, SDDL DACL, `reject_remote_clients`, current-user SID. MCP no longer uses it (ADR-0047); check whether the web POC pipe still needs it | Unix socket in a 0700 directory, mode 0600, peer uid check (only if the web POC keeps a pipe) |
 | `src/camdeck-app/src/eco.rs` | 411 | `EmptyWorkingSet` (line 142) to trim RAM when hidden | no-op (only this call is Windows) |
 | `src/camdeck-app/src/perf.rs` | 406 | `--perf-report` via `GetProcessTimes`, `GetProcessMemoryInfo` | `sysinfo` or leave Windows-only (dev tool) |
 | `src/camdeck-app/src/detect/winml.rs` | 209 | object detection on the GPU through Windows ML (ADR-0030) | none; CPU `tract` path already exists (`detect/backend.rs`) |
@@ -74,8 +80,8 @@ Already portable (they compile for Android and iOS, ADR-0042): `demux.rs` (retin
 | `src/camdeck-bridge-ezviz/bridge.toml`, `src/camdeck-bridge-imou/bridge.toml` | - | `exec = "camdeck-bridge-<id>.exe"`; `host/manifest.rs:131` checks the exec path |
 | `src/camdeck-bridge-ezviz/src/stream.rs` | - | pipe name prefix `\\.\pipe\camdeck-` (line 65), `CREATE_NO_WINDOW` (95, 235), `cfg(windows)` tests (1250, 1546); `tests/stream_flow.rs:6` is `#![cfg(windows)]` |
 | `src/camdeck-core/src/source.rs` | - | `Source::Pipe { name }` documents a Windows named pipe (line 65) |
-| `src/camdeck-mcp-proto/src/lib.rs` | - | pipe name helper `\\.\pipe\peeper-mcp-<hash>` |
-| `src/peeper-mcp/src/main.rs`, `owner.rs` | 67, 74 | `tokio::net::windows::named_pipe`, `GetNamedPipeServerProcessId` to check that the pipe owner is the `peeper.exe` next to it |
+| `src/camdeck-mcp-proto/src/lib.rs` | - | pipe name helper `\\.\pipe\peeper-mcp-<hash>` (MCP no longer uses it, ADR-0047) |
+| `src/peeper-mcp/src/main.rs`, `owner.rs` | 67, 74 | `tokio::net::windows::named_pipe`, `GetNamedPipeServerProcessId` to check that the pipe owner is the `peeper.exe` next to it. Removed by ADR-0047 (no helper program any more) |
 | `helpers/ezviz-cas/` (own workspace, 7,241 lines) | - | `https.rs` (144, WinHTTP), `win.rs` (249, `LoadLibrary`, low-integrity relaunch), `cas.rs` (134, Studio's `libCASClient` loader), `console.rs` (hidden password prompts, has a `not(windows)` branch), `sink.rs:110` (`connect_pipe` accepts only `\\.\pipe\` names), `lib.rs:7-32` and `main.rs:14-19` (non-Windows prints "only runs on Windows (i686)"); built for `i686-pc-windows-msvc` (`camdeck-bridge-ezviz/Cargo.toml` `[package.metadata.camdeck]`) |
 
 ### 2.4 Packaging, CI and tests
@@ -196,16 +202,16 @@ Use `~/Library/Application Support/Peeper` and `$XDG_DATA_HOME/peeper` by defaul
   point, so it goes to the owner (section 10).
 - **Named-pipe media source** (`pipe.rs`, 682 lines; `Source::Pipe`): move to a Unix domain socket
   (tokio `UnixListener` and `UnixStream`; `interprocess` 2.4.11 offers one local-socket API for both
-  OSes). The record format and queue logic in `pipe_common.rs` stay. Size: S-M, shared with the MCP pipe.
+  OSes). The record format and queue logic in `pipe_common.rs` stay. Size: S-M. (It was shared with the MCP pipe; MCP no longer has one, ADR-0047.)
 
 ## 6. Installers and auto-update
 
 | Target | Build tool | Signing | Notes |
 |---|---|---|---|
-| macOS `.app` + `.dmg` | a script: `cargo build`, assemble the bundle, bundle FFmpeg dylibs and fix rpaths, `codesign` with the hardened runtime and a secure timestamp, `xcrun notarytool submit --wait`, `stapler`, `hdiutil` or `create-dmg`. Tools that could generate the bundle: `cargo-bundle` 0.12.0, `cargo-packager` 0.11.8 (last release 2025-11, so maintenance is unclear). | Developer ID certificate + notarization (Apple Developer Program, 99 USD per year, developer.apple.com) | `peeper-mcp` and the bridges go in `Contents/MacOS` or `Resources`, all signed. Apple silicon refuses unsigned arm64 binaries; the Rust linker ad-hoc signs, which is enough locally but not for other users. |
+| macOS `.app` + `.dmg` | a script: `cargo build`, assemble the bundle, bundle FFmpeg dylibs and fix rpaths, `codesign` with the hardened runtime and a secure timestamp, `xcrun notarytool submit --wait`, `stapler`, `hdiutil` or `create-dmg`. Tools that could generate the bundle: `cargo-bundle` 0.12.0, `cargo-packager` 0.11.8 (last release 2025-11, so maintenance is unclear). | Developer ID certificate + notarization (Apple Developer Program, 99 USD per year, developer.apple.com) | The bridges go in `Contents/MacOS` or `Resources`, all signed. (`peeper-mcp` is gone, ADR-0047.) Apple silicon refuses unsigned arm64 binaries; the Rust linker ad-hoc signs, which is enough locally but not for other users. |
 | Linux `.deb` | `cargo-deb` 3.8.0 | none required | `Depends:` on `libavcodec`, `libasound2`, tray libs. Cheapest first artifact. |
 | Linux AppImage | `linuxdeploy` / `appimagetool` (`cargo-appimage` 2.4.0 is a thin wrapper) | optional GPG | bundles FFmpeg (LGPL build needed); GL and Wayland libs from the host. |
-| Linux Flatpak | `flatpak-builder` with vendored crates | Flathub review | Sandbox: `--device=dri`, network, audio socket, `org.freedesktop.secrets`, the StatusNotifier D-Bus names, and `/dev/input` for pads. **`peeper-mcp` inside the sandbox cannot be spawned by an AI app on the host**, so MCP over stdio needs `flatpak run --command=peeper-mcp` (ADR-0047's HTTP transport would help here). Do last or not at all. |
+| Linux Flatpak | `flatpak-builder` with vendored crates | Flathub review | Sandbox: `--device=dri`, network, audio socket, `org.freedesktop.secrets`, the StatusNotifier D-Bus names, and `/dev/input` for pads. MCP now runs inside Peeper over loopback HTTP (ADR-0047), so there is no helper to spawn; the Flatpak needs network access, and an AI app on the host reaches the port on `127.0.0.1` (to check, not tested). Do last or not at all. |
 | Existing MSI | WiX 6, per-user | unsigned | keep |
 
 **Auto-update:** keep the existing design (check GitHub releases, download, verify SHA-256, hand
@@ -282,7 +288,7 @@ Sizes: S = 1-3 person-days, M = 4-10, L = 11-25. Estimates, not commitments.
 | # | Milestone | Content | Size | Days |
 |---|---|---|---|---|
 | M0 | Portability seams and CI | Un-gate `camdeck-media`; move `windows` to target dependencies in `camdeck-app`; platform traits and stubs for tray, toast, autostart, single-instance, updater; per-OS exec and pipe names; Linux build job (and macOS) in CI | M | 8-12 |
-| M1 | Linux runs (CPU decode) | FFmpeg link, `decode_cpu`, GL, `cpal` audio, keyring, data dir, single instance, Unix-socket IPC for MCP and bridge media, bridge supervision, EZVIZ helper port, `eframe` Linux features | L | 15-20 |
+| M1 | Linux runs (CPU decode) | FFmpeg link, `decode_cpu`, GL, `cpal` audio, keyring, data dir, single instance, Unix-socket IPC for bridge media, bridge supervision, EZVIZ helper port, `eframe` Linux features | L | 15-20 |
 | M2 | Linux desktop integration | `tray-icon` (ksni), `notify-rust`, `.desktop` autostart, gamepad, theme and language, GNOME tray caveat | S-M | 4-6 |
 | M3 | Linux hardware decode | VAAPI path and NV12 upload (or `swscale`), fallback and RAM measurements | M-L | 6-12 |
 | M4 | Linux packaging | `.deb`, AppImage, LGPL FFmpeg decision, release job, updater off + link to releases | M | 5-8 |

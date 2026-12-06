@@ -217,7 +217,7 @@ Two new steps, added after the existing `nextest camdeck-mobile` step:
    ```
 
    The workspace step adds `--exclude peeper-web`. Test binaries for `peeper-web` join the
-   "build test binaries" step as a separate cargo call, like `peeper-mcp`.
+   "build test binaries" step as a separate cargo call, like each bridge crate.
 
 2. **`web`**: runs the frontend checks, or skips with a clear message when pnpm is absent:
 

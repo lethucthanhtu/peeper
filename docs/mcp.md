@@ -1,123 +1,47 @@
 # Peeper and AI agents (MCP)
 
-Peeper can be used by AI apps such as Claude Code, Claude Desktop and Cursor through the
-[Model Context Protocol](https://modelcontextprotocol.io). You can ask "which cameras are live?",
-"show me the front door", "what were the last alarms?" or "turn Eco mode on".
+Peeper can be used by AI apps such as Claude Code, Codex, Claude Desktop, Cursor, VS Code and
+Gemini CLI through the [Model Context Protocol](https://modelcontextprotocol.io). You can ask
+"which cameras are live?", "show me the front door", "what were the last alarms?" or "turn Eco mode
+on".
+
+The MCP server runs **inside Peeper**. There is no separate program to install or start. AI apps
+connect to a local web address on your PC with a token.
 
 It is **off by default**. Nothing is exposed until you switch it on.
 
 ## Turn it on
 
-Open **Settings > MCP** in Peeper. There are two main switches (a third, for HTTP, is described under [HTTP (optional)](#http-optional)):
+Open **Settings > MCP** in Peeper. There are two switches:
 
 | Switch | What it allows |
 |--------|----------------|
-| **Allow AI agents (MCP)** | Read-only tools: status, camera list, pictures, alarms, update status. |
+| **Allow AI agents (MCP)** | Opens the local port. Read-only tools: status, camera list, pictures, alarms, update status. |
 | **Let AI agents control Peeper** | Actions: open a camera, change the layout, start or stop recording, change Eco mode, turn local detection on or off, move a PTZ camera. Needs the first switch as well. |
 
-Both apply at once, even to an agent that is already connected. When an agent is connected,
-Settings shows "An AI agent is connected." while one is. Every tool call is written to the log
-(in `<data folder>\logs`) with the tool name only, never the arguments or the result.
+There is no separate HTTP switch. **Allow AI agents (MCP)** is the switch that opens the port, and
+turning it off closes the port and drops every connection at once.
 
-## Connect your AI app
+Both switches apply at once, even to an agent that is already connected. Settings shows "An AI
+agent is connected." while one is. Every tool call is written to the log (in
+`<data folder>\logs`) with the tool name only, never the arguments or the result.
 
-`peeper-mcp.exe` is installed next to `peeper.exe` (for example
-`C:\Program Files\Peeper\peeper-mcp.exe`). The AI app starts it when it needs it; you do not run
-it yourself. Peeper must be running, because the server only relays calls to the open app.
+### The port
 
-You do not have to type the path. While **Allow AI agents (MCP)** is on, **Settings > MCP**
-shows **Connect an AI app** under the two switches: the exact path of `peeper-mcp.exe` for the
-Peeper that is running, the `claude mcp add` command for Claude Code, the `mcpServers` block for
-Claude Desktop, and the plain values (stdio, command, no arguments) for any other MCP app. Each has
-a **Copy** button: an icon that turns into a check mark and reads "Copied" for about 2 seconds.
-If Peeper was started with `CAMDECK_HOME` set, the same variable is added to
-each setup, because the AI app does not inherit Peeper's environment and the pipe name depends on
-the data folder. The examples below are what the panel gives for a default install.
-
-### Claude Code
-
-```powershell
-claude mcp add peeper -- "C:\Program Files\Peeper\peeper-mcp.exe"
-```
-
-Use the folder Peeper is installed in. Check with `claude mcp list`.
-
-### Claude Desktop
-
-Add this to `claude_desktop_config.json` (**Settings > Developer > Edit Config**), then restart
-Claude Desktop:
-
-```json
-{
-  "mcpServers": {
-    "peeper": {
-      "command": "C:\\Program Files\\Peeper\\peeper-mcp.exe"
-    }
-  }
-}
-```
-
-### Cursor
-
-Add the same `mcpServers` block to `%USERPROFILE%\.cursor\mcp.json`.
-
-### Any other MCP app
-
-Add a local server that talks over stdio, with the command `C:\Program Files\Peeper\peeper-mcp.exe`
-and no arguments.
-
-## HTTP (optional)
-
-By default AI apps reach Peeper over stdio (see above). Some apps, such as Claude Code, VS Code and
-Cursor, can also connect to a local web address. Claude Desktop cannot, so it stays on stdio.
-
-It is **off by default**. To use it, open **Settings > MCP** and turn on **Allow AI apps to
-connect over HTTP**. It needs **Allow AI agents (MCP)**; turning that off turns HTTP (and
-**Let AI agents control Peeper**) off too. The switch applies at once. Turning it off stops the
-server and drops every connection.
-
-**Other programs and users on the same PC can reach this port, and only the token stops them, so keep it off on a shared Windows account.**
-
-### Who can reach it
-
-- Any program and any Windows user on this PC can connect to `127.0.0.1:<port>`. The bearer token
-  is the only barrier. The stdio pipe is different: it has a per-user access list, so only your
-  Windows user can open it. The HTTP port has nothing like that.
-- Anyone who has the token can use every tool the two gates allow. With only **Allow AI agents
-  (MCP)** and HTTP on, that means the read-only tools: the Peeper version, Eco mode, update
-  status, the camera list (names, opaque ids, state, recording, detection mode, PTZ and preset
-  names, layout and page), live pictures from any camera (`snapshot`), and the newest alarms with
-  their pictures. It cannot move a camera or change anything. With **Let AI agents control
-  Peeper** on as well, it can also open cameras, change the layout, start or stop recording,
-  change Eco mode, turn local detection on or off, and move PTZ cameras.
-- A program running as your Windows user can read the token from the Credential Manager, and a
-  program that takes the port before Peeper starts can collect tokens sent to it. Keep HTTP off
-  unless you use it, and use **Regenerate** if the token may have leaked.
-
-### How it works
-
-- While both switches are on, Peeper starts its helper
-  `peeper-mcp.exe --http --port <n> --pipe <peeper pipe>` inside a Windows Job Object, so closing
-  or killing Peeper ends it. After a crash it restarts with growing waits (2, 5, 15, 30, 60
-  seconds) and gives up after 5 crashes in 10 minutes. The panel says so.
-- It listens only on `127.0.0.1`, port `<port>`, path `/mcp`, and no other program can share the
-  port. There is no `0.0.0.0`, no LAN access and no TLS.
-- The port is picked once, the first time you turn HTTP on, from 49152-65535. It is saved in
-  `config.toml` (`[mcp] http = true` and `[mcp] http_port`) and never changed silently. If the port
-  is busy, the panel says so and offers **Choose another port**.
-- The tools are the same 13 tools, and both gates (**Allow** and **Control**) are checked live in
-  Peeper, exactly as for stdio. HTTP adds no tool and no write access. Control tools work only
-  while **Let AI agents control Peeper** is on, which is off by default. Tools are marked read-only
-  or not, so a client can ask you before it runs one.
+- The server listens only on `127.0.0.1`, at `http://127.0.0.1:<port>/mcp`. There is no `0.0.0.0`,
+  no LAN access and no TLS. No other program can share the port.
+- The port is picked once, the first time you turn **Allow AI agents (MCP)** on, from
+  49152-65535. It is saved in `config.toml` and never changed silently.
+- If the port is busy, the panel says so. Press **New port**, then update the address in your AI
+  apps. You can also press **New port** at any time to move to another one.
 
 ### The token
 
 - Every request needs `Authorization: Bearer <token>`. The token is 256 bits of randomness, shown
-  as `pmcp_` followed by base64url text. It is made once per install, the first time you turn HTTP
-  on.
+  as `pmcp_` followed by base64url text. It is made once per install, the first time you turn
+  **Allow AI agents (MCP)** on.
 - It is stored in the Windows Credential Manager as `camdeck/mcp/http-token`. It is never in
-  `config.toml`, the logs or a command line; Peeper gives it to the helper on stdin. It goes only
-  in the header, never in the URL.
+  `config.toml`, the logs or a command line. It goes only in the header, never in the URL.
 - The panel shows it masked, with **Reveal/Hide**, a **Copy token** button and **Regenerate**. A
   revealed token hides itself after 30 seconds and when you leave the page.
 - **Regenerate** asks first. The button is replaced by "Make a new token? Connected AI apps will
@@ -125,28 +49,34 @@ server and drops every connection.
   Cancel. Cancel, or Esc, changes nothing. Only Confirm makes a new token. After either answer the
   focus returns to **Regenerate**.
 - After **Regenerate**, the old token stops working at once, so update your AI apps. The "new
-  token" message appears only after Windows has saved the new token; if saving fails you get an
-  error instead and HTTP stays off until you turn the switch off and on.
+  token" message appears only after Windows has saved the new token. If saving fails you get an
+  error instead.
 - A **Copy** button that includes the token puts it on the clipboard. Peeper clears the clipboard
   after 60 seconds if it still holds that token. It cannot remove it from **Windows clipboard
   history (Win+V)** or from a clipboard manager, which may keep a copied token. Turn clipboard
-  history off, delete the entry, or prefer the `${PEEPER_MCP_TOKEN}` forms below, which keep the
-  token out of the clipboard and out of the client JSON file.
+  history off, delete the entry, or prefer the environment-variable forms below, which keep the
+  token out of the clipboard and out of the client's config file.
 
-### Connect an AI app over HTTP
+## Connect your AI app
 
-While the HTTP switch is on, **Settings > MCP > Connect an AI app** also shows a status line,
-the URL `http://127.0.0.1:<port>/mcp`, the token row and ready snippets. The `${...}` forms keep the
-token out of the client's JSON file: set the environment variable `PEEPER_MCP_TOKEN` to the token
-first.
+Peeper must be running with **Allow AI agents (MCP)** on. You do not have to type anything by hand:
+**Settings > MCP > Connect an AI app** shows a status line, the address, the token row and a ready
+setup for each app below. Each setup has a **Copy** button: an icon that turns into a check mark
+and reads "Copied" for about 2 seconds. The examples here show `<port>` where the panel shows your
+real port.
 
-Claude Code, one command:
+The forms that read the token from the environment keep it out of the client's config file. Set
+the environment variable `PEEPER_MCP_TOKEN` to the token first.
+
+### Claude Code
+
+One command:
 
 ```powershell
 claude mcp add --transport http peeper http://127.0.0.1:<port>/mcp --header "Authorization: Bearer <token>"
 ```
 
-Claude Code, `.mcp.json`:
+Check with `claude mcp list`. Or put this in `.mcp.json` to keep the token out of the file:
 
 ```json
 {
@@ -160,7 +90,33 @@ Claude Code, `.mcp.json`:
 }
 ```
 
-VS Code, `mcp.json` (it asks for the token once and hides it):
+### Codex
+
+```powershell
+codex mcp add peeper --url http://127.0.0.1:<port>/mcp --bearer-token-env-var PEEPER_MCP_TOKEN
+```
+
+Codex reads the token from the `PEEPER_MCP_TOKEN` environment variable, so it never lands in
+Codex's config file.
+
+### Cursor
+
+`mcp.json` (`%USERPROFILE%\.cursor\mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "peeper": {
+      "url": "http://127.0.0.1:<port>/mcp",
+      "headers": { "Authorization": "Bearer ${env:PEEPER_MCP_TOKEN}" }
+    }
+  }
+}
+```
+
+### VS Code
+
+`mcp.json` (it asks for the token once and hides it):
 
 ```json
 {
@@ -177,42 +133,67 @@ VS Code, `mcp.json` (it asks for the token once and hides it):
 }
 ```
 
-Cursor, `mcp.json`:
+### Gemini CLI
+
+Add this to `settings.json` (`%USERPROFILE%\.gemini\settings.json`):
 
 ```json
 {
   "mcpServers": {
     "peeper": {
-      "url": "http://127.0.0.1:<port>/mcp",
-      "headers": { "Authorization": "Bearer ${env:PEEPER_MCP_TOKEN}" }
+      "httpUrl": "http://127.0.0.1:<port>/mcp",
+      "headers": { "Authorization": "Bearer $PEEPER_MCP_TOKEN" }
     }
   }
 }
 ```
 
-### What the server refuses
+Gemini CLI fills in `$PEEPER_MCP_TOKEN` from the environment.
 
-| Request | Answer |
-|---------|--------|
-| `Host` is not `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` | 403 |
-| Any `Origin` header (browsers always send one) | 403 |
-| Missing or wrong bearer token | 401 with `WWW-Authenticate: Bearer`, no detail |
-| Not `POST`, for example `GET` or `DELETE` | 405 |
-| A path other than `/mcp` | 404 |
-| `Content-Type` is not `application/json` | 415 |
-| `Accept` does not list `application/json` and `text/event-stream` | 406 |
-| Body over 1 MiB | 413 |
-| More than 8 requests at once | 503 |
+### Claude Desktop
 
-After 10 failed tokens in a minute, each further failure waits 1 second. The server is stateless:
-there are no sessions.
+Claude Desktop cannot add a custom connector that points at your own PC, so Peeper comes with a
+small Claude Desktop extension instead.
 
-### Limits
+1. In **Settings > MCP > Connect an AI app**, press **Install in Claude Desktop**. This opens
+   `peeper.mcpb`, which the Peeper installer puts next to `peeper.exe`. You can also double-click
+   that file.
+2. Claude Desktop asks you to confirm the install, then asks for two values. Enter the **port**
+   shown in Peeper and paste the **token** (use **Copy token**).
+3. Claude Desktop keeps the token as a sensitive setting. It is not shown again and it is not in a
+   config file you edit.
 
-It is tested with the rmcp HTTP client; it is not yet verified against each client (Claude Code,
-VS Code, Cursor). Not done: remote or LAN agents, TLS, OAuth, and a separate identity for each
-agent.
+The extension is a small program run by Claude Desktop's own Node. It passes Claude Desktop's calls
+to `http://127.0.0.1:<port>/mcp` and connects to `127.0.0.1` only. It has no dependencies and never
+logs the token. After **Regenerate** or **New port**, open the extension's settings in Claude
+Desktop and enter the new value. The source is in `extensions/claude-desktop/` and
+`scripts/build-mcpb.ps1` builds the `.mcpb` file.
+
+### Any other MCP app
+
+Add a remote server with the Streamable HTTP transport, the address
+`http://127.0.0.1:<port>/mcp` and the header `Authorization: Bearer <token>`.
+
+## Who can reach it
+
+- Any program and any Windows user on this PC can connect to `127.0.0.1:<port>`. The bearer token
+  is the only barrier, so keep it private. On a shared Windows account, leave **Allow AI agents
+  (MCP)** off unless you need it.
+- Anyone who has the token can use every tool the two gates allow. With only **Allow AI agents
+  (MCP)** on, that means the read-only tools: the Peeper version, Eco mode, update status, the
+  camera list (names, opaque ids, state, recording, detection mode, PTZ and preset names, layout
+  and page), live pictures from any camera (`snapshot`), and the newest alarms with their
+  pictures. It cannot move a camera or change anything. With **Let AI agents control Peeper** on
+  as well, it can also open cameras, change the layout, start or stop recording, change Eco mode,
+  turn local detection on or off, and move PTZ cameras.
+- A program running as your Windows user can read the token from the Credential Manager, and a
+  program that takes the port before Peeper starts can collect tokens sent to it. Use
+  **Regenerate** if the token may have leaked.
+
 ## Tools
+
+The same 13 tools as before. Both gates (**Allow** and **Control**) are checked live in Peeper on
+every call. Tools are marked read-only or not, so a client can ask you before it runs one.
 
 Cameras are named by their display name and an opaque id such as `cam-0123456789`. Agents never
 see serial numbers, IP addresses, account names or picture links. A camera that has no name of its
@@ -235,50 +216,73 @@ the last digits of the serial that the Peeper window uses.
 | `ptz_move` | Control | Pan, tilt and zoom from -1 to 1 for up to 5 seconds, then it always stops. |
 | `ptz_goto_preset` | Control | Go to a saved preset by name. |
 
+## What the server refuses
+
+| Request | Answer |
+|---------|--------|
+| `Host` is not `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` | 403 |
+| Any `Origin` header (browsers always send one) | 403 |
+| Missing or wrong bearer token | 401 with `WWW-Authenticate: Bearer`, no detail |
+| Not `POST`, for example `GET` or `DELETE` | 405 |
+| A path other than `/mcp` | 404 |
+| `Content-Type` is not `application/json` | 415 |
+| `Accept` does not list `application/json` and `text/event-stream` | 406 |
+| Body over 1 MiB | 413 |
+| More than 8 requests at once | 503 |
+
+Peeper compares the token in constant time. After 10 failed tokens in a minute, each further
+failure waits 1 second. The server is stateless: there are no sessions.
+
 ## How it stays private
 
-- The server and Peeper talk over a Windows named pipe, `\\.\pipe\peeper-mcp-<hash>`. Only your
-  Windows user can open it, remote machines are refused, and over stdio and the pipe there is no
-  network port. (With the HTTP switch on there is a loopback port; see [HTTP (optional)](#http-optional).)
-  The pipe exists only while **Allow AI agents** is on; turning it off closes the pipe and every
-  connection at once, and an idle connection is closed after 5 minutes.
-- Before it sends anything, `peeper-mcp.exe` checks that the pipe belongs to the `peeper.exe` in
-  its own folder. Another program on that pipe is refused.
-- If Peeper is not running, or **Allow AI agents** is off, the tools answer "Peeper is not
-  running, or its AI agent access is off. Start Peeper and turn on Settings > MCP > "Allow AI
-  agents (MCP)", then try again."
+- The port accepts only loopback connections, and Peeper takes it exclusively, so no other program
+  can listen on it at the same time.
+- If Peeper is not running or **Allow AI agents (MCP)** is off, nothing listens, and the AI app
+  reports that the connection was refused.
+- If access is switched off while an AI app is connected, its next tool call answers "AI agent
+  access is off. In Peeper, open Settings > MCP and turn on "Allow AI agents (MCP)"."
 - Anything an agent reads goes to the AI app you connected, and from there to its provider. Camera
-  pictures and alarm pictures included. Switch **Allow AI agents** off when you do not want that.
+  pictures and alarm pictures included. Switch **Allow AI agents (MCP)** off when you do not want
+  that.
+
+## Upgrading from an older version
+
+Older versions connected AI apps through a helper program, `peeper-mcp.exe`, over stdio and a
+Windows named pipe. That helper is gone. If an AI app still has a setup that runs it, remove that
+setup and add one of the setups above.
+
+The first time a new version starts with an old config that had **Allow AI agents (MCP)** on and
+the HTTP switch off, Peeper starts with **Allow AI agents (MCP)** off and shows this message: "AI
+agent access is off. Agents now connect over a local HTTP port, so turn it on again in Settings >
+MCP if you want that." This happens once. It is on purpose: the old setting did not open a port,
+and the new one does. A config that already had both on keeps working, with the same port and
+token.
 
 ## Troubleshooting
 
-- **"Peeper is not running, or its AI agent access is off"**: start Peeper and turn on **Allow AI
-  agents (MCP)**. The server reconnects by itself.
+- **"Connection refused", or the AI app cannot start the server**: Peeper is closed, or **Allow AI
+  agents (MCP)** is off. Start Peeper and turn the switch on.
+- **Port busy**: another program uses the port. Press **New port** in **Settings > MCP**, then
+  update the address in your AI apps (for Claude Desktop, the port in the extension's settings).
+- **401, or "token refused"**: the token is wrong, or it was regenerated. Press **Copy token** in
+  the panel again and update your AI app. If you are not sure the token is private, use
+  **Regenerate**, then update every AI app.
+- **403**: the Host or Origin was refused. Use the address exactly as the panel shows it, not a
+  hostname. A browser cannot call it.
 - **"AI agent access is off. In Peeper, open Settings > MCP and turn on "Allow AI agents
-  (MCP)"."** (Peeper switched it off while the AI app was connected): turn the switch back on.
+  (MCP)"."**: turn the switch back on. See also [Upgrading](#upgrading-from-an-older-version).
 - **"This tool changes something and control is off. ..."**: turn on **Let AI agents control
   Peeper** in **Settings > MCP**.
-- **"The program on Peeper's pipe is not the peeper.exe installed next to peeper-mcp.exe"**: the
-  pipe belongs to another program, so nothing was sent. Make sure `peeper-mcp.exe` and `peeper.exe`
-  are from the same install, and close any other program using the pipe.
-- **"Peeper did not answer, so it is not known whether the action ran"**: an action such as a PTZ
-  move is never sent twice. Check with `list_cameras` or `app_status`, then try again.
 - **"Eco mode has stopped this camera's stream ..."**: Eco stops cameras while the Peeper window
   is hidden or not in focus. Turn Eco mode off (`set_eco_mode`) or bring the window back.
 - **A snapshot fails**: the camera must be live or reachable. See **Tile status** in the
   [user guide](user-guide.md#tile-status).
-- **Two Peeper copies**: each data folder has its own pipe. `peeper-mcp.exe` picks the folder the
-  same way Peeper does: `CAMDECK_HOME` if set, else the `data` folder next to it. Set
-  `CAMDECK_HOME` in the AI app's server `env` to reach a copy that uses it.
+- **Two Peeper copies**: each copy keeps its own port and token. Use the address and token shown
+  in the copy you want to reach.
 
-- **"Connection refused" over HTTP**: Peeper is closed, or the HTTP switch is off. Start Peeper and
-  turn on **Allow AI apps to connect over HTTP**. (Over stdio, the message says Peeper is not
-  running instead.)
-- **401 over HTTP**: the token is wrong, or it was regenerated. Copy the current token from the
-  panel and update your AI app.
-- **403 over HTTP**: the Host or Origin was refused. Use the URL exactly as the panel shows it, not
-  a hostname. A browser cannot call it.
-- **Port busy**: choose another port with **Choose another port** in the panel, then update the URL
-  in your AI apps.
+## Limits
+
+It is tested with the rmcp HTTP client. It is not yet verified against each client. Not done:
+remote or LAN agents, TLS, OAuth, and a separate identity for each agent.
 
 Design notes: [ADR-0038](adr/0038-mcp.md), [ADR-0047](adr/0047-mcp-http-transport.md).

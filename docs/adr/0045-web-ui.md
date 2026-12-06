@@ -6,6 +6,14 @@
 - Companion docs: `docs/design/web-api.md`, `docs/design/web-test-plan.md`,
   `docs/design/web-workplan.md`; research in `docs/research/web-ui.md`
 
+> **Note, 2026-12-06: amended by ADR-0047 in two places.** (1) The rule that `camdeck-app` must
+> stay free of HTTP-server code now has one exception: the MCP endpoint, plain HTTP on
+> `127.0.0.1` only, hosted inside `peeper.exe`. TLS crates are still banned from `camdeck-app`,
+> and this Web UI still runs as the separate `peeper-web.exe`. (2) `peeper-mcp.exe`, its pipe
+> owner check (`owner.rs`) and the MCP pipe are removed, so the sections below that reuse or
+> copy them ("like `peeper-mcp`", "reuse `owner.rs`") describe the code as of 0.5.x; the web
+> pipe needs its own copy of that code. The Web UI decision itself is unchanged.
+
 ## Context
 
 The owner wants to use Peeper from a phone or a second PC through a browser. Owner decisions
