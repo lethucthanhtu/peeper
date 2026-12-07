@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- EZVIZ image flip: the cloud write now names the flip style (180 degrees by default, or the style the camera reports), which the cloud most likely rejected as an incorrect parameter without it. If the cloud still refuses it, Peeper tries the older flip call once. A refused flip now logs the cloud's masked reason. Imou cameras that report the flip as unsupported now say so instead of showing a raw error.
+- EZVIZ image flip: the cloud write now names the flip style (180 degrees by default, or the style the camera reports), which the cloud most likely rejected as an incorrect parameter without it. If the cloud still refuses it, Peeper tries the older flip call once, and skips it when the camera already has the requested state. A refused flip now logs the cloud's masked reason. Imou cameras that report the flip as unsupported now say so instead of showing a raw error.
 
 ## [0.5.11] - 2026-12-07
 

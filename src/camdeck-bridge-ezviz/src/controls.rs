@@ -492,7 +492,8 @@ impl Controls {
                                 "image flip iot refused, trying legacy",
                                 json!({ "code": code, "on": on }),
                             );
-                            self.set_flip_legacy(accounts, serial, key, on).await
+                            let known = opt.as_ref().and_then(|o| o.image_flip_iot);
+                            self.set_flip_legacy(accounts, serial, key, on, known).await
                         }
                         Err(err) => Err(rpc_err(&err)),
                     }
@@ -500,7 +501,7 @@ impl Controls {
                     if opt.is_some() {
                         self.clear_iot_flip(serial);
                     }
-                    self.set_flip_legacy(accounts, serial, key, on).await
+                    self.set_flip_legacy(accounts, serial, key, on, None).await
                 }
             }
             (SettingKey::DetectionArea, SettingValue::Area(want)) => {
@@ -709,14 +710,31 @@ impl Controls {
     /// Legacy `CENTER/mirror` is a stateless 180° toggle with no read-back: skip repeated
     /// identical writes once latched so a duplicate set(true) does not un-flip the camera
     /// while reporting on. The reply is `unverified` and the IoT state is left alone.
+    ///
+    /// The current state is the latch (our own earlier write) when set, else `known` (the
+    /// state just read back from the cloud). A toggle is skipped when that state already
+    /// equals `on`, so a restart cannot flip a camera that is already in the wanted state
+    /// away. With no known state the single toggle is kept and the log says so.
     async fn set_flip_legacy(
         &self,
         accounts: &Accounts,
         serial: &str,
         key: SettingKey,
         on: bool,
+        known: Option<bool>,
     ) -> Result<SettingResult, RpcError> {
-        if self.latched(serial).flipped != Some(on) {
+        let latched = self.latched(serial).flipped;
+        let current = latched.or(known);
+        if current == Some(on) {
+            if latched.is_none() {
+                self.lock().entry(serial.to_string()).or_default().flipped = Some(on);
+                crate::log::log(
+                    "info",
+                    "image flip already in the requested state",
+                    json!({ "path": "none", "on": on }),
+                );
+            }
+        } else {
             self.call(accounts, serial, |api, s, serial| {
                 Box::pin(async move { api.flip(&s, &serial).await })
             })
@@ -725,7 +743,7 @@ impl Controls {
             crate::log::log(
                 "info",
                 "image flip written",
-                json!({ "path": "legacy", "on": on }),
+                json!({ "path": "legacy", "on": on, "stateKnown": current.is_some() }),
             );
         }
         Ok(SettingResult {

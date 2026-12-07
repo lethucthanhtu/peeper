@@ -1259,6 +1259,39 @@ async fn iot_image_flip_refused_with_400_falls_back_to_legacy_once() {
 }
 
 #[tokio::test]
+async fn iot_image_flip_refused_but_already_in_the_requested_state_does_not_toggle() {
+    let mut fixture = FakeFixture::standard();
+    let mut devices = camdeck_bridge_ezviz::api::fake::default_devices();
+    devices[0].image_flip = true;
+    devices[0].image_flip_iot = Some(true);
+    devices[0].image_flip_iot_target = Some(IotFeatureTarget {
+        resource_id: "Video_1".into(),
+        local_index: "1".into(),
+    });
+    fixture.devices = Some(devices);
+    let api = Arc::new(FakeApi::from_fixture(fixture));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+    api.fail_image_flip_iot("400");
+
+    let res = c
+        .call(
+            m::SETTINGS_SET,
+            json!({"deviceId": PTZ_CAM, "key": "imageFlip", "value": true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res["value"], true);
+    assert_eq!(
+        flip_calls(&api),
+        (1, 0),
+        "the camera already reads flipped, so the legacy toggle must not run: {:?}",
+        api.calls()
+    );
+}
+
+#[tokio::test]
 async fn iot_image_flip_refused_and_legacy_failing_returns_the_error_without_looping() {
     let api = Arc::new(FakeApi::from_fixture(iot_flip_fixture(false)));
     let (mut c, _) = start(&api);
