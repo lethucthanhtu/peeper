@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The **Add camera** button at the foot of the camera list no longer floats above an empty gap: the list kept room for an Import row that moved into Add camera, so the button now sits on the panel's normal bottom padding.
+
 ## [0.5.13] - 2026-12-07
 
 ### Fixed

@@ -431,7 +431,9 @@ pub fn list(
     ui.add_space(space::SM);
 
     let defence = defence_target(state, tiles);
-    let rows = 2 + usize::from(defence.is_some());
+    // Accounts & bridges, then the defence toggle when a camera offers it (Import lives inside
+    // Add camera, so it takes no row here).
+    let rows = 1 + usize::from(defence.is_some());
     // Every item below keeps XS apart, so the footer is: the gap after the list, SM, the side
     // actions (each with its gap), the line, MD, then the Add camera button.
     ui.spacing_mut().item_spacing.y = space::XS;
@@ -1688,6 +1690,25 @@ pub(crate) mod tests {
         assert!(add.bottom() <= list_rect().bottom(), "inside the list");
         let msgs = enter_on(5, &mut run, &got);
         assert!(matches!(msgs.as_slice(), [Msg::OpenAddCamera]), "{msgs:?}");
+    }
+
+    #[test]
+    fn the_add_camera_button_sits_on_the_list_s_bottom_padding() {
+        // The panel's MD padding is the only space under the button, the same as at its sides:
+        // the reserved footer must match what is drawn, or the gap grows by a phantom row.
+        let (a, b) = two_cameras();
+        let st = state_with(&[(&a, "Front door"), (&b, "Back yard")], false);
+        let (sel, ls, got) = (
+            RefCell::new(None),
+            RefCell::new(ListState::default()),
+            RefCell::new(Vec::new()),
+        );
+        let mut run = list_run(&st, &sel, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let add = *d.tab_walk(&mut run, 12).last().expect("stops");
+        let gap = list_rect().bottom() - add.bottom();
+        assert!(gap.abs() < 0.5, "gap under Add camera: {gap}");
     }
 
     #[test]
