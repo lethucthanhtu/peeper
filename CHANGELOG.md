@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The sidebar lists your connected bridges below the cameras, like the accounts in Beeper: one row each for LAN / ONVIF and every enabled bridge (EZVIZ, Imou and others), with a brand mark, the name, the status in words (Connected, Connecting, Error, Disabled after repeated errors, Not installed, Signed out or Not playing) and the camera count. The rows scroll with the cameras, so Accounts & bridges and Add camera stay on screen in a short window. Click a row to open its card in **Settings > Accounts & bridges**; right-click it (or press Shift+F10) for **Reconnect** and **Open settings**. The folded sidebar shows each bridge as an icon with a status dot and a tooltip, and a **+N** button when there are more than fit. Reconnect on LAN / ONVIF never reopens cameras you closed.
+
+### Fixed
+- The **Add camera** button at the foot of the camera list no longer floats above an empty gap: the list kept room for an Import row that moved into Add camera, so the button now sits on the panel's normal bottom padding.
+
 ## [0.5.13] - 2026-12-07
 
 ### Fixed

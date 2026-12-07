@@ -183,6 +183,31 @@ stops the bridge but keeps the credentials.
 
 A crashing bridge never takes the app down. Other cameras keep playing.
 
+### Bridges in the sidebar
+
+Below the camera list, the sidebar shows one row for each place your cameras come from:
+**LAN / ONVIF** (when you have LAN cameras) and every enabled bridge, such as EZVIZ or Imou.
+Each row shows the brand mark, the name, the status in words and the number of cameras:
+
+| Status | Meaning |
+|--------|---------|
+| **Connected** | The bridge is running, or at least one LAN camera is playing. |
+| **Connecting** | The bridge is starting or waiting to retry, or LAN cameras are connecting. |
+| **Error** | The bridge crashed or is incompatible, or no LAN camera can play. |
+| **Disabled after repeated errors** | The bridge kept failing, so Peeper stopped it. Turn it back on in **Accounts & bridges**. |
+| **Not installed** | The bridge is turned on but its files are missing. Install it from **Accounts & bridges**. |
+| **Signed out** | The bridge needs an account and none is saved. |
+| **Not playing** | Every LAN camera is closed or paused. |
+
+- Click a row (or focus it with Tab and press Enter) to open **Settings > Accounts & bridges**
+  on that bridge's card.
+- Right-click a row, or press Shift+F10 while it has the focus, for **Reconnect** and
+  **Open settings**. Reconnect restarts the bridge; on LAN / ONVIF it retries only the
+  cameras that failed or went offline, not the ones you closed or paused.
+- When the sidebar is folded, each bridge shows as its mark with a status dot. Hover it for
+  the name, status and camera count. If there are more bridges than fit, a **+N** button
+  opens the sidebar to show them all.
+
 ## Import from EZVIZ Studio
 
 On first start, if Peeper finds an EZVIZ Studio profile it offers a one-time import. Later,

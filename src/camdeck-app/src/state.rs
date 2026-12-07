@@ -175,6 +175,9 @@ pub enum Dialog {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dialogs {
     pub open: Option<Dialog>,
+    /// The bridge whose card Accounts & bridges scrolls to and focuses when it opens, set by a
+    /// bridge row in the sidebar. `None` focuses the first card.
+    pub bridge_focus: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -552,6 +555,8 @@ pub enum Msg {
     OpenAddCamera,
     OpenImport,
     OpenBridges,
+    /// Opens Accounts & bridges on one bridge's card (a bridge row in the sidebar).
+    OpenBridge(String),
     CloseDialog,
     SetLanguage(LanguagePref),
     SetTheme(ThemePref),
@@ -2285,10 +2290,18 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::OpenBridges => {
             state.notifications.open = false;
+            state.dialogs.bridge_focus = None;
+            open(state, Dialog::Bridges)
+        }
+        Msg::OpenBridge(id) => {
+            state.notifications.open = false;
+            state.dialogs.bridge_focus = Some(id);
             open(state, Dialog::Bridges)
         }
         Msg::CloseDialog => {
             state.dialogs.open = None;
+            // A sidebar row's target lasts one opening; the next one starts on the first card.
+            state.dialogs.bridge_focus = None;
             Vec::new()
         }
         Msg::SetLanguage(language) => {
@@ -6800,6 +6813,24 @@ mod tests {
             );
             assert_eq!(st.banners[0].kind, kind);
         }
+    }
+
+    #[test]
+    fn a_sidebar_bridge_opens_accounts_and_bridges_on_its_card() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        st.notifications.open = true;
+        assert!(update(&mut st, Msg::OpenBridge("ezviz".into())).is_empty());
+        assert_eq!(st.dialogs.open, Some(Dialog::Bridges));
+        assert_eq!(st.dialogs.bridge_focus.as_deref(), Some("ezviz"));
+        assert!(!st.notifications.open);
+        // The plain entry points focus the first card again.
+        update(&mut st, Msg::OpenBridges);
+        assert_eq!(st.dialogs.bridge_focus, None);
+        // Closing the dialog forgets the target too.
+        update(&mut st, Msg::OpenBridge("imou".into()));
+        update(&mut st, Msg::CloseDialog);
+        assert_eq!(st.dialogs.open, None);
+        assert_eq!(st.dialogs.bridge_focus, None);
     }
 
     #[test]
