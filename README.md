@@ -13,7 +13,7 @@ and this repository keep that name.
 > use. Version 0.1.0 is the first build that can replace EZVIZ Studio for the owner's
 > cameras.
 
-<!-- TODO: add a screenshot of the live grid here, for example docs/images/grid.png -->
+![Peeper showing four demo camera feeds in a 2x2 grid](docs/images/grid.png)
 
 ## Why this exists
 
@@ -55,6 +55,20 @@ crashing bridge never takes the app down.
 What a given camera offers depends on its brand and bridge. The UI shows a control only
 when the camera advertises the matching capability (live, ptz, snapshot, audio, playback,
 discovery, events).
+
+## Screenshots
+
+| Focus on one camera | Add a camera |
+|---------------------|--------------|
+| ![One camera shown large, with its toolbar](docs/images/focus.png) | ![The add camera dialog, filled in with fake values](docs/images/add-camera.png) |
+
+| Settings | Light theme |
+|----------|-------------|
+| ![The settings window](docs/images/settings.png) | ![The same 2x2 grid in the light theme](docs/images/grid-light.png) |
+
+The feeds in these pictures are demo video, not real cameras: Big Buck Bunny, Sintel and
+Tears of Steel (c) Blender Foundation, CC BY 3.0 (peach.blender.org, durian.blender.org,
+mango.blender.org). See [docs/images/CREDITS.md](docs/images/CREDITS.md).
 
 ## Quick start
 
