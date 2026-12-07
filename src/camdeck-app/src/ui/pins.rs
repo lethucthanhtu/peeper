@@ -118,11 +118,18 @@ pub fn button(
     let mut out = Vec::new();
     let (icon, tip, on) = look(state, id, a, menu);
     let resp = icons::button_on_dark(ui, icon, &tip, true, on, side);
+    if a.quick_control().is_some() {
+        // The fill shows on or off; a screen reader hears it as a toggle button's state.
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &tip));
+    }
     if resp.clicked() {
         out.extend(dispatch::on_camera(a, state, id, menu));
     }
+    if a == ActionId::Mute {
+        super::tile::set_volume_rect(ui.ctx(), id, Some(resp.rect));
+    }
     if a == ActionId::Mute && resp.hovered() {
-        // Up is louder. The grid skips its scroll zoom over the bar (`tile::over_actions`).
+        // Up is louder. The grid skips its scroll zoom over this button (`tile::over_volume`).
         let points = ui.input(|i| i.smooth_scroll_delta.y);
         if points.abs() > 0.1 {
             // One wheel notch is one line of egui's scroll.
@@ -133,6 +140,8 @@ pub fn button(
             let step = VOLUME_STEP * points / notch;
             let v = (state.audio.volume(id) + step).clamp(0.0, 1.0);
             out.push(Msg::SetVolume(id.clone(), v));
+            // The level shows while scrolling, so a muted speaker still answers the wheel.
+            resp.show_tooltip_text(i18n::audio_volume_at((v * 100.0).round() as u32));
         }
     }
     let popup = egui::Popup::context_menu(&resp)
@@ -308,8 +317,11 @@ mod tests {
             source: egui::MouseWheelSource::Wheel,
             modifiers: egui::Modifiers::NONE,
         });
+        let mut shown_level = false;
         for _ in 0..30 {
             h.step();
+            // The level shows while the wheel turns, even though the speaker is muted.
+            shown_level |= (0..=100).any(|p| h.query_by_label(&i18n::audio_volume_at(p)).is_some());
             let hs = h.state_mut();
             for m in std::mem::take(&mut hs.msgs) {
                 let Msg::SetVolume(d, v) = m else {
@@ -319,6 +331,7 @@ mod tests {
                 let _ = crate::state::update(&mut hs.state, Msg::SetVolume(d, v));
             }
         }
+        assert!(shown_level, "scrolling shows the volume level");
         let after = h.state().state.audio.volume(&cam());
         assert!(
             (after - (before + VOLUME_STEP).min(1.0)).abs() < 0.01,
@@ -348,6 +361,95 @@ mod tests {
             .next_back()
             .expect("the unpin saves the shortcuts");
         assert!(pins.is_empty(), "{pins:?}");
+    }
+
+    fn device_sheet(ui: &mut egui::Ui, hs: &mut Hs) {
+        let (msgs, _) = button(ui, &hs.state, &cam(), ActionId::DeviceSheet, &hs.menu, 26.0);
+        hs.msgs.extend(msgs);
+    }
+
+    fn siren(ui: &mut egui::Ui, hs: &mut Hs) {
+        let (msgs, _) = button(ui, &hs.state, &cam(), ActionId::QuickSiren, &hs.menu, 26.0);
+        hs.msgs.extend(msgs);
+    }
+
+    #[test]
+    fn only_the_pinned_speaker_records_where_the_wheel_sets_the_volume() {
+        let h = harness(hs(MoreMenu::audio(TileAudio::Ready)), speaker);
+        let at = h
+            .get_by_role_and_label(Role::Button, i18n::audio_unmute())
+            .rect()
+            .center();
+        assert!(super::super::tile::over_volume(&h.ctx, &cam(), Some(at)));
+
+        let mut m = MoreMenu::audio(TileAudio::Ready);
+        m.device = true;
+        let h = harness(hs(m), device_sheet);
+        let at = h
+            .get_by_role_and_label(Role::Button, label(ActionId::DeviceSheet))
+            .rect()
+            .center();
+        assert!(
+            !super::super::tile::over_volume(&h.ctx, &cam(), Some(at)),
+            "a scroll over any other pin still zooms"
+        );
+    }
+
+    #[test]
+    fn a_pinned_quick_control_tells_a_screen_reader_whether_it_is_on() {
+        let mut m = MoreMenu::audio(TileAudio::Ready);
+        m.quick = vec![QuickControl::Siren];
+        let name = i18n::quick_control(QuickControl::Siren).1;
+        for (read, want) in [(false, Toggled::False), (true, Toggled::True)] {
+            let mut s = hs(m.clone());
+            let _ = crate::state::update(
+                &mut s.state,
+                Msg::Quick(crate::quick::QuickMsg::Read(
+                    cam(),
+                    QuickControl::Siren,
+                    Some(read),
+                )),
+            );
+            let h = harness(s, siren);
+            assert_eq!(
+                h.get_by_role_and_label(Role::Button, name)
+                    .accesskit_node()
+                    .toggled(),
+                Some(want),
+                "read {read}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pin_runs_its_action_on_enter_and_space_after_tab() {
+        let mut m = MoreMenu::audio(TileAudio::Ready);
+        m.device = true;
+        let mut h = harness(hs(m), device_sheet);
+        h.key_press(egui::Key::Tab);
+        h.run();
+        assert!(
+            h.get_by_role_and_label(Role::Button, label(ActionId::DeviceSheet))
+                .is_focused(),
+            "Tab reaches the pin"
+        );
+        for key in [egui::Key::Enter, egui::Key::Space] {
+            h.state_mut().msgs.clear();
+            h.key_press(key);
+            h.run();
+            let want = dispatch::on_camera(
+                ActionId::DeviceSheet,
+                &h.state().state,
+                &cam(),
+                &h.state().menu,
+            );
+            assert!(!want.is_empty());
+            assert_eq!(
+                format!("{:?}", h.state().msgs),
+                format!("{want:?}"),
+                "{key:?} runs the pin"
+            );
+        }
     }
 
     fn section(ui: &mut egui::Ui, hs: &mut Hs) {

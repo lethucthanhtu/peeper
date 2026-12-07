@@ -451,7 +451,13 @@ How pins work:
   fullscreen bar, but only on cameras whose **More** menu offers that action.
 - Pinned buttons sit between the push-to-talk button and **More**, in the order you pinned them.
 - A pinned button does the same as the action's keyboard shortcut. A pinned **Siren** still
-  asks "Sound the siren?" first, in the **More** menu.
+  asks "Sound the siren?" first, in the **More** menu, with the focus on **Cancel**.
+- A pinned quick control is filled while it is on. Screen readers announce it as on or off.
+- Scroll over the pinned speaker to change the volume; the level shows next to it while you
+  scroll, even when the sound is muted. Scrolling over the rest of the bar, or pinching, still
+  zooms the picture.
+- In the focus view the tool bar already has the speaker and **Preset schedule**, so the hover
+  bar leaves those pins out.
 - Right-click a pinned button and choose **Unpin from the bar** to remove it.
 - On a small tile, pins that do not fit are left out of the bar. They stay in **More**. The
   snapshot, record, playback, **More**, fullscreen and close buttons never drop.

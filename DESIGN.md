@@ -140,7 +140,10 @@ outer radius minus the inset.
     camera supports it), pinned actions, More, Fullscreen, Close.
   - Pins use the same 26 px button, 2 px gap and 3 px inset as fixed buttons. When a tile is too
     small, pins drop first and remain in **More**; fixed buttons never drop. Right-click a pinned
-    button to unpin it.
+    button to unpin it. A pinned quick control is filled when on and exposes that as a toggle
+    state. Only the pinned speaker takes the scroll wheel (volume); the rest of the bar and pinch
+    still zoom. The focus view's hover bar leaves out the speaker and preset schedule pins, which
+    its tool bar already has.
   - Focus and selection rings are drawn inside the tile.
 - **Menu:** container with radius 16 and padding 10 (radius minus the 6 px row radius). Actions
   are full-width 32 px rows (`menu::action`: 16 px glyph 8 px in + label + hover fill), split by

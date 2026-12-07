@@ -16,7 +16,10 @@ Keep one global, ordered pin list in the existing `[shortcuts]` configuration se
 - Place pins after push-to-talk and before **More**, in saved order, on tile and focus-view hover bars. Pins use the same button size and spacing as the fixed bar buttons. When they do not fit, omit pins first; they remain available in **More**. Fixed buttons never drop.
 - A pinned button dispatches the same action as its keyboard shortcut. Right-clicking a pin offers **Unpin from the bar**. The Siren pin opens the **More** menu's confirmation flow.
 - Pin rows are full-width menu rows with a trailing pin icon. The filled pin and text colour show the pinned state; the unfilled muted pin shows the unpinned state.
-- Sound is pinned by default. Its button toggles mute on click, changes volume by 5% per scroll notch (up is louder), and opens a context menu with the volume heading, mute switch and slider. The **More** menu uses the same per-camera volume state and controls.
+- Sound is pinned by default. Its button toggles mute on click, changes volume by 5% per scroll notch (up is louder) with the level in a tooltip while it scrolls, and opens a context menu with the volume heading, mute switch and slider. The **More** menu uses the same per-camera volume state and controls. Only the speaker takes the wheel from the tile's zoom; the rest of the bar and a pinch still zoom.
+- A camera shortcut and a pin run an action only where that camera's **More** menu offers it. Toggling a pin edits the saved id list as it is, so ids from a newer version survive.
+- A pinned quick control reads its state when the bar shows, again every 30 s while it is unknown, and at once after the camera's quick state is forgotten. Its on/off state is exposed to assistive technology as a toggle, not only by fill. The Siren confirm takes the keyboard focus on **Cancel** when it opens.
+- The focus view's tool bar owns its speaker and preset schedule, so the hover bar leaves those pins out there.
 
 ## Consequences
 

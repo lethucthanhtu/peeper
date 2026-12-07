@@ -13,7 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The tile hover bar showed two push-to-talk buttons, and the PTZ control covered one of them. It now shows one push-to-talk control that nothing covers.
-- Scrolling over the tile hover bar no longer zooms the tile.
+- Scrolling over the hover bar's speaker button changes the volume and no longer also zooms the tile; scrolling over the rest of the bar still zooms, and so does a pinch anywhere on the tile.
+- A pinned quick control reads the camera again while its state is unknown, so it no longer shows off while the control is on. Screen readers hear a pinned quick control as on or off, and a pinned **Siren** pressed from the keyboard puts the focus on **Cancel** in its confirm.
+- A camera action shortcut does nothing on a camera whose **More** menu does not offer the action, rebinding a shortcut keeps your pins, and pins from a newer Peeper are kept when you change the pins.
+- The focus view's hover bar no longer repeats the speaker and preset schedule its tool bar already has.
 
 ## [0.5.13] - 2026-12-07
 

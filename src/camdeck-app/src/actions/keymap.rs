@@ -180,7 +180,11 @@ mod tests {
     fn defaults_save_nothing_and_an_old_config_loads_the_defaults() {
         let map = Keymap::from_config(&ShortcutsConfig::default());
         assert_eq!(map, Keymap::default());
-        assert!(map.to_config(&ShortcutsConfig::default()).bindings.is_empty());
+        assert!(
+            map.to_config(&ShortcutsConfig::default())
+                .bindings
+                .is_empty()
+        );
         assert_eq!(map.action_for(Chord::key(Key::S)), Some(ActionId::Snapshot));
         assert_eq!(
             map.action_for(Chord::key(Key::Equals)),
@@ -277,7 +281,11 @@ mod tests {
     fn talk_holds_space_by_default_and_a_saved_space_works_for_talk_only() {
         let map = Keymap::default();
         assert_eq!(map.chords(ActionId::Talk), &[Chord::key(Key::Space)]);
-        assert!(map.to_config(&ShortcutsConfig::default()).bindings.is_empty());
+        assert!(
+            map.to_config(&ShortcutsConfig::default())
+                .bindings
+                .is_empty()
+        );
         let map = Keymap::from_config(&saved(&[
             ("camera.talk", &["T"]),
             ("camera.mute", &["Space"]),

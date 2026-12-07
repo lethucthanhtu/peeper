@@ -654,6 +654,16 @@ fn tile_bar(state: &AppState, menu: &audio::MoreMenu, can_talk: bool, tile_w: f3
         fixed += 1;
     }
     let mut pins = pins::on_bar(state, menu);
+    // The focus view's tool bar has its own speaker and preset schedule (`fullscreen.rs`), like
+    // its talk button: one of each per view.
+    if state.fullscreen.is_some() {
+        pins.retain(|a| {
+            !matches!(
+                a,
+                crate::actions::ActionId::Mute | crate::actions::ActionId::PresetSchedule
+            )
+        });
+    }
     let fit = pins::fit(
         fixed,
         pins.len(),
@@ -718,17 +728,19 @@ fn tile_actions(
     tile::set_actions_pinned(&ctx, id, focus_in_bar || more_was_open);
     let shown = if more_was_open { 1.0 } else { tile.reveal };
     if shown <= 0.0 {
-        tile::set_actions_rect(&ctx, id, None);
+        tile::set_volume_rect(&ctx, id, None);
         return (out, false, false);
     }
-    tile::set_actions_rect(&ctx, id, Some(bar));
-    // A pinned quick control shows its state: read it the first time the bar shows.
+    // The pinned speaker records its rect again when it is drawn.
+    tile::set_volume_rect(&ctx, id, None);
+    // A pinned quick control shows its state: read it when the bar shows and it is not known,
+    // and again while it stays unknown.
     let unknown = layout
         .pins
         .iter()
         .filter_map(|a| a.quick_control())
         .any(|c| state.quick.get(id, c).is_none());
-    if unknown && tile::first_read(&ctx, id) {
+    if unknown && tile::read_due(&ctx, id, state.quick.epoch(id)) {
         out.push(Msg::Quick(crate::quick::QuickMsg::Open(id.clone())));
     }
     let mut pin_open = false;
@@ -2888,6 +2900,33 @@ mod tests {
     }
 
     #[test]
+    fn the_focus_view_shows_one_speaker_and_one_preset_schedule() {
+        use crate::actions::{ActionId, pins};
+
+        let mut st = shell_state();
+        for a in [ActionId::PresetSchedule, ActionId::DeviceSheet] {
+            st.settings.shortcuts = pins::toggled(&st.settings.shortcuts, a);
+        }
+        let mut menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
+        menu.device = true;
+        menu.preset_schedule = true;
+        assert_eq!(
+            tile_bar(&st, &menu, false, 800.0).pins,
+            [
+                ActionId::Mute,
+                ActionId::PresetSchedule,
+                ActionId::DeviceSheet
+            ]
+        );
+        // The focus view's tool bar has the speaker and the preset schedule already.
+        st.fullscreen = Some(0);
+        assert_eq!(
+            tile_bar(&st, &menu, false, 800.0).pins,
+            [ActionId::DeviceSheet]
+        );
+    }
+
+    #[test]
     fn pinned_buttons_sit_between_the_mic_and_more_in_pin_order() {
         use crate::actions::{ActionId, pins};
 
@@ -2983,6 +3022,73 @@ mod tests {
             got.iter()
                 .any(|m| matches!(m, Msg::Quick(QuickMsg::CancelSiren))),
             "{got:?}"
+        );
+    }
+
+    #[test]
+    fn enter_on_a_pinned_siren_moves_the_focus_to_the_confirms_cancel() {
+        use crate::actions::{ActionId, pins};
+        use crate::quick::QuickMsg;
+        use camdeck_core::caps::QuickControl;
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        struct S {
+            st: AppState,
+            menu: audio::MoreMenu,
+            msgs: Vec<Msg>,
+        }
+        let id = DeviceId::lan("cam-1");
+        let mut st = shell_state();
+        st.settings.shortcuts = pins::toggled(&st.settings.shortcuts, ActionId::QuickSiren);
+        let _ = crate::state::update(
+            &mut st,
+            Msg::Quick(QuickMsg::Read(id.clone(), QuickControl::Siren, Some(false))),
+        );
+        let mut menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
+        menu.quick = vec![QuickControl::Siren];
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(520.0, 520.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(
+                |ui, s: &mut S| {
+                    let id = DeviceId::lan("cam-1");
+                    let (msgs, _, _) =
+                        tile_actions(ui, &s.st, &id, &hovered_tile(), &s.menu, false, false);
+                    s.msgs.extend(msgs);
+                },
+                S {
+                    st,
+                    menu,
+                    msgs: Vec::new(),
+                },
+            );
+        h.run();
+        let siren = i18n::quick_control(QuickControl::Siren).1;
+        assert!(
+            !egui::Popup::is_id_open(&h.ctx, audio::more_popup_id(&id)),
+            "More starts closed"
+        );
+        h.get_by_role_and_label(Role::Button, siren).focus();
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        // The app applies what the bar sent: the siren now waits for its confirm.
+        let s = h.state_mut();
+        for m in std::mem::take(&mut s.msgs) {
+            if matches!(m, Msg::Quick(_)) {
+                let _ = crate::state::update(&mut s.st, m);
+            }
+        }
+        assert_eq!(s.st.quick.confirm_siren.as_ref(), Some(&id));
+        h.run();
+        assert!(
+            h.get_by_role_and_label(Role::Button, i18n::cancel())
+                .is_focused(),
+            "the confirm takes the focus on Cancel, so Enter does not start the siren"
         );
     }
 
