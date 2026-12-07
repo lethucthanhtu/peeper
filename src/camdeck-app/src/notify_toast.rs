@@ -140,6 +140,23 @@ pub fn save_toast_preview(
     Some(path)
 }
 
+/// The longest side an alarm picture may claim; a camera snapshot is far smaller.
+const MAX_PICTURE_SIDE: u32 = 4096;
+/// The most memory the decoder may use for one alarm picture.
+const MAX_PICTURE_ALLOC: u64 = 64 * 1024 * 1024;
+
+/// Decodes bridge-supplied picture bytes with size limits, so a tiny file that claims a huge
+/// image cannot make the app allocate gigabytes.
+fn decode_limited(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_PICTURE_SIDE);
+    limits.max_image_height = Some(MAX_PICTURE_SIDE);
+    limits.max_alloc = Some(MAX_PICTURE_ALLOC);
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(limits);
+    reader.decode()
+}
+
 /// Decodes an alarm picture (JPEG or PNG bytes) and saves it like
 /// [`save_toast_preview`]. Returns `None` for empty or undecodable bytes, so the
 /// caller falls back to the text toast.
@@ -151,7 +168,7 @@ pub fn save_toast_image(
     if image.bytes.is_empty() {
         return None;
     }
-    let decoded = match image::load_from_memory(&image.bytes) {
+    let decoded = match decode_limited(&image.bytes) {
         Ok(img) => img.to_rgb8(),
         Err(e) => {
             tracing::debug!(error = %e, "alarm picture did not decode; text toast");
@@ -492,6 +509,28 @@ mod tests {
         assert_eq!((saved.width(), saved.height()), (320, 180));
         let xml = toast_xml("Cam", "Motion", "", Some(&path));
         assert!(xml.contains(&format!("<image src=\"{}\"/>", path.display())));
+    }
+
+    #[test]
+    fn a_picture_with_oversized_dimensions_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("toast-cache");
+        let png = |w: u32, h: u32| {
+            let img = image::GrayImage::new(w, h);
+            let mut out = Vec::new();
+            img.write_with_encoder(image::codecs::png::PngEncoder::new(&mut out))
+                .unwrap();
+            out
+        };
+        // The limit is 4096 on each side: a wider or taller picture is dropped, the edge passes.
+        for (w, h) in [(4097, 8), (8, 4097)] {
+            assert_eq!(
+                save_toast_image(&cache, "big", &picture(png(w, h))),
+                None,
+                "{w}x{h}"
+            );
+        }
+        assert!(save_toast_image(&cache, "edge", &picture(png(4096, 8))).is_some());
     }
 
     #[test]
