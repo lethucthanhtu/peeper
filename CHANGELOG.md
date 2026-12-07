@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - EZVIZ image flip: the cloud write now names the flip style (180 degrees by default, or the style the camera reports), which the cloud most likely rejected as an incorrect parameter without it. If the cloud still refuses it, Peeper tries the older flip call once, and skips it when the camera already has the requested state. A refused flip now logs the cloud's masked reason. Imou cameras that report the flip as unsupported now say so instead of showing a raw error.
 - The camera tile **More** menu has proper padding around its items, and its headings, switches, sliders and quick controls now line up with the action rows, so **Edit detection area…** no longer looks out of place.
 - In **Settings > MCP**, each Copy button now sits in the top-right corner of its snippet block, like a code block's copy button, and **Reveal**, **Copy token** and **Regenerate** no longer touch.
+- Orca can now connect to Peeper's MCP. Orca refused a server added by URL alone ("This app isn't supported yet"): it probes without a token, gets 401 and finds no OAuth sign-in. **Settings > MCP > Connect an AI app** now has an **Orca** setup to paste into Orca's **Add a server**, with the `Authorization: Bearer <token>` header (replace `<token>` with **Copy token**). Orca keeps the token in its own credential store. See `docs/mcp.md`.
 
 ## [0.5.11] - 2026-12-07
 

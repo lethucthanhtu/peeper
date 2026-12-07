@@ -579,6 +579,7 @@ define_keys! {
     McpHttpCursor,
     McpCodex,
     McpGemini,
+    McpOrca,
     McpDesktopTitle,
     McpDesktopInstall,
     McpDesktopStep1,

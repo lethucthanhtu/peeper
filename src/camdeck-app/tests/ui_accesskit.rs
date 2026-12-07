@@ -3432,7 +3432,7 @@ fn edit_detection_area_row_lines_up_with_the_other_menu_rows() {
 
 // ---- #16 copy button in block ----
 
-/// The Connect panel (six setups plus the URL block) on its own, wide enough for one line each.
+/// The Connect panel (seven setups plus the URL block) on its own, wide enough for one line each.
 fn connect_panel_16() -> Harness<'static> {
     use camdeck_app::ui::mcp_connect::{self, DesktopInstall};
 
@@ -3441,7 +3441,7 @@ fn connect_panel_16() -> Harness<'static> {
         PathBuf::from("no-such-dir/peeper.mcpb"),
     );
     let mut harness = Harness::builder()
-        .with_size(egui::vec2(760.0, 1800.0))
+        .with_size(egui::vec2(760.0, 2000.0))
         .allow_missing_glyphs()
         .with_context_setup(install_app_look)
         .build_ui(move |ui| mcp_connect::panel(ui, 50123, &desktop));
@@ -3639,4 +3639,33 @@ fn every_separator_in_the_tile_more_menu_has_the_same_width() {
             "separators differ in width: {spans:?}"
         );
     }
+}
+
+/// Connect Orca: the panel shows the Orca step with its own named copy button, next to the others.
+#[test]
+fn the_connect_panel_has_a_connect_orca_entry_with_its_copy_button() {
+    use camdeck_app::ui::mcp_connect::{self, DesktopInstall};
+
+    let _restore = setup_english_dark();
+    let desktop = DesktopInstall::new(
+        FakeOpener::new(false),
+        PathBuf::from("no-such-dir/peeper.mcpb"),
+    );
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 2000.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui(move |ui| mcp_connect::panel(ui, 50123, &desktop));
+    harness.run();
+
+    let caption = i18n::t(Key::McpOrca);
+    assert!(caption.starts_with("Orca:"), "{caption}");
+    let _ = harness.get_by_label(caption);
+    assert_eq!(
+        harness
+            .query_all_by_role_and_label(Role::Button, &i18n::copy_what(caption))
+            .count(),
+        1,
+        "the Orca step has one copy button named after it"
+    );
 }

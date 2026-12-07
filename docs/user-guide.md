@@ -726,7 +726,7 @@ as usual, so the window never disappears with no way back.
 
 ## AI agents (MCP)
 
-Peeper can let an AI app such as Claude Code, Codex, Claude Desktop, Cursor or Gemini CLI look at
+Peeper can let an AI app such as Claude Code, Codex, Claude Desktop, Cursor, Gemini CLI or Orca look at
 your cameras and, if you allow it, control Peeper. It is off by default. Turn it on in
 **Settings > MCP**: **Allow AI agents (MCP)** opens a local port on this PC and gives read-only
 tools (camera list, pictures, alarms, status). **Let AI agents control Peeper** adds actions (open
@@ -773,7 +773,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **About Peeper...** | Opens the About dialog. |
 | **MCP** | **Allow AI agents (MCP)** | Off by default. Opens a local port so a connected AI app can read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). Shows the address, the token (**Copy token**, **Regenerate**) and **New port**. |
 | | **Let AI agents control Peeper** | Off by default; needs the switch above. Lets an AI app change things in Peeper. |
-| | **Connect an AI app** | Ready-to-copy setup for Claude Code, Codex, Cursor, VS Code and Gemini CLI, and **Install in Claude Desktop**. See [Peeper and AI agents](mcp.md). |
+| | **Connect an AI app** | Ready-to-copy setup for Claude Code, Codex, Cursor, VS Code, Gemini CLI and Orca, and **Install in Claude Desktop**. For Orca, paste the setup with its `Authorization` header; the URL alone does not work. See [Peeper and AI agents](mcp.md). |
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
 | | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
