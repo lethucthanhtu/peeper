@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 camdeck-core.workspace = true
+getrandom.workspace = true
 hex.workspace = true
 quick-xml.workspace = true
 secrecy.workspace = true
