@@ -47,7 +47,7 @@ use crate::proto::methods::{
     PlaybackListResult, PlaybackOpenParams, PresetGoto, PresetsList, PtzMoveParams, PtzPointParams,
     SecretValue, SessionParams, SettingKey, SettingResult, SettingValue, SettingsGetParams,
     SettingsSetParams, SnapshotGetParams, SnapshotGetResult, StorageResult, StreamEnded,
-    StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm, WireCodec, WireDevice,
+    StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm, WireAuth, WireCodec, WireDevice,
 };
 
 /// The login steps and fields [`BridgeProvider`]'s login methods deal in.
@@ -728,6 +728,8 @@ pub struct BridgeDevice {
     inner: Arc<Inner>,
     id: DeviceId,
     wire_id: String,
+    /// The owning account, for checking the credential refs the bridge names.
+    account_id: String,
     info: DeviceInfo,
     caps: Capabilities,
     /// The wire flags, for `settings.get` / `settings.set` checks.
@@ -746,6 +748,7 @@ impl BridgeDevice {
             inner,
             id,
             wire_id: d.id,
+            account_id: d.account_id,
             info,
             caps,
             controls: d.capabilities.controls,
@@ -1344,6 +1347,47 @@ impl BridgeDevice {
         })
     }
 
+    /// True when `r` is a secret the core wrote for this device's account: under this
+    /// bridge's prefix and listed in the account's saved refs. The bridge is untrusted, so any
+    /// other ref (the MCP token, another bridge's or account's secret) must not be dereferenced.
+    fn owns_credential_ref(&self, r: &str) -> bool {
+        let bridge = &self.inner.bridge_id;
+        r.strip_prefix("bridge/")
+            .and_then(|rest| rest.strip_prefix(bridge.as_str()))
+            .is_some_and(|rest| rest.starts_with('/'))
+            && self.inner.accounts.accounts(bridge).iter().any(|a| {
+                a.account_id == self.account_id && a.credential_refs.iter().any(|x| x == r)
+            })
+    }
+
+    /// The URL credentials of a stream descriptor. An empty `auth` maps to `None`; a
+    /// `credentialRef` the account does not own is a faulty bridge, restarted like one that
+    /// puts userinfo in the URL.
+    fn map_auth(&self, a: WireAuth) -> Result<Option<RtspAuth>, Error> {
+        let secret = if let Some(r) = a.credential_ref {
+            if !self.owns_credential_ref(&r) {
+                // The ref text is the bridge's, so it stays out of the log.
+                tracing::warn!(bridge = %self.inner.bridge_id, "stream open credential ref is not owned; restarting bridge");
+                self.inner.sup.restart();
+                return Err(Error::Internal(
+                    "bridge returned a credential ref the account does not own".into(),
+                ));
+            }
+            AuthSecret::Ref(CredentialRef::new(r))
+        } else {
+            let Some(secret) = a.secret else {
+                return Ok(None);
+            };
+            let s = SecretString::from(secret.secret);
+            self.inner.sup.redactor().add_secret(&s);
+            AuthSecret::Ephemeral(s)
+        };
+        Ok(Some(RtspAuth {
+            username: a.username,
+            secret,
+        }))
+    }
+
     fn map_open_result(
         &self,
         res: StreamOpenResult,
@@ -1372,19 +1416,10 @@ impl BridgeDevice {
             ));
         }
         let url = RtspUrl::parse(&res.url)?;
-        let auth = res.auth.and_then(|a| {
-            let secret = if let Some(r) = a.credential_ref {
-                AuthSecret::Ref(CredentialRef::new(r))
-            } else {
-                let s = SecretString::from(a.secret?.secret);
-                self.inner.sup.redactor().add_secret(&s);
-                AuthSecret::Ephemeral(s)
-            };
-            Some(RtspAuth {
-                username: a.username,
-                secret,
-            })
-        });
+        let auth = match res.auth {
+            Some(a) => self.map_auth(a)?,
+            None => None,
+        };
         let expires_at = match res.expires_at.as_deref() {
             Some(s) => Some(
                 parse_rfc3339(s)
@@ -2325,8 +2360,6 @@ mod tests {
 
     // ---- a scripted in-process bridge, for the tests that need a live `Inner` ----
 
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     use crate::host::inproc::{InProcSpawner, ServeFn};
     use crate::host::manifest::{LoginKind, Manifest, ProtocolRange};
     use crate::host::supervisor::{Supervisor, SupervisorTuning};
@@ -2336,13 +2369,13 @@ mod tests {
     /// A secret store that records what is asked of it and holds nothing.
     #[derive(Default)]
     struct RecordingStore {
-        gets: AtomicUsize,
+        gets: Mutex<Vec<String>>,
         sets: Mutex<Vec<String>>,
     }
 
     impl SecretStore for RecordingStore {
-        fn get(&self, _r: &CredentialRef) -> Result<SecretString, SecretError> {
-            self.gets.fetch_add(1, Ordering::SeqCst);
+        fn get(&self, r: &CredentialRef) -> Result<SecretString, SecretError> {
+            self.gets.lock().unwrap().push(r.as_str().to_owned());
             Err(SecretError::NotFound)
         }
 
@@ -2384,6 +2417,7 @@ mod tests {
     struct Rig {
         provider: BridgeProvider,
         store: Arc<RecordingStore>,
+        accounts: Arc<InMemoryBridgeAccounts>,
         _dir: tempfile::TempDir,
     }
 
@@ -2424,6 +2458,7 @@ mod tests {
         Rig {
             provider,
             store,
+            accounts,
             _dir: dir,
         }
     }
@@ -2480,5 +2515,116 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    fn device(rig: &Rig, account: &str) -> BridgeDevice {
+        let wire: WireDevice = serde_json::from_value(serde_json::json!({
+            "id": "fake:cam-1",
+            "accountId": account,
+            "name": "Cam",
+            "online": true
+        }))
+        .unwrap();
+        BridgeDevice::new(rig.provider.inner.clone(), wire).unwrap()
+    }
+
+    fn open_result(credential_ref: &str) -> StreamOpenResult {
+        serde_json::from_value(serde_json::json!({
+            "sessionId": "s1",
+            "kind": "rtsp",
+            "url": "rtsp://192.0.2.10:554/live",
+            "auth": {"username": "u", "credentialRef": credential_ref},
+            "codec": "h264"
+        }))
+        .unwrap()
+    }
+
+    fn save_account(rig: &Rig, account: &str, refs: &[&str]) {
+        rig.accounts
+            .save_account(
+                "fake",
+                BridgeAccountMeta {
+                    account_id: account.to_owned(),
+                    display_name: account.to_owned(),
+                    credential_refs: refs.iter().map(|r| (*r).to_owned()).collect(),
+                },
+            )
+            .unwrap();
+    }
+
+    fn open(dev: &BridgeDevice, credential_ref: &str) -> Result<StreamSession, Error> {
+        dev.map_open_result(
+            open_result(credential_ref),
+            "pipe".into(),
+            1,
+            CapabilityKind::Live,
+        )
+    }
+
+    #[tokio::test]
+    async fn stream_open_refuses_a_credential_ref_the_account_does_not_own() {
+        let rig = rig();
+        save_account(&rig, "acc-1", &["bridge/fake/acc-1/token"]);
+        save_account(&rig, "acc-2", &["bridge/fake/acc-2/token"]);
+        let dev = device(&rig, "acc-1");
+        let mut state = rig.provider.inner.sup.state();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.wait_for(|s| *s == BridgeState::Running),
+        )
+        .await
+        .expect("bridge starts")
+        .unwrap();
+
+        // The first refusal also restarts the bridge, as the userinfo refusal does.
+        let first = open(&dev, "mcp/http-token");
+        assert!(matches!(first, Err(Error::Internal(_))), "{first:?}");
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.wait_for(|s| *s != BridgeState::Running),
+        )
+        .await
+        .expect("bridge is restarted")
+        .unwrap();
+
+        for foreign in [
+            "bridge/other/acc/x",
+            // Right bridge but never written by the core.
+            "bridge/fake/acc-1/other",
+            // Another account's secret.
+            "bridge/fake/acc-2/token",
+            "",
+        ] {
+            let r = open(&dev, foreign);
+            assert!(matches!(r, Err(Error::Internal(_))), "{foreign:?}: {r:?}");
+        }
+        // The supervisor replays the account's own refs after the restart; no other ref is read.
+        let read = rig.store.gets.lock().unwrap().clone();
+        assert!(
+            read.iter()
+                .all(|r| r == "bridge/fake/acc-1/token" || r == "bridge/fake/acc-2/token"),
+            "{read:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_open_keeps_a_credential_ref_the_account_owns() {
+        let rig = rig();
+        save_account(&rig, "acc-1", &["bridge/fake/acc-1/token"]);
+        let dev = device(&rig, "acc-1");
+        let session = open(&dev, "bridge/fake/acc-1/token").unwrap();
+        let SourceDescriptor::Rtsp {
+            auth:
+                Some(RtspAuth {
+                    secret: AuthSecret::Ref(r),
+                    ..
+                }),
+            ..
+        } = session.source
+        else {
+            panic!("expected an RTSP source with a credential ref");
+        };
+        assert_eq!(r.as_str(), "bridge/fake/acc-1/token");
+        assert!(rig.store.gets.lock().unwrap().is_empty());
     }
 }
