@@ -105,6 +105,10 @@ pub enum Icon {
     Leaf,
     /// The same leaf filled: Eco mode is on. The shape, not only the colour, tells the state.
     LeafFilled,
+    /// A push pin: a More-menu action that is not on the hover bar.
+    Pin,
+    /// The same pin filled: the action is pinned to the hover bar.
+    PinFilled,
     /// Filled triangle: resume playback.
     Play,
     /// Two bars: pause playback.
@@ -739,6 +743,26 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             if icon == Icon::Leaf {
                 line(&[(4.5, 11.5), (11.0, 5.0)]);
             }
+        }
+        Icon::Pin | Icon::PinFilled => {
+            // A push pin: a cap, a body that widens to its collar, and the needle below.
+            let body: Vec<Pos2> = [
+                (6.0, 2.5),
+                (10.0, 2.5),
+                (10.0, 6.5),
+                (12.0, 9.5),
+                (4.0, 9.5),
+                (6.0, 6.5),
+            ]
+            .iter()
+            .map(|&(x, y)| p(x, y))
+            .collect();
+            if icon == Icon::PinFilled {
+                painter.add(egui::Shape::convex_polygon(body.clone(), fg, Stroke::NONE));
+            }
+            painter.add(egui::Shape::closed_line(body, st));
+            line(&[(5.0, 2.5), (11.0, 2.5)]);
+            line(&[(8.0, 9.5), (8.0, 14.5)]);
         }
         Icon::Sun => {
             painter.circle_stroke(p(8.0, 8.0), 3.0 * s, st);

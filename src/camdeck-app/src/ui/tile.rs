@@ -790,6 +790,53 @@ pub fn set_actions_pinned(ctx: &egui::Context, id: &DeviceId, pinned: bool) {
     ctx.data_mut(|d| d.insert_temp(pinned_id(id), pinned));
 }
 
+/// The key of the rect of a tile's pinned speaker button.
+fn volume_rect_id(id: &DeviceId) -> egui::Id {
+    egui::Id::unique(("camdeck.tile.volume_rect", id))
+}
+
+/// Records where the tile's pinned speaker is drawn this frame (`None`: not shown), so a scroll
+/// over it (its volume) does not also zoom the video. The rest of the bar ignores the wheel, so
+/// a scroll there still zooms.
+pub fn set_volume_rect(ctx: &egui::Context, id: &DeviceId, rect: Option<Rect>) {
+    ctx.data_mut(|d| {
+        if let Some(r) = rect {
+            d.insert_temp(volume_rect_id(id), r);
+        } else {
+            d.remove::<Rect>(volume_rect_id(id));
+        }
+    });
+}
+
+/// Whether `pos` is on the tile's pinned speaker as last drawn.
+pub fn over_volume(ctx: &egui::Context, id: &DeviceId, pos: Option<egui::Pos2>) -> bool {
+    let Some(pos) = pos else { return false };
+    ctx.data(|d| d.get_temp::<Rect>(volume_rect_id(id)))
+        .is_some_and(|r| r.contains(pos))
+}
+
+/// Seconds before the bar reads a pinned quick control again whose state is still unknown (the
+/// last read failed or has not answered).
+pub const PIN_READ_RETRY: f64 = 30.0;
+
+/// Whether the bar should read the pinned quick controls of `id` now, because their state is
+/// unknown: the first time, again after [`PIN_READ_RETRY`] seconds, and right away once the
+/// camera's quick state was forgotten (`epoch` is [`crate::quick::QuickState::epoch`]).
+pub fn read_due(ctx: &egui::Context, id: &DeviceId, epoch: u64) -> bool {
+    let key = egui::Id::unique(("camdeck.tile.pin_read", id));
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| {
+        let due = match d.get_temp::<(u64, f64)>(key) {
+            Some((e, at)) => e != epoch || now - at >= PIN_READ_RETRY,
+            None => true,
+        };
+        if due {
+            d.insert_temp(key, (epoch, now));
+        }
+        due
+    })
+}
+
 const CHIP_H: f32 = 20.0;
 const CHIP_PAD: f32 = 7.0;
 const CHIP_GAP: f32 = 6.0;
@@ -2398,6 +2445,49 @@ mod tests {
         assert!(!actions_pinned(&ctx, &b));
         set_actions_pinned(&ctx, &a, false);
         assert!(!actions_pinned(&ctx, &a));
+    }
+
+    #[test]
+    fn only_the_speaker_blocks_the_scroll_zoom() {
+        let ctx = egui::Context::default();
+        let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+        let r = Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(20.0, 20.0));
+        let (on, off) = (egui::pos2(20.0, 20.0), egui::pos2(50.0, 20.0));
+        assert!(!over_volume(&ctx, &a, Some(on)));
+        set_volume_rect(&ctx, &a, Some(r));
+        assert!(over_volume(&ctx, &a, Some(on)));
+        assert!(!over_volume(&ctx, &a, Some(off)));
+        assert!(!over_volume(&ctx, &a, None));
+        assert!(!over_volume(&ctx, &b, Some(on)));
+        set_volume_rect(&ctx, &a, None);
+        assert!(!over_volume(&ctx, &a, Some(on)));
+    }
+
+    #[test]
+    fn an_unknown_pin_state_is_read_again_after_a_while_or_once_forgotten() {
+        let ctx = egui::Context::default();
+        let at = |t: f64| {
+            crate::ui::theme::run_headless(
+                &ctx,
+                egui::RawInput {
+                    time: Some(t),
+                    ..Default::default()
+                },
+                |_| {},
+            );
+        };
+        let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+        at(1.0);
+        assert!(read_due(&ctx, &a, 0));
+        assert!(!read_due(&ctx, &a, 0));
+        assert!(read_due(&ctx, &b, 0));
+        at(1.0 + PIN_READ_RETRY - 1.0);
+        assert!(!read_due(&ctx, &a, 0));
+        // The camera's quick state was forgotten: read now.
+        assert!(read_due(&ctx, &a, 1));
+        assert!(!read_due(&ctx, &a, 1));
+        at(1.0 + 2.0 * PIN_READ_RETRY);
+        assert!(read_due(&ctx, &a, 1));
     }
 
     #[test]

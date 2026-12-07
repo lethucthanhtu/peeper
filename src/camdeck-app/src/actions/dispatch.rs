@@ -13,6 +13,7 @@ use camdeck_core::ids::DeviceId;
 use super::{ActionId, Chord, Keymap, Trigger};
 use crate::gamepad::mapping::Action as PadAction;
 use crate::state::{AppState, Msg};
+use crate::ui::audio::MoreMenu;
 use crate::ui::pad;
 
 /// What [`run`] reads.
@@ -20,6 +21,9 @@ pub struct View<'a> {
     pub state: &'a AppState,
     /// The selected tile.
     pub selected: Option<&'a DeviceId>,
+    /// The More menu of the camera the actions go to, with its id. A camera action (quick
+    /// control, preset schedule, device sheet) only reaches a camera whose menu offers it.
+    pub menu: Option<&'a (DeviceId, MoreMenu)>,
 }
 
 /// What an action does.
@@ -92,8 +96,45 @@ pub fn run(a: ActionId, v: &View<'_>) -> Out {
         | ActionId::PtzZoomOut => {}
         ActionId::Eco => out.msgs.push(Msg::SetEco(!state.settings.eco)),
         ActionId::Settings => out.msgs.push(Msg::OpenSettings),
+        ActionId::QuickPrivacy
+        | ActionId::QuickTracking
+        | ActionId::QuickAlarmLight
+        | ActionId::QuickImageFlip
+        | ActionId::QuickStatusLed
+        | ActionId::QuickSiren
+        | ActionId::PresetSchedule
+        | ActionId::DeviceSheet => {
+            if let (Some((_, id)), Some((of, menu))) = (target, v.menu)
+                && id == *of
+            {
+                out.msgs.extend(on_camera(a, state, &id, menu));
+            }
+        }
     }
     out
+}
+
+/// The messages of a pinnable action on camera `id`, whose More menu is `menu`: what a pinned
+/// hover-bar button and a shortcut both send. An action the menu does not offer (a siren on a
+/// camera without one) sends nothing. A quick control flips from its last known state (off when not
+/// read yet; the bar keeps re-reading it while unknown). Turning the siren on only asks for
+/// confirmation, as in the More menu.
+pub fn on_camera(a: ActionId, state: &AppState, id: &DeviceId, menu: &MoreMenu) -> Vec<Msg> {
+    use crate::maintenance::MaintMsg;
+    use crate::quick::QuickMsg;
+    if !crate::ui::pins::offered(a, menu) {
+        return Vec::new();
+    }
+    if let Some(c) = a.quick_control() {
+        let on = state.quick.get(id, c).unwrap_or(false);
+        return vec![Msg::Quick(QuickMsg::Set(id.clone(), c, !on))];
+    }
+    match a {
+        ActionId::Mute => vec![Msg::ToggleAudio(id.clone())],
+        ActionId::PresetSchedule => vec![Msg::OpenPresetSchedule(id.clone())],
+        ActionId::DeviceSheet => vec![Msg::Maint(MaintMsg::Open(id.clone()))],
+        _ => Vec::new(),
+    }
 }
 
 /// The keyboard side, kept in `UiState`.
@@ -108,6 +149,8 @@ pub struct KeyState {
     pub search: bool,
     /// A key went down this frame, whether or not a shortcut took it. Fullscreen wakes on it.
     pub activity: bool,
+    /// The More menu of the camera shortcuts act on, set by the grid each frame.
+    pub menu: Option<(DeviceId, MoreMenu)>,
 }
 
 impl KeyState {
@@ -238,6 +281,7 @@ pub fn frame(
             &View {
                 state,
                 selected: selected.as_ref(),
+                menu: keys.menu.as_ref(),
             },
         );
         msgs.extend(out.msgs);
@@ -301,6 +345,7 @@ mod tests {
                 &View {
                     state: st,
                     selected: sel,
+                    menu: None,
                 },
             )
         };
@@ -330,11 +375,124 @@ mod tests {
     }
 
     #[test]
+    fn camera_actions_reach_the_selected_camera() {
+        use camdeck_core::caps::QuickControl;
+
+        use crate::maintenance::MaintMsg;
+        use crate::quick::QuickMsg;
+        let (a, b, mut st) = two();
+        let menu = (b.clone(), every_camera_action());
+        let v = |st: &AppState, act| {
+            run(
+                act,
+                &View {
+                    state: st,
+                    selected: Some(&b),
+                    menu: Some(&menu),
+                },
+            )
+        };
+        let out = v(&st, ActionId::QuickPrivacy);
+        assert!(matches!(
+            out.msgs.as_slice(),
+            [Msg::Quick(QuickMsg::Set(id, QuickControl::Privacy, true))] if *id == b
+        ));
+        // A control known to be on turns off.
+        st.quick
+            .update(QuickMsg::Read(b.clone(), QuickControl::Privacy, Some(true)));
+        let out = v(&st, ActionId::QuickPrivacy);
+        assert!(matches!(
+            out.msgs.as_slice(),
+            [Msg::Quick(QuickMsg::Set(_, QuickControl::Privacy, false))]
+        ));
+        let out = v(&st, ActionId::QuickSiren);
+        assert!(matches!(
+            out.msgs.as_slice(),
+            [Msg::Quick(QuickMsg::Set(_, QuickControl::Siren, true))]
+        ));
+        let out = v(&st, ActionId::PresetSchedule);
+        assert!(matches!(out.msgs.as_slice(), [Msg::OpenPresetSchedule(id)] if *id == b));
+        let out = v(&st, ActionId::DeviceSheet);
+        assert!(matches!(out.msgs.as_slice(), [Msg::Maint(MaintMsg::Open(id))] if *id == b));
+        // No camera: nothing happens.
+        let empty = state_with(&[], false);
+        let out = run(
+            ActionId::DeviceSheet,
+            &View {
+                state: &empty,
+                selected: None,
+                menu: None,
+            },
+        );
+        assert!(out.msgs.is_empty());
+        assert!(matches!(
+            on_camera(ActionId::Mute, &st, &a, &menu.1).as_slice(),
+            [Msg::ToggleAudio(id)] if *id == a
+        ));
+    }
+
+    /// A More menu that offers every pinnable action.
+    fn every_camera_action() -> MoreMenu {
+        MoreMenu {
+            quick: camdeck_core::caps::QuickControl::ALL.to_vec(),
+            device: true,
+            preset_schedule: true,
+            ..MoreMenu::audio(crate::ui::audio::TileAudio::Ready)
+        }
+    }
+
+    #[test]
+    fn camera_actions_skip_a_camera_whose_menu_does_not_offer_them() {
+        use camdeck_core::caps::QuickControl;
+
+        use crate::quick::QuickMsg;
+        let (_, b, st) = two();
+        // A camera with privacy only: no siren, preset schedule, device sheet or audio.
+        let bare = (
+            b.clone(),
+            MoreMenu {
+                quick: vec![QuickControl::Privacy],
+                ..MoreMenu::default()
+            },
+        );
+        let view = View {
+            state: &st,
+            selected: Some(&b),
+            menu: Some(&bare),
+        };
+        for a in [
+            ActionId::QuickSiren,
+            ActionId::QuickTracking,
+            ActionId::PresetSchedule,
+            ActionId::DeviceSheet,
+        ] {
+            assert!(run(a, &view).msgs.is_empty(), "{a:?}");
+            assert!(on_camera(a, &st, &b, &bare.1).is_empty(), "{a:?}");
+        }
+        assert!(on_camera(ActionId::Mute, &st, &b, &bare.1).is_empty());
+        assert!(matches!(
+            run(ActionId::QuickPrivacy, &view).msgs.as_slice(),
+            [Msg::Quick(QuickMsg::Set(_, QuickControl::Privacy, true))]
+        ));
+        // A menu of another camera (selection moved this frame) offers nothing here.
+        let other = (DeviceId::lan("cam-9"), every_camera_action());
+        let view = View {
+            menu: Some(&other),
+            ..view
+        };
+        assert!(run(ActionId::QuickPrivacy, &view).msgs.is_empty());
+        // No menu known: nothing.
+        let view = View { menu: None, ..view };
+        assert!(run(ActionId::DeviceSheet, &view).msgs.is_empty());
+    }
+
+    #[test]
     fn camera_actions_without_a_focused_camera_do_nothing() {
         let (_, _, st) = two();
         let view = View {
             state: &st,
             selected: None,
+            menu: None,
         };
         for a in [
             ActionId::Snapshot,
@@ -353,6 +511,7 @@ mod tests {
             View {
                 state: st,
                 selected: sel,
+                menu: None,
             }
         }
         let out = run(ActionId::FocusNext, &view(&st, None));
@@ -493,7 +652,7 @@ mod tests {
             let mut map = Keymap::default();
             map.bind(ActionId::Snapshot, Chord::ctrl(Key::ArrowUp));
             map.bind(ActionId::Talk, Chord::key(Key::Space));
-            map.to_config()
+            map.to_config(&Default::default())
         };
         let rig = Rig::new();
         rig.popup.set(true);
@@ -552,7 +711,7 @@ mod tests {
         st.settings.shortcuts = {
             let mut map = Keymap::default();
             map.bind(ActionId::Talk, Chord::key(Key::T));
-            map.to_config()
+            map.to_config(&Default::default())
         };
         let rig = Rig::new();
         *rig.sel.borrow_mut() = Some(a.clone());
@@ -574,7 +733,7 @@ mod tests {
         let (_, _, mut st) = two();
         let mut map = Keymap::default();
         rebind(&mut map);
-        st.settings.shortcuts = map.to_config();
+        st.settings.shortcuts = map.to_config(&Default::default());
         st
     }
 

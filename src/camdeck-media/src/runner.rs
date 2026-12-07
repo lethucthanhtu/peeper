@@ -1018,6 +1018,7 @@ impl Runner {
         self.audio.reset_stream();
         // The home opener stays: a later reopen starts on the home stream again.
         if let PendingKind::Switch(Some(stream)) = p.kind {
+            tracing::info!(stream = ?stream, "live stream switched");
             self.stream = stream;
             if let Some(w) = self.want.as_mut() {
                 w.next_at = None;

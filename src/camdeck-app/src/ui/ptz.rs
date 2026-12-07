@@ -2044,7 +2044,7 @@ mod tests {
         let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
         let mut map = Keymap::default();
         map.bind(ActionId::PtzLeft, Chord::key(egui::Key::J));
-        state.settings.shortcuts = map.to_config();
+        state.settings.shortcuts = map.to_config(&Default::default());
         let id = DeviceId::bridge("ezviz", "FAKE0000001");
         let caps = Capabilities {
             ptz: Some(PtzCaps {

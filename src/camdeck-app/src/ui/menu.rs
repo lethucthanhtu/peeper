@@ -190,12 +190,44 @@ pub fn item(ui: &mut egui::Ui, label: &str) -> egui::Response {
 /// focus draws the focus ring. A long label is cut with an ellipsis and shown whole on hover.
 /// When disabled, both the label and the icon are dimmed.
 pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+    let enabled = ui.is_enabled();
+    row(ui, icon, label, None, || {
+        egui::WidgetInfo::labeled(egui::Role::MenuItem, enabled, label)
+    })
+}
+
+/// A menu row that pins an action to the hover bar: an [`action`] row with a trailing pin,
+/// filled while the action is pinned. Announced as a menu check box named `name` and checked
+/// while pinned, so a screen reader hears the same name before and after the click.
+pub fn pin_row(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    pinned: bool,
+    name: &str,
+) -> egui::Response {
+    let enabled = ui.is_enabled();
+    let pin = if pinned { Icon::PinFilled } else { Icon::Pin };
+    row(ui, icon, label, Some((pin, pinned)), || {
+        egui::WidgetInfo::selected(egui::Role::MenuItemCheckBox, enabled, pinned, name)
+    })
+}
+
+/// Draws an [`action`] row with an optional trailing icon (`strong` paints it in the text
+/// colour instead of the muted one).
+fn row(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    trailing: Option<(Icon, bool)>,
+    info: impl Fn() -> egui::WidgetInfo,
+) -> egui::Response {
     let p = theme::palette();
     let enabled = ui.is_enabled();
     let w = ui.available_width();
     let (rect, mut resp) =
         ui.allocate_exact_size(egui::vec2(w, size::MENU_ITEM_H), egui::Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, enabled, label));
+    resp.widget_info(info);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if enabled && (resp.hovered() || resp.has_focus()) {
@@ -220,11 +252,27 @@ pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
         );
         icons::paint(painter, icon_rect, icon, icon_fg);
         let text_left = icon_rect.right() + space::SM;
+        let mut text_right = rect.right() - size::MENU_ROW_INSET;
+        if let Some((t, strong)) = trailing {
+            let t_rect = egui::Rect::from_center_size(
+                egui::pos2(text_right - size::MENU_ICON / 2.0, rect.center().y),
+                egui::Vec2::splat(size::MENU_ICON),
+            );
+            let t_fg = if !enabled {
+                p.text_faint
+            } else if strong {
+                p.text
+            } else {
+                p.text_muted
+            };
+            icons::paint(painter, t_rect, t, t_fg);
+            text_right = t_rect.left() - space::SM;
+        }
         let galley = egui::WidgetText::from(RichText::new(label).size(text::BODY).color(fg))
             .into_galley(
                 ui,
                 Some(egui::TextWrapMode::Truncate),
-                (rect.right() - size::MENU_ROW_INSET - text_left).max(0.0),
+                (text_right - text_left).max(0.0),
                 egui::TextStyle::Body,
             );
         let pos = egui::pos2(text_left, rect.center().y - galley.size().y / 2.0);
