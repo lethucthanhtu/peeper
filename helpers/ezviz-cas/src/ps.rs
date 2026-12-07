@@ -62,6 +62,8 @@ pub struct PsDemux {
     video_hint: Option<VideoCodec>,
     audio_hint: Option<AudioCodec>,
     cur: Option<(Option<u64>, Vec<u8>)>,
+    /// The pending AU passed `MAX_AU`: its remaining PES packets are dropped with it.
+    au_overflow: bool,
     clock: Clock,
     last_us: u64,
     out: VecDeque<Unit>,
@@ -70,6 +72,9 @@ pub struct PsDemux {
 }
 
 const MAX_BUF: usize = 8 << 20;
+
+/// Largest video access unit built from PES packets sharing one PTS (or carrying none).
+const MAX_AU: usize = 16 << 20;
 
 impl PsDemux {
     /// `video`/`audio` come from the IMKH header when there is one; the PSM overrides them.
@@ -80,6 +85,7 @@ impl PsDemux {
             video_hint: video,
             audio_hint: audio,
             cur: None,
+            au_overflow: false,
             clock: Clock::default(),
             last_us: 0,
             out: VecDeque::new(),
@@ -133,7 +139,7 @@ impl PsDemux {
 
     fn finish_video(&mut self) {
         if let Some((pts, data)) = self.cur.take() {
-            if data.is_empty() {
+            if std::mem::take(&mut self.au_overflow) || data.is_empty() {
                 return;
             }
             let pts_us = pts.map_or(self.last_us, |p| self.clock.us(p));
@@ -245,9 +251,11 @@ impl PsDemux {
         };
         match (&mut self.cur, pts) {
             (Some((cur_pts, data)), Some(p)) if *cur_pts == Some(p) => {
-                data.extend_from_slice(payload)
+                append_au(data, payload, &mut self.au_overflow, &mut self.skipped)
             }
-            (Some((_, data)), None) => data.extend_from_slice(payload),
+            (Some((_, data)), None) => {
+                append_au(data, payload, &mut self.au_overflow, &mut self.skipped)
+            }
             _ => {
                 self.finish_video();
                 // A video AU is emitted one frame late, but audio is emitted at once: read the
@@ -274,6 +282,19 @@ impl PsDemux {
             pts_us,
             data: payload.to_vec(),
         });
+    }
+}
+
+/// Appends to the pending AU; past `MAX_AU` the AU is dropped (the rest of it with it).
+fn append_au(data: &mut Vec<u8>, payload: &[u8], overflow: &mut bool, skipped: &mut u64) {
+    if *overflow {
+        *skipped += payload.len() as u64;
+    } else if data.len() + payload.len() > MAX_AU {
+        *skipped += (data.len() + payload.len()) as u64;
+        *data = Vec::new();
+        *overflow = true;
+    } else {
+        data.extend_from_slice(payload);
     }
 }
 
@@ -515,5 +536,35 @@ mod tests {
         let mut c = Clock::default();
         assert_eq!(c.us((1 << 33) - 900), 0);
         assert_eq!(c.us(2700), 40_000);
+    }
+
+    /// Feeds ~20 MiB into one access unit; the pending AU must never pass 16 MiB.
+    fn assert_au_stays_bounded(first_pts: Option<u64>, follow_pts: Option<u64>) {
+        let mut d = PsDemux::new(Some(VideoCodec::H264), None);
+        let chunk = vec![0xaa; 60_000];
+        d.push(&pack());
+        d.push(&pes(0xe0, first_pts, &chunk));
+        for _ in 0..340 {
+            d.push(&pes(0xe0, follow_pts, &chunk));
+            let pending = d.cur.as_ref().map_or(0, |(_, data)| data.len());
+            assert!(pending <= 16 << 20, "pending AU grew to {pending} bytes");
+        }
+        d.flush();
+        let emitted = drain(&mut d);
+        assert!(
+            emitted.iter().all(|u| u.data.len() <= 16 << 20),
+            "an oversized AU was emitted"
+        );
+        assert!(d.skipped > 0, "the dropped bytes must be counted");
+    }
+
+    #[test]
+    fn same_pts_pes_cannot_grow_an_au_without_bound() {
+        assert_au_stays_bounded(Some(90_000), Some(90_000));
+    }
+
+    #[test]
+    fn pes_without_pts_cannot_grow_an_au_without_bound() {
+        assert_au_stays_bounded(Some(90_000), None);
     }
 }
