@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- UI polish to match the design rules: sidebar group names are no longer in capitals, long camera and group names show in full on hover, the layout switch, PTZ zoom, speed and preset buttons and the detection chips are easier to hit and work with screen readers, detection overlays stay readable over video in light mode, gamepad notices appear as normal notifications, and fullscreen bars fade faster.
+
 ### Fixed
 - Detection no longer keeps a preset-specific area after the camera is observed at another saved PTZ position or after an unexplained global scene jump. LAN ONVIF cameras that report position are observed without sending movement commands; unsupported positions remain unknown.
 

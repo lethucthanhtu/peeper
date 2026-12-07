@@ -19,7 +19,7 @@ use super::grid::OverlayCtx;
 use super::icons::{self, Icon};
 use super::menu;
 use super::modal;
-use super::theme::{self, color, radius, space, text};
+use super::theme::{self, color, radius, size, space, text};
 use super::zoom::{TileZoom, screen_to_video, video_to_screen};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg, PtzCmd};
@@ -234,6 +234,9 @@ struct PtzMemory {
     last_point_at: Option<Duration>,
     /// Active fading marker for the last tap-to-point click.
     marker: Option<PointMarker>,
+    /// Keyboard focus was inside the PTZ chrome last frame. A widget that is not drawn cannot
+    /// hold focus, so the chrome stays drawn while this is set.
+    chrome_focused: bool,
 }
 
 /// Typed PTZ UI state owned by the app.
@@ -247,6 +250,19 @@ impl PtzState {
     pub fn retain(&mut self, keep: impl Fn(&DeviceId) -> bool) {
         self.tiles.retain(|id, _| keep(id));
     }
+}
+
+/// Whether the PTZ chrome is drawn. Besides the pointer, it stays while a move runs, while the
+/// presets popup is open, while the tile has keyboard focus (so Tab can reach it) and while
+/// focus is inside the chrome itself (ui-dna 3.1: controls stay while focused).
+fn chrome_visible(
+    hovered: bool,
+    tile_focused: bool,
+    moving: bool,
+    presets_open: bool,
+    focus_inside: bool,
+) -> bool {
+    hovered || tile_focused || moving || presets_open || focus_inside
 }
 
 /// PTZ overlay of one tile, drawn over the tile rect.
@@ -269,8 +285,15 @@ pub fn show(
     if !controls.tap_to_point {
         mem.point_mode = false;
     }
-    // Stay visible while a move runs or the presets popup is open, even if the pointer slid off the tile.
-    let show_chrome = tile.hovered || mem.last_sent.is_some() || mem.presets_open;
+    let show_chrome = chrome_visible(
+        tile.hovered,
+        tile.focused,
+        mem.last_sent.is_some(),
+        mem.presets_open,
+        mem.chrome_focused,
+    );
+    // Set when a widget of the chrome holds the keyboard focus this frame.
+    let mut focus_in = false;
 
     if mem.point_mode
         && let Some(vrect) = tile.video_rect
@@ -315,12 +338,15 @@ pub fn show(
 
     if controls.presets && show_chrome {
         let at = Rect::from_min_size(
-            egui::pos2(rect.min.x + space::SM, rect.max.y - 28.0 - space::SM),
-            egui::vec2(150.0, 28.0),
+            egui::pos2(
+                rect.min.x + space::SM,
+                rect.max.y - size::BUTTON_H_SM - space::SM,
+            ),
+            egui::vec2(PRESETS_W, size::BUTTON_H_SM),
         );
         let list = state.presets.get(id).map_or(&[][..], Vec::as_slice);
         let user_names = state.preset_names_for(id);
-        let (action, is_open) = ui
+        let out = ui
             .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
                 presets(
                     ui,
@@ -332,8 +358,9 @@ pub fn show(
                 )
             })
             .inner;
-        mem.presets_open = is_open;
-        match action {
+        mem.presets_open = out.open;
+        focus_in |= out.focused;
+        match out.action {
             Some(PresetAction::Goto(p)) => {
                 mem.last_preset = Some(p.id.clone());
                 msgs.push(preset_goto(id, p));
@@ -369,7 +396,7 @@ pub fn show(
         if controls.tap_to_point && (show_chrome || mem.point_mode) {
             let anchor_right = rect.max.x - space::MD;
             let anchor_bottom = rect.max.y - space::MD;
-            point_mode_pill(
+            focus_in |= point_mode_pill(
                 ui,
                 id,
                 rect,
@@ -378,6 +405,7 @@ pub fn show(
                 &mut mem.point_mode,
             );
         }
+        mem.chrome_focused = focus_in;
         return msgs;
     }
 
@@ -388,29 +416,30 @@ pub fn show(
     };
     let mut next_speed = speed_now;
     let held = if show_chrome {
-        keys.union(pad(
+        let (pad_held, pad_focused) = pad(
             ui,
             id,
             rect,
             speed_now,
             &mut next_speed,
             controls.tap_to_point.then_some(&mut mem.point_mode),
-        ))
+        );
+        focus_in |= pad_focused;
+        keys.union(pad_held)
     } else {
         if controls.tap_to_point && mem.point_mode {
-            let r = pad_radius(rect);
-            let pad_top = rect.max.y - space::MD - 2.0 * r;
-            point_mode_pill(
+            focus_in |= point_mode_pill(
                 ui,
                 id,
                 rect,
                 rect.max.x - space::MD,
-                pad_top - space::XS,
+                speed_row_bottom(pad_rect_of(rect)),
                 &mut mem.point_mode,
             );
         }
         keys
     };
+    mem.chrome_focused = focus_in;
 
     if (held != mem.held || speed_now != mem.speed) && velocity_for(held).is_some() {
         // A new direction or speed is sent at once, not at the next repeat.
@@ -463,8 +492,74 @@ pub fn pad_radius(tile: Rect) -> f32 {
     (tile.width().min(tile.height()) * 0.22).clamp(28.0, 48.0)
 }
 
+/// The square the round pad fills, in the bottom-right corner of the tile.
+fn pad_rect_of(tile: Rect) -> Rect {
+    let r = pad_radius(tile);
+    let centre = tile.max - egui::vec2(space::MD + r, space::MD + r);
+    Rect::from_center_size(centre, egui::vec2(2.0 * r, 2.0 * r))
+}
+
+/// Gap between a scrim pill's edge and the controls it holds (the 3 px Inset Rule).
+const PILL_INSET: f32 = 3.0;
+/// Side of one zoom button: the small-button hit target.
+const ZOOM_BTN: f32 = size::BUTTON_H_SM;
+
+/// The scrim pill that holds both zoom buttons, left of the pad and bottom-aligned with it.
+fn zoom_pill_rect(pad_rect: Rect) -> Rect {
+    let w = ZOOM_BTN + 2.0 * PILL_INSET;
+    let h = 2.0 * ZOOM_BTN + space::XXS + 2.0 * PILL_INSET;
+    Rect::from_min_size(
+        egui::pos2(pad_rect.min.x - space::SM - w, pad_rect.max.y - h),
+        egui::vec2(w, h),
+    )
+}
+
+/// The zoom-in (top) and zoom-out (bottom) button rects, inset by [`PILL_INSET`] in `pill`.
+fn zoom_button_rects(pill: Rect) -> (Rect, Rect) {
+    let inner = pill.shrink(PILL_INSET);
+    let side = egui::vec2(ZOOM_BTN, ZOOM_BTN);
+    (
+        Rect::from_min_size(inner.min, side),
+        Rect::from_min_size(egui::pos2(inner.min.x, inner.max.y - ZOOM_BTN), side),
+    )
+}
+
+/// Bottom edge of the speed and tap-to-point row: above the pad and above the (taller) zoom
+/// pill, so the row never covers either.
+fn speed_row_bottom(pad_rect: Rect) -> f32 {
+    pad_rect.min.y.min(zoom_pill_rect(pad_rect).min.y) - space::XS
+}
+
+/// Side of the check mark shown in the tap-to-point pill while it is on.
+const PILL_CHECK: f32 = 14.0;
+
+/// Size of a text pill: the content plus [`space::MD`] either side, at least one small button
+/// tall so it is a proper hit target.
+fn pill_size(content: Vec2) -> Vec2 {
+    egui::vec2(
+        content.x + 2.0 * space::MD,
+        (content.y + 2.0 * space::S6).max(size::BUTTON_H_SM),
+    )
+}
+
+/// Content size of the tap-to-point pill: the label, preceded by a check mark while on, so the
+/// ON state is not told by colour alone.
+fn point_pill_content(label: Vec2, on: bool) -> Vec2 {
+    if on {
+        egui::vec2(label.x + PILL_CHECK + space::XS, label.y.max(PILL_CHECK))
+    } else {
+        label
+    }
+}
+
+/// A pill of `size` whose right and bottom edges sit at `(right_x, bottom_y)`.
+fn pill_rect(right_x: f32, bottom_y: f32, size: Vec2) -> Rect {
+    Rect::from_min_size(egui::pos2(right_x - size.x, bottom_y - size.y), size)
+}
+
 /// The round pad, the zoom buttons, speed pill and optional tap-to-point toggle in the
-/// bottom-right corner of the tile; returns what is held this frame.
+/// bottom-right corner of the tile; returns what is held this frame and whether the keyboard
+/// focus sits on one of them.
 fn pad(
     ui: &mut egui::Ui,
     id: &DeviceId,
@@ -472,10 +567,10 @@ fn pad(
     speed_now: PtzSpeed,
     next_speed: &mut PtzSpeed,
     point_mode: Option<&mut bool>,
-) -> HeldKeys {
+) -> (HeldKeys, bool) {
     let r = pad_radius(tile);
-    let centre = tile.max - egui::vec2(space::MD + r, space::MD + r);
-    let pad_rect = Rect::from_center_size(centre, egui::vec2(2.0 * r, 2.0 * r));
+    let pad_rect = pad_rect_of(tile);
+    let centre = pad_rect.center();
     let resp = ui
         .interact(
             pad_rect,
@@ -484,6 +579,7 @@ fn pad(
         )
         .on_hover_text(i18n::ptz_pad());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, i18n::ptz_pad()));
+    let mut focused = resp.has_focus();
     let pressed = resp.is_pointer_button_down_on();
     let aim = ui
         .input(|i| i.pointer.interact_pos())
@@ -525,27 +621,20 @@ fn pad(
     }
     painter.circle_filled(centre, r * 0.12, color::PAD_DOT);
 
-    // Zoom buttons stacked left of the pad.
-    let side = 26.0;
-    let col_x = pad_rect.min.x - space::SM - side;
-    let zoom_in_rect = Rect::from_min_size(
-        egui::pos2(col_x, pad_rect.max.y - 2.0 * side - space::XS),
-        egui::vec2(side, side),
-    );
-    let zoom_out_rect = Rect::from_min_size(
-        egui::pos2(col_x, pad_rect.max.y - side),
-        egui::vec2(side, side),
-    );
+    // Zoom buttons stacked left of the pad, inset on one scrim pill (Inset Rule).
+    let zoom_pill = zoom_pill_rect(pad_rect);
+    painter.rect_filled(zoom_pill, CornerRadius::same(radius::CONTROL), color::SCRIM);
+    let (zoom_in_rect, zoom_out_rect) = zoom_button_rects(zoom_pill);
     for (at, icon, tip, zoom_in) in [
         (zoom_in_rect, Icon::Plus, i18n::ptz_zoom_in(), true),
         (zoom_out_rect, Icon::Minus, i18n::ptz_zoom_out(), false),
     ] {
-        painter.rect_filled(at, CornerRadius::same(radius::MD), color::SCRIM);
         let btn = ui
             .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                icons::button_on_dark(ui, icon, tip, true, false, side)
+                icons::button_on_dark(ui, icon, tip, true, false, ZOOM_BTN)
             })
             .inner;
+        focused |= btn.has_focus();
         let down = btn.is_pointer_button_down_on() || btn.clicked();
         if zoom_in {
             held.zoom_in = down;
@@ -557,13 +646,10 @@ fn pad(
     // Speed pill above the pad.
     let label = speed_now.label();
     let galley = painter.layout_no_wrap(label.to_owned(), theme::font(text::CAPTION), color::TEXT);
-    let pad_xy = egui::vec2(14.0, 6.0);
-    let pill = Rect::from_min_size(
-        egui::pos2(
-            pad_rect.max.x - galley.size().x - pad_xy.x,
-            pad_rect.min.y - galley.size().y - pad_xy.y - space::XS,
-        ),
-        galley.size() + pad_xy,
+    let pill = pill_rect(
+        pad_rect.max.x,
+        speed_row_bottom(pad_rect),
+        pill_size(galley.size()),
     );
     let tip = i18n::ptz_speed(label);
     let pr = ui
@@ -574,12 +660,13 @@ fn pad(
         )
         .on_hover_text(&tip);
     pr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
+    focused |= pr.has_focus();
     let bg = if pr.hovered() {
         color::BG_ACTIVE
     } else {
         color::SCRIM
     };
-    let rr = CornerRadius::same(radius::MD);
+    let rr = CornerRadius::same(radius::PILL);
     painter.rect_filled(pill, rr, bg);
     if pr.has_focus() {
         painter.rect_stroke(
@@ -589,17 +676,19 @@ fn pad(
             egui::StrokeKind::Inside,
         );
     }
-    painter.galley(pill.min + pad_xy * 0.5, galley, color::TEXT);
+    painter.galley(pill.center() - galley.size() / 2.0, galley, color::TEXT);
     if pr.clicked() {
         *next_speed = speed_now.next();
     }
     if let Some(on) = point_mode {
-        point_mode_pill(ui, id, tile, pill.min.x - space::XS, pill.max.y, on);
+        focused |= point_mode_pill(ui, id, tile, pill.min.x - space::XS, pill.max.y, on);
     }
-    held
+    (held, focused)
 }
 
 /// Compact toggle pill for tap-to-point PTZ mode, right-aligned to `(right_x, bottom_y)`.
+/// While on it shows a check mark before the label, so the state is not colour alone.
+/// Returns whether the keyboard focus sits on it.
 fn point_mode_pill(
     ui: &mut egui::Ui,
     id: &DeviceId,
@@ -607,7 +696,7 @@ fn point_mode_pill(
     right_x: f32,
     bottom_y: f32,
     on: &mut bool,
-) {
+) -> bool {
     let painter = ui.painter_at(tile);
     let label = i18n::ptz_point_mode();
     let fg = if *on {
@@ -616,13 +705,10 @@ fn point_mode_pill(
         color::TEXT
     };
     let galley = painter.layout_no_wrap(label.to_owned(), theme::font(text::CAPTION), fg);
-    let pad_xy = egui::vec2(14.0, 6.0);
-    let pill = Rect::from_min_size(
-        egui::pos2(
-            right_x - galley.size().x - pad_xy.x,
-            bottom_y - galley.size().y - pad_xy.y,
-        ),
-        galley.size() + pad_xy,
+    let pill = pill_rect(
+        right_x,
+        bottom_y,
+        pill_size(point_pill_content(galley.size(), *on)),
     );
     let tip = i18n::ptz_point_tip();
     let resp = ui
@@ -640,7 +726,7 @@ fn point_mode_pill(
         (false, true) => color::BG_ACTIVE,
         (false, false) => color::SCRIM,
     };
-    let rr = CornerRadius::same(radius::MD);
+    let rr = CornerRadius::same(radius::PILL);
     painter.rect_filled(pill, rr, bg);
     if resp.has_focus() {
         painter.rect_stroke(
@@ -650,10 +736,24 @@ fn point_mode_pill(
             egui::StrokeKind::Inside,
         );
     }
-    painter.galley(pill.min + pad_xy * 0.5, galley, fg);
+    let mut x = pill.min.x + space::MD;
+    if *on {
+        let at = Rect::from_center_size(
+            egui::pos2(x + PILL_CHECK / 2.0, pill.center().y),
+            egui::vec2(PILL_CHECK, PILL_CHECK),
+        );
+        icons::paint(&painter, at, Icon::Check, fg);
+        x += PILL_CHECK + space::XS;
+    }
+    painter.galley(
+        egui::pos2(x, pill.center().y - galley.size().y / 2.0),
+        galley,
+        fg,
+    );
     if resp.clicked() {
         *on = !*on;
     }
+    resp.has_focus()
 }
 
 /// Fading ring and crosshair painted where the user clicked in tap-to-point mode.
@@ -723,7 +823,10 @@ fn presets_title(
 
 /// Content width of the presets list and the side of its row buttons.
 const PRESET_LIST_W: f32 = menu::LIST_WIDTH + 24.0;
-const PRESET_ICON: f32 = 24.0;
+/// Side of a row button in the presets list: the small-button hit target.
+const PRESET_ICON: f32 = size::BUTTON_H_SM;
+/// Width of the closed presets dropdown over the video.
+const PRESETS_W: f32 = 150.0;
 
 enum PresetAction<'a> {
     Goto(&'a Preset),
@@ -732,7 +835,16 @@ enum PresetAction<'a> {
     Save { default_index: usize },
 }
 
-/// The presets dropdown, filled by wiring when the tile goes live; returns `(action, is_open)`.
+/// What the presets dropdown reports for one frame.
+struct PresetsOut<'a> {
+    action: Option<PresetAction<'a>>,
+    open: bool,
+    /// The keyboard focus sits on the closed dropdown button.
+    focused: bool,
+}
+
+/// The presets dropdown, filled by wiring when the tile goes live. The closed button sits on the
+/// video, so it uses the dark palette; the popup list keeps the active theme.
 /// Shows a muted placeholder while the list is empty, per-item rename/delete icons, and a
 /// "Save position" action at the bottom.
 fn presets<'a>(
@@ -742,93 +854,106 @@ fn presets<'a>(
     user_names: Option<&BTreeMap<String, String>>,
     chosen: Option<&PresetId>,
     was_open: bool,
-) -> (Option<PresetAction<'a>>, bool) {
+) -> PresetsOut<'a> {
     let mut action = None;
     let popup_h = modal::max_popup_height(ui.ctx().content_rect().height());
-    let combo = egui::ComboBox::from_id_salt(("camdeck.ptz.presets", id))
-        .selected_text(presets_title(list, user_names, chosen))
-        .height(popup_h)
-        .show_ui(ui, |ui| {
-            // One fixed width (the same as the other tile lists) so a long preset name is cut
-            // with an ellipsis instead of widening the popup past the window edge.
-            let width = menu::fit_width(PRESET_LIST_W, ui.ctx().content_rect().width());
-            ui.set_width(width);
-            if list.is_empty() {
-                ui.label(
-                    egui::RichText::new(i18n::ptz_no_presets()).color(theme::palette().text_muted),
-                );
-            }
-            for (i, p) in list.iter().enumerate() {
-                let label = resolve_preset_name(i, p, user_names);
-                ui.push_id(p.id.as_str(), |ui| {
-                    ui.horizontal(|ui| {
-                        let gap = 2.0;
-                        ui.spacing_mut().item_spacing.x = gap;
-                        let name_w = (ui.available_width() - 2.0 * (PRESET_ICON + gap)).max(48.0);
-                        let item = ui
-                            .add_sized(
-                                egui::vec2(name_w, PRESET_ICON),
-                                egui::Button::selectable(
-                                    chosen == Some(&p.id),
-                                    egui::RichText::new(&label).size(theme::text::BODY),
+    let combo = ui
+        .scope(|ui| {
+            theme::apply_palette(ui.style_mut(), theme::ThemeMode::Dark);
+            egui::ComboBox::from_id_salt(("camdeck.ptz.presets", id))
+                .selected_text(presets_title(list, user_names, chosen))
+                .height(popup_h)
+                .show_ui(ui, |ui| {
+                    // One fixed width (the same as the other tile lists) so a long preset name is cut
+                    // with an ellipsis instead of widening the popup past the window edge.
+                    let width = menu::fit_width(PRESET_LIST_W, ui.ctx().content_rect().width());
+                    ui.set_width(width);
+                    if list.is_empty() {
+                        // Match the popup's own palette: in light mode it may inherit the dark
+                        // style of the button, and the light muted grey is unreadable on it.
+                        let muted = if ui.visuals().dark_mode {
+                            theme::dark().text_muted
+                        } else {
+                            theme::palette().text_muted
+                        };
+                        ui.label(egui::RichText::new(i18n::ptz_no_presets()).color(muted));
+                    }
+                    for (i, p) in list.iter().enumerate() {
+                        let label = resolve_preset_name(i, p, user_names);
+                        ui.push_id(p.id.as_str(), |ui| {
+                            ui.horizontal(|ui| {
+                                let gap = space::XXS;
+                                ui.spacing_mut().item_spacing.x = gap;
+                                let name_w =
+                                    (ui.available_width() - 2.0 * (PRESET_ICON + gap)).max(48.0);
+                                let item = ui
+                                    .add_sized(
+                                        egui::vec2(name_w, PRESET_ICON),
+                                        egui::Button::selectable(
+                                            chosen == Some(&p.id),
+                                            egui::RichText::new(&label).size(theme::text::BODY),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&label);
+                                if i == 0 {
+                                    theme::focus_if(ui, &item, !was_open);
+                                }
+                                theme::paint_focus_ring(ui, &item, radius::MD);
+                                if item.clicked() {
+                                    action = Some(PresetAction::Goto(p));
+                                }
+                                if icons::button_sized(
+                                    ui,
+                                    Icon::Edit,
+                                    i18n::t(Key::PtzPresetRename),
+                                    true,
+                                    false,
+                                    PRESET_ICON,
                                 )
-                                .truncate(),
-                            )
-                            .on_hover_text(&label);
-                        if i == 0 {
-                            theme::focus_if(ui, &item, !was_open);
-                        }
-                        theme::paint_focus_ring(ui, &item, radius::MD);
-                        if item.clicked() {
-                            action = Some(PresetAction::Goto(p));
-                        }
-                        if icons::button_sized(
-                            ui,
-                            Icon::Edit,
-                            i18n::t(Key::PtzPresetRename),
-                            true,
-                            false,
-                            PRESET_ICON,
-                        )
-                        .clicked()
-                        {
-                            action = Some(PresetAction::Rename {
-                                preset: p.id.clone(),
-                                initial: label.clone(),
+                                .clicked()
+                                {
+                                    action = Some(PresetAction::Rename {
+                                        preset: p.id.clone(),
+                                        initial: label.clone(),
+                                    });
+                                    ui.close();
+                                }
+                                if icons::button_sized(
+                                    ui,
+                                    Icon::Trash,
+                                    i18n::t(Key::PtzPresetDelete),
+                                    true,
+                                    false,
+                                    PRESET_ICON,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(PresetAction::Delete(p.id.clone()));
+                                    ui.close();
+                                }
                             });
-                            ui.close();
-                        }
-                        if icons::button_sized(
-                            ui,
-                            Icon::Trash,
-                            i18n::t(Key::PtzPresetDelete),
-                            true,
-                            false,
-                            PRESET_ICON,
-                        )
-                        .clicked()
-                        {
-                            action = Some(PresetAction::Delete(p.id.clone()));
-                            ui.close();
-                        }
-                    });
-                });
-            }
-            ui.separator();
-            let save_btn = ui.button(format!("+ {}", i18n::t(Key::PtzPresetSave)));
-            theme::paint_focus_ring(ui, &save_btn, radius::MD);
-            if save_btn.clicked() {
-                action = Some(PresetAction::Save {
-                    default_index: list.len() + 1,
-                });
-                ui.close();
-            }
-        });
-    let is_open = combo.inner.is_some();
+                        });
+                    }
+                    menu::separator(ui);
+                    if menu::action(ui, Icon::Plus, i18n::t(Key::PtzPresetSave)).clicked() {
+                        action = Some(PresetAction::Save {
+                            default_index: list.len() + 1,
+                        });
+                        ui.close();
+                    }
+                })
+        })
+        .inner;
+    let open = combo.inner.is_some();
     let resp = combo.response.on_hover_text(i18n::ptz_preset());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, i18n::ptz_preset()));
     theme::paint_focus_ring(ui, &resp, radius::MD);
-    (action, is_open)
+    PresetsOut {
+        action,
+        open,
+        focused: resp.has_focus(),
+    }
 }
 
 #[cfg(test)]
@@ -1267,9 +1392,9 @@ mod tests {
         // Empty preset list renders cleanly when opened.
         let empty_id = DeviceId::lan("cam-empty");
         theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
-            let (action, open) = presets(ui, &empty_id, &[], None, None, false);
-            assert!(action.is_none());
-            assert!(!open);
+            let out = presets(ui, &empty_id, &[], None, None, false);
+            assert!(out.action.is_none());
+            assert!(!out.open);
         });
     }
 
@@ -1681,5 +1806,190 @@ mod tests {
         assert!(!pans(&map, egui::Key::ArrowLeft, egui::Modifiers::COMMAND));
         assert!(pans(&map, egui::Key::ArrowLeft, egui::Modifiers::NONE));
         assert!(pans(&map, egui::Key::ArrowLeft, egui::Modifiers::SHIFT));
+    }
+
+    // ---- P1-10: hit targets, inset scrim pill, non-colour ON cue, focus keeps chrome ----
+
+    use eframe::egui::accesskit::{Role, Toggled};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    struct PtzHarness {
+        state: AppState,
+        id: DeviceId,
+        caps: Capabilities,
+        tile: OverlayCtx,
+        ptz: PtzState,
+    }
+
+    fn ptz_harness(
+        point_mode: bool,
+        tile: impl FnOnce(OverlayCtx) -> OverlayCtx,
+    ) -> Harness<'static, PtzHarness> {
+        let id = DeviceId::bridge("ezviz", "FAKE0000001");
+        let caps = Capabilities {
+            ptz: Some(PtzCaps {
+                continuous: true,
+                tap_to_point: true,
+                ..PtzCaps::default()
+            }),
+            ..Capabilities::default()
+        };
+        let tile_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let base = OverlayCtx {
+            rect: tile_rect,
+            slot: 0,
+            hovered: true,
+            selected: false,
+            focused: false,
+            reveal: 1.0,
+            keyboard: false,
+            video_rect: None,
+            zoom: TileZoom::default(),
+            video_click: None,
+        };
+        let mut ptz = PtzState::default();
+        ptz.tiles.entry(id.clone()).or_default().point_mode = point_mode;
+        let hs = PtzHarness {
+            state: test_state(),
+            id,
+            caps,
+            tile: tile(base),
+            ptz,
+        };
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(400.0, 300.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(
+                |ui, hs: &mut PtzHarness| {
+                    let _ = show(
+                        ui,
+                        &hs.state,
+                        &hs.id,
+                        Some(&hs.caps),
+                        &hs.tile,
+                        &mut hs.ptz,
+                        &Keymap::default(),
+                    );
+                },
+                hs,
+            );
+        h.run();
+        h
+    }
+
+    #[test]
+    fn zoom_buttons_and_pills_are_at_least_a_small_button_tall() {
+        let h = ptz_harness(false, |t| t);
+        for tip in [i18n::ptz_zoom_in(), i18n::ptz_zoom_out()] {
+            let r = h.get_by_role_and_label(Role::Button, tip).rect();
+            assert!(r.width() >= size::BUTTON_H_SM, "{tip}: {r:?}");
+            assert!(r.height() >= size::BUTTON_H_SM, "{tip}: {r:?}");
+        }
+        let speed = h
+            .get_by_role_and_label(Role::Button, &i18n::ptz_speed(PtzSpeed::Medium.label()))
+            .rect();
+        assert!(speed.height() >= size::BUTTON_H_SM, "speed pill {speed:?}");
+        let point = h
+            .get_by_role_and_label(Role::Button, i18n::ptz_point_mode())
+            .rect();
+        assert!(point.height() >= size::BUTTON_H_SM, "point pill {point:?}");
+    }
+
+    #[test]
+    fn the_point_pill_announces_on_and_off_and_shows_more_than_colour_when_on() {
+        let off = ptz_harness(false, |t| t);
+        let on = ptz_harness(true, |t| t);
+        let node = |h: &Harness<'static, PtzHarness>| {
+            let n = h.get_by_role_and_label(Role::Button, i18n::ptz_point_mode());
+            (n.accesskit_node().toggled(), n.rect())
+        };
+        let (off_state, off_rect) = node(&off);
+        let (on_state, on_rect) = node(&on);
+        assert_eq!(off_state, Some(Toggled::False));
+        assert_eq!(on_state, Some(Toggled::True));
+        // The ON pill carries a check mark, so it is wider than the OFF one (not colour alone).
+        assert!(
+            on_rect.width() > off_rect.width(),
+            "{on_rect:?} vs {off_rect:?}"
+        );
+    }
+
+    #[test]
+    fn keyboard_focus_inside_the_chrome_keeps_it_visible_after_the_pointer_leaves() {
+        let mut h = ptz_harness(false, |t| t);
+        h.get_by_role_and_label(Role::Button, i18n::ptz_zoom_in())
+            .focus();
+        h.run();
+        {
+            let hs = h.state_mut();
+            hs.tile.hovered = false;
+            hs.tile.reveal = 0.0;
+        }
+        h.run();
+        assert!(
+            h.query_by_role_and_label(Role::Button, i18n::ptz_zoom_in())
+                .is_some(),
+            "chrome must stay while focus is inside it"
+        );
+        // Focus leaves: the chrome hides again.
+        h.get_by_role_and_label(Role::Button, i18n::ptz_zoom_in())
+            .accesskit_node();
+        h.ctx
+            .memory_mut(|m| m.surrender_focus(m.focused().expect("focused")));
+        h.run();
+        h.run();
+        assert!(
+            h.query_by_role_and_label(Role::Button, i18n::ptz_zoom_in())
+                .is_none(),
+            "chrome hides once focus is gone and the pointer is away"
+        );
+    }
+
+    #[test]
+    fn a_focused_tile_shows_the_chrome_so_tab_can_reach_it() {
+        let h = ptz_harness(false, |t| OverlayCtx {
+            hovered: false,
+            reveal: 0.0,
+            focused: true,
+            ..t
+        });
+        h.get_by_role_and_label(Role::Button, i18n::ptz_zoom_in());
+    }
+    #[test]
+    fn chrome_visible_follows_pointer_move_popup_tile_focus_or_inner_focus() {
+        assert!(!chrome_visible(false, false, false, false, false));
+        assert!(chrome_visible(true, false, false, false, false));
+        assert!(chrome_visible(false, true, false, false, false));
+        assert!(chrome_visible(false, false, true, false, false));
+        assert!(chrome_visible(false, false, false, true, false));
+        assert!(chrome_visible(false, false, false, false, true));
+    }
+
+    #[test]
+    fn preset_row_buttons_are_a_small_button_hit_target() {
+        const { assert!(PRESET_ICON >= size::BUTTON_H_SM) };
+    }
+
+    #[test]
+    fn zoom_buttons_are_inset_three_pixels_in_a_pill_clear_of_the_pad_and_speed_row() {
+        let tile = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+        let pad_rect = pad_rect_of(tile);
+        let pill = zoom_pill_rect(pad_rect);
+        let (zin, zout) = zoom_button_rects(pill);
+        for b in [zin, zout] {
+            assert!(b.width() >= size::BUTTON_H_SM && b.height() >= size::BUTTON_H_SM);
+            assert!(pill.contains_rect(b));
+        }
+        assert_eq!(zin.min.x - pill.min.x, 3.0);
+        assert_eq!(pill.max.x - zin.max.x, 3.0);
+        assert_eq!(zin.min.y - pill.min.y, 3.0);
+        assert_eq!(pill.max.y - zout.max.y, 3.0);
+        assert!(!pill.intersects(pad_rect), "zoom pill clear of the pad");
+        assert!(speed_row_bottom(pad_rect) <= pill.min.y);
+        assert!(speed_row_bottom(pad_rect) <= pad_rect.min.y);
     }
 }

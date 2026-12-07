@@ -3269,3 +3269,28 @@ fn storage_browse_is_free_again_after_reopening_settings() {
         "the abandoned dialog's answer is ignored"
     );
 }
+
+/// The 1/4/9/16 layout switch in the header is a radio group: four radio buttons, one selected,
+/// each a hit target of at least 28 px.
+#[test]
+fn the_header_layout_switch_is_a_radio_group_with_one_selected_layout() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+    let label = i18n::grid_layout(4);
+    let four = harness
+        .query_by_role_and_label(Role::RadioButton, &label)
+        .unwrap_or_else(|| panic!("the {label:?} layout is a radio button"));
+    assert!(four.rect().height() >= 28.0, "a 28 px hit target");
+    let picked = [1u8, 4, 9, 16]
+        .into_iter()
+        .filter(|n| {
+            harness
+                .query_by_role_and_label(Role::RadioButton, &i18n::grid_layout(*n))
+                .is_some_and(|b| b.accesskit_node().toggled() == Some(Toggled::True))
+        })
+        .count();
+    assert_eq!(picked, 1, "exactly one layout is selected");
+}

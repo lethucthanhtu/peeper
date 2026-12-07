@@ -172,6 +172,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::QuickFailed => "Không đổi được cài đặt",
         Key::DetectionGroup => "Phát hiện",
         Key::DetectionSensitivity => "Độ nhạy",
+        Key::DetectionSensitivityUp => "Tăng độ nhạy",
+        Key::DetectionSensitivityDown => "Giảm độ nhạy",
         Key::DetectionHuman => "Người",
         Key::DetectionVehicle => "Xe",
         Key::NightVisionGroup => "Nhìn đêm",

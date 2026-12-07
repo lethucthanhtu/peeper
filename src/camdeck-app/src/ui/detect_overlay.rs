@@ -727,7 +727,7 @@ impl DetectUi {
         top: f32,
     ) {
         if let Some(problem) = self.tile_problem(cfg, id) {
-            let p = theme::palette();
+            let p = theme::dark();
             paint_badge(painter, tile, top, &problem.text(), p.warning, 1.0);
         }
     }
@@ -742,7 +742,7 @@ impl DetectUi {
         video_rect: Rect,
         zoom: TileZoom,
     ) {
-        let p = theme::palette();
+        let p = theme::dark();
         let Some(tracks) = self.tracks.get(id) else {
             return;
         };
@@ -785,7 +785,12 @@ impl DetectUi {
             && let Some((class, alpha)) = strongest
         {
             let color = class_color(p, class).gamma_multiply(alpha);
-            painter.rect_stroke(tile, 4.0, Stroke::new(3.0, color), StrokeKind::Inside);
+            painter.rect_stroke(
+                tile,
+                theme::radius::TILE,
+                Stroke::new(3.0, color),
+                StrokeKind::Inside,
+            );
         }
     }
 }
@@ -811,7 +816,7 @@ pub fn paint_alarm(
     ) else {
         return false;
     };
-    let p = theme::palette();
+    let p = theme::dark();
     let color = alarm_color(p, kind).gamma_multiply(alpha);
     painter.rect_stroke(
         tile,
@@ -839,7 +844,7 @@ fn paint_badge(
     color: egui::Color32,
     alpha: f32,
 ) {
-    let p = theme::palette();
+    let p = theme::dark();
     let font = theme::font(theme::text::CAPTION);
     let galley = painter.layout_no_wrap(text.to_owned(), font, p.white);
     let pad = egui::vec2(6.0, 2.0);
@@ -2219,6 +2224,104 @@ mod tests {
         st.settings.eco = false;
         d.poll(&st);
         assert!(repaint_delay(&ctx, &d, &st, &id) <= REPAINT_WHILE_MOVING);
+    }
+
+    /// The rectangle outlines painted by `draw` in `mode`: corner radius and stroke colour.
+    fn painted_outlines(
+        mode: ThemeMode,
+        draw: impl FnOnce(&egui::Painter),
+    ) -> Vec<(egui::CornerRadius, egui::Color32)> {
+        fn walk(shape: &egui::Shape, v: &mut Vec<(egui::CornerRadius, egui::Color32)>) {
+            match shape {
+                egui::Shape::Rect(r) if r.stroke.width > 0.0 => {
+                    v.push((r.corner_radius, r.stroke.color));
+                }
+                egui::Shape::Vec(list) => list.iter().for_each(|s| walk(s, v)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::set_mode(mode);
+        let mut draw = Some(draw);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            if let Some(draw) = draw.take() {
+                draw(ui.painter());
+            }
+        });
+        theme::set_mode(ThemeMode::Dark);
+        out.textures_delta.clear();
+        let mut v = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut v));
+        v
+    }
+
+    #[test]
+    fn the_highlight_border_follows_the_tile_corner_radius() {
+        let (st, id) = state_with(objects(), true);
+        let mut d = DetectUi::default();
+        let now = d.now();
+        d.tracks
+            .entry(id.clone())
+            .or_default()
+            .update(&[person_at(0.1)], now, 0.5);
+        let tile = rect(0.0, 0.0, 320.0, 200.0);
+        let outlines = painted_outlines(ThemeMode::Light, |painter| {
+            d.paint(
+                painter,
+                &st.settings.detection,
+                &id,
+                tile,
+                tile,
+                TileZoom::default(),
+            );
+        });
+        let tile_radius = egui::CornerRadius::same(theme::radius::TILE);
+        assert!(
+            outlines.iter().any(|(r, _)| *r == tile_radius),
+            "no TILE-radius border in {outlines:?}"
+        );
+        assert!(
+            outlines.iter().all(|(r, _)| r.nw != 4),
+            "the old 4 px radius is still painted: {outlines:?}"
+        );
+    }
+
+    #[test]
+    fn the_problem_badge_over_video_uses_the_dark_palette_in_light_mode() {
+        let (st, id) = state_with(objects(), true);
+        let d = DetectUi {
+            spawn_failed: true,
+            ..DetectUi::default()
+        };
+        let tile = rect(0.0, 0.0, 320.0, 200.0);
+        let outlines = painted_outlines(ThemeMode::Light, |painter| {
+            d.paint_problem(painter, &st.settings.detection, &id, tile, 40.0);
+        });
+        assert_eq!(
+            outlines.first().map(|o| o.1),
+            Some(theme::dark().warning),
+            "{outlines:?}"
+        );
+    }
+
+    #[test]
+    fn the_alarm_border_over_video_uses_the_dark_palette_in_light_mode() {
+        let (mut st, id) = state_with(CameraDetection::default(), true);
+        let now = SystemTime::now();
+        st.started_at = now - Duration::from_secs(60);
+        st.notifications
+            .alarms
+            .push(view(&id, EventKind::Smoke, now));
+        let tile = rect(0.0, 0.0, 320.0, 200.0);
+        let outlines = painted_outlines(ThemeMode::Light, |painter| {
+            assert!(paint_alarm(painter, &st, &id, tile, 40.0));
+        });
+        assert!(
+            outlines.iter().all(|(_, c)| *c == theme::dark().warning),
+            "{outlines:?}"
+        );
+        assert!(!outlines.is_empty());
     }
 
     /// Every text galley painted this frame, with its on-screen rectangle.

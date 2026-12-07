@@ -4,7 +4,7 @@
 //! Brand-agnostic: renders only the controls and settings flagged by the camera's
 //! capabilities. Every colour comes from `ui/theme.rs` and every label from `i18n`.
 
-use eframe::egui::{self, CornerRadius, RichText, Stroke};
+use eframe::egui::{self, RichText};
 
 use camdeck_core::caps::{
     CameraSettingKey, CameraSettingValue, QuickControl, SENSITIVITY_MAX, SENSITIVITY_MIN,
@@ -14,7 +14,7 @@ use camdeck_core::ids::DeviceId;
 use super::audio::OfferedSettings;
 use super::icons::{self, Icon};
 use super::menu;
-use super::theme::{self, radius, space, text};
+use super::theme::{self, space, text};
 use crate::cam_settings::CamSettingsMsg;
 use crate::i18n;
 use crate::quick::{QuickMsg, QuickState};
@@ -22,6 +22,11 @@ use crate::state::{AppState, Msg};
 
 /// Quick controls per row of the More menu.
 const QUICK_COLUMNS: usize = 4;
+
+/// Side of the sensitivity stepper's minus and plus buttons (ui-dna 3.8: at least 28 px).
+const STEPPER_BUTTON: f32 = 28.0;
+/// Width of the "n/6" read-out between the stepper buttons.
+const STEPPER_VALUE_W: f32 = 30.0;
 
 fn icon(c: QuickControl) -> Icon {
     match c {
@@ -93,16 +98,17 @@ fn show_grid(
         });
     }
     if state.quick.confirm_siren.as_ref() == Some(id) {
-        ui.separator();
+        menu::separator(ui);
         ui.label(RichText::new(i18n::siren_confirm()).color(p.text));
         ui.horizontal(|ui| {
-            let kind = theme::ButtonKind::DangerSolid;
-            if theme::add_kind(ui, kind, theme::button(kind, i18n::siren_start()), true).clicked() {
-                out.push(Msg::Quick(QuickMsg::ConfirmSiren));
-            }
+            // Cancel on the left, the dangerous action on the right (ui-dna 3.3).
             let kind = theme::ButtonKind::Secondary;
-            if theme::add_kind(ui, kind, theme::button(kind, i18n::cancel()), true).clicked() {
+            if theme::add_button(ui, kind, i18n::cancel(), true).clicked() {
                 out.push(Msg::Quick(QuickMsg::CancelSiren));
+            }
+            let kind = theme::ButtonKind::DangerSolid;
+            if theme::add_button(ui, kind, i18n::siren_start(), true).clicked() {
+                out.push(Msg::Quick(QuickMsg::ConfirmSiren));
             }
         });
     }
@@ -134,35 +140,40 @@ pub fn show_settings(
                         .size(text::BODY)
                         .color(p.text),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let val = cur.unwrap_or(3);
-                    let can_dec = !busy && cur.is_some_and(|v| v > SENSITIVITY_MIN);
-                    let can_inc = !busy && cur.is_some_and(|v| v < SENSITIVITY_MAX);
-                    if icons::button_sized(ui, Icon::Plus, "+", can_inc, false, 24.0).clicked() {
-                        out.push(Msg::CamSettings(CamSettingsMsg::Set(
-                            id.clone(),
-                            CameraSettingKey::DetectionSensitivity,
-                            CameraSettingValue::Sensitivity((val + 1).min(SENSITIVITY_MAX)),
-                        )));
-                    }
-                    let text_val = cur.map_or_else(|| "–".to_string(), |v| format!("{v}/6"));
-                    ui.add_sized(
-                        egui::vec2(30.0, 22.0),
-                        egui::Label::new(
-                            RichText::new(text_val)
-                                .size(text::BODY)
-                                .color(p.text)
-                                .strong(),
-                        ),
-                    );
-                    if icons::button_sized(ui, Icon::Minus, "−", can_dec, false, 24.0).clicked() {
-                        out.push(Msg::CamSettings(CamSettingsMsg::Set(
-                            id.clone(),
-                            CameraSettingKey::DetectionSensitivity,
-                            CameraSettingValue::Sensitivity(val.saturating_sub(1)),
-                        )));
-                    }
-                });
+                // Pushed to the right edge by a spacer, but created left to right so Tab
+                // visits minus before plus.
+                let stepper_w = STEPPER_BUTTON * 2.0 + STEPPER_VALUE_W + space::SM * 2.0;
+                ui.add_space((ui.available_width() - stepper_w).max(0.0));
+                let val = cur.unwrap_or(3);
+                let can_dec = !busy && cur.is_some_and(|v| v > SENSITIVITY_MIN);
+                let can_inc = !busy && cur.is_some_and(|v| v < SENSITIVITY_MAX);
+                let side = STEPPER_BUTTON;
+                let name = i18n::detection_sensitivity_down();
+                if icons::button_sized(ui, Icon::Minus, name, can_dec, false, side).clicked() {
+                    out.push(Msg::CamSettings(CamSettingsMsg::Set(
+                        id.clone(),
+                        CameraSettingKey::DetectionSensitivity,
+                        CameraSettingValue::Sensitivity(val.saturating_sub(1)),
+                    )));
+                }
+                let text_val = cur.map_or_else(|| "–".to_string(), |v| format!("{v}/6"));
+                ui.add_sized(
+                    egui::vec2(STEPPER_VALUE_W, side),
+                    egui::Label::new(
+                        RichText::new(text_val)
+                            .size(text::BODY)
+                            .color(p.text)
+                            .strong(),
+                    ),
+                );
+                let name = i18n::detection_sensitivity_up();
+                if icons::button_sized(ui, Icon::Plus, name, can_inc, false, side).clicked() {
+                    out.push(Msg::CamSettings(CamSettingsMsg::Set(
+                        id.clone(),
+                        CameraSettingKey::DetectionSensitivity,
+                        CameraSettingValue::Sensitivity((val + 1).min(SENSITIVITY_MAX)),
+                    )));
+                }
             });
         }
         if offered.human || offered.vehicle {
@@ -200,7 +211,7 @@ pub fn show_settings(
 
     if !offered.night_vision.is_empty() {
         if offered.has_detection() {
-            ui.separator();
+            menu::separator(ui);
         }
         menu::heading(ui, i18n::night_vision_group());
         let active = state.cam_settings.night_vision(id);
@@ -221,7 +232,7 @@ pub fn show_settings(
 
     if offered.defence_mode {
         if offered.has_detection() || !offered.night_vision.is_empty() {
-            ui.separator();
+            menu::separator(ui);
         }
         menu::heading(ui, i18n::defence_schedule_title());
         let active = state.cam_settings.defence_mode(id);
@@ -250,21 +261,12 @@ pub fn show_settings(
     out
 }
 
+/// A Human/Vehicle chip: the shared pill chip (28 px, focus ring, selected state for assistive
+/// tech) with a check mark while on, so the state is not carried by colour alone.
 fn toggle_chip(ui: &mut egui::Ui, label: &str, active: bool, enabled: bool) -> egui::Response {
-    let p = theme::palette();
-    let (fill, fg, stroke) = if active {
-        (p.accent_fill, p.on_accent, Stroke::NONE)
-    } else {
-        (p.bg_hover, p.text, Stroke::new(1.0, p.border))
-    };
-    let btn = egui::Button::new(RichText::new(label).size(text::CAPTION).color(fg))
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(radius::MD))
-        .min_size(egui::vec2(0.0, 26.0));
-    let resp = ui.add_enabled(enabled, btn);
-    theme::paint_focus_ring(ui, &resp, radius::MD);
-    resp
+    let icon = active.then_some(Icon::Check);
+    ui.add_enabled_ui(enabled, |ui| theme::chip(ui, icon, label, active))
+        .inner
 }
 
 #[cfg(test)]
@@ -387,6 +389,156 @@ mod tests {
         }
         i18n::set_lang(Lang::Vi);
         theme::set_mode(ThemeMode::Dark);
+    }
+
+    use eframe::egui::accesskit::{Role, Toggled};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    const CAM: &str = "cam-1";
+
+    fn state_with_settings(sensitivity: u8, human: bool) -> AppState {
+        let id = DeviceId::lan(CAM);
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            "Front",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        let mut st = AppState::new(&dir, &cfg, Layout::default());
+        st.cam_settings.update(CamSettingsMsg::Read(
+            id.clone(),
+            CameraSettingKey::DetectionSensitivity,
+            Some(CameraSettingValue::Sensitivity(sensitivity)),
+        ));
+        st.cam_settings.update(CamSettingsMsg::Read(
+            id,
+            CameraSettingKey::HumanDetection,
+            Some(CameraSettingValue::Switch(human)),
+        ));
+        st
+    }
+
+    fn all_detection() -> OfferedSettings {
+        OfferedSettings {
+            sensitivity: true,
+            human: true,
+            vehicle: true,
+            night_vision: vec![],
+            defence_mode: false,
+        }
+    }
+
+    fn harness_for(
+        st: AppState,
+        draw: impl FnMut(&mut egui::Ui, &mut AppState) + 'static,
+    ) -> Harness<'static, AppState> {
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(menu::WIDTH + 40.0, 200.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(draw, st);
+        h.run();
+        h
+    }
+
+    fn settings_harness(st: AppState) -> Harness<'static, AppState> {
+        harness_for(st, |ui, st| {
+            ui.set_width(menu::WIDTH);
+            show_settings(ui, st, &DeviceId::lan(CAM), &all_detection());
+        })
+    }
+
+    /// Accessible name of the focused button, if any.
+    fn focused(h: &Harness<'_, AppState>) -> Option<String> {
+        h.query_all_by_role(Role::Button)
+            .find(|n| n.accesskit_node().is_focused())
+            .and_then(|n| n.accesskit_node().label())
+    }
+
+    #[test]
+    fn stepper_buttons_are_named_with_words_not_symbols() {
+        i18n::set_lang(Lang::En);
+        let h = settings_harness(state_with_settings(3, false));
+        h.get_by_role_and_label(Role::Button, "Decrease sensitivity");
+        h.get_by_role_and_label(Role::Button, "Increase sensitivity");
+        assert!(h.query_by_label("+").is_none());
+        assert!(h.query_by_label("\u{2212}").is_none());
+    }
+
+    #[test]
+    fn stepper_tab_order_is_minus_then_plus() {
+        i18n::set_lang(Lang::En);
+        let mut h = settings_harness(state_with_settings(3, false));
+        h.key_press(egui::Key::Tab);
+        h.run();
+        assert_eq!(focused(&h).as_deref(), Some("Decrease sensitivity"));
+        h.key_press(egui::Key::Tab);
+        h.run();
+        assert_eq!(focused(&h).as_deref(), Some("Increase sensitivity"));
+        let minus = h.get_by_label("Decrease sensitivity").rect();
+        let plus = h.get_by_label("Increase sensitivity").rect();
+        assert!(minus.right() <= plus.left(), "{minus:?} {plus:?}");
+    }
+
+    #[test]
+    fn stepper_buttons_and_chips_are_at_least_28_px() {
+        i18n::set_lang(Lang::En);
+        let h = settings_harness(state_with_settings(3, true));
+        for label in [
+            "Decrease sensitivity",
+            "Increase sensitivity",
+            "Human",
+            "Vehicle",
+        ] {
+            let r = h.get_by_role_and_label(Role::Button, label).rect();
+            assert!(r.width() >= 28.0 && r.height() >= 28.0, "{label}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn detection_chips_expose_the_selected_state() {
+        i18n::set_lang(Lang::En);
+        let h = settings_harness(state_with_settings(3, true));
+        let human = h.get_by_role_and_label(Role::Button, "Human");
+        assert_eq!(human.accesskit_node().toggled(), Some(Toggled::True));
+        let vehicle = h.get_by_role_and_label(Role::Button, "Vehicle");
+        assert_eq!(vehicle.accesskit_node().toggled(), Some(Toggled::False));
+    }
+
+    #[test]
+    fn an_active_chip_differs_from_an_idle_one_by_more_than_colour() {
+        i18n::set_lang(Lang::En);
+        let on = settings_harness(state_with_settings(3, true));
+        let off = settings_harness(state_with_settings(3, false));
+        let width = |h: &Harness<'_, AppState>| {
+            h.get_by_role_and_label(Role::Button, "Human")
+                .rect()
+                .width()
+        };
+        assert!(
+            width(&on) > width(&off),
+            "the active chip carries a check mark"
+        );
+    }
+
+    #[test]
+    fn siren_confirm_puts_cancel_left_of_the_danger_button() {
+        i18n::set_lang(Lang::En);
+        let mut st = state_with_settings(3, false);
+        st.quick.confirm_siren = Some(DeviceId::lan(CAM));
+        let h = harness_for(st, |ui, st| {
+            ui.set_width(menu::WIDTH);
+            show(ui, st, &DeviceId::lan(CAM), &[QuickControl::Siren]);
+        });
+        let cancel = h.get_by_role_and_label(Role::Button, "Cancel").rect();
+        let start = h.get_by_role_and_label(Role::Button, "Sound").rect();
+        assert!(cancel.right() <= start.left(), "{cancel:?} {start:?}");
     }
 
     #[test]
