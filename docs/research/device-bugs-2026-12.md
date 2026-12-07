@@ -317,6 +317,35 @@ Decision tree after the check:
 - Exact `queryStorageStatus` entry shape on the H8c (index/name/status/capacity/freeSpace), and the unit. Not in any public doc (G until the live check).
 - Whether `diskNum/diskStatus` in the pagelist `deviceInfos` is filled for the H8c (I, from Studio strings only; the Open Platform doc shows `diskNum` and `diskState` on `/api/lapp/device/status/get`).
 
+### 6. 0.5.11 follow-up: the real reply shape (Confirmed from the owner's `bridge-ezviz.log`)
+
+After 0.5.11 the owner still saw "No card" with a card inserted. The log line `storage reply`
+(2026-12-06T23:21:10Z) showed the shape of the H8c reply, masked here:
+
+```
+resultCode:string, resultDes:string,
+storageStatus:{formatingRate:string, result:string,
+  storageList:[{capacity:int, firstRecordTime:string, hdStatus:int, healthLevel:int,
+                index:int, status:int, type:int}]}
+```
+
+Root cause, in two parts (both reproduced by failing tests first):
+1. `parse_storage` knew arrays, a single entry object (has `status`) and a map of entries. The
+   real reply is an object WITHOUT `status` whose cards sit in `storageList`, so the generic
+   map branch took `formatingRate`, `result` and `storageList` as "entries"; none is a card, and
+   the parse ended as `ApiError::Protocol`.
+2. The bridge turned `Protocol` into `set_sd_card(None)` plus an EMPTY `cards` list with `Ok`,
+   and the app shows an empty loaded list as "No card". An unreadable reply was reported as a
+   fact ("no card").
+
+Fix: `storage_entries` reads `storageList` (array, object or string-encoded) before the map
+form; the bridge now answers an unreadable reply with an RPC error, so the sheet says "Couldn't
+read storage" and the SD state stays unknown. The new `storage cards` log line records the
+integer `status`, `hdStatus`, `type` and `healthLevel` of each card (numbers only).
+`capacity` is still assumed to be MiB; `hdStatus`, `type`, `healthLevel` and `formatingRate`
+meanings are UNCONFIRMED (no source gives their values). The app log showed no storage lines,
+so nothing app-side was wrong.
+
 ---
 
 ## Item 3: talk (two-way audio) does not work
