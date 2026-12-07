@@ -33,6 +33,8 @@ use super::{
 mod cloud;
 mod maintenance;
 
+/// A JSON API reply larger than this is refused (device pages are a few KB).
+const MAX_API_REPLY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PICTURE_BYTES: usize = 2 * 1024 * 1024; // the `events.picture` cap in docs/bridge-protocol.md
 
 /// Sent on every request; the open platform needs no particular client name.
@@ -286,13 +288,35 @@ impl HttpApi {
             return Err(ApiError::Offline(format!("HTTP status {status}")));
         }
 
-        let envelope: ApiResponse<R> = resp
-            .json()
-            .await
+        let bytes = read_capped(resp, MAX_API_REPLY_BYTES).await?;
+        let envelope: ApiResponse<R> = serde_json::from_slice(&bytes)
             .map_err(|e| ApiError::Protocol(format!("invalid JSON envelope: {e}")))?;
 
         map_api_result(envelope.result)
     }
+}
+
+/// Reads a reply body in chunks and stops as soon as it passes `max` bytes, so an oversized
+/// or endless reply is never buffered whole.
+async fn read_capped(mut resp: reqwest::Response, max: usize) -> Result<Vec<u8>, ApiError> {
+    let too_large = || ApiError::Protocol("reply too large".into());
+    if resp.content_length().is_some_and(|len| len > max as u64) {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| {
+        if e.is_timeout() {
+            ApiError::Timeout
+        } else {
+            ApiError::Offline(e.to_string())
+        }
+    })? {
+        if body.len() + chunk.len() > max {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 fn map_api_result<T: Default>(result: ApiResult<T>) -> Result<T, ApiError> {

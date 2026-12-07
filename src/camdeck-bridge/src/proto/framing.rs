@@ -13,6 +13,9 @@ pub const MAX_FRAME: usize = 4 * 1024 * 1024;
 /// Longest accepted header line, CRLF included.
 const MAX_HEADER_LINE: usize = 1024;
 
+/// Most header lines accepted in one frame, the blank line excluded.
+const MAX_HEADER_LINES: usize = 32;
+
 /// A framing failure. Every variant except a clean EOF ends the connection.
 #[derive(Debug, thiserror::Error)]
 pub enum FrameError {
@@ -69,6 +72,7 @@ async fn read_header_line<R: AsyncBufRead + Unpin>(
 pub async fn read_frame<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<Option<Vec<u8>>, FrameError> {
     let mut length: Option<usize> = None;
     let mut first = true;
+    let mut lines = 0usize;
     loop {
         let line = match read_header_line(r).await? {
             Some(line) => line,
@@ -78,6 +82,10 @@ pub async fn read_frame<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<Option<Vec
         first = false;
         if line.is_empty() {
             break;
+        }
+        lines += 1;
+        if lines > MAX_HEADER_LINES {
+            return Err(FrameError::BadHeader("too many header lines".into()));
         }
         let text = std::str::from_utf8(&line)
             .map_err(|_| FrameError::BadHeader("header is not UTF-8".into()))?;
@@ -92,7 +100,10 @@ pub async fn read_frame<R: AsyncBufRead + Unpin>(r: &mut R) -> Result<Option<Vec
             if n > MAX_FRAME {
                 return Err(FrameError::TooLarge(n));
             }
-            length = Some(n);
+            // Two lengths are a smuggling vector: refuse rather than pick one.
+            if length.replace(n).is_some() {
+                return Err(FrameError::BadHeader("duplicate Content-Length".into()));
+            }
         }
     }
     let n = length.ok_or(FrameError::MissingLength)?;
@@ -170,5 +181,38 @@ mod tests {
         assert!(matches!(r, Err(FrameError::MissingLength)));
         let r = read_frame(&mut BufReader::new(&b"Content-Length: 2\n\n{}"[..])).await;
         assert!(matches!(r, Err(FrameError::BadHeader(_))));
+    }
+
+    #[tokio::test]
+    async fn framing_rejects_duplicate_content_length() {
+        for raw in [
+            &b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}"[..],
+            &b"Content-Length: 2\r\ncontent-length: 9\r\n\r\n{}"[..],
+        ] {
+            let r = read_frame(&mut BufReader::new(raw)).await;
+            assert!(matches!(r, Err(FrameError::BadHeader(_))), "{r:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn framing_caps_header_lines_per_frame() {
+        let frame = |extra: usize| {
+            let mut s = String::from("Content-Length: 2\r\n");
+            for i in 0..extra {
+                s.push_str(&format!("X-{i}: v\r\n"));
+            }
+            s.push_str("\r\n{}");
+            s
+        };
+        let ok = frame(MAX_HEADER_LINES - 1);
+        let body = read_frame(&mut BufReader::new(ok.as_bytes()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(body, b"{}");
+
+        let many = frame(MAX_HEADER_LINES);
+        let r = read_frame(&mut BufReader::new(many.as_bytes())).await;
+        assert!(matches!(r, Err(FrameError::BadHeader(_))), "{r:?}");
     }
 }

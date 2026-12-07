@@ -48,7 +48,7 @@ use crate::proto::methods::{
     PresetSetResult, PresetsList, PtzMoveParams, PtzPointParams, SecretValue, SessionParams,
     SettingKey, SettingResult, SettingValue, SettingsGetParams, SettingsSetParams,
     SnapshotGetParams, SnapshotGetResult, StorageResult, StreamEnded, StreamKind, StreamOpenParams,
-    StreamOpenResult, WireAlarm, WireCodec, WireDevice,
+    StreamOpenResult, WireAlarm, WireAuth, WireCodec, WireDevice,
 };
 
 /// The login steps and fields [`BridgeProvider`]'s login methods deal in.
@@ -440,6 +440,12 @@ impl Inner {
         account_id: &str,
         credentials: BTreeMap<String, SecretValue>,
     ) -> Result<Vec<String>, Error> {
+        // The ids come from an untrusted bridge and become parts of a secret-store key.
+        if !is_ref_part(account_id) || !credentials.keys().all(|k| is_ref_part(k)) {
+            return Err(Error::Protocol(
+                "bridge sent an unusable account id or credential key".into(),
+            ));
+        }
         let redactor = self.sup.redactor();
         let entries: Vec<(CredentialRef, SecretString)> = credentials
             .into_iter()
@@ -468,24 +474,34 @@ impl Inner {
 
     /// `account.credentialsUpdated`: store the new secrets under the account's refs.
     async fn credentials_updated(&self, update: CredentialsUpdated) -> Result<(), Error> {
-        let refs = self
-            .store_credentials(&update.account_id, update.credentials)
-            .await?;
-        let existing = self
+        // The bridge is untrusted: only an account this app tracks may get secret-store entries,
+        // and one update stays small, so a bridge cannot fill the store with made-up entries.
+        let Some(mut meta) = self
             .accounts
             .accounts(&self.bridge_id)
             .into_iter()
-            .find(|a| a.account_id == update.account_id);
-        if let Some(mut meta) = existing {
-            let before = meta.credential_refs.len();
-            for r in refs {
-                if !meta.credential_refs.contains(&r) {
-                    meta.credential_refs.push(r);
-                }
+            .find(|a| a.account_id == update.account_id)
+        else {
+            return Err(Error::Protocol(
+                "bridge updated credentials of an unknown account".into(),
+            ));
+        };
+        if update.credentials.len() > MAX_CREDENTIAL_KEYS {
+            return Err(Error::Protocol(
+                "bridge sent too many credential keys".into(),
+            ));
+        }
+        let refs = self
+            .store_credentials(&update.account_id, update.credentials)
+            .await?;
+        let before = meta.credential_refs.len();
+        for r in refs {
+            if !meta.credential_refs.contains(&r) {
+                meta.credential_refs.push(r);
             }
-            if meta.credential_refs.len() != before {
-                self.accounts.save_account(&self.bridge_id, meta)?;
-            }
+        }
+        if meta.credential_refs.len() != before {
+            self.accounts.save_account(&self.bridge_id, meta)?;
         }
         Ok(())
     }
@@ -611,6 +627,24 @@ fn ended_event(id: SessionId, reason: Option<&str>) -> ProviderEvent {
     }
 }
 
+/// Longest account id or credential key accepted from a bridge.
+const MAX_REF_PART: usize = 128;
+
+/// Most credential keys one `account.credentialsUpdated` may carry. The bridges send 4 at most
+/// (EZVIZ session, refresh session, API domain, feature code).
+const MAX_CREDENTIAL_KEYS: usize = 16;
+
+/// True when `part` is safe as one segment of `bridge/<bridge>/<account>/<key>`: not empty,
+/// not too long, no separators or control characters, not `.` or `..`.
+fn is_ref_part(part: &str) -> bool {
+    !part.is_empty()
+        && part.chars().count() <= MAX_REF_PART
+        && part != "."
+        && part != ".."
+        && !part.contains(['/', '\\'])
+        && !part.chars().any(char::is_control)
+}
+
 async fn on_notification(inner: &Inner, method: &str, params: Value) {
     match method {
         m::DEVICES_CHANGED | m::ACCOUNT_STATE => inner.emit(ProviderEvent::DevicesChanged),
@@ -619,7 +653,8 @@ async fn on_notification(inner: &Inner, method: &str, params: Value) {
                 let id = session_id(&ended.session_id, inner.sup.generation());
                 inner.emit(ended_event(id, ended.reason.as_deref()));
             }
-            Err(e) => tracing::warn!(error = %e, "malformed stream.ended"),
+            // The error text may quote the params, which come from an untrusted bridge.
+            Err(_) => tracing::warn!("malformed stream.ended"),
         },
         m::ACCOUNT_CREDENTIALS_UPDATED => {
             match serde_json::from_value::<CredentialsUpdated>(params) {
@@ -635,9 +670,9 @@ async fn on_notification(inner: &Inner, method: &str, params: Value) {
         m::EVENT_ALARM => match serde_json::from_value::<EventAlarm>(params) {
             Ok(note) => match inner.map_alarm(&note.alarm) {
                 Ok(alarm) => inner.emit(ProviderEvent::Alarm(alarm)),
-                Err(e) => tracing::warn!(error = %e, "malformed event.alarm"),
+                Err(_) => tracing::warn!("rejected event.alarm"),
             },
-            Err(e) => tracing::warn!(error = %e, "malformed event.alarm"),
+            Err(_) => tracing::warn!("malformed event.alarm"),
         },
         _ => {}
     }
@@ -708,6 +743,8 @@ pub struct BridgeDevice {
     inner: Arc<Inner>,
     id: DeviceId,
     wire_id: String,
+    /// The owning account, for checking the credential refs the bridge names.
+    account_id: String,
     info: DeviceInfo,
     caps: Capabilities,
     /// The wire flags, for `settings.get` / `settings.set` checks.
@@ -726,6 +763,7 @@ impl BridgeDevice {
             inner,
             id,
             wire_id: d.id,
+            account_id: d.account_id,
             info,
             caps,
             controls: d.capabilities.controls,
@@ -1324,6 +1362,47 @@ impl BridgeDevice {
         })
     }
 
+    /// True when `r` is a secret the core wrote for this device's account: under this
+    /// bridge's prefix and listed in the account's saved refs. The bridge is untrusted, so any
+    /// other ref (the MCP token, another bridge's or account's secret) must not be dereferenced.
+    fn owns_credential_ref(&self, r: &str) -> bool {
+        let bridge = &self.inner.bridge_id;
+        r.strip_prefix("bridge/")
+            .and_then(|rest| rest.strip_prefix(bridge.as_str()))
+            .is_some_and(|rest| rest.starts_with('/'))
+            && self.inner.accounts.accounts(bridge).iter().any(|a| {
+                a.account_id == self.account_id && a.credential_refs.iter().any(|x| x == r)
+            })
+    }
+
+    /// The URL credentials of a stream descriptor. An empty `auth` maps to `None`; a
+    /// `credentialRef` the account does not own is a faulty bridge, restarted like one that
+    /// puts userinfo in the URL.
+    fn map_auth(&self, a: WireAuth) -> Result<Option<RtspAuth>, Error> {
+        let secret = if let Some(r) = a.credential_ref {
+            if !self.owns_credential_ref(&r) {
+                // The ref text is the bridge's, so it stays out of the log.
+                tracing::warn!(bridge = %self.inner.bridge_id, "stream open credential ref is not owned; restarting bridge");
+                self.inner.sup.restart();
+                return Err(Error::Internal(
+                    "bridge returned a credential ref the account does not own".into(),
+                ));
+            }
+            AuthSecret::Ref(CredentialRef::new(r))
+        } else {
+            let Some(secret) = a.secret else {
+                return Ok(None);
+            };
+            let s = SecretString::from(secret.secret);
+            self.inner.sup.redactor().add_secret(&s);
+            AuthSecret::Ephemeral(s)
+        };
+        Ok(Some(RtspAuth {
+            username: a.username,
+            secret,
+        }))
+    }
+
     fn map_open_result(
         &self,
         res: StreamOpenResult,
@@ -1352,19 +1431,10 @@ impl BridgeDevice {
             ));
         }
         let url = RtspUrl::parse(&res.url)?;
-        let auth = res.auth.and_then(|a| {
-            let secret = if let Some(r) = a.credential_ref {
-                AuthSecret::Ref(CredentialRef::new(r))
-            } else {
-                let s = SecretString::from(a.secret?.secret);
-                self.inner.sup.redactor().add_secret(&s);
-                AuthSecret::Ephemeral(s)
-            };
-            Some(RtspAuth {
-                username: a.username,
-                secret,
-            })
-        });
+        let auth = match res.auth {
+            Some(a) => self.map_auth(a)?,
+            None => None,
+        };
         let expires_at = match res.expires_at.as_deref() {
             Some(s) => Some(
                 parse_rfc3339(s)
@@ -2342,245 +2412,582 @@ mod tests {
         ));
     }
 
-    struct NullSecretStore;
+    // ---- a scripted in-process bridge, for the tests that need a live `Inner` ----
 
-    impl SecretStore for NullSecretStore {
-        fn get(&self, _key: &CredentialRef) -> Result<SecretString, SecretError> {
+    use crate::host::inproc::{InProcSpawner, ServeFn};
+    use crate::host::manifest::{LoginKind, Manifest, ProtocolRange};
+    use crate::host::supervisor::{Supervisor, SupervisorTuning};
+    use crate::proto::framing::{read_frame, write_frame};
+    use crate::proto::message::Message;
+
+    /// A secret store that records what is asked of it and holds nothing.
+    #[derive(Default)]
+    struct RecordingStore {
+        gets: Mutex<Vec<String>>,
+        sets: Mutex<Vec<String>>,
+    }
+
+    impl SecretStore for RecordingStore {
+        fn get(&self, r: &CredentialRef) -> Result<SecretString, SecretError> {
+            self.gets.lock().unwrap().push(r.as_str().to_owned());
             Err(SecretError::NotFound)
         }
 
-        fn set(&self, _key: &CredentialRef, _value: &SecretString) -> Result<(), SecretError> {
+        fn set(&self, r: &CredentialRef, _s: &SecretString) -> Result<(), SecretError> {
+            self.sets.lock().unwrap().push(r.as_str().to_owned());
             Ok(())
         }
 
-        fn delete(&self, _key: &CredentialRef) -> Result<(), SecretError> {
+        fn delete(&self, _r: &CredentialRef) -> Result<(), SecretError> {
             Ok(())
         }
     }
 
-    struct NoAccounts;
-
-    impl AccountReplay for NoAccounts {
-        fn accounts(&self) -> Vec<(String, BTreeMap<String, SecretString>)> {
-            Vec::new()
-        }
-    }
-
-    async fn spawn_ptz_provider(
-        handler: impl Fn(&str, &Value) -> Result<Value, crate::proto::message::RpcError>
-        + Send
-        + Sync
-        + 'static,
-    ) -> (
-        BridgeProvider,
-        SupervisorHandle,
-        Arc<Mutex<Vec<(String, Value)>>>,
-        tempfile::TempDir,
-    ) {
-        use crate::host::inproc::{InProcSpawner, ServeFn};
-        use crate::host::manifest::{LoginKind, Manifest, ProtocolRange};
-        use crate::host::supervisor::{Supervisor, SupervisorTuning};
-        use crate::proto::framing::{read_frame, write_frame};
-        use crate::proto::message::Message;
-        use futures::FutureExt as _;
-        use serde_json::json;
-        use tokio::io::BufReader;
-
-        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
-        let seen_bridge = Arc::clone(&seen);
-        let handler = Arc::new(handler);
-
-        let serve: ServeFn = Arc::new(move |r, mut w, _dir| {
-            let seen = Arc::clone(&seen_bridge);
-            let handler = Arc::clone(&handler);
-            async move {
-                let mut r = BufReader::new(r);
-                while let Ok(Some(frame)) = read_frame(&mut r).await {
-                    let Ok(msg) = Message::parse(&frame) else {
-                        return;
-                    };
-                    match msg {
-                        Message::Request { id, method, params } => {
-                            let params = params.unwrap_or(Value::Null);
-                            let reply = match method.as_str() {
-                                m::INITIALIZE => Ok(json!({
-                                    "protocolVersion": "1.2",
-                                    "bridge": {"id": "fake", "name": "Fake", "version": "1.0.0"},
-                                    "capabilities": {
-                                        "devices": {"list": true},
-                                        "ptz": {"continuous": true, "presets": true}
-                                    }
-                                })),
-                                m::DEVICES_LIST => Ok(json!({
-                                    "devices": [{
-                                        "id": "fake:CAM-1",
-                                        "accountId": "acc-1",
-                                        "name": "Front",
-                                        "online": true,
-                                        "capabilities": {
-                                            "ptz": {"continuous": true, "presets": true}
-                                        }
-                                    }]
-                                })),
-                                m::PING => Ok(json!({})),
-                                m::SHUTDOWN => Ok(Value::Null),
-                                _ => {
-                                    lock(&seen).push((method.clone(), params.clone()));
-                                    handler(&method, &params)
-                                }
-                            };
-                            let out = match reply {
-                                Ok(result) => Message::Response { id, result },
-                                Err(error) => Message::ErrorResponse { id, error },
-                            };
-                            if write_frame(&mut w, &out.to_vec()).await.is_err() {
-                                return;
-                            }
-                        }
-                        Message::Notification { method, .. } if method == m::EXIT => return,
-                        _ => {}
+    /// Answers `initialize` and every other request with an empty result.
+    fn scripted_bridge() -> ServeFn {
+        Arc::new(|r, mut w, _dir| {
+            Box::pin(async move {
+                let mut r = tokio::io::BufReader::new(r);
+                while let Ok(Some(body)) = read_frame(&mut r).await {
+                    if let Ok(Message::Request { id, method, .. }) = Message::parse(&body) {
+                        let result = if method == "initialize" {
+                            serde_json::json!({
+                                "protocolVersion": "1.0",
+                                "bridge": {"id": "fake", "name": "F", "version": "1.0.0"},
+                                "capabilities": {},
+                                "features": []
+                            })
+                        } else {
+                            serde_json::json!({})
+                        };
+                        let reply = Message::Response { id, result };
+                        let _ = write_frame(&mut w, &reply.to_vec()).await;
                     }
                 }
-            }
-            .boxed()
-        });
+            })
+        })
+    }
 
-        let spawner = Arc::new(InProcSpawner::new().with_bridge("fake", serve));
+    struct Rig {
+        provider: BridgeProvider,
+        store: Arc<RecordingStore>,
+        accounts: Arc<InMemoryBridgeAccounts>,
+        _dir: tempfile::TempDir,
+    }
+
+    fn rig() -> Rig {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(RecordingStore::default());
+        let accounts = Arc::new(InMemoryBridgeAccounts::new());
         let manifest = Manifest {
             id: "fake".into(),
             name: "Fake".into(),
             version: "1.0.0".into(),
             protocol: ProtocolRange {
                 min: "1.0".into(),
-                max: "1.2".into(),
+                max: "1.0".into(),
             },
-            exec: "fake".into(),
-            brands: vec![],
-            memory_limit_mb: None,
+            exec: "camdeck-bridge-fake.exe".into(),
+            brands: vec!["Fake".into()],
+            memory_limit_mb: Some(128),
             display_name: "Fake".into(),
             i18n_key: None,
             serial: None,
             login: LoginKind::Password,
         };
-        let dir = tempfile::tempdir().unwrap();
         let sup = Supervisor::start(
             manifest,
-            dir.path().to_path_buf(),
-            spawner,
-            Arc::new(NoAccounts),
-            dir.path().to_path_buf(),
+            dir.path().join("data"),
+            Arc::new(InProcSpawner::new().with_bridge("fake", scripted_bridge())),
+            Arc::new(BridgeAccounts::new(
+                "fake".into(),
+                store.clone(),
+                accounts.clone(),
+            )),
+            dir.path().join("logs"),
             SupervisorTuning::default(),
         );
-        let mut state = sup.state();
+        let provider =
+            BridgeProvider::new(sup, "fake".into(), store.clone(), accounts.clone(), None);
+        Rig {
+            provider,
+            store,
+            accounts,
+            _dir: dir,
+        }
+    }
+
+    fn creds(key: &str) -> BTreeMap<String, SecretValue> {
+        BTreeMap::from([(
+            key.to_owned(),
+            SecretValue {
+                secret: "fake-secret-value".into(),
+            },
+        )])
+    }
+
+    #[tokio::test]
+    async fn store_credentials_rejects_unsafe_account_and_key() {
+        let rig = rig();
+        let inner = &rig.provider.inner;
+        let long = "x".repeat(129);
+        for bad in [
+            "",
+            "a/b",
+            "a\\b",
+            "a\0b",
+            "a\nb",
+            "a\u{7f}b",
+            ".",
+            "..",
+            long.as_str(),
+        ] {
+            let r = inner.store_credentials(bad, creds("token")).await;
+            assert!(
+                matches!(r, Err(Error::Protocol(_))),
+                "account {bad:?}: {r:?}"
+            );
+            let r = inner.store_credentials("acc-1", creds(bad)).await;
+            assert!(matches!(r, Err(Error::Protocol(_))), "key {bad:?}: {r:?}");
+        }
+        // One bad key spoils the whole batch: nothing is written.
+        let mut mixed = creds("token");
+        mixed.extend(creds("a/b"));
+        assert!(inner.store_credentials("acc-1", mixed).await.is_err());
+        assert!(rig.store.sets.lock().unwrap().is_empty());
+
+        let ok = "y".repeat(128);
+        let refs = inner
+            .store_credentials("acc-1", creds("token"))
+            .await
+            .unwrap();
+        assert_eq!(refs, vec!["bridge/fake/acc-1/token".to_owned()]);
+        assert!(inner.store_credentials(&ok, creds(&ok)).await.is_ok());
+        assert!(
+            inner
+                .store_credentials("me@example.invalid", creds("token"))
+                .await
+                .is_ok()
+        );
+    }
+
+    fn update(account: &str, credentials: BTreeMap<String, SecretValue>) -> CredentialsUpdated {
+        CredentialsUpdated {
+            account_id: account.to_owned(),
+            credentials,
+            r#ref: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn credentials_updated_for_an_unknown_account_stores_nothing() {
+        let rig = rig();
+        let r = rig
+            .provider
+            .inner
+            .credentials_updated(update("made-up", creds("token")))
+            .await;
+        assert!(matches!(r, Err(Error::Protocol(_))), "{r:?}");
+        assert!(rig.store.sets.lock().unwrap().is_empty());
+        assert!(rig.accounts.accounts("fake").is_empty());
+    }
+
+    #[tokio::test]
+    async fn credentials_updated_with_too_many_keys_stores_nothing() {
+        let rig = rig();
+        save_account(&rig, "acc-1", &[]);
+        let many: BTreeMap<String, SecretValue> = (0..=MAX_CREDENTIAL_KEYS)
+            .map(|i| {
+                (
+                    format!("k{i}"),
+                    SecretValue {
+                        secret: "fake-secret-value".into(),
+                    },
+                )
+            })
+            .collect();
+        let r = rig
+            .provider
+            .inner
+            .credentials_updated(update("acc-1", many))
+            .await;
+        assert!(matches!(r, Err(Error::Protocol(_))), "{r:?}");
+        assert!(rig.store.sets.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn credentials_updated_for_a_known_account_is_stored_and_tracked() {
+        let rig = rig();
+        save_account(&rig, "acc-1", &[]);
+        rig.provider
+            .inner
+            .credentials_updated(update("acc-1", creds("token")))
+            .await
+            .unwrap();
+        assert_eq!(
+            *rig.store.sets.lock().unwrap(),
+            vec!["bridge/fake/acc-1/token".to_owned()]
+        );
+        assert_eq!(
+            rig.accounts.accounts("fake")[0].credential_refs,
+            vec!["bridge/fake/acc-1/token".to_owned()]
+        );
+    }
+
+    fn device(rig: &Rig, account: &str) -> BridgeDevice {
+        let wire: WireDevice = serde_json::from_value(serde_json::json!({
+            "id": "fake:cam-1",
+            "accountId": account,
+            "name": "Cam",
+            "online": true
+        }))
+        .unwrap();
+        BridgeDevice::new(rig.provider.inner.clone(), wire).unwrap()
+    }
+
+    fn open_result(credential_ref: &str) -> StreamOpenResult {
+        serde_json::from_value(serde_json::json!({
+            "sessionId": "s1",
+            "kind": "rtsp",
+            "url": "rtsp://192.0.2.10:554/live",
+            "auth": {"username": "u", "credentialRef": credential_ref},
+            "codec": "h264"
+        }))
+        .unwrap()
+    }
+
+    fn save_account(rig: &Rig, account: &str, refs: &[&str]) {
+        rig.accounts
+            .save_account(
+                "fake",
+                BridgeAccountMeta {
+                    account_id: account.to_owned(),
+                    display_name: account.to_owned(),
+                    credential_refs: refs.iter().map(|r| (*r).to_owned()).collect(),
+                },
+            )
+            .unwrap();
+    }
+
+    fn open(dev: &BridgeDevice, credential_ref: &str) -> Result<StreamSession, Error> {
+        dev.map_open_result(
+            open_result(credential_ref),
+            "pipe".into(),
+            1,
+            CapabilityKind::Live,
+        )
+    }
+
+    #[tokio::test]
+    async fn stream_open_refuses_a_credential_ref_the_account_does_not_own() {
+        let rig = rig();
+        save_account(&rig, "acc-1", &["bridge/fake/acc-1/token"]);
+        save_account(&rig, "acc-2", &["bridge/fake/acc-2/token"]);
+        let dev = device(&rig, "acc-1");
+        let mut state = rig.provider.inner.sup.state();
         tokio::time::timeout(
             Duration::from_secs(5),
             state.wait_for(|s| *s == BridgeState::Running),
         )
         .await
-        .expect("bridge reached Running")
+        .expect("bridge starts")
         .unwrap();
 
-        let provider = BridgeProvider::new(
-            sup.clone(),
-            "fake".into(),
-            Arc::new(NullSecretStore),
-            Arc::new(InMemoryBridgeAccounts::new()),
-            None,
+        // The first refusal also restarts the bridge, as the userinfo refusal does.
+        let first = open(&dev, "mcp/http-token");
+        assert!(matches!(first, Err(Error::Internal(_))), "{first:?}");
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.wait_for(|s| *s != BridgeState::Running),
+        )
+        .await
+        .expect("bridge is restarted")
+        .unwrap();
+
+        for foreign in [
+            "bridge/other/acc/x",
+            // Right bridge but never written by the core.
+            "bridge/fake/acc-1/other",
+            // Another account's secret.
+            "bridge/fake/acc-2/token",
+            "",
+        ] {
+            let r = open(&dev, foreign);
+            assert!(matches!(r, Err(Error::Internal(_))), "{foreign:?}: {r:?}");
+        }
+        // The supervisor replays the account's own refs after the restart; no other ref is read.
+        let read = rig.store.gets.lock().unwrap().clone();
+        assert!(
+            read.iter()
+                .all(|r| r == "bridge/fake/acc-1/token" || r == "bridge/fake/acc-2/token"),
+            "{read:?}"
         );
-        (provider, sup, seen, dir)
     }
 
     #[tokio::test]
-    async fn bridge_ptz_set_remove_and_rename_preset_round_trip() {
-        use crate::proto::codes;
-        use crate::proto::message::RpcError;
-        use serde_json::json;
-
-        let (provider, sup, seen, _dir) = spawn_ptz_provider(|method, _params| match method {
-            m::PTZ_PRESETS_SET => Ok(json!({"presetId": "7"})),
-            m::PTZ_PRESETS_REMOVE | m::PTZ_PRESETS_RENAME => Ok(Value::Null),
-            other => Err(RpcError::new(
-                codes::METHOD_NOT_FOUND,
-                format!("unexpected {other}"),
-            )),
-        })
-        .await;
-
-        let devices = provider.devices().await.unwrap();
-        let ptz = devices[0].ptz().expect("device exposes PTZ");
-
-        let created = ptz.set_preset(Some("Front gate")).await.unwrap();
-        assert_eq!(created, PresetId::new("7"));
-        let created_unnamed = ptz.set_preset(None).await.unwrap();
-        assert_eq!(created_unnamed, PresetId::new("7"));
-        ptz.rename_preset(&created, "Side door").await.unwrap();
-        ptz.remove_preset(&created).await.unwrap();
-
-        let recorded = lock(&seen).clone();
-        assert_eq!(
-            recorded,
-            vec![
-                (
-                    m::PTZ_PRESETS_SET.to_owned(),
-                    json!({"deviceId": "fake:CAM-1", "name": "Front gate"}),
-                ),
-                (
-                    m::PTZ_PRESETS_SET.to_owned(),
-                    json!({"deviceId": "fake:CAM-1"}),
-                ),
-                (
-                    m::PTZ_PRESETS_RENAME.to_owned(),
-                    json!({"deviceId": "fake:CAM-1", "presetId": "7", "name": "Side door"}),
-                ),
-                (
-                    m::PTZ_PRESETS_REMOVE.to_owned(),
-                    json!({"deviceId": "fake:CAM-1", "presetId": "7"}),
-                ),
-            ]
-        );
-
-        sup.shutdown().await;
+    async fn stream_open_keeps_a_credential_ref_the_account_owns() {
+        let rig = rig();
+        save_account(&rig, "acc-1", &["bridge/fake/acc-1/token"]);
+        let dev = device(&rig, "acc-1");
+        let session = open(&dev, "bridge/fake/acc-1/token").unwrap();
+        let SourceDescriptor::Rtsp {
+            auth:
+                Some(RtspAuth {
+                    secret: AuthSecret::Ref(r),
+                    ..
+                }),
+            ..
+        } = session.source
+        else {
+            panic!("expected an RTSP source with a credential ref");
+        };
+        assert_eq!(r.as_str(), "bridge/fake/acc-1/token");
+        assert!(rig.store.gets.lock().unwrap().is_empty());
     }
 
-    #[tokio::test]
-    async fn bridge_ptz_preset_errors_map_method_not_found_and_not_supported() {
-        use crate::proto::codes;
-        use crate::proto::message::RpcError;
+    mod ptz_presets {
+        use super::*;
 
-        let (provider, sup, _seen, _dir) = spawn_ptz_provider(|method, _params| match method {
-            m::PTZ_PRESETS_SET => Err(RpcError::new(codes::NOT_SUPPORTED, "unsupported")),
-            m::PTZ_PRESETS_REMOVE => Err(RpcError::new(codes::METHOD_NOT_FOUND, "missing")),
-            m::PTZ_PRESETS_RENAME => Err(RpcError::new(codes::NOT_SUPPORTED, "unsupported")),
-            other => Err(RpcError::new(
-                codes::METHOD_NOT_FOUND,
-                format!("unexpected {other}"),
-            )),
-        })
-        .await;
+        struct NullSecretStore;
 
-        let devices = provider.devices().await.unwrap();
-        let ptz = devices[0].ptz().expect("device exposes PTZ");
-        let id = PresetId::new("7");
+        impl SecretStore for NullSecretStore {
+            fn get(&self, _key: &CredentialRef) -> Result<SecretString, SecretError> {
+                Err(SecretError::NotFound)
+            }
 
-        assert_eq!(
-            ptz.set_preset(Some("Gate")).await,
-            Err(Error::NotSupported {
-                capability: CapabilityKind::Ptz,
+            fn set(&self, _key: &CredentialRef, _value: &SecretString) -> Result<(), SecretError> {
+                Ok(())
+            }
+
+            fn delete(&self, _key: &CredentialRef) -> Result<(), SecretError> {
+                Ok(())
+            }
+        }
+
+        struct NoAccounts;
+
+        impl AccountReplay for NoAccounts {
+            fn accounts(&self) -> Vec<(String, BTreeMap<String, SecretString>)> {
+                Vec::new()
+            }
+        }
+
+        async fn spawn_ptz_provider(
+            handler: impl Fn(&str, &Value) -> Result<Value, crate::proto::message::RpcError>
+            + Send
+            + Sync
+            + 'static,
+        ) -> (
+            BridgeProvider,
+            SupervisorHandle,
+            Arc<Mutex<Vec<(String, Value)>>>,
+            tempfile::TempDir,
+        ) {
+            use crate::host::inproc::{InProcSpawner, ServeFn};
+            use crate::host::manifest::{LoginKind, Manifest, ProtocolRange};
+            use crate::host::supervisor::{Supervisor, SupervisorTuning};
+            use crate::proto::framing::{read_frame, write_frame};
+            use crate::proto::message::Message;
+            use futures::FutureExt as _;
+            use serde_json::json;
+            use tokio::io::BufReader;
+
+            let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+            let seen_bridge = Arc::clone(&seen);
+            let handler = Arc::new(handler);
+
+            let serve: ServeFn = Arc::new(move |r, mut w, _dir| {
+                let seen = Arc::clone(&seen_bridge);
+                let handler = Arc::clone(&handler);
+                async move {
+                    let mut r = BufReader::new(r);
+                    while let Ok(Some(frame)) = read_frame(&mut r).await {
+                        let Ok(msg) = Message::parse(&frame) else {
+                            return;
+                        };
+                        match msg {
+                            Message::Request { id, method, params } => {
+                                let params = params.unwrap_or(Value::Null);
+                                let reply = match method.as_str() {
+                                    m::INITIALIZE => Ok(json!({
+                                        "protocolVersion": "1.2",
+                                        "bridge": {"id": "fake", "name": "Fake", "version": "1.0.0"},
+                                        "capabilities": {
+                                            "devices": {"list": true},
+                                            "ptz": {"continuous": true, "presets": true}
+                                        }
+                                    })),
+                                    m::DEVICES_LIST => Ok(json!({
+                                        "devices": [{
+                                            "id": "fake:CAM-1",
+                                            "accountId": "acc-1",
+                                            "name": "Front",
+                                            "online": true,
+                                            "capabilities": {
+                                                "ptz": {"continuous": true, "presets": true}
+                                            }
+                                        }]
+                                    })),
+                                    m::PING => Ok(json!({})),
+                                    m::SHUTDOWN => Ok(Value::Null),
+                                    _ => {
+                                        lock(&seen).push((method.clone(), params.clone()));
+                                        handler(&method, &params)
+                                    }
+                                };
+                                let out = match reply {
+                                    Ok(result) => Message::Response { id, result },
+                                    Err(error) => Message::ErrorResponse { id, error },
+                                };
+                                if write_frame(&mut w, &out.to_vec()).await.is_err() {
+                                    return;
+                                }
+                            }
+                            Message::Notification { method, .. } if method == m::EXIT => return,
+                            _ => {}
+                        }
+                    }
+                }
+                .boxed()
+            });
+
+            let spawner = Arc::new(InProcSpawner::new().with_bridge("fake", serve));
+            let manifest = Manifest {
+                id: "fake".into(),
+                name: "Fake".into(),
+                version: "1.0.0".into(),
+                protocol: ProtocolRange {
+                    min: "1.0".into(),
+                    max: "1.2".into(),
+                },
+                exec: "fake".into(),
+                brands: vec![],
+                memory_limit_mb: None,
+                display_name: "Fake".into(),
+                i18n_key: None,
+                serial: None,
+                login: LoginKind::Password,
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let sup = Supervisor::start(
+                manifest,
+                dir.path().to_path_buf(),
+                spawner,
+                Arc::new(NoAccounts),
+                dir.path().to_path_buf(),
+                SupervisorTuning::default(),
+            );
+            let mut state = sup.state();
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                state.wait_for(|s| *s == BridgeState::Running),
+            )
+            .await
+            .expect("bridge reached Running")
+            .unwrap();
+
+            let provider = BridgeProvider::new(
+                sup.clone(),
+                "fake".into(),
+                Arc::new(NullSecretStore),
+                Arc::new(InMemoryBridgeAccounts::new()),
+                None,
+            );
+            (provider, sup, seen, dir)
+        }
+
+        #[tokio::test]
+        async fn bridge_ptz_set_remove_and_rename_preset_round_trip() {
+            use crate::proto::codes;
+            use crate::proto::message::RpcError;
+            use serde_json::json;
+
+            let (provider, sup, seen, _dir) = spawn_ptz_provider(|method, _params| match method {
+                m::PTZ_PRESETS_SET => Ok(json!({"presetId": "7"})),
+                m::PTZ_PRESETS_REMOVE | m::PTZ_PRESETS_RENAME => Ok(Value::Null),
+                other => Err(RpcError::new(
+                    codes::METHOD_NOT_FOUND,
+                    format!("unexpected {other}"),
+                )),
             })
-        );
-        assert_eq!(
-            ptz.remove_preset(&id).await,
-            Err(Error::NotSupported {
-                capability: CapabilityKind::Ptz,
-            })
-        );
-        assert_eq!(
-            ptz.rename_preset(&id, "Gate").await,
-            Err(Error::NotSupported {
-                capability: CapabilityKind::Ptz,
-            })
-        );
+            .await;
 
-        sup.shutdown().await;
+            let devices = provider.devices().await.unwrap();
+            let ptz = devices[0].ptz().expect("device exposes PTZ");
+
+            let created = ptz.set_preset(Some("Front gate")).await.unwrap();
+            assert_eq!(created, PresetId::new("7"));
+            let created_unnamed = ptz.set_preset(None).await.unwrap();
+            assert_eq!(created_unnamed, PresetId::new("7"));
+            ptz.rename_preset(&created, "Side door").await.unwrap();
+            ptz.remove_preset(&created).await.unwrap();
+
+            let recorded = lock(&seen).clone();
+            assert_eq!(
+                recorded,
+                vec![
+                    (
+                        m::PTZ_PRESETS_SET.to_owned(),
+                        json!({"deviceId": "fake:CAM-1", "name": "Front gate"}),
+                    ),
+                    (
+                        m::PTZ_PRESETS_SET.to_owned(),
+                        json!({"deviceId": "fake:CAM-1"}),
+                    ),
+                    (
+                        m::PTZ_PRESETS_RENAME.to_owned(),
+                        json!({"deviceId": "fake:CAM-1", "presetId": "7", "name": "Side door"}),
+                    ),
+                    (
+                        m::PTZ_PRESETS_REMOVE.to_owned(),
+                        json!({"deviceId": "fake:CAM-1", "presetId": "7"}),
+                    ),
+                ]
+            );
+
+            sup.shutdown().await;
+        }
+
+        #[tokio::test]
+        async fn bridge_ptz_preset_errors_map_method_not_found_and_not_supported() {
+            use crate::proto::codes;
+            use crate::proto::message::RpcError;
+
+            let (provider, sup, _seen, _dir) = spawn_ptz_provider(|method, _params| match method {
+                m::PTZ_PRESETS_SET => Err(RpcError::new(codes::NOT_SUPPORTED, "unsupported")),
+                m::PTZ_PRESETS_REMOVE => Err(RpcError::new(codes::METHOD_NOT_FOUND, "missing")),
+                m::PTZ_PRESETS_RENAME => Err(RpcError::new(codes::NOT_SUPPORTED, "unsupported")),
+                other => Err(RpcError::new(
+                    codes::METHOD_NOT_FOUND,
+                    format!("unexpected {other}"),
+                )),
+            })
+            .await;
+
+            let devices = provider.devices().await.unwrap();
+            let ptz = devices[0].ptz().expect("device exposes PTZ");
+            let id = PresetId::new("7");
+
+            assert_eq!(
+                ptz.set_preset(Some("Gate")).await,
+                Err(Error::NotSupported {
+                    capability: CapabilityKind::Ptz,
+                })
+            );
+            assert_eq!(
+                ptz.remove_preset(&id).await,
+                Err(Error::NotSupported {
+                    capability: CapabilityKind::Ptz,
+                })
+            );
+            assert_eq!(
+                ptz.rename_preset(&id, "Gate").await,
+                Err(Error::NotSupported {
+                    capability: CapabilityKind::Ptz,
+                })
+            );
+
+            sup.shutdown().await;
+        }
     }
 }

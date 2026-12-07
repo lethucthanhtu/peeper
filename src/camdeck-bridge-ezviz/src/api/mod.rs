@@ -17,6 +17,8 @@ use serde_json::Value;
 
 mod dns;
 pub mod fake;
+#[doc(hidden)]
+pub mod fuzz_support;
 pub mod http;
 mod picture_crypto;
 mod region;

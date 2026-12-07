@@ -962,6 +962,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleShadowed => {
             "Overlaps a later schedule on {days}. The later one runs instead."
         }
+        Key::PresetScheduleSaveBlocked => "Can't save yet. {reason}",
         Key::PresetScheduleEveryDay => "every day",
         Key::PresetScheduleDayRange => "{from} to {to}",
         Key::PresetScheduleStripLabel => "Positions over the day",

@@ -226,9 +226,10 @@ fn eligible(state: &AppState, id: &DeviceId) -> bool {
         .preset_areas
         .get(id.as_str())
         .is_some_and(|areas| !areas.is_empty());
+    // The ticker runs a physical camera's schedule on its canonical device, even when the
+    // schedule is still stored on a linked twin, so that device is the one to watch.
     let has_schedule = state
-        .settings
-        .preset_schedules
+        .effective_preset_schedules()
         .get(id.as_str())
         .is_some_and(|s| s.enabled && s.entries.iter().any(|e| e.enabled));
     live && positioned && (has_areas || has_schedule)
@@ -605,6 +606,44 @@ mod tests {
             .preset_schedules
             .insert(id.as_str().to_owned(), CameraPresetSchedule::default());
         assert!(!eligible(&st, &id), "an empty schedule is not one");
+    }
+
+    #[test]
+    fn schedule_saved_on_a_linked_twin_makes_the_canonical_camera_eligible() {
+        use crate::names::VendorInfo;
+        let lan = DeviceId::lan("gate");
+        let cloud = DeviceId::bridge("ezviz", "CLOUD1");
+        let mut st = state_with(&lan);
+        st.cameras.push(crate::state::CameraView {
+            id: cloud.clone(),
+            ..st.cameras[0].clone()
+        });
+        for (id, serial) in [(&lan, "CS-H8c-R100-AB12CD34"), (&cloud, "ab12cd34")] {
+            st.names.insert(
+                id.clone(),
+                VendorInfo {
+                    serial: Some(serial.to_owned()),
+                    ..VendorInfo::default()
+                },
+            );
+        }
+        for id in [&lan, &cloud] {
+            st.tiles.insert(id.clone(), live_view(StateKind::Live));
+        }
+        st.presets
+            .insert(lan.clone(), vec![preset("1", 0.0), preset("2", 0.5)]);
+        // Saved before the LAN camera was added: stored on the cloud twin only.
+        st.settings
+            .preset_schedules
+            .insert(cloud.as_str().to_owned(), enabled_schedule());
+        assert!(
+            eligible(&st, &lan),
+            "the canonical LAN camera runs the twin's schedule, so it is watched"
+        );
+        assert!(
+            !eligible(&st, &cloud),
+            "the cloud twin never runs it, and has no positioned presets"
+        );
     }
 
     #[tokio::test(start_paused = true)]

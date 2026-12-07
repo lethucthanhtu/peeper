@@ -144,6 +144,15 @@ fn adts_payload(frame: &[u8]) -> &[u8] {
     frame.get(header..).unwrap_or(&[])
 }
 
+/// Fuzz and corpus-test entry: the header and payload readers on one candidate frame.
+#[doc(hidden)]
+pub fn exercise_adts_frame(frame: &[u8]) {
+    let _ = AacConfig::from_adts(frame);
+    if frame.len() >= 2 {
+        let _ = adts_payload(frame);
+    }
+}
+
 struct Packet {
     codec: Codec,
     data: Vec<u8>,

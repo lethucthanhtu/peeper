@@ -56,6 +56,8 @@ const SEND_CODE_PATH: &str = "/v3/sms/nologin/checkcode";
 /// The send-code call that carries an `imageCode`; the legacy one above has no such field.
 const SEND_CODE_WITH_IMAGE_PATH: &str = "/v3/users/checkcode/mt/unlogin/v5";
 const CAPTCHA_PATH: &str = "/v3/captcha";
+/// A JSON API reply larger than this is refused (device pages are a few KB).
+const MAX_API_REPLY_BYTES: usize = 4 << 20;
 /// Larger challenge images are refused.
 const MAX_CAPTCHA_BYTES: usize = 1 << 20;
 const REFRESH_PATH: &str = "/v3/apigateway/login";
@@ -221,16 +223,10 @@ impl HttpApi {
     }
 
     async fn exec_raw(&self, rb: RequestBuilder) -> Result<(StatusCode, Vec<u8>), ApiError> {
-        let response = rb.send().await.map_err(transport_error)?;
-        let status = response.status();
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            return Err(ApiError::RateLimited);
-        }
-        let bytes = response.bytes().await.map_err(transport_error)?;
-        Ok((status, bytes.to_vec()))
+        self.exec_capped(rb, MAX_API_REPLY_BYTES).await
     }
 
-    /// Like [`Self::exec_raw`], but stops reading once the body passes `max` bytes, so
+    /// Like an uncapped read, but stops reading once the body passes `max` bytes, so
     /// an oversized reply is refused without buffering it.
     async fn exec_capped(
         &self,

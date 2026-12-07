@@ -13,7 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preset pictures are safer: a picture that was being captured when you deleted its preset or camera no longer comes back, an empty or failed preset list no longer deletes saved pictures, and pictures kept in memory are capped at 8 MiB.
 - Pin More-menu actions to a tile's hover bar. Each tile's **More** menu has a **Pin to the hover bar** section with a checkbox row for every pinnable action that camera offers (Sound, the quick controls, Preset schedule, Device info). A pinned action shows on every camera's tile and focus-view hover bar, between push-to-talk and **More**, in the order you pinned it, but only on cameras whose **More** menu offers it. Right-click a pinned button for **Unpin from the bar**. A small tile leaves out the pins that do not fit; they stay in **More**. Pins are saved in `config.toml` under `[shortcuts] pinned`, and Sound is pinned until you change it.
 - Quick volume on the hover bar's speaker button. Click it to mute or unmute. Scroll over it to change the volume in 5% steps (up is louder). Right-click it for the **Volume NN%** slider and mute switch. The **More** menu's volume section shows the same heading, switch and slider.
+- Project policies: `PRIVACY.md` (what Peeper stores and sends, and how to delete it), `DISCLAIMER.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), and a **Legal and policies** section in the README. `SECURITY.md` now names private vulnerability reporting on GitHub, response targets, scope and supported versions.
+- Governance: `docs/vision.md` (goals and targets), `docs/security/threat-model.md`, the "Architecture, goals and security gates" section in `docs/process.md`, and ADR-0055.
+- CI: secret scanning (gitleaks), Semgrep project rules and registry packs, CodeQL, OSV-Scanner on both lockfiles, and OpenSSF Scorecard. All actions are pinned by commit SHA and need no new secret.
 - The sidebar lists your connected bridges below the cameras, like the accounts in Beeper: one row each for LAN / ONVIF and every enabled bridge (EZVIZ, Imou and others), with a brand mark, the name, the status in words (Connected, Connecting, Error, Disabled after repeated errors, Not installed, Signed out or Not playing) and the camera count. The rows scroll with the cameras, so Accounts & bridges and Add camera stay on screen in a short window. Click a row to open its card in **Settings > Accounts & bridges**; right-click it (or press Shift+F10) for **Reconnect** and **Open settings**. The folded sidebar shows each bridge as an icon with a status dot and a tooltip, and a **+N** button when there are more than fit. Reconnect on LAN / ONVIF never reopens cameras you closed.
+- Fuzzing for the parsers of untrusted input: a `fuzz/` cargo-fuzz project with eleven targets and a deterministic corpus test per parser that runs on stable. It found and fixed a panic on a non-ASCII record time from the EZVIZ cloud.
 
 ### Fixed
 - The tile hover bar showed two push-to-talk buttons, and the PTZ control covered one of them. It now shows one push-to-talk control that nothing covers.
@@ -26,6 +30,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The log now records which live stream Peeper picks for a camera (main or sub, with the quality and Eco setting) and when the stream actually switches, so an HD camera that looks low-resolution can be traced to the stream or to the camera's own video-quality setting.
 - When CAMDECK_HOME is set, Peeper no longer looks for an EZVIZ Studio profile on its own, so a test or demo profile never offers the real cameras. To import then, set CAMDECK_STUDIO_DIR to the Studio folder; the import dialog says so when it finds nothing.
 - The user guide now explains why **HD** can still look like 360p: **HD** plays the camera's main stream, but an EZVIZ camera encodes that stream at the video level set in the EZVIZ mobile app, which Peeper does not change.
+- Preset schedule dialog: weekday toggle buttons now meet the 28 × 28 minimum hit target with a 4 px gap, toggle from the keyboard (Space/Enter), and expose AccessKit toggle state with full day names inside a labelled group.
+- Preset schedule dialog: linked cameras (such as an ONVIF LAN camera paired with its EZVIZ cloud twin) now appear as one entry per physical camera in the Cameras list using unambiguous serial matching, load any schedule previously saved on a linked twin, keep the open camera stable while editing, bind presets and saving to the preset-capable provider, and never run duplicate schedules for one physical camera.
+- Preset schedules on linked cameras now follow one canonical camera, chosen the same way by the dialog and the background scheduler (the camera with loaded presets, then a non-bridge camera, then one that already has a schedule). A schedule saved on a linked twin still runs on the canonical camera. If linked twins hold different schedules, the dialog shows them merged instead of dropping one (rows from a switched-off schedule stay off without switching off the others), and saving from either twin moves the merged schedule onto the canonical camera and removes the twin copies from `config.toml`.
+- Linking cameras by serial (preset schedules and other twin matching) now ignores blank serials and refuses a short serial that matches more than one camera, so unrelated cameras are no longer treated as one.
+- Preset schedule dialog: pressing Enter while a row is invalid now announces "Can't save yet." with the reason through an assertive alert, and announces it again on each further attempt.
+- Preset schedule dialog accessibility and UI DNA polish: schedule row controls follow left-to-right keyboard Tab order, switched-off rows keep WCAG AA contrast in dark, light and all accent presets, Time and Preset inputs expose AccessKit labels, validation messages announce via polite live regions with icons and tooltips on disabled actions, Enter saves valid schedules, and adding or removing rows keeps keyboard focus in place.
+
+### Security
+- Security audit of the whole app, summarised in `docs/reviews/security-audit-2026-12.md`. No critical or high issue was found.
+- Camera, preset and alarm names are cleaned before an AI agent sees them through MCP, so text set on a device cannot pose as instructions.
+- A bridge can only use the credentials saved for its own account.
+- Size limits on RTSP messages and frames, vendor cloud replies, bridge messages, EZVIZ stream data and alarm pictures.
+- Logs and error text no longer carry bridge error details, parse errors or the camera address.
+- EZVIZ stream redirects are only followed to the vendor's own hosts.
+- Config files are written through an unpredictable temporary file.
+- Proposed a signed update channel in ADR-0057; updates still rely on the release's own SHA-256 until the owner sets up a signing key.
 
 ## [0.5.13] - 2026-12-07
 

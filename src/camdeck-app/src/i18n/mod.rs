@@ -920,6 +920,7 @@ define_keys! {
     PresetScheduleHoldHint,
     PresetScheduleRunNow,
     PresetScheduleShadowed,
+    PresetScheduleSaveBlocked,
     PresetScheduleEveryDay,
     PresetScheduleDayRange,
     PresetScheduleStripLabel,
@@ -2768,6 +2769,16 @@ pub fn preset_schedule_shadowed(span: &crate::preset_schedule::DaySpan) -> Strin
         Key::PresetScheduleShadowed,
         "{days}",
         &preset_schedule_days(span),
+    )
+}
+
+/// The alert announced when Enter cannot save the schedule; `{reason}` says what to fix.
+pub fn preset_schedule_save_blocked(reason: &str) -> String {
+    fmt1(
+        current(),
+        Key::PresetScheduleSaveBlocked,
+        "{reason}",
+        reason,
     )
 }
 

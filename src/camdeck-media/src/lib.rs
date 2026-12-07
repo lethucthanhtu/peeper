@@ -11,6 +11,8 @@
 pub(crate) mod adts;
 pub mod audio_types;
 pub mod demux;
+#[doc(hidden)]
+pub mod fuzz_support;
 pub mod live;
 pub mod path;
 pub mod pipe_common;

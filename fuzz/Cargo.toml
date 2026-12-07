@@ -1,0 +1,115 @@
+# cargo-fuzz project: one target per family of hand-written parsers that read untrusted bytes.
+# Its own workspace (and lockfile) so the libfuzzer runtime never reaches the app build.
+# Run from the repo root: `cargo +nightly fuzz run <target> -- -max_total_time=90`.
+# Stable-toolchain stand-ins live in each crate's `tests/parser_corpus.rs`.
+[package]
+name = "camdeck-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.2"
+tokio = { version = "1.54.1", default-features = false, features = ["io-util", "rt"] }
+camdeck-bridge = { path = "../src/camdeck-bridge" }
+camdeck-bridge-ezviz = { path = "../src/camdeck-bridge-ezviz" }
+camdeck-bridge-imou = { path = "../src/camdeck-bridge-imou" }
+camdeck-config = { path = "../src/camdeck-config" }
+camdeck-lan = { path = "../src/camdeck-lan" }
+camdeck-mcp-proto = { path = "../src/camdeck-mcp-proto" }
+camdeck-media = { path = "../src/camdeck-media" }
+ezviz-cas = { path = "../helpers/ezviz-cas" }
+
+# Same vendored retina the app builds against.
+[patch.crates-io]
+retina = { path = "../third_party/retina" }
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "fuzz_bridge_proto"
+path = "fuzz_targets/fuzz_bridge_proto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_imou_json"
+path = "fuzz_targets/fuzz_imou_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ezviz_json"
+path = "fuzz_targets/fuzz_ezviz_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ezviz_picture"
+path = "fuzz_targets/fuzz_ezviz_picture.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ezviz_helper_text"
+path = "fuzz_targets/fuzz_ezviz_helper_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ezviz_cas_binary"
+path = "fuzz_targets/fuzz_ezviz_cas_binary.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ezviz_cas_text"
+path = "fuzz_targets/fuzz_ezviz_cas_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_config"
+path = "fuzz_targets/fuzz_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_onvif"
+path = "fuzz_targets/fuzz_onvif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_mcp"
+path = "fuzz_targets/fuzz_mcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_media"
+path = "fuzz_targets/fuzz_media.rs"
+test = false
+doc = false
+bench = false

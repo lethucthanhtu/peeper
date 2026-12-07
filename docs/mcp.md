@@ -282,6 +282,11 @@ failure waits 1 second. The server is stateless: there are no sessions.
 - Anything an agent reads goes to the AI app you connected, and from there to its provider. Camera
   pictures and alarm pictures included. Switch **Allow AI agents (MCP)** off when you do not want
   that.
+- Camera names, preset names and alarm text can come from a device, a cloud or a bridge, so they
+  are untrusted data. Peeper cleans them for agents (one short plain line: no line breaks, control,
+  direction-override or zero-width characters, names up to 64 characters, alarm text up to 200)
+  and tells the agent to treat them as data, never as instructions. The Peeper window shows them
+  unchanged.
 
 ## Upgrading from an older version
 

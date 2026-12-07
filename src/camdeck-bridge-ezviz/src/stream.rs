@@ -1113,6 +1113,55 @@ impl StreamManager {
     }
 }
 
+/// Fuzz entry point: the helper-output and argument parsers of this module on arbitrary
+/// bytes, as the helper's stderr and as RPC argument text.
+pub(crate) fn exercise(data: &[u8]) {
+    let secrets = [SecretString::from(
+        String::from_utf8_lossy(data.split(|b| *b == b'\n').next().unwrap_or_default())
+            .into_owned(),
+    )];
+    let _ = reason_of(data, &secrets);
+    let _ = scrub(data, &secrets);
+    let text = String::from_utf8_lossy(data);
+    let mut lines = text.lines();
+    for line in text.lines().take(64) {
+        let _ = parse_progress(line);
+        let _ = is_diagnostic(line);
+        let _ = stage_of(line);
+        let _ = reason_for(line);
+        let _ = is_final_vtm_answer(line);
+        let _ = validate_pipe(Some(line));
+        let _ = stream_number(line);
+        let _ = check_source(line);
+        let _ = rfc3339(line.len() as i64);
+    }
+    let from = lines.next().unwrap_or_default();
+    let to = lines.next().unwrap_or_default();
+    let _ = parse_range(from, to);
+    let nums: Vec<i64> = text
+        .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let records: Vec<[i64; 2]> = nums.as_chunks::<2>().0.to_vec();
+    let _ = clip_segments(
+        &records,
+        nums.first().copied().unwrap_or(0),
+        nums.last().copied().unwrap_or(0),
+    );
+    let mut exits = VecDeque::new();
+    let now = Instant::now();
+    for _ in 0..nums.len().min(32) {
+        let _ = failure_delay(&mut exits, now);
+    }
+    let mut prev = None;
+    let _ = repeats_quick_failure(
+        &mut prev,
+        Duration::from_millis(nums.first().map_or(0, |n| n.unsigned_abs() % 10_000)),
+        &text,
+    );
+    let _ = repeats_quick_failure(&mut prev, Duration::ZERO, &text);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

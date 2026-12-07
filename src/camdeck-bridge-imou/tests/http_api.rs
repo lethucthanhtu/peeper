@@ -63,6 +63,39 @@ async fn login_obtains_access_token() {
     assert!(session.token_expires_at > 0);
 }
 
+/// A JSON reply past the API cap is refused instead of buffered whole.
+#[tokio::test]
+async fn json_reply_over_the_api_cap_is_refused() {
+    setup();
+    let server = MockServer::start().await;
+    let resp = json!({
+        "result": {
+            "code": "0",
+            "msg": "success",
+            "data": {
+                "accessToken": "test-token",
+                "expireTime": 604800,
+                "currentDomain": server.uri()
+            }
+        },
+        "id": "1",
+        "pad": "a".repeat((4 << 20) + 1)
+    });
+    Mock::given(method("POST"))
+        .and(path("/openapi/accessToken"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(resp))
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let err = api
+        .login("test-app-id", &SecretString::from("test-secret"))
+        .await
+        .expect_err("an oversized reply must be refused");
+
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+}
+
 #[tokio::test]
 async fn error_codes_mapped_correctly() {
     setup();

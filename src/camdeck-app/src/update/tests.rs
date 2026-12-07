@@ -160,6 +160,36 @@ fn asset_urls_outside_the_repo_are_refused() {
 }
 
 #[test]
+fn a_sha256_asset_alone_off_the_trusted_url_is_refused() {
+    let good = release_json("v0.2.0", false, false, 10);
+    let sha = "Peeper-0.2.0-x64.msi.sha256";
+    let on_tag = format!("https://github.com/{REPO}/releases/download/v0.2.0/{sha}");
+    assert!(good.contains(&on_tag));
+    for other in [
+        // another tag of the same repo
+        format!("https://github.com/{REPO}/releases/download/v0.1.0/{sha}"),
+        // another repo
+        format!("https://github.com/someone/else/releases/download/v0.2.0/{sha}"),
+        // another host
+        format!("https://evil.example/{REPO}/releases/download/v0.2.0/{sha}"),
+        // the CDN host, which is allowed for redirects but is not the asset URL
+        format!("https://objects.githubusercontent.com/{REPO}/releases/download/v0.2.0/{sha}"),
+        // another file name under the right tag
+        format!("https://github.com/{REPO}/releases/download/v0.2.0/Peeper-0.1.0-x64.msi.sha256"),
+        // a query string tacked on
+        format!("{on_tag}?x=1"),
+    ] {
+        let bad = good.replace(&on_tag, &other);
+        assert_ne!(bad, good);
+        assert_eq!(
+            check(&latest(200, &bad), V1),
+            Err(UpdateError::Untrusted),
+            "{other}"
+        );
+    }
+}
+
+#[test]
 fn an_absurd_msi_size_is_refused() {
     for size in [0, MAX_MSI_BYTES + 1] {
         let http = latest(200, &release_json("v0.2.0", false, false, size));
@@ -297,6 +327,52 @@ fn a_size_mismatch_deletes_the_download() {
         download(&http, &r, dir.path(), &mut |_| {}),
         Err(UpdateError::SizeMismatch)
     );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_sha256_file_naming_another_file_or_a_bad_hash_stops_before_the_msi_is_fetched() {
+    let msi = b"x";
+    let good = sha_of(msi);
+    for text in [
+        // a valid hash line, but for another version's MSI
+        format!("{good}  Peeper-0.1.0-x64.msi"),
+        format!("{good} *Peeper-0.1.0-x64.msi"),
+        // right name in another folder
+        format!("{good}  ../Peeper-0.2.0-x64.msi"),
+        // wrong length (too short, too long), non-hex, and a hash with a prefix
+        good[..63].to_owned(),
+        format!("{good}0"),
+        format!("{}g", &good[..63]),
+        format!("sha256:{good}"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (r, http) = download_setup(msi, &text, 1);
+        assert_eq!(
+            download(&http, &r, dir.path(), &mut |_| {}),
+            Err(UpdateError::Malformed),
+            "{text}"
+        );
+        assert_eq!(http.asked(), vec![r.sha256.url.clone()], "{text}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0, "{text}");
+    }
+}
+
+#[test]
+fn a_download_refused_for_its_url_is_untrusted_and_leaves_no_file() {
+    // The transport refuses a redirect off the allowed hosts with `BadUrl`.
+    let msi = b"x";
+    let dir = tempfile::tempdir().unwrap();
+    let (r, _) = download_setup(msi, &sha_of(msi), 1);
+    let http = FakeHttp::default()
+        .on(&r.sha256.url, 200, sha_of(msi).as_bytes())
+        .fail(
+            &r.msi.url,
+            HttpError::BadUrl("https://evil.example/a.msi".into()),
+        );
+    let e = download(&http, &r, dir.path(), &mut |_| {}).unwrap_err();
+    assert_eq!(e, UpdateError::Untrusted);
+    assert!(!e.is_transient());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
