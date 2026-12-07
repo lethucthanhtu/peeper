@@ -1644,12 +1644,12 @@ fn dialog(
             out.closed
         }
         Dialog::PresetSchedule(device) => {
-            let target = preset_schedule::canonical_device(state, Some(tiles), device);
-            if dialogs_state.preset_schedule.device.as_ref() != Some(&target) {
-                dialogs_state
-                    .preset_schedule
-                    .load(target.clone(), &state.preset_schedule_for(&target));
-            }
+            let target = preset_schedule::sync_open_device(
+                state,
+                Some(tiles),
+                device,
+                &mut dialogs_state.preset_schedule,
+            );
             let now =
                 crate::preset_schedule::Clock::now_local(&crate::preset_schedule::SystemClock)
                     .map(crate::preset_schedule::day_and_minute);

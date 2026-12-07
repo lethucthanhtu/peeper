@@ -1233,13 +1233,84 @@ impl AppState {
         self.ptz_activity.get(id).copied()
     }
 
-    /// The preset schedule saved for `id`, or an empty enabled schedule when absent.
-    pub fn preset_schedule_for(&self, id: &DeviceId) -> CameraPresetSchedule {
-        self.settings
-            .preset_schedules
-            .get(id.as_str())
-            .cloned()
+    /// Physical camera groups across `self.cameras` matched unambiguously via `self.names`
+    /// serials. Cameras without a known serial stay in their own singleton group.
+    pub fn physical_camera_groups(&self) -> Vec<Vec<DeviceId>> {
+        let entries: Vec<(DeviceId, Option<String>)> = self
+            .cameras
+            .iter()
+            .map(|c| {
+                let serial = self
+                    .names
+                    .get(&c.id)
+                    .and_then(|v| crate::wiring::normalize_serial(v.serial.as_deref()));
+                (c.id.clone(), serial)
+            })
+            .collect();
+        crate::wiring::group_by_serial(&entries)
+    }
+
+    /// Other configured devices linked to the same physical camera as `id` (via `self.names`).
+    pub fn linked_twins(&self, id: &DeviceId) -> Vec<DeviceId> {
+        self.physical_camera_groups()
+            .into_iter()
+            .find(|g| g.contains(id))
+            .map(|g| g.into_iter().filter(|d| d != id).collect())
             .unwrap_or_default()
+    }
+
+    /// The preset schedule saved for `id` (or, if absent on `id`, the first saved schedule on a
+    /// linked twin of the same physical camera), or an empty enabled schedule when absent.
+    pub fn preset_schedule_for(&self, id: &DeviceId) -> CameraPresetSchedule {
+        if let Some(s) = self.settings.preset_schedules.get(id.as_str()) {
+            return s.clone();
+        }
+        for twin in self.linked_twins(id) {
+            if let Some(s) = self.settings.preset_schedules.get(twin.as_str()) {
+                return s.clone();
+            }
+        }
+        CameraPresetSchedule::default()
+    }
+
+    /// Effective preset schedules deduplicated to at most one entry per physical camera group so
+    /// the background ticker never fires two schedules for the same physical device.
+    ///
+    /// When a group holds a schedule on a linked twin (e.g. a cloud twin saved before the LAN
+    /// camera appeared), it is mapped onto the group's canonical provider (preferring loaded
+    /// presets, then LAN over bridge, then a saved schedule, then list order).
+    pub fn effective_preset_schedules(&self) -> BTreeMap<String, CameraPresetSchedule> {
+        let mut out = BTreeMap::new();
+        for group in self.physical_camera_groups() {
+            let Some(canonical) = group
+                .iter()
+                .enumerate()
+                .max_by_key(|(idx, id)| {
+                    (
+                        self.presets.get(id).is_some_and(|p| !p.is_empty()),
+                        !id.is_bridge(),
+                        self.settings.preset_schedules.contains_key(id.as_str()),
+                        std::cmp::Reverse(*idx),
+                    )
+                })
+                .map(|(_, id)| id)
+            else {
+                continue;
+            };
+            let sched = self
+                .settings
+                .preset_schedules
+                .get(canonical.as_str())
+                .or_else(|| {
+                    group
+                        .iter()
+                        .find_map(|m| self.settings.preset_schedules.get(m.as_str()))
+                });
+            if let Some(s) = sched {
+                out.insert(canonical.as_str().to_owned(), s.clone());
+            }
+        }
+        out
     }
 
     /// Whether any camera has a schedule that can move it (master switch on and a row on).
@@ -2017,6 +2088,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 PtzCmd::Move(_) | PtzCmd::Point { .. } | PtzCmd::Goto(_)
             ) {
                 state.preset_scheduler.note_manual(&id);
+                for twin in state.linked_twins(&id) {
+                    state.preset_scheduler.note_manual(&twin);
+                }
                 state.ptz_activity.insert(id.clone(), Instant::now());
             }
             match &cmd {
@@ -3189,6 +3263,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.dialogs.open = None;
             let was_active = state.has_enabled_preset_schedule();
+            // Remove any schedule stored on a linked twin of `device` so one physical camera
+            // never ends up with two competing schedules.
+            for twin in state.linked_twins(&device) {
+                state.settings.preset_schedules.remove(twin.as_str());
+                state.preset_scheduler.forget(&twin);
+            }
             // An empty list in the default state (enabled) carries nothing: drop it. A switched-off
             // master flag is a choice the user made and is kept even with no rows.
             if schedule.entries.is_empty() && schedule.enabled {
@@ -3207,9 +3287,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             vec![Effect::SaveConfig]
         }
         Msg::PresetScheduleTick(now) => {
-            let out = state
-                .preset_scheduler
-                .tick(now, &state.settings.preset_schedules);
+            let effective = state.effective_preset_schedules();
+            let out = state.preset_scheduler.tick(now, &effective);
             for skip in &out.skipped {
                 // Never log device ids: bridge device ids carry camera serials.
                 tracing::info!(
@@ -3758,6 +3837,89 @@ mod tests {
         // Enabled and empty is the default state: nothing to remember.
         let _ = update(&mut st, save(true));
         assert!(!st.settings.preset_schedules.contains_key(id.as_str()));
+    }
+
+    /// A LAN camera and its EZVIZ cloud twin (serials link them), with presets loaded on LAN.
+    fn linked_twins_state(lan_serial: &str, cloud_serial: &str) -> (AppState, DeviceId, DeviceId) {
+        use crate::names::VendorInfo;
+        let lan = DeviceId::lan("gate");
+        let cloud = DeviceId::bridge("ezviz", "CLOUD1");
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let mut cfg = Config::default();
+        for (id, provider) in [
+            (&lan, ProviderId::lan()),
+            (&cloud, ProviderId::bridge("ezviz")),
+        ] {
+            cfg.camera.push(CameraConfig::new(
+                id.clone(),
+                "Gate",
+                provider,
+                PresetKey::new("generic"),
+                "192.0.2.10",
+            ));
+        }
+        let mut st = AppState::new(&dir, &cfg, Layout::default());
+        for (id, serial) in [(&lan, lan_serial), (&cloud, cloud_serial)] {
+            st.names.insert(
+                id.clone(),
+                VendorInfo {
+                    serial: Some(serial.to_owned()),
+                    ..VendorInfo::default()
+                },
+            );
+        }
+        st.presets.insert(
+            lan.clone(),
+            vec![Preset {
+                id: PresetId::new("1"),
+                name: "Gate".into(),
+                position: None,
+            }],
+        );
+        (st, lan, cloud)
+    }
+
+    #[test]
+    fn schedule_saved_on_cloud_twin_follows_the_canonical_lan_camera_without_duplicates() {
+        let (mut st, lan, cloud) = linked_twins_state("CS-H8c-R100-AB12CD34", "ab12cd34");
+        schedule_at_07(&cloud, &mut st);
+        // The editor for the LAN camera sees the schedule saved earlier on the cloud twin.
+        assert_eq!(st.preset_schedule_for(&lan).entries.len(), 1);
+        // The ticker runs it once, keyed by the canonical (preset-holding LAN) camera.
+        let effective = st.effective_preset_schedules();
+        assert_eq!(
+            effective.keys().cloned().collect::<Vec<_>>(),
+            vec![lan.as_str().to_owned()]
+        );
+        // Both twins holding a schedule still yield one schedule per physical camera.
+        schedule_at_07(&lan, &mut st);
+        assert_eq!(st.effective_preset_schedules().len(), 1);
+        // Saving on the canonical id migrates: the stale twin entry is removed.
+        let schedule = st.preset_schedule_for(&lan);
+        let _ = update(
+            &mut st,
+            Msg::SavePresetSchedule {
+                device: lan.clone(),
+                schedule,
+            },
+        );
+        assert!(st.settings.preset_schedules.contains_key(lan.as_str()));
+        assert!(!st.settings.preset_schedules.contains_key(cloud.as_str()));
+    }
+
+    #[test]
+    fn blank_serials_never_link_cameras_for_schedules() {
+        let (mut st, lan, cloud) = linked_twins_state("  ", "");
+        assert!(st.linked_twins(&lan).is_empty());
+        schedule_at_07(&cloud, &mut st);
+        assert!(st.preset_schedule_for(&lan).entries.is_empty());
+        assert_eq!(
+            st.effective_preset_schedules()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![cloud.as_str().to_owned()]
+        );
     }
 
     #[test]

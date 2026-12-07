@@ -908,14 +908,25 @@ fn preset_schedule_dedupes_linked_cameras_and_binds_preset_provider() {
             .is_some(),
         "Cameras column must expose a labelled TabList"
     );
-    let tabs: Vec<String> = harness
+    let tabs: Vec<(String, Option<bool>, Option<Toggled>)> = harness
         .query_all_by_role(Role::Tab)
-        .filter_map(|n| n.accesskit_node().label())
+        .map(|n| {
+            let ak = n.accesskit_node();
+            (
+                ak.label().unwrap_or_default(),
+                ak.is_selected(),
+                ak.toggled(),
+            )
+        })
         .collect();
     assert_eq!(
         tabs,
-        vec!["Front Gate", "Backyard", "Porch"],
-        "5 linked entries must dedupe to 3 physical cameras"
+        vec![
+            ("Front Gate".into(), Some(true), None),
+            ("Backyard".into(), Some(false), None),
+            ("Porch".into(), Some(false), None),
+        ],
+        "5 linked entries must dedupe to 3 physical camera tabs exposing selected state (not toggle)"
     );
 
     // Run now targets the preset-capable LAN device, not the linked cloud twin.
@@ -1026,7 +1037,8 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
         [toggle_x, time_x, mon_x, sun_x, run_x, remove_x]
     );
 
-    // Invalid time emits a Live::Polite validation label.
+    // Invalid time emits a Live::Polite validation label, and pressing Enter keeps focus on the
+    // invalid Time input (never stranding focus) with its error description attached.
     {
         let input =
             harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime));
@@ -1037,6 +1049,33 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
     let err_text = i18n::t(Key::PresetScheduleInvalidTime);
     let err_node = harness.get_by_label(err_text);
     assert_eq!(err_node.accesskit_node().live(), Live::Polite);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime))
+            .is_focused(),
+        "Time input must be focused BEFORE pressing Enter (focused={:?})",
+        harness.ctx.memory(|m| m.focused())
+    );
+
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(2);
+    let time_after_enter =
+        harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime));
+    assert!(
+        time_after_enter.is_focused(),
+        "Enter on invalid Time must keep focus on the Time input (focused={:?}, time={:?})",
+        harness.ctx.memory(|m| m.focused()),
+        harness.state().mem.rows[0].time_text
+    );
+    assert_eq!(
+        time_after_enter.accesskit_node().description().as_deref(),
+        Some(err_text),
+        "invalid Time input must expose the error text as its AccessKit description"
+    );
+    assert!(
+        harness.state().emitted.is_empty(),
+        "Enter on invalid Time must not emit SavePresetSchedule"
+    );
 
     // Removing the only row returns focus to "Add schedule".
     harness

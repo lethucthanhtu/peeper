@@ -13,7 +13,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
 
-use camdeck_config::model::Weekday;
+use camdeck_config::model::{CameraPresetSchedule, Weekday};
 use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::Preset;
 
@@ -28,7 +28,7 @@ use crate::preset_schedule::{
     next_run, resolve_preset_id, shadowed_days,
 };
 use crate::state::{AppState, Msg, PtzCmd};
-use crate::wiring::serials_match;
+use crate::wiring::{group_by_serial, normalize_serial};
 
 /// Weekday toggle buttons meet the UI DNA 28 x 28 minimum hit target with the standard 4 px gap.
 const DAY_BTN_W: f32 = size::BUTTON_H_SM;
@@ -171,19 +171,43 @@ fn next_run_line(
     })
 }
 
+/// Effective saved schedule for a physical camera group whose canonical id is `primary`:
+/// reads `primary` first, falling back to any linked twin in `members` so schedules stored
+/// under a cloud twin before a LAN twin appeared stay visible and migrate cleanly on save.
+fn group_schedule_for_members(
+    state: &AppState,
+    primary: &DeviceId,
+    members: &[DeviceId],
+) -> CameraPresetSchedule {
+    if let Some(s) = state.settings.preset_schedules.get(primary.as_str()) {
+        return s.clone();
+    }
+    for m in members {
+        if let Some(s) = state.settings.preset_schedules.get(m.as_str()) {
+            return s.clone();
+        }
+    }
+    CameraPresetSchedule::default()
+}
+
 /// What a camera's row in the column shows: how many schedules it has and whether they are on.
-/// The camera being edited reads from the editor, the others from the saved settings.
-fn camera_summary(state: &AppState, mem: &ScheduleEditorState, id: &DeviceId) -> (usize, bool) {
-    if mem.device.as_ref() == Some(id) {
+/// The physical camera being edited reads from the editor, the others from the group's saved state.
+fn camera_summary_for_group(
+    state: &AppState,
+    mem: &ScheduleEditorState,
+    primary: &DeviceId,
+    members: &[DeviceId],
+) -> (usize, bool) {
+    if mem.device.as_ref().is_some_and(|d| members.contains(d)) {
         return (mem.rows.len(), mem.enabled && !mem.rows.is_empty());
     }
-    state
-        .settings
-        .preset_schedules
-        .get(id.as_str())
-        .map_or((0, false), |s| {
-            (s.entries.len(), s.enabled && !s.entries.is_empty())
-        })
+    let s = group_schedule_for_members(state, primary, members);
+    (s.entries.len(), s.enabled && !s.entries.is_empty())
+}
+
+#[cfg(test)]
+fn camera_summary(state: &AppState, mem: &ScheduleEditorState, id: &DeviceId) -> (usize, bool) {
+    camera_summary_for_group(state, mem, id, std::slice::from_ref(id))
 }
 
 /// The messages that switch the dialog from camera `from` to `to`.
@@ -201,7 +225,8 @@ fn switch_msgs(
         return Vec::new();
     }
     let mut msgs = Vec::new();
-    if let Some(schedule) = mem.to_schedule()
+    if mem.is_dirty()
+        && let Some(schedule) = mem.to_schedule()
         && schedule != state.preset_schedule_for(from)
     {
         msgs.push(Msg::SavePresetSchedule {
@@ -257,55 +282,46 @@ fn first_invalid_reason(rows: &[EditorRow]) -> Option<&'static str> {
     None
 }
 
-/// The hardware serial of `id`, from live tiles first and `state.names` as fallback.
+/// The normalised hardware serial of `id`, from live tiles first and `state.names` as fallback.
+/// Empty or whitespace-only serials are treated as absent so `Some("")` never blocks the fallback.
 fn device_serial(
     state: &AppState,
     tiles: Option<&dyn TileSource>,
     id: &DeviceId,
 ) -> Option<String> {
-    tiles
-        .and_then(|t| t.serial(id))
-        .or_else(|| state.names.get(id).and_then(|v| v.serial.clone()))
+    normalize_serial(tiles.and_then(|t| t.serial(id)).as_deref())
+        .or_else(|| normalize_serial(state.names.get(id).and_then(|v| v.serial.as_deref())))
 }
 
-/// Whether `id` currently advertises or holds presets.
-fn device_has_presets(state: &AppState, tiles: Option<&dyn TileSource>, id: &DeviceId) -> bool {
+/// Whether `id` has loaded presets in `state.presets`.
+fn device_has_loaded_presets(state: &AppState, id: &DeviceId) -> bool {
     state.presets.get(id).is_some_and(|p| !p.is_empty())
-        || tiles
-            .and_then(|t| t.capabilities(id))
-            .and_then(|c| c.ptz)
-            .is_some_and(|p| p.presets)
 }
 
-/// Groups configured cameras by physical device: two entries whose serials match via
-/// [`serials_match`] (e.g. an ONVIF LAN camera and its linked EZVIZ cloud twin) belong to one
-/// group.
+/// Whether `id` advertises preset capability via live tiles.
+fn device_advertises_presets(tiles: Option<&dyn TileSource>, id: &DeviceId) -> bool {
+    tiles
+        .and_then(|t| t.capabilities(id))
+        .and_then(|c| c.ptz)
+        .is_some_and(|p| p.presets)
+}
+
+/// Groups configured cameras by physical device using unambiguous serial matching.
 fn physical_camera_groups(state: &AppState, tiles: Option<&dyn TileSource>) -> Vec<Vec<DeviceId>> {
-    let mut groups: Vec<(Vec<DeviceId>, Vec<String>)> = Vec::new();
-    for cam in &state.cameras {
-        let serial = device_serial(state, tiles, &cam.id);
-        let matched = serial.as_deref().and_then(|s| {
-            groups
-                .iter_mut()
-                .find(|(_, serials)| serials.iter().any(|existing| serials_match(existing, s)))
-        });
-        if let Some((members, serials)) = matched {
-            members.push(cam.id.clone());
-            if let Some(s) = serial {
-                serials.push(s);
-            }
-        } else {
-            groups.push((vec![cam.id.clone()], serial.into_iter().collect()));
-        }
-    }
-    groups.into_iter().map(|(members, _)| members).collect()
+    let entries: Vec<(DeviceId, Option<String>)> = state
+        .cameras
+        .iter()
+        .map(|cam| (cam.id.clone(), device_serial(state, tiles, &cam.id)))
+        .collect();
+    group_by_serial(&entries)
 }
 
 /// Picks the canonical provider for one physical camera group:
-/// 1. Prefer a provider that has presets (so schedules bind to the preset-capable device).
-/// 2. Prefer the LAN tile over a cloud bridge (matches `hidden_bridge_cameras` and `Tiles::preset_device`).
-/// 3. Prefer an entry that already holds a saved schedule.
-/// 4. Keep list order on ties.
+/// 1. Prefer a provider that already holds loaded presets in `state.presets`.
+/// 2. Prefer a provider advertising preset capability.
+/// 3. Prefer the LAN tile over a cloud bridge (matches `hidden_bridge_cameras` and `Tiles::preset_device`).
+/// 4. Prefer an entry that already holds a saved schedule.
+/// 5. Keep list order on ties.
 fn pick_group_provider(
     state: &AppState,
     tiles: Option<&dyn TileSource>,
@@ -316,13 +332,50 @@ fn pick_group_provider(
         .enumerate()
         .max_by_key(|(idx, id)| {
             (
-                device_has_presets(state, tiles, id),
+                device_has_loaded_presets(state, id),
+                device_advertises_presets(tiles, id),
                 !id.is_bridge(),
                 state.settings.preset_schedules.contains_key(id.as_str()),
                 std::cmp::Reverse(*idx),
             )
         })
         .map(|(_, id)| id.clone())
+}
+
+/// Preset data for one physical camera group, read from the device that owns it.
+struct GroupPresets<'a> {
+    presets: Option<&'a [Preset]>,
+    names: Option<&'a BTreeMap<String, String>>,
+    source: DeviceId,
+}
+
+/// Resolves preset list, preset names, and the `DeviceId` that owns those presets for a physical
+/// camera group: checks `primary` first, then falls back to any linked twin in `members` that has
+/// loaded presets so preset display and "Run now" always match real preset data.
+fn group_presets<'a>(
+    state: &'a AppState,
+    primary: &DeviceId,
+    members: &[DeviceId],
+) -> GroupPresets<'a> {
+    let source = if device_has_loaded_presets(state, primary) {
+        primary
+    } else {
+        members
+            .iter()
+            .find(|id| device_has_loaded_presets(state, id))
+            .unwrap_or(primary)
+    };
+    let presets = state.presets.get(source).map(Vec::as_slice);
+    let names = state.preset_names_for(source).or_else(|| {
+        state
+            .preset_names_for(primary)
+            .or_else(|| members.iter().find_map(|id| state.preset_names_for(id)))
+    });
+    GroupPresets {
+        presets,
+        names,
+        source: source.clone(),
+    }
 }
 
 /// The deduplicated physical camera ids, in list order, each bound to its canonical provider.
@@ -345,6 +398,46 @@ pub fn canonical_device(
         .find(|members| members.contains(device))
         .and_then(|members| pick_group_provider(state, tiles, &members))
         .unwrap_or_else(|| device.clone())
+}
+
+/// Synchronizes `mem` with the open `Dialog::PresetSchedule(dialog_device)` and returns the
+/// active device id for this frame:
+/// - Loads the physical group's schedule (falling back to a linked twin's saved schedule when the
+///   canonical provider has none yet) so switching to a LAN twin never hides an existing cloud
+///   schedule.
+/// - While `mem.is_dirty()`, keeps the open device id stable if a background capability change
+///   updates `pick_group_provider` within the same physical group, so unsaved edits are never
+///   discarded or re-keyed mid-edit.
+pub fn sync_open_device(
+    state: &AppState,
+    tiles: Option<&dyn TileSource>,
+    dialog_device: &DeviceId,
+    mem: &mut ScheduleEditorState,
+) -> DeviceId {
+    let members = physical_camera_groups(state, tiles)
+        .into_iter()
+        .find(|m| m.contains(dialog_device))
+        .unwrap_or_else(|| vec![dialog_device.clone()]);
+    let canonical =
+        pick_group_provider(state, tiles, &members).unwrap_or_else(|| dialog_device.clone());
+    if let Some(open_dev) = mem.device.clone()
+        && members.contains(&open_dev)
+    {
+        if mem.is_dirty() {
+            return open_dev;
+        }
+        if open_dev != canonical {
+            // Re-target cleanly without moving keyboard focus when capabilities settle.
+            let prev_focus = mem.focus_target;
+            let sched = group_schedule_for_members(state, &canonical, &members);
+            mem.load(canonical.clone(), &sched);
+            mem.focus_target = prev_focus;
+        }
+        return canonical;
+    }
+    let sched = group_schedule_for_members(state, &canonical, &members);
+    mem.load(canonical.clone(), &sched);
+    canonical
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -380,8 +473,9 @@ fn camera_row(
         Sense::click()
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CAMERA_ROW_H), sense);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, !blocked, selected, name));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Tab, !blocked, name));
     ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_selected(selected);
         node.set_description(subtitle);
     });
     if !ui.is_rect_visible(rect) {
@@ -465,9 +559,11 @@ fn camera_ids(state: &AppState) -> Vec<DeviceId> {
 }
 
 /// The left column: one entry per physical camera, the open one picked.
+#[allow(clippy::too_many_arguments)]
 fn camera_column(
     ui: &mut egui::Ui,
     state: &AppState,
+    groups: &[Vec<DeviceId>],
     ids: &[DeviceId],
     device: &DeviceId,
     mem: &ScheduleEditorState,
@@ -502,9 +598,12 @@ fn camera_column(
                             .accessibility_label(heading),
                         |ui| {
                             ui.spacing_mut().item_spacing.y = CAMERA_GAP;
-                            for (cam_id, name) in ids.iter().zip(labels) {
-                                let selected = cam_id == device;
-                                let (count, active) = camera_summary(state, mem, cam_id);
+                            for ((members, cam_id), name) in
+                                groups.iter().zip(ids.iter()).zip(labels)
+                            {
+                                let selected = members.contains(device);
+                                let (count, active) =
+                                    camera_summary_for_group(state, mem, cam_id, members);
                                 let sub = i18n::preset_schedule_count(count);
                                 let cant_leave = blocked && !selected;
                                 let resp =
@@ -514,7 +613,7 @@ fn camera_column(
                                 } else {
                                     name.clone()
                                 };
-                                if resp.on_hover_text(tip).clicked() && !cant_leave {
+                                if resp.on_hover_text(tip).clicked() && !cant_leave && !selected {
                                     msgs.extend(switch_msgs(state, mem, device, cam_id));
                                 }
                             }
@@ -841,6 +940,7 @@ fn schedule_row(
     idx: usize,
     row: &mut EditorRow,
     focus_target: &mut Option<FocusTarget>,
+    can_save: bool,
     field_enter: &mut bool,
     shadowed: Option<[bool; 7]>,
     presets: Option<&[Preset]>,
@@ -865,6 +965,7 @@ fn schedule_row(
     );
     ui.scope_builder(
         egui::UiBuilder::new()
+            .id_salt(("row_group", idx))
             .accessibility_role(egui::Role::Group)
             .accessibility_label(row_summary),
         |ui| {
@@ -883,6 +984,7 @@ fn schedule_row(
                     ui.spacing_mut().button_padding.y = 3.0;
                     let sub_fg = p.text_muted;
                     let time_ok = row.parsed_time().is_some();
+                    let mut invalid_enter = false;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = space::SM;
                         let switch_label = i18n::t(Key::PresetScheduleRowEnabled);
@@ -890,17 +992,23 @@ fn schedule_row(
                             .on_hover_text(switch_label);
 
                         let time_label = i18n::t(Key::PresetScheduleTime);
-                        let edit = ui
-                            .add(
-                                egui::TextEdit::singleline(&mut row.time_text)
-                                    .font(egui::TextStyle::Monospace)
-                                    .hint_text("07:00")
-                                    .desired_width(TIME_W)
-                                    .min_size(vec2(TIME_W, CONTROL_H)),
-                            )
-                            .on_hover_text(time_label);
+                        let mut time_edit = egui::TextEdit::singleline(&mut row.time_text)
+                            .id_salt(("preset_schedule_time", idx))
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text("07:00")
+                            .desired_width(TIME_W)
+                            .min_size(vec2(TIME_W, CONTROL_H));
+                        // When Time (or the schedule) is invalid, disable TextEdit's return-key
+                        // focus surrender so pressing Enter never drops keyboard focus.
+                        if !(time_ok && can_save) {
+                            time_edit = time_edit.return_key(None);
+                        }
+                        let edit = ui.add(time_edit).on_hover_text(time_label);
                         ui.ctx().accesskit_node_builder(edit.id, |node| {
                             node.set_label(time_label);
+                            if !time_ok {
+                                node.set_description(i18n::t(Key::PresetScheduleInvalidTime));
+                            }
                         });
                         let want_focus = matches!(
                             *focus_target,
@@ -913,8 +1021,13 @@ fn schedule_row(
                             *focus_target = None;
                             theme::focus_if(ui, &edit, true);
                         }
-                        if theme::text_edit_enter(ui, &edit) {
+                        if time_ok && can_save && theme::text_edit_enter(ui, &edit) {
                             *field_enter = true;
+                        } else if !(time_ok && can_save)
+                            && edit.has_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        {
+                            invalid_enter = true;
                         }
                         if !time_ok {
                             flag_invalid(ui, &edit);
@@ -938,12 +1051,22 @@ fn schedule_row(
                             .on_hover_text(preset_label);
                         ui.ctx().accesskit_node_builder(preset_resp.id, |node| {
                             node.set_label(preset_label);
-                            if let Some(ref desc) = name {
+                            if !preset_ok {
+                                node.set_description(i18n::t(Key::PresetScheduleInvalidPreset));
+                            } else if let Some(ref desc) = name {
                                 node.set_description(desc.as_str());
                             }
                         });
                         if !preset_ok {
                             flag_invalid(ui, &preset_resp);
+                            if preset_resp.has_focus() {
+                                ui.painter().rect_stroke(
+                                    preset_resp.rect.shrink(2.0),
+                                    CornerRadius::same(radius::CONTROL.saturating_sub(2)),
+                                    Stroke::new(2.0, p.accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
                         } else {
                             theme::paint_focus_ring(ui, &preset_resp, radius::CONTROL);
                         }
@@ -1020,6 +1143,11 @@ fn schedule_row(
                         ui.add_space(space::XS);
                     }
 
+                    let error_live = if invalid_enter {
+                        Live::Assertive
+                    } else {
+                        Live::Polite
+                    };
                     let complaints = [
                         (!time_ok, Key::PresetScheduleInvalidTime),
                         (!row.preset_in_range(), Key::PresetScheduleInvalidPreset),
@@ -1037,7 +1165,7 @@ fn schedule_row(
                                         .color(p.danger),
                                 );
                                 ui.ctx().accesskit_node_builder(lbl.id, |node| {
-                                    node.set_live(Live::Polite);
+                                    node.set_live(error_live);
                                 });
                             });
                         }
@@ -1069,6 +1197,8 @@ fn editor_pane(
     ui: &mut egui::Ui,
     state: &AppState,
     ids: &[DeviceId],
+    label_id: &DeviceId,
+    active_members: &[DeviceId],
     device: &DeviceId,
     mem: &mut ScheduleEditorState,
     now: Option<(Weekday, u16)>,
@@ -1077,15 +1207,18 @@ fn editor_pane(
     msgs: &mut Vec<Msg>,
 ) {
     let p = theme::palette();
-    let presets = state.presets.get(device).map(Vec::as_slice);
-    let names = state.preset_names_for(device);
+    let GroupPresets {
+        presets,
+        names,
+        source: run_now_device,
+    } = group_presets(state, device, active_members);
     let title = |n: u16| preset_title(presets, names, n);
 
     // Header: camera name and next run, with the master switch.
     let next = next_run_line(mem, now, &title);
     let header = |ui: &mut egui::Ui| {
         ui.label(
-            RichText::new(camera_label(state, ids, device))
+            RichText::new(camera_label(state, ids, label_id))
                 .font(theme::font_semibold(text::TITLE))
                 .color(p.text),
         );
@@ -1123,7 +1256,9 @@ fn editor_pane(
     }
     ui.add_space(space::MD);
 
-    day_strip_view(ui, &mem.rows, mem.enabled, now, &title);
+    ui.push_id("preset_schedule_strip", |ui| {
+        day_strip_view(ui, &mem.rows, mem.enabled, now, &title);
+    });
     ui.add_space(space::LG);
 
     if mem.rows.is_empty() {
@@ -1134,32 +1269,36 @@ fn editor_pane(
         );
         ui.add_space(space::SM);
     } else {
+        let can_save = mem.can_save();
         let shadowed = shadowed_days(&mem.rows);
         let mut remove_idx = None;
-        ui.spacing_mut().item_spacing.y = ROW_GAP;
-        for (idx, row) in mem.rows.iter_mut().enumerate() {
-            let acted = ui
-                .push_id(("preset_schedule_row", idx), |ui| {
-                    schedule_row(
-                        ui,
-                        idx,
-                        row,
-                        &mut mem.focus_target,
-                        field_enter,
-                        shadowed.get(idx).copied().flatten(),
-                        presets,
-                        names,
-                    )
-                })
-                .inner;
-            match acted {
-                Some(RowAction::Remove) => remove_idx = Some(idx),
-                Some(RowAction::RunNow(id)) => {
-                    msgs.push(Msg::Ptz(device.clone(), PtzCmd::Goto(id)));
+        ui.push_id("preset_schedule_rows", |ui| {
+            ui.spacing_mut().item_spacing.y = ROW_GAP;
+            for (idx, row) in mem.rows.iter_mut().enumerate() {
+                let acted = ui
+                    .push_id(("preset_schedule_row", idx), |ui| {
+                        schedule_row(
+                            ui,
+                            idx,
+                            row,
+                            &mut mem.focus_target,
+                            can_save,
+                            field_enter,
+                            shadowed.get(idx).copied().flatten(),
+                            presets,
+                            names,
+                        )
+                    })
+                    .inner;
+                match acted {
+                    Some(RowAction::Remove) => remove_idx = Some(idx),
+                    Some(RowAction::RunNow(id)) => {
+                        msgs.push(Msg::Ptz(run_now_device.clone(), PtzCmd::Goto(id)));
+                    }
+                    None => {}
                 }
-                None => {}
             }
-        }
+        });
         if let Some(i) = remove_idx {
             mem.remove_row(i);
         }
@@ -1212,8 +1351,28 @@ pub fn show_body_with_tiles(
     let nav_w = (total.x * 0.34).clamp(nav_min, 244.0);
     let content_w = (total.x - nav_w - 1.0).max(0.0);
 
-    let ids = camera_ids_with_tiles(state, tiles);
-    let active_device = canonical_device(state, tiles, device);
+    let groups = physical_camera_groups(state, tiles);
+    let ids: Vec<DeviceId> = groups
+        .iter()
+        .filter_map(|members| pick_group_provider(state, tiles, members))
+        .collect();
+    let active_group_idx = groups.iter().position(|members| members.contains(device));
+    let active_members: Vec<DeviceId> = active_group_idx
+        .map(|i| groups[i].clone())
+        .unwrap_or_else(|| vec![device.clone()]);
+    let label_id = active_group_idx
+        .and_then(|i| ids.get(i))
+        .cloned()
+        .unwrap_or_else(|| device.clone());
+    // Keep the open device id stable while the editor holds unsaved edits.
+    let active_device = if mem.is_dirty()
+        && let Some(open_dev) = mem.device.as_ref()
+        && active_members.contains(open_dev)
+    {
+        open_dev.clone()
+    } else {
+        label_id.clone()
+    };
 
     let mut msgs = Vec::new();
     let mut field_enter = false;
@@ -1224,7 +1383,16 @@ pub fn show_body_with_tiles(
         ui.allocate_ui_with_layout(nav_size, Layout::top_down(Align::Min), |ui| {
             ui.set_min_size(nav_size);
             ui.set_max_size(nav_size);
-            camera_column(ui, state, &ids, &active_device, mem, avail_h, &mut msgs);
+            camera_column(
+                ui,
+                state,
+                &groups,
+                &ids,
+                &active_device,
+                mem,
+                avail_h,
+                &mut msgs,
+            );
         });
 
         let (div, _) = ui.allocate_exact_size(vec2(1.0, avail_h), Sense::hover());
@@ -1259,6 +1427,8 @@ pub fn show_body_with_tiles(
                                 ui,
                                 state,
                                 &ids,
+                                &label_id,
+                                &active_members,
                                 &active_device,
                                 mem,
                                 now,
@@ -1691,6 +1861,7 @@ mod tests {
                     1,
                     &mut mem.rows[0],
                     &mut focus,
+                    true,
                     &mut enter,
                     None,
                     with_name.then_some(presets.as_slice()),
@@ -1748,21 +1919,16 @@ mod tests {
     }
 
     #[test]
-    fn off_row_and_day_chip_colors_meet_wcag_aa_in_both_modes_and_accents() {
+    fn off_row_and_day_chip_colors_meet_wcag_aa_in_both_modes_and_all_accents() {
         use camdeck_config::model::AccentPref;
         use theme::{ThemeMode, contrast};
 
         let prev_mode = theme::current_mode();
         let prev_accent = theme::current_accent();
+        theme::set_windows_accent(Some([0x1A, 0x73, 0xE8]));
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             theme::set_mode(mode);
-            for accent in [
-                AccentPref::Blue,
-                AccentPref::Rose,
-                AccentPref::Amber,
-                AccentPref::Green,
-                AccentPref::Graphite,
-            ] {
+            for accent in AccentPref::ALL {
                 theme::set_accent(accent);
                 let p = theme::palette_for(mode);
                 // Active selected day chip
@@ -1805,7 +1971,7 @@ mod tests {
                 // Missing-days error outline
                 let (_, _, err_stroke) = day_chip_look(p, false, false, false, false, true);
                 assert_eq!(err_stroke, Stroke::new(1.0, p.danger));
-                // Selected camera row: p.text on p.accent_soft must stay >= 4.5:1 across all accents
+                // Selected camera row: p.text on p.accent_soft must stay >= 4.5:1 across all 8 accents
                 assert!(
                     contrast(p.text, p.accent_soft) >= 4.5,
                     "{mode:?} {accent:?} selected camera row text contrast {}",
@@ -1813,6 +1979,7 @@ mod tests {
                 );
             }
         }
+        theme::set_windows_accent(None);
         theme::set_mode(prev_mode);
         theme::set_accent(prev_accent);
     }
@@ -2146,12 +2313,349 @@ mod tests {
         assert_eq!(ids, vec![cloud]);
     }
 
+    struct MockTiles {
+        serials: Vec<(DeviceId, String)>,
+        preset_caps: Vec<DeviceId>,
+    }
+
+    impl TileSource for MockTiles {
+        fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
+            None
+        }
+        fn take_frame(&self, _id: &DeviceId) -> Option<camdeck_core::frame::DecodedFrame> {
+            None
+        }
+        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+        fn set_target(&self, _id: &DeviceId, _size: camdeck_core::frame::TileSize) {}
+        fn capabilities(&self, id: &DeviceId) -> Option<camdeck_core::caps::Capabilities> {
+            let mut caps = camdeck_core::caps::Capabilities::default();
+            if self.preset_caps.contains(id) {
+                caps.ptz = Some(camdeck_core::caps::PtzCaps {
+                    presets: true,
+                    ..Default::default()
+                });
+            }
+            Some(caps)
+        }
+        fn serial(&self, id: &DeviceId) -> Option<String> {
+            self.serials
+                .iter()
+                .find(|(d, _)| d == id)
+                .map(|(_, s)| s.clone())
+        }
+    }
+
     #[test]
-    fn weekday_buttons_meet_ui_dna_minimum_size_and_gap() {
-        const {
-            assert!(DAY_BTN_W >= size::BUTTON_H_SM);
-            assert!(DAY_BTN_H >= size::BUTTON_H_SM);
-            assert!(DAY_GAP >= space::XS);
+    fn empty_tile_serial_falls_back_to_state_names() {
+        use crate::names::VendorInfo;
+
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let lan = DeviceId::lan("cam1");
+        let cloud = DeviceId::bridge("ezviz", "FFFF6666");
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            lan.clone(),
+            "Gate",
+            ProviderId::lan(),
+            PresetKey::new("ezviz-h8c"),
+            "192.0.2.10",
+        ));
+        cfg.camera.push(CameraConfig::new(
+            cloud.clone(),
+            "Gate",
+            ProviderId::bridge("ezviz"),
+            PresetKey::new("ezviz-h8c"),
+            "192.0.2.10",
+        ));
+        let mut state = AppState::new(&dir, &cfg, Layout::default());
+        state.names.insert(
+            lan.clone(),
+            VendorInfo {
+                name: Some("Gate".into()),
+                model: None,
+                serial: Some("CS-H8c-R100-FFFF6666".into()),
+            },
+        );
+        state.names.insert(
+            cloud.clone(),
+            VendorInfo {
+                name: Some("Gate".into()),
+                model: None,
+                serial: Some("FFFF6666".into()),
+            },
+        );
+        // Live tiles report empty/blank strings: must normalize to None and fall back to state.names.
+        let tiles = MockTiles {
+            serials: vec![(lan.clone(), String::new()), (cloud.clone(), "   ".into())],
+            preset_caps: vec![lan.clone()],
+        };
+        assert_eq!(camera_ids_with_tiles(&state, Some(&tiles)), vec![lan]);
+    }
+
+    #[test]
+    fn sync_open_device_loads_twin_schedule_keeps_dirty_id_stable_and_never_runs_two_schedules() {
+        use crate::names::VendorInfo;
+        use crate::state::update;
+        use camdeck_config::model::{CameraPresetSchedule, PresetScheduleEntry, ScheduleTime};
+        use time::macros::datetime;
+
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let lan = DeviceId::lan("cam1");
+        let cloud = DeviceId::bridge("ezviz", "ABCD1234");
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            cloud.clone(),
+            "Gate",
+            ProviderId::bridge("ezviz"),
+            PresetKey::new("ezviz-h8c"),
+            "192.0.2.10",
+        ));
+        cfg.camera.push(CameraConfig::new(
+            lan.clone(),
+            "Gate",
+            ProviderId::lan(),
+            PresetKey::new("ezviz-h8c"),
+            "192.0.2.10",
+        ));
+        let saved_entry = PresetScheduleEntry {
+            time: ScheduleTime::new(7, 0).expect("valid time"),
+            days: Weekday::ALL.to_vec(),
+            preset: 1,
+            enabled: true,
+        };
+        cfg.preset_schedules.insert(
+            cloud.as_str().to_owned(),
+            CameraPresetSchedule {
+                enabled: true,
+                entries: vec![saved_entry.clone()],
+            },
+        );
+        let mut state = AppState::new(&dir, &cfg, Layout::default());
+        state.names.insert(
+            cloud.clone(),
+            VendorInfo {
+                name: Some("Gate".into()),
+                model: None,
+                serial: Some("ABCD1234".into()),
+            },
+        );
+        state.names.insert(
+            lan.clone(),
+            VendorInfo {
+                name: Some("Gate".into()),
+                model: None,
+                serial: Some("CS-H8c-R100-ABCD1234".into()),
+            },
+        );
+
+        // 1. Open dialog with cloud id while LAN is canonical: editor loads the twin's saved schedule.
+        let mut tiles = MockTiles {
+            serials: vec![
+                (cloud.clone(), "ABCD1234".into()),
+                (lan.clone(), "CS-H8c-R100-ABCD1234".into()),
+            ],
+            preset_caps: vec![cloud.clone()],
+        };
+        let mut mem = ScheduleEditorState::default();
+        let target1 = sync_open_device(&state, Some(&tiles), &cloud, &mut mem);
+        assert_eq!(target1, cloud, "cloud initially advertises presets");
+        assert_eq!(mem.rows.len(), 1, "cloud schedule loaded");
+        assert!(!mem.is_dirty());
+
+        // 2. User edits a row (editor becomes dirty), then capability shifts to LAN.
+        mem.rows[0].time_text = "08:30".into();
+        assert!(mem.is_dirty());
+        tiles.preset_caps = vec![lan.clone()];
+        state.presets.insert(lan.clone(), presets());
+        let target_dirty = sync_open_device(&state, Some(&tiles), &cloud, &mut mem);
+        assert_eq!(
+            target_dirty, cloud,
+            "dirty editor must keep its open device id stable across capability change"
+        );
+        assert_eq!(
+            mem.rows[0].time_text, "08:30",
+            "unsaved edits must not be wiped on capability change"
+        );
+
+        // 3. Reopening cleanly (not dirty) with cloud id targets LAN and still loads cloud's saved schedule.
+        mem.clear();
+        let target_clean = sync_open_device(&state, Some(&tiles), &cloud, &mut mem);
+        assert_eq!(target_clean, lan);
+        assert_eq!(
+            mem.rows.len(),
+            1,
+            "opening on LAN twin must show schedule stored on cloud twin"
+        );
+        assert_eq!(mem.rows[0].time_text, "07:00");
+
+        // 4. Saving onto LAN clears the stale cloud twin entry so the camera never has two schedules.
+        let sched = mem.to_schedule().expect("valid schedule");
+        let _ = update(
+            &mut state,
+            Msg::SavePresetSchedule {
+                device: lan.clone(),
+                schedule: sched.clone(),
+            },
+        );
+        assert!(state.settings.preset_schedules.contains_key(lan.as_str()));
+        assert!(
+            !state.settings.preset_schedules.contains_key(cloud.as_str()),
+            "saving on canonical id must clear linked twin's schedule"
+        );
+
+        // 5. Even if both twins somehow have entries in config, PresetScheduleTick fires at most ONE move.
+        state
+            .settings
+            .preset_schedules
+            .insert(cloud.as_str().to_owned(), sched);
+        let _ = update(
+            &mut state,
+            Msg::PresetScheduleTick(datetime!(2026-12-07 06:59:55 +07:00)),
+        );
+        let fx = update(
+            &mut state,
+            Msg::PresetScheduleTick(datetime!(2026-12-07 07:00:05 +07:00)),
+        );
+        let goto_devices: Vec<DeviceId> = fx
+            .into_iter()
+            .filter_map(|e| match e {
+                crate::state::Effect::ScheduledGotoPreset { device, .. } => Some(device),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            goto_devices,
+            vec![lan],
+            "ticker must fire at most one scheduled move per physical camera"
+        );
+    }
+
+    #[test]
+    fn group_presets_reads_from_preset_owner_when_capability_and_presets_differ() {
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let lan = DeviceId::lan("cam1");
+        let cloud = DeviceId::bridge("ezviz", "AAAA9999");
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            lan.clone(),
+            "Gate",
+            ProviderId::lan(),
+            PresetKey::new("ezviz-h8c"),
+            "192.0.2.10",
+        ));
+        cfg.camera.push(CameraConfig::new(
+            cloud.clone(),
+            "Gate",
+            ProviderId::bridge("ezviz"),
+            PresetKey::new("ezviz-h8c"),
+            "192.0.2.10",
+        ));
+        cfg.preset_names
+            .entry(lan.as_str().to_owned())
+            .or_default()
+            .insert("3".into(), "Driveway".into());
+        let mut state = AppState::new(&dir, &cfg, Layout::default());
+        state.presets.insert(lan.clone(), presets());
+
+        // Even when primary is `cloud` (e.g. dirty editor pinned to cloud), group_presets resolves
+        // to `lan`'s loaded presets, preset names, and run-now target device.
+        let members = vec![lan.clone(), cloud.clone()];
+        let GroupPresets {
+            presets: list,
+            names,
+            source,
+        } = group_presets(&state, &cloud, &members);
+        assert_eq!(source, lan);
+        assert_eq!(list.map(<[Preset]>::len), Some(2));
+        assert_eq!(preset_title(list, names, 3), "#3 Driveway");
+    }
+
+    #[test]
+    fn invalid_drag_value_paints_both_danger_border_and_focus_ring() {
+        fn collect_strokes(shape: &egui::Shape, out: &mut Vec<Stroke>) {
+            match shape {
+                egui::Shape::Rect(r) => {
+                    if r.stroke.width > 0.0 {
+                        out.push(r.stroke);
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect_strokes(s, out)),
+                _ => {}
+            }
+        }
+
+        let (state, a, _) = two_cameras();
+        let mut mem = loaded(&state, &a);
+        mem.add_row();
+        mem.rows[0].preset = 0; // invalid!
+        let ctx = egui::Context::default();
+        install_look(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(680.0, 200.0))),
+            ..Default::default()
+        };
+        let draw_row = |ui: &mut egui::Ui, row: &mut EditorRow| {
+            let mut focus = None;
+            let mut enter = false;
+            ui.set_width(600.0);
+            schedule_row(ui, 0, row, &mut focus, false, &mut enter, None, None, None);
+        };
+        // Warm up, then Tab three times (Toggle -> Time -> Preset) to focus the invalid DragValue.
+        theme::run_headless(&ctx, input.clone(), |ui| draw_row(ui, &mut mem.rows[0]));
+        let mut tab_input = input.clone();
+        for _ in 0..3 {
+            tab_input.events = vec![egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }];
+            theme::run_headless(&ctx, tab_input.clone(), |ui| draw_row(ui, &mut mem.rows[0]));
+        }
+        let mut out = ctx.run_ui(input, |ui| draw_row(ui, &mut mem.rows[0]));
+        out.textures_delta.clear();
+        let mut strokes = Vec::new();
+        for c in &out.shapes {
+            collect_strokes(&c.shape, &mut strokes);
+        }
+        let p = theme::palette();
+        assert!(
+            strokes.contains(&Stroke::new(2.0, p.danger)),
+            "invalid DragValue must paint 2 px danger border: {strokes:?}"
+        );
+        assert!(
+            strokes.contains(&Stroke::new(2.0, p.accent)),
+            "focused invalid DragValue must also paint 2 px accent focus ring: {strokes:?}"
+        );
+    }
+
+    #[test]
+    fn rendered_weekday_chips_meet_ui_dna_minimum_size_and_gap_in_both_languages() {
+        let _restore = RestoreLang(i18n::current());
+        let ctx = egui::Context::default();
+        install_look(&ctx);
+        for lang in [i18n::Lang::En, i18n::Lang::Vi] {
+            i18n::set_lang(lang);
+            let mut row = EditorRow::new_default();
+            let mut rect = Rect::NOTHING;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 120.0))),
+                ..Default::default()
+            };
+            theme::run_headless(&ctx, input, |ui| {
+                rect = ui.scope(|ui| day_chips(ui, &mut row)).response.rect;
+            });
+            assert!(
+                rect.height() >= 28.0,
+                "{lang:?} day_chips height {} below 28",
+                rect.height()
+            );
+            assert!(
+                rect.width() >= 7.0 * 28.0 + 6.0 * 4.0 - 0.5,
+                "{lang:?} day_chips width {} below 7*28 + 6*4",
+                rect.width()
+            );
         }
     }
 

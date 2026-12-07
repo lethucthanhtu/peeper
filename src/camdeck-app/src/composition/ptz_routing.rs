@@ -29,15 +29,20 @@ pub struct CloudCandidate {
 /// Shortest serial that may match as the tail of a longer one.
 const MIN_SERIAL_TAIL: usize = 8;
 
+/// Normalises a hardware serial (trimmed, uppercase) or returns `None` when absent/blank.
+pub fn normalize_serial(serial: Option<&str>) -> Option<String> {
+    let trimmed = serial?.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_ascii_uppercase())
+}
+
 /// Serials are equal ignoring case and surrounding space; an empty serial matches nothing.
 /// Hikvision-family ONVIF reports `model + date + short serial` while the cloud knows only
 /// the short serial, so a long serial ending in a short one of at least
 /// [`MIN_SERIAL_TAIL`] characters also matches.
 pub fn serials_match(a: &str, b: &str) -> bool {
-    let (a, b) = (a.trim().to_ascii_uppercase(), b.trim().to_ascii_uppercase());
-    if a.is_empty() || b.is_empty() {
+    let (Some(a), Some(b)) = (normalize_serial(Some(a)), normalize_serial(Some(b))) else {
         return false;
-    }
+    };
     let (long, short) = if a.len() >= b.len() {
         (&a, &b)
     } else {
@@ -46,33 +51,138 @@ pub fn serials_match(a: &str, b: &str) -> bool {
     long == short || (short.len() >= MIN_SERIAL_TAIL && long.ends_with(short.as_str()))
 }
 
-/// The first cloud device with PTZ whose serial matches `serial`.
-pub fn match_cloud_by_serial(serial: &str, cloud: &[CloudCandidate]) -> Option<DeviceId> {
-    cloud
-        .iter()
-        .find(|c| {
-            c.ptz
-                && c.serial
-                    .as_deref()
-                    .is_some_and(|s| serials_match(s, serial))
+/// Picks a single unambiguous match for `serial` among `(candidate_serial, value)` pairs:
+/// an exact normalized match wins; otherwise a suffix match is accepted only when every matched
+/// candidate serial is mutually consistent under [`serials_match`].
+fn unambiguous_serial_match<'a, T>(
+    serial: &str,
+    candidates: impl Iterator<Item = (&'a str, T)>,
+) -> Option<T> {
+    let target = normalize_serial(Some(serial))?;
+    let matches: Vec<(String, T)> = candidates
+        .filter_map(|(s, v)| {
+            let norm = normalize_serial(Some(s))?;
+            serials_match(&norm, &target).then_some((norm, v))
         })
-        .map(|c| c.id.clone())
+        .collect();
+    if matches.is_empty() {
+        return None;
+    }
+    if let Some(idx) = matches.iter().position(|(s, _)| s == &target) {
+        return matches.into_iter().nth(idx).map(|(_, v)| v);
+    }
+    let consistent = matches
+        .iter()
+        .enumerate()
+        .all(|(i, (a, _))| matches[i + 1..].iter().all(|(b, _)| serials_match(a, b)));
+    consistent.then(|| matches.into_iter().next().map(|(_, v)| v))?
 }
 
-/// The first cloud device with tap-to-point PTZ whose serial matches `serial`.
+/// Groups `(item, serial)` entries by physical device using [`serials_match`], refusing ambiguous
+/// suffix merges.
+///
+/// Entries with an empty or missing serial stay in their own singleton group. Among entries with
+/// serials, a connected component under [`serials_match`] merges as one group only when every
+/// pair in the component mutually matches (an unambiguous clique). If a short serial matches two
+/// distinct longer serials that do not match each other (for example `"12345678"` matching both
+/// `"MODELA-12345678"` and `"MODELB-12345678"`), suffix links in that component are dropped and
+/// only exact-match serials merge. Groups preserve earliest-member input order.
+pub fn group_by_serial<T: Clone>(entries: &[(T, Option<String>)]) -> Vec<Vec<T>> {
+    let norms: Vec<Option<String>> = entries
+        .iter()
+        .map(|(_, s)| normalize_serial(s.as_deref()))
+        .collect();
+    let n = entries.len();
+    let mut visited = vec![false; n];
+    let mut raw_groups: Vec<(usize, Vec<T>)> = Vec::new();
+
+    for start in 0..n {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let Some(_) = norms[start] else {
+            raw_groups.push((start, vec![entries[start].0.clone()]));
+            continue;
+        };
+
+        // BFS to collect the connected component under `serials_match`.
+        let mut comp = vec![start];
+        let mut cursor = 0;
+        while cursor < comp.len() {
+            let cur = comp[cursor];
+            cursor += 1;
+            let Some(cur_s) = norms[cur].as_deref() else {
+                continue;
+            };
+            for (other, other_s) in norms.iter().enumerate() {
+                if !visited[other]
+                    && let Some(os) = other_s.as_deref()
+                    && serials_match(cur_s, os)
+                {
+                    visited[other] = true;
+                    comp.push(other);
+                }
+            }
+        }
+        comp.sort_unstable();
+
+        // Check whether every pair in the component is mutually consistent (unambiguous).
+        let unambiguous = comp.iter().enumerate().all(|(i, &a)| {
+            let sa = norms[a].as_deref().unwrap_or("");
+            comp[i + 1..]
+                .iter()
+                .all(|&b| serials_match(sa, norms[b].as_deref().unwrap_or("")))
+        });
+
+        if unambiguous {
+            let first = comp[0];
+            let members = comp.into_iter().map(|i| entries[i].0.clone()).collect();
+            raw_groups.push((first, members));
+        } else {
+            // Ambiguous suffix component: merge only exact normalized serial matches.
+            let mut exact_groups: Vec<(String, usize, Vec<T>)> = Vec::new();
+            for i in comp {
+                let s = norms[i].as_deref().unwrap_or("");
+                if let Some((_, _, members)) = exact_groups.iter_mut().find(|(k, _, _)| k == s) {
+                    members.push(entries[i].0.clone());
+                } else {
+                    exact_groups.push((s.to_owned(), i, vec![entries[i].0.clone()]));
+                }
+            }
+            for (_, first, members) in exact_groups {
+                raw_groups.push((first, members));
+            }
+        }
+    }
+
+    raw_groups.sort_by_key(|(first, _)| *first);
+    raw_groups.into_iter().map(|(_, members)| members).collect()
+}
+
+/// The unambiguous cloud device with PTZ whose serial matches `serial`.
+pub fn match_cloud_by_serial(serial: &str, cloud: &[CloudCandidate]) -> Option<DeviceId> {
+    unambiguous_serial_match(
+        serial,
+        cloud
+            .iter()
+            .filter(|c| c.ptz)
+            .filter_map(|c| c.serial.as_deref().map(|s| (s, c.id.clone()))),
+    )
+}
+
+/// The unambiguous cloud device with tap-to-point PTZ whose serial matches `serial`.
 pub fn match_cloud_tap_to_point_by_serial(
     serial: &str,
     cloud: &[CloudCandidate],
 ) -> Option<DeviceId> {
-    cloud
-        .iter()
-        .find(|c| {
-            c.tap_to_point
-                && c.serial
-                    .as_deref()
-                    .is_some_and(|s| serials_match(s, serial))
-        })
-        .map(|c| c.id.clone())
+    unambiguous_serial_match(
+        serial,
+        cloud
+            .iter()
+            .filter(|c| c.tap_to_point)
+            .filter_map(|c| c.serial.as_deref().map(|s| (s, c.id.clone()))),
+    )
 }
 
 /// Where the PTZ of a LAN tile goes.
@@ -110,20 +220,18 @@ pub struct PlaybackCandidate {
     pub playback: bool,
 }
 
-/// The first cloud device with playback whose serial matches `serial`.
+/// The unambiguous cloud device with playback whose serial matches `serial`.
 pub fn match_cloud_playback_by_serial(
     serial: &str,
     cloud: &[PlaybackCandidate],
 ) -> Option<DeviceId> {
-    cloud
-        .iter()
-        .find(|c| {
-            c.playback
-                && c.serial
-                    .as_deref()
-                    .is_some_and(|s| serials_match(s, serial))
-        })
-        .map(|c| c.id.clone())
+    unambiguous_serial_match(
+        serial,
+        cloud
+            .iter()
+            .filter(|c| c.playback)
+            .filter_map(|c| c.serial.as_deref().map(|s| (s, c.id.clone()))),
+    )
 }
 
 /// The device each moving tile is pinned to, with the time of its last move.
@@ -419,6 +527,67 @@ mod tests {
                 "CS-H8c-R100-1K3WKFL20000101AAAAZZ0000009",
                 &[imou, ezviz],
             ),
+            Some(DeviceId::bridge("ezviz", "B"))
+        );
+    }
+
+    #[test]
+    fn group_by_serial_refuses_ambiguous_suffix_merges_regardless_of_order() {
+        let short_first = vec![
+            ("cloud", Some("12345678".to_owned())),
+            ("lan_a", Some("MODELA-12345678".to_owned())),
+            ("lan_b", Some("MODELB-12345678".to_owned())),
+        ];
+        assert_eq!(
+            group_by_serial(&short_first),
+            vec![vec!["cloud"], vec!["lan_a"], vec!["lan_b"]]
+        );
+
+        let long_first = vec![
+            ("lan_a", Some("MODELA-12345678".to_owned())),
+            ("lan_b", Some("MODELB-12345678".to_owned())),
+            ("cloud", Some("12345678".to_owned())),
+        ];
+        assert_eq!(
+            group_by_serial(&long_first),
+            vec![vec!["lan_a"], vec!["lan_b"], vec!["cloud"]]
+        );
+
+        // Exact matches inside an ambiguous component still merge, and unambiguous suffix pairs merge.
+        let mixed = vec![
+            ("lan_a", Some("MODELA-12345678".to_owned())),
+            ("lan_a_dup", Some("modela-12345678 ".to_owned())),
+            ("lan_b", Some("MODELB-12345678".to_owned())),
+            ("cloud_ambig", Some("12345678".to_owned())),
+            ("lan_c", Some("CS-H8c-R100-ZZ999999".to_owned())),
+            ("cloud_c", Some("zz999999".to_owned())),
+            ("blank", Some("   ".to_owned())),
+            ("none", None),
+        ];
+        assert_eq!(
+            group_by_serial(&mixed),
+            vec![
+                vec!["lan_a", "lan_a_dup"],
+                vec!["lan_b"],
+                vec!["cloud_ambig"],
+                vec!["lan_c", "cloud_c"],
+                vec!["blank"],
+                vec!["none"],
+            ]
+        );
+    }
+
+    #[test]
+    fn match_cloud_by_serial_rejects_ambiguous_suffix_candidates() {
+        let cloud = [
+            candidate("A", Some("MODELA-12345678"), true),
+            candidate("B", Some("MODELB-12345678"), true),
+        ];
+        // Short serial matches two incompatible cloud devices -> refuse ambiguous match.
+        assert_eq!(match_cloud_by_serial("12345678", &cloud), None);
+        // Exact match still resolves unambiguously.
+        assert_eq!(
+            match_cloud_by_serial("MODELB-12345678", &cloud),
             Some(DeviceId::bridge("ezviz", "B"))
         );
     }

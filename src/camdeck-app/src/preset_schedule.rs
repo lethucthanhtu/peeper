@@ -565,6 +565,8 @@ pub struct ScheduleEditorState {
     pub enabled: bool,
     pub rows: Vec<EditorRow>,
     pub focus_target: Option<FocusTarget>,
+    loaded_enabled: bool,
+    loaded_rows: Vec<EditorRow>,
 }
 
 impl ScheduleEditorState {
@@ -572,6 +574,8 @@ impl ScheduleEditorState {
         self.device = Some(device);
         self.enabled = schedule.enabled;
         self.rows = schedule.entries.iter().map(EditorRow::from_entry).collect();
+        self.loaded_enabled = self.enabled;
+        self.loaded_rows = self.rows.clone();
         self.focus_target = Some(FocusTarget::FirstControl);
     }
 
@@ -579,7 +583,15 @@ impl ScheduleEditorState {
         self.device = None;
         self.enabled = true;
         self.rows.clear();
+        self.loaded_enabled = true;
+        self.loaded_rows.clear();
         self.focus_target = None;
+    }
+
+    /// Whether the user has unsaved edits compared to the schedule that was loaded.
+    pub fn is_dirty(&self) -> bool {
+        self.device.is_some()
+            && (self.enabled != self.loaded_enabled || self.rows != self.loaded_rows)
     }
 
     pub fn add_row(&mut self) {
