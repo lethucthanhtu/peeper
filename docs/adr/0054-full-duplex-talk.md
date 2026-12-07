@@ -11,9 +11,10 @@ Peeper has no acoustic echo cancellation (AEC). With full duplex and laptop spea
 
 ## Decision
 
-- **Full duplex is the default.** While a tile talks, that tile plays its live audio unmuted, at the tile's own volume, even if the user had not unmuted it.
+- **Full duplex is the default.** Once a tile's talk is connected (Talking, not while it is still connecting), that tile plays its live audio unmuted, at the tile's own volume, even if the user had not unmuted it.
 - **One output at a time.** If another tile was unmuted, it is muted for the length of the talk, so the user hears only the camera they talk to.
-- **Derived, not stored.** The effective audio of each tile is computed every frame by `AppState::live_audio_plays` from the talk state, the setting and the user's own audio choice (`AudioState.on`). Talk never writes the user's choice. Every way a talk ends (release, stop, camera ended the talk, failure, talking on another tile, closing or removing the tile) therefore brings back exactly the previous mute state and volume.
+- **Derived, not stored.** The effective audio of each tile is computed every frame by `AppState::live_audio_plays` from the talk state, the setting and the user's own audio choice (`AudioState.on`). Talk never writes the user's choice. The ordinary ways a talk ends (release, stop, camera ended the talk, failure, talking on another tile, closing or removing the tile, hiding to the tray) reach the talk state through an update, so the next frame brings back the previous mute state and volume. If the talk worker panics or never reports an end, the tile can stay in its talk audio until the user stops the talk or removes the tile.
+- **Speaker clicks during a talk.** While a full-duplex talk is connected, the speaker button of any other tile does nothing, so a click cannot change a choice the user cannot see. The talking tile's button mutes it for this talk only (see below). In half duplex, the talking tile's button does nothing and the other tiles keep working as usual.
 - **Mute during a talk lasts only for that talk.** Pressing the speaker button on the talking tile mutes it (`AudioState.talk_muted`) without changing the user's choice. The next talk starts unmuted again.
 - **Setting.** `[media] mute_live_while_talking` (Settings > Advanced, "Mute live audio while talking (reduces echo)"), default off. When on, ADR-0017's half-duplex behaviour applies unchanged: the talking tile is muted and the other tiles keep the user's choice.
 

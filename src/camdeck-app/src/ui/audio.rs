@@ -385,6 +385,15 @@ mod tests {
         tiles.set.into_inner()
     }
 
+    /// Holds talk on `id` and reports talk `seq` as talking.
+    fn talk(st: &mut AppState, id: &DeviceId, seq: u64) {
+        update(st, Msg::TalkHold(Some(id.clone())));
+        update(
+            st,
+            Msg::TalkUpdate(id.clone(), seq, crate::talk::TalkUpdate::Talking),
+        );
+    }
+
     #[test]
     fn talk_unmutes_the_talking_tile_at_its_own_volume() {
         // Full duplex (ADR-0054): a muted tile plays while it talks, and the user's mute
@@ -392,7 +401,7 @@ mod tests {
         let a = DeviceId::lan("a");
         let mut st = state(&[&a]);
         update(&mut st, Msg::SetVolume(a.clone(), 0.4));
-        update(&mut st, Msg::TalkHold(Some(a.clone())));
+        talk(&mut st, &a, 1);
 
         assert_eq!(synced(&st), vec![(a.clone(), true, 0.4)]);
         assert_eq!(
@@ -400,6 +409,25 @@ mod tests {
             SpeakerButton::Mute
         );
         assert_eq!(st.audio.on, None, "the saved mute choice is kept");
+    }
+
+    #[test]
+    fn a_connecting_talk_keeps_the_audio_choice_until_it_talks() {
+        // No blip: a talk that fails while connecting never touched the audio.
+        use crate::talk::{TalkFailure, TalkUpdate};
+        let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+        let mut st = state(&[&a, &b]);
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        update(&mut st, Msg::TalkHold(Some(b.clone())));
+        assert_eq!(
+            synced(&st),
+            vec![(a.clone(), true, 1.0), (b.clone(), false, 1.0)]
+        );
+        update(
+            &mut st,
+            Msg::TalkUpdate(b.clone(), 1, TalkUpdate::Failed(TalkFailure::Reset)),
+        );
+        assert_eq!(synced(&st), vec![(a, true, 1.0), (b, false, 1.0)]);
     }
 
     #[test]
@@ -411,8 +439,7 @@ mod tests {
             update(&mut st, Msg::ToggleAudio(a.clone()));
             update(&mut st, Msg::SetVolume(a.clone(), 0.3));
             update(&mut st, Msg::SetVolume(b.clone(), 0.7));
-            update(&mut st, Msg::TalkHold(Some(b.clone())));
-            update(&mut st, Msg::TalkUpdate(b.clone(), 1, TalkUpdate::Talking));
+            talk(&mut st, &b, 1);
             assert_eq!(
                 synced(&st),
                 vec![(a.clone(), false, 0.3), (b.clone(), true, 0.7)],
@@ -438,7 +465,7 @@ mod tests {
             }),
             ("camera switch to the unmuted tile ends on b", &|st| {
                 update(st, Msg::TalkHold(None));
-                update(st, Msg::TalkHold(Some(a.clone())));
+                talk(st, &a, 2);
                 assert_eq!(
                     synced(st),
                     vec![(a.clone(), true, 0.3), (b.clone(), false, 0.7)]
@@ -454,7 +481,7 @@ mod tests {
 
         // Switching talk straight from b to a.
         let st = start(&|st| {
-            update(st, Msg::TalkHold(Some(a.clone())));
+            talk(st, &a, 2);
         });
         assert_eq!(
             synced(&st),
@@ -472,7 +499,7 @@ mod tests {
     fn muting_during_talk_lasts_only_for_that_talk() {
         let a = DeviceId::lan("a");
         let mut st = state(&[&a]);
-        update(&mut st, Msg::TalkHold(Some(a.clone())));
+        talk(&mut st, &a, 1);
         update(&mut st, Msg::ToggleAudio(a.clone()));
         assert_eq!(synced(&st), vec![(a.clone(), false, 1.0)]);
         assert_eq!(
@@ -486,12 +513,84 @@ mod tests {
         update(&mut st, Msg::TalkHold(None));
         assert_eq!(st.audio.on, None, "the saved choice is still muted");
         assert_eq!(synced(&st), vec![(a.clone(), false, 1.0)]);
-        update(&mut st, Msg::TalkHold(Some(a.clone())));
+        talk(&mut st, &a, 2);
         assert_eq!(
             synced(&st),
             vec![(a, true, 1.0)],
             "the next talk unmutes again"
         );
+    }
+
+    #[test]
+    fn a_click_on_another_tile_during_a_full_duplex_talk_changes_nothing() {
+        // The other tile shows Unmute (silenced by the talk); a click must not flip the
+        // saved choice out of sight, whichever way it was.
+        let (a, b, c) = (DeviceId::lan("a"), DeviceId::lan("b"), DeviceId::lan("c"));
+        let mut st = state(&[&a, &b, &c]);
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        talk(&mut st, &b, 1);
+        assert_eq!(
+            speaker_button(&st, &a, TileAudio::Ready),
+            SpeakerButton::Unmute
+        );
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        update(&mut st, Msg::ToggleAudio(c.clone()));
+        assert_eq!(
+            synced(&st),
+            vec![
+                (a.clone(), false, 1.0),
+                (b.clone(), true, 1.0),
+                (c.clone(), false, 1.0)
+            ]
+        );
+
+        update(&mut st, Msg::TalkHold(None));
+        assert_eq!(st.audio.on, Some(a.clone()), "a's choice is kept");
+        assert_eq!(
+            synced(&st),
+            vec![
+                (a.clone(), true, 1.0),
+                (b.clone(), false, 1.0),
+                (c, false, 1.0)
+            ]
+        );
+
+        // b was muted by choice: clicking b during a talk on a leaves it muted afterwards.
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        talk(&mut st, &a, 2);
+        update(&mut st, Msg::ToggleAudio(b.clone()));
+        update(&mut st, Msg::TalkHold(None));
+        assert_eq!(st.audio.on, None);
+        assert_eq!(synced(&st)[1], (b, false, 1.0));
+    }
+
+    #[test]
+    fn a_click_on_the_half_duplex_talker_keeps_its_saved_choice() {
+        let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+        let mut st = state(&[&a, &b]);
+        update(&mut st, Msg::SetMuteLiveWhileTalking(true));
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        update(&mut st, Msg::TalkHold(Some(a.clone())));
+        assert_eq!(
+            speaker_button(&st, &a, TileAudio::Ready),
+            SpeakerButton::Unmute
+        );
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        assert_eq!(
+            st.audio.on,
+            Some(a.clone()),
+            "the hidden choice did not flip"
+        );
+        assert_eq!(synced(&st)[0], (a.clone(), false, 1.0));
+
+        // A visible tile still toggles: b plays now, and a stays muted after the talk.
+        update(&mut st, Msg::ToggleAudio(b.clone()));
+        assert_eq!(
+            synced(&st),
+            vec![(a.clone(), false, 1.0), (b.clone(), true, 1.0)]
+        );
+        update(&mut st, Msg::TalkHold(None));
+        assert_eq!(synced(&st), vec![(a, false, 1.0), (b, true, 1.0)]);
     }
 
     #[test]
