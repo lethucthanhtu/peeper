@@ -14,6 +14,7 @@ use super::theme::{self, ButtonKind, radius, size, space, text};
 use crate::actions::{ActionId, Category, Chord, Keymap, Trigger};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
+use camdeck_config::model::ShortcutsConfig;
 
 /// What the section remembers between frames.
 #[derive(Debug, Default)]
@@ -260,7 +261,12 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut ShortcutPanel) -> V
     reset_all(ui, &mut map, panel);
 
     if map != saved {
-        vec![Msg::SetShortcuts(map.to_config())]
+        // The pinned bar buttons live in the same config section; keep them.
+        let pinned = state.settings.shortcuts.pinned.clone();
+        vec![Msg::SetShortcuts(ShortcutsConfig {
+            pinned,
+            ..map.to_config()
+        })]
     } else {
         Vec::new()
     }

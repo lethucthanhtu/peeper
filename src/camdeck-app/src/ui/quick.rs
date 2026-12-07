@@ -28,7 +28,8 @@ const STEPPER_BUTTON: f32 = 28.0;
 /// Width of the "n/6" read-out between the stepper buttons.
 const STEPPER_VALUE_W: f32 = 30.0;
 
-fn icon(c: QuickControl) -> Icon {
+/// The icon of quick control `c`, in the More menu and on a pinned hover-bar button.
+pub fn icon(c: QuickControl) -> Icon {
     match c {
         QuickControl::Privacy => Icon::EyeOff,
         QuickControl::Tracking => Icon::Tracking,

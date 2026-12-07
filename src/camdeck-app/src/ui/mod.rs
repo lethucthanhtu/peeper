@@ -24,6 +24,7 @@ pub mod modal;
 pub mod notifications;
 pub mod pad;
 pub mod pad_settings;
+pub mod pins;
 pub mod playback;
 pub mod playback_header;
 pub mod preset_schedule;
@@ -628,26 +629,39 @@ const TILE_ACTION_GAP: f32 = 2.0;
 /// Padding inside the action bar's backing pill.
 const TILE_ACTION_PAD: f32 = 3.0;
 
-/// How many buttons a tile's action bar shows, so its width is known before it is drawn (it is
-/// laid out left to right inside an exact rect, which keeps Tab in the visual order).
-fn tile_action_count(
-    state: &AppState,
-    id: &DeviceId,
-    menu: &audio::MoreMenu,
-    can_talk: bool,
-) -> usize {
+/// What a tile's action bar holds, so its width is known before it is drawn (it is laid out
+/// left to right inside an exact rect, which keeps Tab in the visual order).
+struct TileBar {
+    /// Every button on the bar.
+    n: usize,
+    /// The pinned actions shown, in pin order; pins that do not fit stay in More.
+    pins: Vec<crate::actions::ActionId>,
+}
+
+/// The buttons of a tile's action bar on a tile `tile_w` points wide.
+fn tile_bar(state: &AppState, menu: &audio::MoreMenu, can_talk: bool, tile_w: f32) -> TileBar {
     // Snapshot, record, playback, fullscreen and remove-from-grid are always there.
-    let mut n = 5;
+    let mut fixed = 5;
     if can_talk {
-        n += 1;
+        fixed += 1;
     }
     if menu.shown() {
-        n += 1;
-        if audio::speaker_button(state, id, menu.audio) != audio::SpeakerButton::Hidden {
-            n += 1;
-        }
+        fixed += 1;
     }
-    n
+    let mut pins = pins::on_bar(state, menu);
+    let fit = pins::fit(
+        fixed,
+        pins.len(),
+        tile_w,
+        TILE_ACTION,
+        TILE_ACTION_GAP,
+        TILE_ACTION_PAD,
+    );
+    pins.truncate(fit);
+    TileBar {
+        n: fixed + pins.len(),
+        pins,
+    }
 }
 
 /// The rect of a tile's action bar: inset in the top right corner, `n` buttons wide.
@@ -659,13 +673,14 @@ fn tile_actions_rect(tile: &grid::OverlayCtx, n: usize) -> egui::Rect {
     tile::actions_rect(tile.rect, egui::vec2(w, h))
 }
 
-/// Snapshot, record, playback, push-to-talk, speaker, overflow, fullscreen and remove-from-grid,
-/// at the right of a tile's header on a backing pill. They fade in over 120 ms while the pointer
+/// Snapshot, record, playback, push-to-talk, the pinned actions (the speaker by default),
+/// overflow, fullscreen and remove-from-grid, at the right of a tile's header on a backing pill. They fade in over 120 ms while the pointer
 /// is on the tile, the tile or one of the buttons has the keyboard focus, or the overflow menu is
-/// open (`tile.reveal` carries that fade), and they are left to right, so Tab follows what you see. The speaker shows only when the
-/// stream has audio, the overflow when it has audio or quick controls, the mic only when the
-/// camera has a backchannel. Returns the messages, whether the overflow menu stays open and
-/// whether the mic is held.
+/// open (`tile.reveal` carries that fade), and they are left to right, so Tab follows what you
+/// see. A pin shows only where the More menu offers its action, the overflow when the menu has
+/// anything, the mic only when the camera has a backchannel. While the siren waits for its
+/// confirm the More menu opens, since the confirm lives there. Returns the messages, whether a
+/// menu of the bar (More or a pin's) stays open and whether the mic is held.
 fn tile_actions(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -679,8 +694,16 @@ fn tile_actions(
     let mut more_open = false;
     let mut mic = false;
     let ctx = ui.ctx().clone();
-    let n = tile_action_count(state, id, menu, can_talk);
-    let bar = tile_actions_rect(tile, n);
+    let layout = tile_bar(state, menu, can_talk, tile.rect.width());
+    let bar = tile_actions_rect(tile, layout.n);
+    // `more_was_open` says a menu of the bar was open; More's own open edge needs its own state.
+    let more_id = audio::more_popup_id(id);
+    let siren_waits = state.quick.confirm_siren.as_ref() == Some(id) && menu.shown();
+    if siren_waits && !egui::Popup::is_id_open(&ctx, more_id) {
+        egui::Popup::open_id(&ctx, more_id);
+    }
+    let more_was = more_was_open && egui::Popup::is_id_open(&ctx, more_id);
+    let more_was_open = more_was_open || siren_waits;
     // The focus is on one of the buttons, as of the last frame: keep the bar so Tab can go on.
     let focus_in_bar = ctx
         .memory(|m| m.focused())
@@ -690,8 +713,20 @@ fn tile_actions(
     tile::set_actions_pinned(&ctx, id, focus_in_bar || more_was_open);
     let shown = if more_was_open { 1.0 } else { tile.reveal };
     if shown <= 0.0 {
+        tile::set_actions_rect(&ctx, id, None);
         return (out, false, false);
     }
+    tile::set_actions_rect(&ctx, id, Some(bar));
+    // A pinned quick control shows its state: read it the first time the bar shows.
+    let unknown = layout
+        .pins
+        .iter()
+        .filter_map(|a| a.quick_control())
+        .any(|c| state.quick.get(id, c).is_none());
+    if unknown && tile::first_read(&ctx, id) {
+        out.push(Msg::Quick(crate::quick::QuickMsg::Open(id.clone())));
+    }
+    let mut pin_open = false;
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(bar.shrink(TILE_ACTION_PAD))
@@ -726,8 +761,13 @@ fn tile_actions(
             if can_talk {
                 mic = talk::button(ui, state, id, TILE_ACTION);
             }
+            for &a in &layout.pins {
+                let (msgs, open) = pins::button(ui, state, id, a, menu, TILE_ACTION);
+                out.extend(msgs);
+                pin_open |= open;
+            }
             let (audio_msgs, is_open) =
-                audio::show_sized(ui, state, id, menu, TILE_ACTION, more_was_open);
+                audio::show_sized(ui, state, id, menu, TILE_ACTION, more_was);
             out.extend(audio_msgs);
             more_open = is_open;
             let full = state.fullscreen == Some(tile.slot);
@@ -749,7 +789,7 @@ fn tile_actions(
             }
         },
     );
-    (out, more_open, mic)
+    (out, more_open || pin_open, mic)
 }
 
 /// The width of the record, snapshot and playback buttons with their gaps.
@@ -2013,7 +2053,7 @@ mod tests {
         };
         // The X is the rightmost button of the bar, on the bar's centre line.
         let menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
-        let bar = tile_actions_rect(&tile, tile_action_count(&state, &id, &menu, true));
+        let bar = tile_actions_rect(&tile, tile_bar(&state, &menu, true, tile.rect.width()).n);
         let x = egui::pos2(
             bar.right() - TILE_ACTION_PAD - TILE_ACTION / 2.0,
             bar.center().y,
@@ -2258,7 +2298,10 @@ mod tests {
         // two steps left of the last button.
         let step = TILE_ACTION + TILE_ACTION_GAP;
         let menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
-        let bar = tile_actions_rect(&hovered_tile, tile_action_count(&state, &id, &menu, false));
+        let bar = tile_actions_rect(
+            &hovered_tile,
+            tile_bar(&state, &menu, false, hovered_tile.rect.width()).n,
+        );
         let more_pos = egui::pos2(
             bar.right() - TILE_ACTION_PAD - TILE_ACTION / 2.0 - 2.0 * step,
             bar.center().y,
@@ -2771,7 +2814,7 @@ mod tests {
             video_click: None,
         };
         let menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
-        let n = tile_action_count(&st, &id, &menu, false);
+        let n = tile_bar(&st, &menu, false, tile.rect.width()).n;
         let bar = tile_actions_rect(&tile, n);
         let mut run = |ui: &mut egui::Ui| {
             tile_actions(ui, &st, &id, &tile, &menu, false, false);
@@ -2790,6 +2833,151 @@ mod tests {
         assert!(
             stops.iter().all(|s| bar.contains_rect(*s)),
             "every stop sits on the action pill {bar:?}: {stops:?}"
+        );
+    }
+
+    /// A hovered 420 x 300 tile at (40, 60).
+    fn hovered_tile() -> grid::OverlayCtx {
+        grid::OverlayCtx {
+            rect: egui::Rect::from_min_size(egui::pos2(40.0, 60.0), egui::vec2(420.0, 300.0)),
+            slot: 0,
+            hovered: true,
+            selected: false,
+            focused: false,
+            reveal: 1.0,
+            keyboard: false,
+            video_rect: None,
+            zoom: zoom::TileZoom::default(),
+            video_click: None,
+        }
+    }
+
+    #[test]
+    fn a_small_tile_keeps_the_pins_that_do_not_fit_in_more() {
+        use crate::actions::{ActionId, pins};
+
+        let mut st = shell_state();
+        st.settings.shortcuts = pins::toggled(&st.settings.shortcuts, ActionId::DeviceSheet);
+        let mut menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
+        menu.device = true;
+        // The width of a bar of `n` buttons, plus the tile's inset on both sides.
+        let w = |n: usize| {
+            n as f32 * TILE_ACTION
+                + (n - 1) as f32 * TILE_ACTION_GAP
+                + 2.0 * TILE_ACTION_PAD
+                + 2.0 * tile::ACTIONS_INSET
+        };
+        // Snapshot, record, playback, More, fullscreen and close never drop.
+        let wide = tile_bar(&st, &menu, false, 600.0);
+        assert_eq!(wide.pins, [ActionId::Mute, ActionId::DeviceSheet]);
+        assert_eq!(wide.n, 8);
+        let one = tile_bar(&st, &menu, false, w(7));
+        assert_eq!(one.pins, [ActionId::Mute], "the first pin keeps its place");
+        assert_eq!(one.n, 7);
+        let none = tile_bar(&st, &menu, false, w(7) - 1.0);
+        assert!(none.pins.is_empty());
+        assert_eq!(none.n, 6);
+        // A pin the camera's More menu does not offer never shows.
+        menu.device = false;
+        assert_eq!(tile_bar(&st, &menu, false, 600.0).pins, [ActionId::Mute]);
+    }
+
+    #[test]
+    fn pinned_buttons_sit_between_the_mic_and_more_in_pin_order() {
+        use crate::actions::{ActionId, pins};
+
+        let mut st = shell_state();
+        let id = DeviceId::lan("cam-1");
+        // Pin order: the speaker (default), then Device info.
+        st.settings.shortcuts = pins::toggled(&st.settings.shortcuts, ActionId::DeviceSheet);
+        let mut menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
+        menu.device = true;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(520.0, 420.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui(move |ui| {
+                tile_actions(ui, &st, &id, &hovered_tile(), &menu, false, true);
+            });
+        h.run();
+        // Every button of the bar, by its accessible name, left to right.
+        let mut buttons: Vec<(f32, String)> = h
+            .query_all_by_role(egui::accesskit::Role::Button)
+            .map(|n| {
+                (
+                    n.rect().center().x,
+                    n.accesskit_node().label().unwrap_or_default(),
+                )
+            })
+            .collect();
+        buttons.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let names: Vec<&str> = buttons.iter().map(|(_, l)| l.as_str()).collect();
+        let at = |name: &str| {
+            names
+                .iter()
+                .position(|n| *n == name)
+                .unwrap_or_else(|| panic!("no {name:?} in {names:?}"))
+        };
+        let playback = at(i18n::playback());
+        let speaker = at(i18n::audio_unmute());
+        let device = at(super::pins::label(ActionId::DeviceSheet));
+        let fullscreen = at(i18n::fullscreen());
+        // Snapshot, record, playback, mic, speaker, device info, More, fullscreen, close.
+        assert_eq!(names.len(), 9, "{names:?}");
+        assert_eq!(playback, 2, "{names:?}");
+        assert_eq!(
+            (speaker, device),
+            (4, 5),
+            "the mic, then the pins in pin order: {names:?}"
+        );
+        assert_eq!(
+            fullscreen, 7,
+            "More sits between the pins and fullscreen: {names:?}"
+        );
+    }
+
+    #[test]
+    fn a_waiting_siren_opens_more_and_closing_it_cancels_the_siren() {
+        use crate::quick::QuickMsg;
+        use camdeck_core::caps::QuickControl;
+
+        let mut st = shell_state();
+        let id = DeviceId::lan("cam-1");
+        st.quick.confirm_siren = Some(id.clone());
+        let tile = hovered_tile();
+        let mut menu = audio::MoreMenu::audio(audio::TileAudio::Ready);
+        menu.quick = vec![QuickControl::Siren];
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for _ in 0..2 {
+            theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+                let (_, open, _) = tile_actions(ui, &st, &id, &tile, &menu, false, false);
+                assert!(open, "the bar holds while the confirm waits");
+            });
+        }
+        assert!(
+            egui::Popup::is_id_open(&ctx, audio::more_popup_id(&id)),
+            "the siren's confirm opened the More menu"
+        );
+        // A click outside the menu closes it, and that cancels the siren.
+        let mut got = Vec::new();
+        for pressed in [true, false] {
+            theme::run_headless(
+                &ctx,
+                grid::tests::click_frame(egui::pos2(5.0, 700.0), pressed),
+                |ui| {
+                    let (msgs, _, _) = tile_actions(ui, &st, &id, &tile, &menu, true, false);
+                    got.extend(msgs);
+                },
+            );
+        }
+        assert!(
+            got.iter()
+                .any(|m| matches!(m, Msg::Quick(QuickMsg::CancelSiren))),
+            "{got:?}"
         );
     }
 

@@ -78,8 +78,10 @@ impl Keymap {
     }
 
     /// Only the actions whose chords differ from the defaults; an empty list means unbound.
+    /// The pinned bar buttons are not part of the keymap: the caller keeps them.
     pub fn to_config(&self) -> ShortcutsConfig {
         ShortcutsConfig {
+            pinned: None,
             bindings: ActionId::ALL
                 .into_iter()
                 .filter(|a| !self.is_default(*a))
@@ -165,6 +167,7 @@ mod tests {
 
     fn saved(pairs: &[(&str, &[&str])]) -> ShortcutsConfig {
         ShortcutsConfig {
+            pinned: None,
             bindings: pairs
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect()))

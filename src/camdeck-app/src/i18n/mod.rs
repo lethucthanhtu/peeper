@@ -530,6 +530,19 @@ define_keys! {
     ActEco,
     ActSettings,
     ActNotifications,
+    ActQuickPrivacy,
+    ActQuickTracking,
+    ActQuickAlarmLight,
+    ActQuickImageFlip,
+    ActQuickStatusLed,
+    ActQuickSiren,
+    ActPresetSchedule,
+    ActDeviceSheet,
+    PinSection,
+    PinSound,
+    PinAction,
+    UnpinFromBar,
+    AudioVolumeAt,
     LangSystem,
     LangVi,
     LangEn,
@@ -2199,6 +2212,17 @@ pub fn talk_failed(why: crate::talk::TalkFailure) -> &'static str {
         F::Reset => Key::TalkReset,
         F::Failed => Key::TalkFailed,
     })
+}
+
+/// The accessible name of a "Pin to the hover bar" row for `name`. It stays the same when the
+/// row is checked, so a screen reader hears the state change, not a new name.
+pub fn pin_toggle(name: &str) -> String {
+    fmt1(current(), Key::PinAction, "{name}", name)
+}
+
+/// The speaker button's tooltip line with the volume, `pct` from 0 to 100.
+pub fn audio_volume_at(pct: u32) -> String {
+    fmt1(current(), Key::AudioVolumeAt, "{pct}", &pct.to_string())
 }
 
 /// Tile overflow menu button.

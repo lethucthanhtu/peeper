@@ -92,8 +92,41 @@ pub fn run(a: ActionId, v: &View<'_>) -> Out {
         | ActionId::PtzZoomOut => {}
         ActionId::Eco => out.msgs.push(Msg::SetEco(!state.settings.eco)),
         ActionId::Settings => out.msgs.push(Msg::OpenSettings),
+        ActionId::QuickPrivacy
+        | ActionId::QuickTracking
+        | ActionId::QuickAlarmLight
+        | ActionId::QuickImageFlip
+        | ActionId::QuickStatusLed
+        | ActionId::QuickSiren
+        | ActionId::PresetSchedule
+        | ActionId::DeviceSheet => {
+            if let Some((_, id)) = target {
+                out.msgs.extend(on_camera(a, state, &id));
+            }
+        }
     }
     out
+}
+
+/// The messages of a camera action on camera `id`: what a pinned hover-bar button and a shortcut
+/// both send. A quick control flips from its last known state (off when not read yet); turning the
+/// siren on only asks for confirmation, as in the More menu. Actions that are not about one camera
+/// send nothing.
+pub fn on_camera(a: ActionId, state: &AppState, id: &DeviceId) -> Vec<Msg> {
+    use crate::maintenance::MaintMsg;
+    use crate::quick::QuickMsg;
+    if let Some(c) = a.quick_control() {
+        let on = state.quick.get(id, c).unwrap_or(false);
+        return vec![Msg::Quick(QuickMsg::Set(id.clone(), c, !on))];
+    }
+    match a {
+        ActionId::Mute => vec![Msg::ToggleAudio(id.clone())],
+        ActionId::Record => vec![Msg::ToggleRecord(id.clone())],
+        ActionId::Snapshot => vec![Msg::Snapshot(id.clone())],
+        ActionId::PresetSchedule => vec![Msg::OpenPresetSchedule(id.clone())],
+        ActionId::DeviceSheet => vec![Msg::Maint(MaintMsg::Open(id.clone()))],
+        _ => Vec::new(),
+    }
 }
 
 /// The keyboard side, kept in `UiState`.
@@ -327,6 +360,60 @@ mod tests {
         let out = v(&st, None, ActionId::Eco);
         assert!(matches!(out.msgs.as_slice(), [Msg::SetEco(false)]));
         assert!(v(&st, None, ActionId::Search).search);
+    }
+
+    #[test]
+    fn camera_actions_reach_the_selected_camera() {
+        use camdeck_core::caps::QuickControl;
+
+        use crate::maintenance::MaintMsg;
+        use crate::quick::QuickMsg;
+        let (a, b, mut st) = two();
+        let v = |st: &AppState, act| {
+            run(
+                act,
+                &View {
+                    state: st,
+                    selected: Some(&b),
+                },
+            )
+        };
+        let out = v(&st, ActionId::QuickPrivacy);
+        assert!(matches!(
+            out.msgs.as_slice(),
+            [Msg::Quick(QuickMsg::Set(id, QuickControl::Privacy, true))] if *id == b
+        ));
+        // A control known to be on turns off.
+        st.quick
+            .update(QuickMsg::Read(b.clone(), QuickControl::Privacy, Some(true)));
+        let out = v(&st, ActionId::QuickPrivacy);
+        assert!(matches!(
+            out.msgs.as_slice(),
+            [Msg::Quick(QuickMsg::Set(_, QuickControl::Privacy, false))]
+        ));
+        let out = v(&st, ActionId::QuickSiren);
+        assert!(matches!(
+            out.msgs.as_slice(),
+            [Msg::Quick(QuickMsg::Set(_, QuickControl::Siren, true))]
+        ));
+        let out = v(&st, ActionId::PresetSchedule);
+        assert!(matches!(out.msgs.as_slice(), [Msg::OpenPresetSchedule(id)] if *id == b));
+        let out = v(&st, ActionId::DeviceSheet);
+        assert!(matches!(out.msgs.as_slice(), [Msg::Maint(MaintMsg::Open(id))] if *id == b));
+        // No camera: nothing happens.
+        let empty = state_with(&[], false);
+        let out = run(
+            ActionId::DeviceSheet,
+            &View {
+                state: &empty,
+                selected: None,
+            },
+        );
+        assert!(out.msgs.is_empty());
+        assert!(matches!(
+            on_camera(ActionId::Mute, &st, &a).as_slice(),
+            [Msg::ToggleAudio(id)] if *id == a
+        ));
     }
 
     #[test]

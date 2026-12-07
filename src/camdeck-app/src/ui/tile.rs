@@ -790,6 +790,41 @@ pub fn set_actions_pinned(ctx: &egui::Context, id: &DeviceId, pinned: bool) {
     ctx.data_mut(|d| d.insert_temp(pinned_id(id), pinned));
 }
 
+/// The key of a tile's shown action-bar rect.
+fn actions_rect_id(id: &DeviceId) -> egui::Id {
+    egui::Id::unique(("camdeck.tile.actions_rect", id))
+}
+
+/// Records where the tile's action bar is drawn this frame (`None`: hidden), so a scroll over
+/// it (the speaker's volume) does not also zoom the video.
+pub fn set_actions_rect(ctx: &egui::Context, id: &DeviceId, rect: Option<Rect>) {
+    ctx.data_mut(|d| {
+        if let Some(r) = rect {
+            d.insert_temp(actions_rect_id(id), r);
+        } else {
+            d.remove::<Rect>(actions_rect_id(id));
+        }
+    });
+}
+
+/// Whether `pos` is on the tile's action bar as last drawn.
+pub fn over_actions(ctx: &egui::Context, id: &DeviceId, pos: Option<egui::Pos2>) -> bool {
+    let Some(pos) = pos else { return false };
+    ctx.data(|d| d.get_temp::<Rect>(actions_rect_id(id)))
+        .is_some_and(|r| r.contains(pos))
+}
+
+/// True once per camera and app run: the first time its bar shows a pinned quick control whose
+/// state is not known yet, so it is read once and not every frame.
+pub fn first_read(ctx: &egui::Context, id: &DeviceId) -> bool {
+    let key = egui::Id::unique(("camdeck.tile.pin_read", id));
+    ctx.data_mut(|d| {
+        let done = d.get_temp::<bool>(key).unwrap_or(false);
+        d.insert_temp(key, true);
+        !done
+    })
+}
+
 const CHIP_H: f32 = 20.0;
 const CHIP_PAD: f32 = 7.0;
 const CHIP_GAP: f32 = 6.0;

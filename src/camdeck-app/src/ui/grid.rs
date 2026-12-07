@@ -545,9 +545,11 @@ pub fn show_with(
                             i.pointer.hover_pos(),
                         )
                     });
+                    // A scroll on the action bar is the speaker's volume, not a zoom.
+                    let on_bar = tile::over_actions(&ctx, &id, hover_pos);
                     if (pinch - 1.0).abs() > 1e-4 {
                         zoom.zoom_at(pinch, hover_pos, vrect);
-                    } else if scroll_y.abs() > 0.1 {
+                    } else if scroll_y.abs() > 0.1 && !on_bar {
                         zoom.zoom_at(super::zoom::scroll_factor(scroll_y), hover_pos, vrect);
                     }
                 }
