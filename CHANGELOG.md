@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project policies: `PRIVACY.md` (what Peeper stores and sends, and how to delete it), `DISCLAIMER.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), and a **Legal and policies** section in the README. `SECURITY.md` now names private vulnerability reporting on GitHub, response targets, scope and supported versions.
 - Governance: `docs/vision.md` (goals and targets), `docs/security/threat-model.md`, the "Architecture, goals and security gates" section in `docs/process.md`, and ADR-0055.
 - CI: secret scanning (gitleaks), Semgrep project rules and registry packs, CodeQL, OSV-Scanner on both lockfiles, and OpenSSF Scorecard. All actions are pinned by commit SHA and need no new secret.
+- The sidebar lists your connected bridges below the cameras, like the accounts in Beeper: one row each for LAN / ONVIF and every enabled bridge (EZVIZ, Imou and others), with a brand mark, the name, the status in words (Connected, Connecting, Error, Disabled after repeated errors, Not installed, Signed out or Not playing) and the camera count. The rows scroll with the cameras, so Accounts & bridges and Add camera stay on screen in a short window. Click a row to open its card in **Settings > Accounts & bridges**; right-click it (or press Shift+F10) for **Reconnect** and **Open settings**. The folded sidebar shows each bridge as an icon with a status dot and a tooltip, and a **+N** button when there are more than fit. Reconnect on LAN / ONVIF never reopens cameras you closed.
+
+### Fixed
+- The **Add camera** button at the foot of the camera list no longer floats above an empty gap: the list kept room for an Import row that moved into Add camera, so the button now sits on the panel's normal bottom padding.
+- Talk is now two-way: while you hold talk, you hear the camera instead of having its sound muted. Other tiles are muted during the talk and their speaker buttons do nothing until it ends, and every tile gets its previous sound and volume back when the talk ends. A new setting, **Settings > Advanced > Mute live audio while talking (reduces echo)**, brings back the old behaviour (ADR-0054).
+- The log now records which live stream Peeper picks for a camera (main or sub, with the quality and Eco setting) and when the stream actually switches, so an HD camera that looks low-resolution can be traced to the stream or to the camera's own video-quality setting.
+- When CAMDECK_HOME is set, Peeper no longer looks for an EZVIZ Studio profile on its own, so a test or demo profile never offers the real cameras. To import then, set CAMDECK_STUDIO_DIR to the Studio folder; the import dialog says so when it finds nothing.
+- The user guide now explains why **HD** can still look like 360p: **HD** plays the camera's main stream, but an EZVIZ camera encodes that stream at the video level set in the EZVIZ mobile app, which Peeper does not change.
 
 ## [0.5.13] - 2026-12-07
 

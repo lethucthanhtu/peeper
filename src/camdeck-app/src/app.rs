@@ -345,7 +345,9 @@ impl CamDeckApp {
     fn hide_to_tray(&mut self, ctx: &egui::Context) {
         self.hidden_to_tray.store(true, Ordering::Release);
         self.seen_minimized = false;
-        let mut msgs = Vec::new();
+        // A talk held from the keyboard or a gamepad would otherwise keep the mic open while
+        // the window is gone; releasing a hold that is not there does nothing.
+        let mut msgs = vec![Msg::TalkHold(None)];
         if let Some(id) = self.state.audio.on.clone() {
             msgs.push(Msg::StopAudio(id));
         }
@@ -357,9 +359,7 @@ impl CamDeckApp {
         if self.state.notifications.open {
             msgs.push(Msg::CloseNotificationCenter);
         }
-        if !msgs.is_empty() {
-            self.dispatch(msgs);
-        }
+        self.dispatch(msgs);
         // Minimise first so eframe's `ViewportInfo::visible()` becomes `false` and skips `App::ui`
         // and GL rendering, then hide so the window leaves the taskbar.
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));

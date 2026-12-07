@@ -98,7 +98,7 @@ Open **Advanced** to change **Username**, **RTSP port**, **ONVIF port**, **Main 
 | Generic | you enter it | you enter it | you enter it |
 
 The main stream is used in fullscreen and 1-tile layouts. The sub stream is used for the
-smaller tiles of larger grids.
+smaller tiles of larger grids. A camera's **Live quality** (**Smooth** or **HD**) overrides this.
 
 ### Edit or remove a camera
 
@@ -183,10 +183,38 @@ stops the bridge but keeps the credentials.
 
 A crashing bridge never takes the app down. Other cameras keep playing.
 
+### Bridges in the sidebar
+
+Below the camera list, the sidebar shows one row for each place your cameras come from:
+**LAN / ONVIF** (when you have LAN cameras) and every enabled bridge, such as EZVIZ or Imou.
+Each row shows the brand mark, the name, the status in words and the number of cameras:
+
+| Status | Meaning |
+|--------|---------|
+| **Connected** | The bridge is running, or at least one LAN camera is playing. |
+| **Connecting** | The bridge is starting or waiting to retry, or LAN cameras are connecting. |
+| **Error** | The bridge crashed or is incompatible, or no LAN camera can play. |
+| **Disabled after repeated errors** | The bridge kept failing, so Peeper stopped it. Turn it back on in **Accounts & bridges**. |
+| **Not installed** | The bridge is turned on but its files are missing. Install it from **Accounts & bridges**. |
+| **Signed out** | The bridge needs an account and none is saved. |
+| **Not playing** | Every LAN camera is closed or paused. |
+
+- Click a row (or focus it with Tab and press Enter) to open **Settings > Accounts & bridges**
+  on that bridge's card.
+- Right-click a row, or press Shift+F10 while it has the focus, for **Reconnect** and
+  **Open settings**. Reconnect restarts the bridge; on LAN / ONVIF it retries only the
+  cameras that failed or went offline, not the ones you closed or paused.
+- When the sidebar is folded, each bridge shows as its mark with a status dot. Hover it for
+  the name, status and camera count. If there are more bridges than fit, a **+N** button
+  opens the sidebar to show them all.
+
 ## Import from EZVIZ Studio
 
 On first start, if Peeper finds an EZVIZ Studio profile it offers a one-time import. Later,
-click **Add camera** and choose **Import from EZVIZ Studio**.
+click **Add camera** and choose **Import from EZVIZ Studio**. When `CAMDECK_HOME` is set, Peeper
+does not look for a Studio profile by itself. To import from a Studio folder then, set
+`CAMDECK_STUDIO_DIR` to that folder and restart Peeper; the dialog shows this hint when it
+finds no Studio data. The dialog has no folder picker.
 
 1. The dialog is titled **Import from EZVIZ Studio**. Its helper text reads "Check IPs, then
    click Import. Passwords come later."
@@ -405,6 +433,12 @@ folder.
   talk support. Hold the mic button, or hold the talk key (`Space` by default; change it
   in Settings > Shortcuts) while the tile is focused and you are not typing in a text field. Talk
   is off during playback.
+- While you talk, you hear the camera: the talking tile plays its sound even if it was muted,
+  and other tiles are muted. When you let go, every tile goes back to the sound and volume it
+  had before. Press **Mute** while talking to silence the camera for that talk only.
+- If the camera hears itself and you get an echo, use headphones or turn on
+  **Settings > Advanced > Mute live audio while talking**. Then the talking tile is muted while
+  you talk, as in earlier versions.
 - If Windows blocks the microphone, allow it in Settings > Privacy > Microphone.
 
 ## Quick controls
@@ -423,9 +457,18 @@ supports are shown.
 | **Detection** | **Sensitivity**, **Human** and **Vehicle** detection. |
 | **Night vision** | **Smart**, **Colour**, **IR** or **Off**. |
 | **Defence mode** | **Home**, **Away**, **Sleep** or **Off**. |
-| **Live quality** | **Auto**, **Smooth** or **HD**. |
+| **Live quality** | **Auto**, **Smooth** or **HD**. **HD** always plays the camera's main stream, **Smooth** its sub stream. A camera can still cap the main stream's resolution in its own video-quality setting; Peeper does not change that. |
 
 If the camera rejects a change you see **Couldn't change the setting**.
+
+### HD still looks low-resolution
+
+**HD** makes Peeper play the camera's main stream, but the camera decides how sharp that
+stream is. EZVIZ cameras have their own **video level** (for example smooth, balanced or
+HD) that you set in the EZVIZ mobile app. If it is set low, the main stream is encoded at a
+low resolution, such as 360p, and HD looks no better than **Smooth**. Open the camera's
+settings in the EZVIZ app and raise the video level. Peeper never reads or changes this
+setting.
 
 ## Detection area
 

@@ -595,6 +595,8 @@ define_keys! {
     SettingsDecodeAuto,
     SettingsDecodeCpu,
     SettingsDecodeTooltip,
+    SettingsMuteWhileTalking,
+    SettingsMuteWhileTalkingHint,
     SettingsLogLevel,
     SettingsLogDefault,
     SettingsLogRestartTip,
@@ -745,6 +747,7 @@ define_keys! {
     ImportNoScanner,
     ImportLoadFailed,
     ImportNotFound,
+    ImportStudioDirHint,
     ImportEmpty,
     ImportColName,
     ImportColSerial,
@@ -948,6 +951,21 @@ define_keys! {
     ListGroupA11yOne,
     ListGroupOpen,
     ListGroupClosed,
+    SideLinkConnected,
+    SideLinkConnecting,
+    SideLinkError,
+    SideLinkSignedOut,
+    SideLinkDisabled,
+    SideLinkNotInstalled,
+    SideLinkIdle,
+    SideLanName,
+    SideBridgeCameras,
+    SideBridgeCamerasOne,
+    SideBridgeReconnect,
+    SideBridgeOpenSettings,
+    SideBridgesA11y,
+    SideBridgesMore,
+    SideBridgesMoreA11y,
     FsBack,
     FsExit,
     FsTalk,
@@ -1835,6 +1853,39 @@ pub fn list_group_a11y_in(lang: Lang, name: &str, count: usize, open: bool) -> S
         .replace("{name}", name)
         .replace("{n}", &count.to_string())
         .replace("{state}", state)
+}
+
+/// "{n} cameras" under a bridge in the sidebar; one camera reads in the singular.
+pub fn side_bridge_cameras(n: usize) -> String {
+    side_bridge_cameras_in(current(), n)
+}
+
+/// [`side_bridge_cameras`] in a specific language.
+pub fn side_bridge_cameras_in(lang: Lang, n: usize) -> String {
+    if n == 1 {
+        tr(lang, Key::SideBridgeCamerasOne).to_owned()
+    } else {
+        fmt1(lang, Key::SideBridgeCameras, "{n}", &n.to_string())
+    }
+}
+
+/// The folded rail's overflow button: "+3", and its screen reader name and tooltip.
+pub fn side_bridges_more(n: usize) -> (String, String) {
+    let lang = current();
+    let n = n.to_string();
+    (
+        fmt1(lang, Key::SideBridgesMore, "{n}", &n),
+        fmt1(lang, Key::SideBridgesMoreA11y, "{n}", &n),
+    )
+}
+
+/// The screen reader name and tooltip of a bridge row in the sidebar: name, status, cameras.
+pub fn side_bridge_a11y(name: &str, status: &str, n: usize) -> String {
+    let lang = current();
+    tr(lang, Key::SideBridgesA11y)
+        .replace("{name}", name)
+        .replace("{status}", status)
+        .replace("{cameras}", &side_bridge_cameras_in(lang, n))
 }
 
 /// "Attempt {n}", the reconnect attempt shown under a connecting or failed tile.
