@@ -120,11 +120,25 @@ pub(crate) enum ConnectError {
     Media(MediaError),
 }
 
+/// A short, address-free description of a retina failure. retina's own Display carries the
+/// peer's IP and port (and the OS error text), which must not reach logs or the UI.
+pub(crate) fn rtsp_failure(e: &retina::Error) -> String {
+    rtsp_failure_text(e.is_framing_error(), e.io_error_kind())
+}
+
+fn rtsp_failure_text(framing: bool, io: Option<std::io::ErrorKind>) -> String {
+    match (framing, io) {
+        (true, _) => "rtsp: unexpected or malformed reply".to_owned(),
+        (false, Some(kind)) => format!("rtsp: i/o error ({kind})"),
+        (false, None) => "rtsp: failed".to_owned(),
+    }
+}
+
 impl ConnectError {
     fn from_retina(e: &retina::Error) -> ConnectError {
         match e.status_code() {
             Some(code) => ConnectError::Status(code),
-            None => ConnectError::Media(MediaError::Decoder(format!("rtsp: {e}"))),
+            None => ConnectError::Media(MediaError::Decoder(rtsp_failure(e))),
         }
     }
 }
@@ -305,7 +319,7 @@ impl RtspStream {
                 )
                 .await;
             if let Err(e) = setup {
-                tracing::debug!(error = %e, "rtsp audio setup failed; video only");
+                tracing::debug!(reason = %rtsp_failure(&e), "rtsp audio setup failed; video only");
                 audio = None;
             }
         }
@@ -344,7 +358,7 @@ impl RtspStream {
             if tap.is_closed() {
                 return Ok(());
             }
-            let item = item.map_err(|e| MediaError::Decoder(format!("rtsp: {e}")))?;
+            let item = item.map_err(|e| MediaError::Decoder(rtsp_failure(&e)))?;
             let frame = match item {
                 CodecItem::VideoFrame(f) => f,
                 CodecItem::AudioFrame(f) => {
@@ -778,6 +792,40 @@ mod tests {
         }
         let url = hostile_describe(reply).await;
         assert!(connect_within_2s(url).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_failed_connect_names_no_peer_address() {
+        let reply = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 1000000000\r\n\r\n".to_vec();
+        let url = hostile_describe(reply).await;
+        let Err(ConnectError::Media(MediaError::Decoder(text))) = connect_within_2s(url).await
+        else {
+            panic!("a framing failure is a media error");
+        };
+        assert!(text.starts_with("rtsp:"), "{text}");
+        assert!(!text.contains("127.0.0.1"), "peer address in: {text}");
+        assert!(!text.contains("conn:"), "connection context in: {text}");
+    }
+
+    #[test]
+    fn failure_text_is_a_short_kind_with_no_address() {
+        use std::io::ErrorKind as K;
+        assert_eq!(
+            rtsp_failure_text(true, None),
+            "rtsp: unexpected or malformed reply"
+        );
+        assert_eq!(
+            rtsp_failure_text(false, Some(K::ConnectionRefused)),
+            "rtsp: i/o error (connection refused)"
+        );
+        assert_eq!(rtsp_failure_text(false, None), "rtsp: failed");
+        for text in [
+            rtsp_failure_text(true, Some(K::TimedOut)),
+            rtsp_failure_text(false, Some(K::TimedOut)),
+            rtsp_failure_text(false, None),
+        ] {
+            assert!(!text.contains("192.0.2."), "{text}");
+        }
     }
 
     #[test]
