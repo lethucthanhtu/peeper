@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - UI polish to match the design rules: sidebar group names are no longer in capitals, long camera and group names show in full on hover, the layout switch, PTZ zoom, speed and preset buttons and the detection chips are easier to hit and work with screen readers, detection overlays stay readable over video in light mode, gamepad notices appear as normal notifications, and fullscreen bars fade faster.
 
+### Fixed
+- The camera tile **More** menu has proper padding around its items, and its headings, switches, sliders and quick controls now line up with the action rows, so **Edit detection area…** no longer looks out of place.
+- In **Settings > MCP**, each Copy button now sits in the top-right corner of its snippet block, like a code block's copy button, and **Reveal**, **Copy token** and **Regenerate** no longer touch.
+
 ## [0.5.11] - 2026-12-07
 
 ### Fixed

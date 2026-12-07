@@ -124,7 +124,8 @@ for the mark and marketing only. See [brand.md](brand.md).
 | `XL` | 24 | Section breaks |
 
 egui defaults set in `apply_palette` are: item spacing 8×8, button padding 14×7, interact
-size 40×28, window margin 20, menu margin 6, indent 16.
+size 40×28, window margin 20, menu margin 6 (tooltips and combo boxes; `menu.rs` menus use
+`MENU_PAD` 10 instead, see 3.5), indent 16.
 
 ### 2.6 Radius (`theme::radius`)
 
@@ -322,6 +323,14 @@ Semibold 600 `BODY` label.
 
 - Every "copy to the clipboard" spot uses `copy_button::show`. It is an `icons::button`, so it
   has the icon-button size, radius `MD` 6 and `text_muted` glyph at rest from 3.4.
+- **Copy in a block** (`copy_button::code_block`): when the copied text is shown, it sits in a
+  snippet block (`bg_input` fill, 1 px `border`, radius `MD` 6, `space::SM` 8 padding) and the
+  Copy button sits inside it in the top-right corner, like the copy button of a Markdown code
+  block. The text gets the width left of the button minus `space::SM`, so a long line wraps
+  before it reaches the button. The block is a group node for screen readers.
+- **Next to other buttons** (the MCP token row: Reveal, Copy token, Regenerate): the copied value
+  is not shown, so the button stays in the row, `space::SM` 8 from its neighbours. Set the
+  row's `item_spacing.x` to `space::SM`; Settings pages zero it, which made the buttons touch.
 - Rest: Copy icon. The tooltip and accessible name are given by the caller ("Copy token" for the
   MCP token, "Copy: <caption>" for each Connect an AI app block); with none given they read
   "Copy".
@@ -340,27 +349,37 @@ Semibold 600 `BODY` label.
 | Do | Don't |
 |---|---|
 | Use `copy_button::show` for every copy action | Draw a one-off text "Copy" button |
+| Put the button in the block's top-right with `copy_button::code_block` | Put the Copy button under or beside the snippet block |
+| Keep action buttons in a row `space::SM` apart | Let buttons touch because the page zeroed the item spacing |
 | Give the button a name that says what it copies, when there is more than one | Leave several identical "Copy" names on one page |
 | Let the check revert on its own after 2 s | Hold the check until the next input, or loop a repaint |
 | Keep the rest state when the copy failed | Show "Copied" for a copy that did not happen |
 
 ### 3.5 Menus (`ui/menu.rs`)
 
-- Container: an egui popup menu with `bg_raised` fill, 1 px `border`, radius `POPUP` 16, 6 px
-  margin and E1 shadow.
+- Container: an egui popup menu with `bg_raised` fill, 1 px `border`, radius `POPUP` 16,
+  `size::MENU_PAD` 10 padding on every side and E1 shadow.
+  - The padding is the menu radius minus the row radius (16 − 6), so a hovered row's corners
+    run parallel to the menu's. It is set on the popup frame in `menu.rs`, not through egui's
+    shared `menu_margin`, which tooltips and combo boxes keep at 6.
   - Width: 264 by default, 168 minimum, 220 for lists.
   - Height: capped by `modal::max_popup_height` (65% of the viewport), and the menu scrolls.
   - It closes on an outside click or Esc.
 - **Action row** (`menu::action(ui, icon, label)`): the standard menu row for actions.
   - Full width, `MENU_ITEM_H` 32 high, no frame, Role::MenuItem.
-  - A `MENU_ICON` 16 `text_muted` glyph 8 px in from the content edge, then the `BODY` `text`
-    label 8 px after it. Long labels truncate with an ellipsis.
+  - A `MENU_ICON` 16 `text_muted` glyph `MENU_ROW_INSET` 8 px in from the content edge, then
+    the `BODY` `text` label 8 px after it. Long labels truncate with an ellipsis.
   - Fill: `bg_hover` on hover or focus, `bg_active` when pressed, radius `MD` 6. Disabled rows
     use `text_muted`. Each row has a focus ring.
   - Example: the tile More menu (`audio.rs`).
 - **Plain item** (`menu::item`): a label-only choice, full width, at least `BUTTON_H_SM` 28 high,
   transparent fill, no stroke, radius `MD` 6, `BODY` label, egui hovered fill. Long labels
   truncate and show a tooltip. Use `menu::action` when the row is an action with an icon.
+- **Row inset** (`menu::inset`): everything in a menu that is not an action or pick-list row
+  (headings, switches, labels, sliders, segmented controls, the quick-control grid) goes inside
+  `menu::inset`, which adds `MENU_ROW_INSET` 8 px left and right. Its text then starts where an
+  action row's icon starts, so a section such as Detection area (heading, switch, then the
+  "Edit detection area…" action) reads as one column.
 - Heading (`menu::heading`): `CAPTION`, strong, `text_muted`.
 - Separator (`menu::separator`): a 1 px `border` line with 8 px above and below.
 - Inline choice (`menu::segmented`):
@@ -373,6 +392,7 @@ Semibold 600 `BODY` label.
 | Make a menu row look like a row: no border, fill only on hover | Style a menu item like a text input (outline, `bg_input` fill, inset) |
 | Group with separators and a muted heading | Use a bordered box per item |
 | Truncate with a tooltip | Wrap a menu label onto two lines |
+| Put headings, switches and sliders in `menu::inset` | Let text content sit on the menu's padding edge while action icons sit 8 px in |
 
 ### 3.6 Toasts (`ui/toast.rs`)
 
