@@ -47,8 +47,10 @@ pub const MAX_IN_FLIGHT: usize = 8;
 pub const MAX_CONNECTIONS: usize = 32;
 /// A request that takes longer than this in total is dropped (a tool call is capped lower).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
-/// A client has this long to send its request headers.
-pub const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+/// A client has this long to send its request headers. Short on purpose: the agent is on this PC
+/// and sends them at once, while a connection that has not authenticated yet holds one of the few
+/// connection slots.
+pub const HEADER_TIMEOUT: Duration = Duration::from_secs(3);
 /// Failed sign-ins in [`FAILURE_WINDOW`] after which each further failing request (and only that
 /// one, never a request with the right token) waits [`FAILURE_DELAY`].
 pub const FAILURES_BEFORE_DELAY: usize = 10;
