@@ -176,8 +176,11 @@ impl AudioTap {
                 }
             }
         } else {
-            // Joins the thread, which drops the decoder and the output client.
-            player.take();
+            // The player thread drops the decoder and the output client as it ends. It is
+            // joined off the calling (UI) thread, which a talk can toggle on every press.
+            if let Some(p) = player.take() {
+                p.stop_in_background();
+            }
             *lock(&self.shared.anchor) = None;
         }
     }
@@ -228,6 +231,22 @@ impl AudioPlayer {
             tx: Some(tx),
             thread: Some(thread),
         })
+    }
+
+    /// Tells the thread to end and joins it on a short-lived thread, so the caller never
+    /// waits for a sleeping or busy player. If that thread cannot start, the player still ends
+    /// by itself once its channel closes.
+    fn stop_in_background(mut self) {
+        self.tx.take();
+        let Some(t) = self.thread.take() else { return };
+        let joiner = std::thread::Builder::new()
+            .name("camdeck-audio-stop".into())
+            .spawn(move || {
+                let _ = t.join();
+            });
+        if let Err(e) = joiner {
+            tracing::debug!(target: "camdeck::audio", error = %e, "audio stop thread unavailable; player left to end on its own");
+        }
     }
 
     fn send(&self, pkt: AudioPacket) {
@@ -491,12 +510,32 @@ mod tests {
         assert_eq!(made.load(Relaxed), 1);
 
         tap.set_enabled(false);
-        assert_eq!(tap.live_objects(), 0);
         assert!(tap.player.lock().unwrap().is_none());
+        assert!(wait_for(|| tap.live_objects() == 0));
         let before = written.lock().unwrap().len();
         tap.push(mulaw(0));
         std::thread::sleep(Duration::from_millis(20));
         assert_eq!(written.lock().unwrap().len(), before);
+    }
+
+    #[test]
+    fn muting_does_not_wait_for_a_sleeping_player() {
+        let (factory, _, _) = FakeSink::factory(48_000, 2);
+        let tap = AudioTap::new(factory);
+        tap.set_enabled(true);
+        // A packet 290 ms ahead of the video makes the player sleep before playing it.
+        tap.video_shown(Some(0));
+        tap.push(mulaw(290_000));
+        assert!(wait_for(|| tap.live_objects() == 1));
+        std::thread::sleep(Duration::from_millis(20));
+        let start = Instant::now();
+        tap.set_enabled(false);
+        assert!(
+            start.elapsed() < Duration::from_millis(150),
+            "mute waited {:?}",
+            start.elapsed()
+        );
+        assert!(wait_for(|| tap.live_objects() == 0));
     }
 
     #[test]
