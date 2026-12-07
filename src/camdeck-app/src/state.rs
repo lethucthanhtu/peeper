@@ -1991,6 +1991,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.chosen.get(&id) == Some(&stream) {
                 return Vec::new();
             }
+            tracing::info!(
+                stream = ?stream,
+                quality = ?state.live_quality(&id),
+                eco = state.settings.eco,
+                "live stream chosen"
+            );
             state.chosen.insert(id.clone(), stream.clone());
             vec![Effect::SwitchStream(id, stream)]
         }
@@ -5510,6 +5516,28 @@ mod tests {
         assert!(st.settings.live_quality.is_empty());
     }
 
+    #[test]
+    fn hd_switches_a_smooth_camera_back_to_the_main_stream() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        update(
+            &mut st,
+            Msg::SetLiveQuality(id.clone(), LiveQuality::Smooth),
+        );
+        let fx = update(&mut st, Msg::StreamChosen(id.clone(), StreamId::Sub));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SwitchStream(_, StreamId::Sub)]
+        ));
+        update(&mut st, Msg::SetLiveQuality(id.clone(), LiveQuality::High));
+        let fx = update(&mut st, Msg::StreamChosen(id.clone(), StreamId::Main));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SwitchStream(_, StreamId::Main)]
+        ));
+        assert!(update(&mut st, Msg::StreamChosen(id.clone(), StreamId::Main)).is_empty());
+        assert_eq!(st.chosen.get(&id), Some(&StreamId::Main));
+    }
     #[test]
     fn preset_names_rename_save_delete_and_roundtrip_config() {
         let id = DeviceId::lan("cam-1");

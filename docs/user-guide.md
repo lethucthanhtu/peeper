@@ -98,7 +98,7 @@ Open **Advanced** to change **Username**, **RTSP port**, **ONVIF port**, **Main 
 | Generic | you enter it | you enter it | you enter it |
 
 The main stream is used in fullscreen and 1-tile layouts. The sub stream is used for the
-smaller tiles of larger grids.
+smaller tiles of larger grids. A camera's **Live quality** (**Smooth** or **HD**) overrides this.
 
 ### Edit or remove a camera
 
@@ -423,7 +423,7 @@ supports are shown.
 | **Detection** | **Sensitivity**, **Human** and **Vehicle** detection. |
 | **Night vision** | **Smart**, **Colour**, **IR** or **Off**. |
 | **Defence mode** | **Home**, **Away**, **Sleep** or **Off**. |
-| **Live quality** | **Auto**, **Smooth** or **HD**. |
+| **Live quality** | **Auto**, **Smooth** or **HD**. **HD** always plays the camera's main stream, **Smooth** its sub stream. A camera can still cap the main stream's resolution in its own video-quality setting; Peeper does not change that. |
 
 If the camera rejects a change you see **Couldn't change the setting**.
 
