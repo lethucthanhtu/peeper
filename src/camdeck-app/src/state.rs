@@ -4,7 +4,7 @@
 //! composition root (`wiring::apply`) executes. It does no I/O. Secrets pass through
 //! as effects only and are never stored in the state.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,10 @@ pub struct CameraView {
 
 /// Longest group name kept, in characters.
 pub const GROUP_MAX_CHARS: usize = 32;
+
+/// How long after Peeper's own move a large scene change is taken as that move settling.
+/// Matches the observer's fast-poll window.
+pub(crate) const OWN_MOVE_WINDOW: Duration = Duration::from_secs(30);
 
 /// A group name as saved: inner runs of blanks folded to one space, trimmed, at most
 /// [`GROUP_MAX_CHARS`] characters. `None` when nothing is left (no group).
@@ -481,6 +485,8 @@ pub enum Msg {
     EphemeralSecret(DeviceId, SecretString),
     Ptz(DeviceId, PtzCmd),
     PtzObserved(DeviceId, PtzObservation),
+    /// Whether the camera's position is being polled (after a first good read) or no longer is.
+    PtzObserverActive(DeviceId, bool),
     SceneJumped(DeviceId),
     Snapshot(DeviceId),
     /// Starts or stops recording a live tile.
@@ -1004,6 +1010,9 @@ pub struct AppState {
     /// The camera's `ptz_moves` when its scheduled goto was sent: a late "reached" counts only
     /// when no other move came in between.
     pending_scheduled: HashMap<DeviceId, u64>,
+    /// Cameras whose position is being polled: only there can a preset cleared by a scene jump
+    /// be found again.
+    pub(crate) ptz_observing: HashSet<DeviceId>,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -1070,6 +1079,7 @@ impl AppState {
             ptz_moves: HashMap::new(),
             ptz_activity: HashMap::new(),
             pending_scheduled: HashMap::new(),
+            ptz_observing: HashSet::new(),
             playback: None,
             recordings: HashMap::new(),
             audio: AudioState::default(),
@@ -1843,6 +1853,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.ptz_moves.remove(&id);
             state.ptz_activity.remove(&id);
             state.pending_scheduled.remove(&id);
+            state.ptz_observing.remove(&id);
             state.settings.live_quality.remove(id.as_str());
             state.settings.preset_schedules.remove(id.as_str());
             state.preset_scheduler.forget(&id);
@@ -2034,13 +2045,26 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
             }
         }
+        Msg::PtzObserverActive(id, on) => {
+            if on {
+                state.ptz_observing.insert(id);
+            } else {
+                state.ptz_observing.remove(&id);
+            }
+            Vec::new()
+        }
         Msg::SceneJumped(id) => {
-            // The jump is Peeper's own move (manual or scheduled), not a vendor-app one.
+            // A large frame change may be a vendor-app move, but also an IR switch, an exposure
+            // change or a slow camera still turning after Peeper's own goto. Clear the preset
+            // only where polling can find it again, and never while our own move settles.
             let recent_move = state
                 .ptz_activity
                 .get(&id)
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(3));
-            if !recent_move && !state.pending_scheduled.contains_key(&id) {
+                .is_some_and(|at| at.elapsed() < OWN_MOVE_WINDOW);
+            if state.ptz_observing.contains(&id)
+                && !recent_move
+                && !state.pending_scheduled.contains_key(&id)
+            {
                 state.note_move(&id, None);
             }
             Vec::new()
@@ -5766,6 +5790,7 @@ mod tests {
         let id = DeviceId::lan("a");
         let mut st = state_with(&id);
         schedule_at_07(&id, &mut st);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
         let p1 = PresetId::new("1");
         let _ = update(
             &mut st,
@@ -5792,10 +5817,19 @@ mod tests {
         assert_eq!(st.active_preset.get(&id), Some(&p1));
     }
 
+    /// Moves the camera's last own move into the past, beyond any settle window.
+    fn age_own_move(st: &mut AppState, id: &DeviceId, by: Duration) {
+        let at = Instant::now()
+            .checked_sub(by)
+            .expect("the clock is past the boot");
+        st.ptz_activity.insert(id.clone(), at);
+    }
+
     #[test]
     fn scene_jump_clears_stale_preset_but_not_after_a_recent_own_move() {
         let id = DeviceId::lan("cam-1");
         let mut st = state_with(&id);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
         let p1 = PresetId::new("1");
         set_area(&mut st, &id, &p1);
         update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
@@ -5808,6 +5842,66 @@ mod tests {
         update(&mut st, Msg::SceneJumped(id.clone()));
         assert!(!st.active_preset.contains_key(&id));
         assert_eq!(st.detect_view(&id).moves, before + 1);
+    }
+
+    /// Regression (QC P2): an IR switch or lightning on a camera whose position nobody polls
+    /// dropped the real preset's area until the next manual goto.
+    #[test]
+    fn scene_jump_without_a_running_observer_keeps_the_preset() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        st.ptz_activity.remove(&id);
+        let before = st.detect_view(&id).moves;
+
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+        assert!(st.detect_view(&id).area.is_some());
+        assert_eq!(st.detect_view(&id).moves, before);
+
+        // An observer that stopped (gave up, tile offline) cannot restore it either.
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(&mut st, Msg::PtzObserverActive(id.clone(), false));
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+    }
+
+    /// Regression (QC P2): a slow camera still turning after a goto, past the old 3 s guard.
+    #[test]
+    fn scene_jump_after_a_slow_or_scheduled_goto_is_ignored() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        age_own_move(&mut st, &id, Duration::from_secs(10));
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1), "manual goto");
+
+        // A scheduled goto that was reached: the camera may still settle.
+        st.pending_scheduled.insert(id.clone(), st.ptz_moves[&id]);
+        update(&mut st, Msg::ScheduledPresetReached(id.clone(), p1.clone()));
+        age_own_move(&mut st, &id, Duration::from_secs(10));
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1), "scheduled goto");
+
+        // Once the settle window is over, the jump is news again.
+        age_own_move(&mut st, &id, OWN_MOVE_WINDOW + Duration::from_secs(1));
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert!(!st.active_preset.contains_key(&id));
+    }
+
+    #[test]
+    fn removing_a_camera_forgets_its_observer() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        assert!(st.ptz_observing.contains(&id));
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(!st.ptz_observing.contains(&id));
     }
 
     /// Regression: a manual goto that failed left its preset active, so the preset's area was

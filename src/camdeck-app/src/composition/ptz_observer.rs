@@ -135,13 +135,18 @@ impl Controls {
 }
 
 /// Reads the position until the task is aborted or the camera cannot report one.
+///
+/// `on_active(true)` follows the first successful read and `on_active(false)` giving up, so
+/// the reducer knows whether a lost preset can be found again by polling.
 async fn run<S: PositionSource>(
     source: Arc<S>,
     ctl: Arc<Controls>,
     emit: impl Fn(PtzObservation) + Send + 'static,
+    on_active: impl Fn(bool) + Send + 'static,
 ) {
     let mut cadence = Cadence::default();
     let mut stabilizer = Stabilizer::default();
+    let mut reported = false;
     loop {
         let generation = ctl.move_generation();
         let read = source.position().await;
@@ -152,6 +157,10 @@ async fn run<S: PositionSource>(
         } else {
             cadence.record(&read);
             if let Ok(position) = read {
+                if !reported {
+                    reported = true;
+                    on_active(true);
+                }
                 let mut observed = resolve_preset(position, &lock(&ctl.presets));
                 // Between presets is expected while the camera travels after our own move.
                 if observed == PtzObservation::Elsewhere
@@ -169,6 +178,9 @@ async fn run<S: PositionSource>(
         loop {
             let Some(delay) = cadence.next_delay(ctl.since_move()) else {
                 ctl.gave_up.store(true, Ordering::Release);
+                if reported {
+                    on_active(false);
+                }
                 return;
             };
             tokio::select! {
@@ -227,7 +239,7 @@ impl PtzObservers {
         state: &AppState,
         handle: &tokio::runtime::Handle,
         source_of: impl Fn(&DeviceId) -> Option<Arc<S>>,
-        emit: impl Fn(DeviceId, PtzObservation) + Clone + Send + 'static,
+        emit: impl Fn(Msg) + Clone + Send + 'static,
     ) {
         // Stop what is no longer wanted: ended (gave up), offline, or no longer eligible.
         let known: Vec<DeviceId> = self.running.keys().cloned().collect();
@@ -237,7 +249,7 @@ impl PtzObservers {
                 self.given_up.insert(id.clone());
             }
             if gave_up || !eligible(state, &id) {
-                self.stop(&id);
+                self.stop(&id, &emit);
             }
         }
         for id in state.tiles.keys() {
@@ -245,12 +257,12 @@ impl PtzObservers {
                 continue;
             }
             let Some(source) = source_of(id) else {
-                self.stop(id);
+                self.stop(id, &emit);
                 continue;
             };
             let address = Arc::as_ptr(&source) as usize;
             if self.running.get(id).is_some_and(|r| r.source != address) {
-                self.stop(id); // the tile restarted: a new device
+                self.stop(id, &emit); // the tile restarted: a new device
             }
             let own_move = state.last_own_move(id);
             let presets = state.presets.get(id).map_or(&[][..], Vec::as_slice);
@@ -264,11 +276,14 @@ impl PtzObservers {
             }
             let ctl = Arc::new(Controls::default());
             ctl.set_presets(presets);
-            let send = emit.clone();
-            let device = id.clone();
-            let task = handle.spawn(run(source, ctl.clone(), move |obs| {
-                send(device.clone(), obs);
-            }));
+            let (send, report) = (emit.clone(), emit.clone());
+            let (device, reporter) = (id.clone(), id.clone());
+            let task = handle.spawn(run(
+                source,
+                ctl.clone(),
+                move |obs| send(Msg::PtzObserved(device.clone(), obs)),
+                move |on| report(Msg::PtzObserverActive(reporter.clone(), on)),
+            ));
             self.running.insert(
                 id.clone(),
                 Running {
@@ -281,9 +296,11 @@ impl PtzObservers {
         }
     }
 
-    fn stop(&mut self, id: &DeviceId) {
+    /// Aborts the task for `id` and tells the reducer the position is no longer polled.
+    fn stop(&mut self, id: &DeviceId, emit: &impl Fn(Msg)) {
         if let Some(run) = self.running.remove(id) {
             run.abort.abort();
+            emit(Msg::PtzObserverActive(id.clone(), false));
         }
     }
 
@@ -309,7 +326,7 @@ pub fn sync_ptz_observers(state: &AppState, rt: &mut Runtime) {
         state,
         &rt.handle,
         |id| tiles.preset_device(id),
-        move |id, obs| notifier.send(Msg::PtzObserved(id, obs)),
+        move |msg| notifier.send(msg),
     );
 }
 
@@ -415,14 +432,33 @@ mod tests {
     }
 
     type Seen = Arc<Mutex<Vec<PtzObservation>>>;
+    type Active = Arc<Mutex<Vec<bool>>>;
 
     fn spawn_run(fake: &Arc<FakePtz>, ctl: &Arc<Controls>) -> (AbortHandle, Seen) {
+        let (task, seen, _) = spawn_watched(fake, ctl);
+        (task, seen)
+    }
+
+    /// Like [`spawn_run`], and also records what the task reports about itself.
+    fn spawn_watched(fake: &Arc<FakePtz>, ctl: &Arc<Controls>) -> (AbortHandle, Seen, Active) {
         let seen: Seen = Arc::default();
-        let sink = seen.clone();
-        let task = tokio::spawn(run(fake.clone(), ctl.clone(), move |obs| {
-            lock(&sink).push(obs);
-        }));
-        (task.abort_handle(), seen)
+        let active: Active = Arc::default();
+        let (sink, flags) = (seen.clone(), active.clone());
+        let task = tokio::spawn(run(
+            fake.clone(),
+            ctl.clone(),
+            move |obs| lock(&sink).push(obs),
+            move |on| lock(&flags).push(on),
+        ));
+        (task.abort_handle(), seen, active)
+    }
+
+    /// Every message a registry sends.
+    type Sent = Arc<Mutex<Vec<Msg>>>;
+
+    fn sink(sent: &Sent) -> impl Fn(Msg) + Clone + Send + 'static {
+        let sent = sent.clone();
+        move |msg| lock(&sent).push(msg)
     }
 
     async fn settle() {
@@ -560,7 +596,7 @@ mod tests {
                 st,
                 &tokio::runtime::Handle::current(),
                 move |_| Some(fake.clone()),
-                |_, _| {},
+                |_| {},
             );
         };
         sync(&mut observers, &st);
@@ -653,7 +689,7 @@ mod tests {
                 &st,
                 &tokio::runtime::Handle::current(),
                 move |_| Some(fake.clone()),
-                |_, _| {},
+                |_| {},
             );
             advance(secs(60)).await;
         }
@@ -727,7 +763,7 @@ mod tests {
             &eligible_state(&id),
             &tokio::runtime::Handle::current(),
             move |_| Some(source.clone()),
-            |_, _| {},
+            |_| {},
         );
         settle().await;
         assert_eq!(fake.calls(), 1);
@@ -814,7 +850,7 @@ mod tests {
                 st,
                 &tokio::runtime::Handle::current(),
                 move |_| Some(fake.clone()),
-                |_, _| {},
+                |_| {},
             );
         };
         sync(&mut observers, &st);
@@ -918,5 +954,60 @@ mod tests {
         advance(secs(3)).await; // poll 3: streak 2
         assert_eq!(lock(&seen).len(), 1);
         task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_task_reports_itself_active_after_a_read_and_inactive_when_it_gives_up() {
+        let fake = FakePtz::new(vec![Reply::Fail, Reply::At(pos(0.0)), Reply::At(pos(0.0))]);
+        let (task, _, active) = spawn_watched(&fake, &controls(vec![preset("1", 0.0)]));
+        settle().await;
+        assert!(lock(&active).is_empty(), "a failed read proves nothing");
+        advance(secs(30)).await;
+        advance(secs(10)).await;
+        assert_eq!(lock(&active).as_slice(), [true], "reported once");
+        task.abort();
+
+        let fake = FakePtz::new(vec![Reply::At(pos(0.0)), Reply::Unsupported]);
+        let (_task, _, active) = spawn_watched(&fake, &controls(vec![preset("1", 0.0)]));
+        settle().await;
+        advance(secs(10)).await;
+        assert_eq!(lock(&active).as_slice(), [true, false]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn registry_reports_the_observer_active_and_stopped() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = eligible_state(&id);
+        let fake = FakePtz::at(0.0);
+        let sent: Sent = Arc::default();
+        let mut observers = PtzObservers::default();
+        let sync = |observers: &mut PtzObservers, st: &AppState| {
+            let fake = fake.clone();
+            observers.sync(
+                st,
+                &tokio::runtime::Handle::current(),
+                move |_| Some(fake.clone()),
+                sink(&sent),
+            );
+        };
+        sync(&mut observers, &st);
+        settle().await;
+        assert!(
+            lock(&sent)
+                .iter()
+                .any(|m| matches!(m, Msg::PtzObserverActive(d, true) if d == &id)),
+            "{:?}",
+            lock(&sent)
+        );
+
+        // The tile goes offline: the observer stops and says so.
+        st.tiles.remove(&id);
+        sync(&mut observers, &st);
+        assert!(
+            matches!(lock(&sent).last(), Some(Msg::PtzObserverActive(d, false)) if d == &id),
+            "{:?}",
+            lock(&sent)
+        );
+        observers.shutdown();
     }
 }
