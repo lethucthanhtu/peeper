@@ -427,6 +427,15 @@ supports are shown.
 
 If the camera rejects a change you see **Couldn't change the setting**.
 
+### HD still looks low-resolution
+
+**HD** makes Peeper play the camera's main stream, but the camera decides how sharp that
+stream is. EZVIZ cameras have their own **video level** (for example smooth, balanced or
+HD) that you set in the EZVIZ mobile app. If it is set low, the main stream is encoded at a
+low resolution, such as 360p, and HD looks no better than **Smooth**. Open the camera's
+settings in the EZVIZ app and raise the video level. Peeper never reads or changes this
+setting.
+
 ## Detection area
 
 The detection area is the part of the picture where the camera watches for motion. Only
