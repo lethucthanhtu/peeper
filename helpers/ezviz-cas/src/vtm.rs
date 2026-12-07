@@ -987,7 +987,13 @@ mod tests {
     fn redirect_policy_accepts_public_literals_and_ezviz_hosts() {
         for h in [
             "8.8.8.8",
-            "47.88.1.1",
+            // Just outside the documentation and benchmarking blocks, so the edges of the
+            // non-public ranges are checked without naming a real relay address.
+            "192.0.3.1",
+            "198.51.101.1",
+            "198.20.0.1",
+            "203.0.114.1",
+            "2001:db9::1",
             "2606:4700:4700::1111",
             "vtmgeo.ezvizlife.com",
             "a.b.ezvizru.com",

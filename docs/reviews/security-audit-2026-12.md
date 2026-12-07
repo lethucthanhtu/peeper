@@ -1,7 +1,6 @@
 # Security audit, December 2026
 
-- **Base:** `main` at `98d2a51` (version 0.5.13).
-- **Branch:** `w8-claude-security`.
+- **Audited code:** `main` at `98d2a51` (version 0.5.13). The fixes were then tested again on top of `main` at `ac8077b`.
 - **Date:** 2026-12-07.
 - **Verdict:** no Critical or High finding. Every confirmed Medium and every cheap Low is fixed, almost all with a regression test (exceptions under Method). Open items need a design choice, an owner action or a live check. They are listed with their status, without reproduction details.
 
@@ -21,12 +20,12 @@ All workspace crates, `helpers/ezviz-cas` and the build and release inputs that 
 Out of scope:
 
 - `third_party/retina` internals, apart from how Peeper configures them.
-- CI workflows and GitHub settings. The governance lane owns them.
+- CI workflows and GitHub settings. ADR-0055 covers them.
 - Real cameras, vendor clouds and accounts. No live call was made.
 
 ## Method
 
-1. Three source-first hunters, one each for secrets, bridges and MCP, and network. Each candidate needed a named lower-trust input, a crossed boundary and a concrete effect.
+1. Three source-first reviews, one each for secrets, bridges and MCP, and network. Each candidate needed a named lower-trust input, a crossed boundary and a concrete effect.
 2. Tool runs:
    - `cargo audit`: no vulnerabilities. Warnings: 4 unmaintained crates and 1 yanked crate.
    - `cargo deny` via `scripts/deny.ps1`: ok.

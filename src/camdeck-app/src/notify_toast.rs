@@ -140,8 +140,9 @@ pub fn save_toast_preview(
     Some(path)
 }
 
-/// The longest side an alarm picture may claim; a camera snapshot is far smaller.
-const MAX_PICTURE_SIDE: u32 = 4096;
+/// The longest side an alarm picture may claim. A 4K or wide two-lens camera frame fits;
+/// [`MAX_PICTURE_ALLOC`] bounds the memory either way.
+const MAX_PICTURE_SIDE: u32 = 8192;
 /// The most memory the decoder may use for one alarm picture.
 const MAX_PICTURE_ALLOC: u64 = 64 * 1024 * 1024;
 
@@ -522,15 +523,32 @@ mod tests {
                 .unwrap();
             out
         };
-        // The limit is 4096 on each side: a wider or taller picture is dropped, the edge passes.
-        for (w, h) in [(4097, 8), (8, 4097)] {
+        // The limit is 8192 on each side: a wider or taller picture is dropped, the edge passes.
+        for (w, h) in [(8193, 8), (8, 8193)] {
             assert_eq!(
                 save_toast_image(&cache, "big", &picture(png(w, h))),
                 None,
                 "{w}x{h}"
             );
         }
-        assert!(save_toast_image(&cache, "edge", &picture(png(4096, 8))).is_some());
+        assert!(save_toast_image(&cache, "edge", &picture(png(8192, 8))).is_some());
+    }
+
+    #[test]
+    fn real_camera_alarm_picture_sizes_fit_the_limits() {
+        let home = tempfile::tempdir().unwrap();
+        let cache = home.path().join("toast-cache");
+        // 4K, and a wide two-lens or panoramic frame that is over 4096 on one side.
+        for (i, (w, h)) in [(3840, 2160), (5120, 1440)].into_iter().enumerate() {
+            let img = image::RgbImage::new(w, h);
+            let mut out = Vec::new();
+            img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new(&mut out))
+                .unwrap();
+            assert!(
+                save_toast_image(&cache, &format!("cam{i}"), &picture(out)).is_some(),
+                "{w}x{h}"
+            );
+        }
     }
 
     #[test]
