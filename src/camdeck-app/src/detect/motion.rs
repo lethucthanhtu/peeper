@@ -174,14 +174,17 @@ impl MotionDetector {
                 *m &= area.covers((x as f32 + 0.5) / w, (y as f32 + 0.5) / h);
             }
         }
-        (regions(&mask, cur.w, cur.h, min_cells(sensitivity))
-            .into_iter()
-            .map(|(x0, y0, x1, y1, n)| Detection {
-                rect: NormRect::new(x0 as f32 / w, y0 as f32 / h, x1 as f32 / w, y1 as f32 / h),
-                class: Class::Motion,
-                score: n as f32 / ((x1 - x0) * (y1 - y0)) as f32,
-            })
-            .collect(), false)
+        (
+            regions(&mask, cur.w, cur.h, min_cells(sensitivity))
+                .into_iter()
+                .map(|(x0, y0, x1, y1, n)| Detection {
+                    rect: NormRect::new(x0 as f32 / w, y0 as f32 / h, x1 as f32 / w, y1 as f32 / h),
+                    class: Class::Motion,
+                    score: n as f32 / ((x1 - x0) * (y1 - y0)) as f32,
+                })
+                .collect(),
+            false,
+        )
     }
 }
 
@@ -255,15 +258,21 @@ mod tests {
         let (dark, stride) = testutil::solid(64, 32, [10, 10, 10]);
         let (bright, _) = testutil::solid(64, 32, [240, 240, 240]);
         let mut detector = MotionDetector::new();
-        assert!(!detector
-            .detect_in_with_scene_jump(&frame(&dark, 64, 32, stride), 0.5, None)
-            .1);
-        assert!(detector
-            .detect_in_with_scene_jump(&frame(&bright, 64, 32, stride), 0.5, None)
-            .1);
-        assert!(!detector
-            .detect_in_with_scene_jump(&frame(&bright, 64, 32, stride), 0.5, None)
-            .1);
+        assert!(
+            !detector
+                .detect_in_with_scene_jump(&frame(&dark, 64, 32, stride), 0.5, None)
+                .1
+        );
+        assert!(
+            detector
+                .detect_in_with_scene_jump(&frame(&bright, 64, 32, stride), 0.5, None)
+                .1
+        );
+        assert!(
+            !detector
+                .detect_in_with_scene_jump(&frame(&bright, 64, 32, stride), 0.5, None)
+                .1
+        );
     }
 
     #[test]
