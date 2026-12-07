@@ -20,7 +20,10 @@ what you want to do.
 | Document | What it covers |
 |----------|----------------|
 | [Development guide](development.md) | Prerequisites, `scripts\env.ps1`, build and run, `scripts\check.ps1`, testing rules, crate layout, commit conventions. |
+| [Vision](vision.md) | Product goals, non-goals and measurable targets. |
 | [Process](process.md) | Branch per task, the test pyramid, the review loop, CI gates, release steps and the Definition of Done. |
+| [Threat model](security/threat-model.md) | Assets, trust boundaries, threats, mitigations and open security gaps. |
+| [Legal review needed](legal/review-needed.md) | Open legal questions for the owner and a lawyer. |
 | [Tooling inventory](tooling.md) | Every tool the build, checks, installer and CI use: version, location, official source, purpose. |
 | [Architecture](architecture.md) | Module boundaries, provider contracts and data flow. Parts of its crate table predate the Peeper rename and the Imou bridge; the workspace `Cargo.toml` files are authoritative. |
 | [Bridge protocol](bridge-protocol.md) | The `camdeck-bridge/1` wire protocol (JSON-RPC 2.0 over stdio), capabilities, errors and the conformance checks. |
@@ -47,6 +50,9 @@ what you want to do.
 | [README](../README.md) | What Peeper is, quick start, repository map. |
 | [CONTRIBUTING](../CONTRIBUTING.md) | Workflow, commit style, checks before merge. |
 | [SECURITY](../SECURITY.md) | How secrets are stored and handled, and how to report a problem. |
+| [PRIVACY](../PRIVACY.md) | What Peeper stores, what it sends and to whom, and how to delete it. |
+| [DISCLAIMER](../DISCLAIMER.md) | Not affiliated with vendors, trademarks, no warranty, the user's duties. |
+| [CODE_OF_CONDUCT](../CODE_OF_CONDUCT.md) | Contributor Covenant 2.1 and how to report a problem. |
 | [CHANGELOG](../CHANGELOG.md) | Release history. |
 | [AGENTS](../AGENTS.md) | The rules every human and AI agent working on the repo must follow. |
 | [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md) | Licences of bundled and linked third-party software. |

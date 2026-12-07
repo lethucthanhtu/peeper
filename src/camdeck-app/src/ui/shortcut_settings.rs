@@ -260,7 +260,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut ShortcutPanel) -> V
     reset_all(ui, &mut map, panel);
 
     if map != saved {
-        vec![Msg::SetShortcuts(map.to_config())]
+        vec![Msg::SetShortcuts(map.to_config(&state.settings.shortcuts))]
     } else {
         Vec::new()
     }

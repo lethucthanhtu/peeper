@@ -1,6 +1,6 @@
 # ADR-0017: Push-to-talk over the LAN ONVIF RTSP backchannel
 
-- Status: accepted (amended 2026-12-07: ADR-0050 fixes the H8c's empty `RTP-Info:` header in the PLAY reply; "Talk works" is not verified on the H8c until the owner's live test)
+- Status: accepted (amended 2026-12-07: ADR-0050 fixes the H8c's empty `RTP-Info:` header in the PLAY reply; "Talk works" is not verified on the H8c until the owner's live test; amended 2026-12-07 by ADR-0054: talk is full duplex by default)
 - Date: 2026-11-25
 
 ## Context
@@ -44,13 +44,13 @@ Requirements:
   - Polling the receive side answers RTCP and sends retina's keepalive.
   - Release drops the `TalkHandle`. Its stop channel closes and the session tears down (TEARDOWN, then the socket closes).
 - **App state** (`crate::talk::TalkState`, pure, unit tested).
-  - Each frame, the UI reports which tile the user holds talk on. The hold comes from the mouse held on a mic button (tile hover bar, or next to the PTZ pad) or from Space held on the keyboard-focused tile.
+  - Each frame, the UI reports which tile the user holds talk on. The hold comes from the mouse held on the one mic button of the view (the tile hover bar, or the focus view's tool bar) or from Space held on the keyboard-focused tile.
   - `TalkState::hold` turns changes into `Effect::StartTalk(id, seq)` and `Effect::StopTalk(id)`. A new hold stops the old tile first, so only one tile talks.
   - The hold is dropped when the window loses focus or playback covers the grid.
   - Each start gets a sequence number, and updates from an older talk are ignored.
   - After a failure, talk restarts only on a new press. A held button never retries in a loop.
   - Removing or editing a camera forgets its talk. Stopping the tile aborts the talk task.
-- **Half-duplex, no AEC.**
+- **Half-duplex, no AEC.** Amended by ADR-0054: talk is now full duplex by default, and this half-duplex behaviour applies only when `[media] mute_live_while_talking` is on.
   - While a tile talks, `ui::audio::sync` mutes that tile's listen audio, so the camera does not hear itself. The user's audio choice is kept and comes back on release.
   - There is no acoustic echo cancellation. With listen on and laptop speakers, the user may hear an echo; headphones avoid it.
 - **UI.**
