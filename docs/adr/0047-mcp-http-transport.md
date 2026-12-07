@@ -606,4 +606,17 @@ other setups; a unit test checks it never holds a real token.
 
 - The user must paste the JSON (or use Custom server) and put the token in; a bare URL still fails,
   and `docs/mcp.md` says so.
-- After **Regenerate** or **New port**, the user edits the server in Orca.
+- After **Regenerate** or **New port**, the user edits the server in Orca; Orca keeps the old
+  token until then.
+- The token passes through the clipboard once (Copy token, then paste); `docs/mcp.md` says not to
+  save the filled-in JSON and to clear clipboard history.
+
+### Residual risk
+
+- The Orca relay header is bearer-equivalent while it is valid: a same-user process that obtains
+  the relay URL and header can call Peeper with the token's authority, including the control tools
+  when **Let AI agents control Peeper** is on. The Host and Origin checks do not stop it. This adds
+  no new boundary beyond the same Windows user, who can already read Credential Manager and Orca's
+  store.
+- Option (a) adds no per-client rate or scope limit on Peeper's side; every client has the same
+  token and the same switches.

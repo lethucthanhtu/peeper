@@ -153,9 +153,9 @@ Gemini CLI fills in `$PEEPER_MCP_TOKEN` from the environment.
 ### Orca
 
 Orca (the multi-agent IDE) connects over Streamable HTTP and allows plain `http://` only on
-`localhost`, `127.0.0.1` and `[::1]`, so Peeper's address is fine. Orca keeps the token in its own
-credential store and gives its agents a local relay, so the token never reaches the agents' config
-files.
+`localhost`, `127.0.0.1` and `[::1]`, so Peeper's address is fine. When you save the header in Orca, Orca
+keeps the token in its own credential store (sealed with Windows' user key) and gives its agents a
+local relay, so the token does not reach the agents' config files.
 
 **Do not paste only the URL.** Orca then probes the address without a token, gets 401, looks for an
 OAuth sign-in (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`,
@@ -181,7 +181,11 @@ Peeper uses a fixed token, not OAuth, so Orca needs the header.
    `Authorization` with the value `Bearer <token>`.
 3. Start a new agent session in Orca so it picks up the server.
 
-After **Regenerate** or **New port**, edit the server in Orca and enter the new value.
+Unlike the setups above, this one puts the real token into a text box, so it passes through the
+clipboard. Do not save the pasted JSON with the real token to a file, and clear Windows clipboard
+history (Win+V) afterwards if you use it. Orca keeps the old token until you edit the server: after
+**Regenerate** (use it if the token may have leaked) or **New port**, edit the server in Orca and
+enter the new value.
 
 ### Claude Desktop
 
