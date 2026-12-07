@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.13] - 2026-12-07
+
 ### Fixed
 - Talk (push-to-talk) no longer fails at the start on EZVIZ cameras such as the H8c that send an empty header when talk starts. Failed talks now say whether the camera answered strangely or closed the connection.
 
