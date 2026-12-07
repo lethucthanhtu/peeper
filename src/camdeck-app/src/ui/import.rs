@@ -46,11 +46,14 @@ const STUDIO_DIR_ENV: &str = "CAMDECK_STUDIO_DIR";
 // Studio folder lookup
 // ---------------------------------------------------------------------------------------
 
-/// Folders searched for a Studio profile. Debug builds honour `CAMDECK_STUDIO_DIR` (one path
-/// that replaces the defaults); release builds always use [`default_search_roots`].
+/// Folders searched for a Studio profile. An explicit `CAMDECK_HOME` is an isolated profile
+/// (tests, demos), so the real Studio folders are never looked up then; only `CAMDECK_STUDIO_DIR`
+/// can point the importer somewhere. Debug builds honour that override always; release builds
+/// only with an explicit home.
 pub fn studio_roots() -> Vec<PathBuf> {
     studio_roots_with(
         cfg!(debug_assertions),
+        std::env::var_os("CAMDECK_HOME"),
         std::env::var_os(STUDIO_DIR_ENV),
         default_search_roots,
     )
@@ -58,11 +61,14 @@ pub fn studio_roots() -> Vec<PathBuf> {
 
 fn studio_roots_with(
     debug: bool,
+    env_home: Option<OsString>,
     override_dir: Option<OsString>,
     defaults: impl FnOnce() -> Vec<PathBuf>,
 ) -> Vec<PathBuf> {
+    let isolated = env_home.is_some_and(|home| !home.is_empty());
     match override_dir {
-        Some(dir) if debug && !dir.is_empty() => vec![PathBuf::from(dir)],
+        Some(dir) if (debug || isolated) && !dir.is_empty() => vec![PathBuf::from(dir)],
+        _ if isolated => Vec::new(),
         _ => defaults(),
     }
 }
@@ -963,19 +969,48 @@ mod tests {
     }
 
     #[test]
-    fn studio_dir_override_only_in_debug_and_when_non_empty() {
+    fn studio_dir_override_only_in_debug_or_isolated_and_when_non_empty() {
         let defaults = || vec![PathBuf::from("default-root")];
         let over = || Some(OsString::from("override-root"));
         assert_eq!(
-            studio_roots_with(true, over(), defaults),
+            studio_roots_with(true, None, over(), defaults),
             vec![PathBuf::from("override-root")]
         );
-        assert_eq!(studio_roots_with(false, over(), defaults), defaults());
+        assert_eq!(studio_roots_with(false, None, over(), defaults), defaults());
         assert_eq!(
-            studio_roots_with(true, Some(OsString::new()), defaults),
+            studio_roots_with(true, None, Some(OsString::new()), defaults),
             defaults()
         );
-        assert_eq!(studio_roots_with(true, None, defaults), defaults());
+        assert_eq!(studio_roots_with(true, None, None, defaults), defaults());
+    }
+
+    #[test]
+    fn an_explicit_home_never_looks_up_the_real_studio_folders() {
+        let defaults = || vec![PathBuf::from("real-studio")];
+        let home = || Some(OsString::from("fresh-home"));
+        for debug in [true, false] {
+            assert!(studio_roots_with(debug, home(), None, defaults).is_empty());
+            assert!(studio_roots_with(debug, home(), Some(OsString::new()), defaults).is_empty());
+            assert_eq!(
+                studio_roots_with(debug, home(), Some(OsString::from("manual")), defaults),
+                vec![PathBuf::from("manual")]
+            );
+            assert_eq!(
+                studio_roots_with(debug, Some(OsString::new()), None, defaults),
+                defaults()
+            );
+        }
+    }
+
+    #[test]
+    fn isolated_home_offers_nothing_even_with_a_studio_profile_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let studio = synthetic_studio(tmp.path());
+        let roots = studio_roots_with(false, Some(OsString::from("fresh-home")), None, || {
+            vec![studio.clone()]
+        });
+        assert!(should_offer(&roots, &data_dir(&tmp)).is_none());
+        assert!(matches!(load_studio(&roots), Loaded::NotFound));
     }
 
     fn data_dir(t: &tempfile::TempDir) -> DataDir {

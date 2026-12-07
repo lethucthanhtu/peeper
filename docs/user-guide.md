@@ -186,7 +186,7 @@ A crashing bridge never takes the app down. Other cameras keep playing.
 ## Import from EZVIZ Studio
 
 On first start, if Peeper finds an EZVIZ Studio profile it offers a one-time import. Later,
-click **Add camera** and choose **Import from EZVIZ Studio**.
+click **Add camera** and choose **Import from EZVIZ Studio**. When CAMDECK_HOME is set, Peeper\ndoes not look for a Studio profile by itself; choose the folder by hand in the dialog.
 
 1. The dialog is titled **Import from EZVIZ Studio**. Its helper text reads "Check IPs, then
    click Import. Passwords come later."

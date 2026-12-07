@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- When CAMDECK_HOME is set, Peeper no longer looks for an EZVIZ Studio profile on its own, so a test or demo profile never offers the real cameras. Picking a Studio folder by hand still works.
+
 ## [0.5.13] - 2026-12-07
 
 ### Fixed
