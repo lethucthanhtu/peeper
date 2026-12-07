@@ -98,7 +98,7 @@ fn show_grid(
         });
     }
     if state.quick.confirm_siren.as_ref() == Some(id) {
-        menu::separator(ui);
+        menu::inset_separator(ui);
         ui.label(RichText::new(i18n::siren_confirm()).color(p.text));
         ui.horizontal(|ui| {
             // Cancel on the left, the dangerous action on the right (ui-dna 3.3).
@@ -211,7 +211,7 @@ pub fn show_settings(
 
     if !offered.night_vision.is_empty() {
         if offered.has_detection() {
-            menu::separator(ui);
+            menu::inset_separator(ui);
         }
         menu::heading(ui, i18n::night_vision_group());
         let active = state.cam_settings.night_vision(id);
@@ -232,7 +232,7 @@ pub fn show_settings(
 
     if offered.defence_mode {
         if offered.has_detection() || !offered.night_vision.is_empty() {
-            menu::separator(ui);
+            menu::inset_separator(ui);
         }
         menu::heading(ui, i18n::defence_schedule_title());
         let active = state.cam_settings.defence_mode(id);

@@ -3544,7 +3544,7 @@ fn token_action_buttons_are_a_gap_token_apart_16() {
     let h = desktop_harness(FakeOpener::new(false), true);
     let mut rects: Vec<(String, egui::Rect)> = [
         i18n::t(Key::McpHttpReveal),
-        "Copy token",
+        i18n::t(Key::McpHttpCopyToken),
         i18n::t(Key::McpHttpRegenerate),
     ]
     .into_iter()
@@ -3568,6 +3568,75 @@ fn token_action_buttons_are_a_gap_token_apart_16() {
             "{a_name:?} -> {b_name:?}: gap {} is under the {} px token",
             b.left() - a.right(),
             space::SM
+        );
+    }
+}
+
+// ---- #5 review: separators inside the inset settings section ----
+
+/// The x span of every horizontal line segment painted inside `area` (the menu separators).
+fn separator_spans(harness: &Harness<'_>, area: egui::Rect) -> Vec<(f32, f32)> {
+    let mut spans = Vec::new();
+    for clipped in &harness.output().shapes {
+        if let egui::Shape::LineSegment { points, .. } = &clipped.shape {
+            let (a, b) = (points[0], points[1]);
+            let horizontal = (a.y - b.y).abs() < 0.5 && (a.x - b.x).abs() > area.width() / 2.0;
+            if horizontal && area.contains(a) && area.contains(b) {
+                spans.push((a.x.min(b.x), a.x.max(b.x)));
+            }
+        }
+    }
+    spans
+}
+
+#[test]
+#[allow(clippy::expect_used)] // a failed setup should panic
+fn every_separator_in_the_tile_more_menu_has_the_same_width() {
+    use camdeck_app::ui::audio::{self, MoreMenu, OfferedSettings, TileAudio};
+    use camdeck_app::ui::theme::size;
+    use camdeck_core::caps::NightVisionMode;
+
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let more = MoreMenu {
+        device: true,
+        preset_schedule: true,
+        settings: OfferedSettings {
+            human: true,
+            night_vision: vec![NightVisionMode::Smart, NightVisionMode::Ir],
+            defence_mode: true,
+            ..OfferedSettings::default()
+        },
+        ..MoreMenu::audio(TileAudio::None)
+    };
+    let popup = audio::more_popup_id(&id);
+    let mut open = false;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(820.0, 900.0))
+        .with_context_setup(install_app_look)
+        .build_ui(move |ui| {
+            let _home = &home;
+            let (_, now) = audio::show_sized(ui, &state, &id, &more, size::ICON_BUTTON, open);
+            open = now;
+        });
+    harness.run();
+    harness.get_by_label(i18n::tile_more()).click();
+    for _ in 0..4 {
+        harness.run();
+    }
+    let area = harness
+        .ctx
+        .memory(|m| m.area_rect(popup))
+        .expect("the More menu is open");
+    let spans = separator_spans(&harness, area);
+    // Detection | night vision | defence schedule inside the settings section, plus the
+    // separators between the menu's sections.
+    assert!(spans.len() >= 3, "found the separators: {spans:?}");
+    let (left, right) = spans[0];
+    for &(l, r) in &spans {
+        assert!(
+            (l - left).abs() < 0.5 && (r - right).abs() < 0.5,
+            "separators differ in width: {spans:?}"
         );
     }
 }

@@ -195,6 +195,16 @@ pub fn separator(ui: &mut egui::Ui) {
     ui.add(egui::Separator::default().spacing(1.0));
 }
 
+/// A [`separator`] drawn inside [`inset`]: it grows back out by `MENU_ROW_INSET` on each side,
+/// so it is as wide as the separators between the menu's sections.
+pub fn inset_separator(ui: &mut egui::Ui) {
+    ui.add(
+        egui::Separator::default()
+            .spacing(1.0)
+            .grow(size::MENU_ROW_INSET),
+    );
+}
+
 /// A small muted section title.
 pub fn heading(ui: &mut egui::Ui, label: &str) {
     ui.label(
