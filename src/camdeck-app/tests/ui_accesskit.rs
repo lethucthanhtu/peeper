@@ -3671,3 +3671,229 @@ fn the_connect_panel_has_a_connect_orca_entry_with_its_copy_button() {
         "the Orca step has one copy button named after it"
     );
 }
+
+/// Playback UI DNA integration test: header & playbar controls meet 28 px minimum hit targets,
+/// expose AccessKit roles and selected states (source radio group, speed radio buttons, event
+/// chips, timeline slider), and lay out left-to-right matching Tab order.
+#[test]
+fn playback_screen_exposes_accesskit_roles_hit_targets_and_left_to_right_order() {
+    use camdeck_app::state::{AlarmView, PlaybackState, PlaybackStatus};
+    use camdeck_core::caps::EventKind;
+    use camdeck_core::ids::AlarmId;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, id) = state_with_camera(env.data_dir.root());
+    let day_start: i64 = 1_760_000_000;
+    let alarm_t = day_start + 4_000;
+    state.playback = Some(PlaybackState {
+        device: id.clone(),
+        day: (2025, 10, 9),
+        day_start_unix: day_start,
+        status: PlaybackStatus::Ready,
+        segments: vec![(day_start + 3_600, day_start + 7_200)],
+        playing: Some((day_start + 3_600, day_start + 7_200)),
+        request_id: 1,
+        cloud_segments: vec![(day_start + 10_000, day_start + 14_000)],
+        alarm_unix: Some(alarm_t),
+        paused: None,
+        selection: Some((day_start + 3_800, day_start + 4_200)),
+        open_gen: 1,
+    });
+    state.notifications.alarms.push(AlarmView {
+        id: AlarmId::new("a1"),
+        device_id: id,
+        camera_name: "Front Gate".into(),
+        kind: EventKind::Person,
+        at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(alarm_t as u64),
+        has_picture: false,
+        read: false,
+        detail: None,
+    });
+
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Header: Prev -> Next -> Today -> SD -> Cloud -> Close, all >= 28x28.
+    let sd_name = format!("{}: {}", i18n::pb_source_group(), i18n::pb_source_sd());
+    let cloud_name = format!("{}: {}", i18n::pb_source_group(), i18n::pb_source_cloud());
+    let header_specs: Vec<(Role, String)> = vec![
+        (Role::Button, i18n::playback_prev_day().to_owned()),
+        (Role::Button, i18n::playback_next_day().to_owned()),
+        (Role::Button, i18n::playback_today().to_owned()),
+        (Role::RadioButton, sd_name.clone()),
+        (Role::RadioButton, cloud_name.clone()),
+        (Role::Button, i18n::pb_header_close().to_owned()),
+    ];
+    let mut header_xs = Vec::new();
+    for (role, label) in &header_specs {
+        let node = harness.get_by_role_and_label(*role, label);
+        let r = node.rect();
+        assert!(
+            r.width() >= 28.0 && r.height() >= 28.0,
+            "header control {label:?} below 28x28: {r:?}"
+        );
+        header_xs.push(r.center().x);
+    }
+    assert!(
+        header_xs.windows(2).all(|w| w[0] < w[1]),
+        "header controls must sit left-to-right: {header_xs:?}"
+    );
+
+    // Source radio group & selected states.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::RadioGroup, i18n::pb_source_group())
+            .is_some(),
+        "source radio group exposed"
+    );
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::RadioButton, &sd_name)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::RadioButton, &cloud_name)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::False)
+    );
+
+    // Header title is exposed as an accessible Label with its full text.
+    let full_title = i18n::pb_header_title("Front Gate");
+    assert!(
+        harness
+            .query_all_by_role(Role::Label)
+            .any(|n| n.accesskit_node().value().as_deref() == Some(full_title.as_str())),
+        "playback header title {full_title:?} must be exposed in AccessKit"
+    );
+
+    // Speed chips: named RadioGroup + RadioButtons with 1x selected and height >= 28.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::RadioGroup, i18n::playback_speed_group())
+            .is_some(),
+        "speed radio group must be named"
+    );
+    for (lbl, want) in [
+        (i18n::playback_speed_half(), Toggled::False),
+        ("1×", Toggled::True),
+        ("2×", Toggled::False),
+        ("4×", Toggled::False),
+    ] {
+        let node = harness.get_by_role_and_label(Role::RadioButton, lbl);
+        let r = node.rect();
+        assert!(
+            r.width() >= 28.0 && r.height() >= 28.0,
+            "speed chip {lbl:?} below 28x28: {r:?}"
+        );
+        assert_eq!(node.accesskit_node().toggled(), Some(want));
+    }
+
+    // Playbar controls left-to-right.
+    let playbar_labels = [
+        i18n::playback_back_10(),
+        i18n::playback_pause(),
+        i18n::playback_forward_10(),
+        i18n::playback_play_selection(),
+        i18n::playback_clear_selection(),
+        i18n::playback_refresh(),
+        i18n::playback_snapshot(),
+    ];
+    let playbar_xs: Vec<f32> = playbar_labels
+        .iter()
+        .map(|l| {
+            harness
+                .get_by_role_and_label(Role::Button, l)
+                .rect()
+                .center()
+                .x
+        })
+        .collect();
+    assert!(
+        playbar_xs.windows(2).all(|w| w[0] < w[1]),
+        "playbar controls must sit left-to-right: {playbar_xs:?}"
+    );
+
+    // Timeline track exposes Role::Slider with numeric value, min, max and formatted time.
+    let track_label = format!(
+        "{} · {}",
+        i18n::playback(),
+        i18n::playback_segments_count(1)
+    );
+    let track = harness.get_by_role_and_label(Role::Slider, &track_label);
+    assert!(track.rect().height() >= 28.0);
+    let track_node = track.accesskit_node();
+    assert_eq!(track_node.min_numeric_value(), Some(0.0));
+    assert_eq!(track_node.max_numeric_value(), Some(86_400.0));
+    assert_eq!(track_node.numeric_value(), Some(3_600.0));
+    assert_eq!(track_node.value().as_deref(), Some("01:00:00"));
+
+    // Active event chip exposes selected state and >= 28 px height.
+    let event_label = format!("{} 01:06", i18n::event_kind_label(&EventKind::Person));
+    let ev = harness.get_by_role_and_label(Role::Button, &event_label);
+    assert!(ev.rect().height() >= 28.0);
+    assert_eq!(ev.accesskit_node().toggled(), Some(Toggled::True));
+
+    // Focusing the timeline slider and pressing ArrowRight steps playback forward.
+    harness
+        .get_by_role_and_label(Role::Slider, &track_label)
+        .focus();
+    harness.run();
+    harness.state_mut().msgs.clear();
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    assert!(
+        harness.state().msgs.iter().any(|m| matches!(
+            m,
+            Msg::PlaybackPlay {
+                from_unix,
+                to_unix
+            } if *from_unix == day_start + 3_610 && *to_unix == day_start + 7_200
+        )),
+        "ArrowRight on focused timeline slider should step forward: {:?}",
+        harness.state().msgs
+    );
+}
+
+/// Playback error state card places Secondary ("Back to live") left of Primary ("Retry")
+/// per UI DNA §3.3.
+#[test]
+fn playback_failed_card_orders_secondary_before_primary() {
+    use camdeck_app::state::{PlaybackState, PlaybackStatus};
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, id) = state_with_camera(env.data_dir.root());
+    state.playback = Some(PlaybackState {
+        device: id,
+        day: (2025, 10, 9),
+        day_start_unix: 1_760_000_000,
+        status: PlaybackStatus::Failed("timed out".into()),
+        segments: Vec::new(),
+        playing: None,
+        request_id: 1,
+        cloud_segments: Vec::new(),
+        alarm_unix: None,
+        paused: None,
+        selection: None,
+        open_gen: 1,
+    });
+    let mut harness = whole_window(&env, state);
+    harness.run();
+    let retry = harness
+        .get_by_role_and_label(Role::Button, i18n::retry())
+        .rect();
+    let back = harness
+        .query_all_by_role_and_label(Role::Button, i18n::playback_back_to_live())
+        .map(|n| n.rect())
+        .find(|r| (r.center().y - retry.center().y).abs() < 4.0)
+        .expect("Back to live button in the failed state card row");
+    assert!(
+        back.center().x < retry.center().x,
+        "Secondary must sit left of Primary: back={back:?} retry={retry:?}"
+    );
+}

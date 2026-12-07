@@ -156,7 +156,7 @@ Semibold 600 (button labels and headings).
 | `BODY` | 14 / 20 | Body, buttons, menu items (egui `Body`, `Button`) |
 | `BODY_SM` | 12.5 / 18 | Toast text, segment labels, setting hints |
 | `CAPTION` | 11.5 / 16 | Chips, keycaps, menu headings (egui `Small`) |
-| mono | 12 / 16 | Keycaps, technical values |
+| `MONO` | 12 / 16 | Keycaps, technical values |
 
 Rules: no uppercase and no letter spacing. A single-line label truncates with an ellipsis
 and shows the full text in a tooltip. List rows never wrap. Toast text wraps to at most 2 rows.

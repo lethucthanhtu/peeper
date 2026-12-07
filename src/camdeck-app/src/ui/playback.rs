@@ -17,7 +17,7 @@ use super::TileSource;
 use super::grid::physical_size;
 use super::icons::{self, Icon};
 use super::playback_header::{self, HeaderAction, HeaderInput};
-use super::theme::{self, color, radius, space, text};
+use super::theme::{self, color, radius, size, space, text};
 use super::tile::{self, TileAction};
 use crate::gl_upload::TileTextures;
 use crate::i18n;
@@ -39,7 +39,7 @@ const MARKER_H: f32 = 40.0;
 /// The playhead's grip on top of the strip.
 const HANDLE_W: f32 = 12.0;
 const HANDLE_H: f32 = 8.0;
-const CHIP_H: f32 = 22.0;
+const CHIP_H: f32 = size::BUTTON_H_SM;
 /// Below this width the playback bars swap their text buttons and legend for icons
 /// with tooltips.
 const COMPACT_W: f32 = 720.0;
@@ -778,7 +778,7 @@ fn video_area(
     }
 
     let painter = ui.painter_at(rect);
-    let r = egui::CornerRadius::same(radius::MD);
+    let r = egui::CornerRadius::same(radius::TILE);
     painter.rect_filled(rect, r, color::BG_TILE);
 
     let texture = mem
@@ -789,8 +789,7 @@ fn video_area(
     if pb.playing.is_some()
         && let Some((tex, (w, h))) = texture.filter(|_| picture)
     {
-        let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
-        painter.image(tex, super::zoom::fit(rect, w, h), uv, color::IMAGE_TINT);
+        paint_rounded_video(&painter, rect, super::zoom::fit(rect, w, h), tex);
     }
 
     msgs.extend(video_status(
@@ -802,6 +801,30 @@ fn video_area(
         &mut mem.card_actions_width,
     ));
     msgs
+}
+
+/// Paints `tex` over `picture`, clipped to `rect` rounded by [`radius::TILE`], so the video
+/// never pokes past the rounded viewport corners.
+fn paint_rounded_video(painter: &egui::Painter, rect: Rect, picture: Rect, tex: egui::TextureId) {
+    let outline = tile::picture_outline(rect, picture, f32::from(radius::TILE));
+    if outline.len() < 3 || picture.width() <= 0.0 || picture.height() <= 0.0 {
+        return;
+    }
+    let mut path = egui::epaint::tessellator::Path::default();
+    path.add_line_loop(&outline);
+    let mut mesh = egui::Mesh::with_texture(tex);
+    let feathering = 1.0 / painter.pixels_per_point();
+    path.fill_with_uv(
+        feathering,
+        color::IMAGE_TINT,
+        tex,
+        |p| {
+            let t = (p - picture.min) / picture.size();
+            Pos2::new(t.x, t.y)
+        },
+        &mut mesh,
+    );
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// The card or text over the video: what playback waits for, or why it can't play.
@@ -822,7 +845,6 @@ fn video_status(
                 rect,
                 CardSpec {
                     icon: Some((Icon::CloudOff, theme::dark().accent)),
-                    busy: None,
                     title: i18n::playback_unsupported_title(),
                     detail: Some(i18n::playback_unsupported_detail()),
                     dim: false,
@@ -839,8 +861,7 @@ fn video_status(
                 ui,
                 rect,
                 CardSpec {
-                    icon: None,
-                    busy: Some(color::WARNING),
+                    icon: Some((Icon::Playback, color::WARNING)),
                     title: i18n::playback_loading(),
                     detail: None,
                     dim: false,
@@ -855,7 +876,6 @@ fn video_status(
                 rect,
                 CardSpec {
                     icon: Some((Icon::Warning, color::DANGER)),
-                    busy: None,
                     title: i18n::playback_failed_title(),
                     detail: Some(err.as_str()),
                     dim: false,
@@ -874,7 +894,6 @@ fn video_status(
                 rect,
                 CardSpec {
                     icon: Some((Icon::Playback, color::TEXT_FAINT)),
-                    busy: None,
                     title,
                     detail,
                     dim: false,
@@ -896,7 +915,6 @@ fn video_status(
                 rect,
                 CardSpec {
                     icon: Some((Icon::Playback, theme::dark().accent)),
-                    busy: None,
                     title: i18n::playback_pick_segment(),
                     detail: None,
                     dim: false,
@@ -919,8 +937,7 @@ fn video_status(
                         ui,
                         rect,
                         CardSpec {
-                            icon: (!o.busy).then_some((o.icon, o.tone.color())),
-                            busy: o.busy.then_some(o.tone.color()),
+                            icon: Some((o.icon, o.tone.color())),
                             title: o.title,
                             detail: o.detail,
                             dim: picture,
@@ -942,8 +959,7 @@ fn video_status(
                     ui,
                     rect,
                     CardSpec {
-                        icon: None,
-                        busy: Some(color::WARNING),
+                        icon: Some((Icon::Playback, color::WARNING)),
                         title: i18n::waiting_for_picture(),
                         detail: None,
                         dim: false,
@@ -988,7 +1004,6 @@ fn paused_badge(painter: &egui::Painter, rect: Rect, picture: bool) {
 
 struct CardSpec<'a> {
     icon: Option<(Icon, Color32)>,
-    busy: Option<Color32>,
     title: &'a str,
     detail: Option<&'a str>,
     dim: bool,
@@ -1004,7 +1019,7 @@ fn state_card(
     let mut msgs = Vec::new();
     let painter = ui.painter_at(rect);
     if spec.dim {
-        painter.rect_filled(rect, egui::CornerRadius::same(radius::MD), color::SCRIM);
+        painter.rect_filled(rect, egui::CornerRadius::same(radius::TILE), color::SCRIM);
     }
     let width = (rect.width() - 2.0 * space::LG).clamp(160.0, 420.0);
     let area = Rect::from_center_size(rect.center(), egui::vec2(width, rect.height().min(240.0)));
@@ -1013,18 +1028,15 @@ fn state_card(
             let est = 120.0;
             ui.add_space(((area.height() - est) / 2.0).max(0.0));
             ui.spacing_mut().item_spacing.y = space::SM;
-            if let Some(c) = spec.busy {
-                ui.add(egui::Spinner::new().size(24.0).color(c));
-            } else if let Some((icon, c)) = spec.icon {
+            if let Some((icon, c)) = spec.icon {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::hover());
                 icons::paint(ui.painter(), r, icon, c);
             }
             ui.add(
                 egui::Label::new(
                     RichText::new(spec.title)
-                        .font(theme::font(text::TITLE))
-                        .color(color::TEXT)
-                        .strong(),
+                        .font(theme::font_semibold(text::TITLE))
+                        .color(color::TEXT),
                 )
                 .halign(Align::Center)
                 .wrap(),
@@ -1045,15 +1057,35 @@ fn state_card(
                 ui.horizontal(|ui| {
                     ui.add_space(((ui.available_width() - *actions_width) / 2.0).max(0.0));
                     let start = ui.cursor().left();
-                    for (i, (label, msg)) in spec.actions.into_iter().enumerate() {
-                        let kind = if i == 0 {
-                            theme::ButtonKind::Primary
-                        } else {
-                            theme::ButtonKind::Secondary
+                    let kinds: Vec<theme::ButtonKind> = (0..spec.actions.len())
+                        .map(|i| {
+                            if i == 0 {
+                                theme::ButtonKind::Primary
+                            } else {
+                                theme::ButtonKind::Secondary
+                            }
+                        })
+                        .collect();
+                    let order = theme::dialog_button_order(&kinds);
+                    let mut actions: Vec<Option<(&'static str, Msg)>> =
+                        spec.actions.into_iter().map(Some).collect();
+                    for idx in order {
+                        let Some((label, msg)) = actions[idx].take() else {
+                            continue;
                         };
-                        let btn = theme::button_with_palette(theme::dark(), kind, label);
+                        let kind = kinds[idx];
+                        let dark = theme::dark();
+                        let btn = theme::button_with_palette(dark, kind, label);
                         let resp = theme::add_kind(ui, kind, btn, true);
-                        theme::paint_focus_ring(ui, &resp, radius::MD);
+                        if resp.has_focus() {
+                            // Over always-dark BG_TILE video, use the dark accent in both modes.
+                            ui.painter().rect_stroke(
+                                resp.rect,
+                                egui::CornerRadius::same(radius::CONTROL),
+                                Stroke::new(2.0, dark.accent),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                         if resp.clicked() {
                             msgs.push(msg);
                         }
@@ -1115,8 +1147,8 @@ pub fn jump_to_event(pb: &PlaybackState, t: i64) -> Vec<Msg> {
     }
 }
 
-fn mono(size: f32) -> egui::FontId {
-    egui::FontId::new(size, egui::FontFamily::Monospace)
+fn mono() -> egui::FontId {
+    egui::FontId::new(text::MONO, egui::FontFamily::Monospace)
 }
 
 /// What the timeline panel needs besides the playback state.
@@ -1149,7 +1181,7 @@ fn timeline_panel(
         egui::Frame::new()
             .fill(p.bg_panel)
             .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(radius::MD)
+            .corner_radius(radius::MODAL)
             .inner_margin(egui::Margin::symmetric(space::MD as i8, space::SM as i8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1160,6 +1192,32 @@ fn timeline_panel(
                 let track_w = ui.available_width();
                 let (track_rect, mut resp) =
                     ui.allocate_exact_size(egui::vec2(track_w, TRACK_H), Sense::click_and_drag());
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Slider,
+                        !pb.segments.is_empty(),
+                        format!(
+                            "{} · {}",
+                            i18n::playback(),
+                            i18n::playback_segments_count(pb.segments.len())
+                        ),
+                    )
+                });
+                ui.ctx().accesskit_node_builder(resp.id, |node| {
+                    let numeric = tl.position.map_or(0.0, |pos| {
+                        (pos - pb.day_start_unix).clamp(0, DAY_SECS) as f64
+                    });
+                    let value = tl.position.map_or_else(
+                        || "--:--:--".to_owned(),
+                        |pos| format_hms(pos, pb.day_start_unix),
+                    );
+                    node.set_min_numeric_value(0.0);
+                    node.set_max_numeric_value(DAY_SECS as f64);
+                    node.set_numeric_value_step(SKIP_SECS as f64);
+                    node.set_numeric_value(numeric);
+                    node.set_value(value);
+                });
+                msgs.extend(track_keys(ui, &resp, pb, tl.position));
                 msgs.extend(track_drag(ui, &resp, track_rect, pb, drag_anchor));
                 paint_track(
                     &ui.painter_at(track_rect),
@@ -1168,6 +1226,7 @@ fn timeline_panel(
                     events,
                     tl.position,
                 );
+                theme::paint_focus_ring(ui, &resp, radius::MD);
 
                 if let Some(pos) = resp.hover_pos() {
                     let frac =
@@ -1221,6 +1280,46 @@ fn timeline_panel(
     msgs
 }
 
+/// Keyboard seeking while the timeline track has focus: arrows skip [`SKIP_SECS`],
+/// Home jumps to the earliest valid recording, and End jumps to the last [`SKIP_SECS`]
+/// of the latest valid recording.
+fn track_keys(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    pb: &PlaybackState,
+    position: Option<i64>,
+) -> Option<Msg> {
+    if !resp.has_focus() || pb.segments.is_empty() {
+        return None;
+    }
+    let home_target = || {
+        pb.segments
+            .iter()
+            .filter(|&&(s, e)| s < e)
+            .min_by_key(|&&(s, _)| s)
+            .copied()
+    };
+    let end_target = || {
+        pb.segments
+            .iter()
+            .filter(|&&(s, e)| s < e)
+            .max_by_key(|&&(_, e)| e)
+            .map(|&(s, e)| ((e - SKIP_SECS).max(s), e))
+    };
+    let target = if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Home)) {
+        home_target()
+    } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::End)) {
+        end_target()
+    } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+        position.map_or_else(end_target, |pos| skip_back(&pb.segments, pos))
+    } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
+        position.map_or_else(home_target, |pos| skip_forward(&pb.segments, pos))
+    } else {
+        None
+    };
+    target.map(|(from_unix, to_unix)| Msg::PlaybackPlay { from_unix, to_unix })
+}
+
 /// Dragging on the strip selects a stretch of one recording for a clip; a drag that starts on
 /// an edge of the selection moves that edge.
 fn track_drag(
@@ -1259,15 +1358,163 @@ fn track_drag(
     out
 }
 
+fn speed_chip_width(ui: &egui::Ui, label: &str, compact: bool) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), mono(), theme::palette().text);
+    let pad_x = if compact { space::S6 } else { space::SM };
+    (2.0 * pad_x + galley.size().x).ceil().max(CHIP_H)
+}
+
+fn speed_chips_width(ui: &egui::Ui, compact: bool) -> f32 {
+    let all = [i18n::playback_speed_half(), "1×", "2×", "4×"];
+    let shown = if compact { &all[1..2] } else { &all[..] };
+    let chips: f32 = shown.iter().map(|l| speed_chip_width(ui, l, compact)).sum();
+    chips + space::XS * shown.len().saturating_sub(1) as f32
+}
+
+fn wide_button_width(ui: &egui::Ui, label: &str) -> f32 {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        theme::font_semibold(text::BODY),
+        theme::palette().text,
+    );
+    galley.size().x + ui.spacing().button_padding.x * 2.0 + 2.0
+}
+
+fn tools_width(tools: PlaybackTools, clip: bool) -> f32 {
+    let n = 2 + usize::from(clip && tools.export.is_some());
+    n as f32 * size::ICON_BUTTON + (n - 1) as f32 * space::XS
+}
+
+fn selection_cluster_width(
+    ui: &egui::Ui,
+    pb: &PlaybackState,
+    tl: &Timeline<'_>,
+    range: Option<&str>,
+    wide: bool,
+    compact: bool,
+) -> f32 {
+    let fg = theme::palette().text;
+    if pb.selection.is_some() {
+        let mut parts = Vec::new();
+        if !compact && let Some(range) = range {
+            parts.push(
+                ui.painter()
+                    .layout_no_wrap(range.to_owned(), mono(), fg)
+                    .size()
+                    .x,
+            );
+        }
+        parts.push(if wide {
+            wide_button_width(ui, i18n::playback_play_selection())
+        } else {
+            size::ICON_BUTTON
+        });
+        if tl.clip_export {
+            parts.push(if wide {
+                wide_button_width(ui, i18n::clip_export())
+            } else {
+                size::ICON_BUTTON
+            });
+        }
+        parts.push(size::ICON_BUTTON);
+        parts.iter().sum::<f32>() + space::XS * parts.len().saturating_sub(1) as f32
+    } else if wide && !pb.segments.is_empty() {
+        ui.painter()
+            .layout_no_wrap(
+                i18n::playback_select_hint().to_owned(),
+                theme::font(text::CAPTION),
+                fg,
+            )
+            .size()
+            .x
+    } else {
+        0.0
+    }
+}
+
 /// The Hearth play bar: −10 s, the round pause/resume button, +10 s and the time on the
-/// left; the tools (clip, picture, refresh), the speed chips and, with a selection, its
-/// actions on the right.
+/// left; the selection actions, speed chips and tools (refresh, picture, clip) on the right,
+/// all laid out left to right so Tab order matches reading order.
 fn play_bar_row(ui: &mut egui::Ui, pb: &PlaybackState, tl: &Timeline<'_>, msgs: &mut Vec<Msg>) {
     let p = theme::palette();
     let width = ui.available_width();
     let wide = width >= PLAYBAR_WIDE_W;
     let compact = compact(width);
     let bar = tl.bar;
+
+    let readout = tl.position.map_or_else(
+        || "--:--:--".to_owned(),
+        |t| format_hms(t, pb.day_start_unix),
+    );
+    let readout_w = ui
+        .painter()
+        .layout_no_wrap(readout.clone(), mono(), p.text)
+        .size()
+        .x;
+    let range = pb.selection.map(|(from, to)| {
+        format!(
+            "{} – {}",
+            format_hms(from, pb.day_start_unix),
+            format_hms(to, pb.day_start_unix)
+        )
+    });
+
+    let gap_sel_speed = if compact { space::XS } else { space::MD };
+    let gap_speed_tools = if compact { space::XS } else { space::SM };
+    let sel_w = selection_cluster_width(ui, pb, tl, range.as_deref(), wide, compact);
+    let speed_w_full = speed_chips_width(ui, compact);
+    let tools_w = tools_width(tl.tools, pb.selection.is_none());
+
+    let right_width = |with_speed: bool| {
+        let mut w = tools_w;
+        if with_speed {
+            w += speed_w_full + gap_speed_tools;
+        }
+        if sel_w > 0.0 {
+            w += sel_w
+                + if with_speed {
+                    gap_sel_speed
+                } else {
+                    gap_speed_tools
+                };
+        }
+        w
+    };
+
+    let transport_w = 2.0 * size::ICON_BUTTON + PLAYBAR_H + 2.0 * space::XS;
+    let readout_gap = if compact {
+        space::XS
+    } else {
+        space::SM + space::XS
+    };
+    let mut show_speed = true;
+    let mut right_w = right_width(show_speed);
+    let mut show_readout = true;
+    if transport_w + readout_gap + readout_w + space::XS + right_w > width {
+        if !bar.speed {
+            show_speed = false;
+            right_w = right_width(false);
+        }
+        if transport_w + readout_gap + readout_w + space::XS + right_w > width {
+            show_readout = false;
+        }
+    }
+
+    let loading_w = if tl.loading {
+        ui.painter()
+            .layout_no_wrap(
+                i18n::playback_events_loading().to_owned(),
+                theme::font(text::CAPTION),
+                p.text_faint,
+            )
+            .size()
+            .x
+    } else {
+        0.0
+    };
+
     ui.allocate_ui_with_layout(
         egui::vec2(width, PLAYBAR_H),
         Layout::left_to_right(Align::Center),
@@ -1295,23 +1542,22 @@ fn play_bar_row(ui: &mut egui::Ui, pb: &PlaybackState, tl: &Timeline<'_>, msgs: 
                 i18n::playback_forward_10(),
                 bar.forward,
             ));
-            ui.add_space(space::SM);
-            let readout = tl.position.map_or_else(
-                || "--:--:--".to_owned(),
-                |t| format_hms(t, pb.day_start_unix),
-            );
-            ui.label(
-                RichText::new(readout)
-                    .font(mono(text::TITLE))
-                    .color(if tl.position.is_some() {
-                        p.text
-                    } else {
-                        p.text_faint
-                    })
-                    .strong(),
-            )
-            .on_hover_text(i18n::playback_segments_count(pb.segments.len()));
-            if tl.loading {
+            if show_readout {
+                if !compact {
+                    ui.add_space(space::SM);
+                }
+                ui.label(
+                    RichText::new(readout)
+                        .font(mono())
+                        .color(if tl.position.is_some() {
+                            p.text
+                        } else {
+                            p.text_faint
+                        }),
+                )
+                .on_hover_text(i18n::playback_segments_count(pb.segments.len()));
+            }
+            if tl.loading && ui.available_width() >= loading_w + space::XS + right_w {
                 // Quiet: a muted hint, no spinner, no popup.
                 ui.label(
                     RichText::new(i18n::playback_events_loading())
@@ -1320,41 +1566,58 @@ fn play_bar_row(ui: &mut egui::Ui, pb: &PlaybackState, tl: &Timeline<'_>, msgs: 
                 );
             }
 
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // The selection has its own Save clip.
-                msgs.extend(play_bar_tools(ui, pb, tl.tools, pb.selection.is_none()));
-                ui.add_space(space::SM);
-                speed_chips(ui, bar.speed, compact);
-                ui.add_space(space::MD);
-                if let Some((from, to)) = pb.selection {
-                    selection_actions(ui, pb, tl, wide, msgs);
-                    let range = format!(
-                        "{} – {}",
-                        format_hms(from, pb.day_start_unix),
-                        format_hms(to, pb.day_start_unix)
-                    );
-                    if !compact {
-                        ui.label(
-                            RichText::new(range)
-                                .font(mono(text::CAPTION))
-                                .color(p.accent)
-                                .strong(),
-                        );
-                    }
-                } else if wide && !pb.segments.is_empty() {
-                    ui.label(
-                        RichText::new(i18n::playback_select_hint())
-                            .font(theme::font(text::CAPTION))
-                            .color(p.text_faint),
-                    );
+            let spacer = (ui.available_width() - right_w).max(0.0);
+            if spacer > 0.0 {
+                ui.add_space(spacer);
+            }
+
+            if pb.selection.is_some() {
+                if !compact && let Some(range) = range {
+                    ui.label(RichText::new(range).font(mono()).color(p.accent));
                 }
-            });
+                selection_actions(ui, pb, tl, wide, msgs);
+                let extra = (if show_speed {
+                    gap_sel_speed
+                } else {
+                    gap_speed_tools
+                } - space::XS)
+                    .max(0.0);
+                if extra > 0.0 {
+                    ui.add_space(extra);
+                }
+            } else if wide && !pb.segments.is_empty() {
+                ui.label(
+                    RichText::new(i18n::playback_select_hint())
+                        .font(theme::font(text::CAPTION))
+                        .color(p.text_faint),
+                );
+                let extra = (if show_speed {
+                    gap_sel_speed
+                } else {
+                    gap_speed_tools
+                } - space::XS)
+                    .max(0.0);
+                if extra > 0.0 {
+                    ui.add_space(extra);
+                }
+            }
+
+            if show_speed {
+                speed_chips(ui, bar.speed, compact);
+                let extra = (gap_speed_tools - space::XS).max(0.0);
+                if extra > 0.0 {
+                    ui.add_space(extra);
+                }
+            }
+
+            // The selection has its own Save clip.
+            msgs.extend(play_bar_tools(ui, pb, tl.tools, pb.selection.is_none()));
         },
     );
 }
 
-/// Save clip (when `clip` and the device can export), Save picture and Refresh, right to
-/// left, as icon buttons.
+/// Refresh, Save picture and Save clip (when `clip` and the device can export), left to
+/// right, as icon buttons.
 fn play_bar_tools(
     ui: &mut egui::Ui,
     pb: &PlaybackState,
@@ -1362,11 +1625,11 @@ fn play_bar_tools(
     clip: bool,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
-    if clip
-        && let Some(enabled) = tools.export
-        && icons::button(ui, Icon::Video, i18n::clip_export(), enabled, false).clicked()
-    {
-        msgs.push(Msg::OpenClipExport);
+    if icons::button(ui, Icon::Refresh, i18n::playback_refresh(), true, false).clicked() {
+        msgs.push(Msg::PlaybackSelectDay {
+            day: pb.day,
+            day_start_unix: pb.day_start_unix,
+        });
     }
     if icons::button(
         ui,
@@ -1379,16 +1642,16 @@ fn play_bar_tools(
     {
         msgs.push(Msg::PlaybackSnapshot);
     }
-    if icons::button(ui, Icon::Refresh, i18n::playback_refresh(), true, false).clicked() {
-        msgs.push(Msg::PlaybackSelectDay {
-            day: pb.day,
-            day_start_unix: pb.day_start_unix,
-        });
+    if clip
+        && let Some(enabled) = tools.export
+        && icons::button(ui, Icon::Video, i18n::clip_export(), enabled, false).clicked()
+    {
+        msgs.push(Msg::OpenClipExport);
     }
     msgs
 }
 
-/// Clear, Save clip and Play from start for the selection, right to left; icons only when
+/// Play from start, Save clip and Clear for the selection, left to right; icons only when
 /// the bar is narrow.
 fn selection_actions(
     ui: &mut egui::Ui,
@@ -1397,6 +1660,36 @@ fn selection_actions(
     wide: bool,
     msgs: &mut Vec<Msg>,
 ) {
+    let play = play_selection(pb);
+    let enabled = play.is_some() && !tl.clip_busy;
+    let mut action = |ui: &mut egui::Ui, kind, icon, label: &str, on: bool, msg: Option<Msg>| {
+        let clicked = if wide {
+            theme::add_button(ui, theme::shown_kind(kind, on), label, on).clicked()
+        } else {
+            icons::button(ui, icon, label, on, false).clicked()
+        };
+        if clicked {
+            msgs.extend(msg);
+        }
+    };
+    action(
+        ui,
+        theme::ButtonKind::Primary,
+        Icon::Play,
+        i18n::playback_play_selection(),
+        enabled,
+        play,
+    );
+    if tl.clip_export {
+        action(
+            ui,
+            theme::ButtonKind::Secondary,
+            Icon::Video,
+            i18n::clip_export(),
+            !tl.clip_busy,
+            Some(Msg::OpenClipExport),
+        );
+    }
     if icons::button(
         ui,
         Icon::Close,
@@ -1408,38 +1701,14 @@ fn selection_actions(
     {
         msgs.push(Msg::PlaybackSelect(None));
     }
-    let play = play_selection(pb);
-    let enabled = play.is_some() && !tl.clip_busy;
-    let mut action = |ui: &mut egui::Ui, kind, icon, label: &str, on: bool, msg: Option<Msg>| {
-        let clicked = if wide {
-            let resp = theme::add_kind(ui, kind, theme::button(kind, label), on);
-            theme::paint_focus_ring(ui, &resp, radius::MD);
-            resp.clicked()
-        } else {
-            icons::button(ui, icon, label, on, false).clicked()
-        };
-        if clicked {
-            msgs.extend(msg);
-        }
-    };
-    if tl.clip_export {
-        action(
-            ui,
-            theme::ButtonKind::Secondary,
-            Icon::Video,
-            i18n::clip_export(),
-            !tl.clip_busy,
-            Some(Msg::OpenClipExport),
-        );
+}
+
+fn toggle_button_colors(p: &theme::Palette, enabled: bool, hovered: bool) -> (Color32, Color32) {
+    match (enabled, hovered) {
+        (true, true) => (p.accent_fill_hover, p.on_accent),
+        (true, false) => (p.accent_fill, p.on_accent),
+        (false, _) => (p.bg_hover, p.text_faint),
     }
-    action(
-        ui,
-        theme::ButtonKind::Primary,
-        Icon::Play,
-        i18n::playback_play_selection(),
-        enabled,
-        play,
-    );
 }
 
 /// The round pause/resume button (Hearth `.pp`).
@@ -1458,11 +1727,7 @@ fn toggle_button(ui: &mut egui::Ui, bar: &PlayBar) -> egui::Response {
     };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, bar.toggle, tip));
     if ui.is_rect_visible(rect) {
-        let (bg, fg) = match (bar.toggle, resp.hovered()) {
-            (true, true) => (p.accent, p.on_accent),
-            (true, false) => (p.accent_fill, p.on_accent),
-            (false, _) => (p.bg_hover, p.text_faint),
-        };
+        let (bg, fg) = toggle_button_colors(p, bar.toggle, resp.hovered());
         ui.painter()
             .circle_filled(rect.center(), PLAYBAR_H / 2.0, bg);
         let icon = if bar.toggle && !bar.paused {
@@ -1473,38 +1738,82 @@ fn toggle_button(ui: &mut egui::Ui, bar: &PlayBar) -> egui::Response {
         let icon_rect = Rect::from_center_size(rect.center(), egui::vec2(18.0, 18.0));
         icons::paint(ui.painter(), icon_rect, icon, fg);
     }
-    theme::paint_focus_ring(ui, &resp, (PLAYBAR_H / 2.0) as u8);
+    theme::paint_focus_ring(ui, &resp, radius::PILL);
     resp.on_hover_text(tip)
 }
 
-/// The speed chips 0,5× 1× 2× 4× (only 1× when compact), laid out right to left. Greyed with
-/// a tooltip while the source can't change speed.
+/// Fill, foreground and optional border of one speed chip. Keeps >= 4.5:1 contrast in both
+/// themes and avoids banned pairs (such as `text_faint` on `bg_active` in dark mode).
+fn speed_chip_colors(
+    p: &theme::Palette,
+    enabled: bool,
+    selected: bool,
+    hovered: bool,
+) -> (Color32, Color32, Option<Color32>) {
+    match (enabled, selected, hovered) {
+        (true, true, true) => (p.accent_fill_hover, p.on_accent, None),
+        (true, true, false) => (p.accent_fill, p.on_accent, None),
+        (true, false, true) => (p.bg_active, p.text, None),
+        (true, false, false) => (p.bg_rail, p.text, Some(p.border)),
+        (false, true, _) => (p.bg_hover, p.text_muted, Some(p.border_strong)),
+        (false, false, _) => (p.bg_panel, p.text_faint, Some(p.border)),
+    }
+}
+
+/// The speed chips 0,5× 1× 2× 4× (only 1× when compact), laid out left to right inside a
+/// radio group. Greyed with a tooltip while the source can't change speed.
 fn speed_chips(ui: &mut egui::Ui, enabled: bool, compact: bool) {
     let p = theme::palette();
     let all = [i18n::playback_speed_half(), "1×", "2×", "4×"];
     let shown = if compact { &all[1..2] } else { &all[..] };
-    for &label in shown.iter().rev() {
-        let selected = label == "1×";
-        let fg = match (enabled, selected) {
-            (false, _) => p.text_faint,
-            (true, true) => p.on_accent,
-            (true, false) => p.text,
-        };
-        let bg = if selected && enabled {
-            p.accent_fill
-        } else if selected {
-            p.bg_active
-        } else {
-            p.bg_hover
-        };
-        let btn = egui::Button::new(RichText::new(label).font(mono(11.0)).color(fg))
-            .fill(bg)
-            .stroke(Stroke::NONE)
-            .corner_radius(radius::MD)
-            .min_size(egui::vec2(0.0, CHIP_H));
-        ui.add_enabled(enabled, btn)
-            .on_disabled_hover_text(i18n::playback_speed_unsupported());
-    }
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .accessibility_role(egui::Role::RadioGroup)
+            .accessibility_label(i18n::playback_speed_group())
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = space::XS;
+            for &label in shown {
+                let selected = label == "1×";
+                let w = speed_chip_width(ui, label, compact);
+                let sense = if enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                };
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, CHIP_H), sense);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, label)
+                });
+                if ui.is_rect_visible(rect) {
+                    let (bg, fg, border) = speed_chip_colors(p, enabled, selected, resp.hovered());
+                    let r = egui::CornerRadius::same(radius::PILL);
+                    ui.painter().rect_filled(rect, r, bg);
+                    if let Some(edge) = border {
+                        ui.painter().rect_stroke(
+                            rect,
+                            r,
+                            Stroke::new(1.0, edge),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    let galley = ui.painter().layout_no_wrap(label.to_owned(), mono(), fg);
+                    ui.painter().galley(
+                        Pos2::new(
+                            rect.center().x - galley.size().x / 2.0,
+                            rect.center().y - galley.size().y / 2.0,
+                        ),
+                        galley,
+                        fg,
+                    );
+                    theme::paint_focus_ring(ui, &resp, radius::PILL);
+                }
+                if !enabled {
+                    resp.on_hover_text(i18n::playback_speed_unsupported());
+                }
+            }
+        },
+    );
 }
 
 /// Width of the fade at a clipped end of a chip strip.
@@ -1563,18 +1872,41 @@ fn segment_chips(ui: &mut egui::Ui, pb: &PlaybackState, msgs: &mut Vec<Msg>) {
                     format_hm(e, pb.day_start_unix)
                 );
                 let fg = if active { p.on_accent } else { p.text };
-                let bg = if active { p.accent_fill } else { p.bg_hover };
-                let btn = egui::Button::new(RichText::new(label).font(mono(11.0)).color(fg))
-                    .fill(bg)
-                    .stroke(if active {
-                        Stroke::new(1.0, p.accent)
+                let galley = ui.painter().layout_no_wrap(label.clone(), mono(), fg);
+                let pad_x = space::SM;
+                let size = egui::vec2((2.0 * pad_x + galley.size().x).ceil(), CHIP_H);
+                let (rect, chip_resp) = ui.allocate_exact_size(size, Sense::click());
+                chip_resp.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, active, &label)
+                });
+                if ui.is_rect_visible(rect) {
+                    let r = egui::CornerRadius::same(radius::PILL);
+                    let bg = if active {
+                        p.accent_fill
+                    } else if chip_resp.hovered() {
+                        p.bg_active
                     } else {
-                        Stroke::NONE
-                    })
-                    .corner_radius(radius::MD)
-                    .min_size(egui::vec2(0.0, CHIP_H));
-                let chip_resp = ui.add(btn);
-                theme::paint_focus_ring(ui, &chip_resp, radius::MD);
+                        p.bg_hover
+                    };
+                    ui.painter().rect_filled(rect, r, bg);
+                    if active {
+                        ui.painter().rect_stroke(
+                            rect,
+                            r,
+                            Stroke::new(1.0, p.accent),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    ui.painter().galley(
+                        Pos2::new(
+                            rect.center().x - galley.size().x / 2.0,
+                            rect.center().y - galley.size().y / 2.0,
+                        ),
+                        galley,
+                        fg,
+                    );
+                }
+                theme::paint_focus_ring(ui, &chip_resp, radius::PILL);
                 if chip_resp.clicked() {
                     msgs.push(Msg::PlaybackPlay {
                         from_unix: s,
@@ -1619,10 +1951,10 @@ fn event_chip(
 ) -> egui::Response {
     let p = theme::palette();
     let fg = if enabled { p.text } else { p.text_faint };
-    let galley = ui.painter().layout_no_wrap(time.to_owned(), mono(11.0), fg);
+    let galley = ui.painter().layout_no_wrap(time.to_owned(), mono(), fg);
     let icon_side = 12.0;
     let pad = space::SM;
-    let size = egui::vec2(pad + icon_side + 4.0 + galley.size().x + pad, CHIP_H);
+    let size = egui::vec2(pad + icon_side + space::XS + galley.size().x + pad, CHIP_H);
     let sense = if enabled {
         Sense::click()
     } else {
@@ -1630,9 +1962,9 @@ fn event_chip(
     };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let label = format!("{} {time}", i18n::event_kind_label(kind));
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, &label));
     if ui.is_rect_visible(rect) {
-        let r = egui::CornerRadius::same(radius::MD);
+        let r = egui::CornerRadius::same(radius::PILL);
         let bg = if active {
             p.accent_soft
         } else if enabled && resp.hovered() {
@@ -1666,14 +1998,14 @@ fn event_chip(
         );
         ui.painter().galley(
             Pos2::new(
-                icon_rect.right() + 4.0,
+                icon_rect.right() + space::XS,
                 rect.center().y - galley.size().y / 2.0,
             ),
             galley,
             fg,
         );
     }
-    theme::paint_focus_ring(ui, &resp, radius::MD);
+    theme::paint_focus_ring(ui, &resp, radius::PILL);
     resp.on_hover_text(label)
 }
 
@@ -1760,7 +2092,7 @@ fn paint_ticks(painter: &egui::Painter, track: Rect) {
             Pos2::new(x + 4.0, track.bottom() - TICK_H / 2.0),
             Align2::LEFT_CENTER,
             format!("{h:02}:00"),
-            mono(10.0),
+            mono(),
             p.text_muted,
         );
         h += step;
@@ -2194,7 +2526,7 @@ mod tests {
     #[test]
     fn playback_bars_fit_their_rects_from_narrow_to_4k() {
         for mode in [theme::ThemeMode::Dark, theme::ThemeMode::Light] {
-            for width in [400.0, 800.0, 3840.0] {
+            for width in [400.0, 800.0, 1280.0, 3840.0] {
                 let (areas, nodes) = lay_out(width, mode, Some((3900, 4500)));
                 for (rect, used) in areas {
                     assert!(
@@ -2205,9 +2537,31 @@ mod tests {
                 let (top, bottom) = (areas[0].0, areas[1].0);
                 let close = node(&nodes, i18n::pb_header_close()).expect("header close");
                 assert!(top.contains_rect(close.1), "{width}: close {:?}", close.1);
-                for tool in [i18n::playback_snapshot(), i18n::playback_refresh()] {
+                let playbar_labels = [
+                    i18n::playback_back_10(),
+                    i18n::playback_pause(),
+                    i18n::playback_forward_10(),
+                    i18n::playback_play_selection(),
+                    i18n::clip_export(),
+                    i18n::playback_clear_selection(),
+                    i18n::playback_refresh(),
+                    i18n::playback_snapshot(),
+                ];
+                let mut rects = Vec::new();
+                for tool in playbar_labels {
                     let (_, r, _) = node(&nodes, tool).expect(tool);
                     assert!(bottom.contains_rect(*r), "{width}: {tool} at {r:?}");
+                    rects.push((tool, *r));
+                }
+                for pair in rects.windows(2) {
+                    assert!(
+                        pair[0].1.right() <= pair[1].1.left() + 0.5,
+                        "{width}: {} ({:?}) overlaps or is out of order with {} ({:?})",
+                        pair[0].0,
+                        pair[0].1,
+                        pair[1].0,
+                        pair[1].1
+                    );
                 }
             }
         }
@@ -2742,7 +3096,7 @@ mod tests {
     }
 
     /// How long a frame of the video status asks to wait before the next one.
-    fn status_repaint_delay(p: &PlaybackState) -> std::time::Duration {
+    fn status_repaint_delay(p: &PlaybackState, picture: bool) -> std::time::Duration {
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut delay = std::time::Duration::ZERO;
@@ -2750,7 +3104,7 @@ mod tests {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 360.0));
                 let mut w = 0.0;
-                video_status(ui, rect, p, &Fake, true, &mut w);
+                video_status(ui, rect, p, &Fake, picture, &mut w);
             });
             out.textures_delta.clear();
             delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
@@ -2763,11 +3117,565 @@ mod tests {
         let mut p = pb(vec![(0, 100)], vec![]);
         p.playing = Some((0, 100));
         p.paused = Some(40);
-        assert_eq!(status_repaint_delay(&p), std::time::Duration::MAX);
-        // Opening the stream shows a spinner, which does ask.
+        assert_eq!(status_repaint_delay(&p, true), std::time::Duration::MAX);
+        // Loading and waiting for picture use a static icon, not a spinner.
         p.paused = None;
         p.status = PlaybackStatus::Loading;
-        assert!(status_repaint_delay(&p) < std::time::Duration::MAX);
+        assert_eq!(status_repaint_delay(&p, false), std::time::Duration::MAX);
+        p.status = PlaybackStatus::Ready;
+        assert_eq!(status_repaint_delay(&p, false), std::time::Duration::MAX);
+    }
+
+    #[test]
+    fn toggle_button_hover_uses_accent_fill_hover_with_aa_contrast() {
+        use camdeck_config::model::AccentPref;
+        for accent in [AccentPref::Blue, AccentPref::Rose] {
+            theme::set_accent(accent);
+            for mode in [theme::ThemeMode::Dark, theme::ThemeMode::Light] {
+                let p = theme::palette_for(mode);
+                let (bg, fg) = toggle_button_colors(p, true, true);
+                assert_eq!(
+                    (bg, fg),
+                    (p.accent_fill_hover, p.on_accent),
+                    "{accent:?} {mode:?}"
+                );
+                assert!(
+                    theme::contrast(fg, bg) >= 4.5,
+                    "{accent:?} {mode:?}: contrast {}",
+                    theme::contrast(fg, bg)
+                );
+                assert_eq!(
+                    toggle_button_colors(p, true, false),
+                    (p.accent_fill, p.on_accent)
+                );
+                assert_eq!(
+                    toggle_button_colors(p, false, true),
+                    (p.bg_hover, p.text_faint)
+                );
+            }
+        }
+        theme::set_accent(AccentPref::Blue);
+    }
+
+    #[test]
+    fn state_card_places_secondary_before_primary() {
+        let mut p = pb(vec![], vec![]);
+        p.status = PlaybackStatus::Failed("boom".into());
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let mut nodes = std::collections::HashMap::new();
+        let mut focused = Vec::new();
+        let mut w = 0.0;
+        for pass in 0..4 {
+            let events = if pass >= 2 {
+                vec![key(egui::Key::Tab, true, false)]
+            } else {
+                vec![]
+            };
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 360.0))),
+                    events,
+                    time: Some(pass as f64 * 0.1),
+                    ..Default::default()
+                },
+                |ui| {
+                    let rect = ui.available_rect_before_wrap();
+                    video_status(ui, rect, &p, &Fake, false, &mut w);
+                },
+            );
+            out.textures_delta.clear();
+            if let Some(u) = out.platform_output.accesskit_update {
+                let focus = u.focus;
+                for (id, n) in u.nodes {
+                    nodes.insert(id, n);
+                }
+                if pass >= 2
+                    && let Some(n) = nodes.get(&focus)
+                    && let (Some(l), Some(b)) = (n.label(), n.bounds())
+                {
+                    let r = Rect::from_min_max(
+                        Pos2::new(b.x0 as f32, b.y0 as f32),
+                        Pos2::new(b.x1 as f32, b.y1 as f32),
+                    );
+                    focused.push((l.to_owned(), r));
+                }
+            }
+        }
+        assert_eq!(
+            focused.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>(),
+            vec![i18n::playback_back_to_live(), i18n::retry()],
+            "Secondary should precede Primary in Tab order: {focused:?}"
+        );
+        assert!(
+            focused[0].1.left() < focused[1].1.left(),
+            "Secondary should sit left of Primary: {:?} vs {:?}",
+            focused[0].1,
+            focused[1].1
+        );
+    }
+
+    #[test]
+    fn paint_rounded_video_clips_vertices_inside_tile_radius() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(320.0, 180.0));
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| {
+                paint_rounded_video(ui.painter(), rect, rect, egui::TextureId::Managed(0));
+            },
+        );
+        out.textures_delta.clear();
+        let meshes: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert!(!meshes.is_empty(), "expected a video mesh");
+        let r = f32::from(radius::TILE);
+        let centers = [
+            Pos2::new(rect.left() + r, rect.top() + r),
+            Pos2::new(rect.right() - r, rect.top() + r),
+            Pos2::new(rect.left() + r, rect.bottom() - r),
+            Pos2::new(rect.right() - r, rect.bottom() - r),
+        ];
+        for mesh in meshes {
+            assert!(!mesh.vertices.is_empty());
+            for v in &mesh.vertices {
+                let p = v.pos;
+                let in_left = p.x < rect.left() + r;
+                let in_right = p.x > rect.right() - r;
+                let in_top = p.y < rect.top() + r;
+                let in_bottom = p.y > rect.bottom() - r;
+                let corner = match (in_left, in_right, in_top, in_bottom) {
+                    (true, _, true, _) => Some(centers[0]),
+                    (_, true, true, _) => Some(centers[1]),
+                    (true, _, _, true) => Some(centers[2]),
+                    (_, true, _, true) => Some(centers[3]),
+                    _ => None,
+                };
+                if let Some(c) = corner {
+                    let dist = p.distance(c);
+                    assert!(
+                        dist <= r + 1.5,
+                        "vertex {p:?} pokes outside radius::TILE corner arc (dist={dist}, r={r})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn playback_chips_and_track_accessibility_and_height() {
+        use eframe::egui::accesskit::{Role, Toggled};
+
+        let run_panel = |events: &[(i64, EventKind)], alarm_unix: Option<i64>| {
+            let mut p = pb(vec![(3600, 7200), (36_000, 39_600)], vec![]);
+            p.playing = Some((3600, 7200));
+            p.alarm_unix = alarm_unix;
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            ctx.enable_accesskit();
+            let mut all_nodes = std::collections::HashMap::new();
+            for pass in 0..3 {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(1280.0, 400.0),
+                        )),
+                        time: Some(f64::from(pass)),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let rect = Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(1280.0, timeline_height(ui.style())),
+                        );
+                        let tl = Timeline {
+                            events,
+                            position: Some(4000),
+                            bar: play_bar(&p, false, Some(4000), false),
+                            clip_export: true,
+                            clip_busy: false,
+                            tools: PlaybackTools {
+                                snapshot: true,
+                                export: Some(true),
+                            },
+                            loading: false,
+                        };
+                        timeline_panel(ui, rect, &p, &tl, &mut None);
+                    },
+                );
+                out.textures_delta.clear();
+                if let Some(u) = out.platform_output.accesskit_update {
+                    for (id, n) in u.nodes {
+                        all_nodes.insert(id, n);
+                    }
+                }
+            }
+            all_nodes
+        };
+
+        // 1. With events: speed_chips, event_chip, and timeline track slider.
+        let events = vec![(4000, EventKind::Person), (37_000, EventKind::Motion)];
+        let nodes = run_panel(&events, Some(4000));
+        let min_h = theme::size::BUTTON_H_SM;
+
+        assert!(
+            nodes.values().any(|n| {
+                n.role() == Role::RadioGroup && n.label() == Some(i18n::playback_speed_group())
+            }),
+            "speed chips should sit inside a labelled RadioGroup"
+        );
+        for &lbl in &[i18n::playback_speed_half(), "1×", "2×", "4×"] {
+            let n = nodes
+                .values()
+                .find(|n| n.label() == Some(lbl))
+                .unwrap_or_else(|| panic!("missing speed chip {lbl}"));
+            let b = n.bounds().expect("bounds");
+            assert!(
+                (b.y1 - b.y0) as f32 >= min_h - 0.5,
+                "speed chip {lbl} height {}",
+                b.y1 - b.y0
+            );
+            assert_eq!(n.role(), Role::RadioButton, "speed chip {lbl} role");
+            assert!(n.is_disabled(), "speed chip {lbl} disabled");
+            let want = if lbl == "1×" {
+                Some(Toggled::True)
+            } else {
+                Some(Toggled::False)
+            };
+            assert_eq!(n.toggled(), want, "speed chip {lbl} toggled");
+        }
+
+        let active_ev_label = format!("{} {}", i18n::event_kind_label(&EventKind::Person), "01:06");
+        let inactive_ev_label =
+            format!("{} {}", i18n::event_kind_label(&EventKind::Motion), "10:16");
+        let active_ev = nodes
+            .values()
+            .find(|n| n.label() == Some(active_ev_label.as_str()))
+            .expect("active event chip");
+        assert!(
+            (active_ev.bounds().unwrap().y1 - active_ev.bounds().unwrap().y0) as f32 >= min_h - 0.5
+        );
+        assert_eq!(active_ev.toggled(), Some(Toggled::True));
+        let inactive_ev = nodes
+            .values()
+            .find(|n| n.label() == Some(inactive_ev_label.as_str()))
+            .expect("inactive event chip");
+        assert_eq!(inactive_ev.toggled(), Some(Toggled::False));
+
+        let slider = nodes
+            .values()
+            .find(|n| n.role() == Role::Slider)
+            .expect("timeline track should expose Role::Slider");
+        assert!(!slider.is_disabled());
+        assert_eq!(slider.min_numeric_value(), Some(0.0));
+        assert_eq!(slider.max_numeric_value(), Some(DAY_SECS as f64));
+        assert_eq!(slider.numeric_value_step(), Some(SKIP_SECS as f64));
+        assert_eq!(slider.numeric_value(), Some(4000.0));
+        assert_eq!(slider.value(), Some(format_hms(4000, 0).as_str()));
+
+        // 2. Without events: segment_chips height and toggled state.
+        let nodes = run_panel(&[], None);
+        let active_seg = nodes
+            .values()
+            .find(|n| n.label() == Some("01:00 – 02:00"))
+            .expect("active segment chip");
+        assert!(
+            (active_seg.bounds().unwrap().y1 - active_seg.bounds().unwrap().y0) as f32
+                >= min_h - 0.5
+        );
+        assert_eq!(active_seg.toggled(), Some(Toggled::True));
+        let inactive_seg = nodes
+            .values()
+            .find(|n| n.label() == Some("10:00 – 11:00"))
+            .expect("inactive segment chip");
+        assert_eq!(inactive_seg.toggled(), Some(Toggled::False));
+    }
+
+    #[test]
+    fn timeline_track_keyboard_control_and_slider_value() {
+        use eframe::egui::accesskit::Role;
+        use egui::Key::{ArrowLeft, ArrowRight, End, Home, Tab};
+
+        let day = 1_700_000_000;
+        let run_key = |segments: Vec<(i64, i64)>,
+                       position: Option<i64>,
+                       focus_slider: bool,
+                       k: egui::Key|
+         -> (Vec<Msg>, std::collections::HashMap<_, _>) {
+            let mut p = pb(segments, vec![]);
+            p.day_start_unix = day;
+            p.playing = p.segments.first().copied();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            ctx.enable_accesskit();
+            let mut all_nodes = std::collections::HashMap::new();
+            let mut pass = 0usize;
+
+            let mut step = |events: Vec<egui::Event>| -> (Vec<Msg>, Option<Role>) {
+                let mut msgs = Vec::new();
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(1280.0, 400.0),
+                        )),
+                        events,
+                        time: Some(pass as f64 * 0.1),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let rect = Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(1280.0, timeline_height(ui.style())),
+                        );
+                        let tl = Timeline {
+                            events: &[],
+                            position,
+                            bar: play_bar(&p, false, position, false),
+                            clip_export: true,
+                            clip_busy: false,
+                            tools: PlaybackTools {
+                                snapshot: true,
+                                export: Some(true),
+                            },
+                            loading: false,
+                        };
+                        msgs = timeline_panel(ui, rect, &p, &tl, &mut None);
+                    },
+                );
+                pass += 1;
+                out.textures_delta.clear();
+                let mut focused_role = None;
+                if let Some(u) = out.platform_output.accesskit_update {
+                    let focus = u.focus;
+                    for (id, n) in u.nodes {
+                        all_nodes.insert(id, n);
+                    }
+                    focused_role = all_nodes.get(&focus).map(|n| n.role());
+                }
+                (msgs, focused_role)
+            };
+
+            // Settle initial layout.
+            step(vec![]);
+            let (_, mut focused_role) = step(vec![]);
+            if focus_slider {
+                for _ in 0..20 {
+                    if focused_role == Some(Role::Slider) {
+                        break;
+                    }
+                    focused_role = step(vec![key(Tab, true, false)]).1;
+                }
+                assert_eq!(
+                    focused_role,
+                    Some(Role::Slider),
+                    "Tab should reach the timeline slider"
+                );
+            }
+            let (msgs, _) = step(vec![key(k, true, false)]);
+            (msgs, all_nodes)
+        };
+
+        let segs = vec![(day + 3600, day + 7200), (day + 36_000, day + 39_600)];
+
+        // Focused with a current position: Left/Right skip 10s, Home/End jump to ends.
+        let (msgs, nodes) = run_key(segs.clone(), Some(day + 4000), true, ArrowLeft);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 3990 && *to_unix == day + 7200
+            ),
+            "ArrowLeft: {msgs:?}"
+        );
+        let slider = nodes
+            .values()
+            .find(|n| n.role() == Role::Slider)
+            .expect("slider node");
+        assert_eq!(slider.min_numeric_value(), Some(0.0));
+        assert_eq!(slider.max_numeric_value(), Some(DAY_SECS as f64));
+        assert_eq!(slider.numeric_value_step(), Some(SKIP_SECS as f64));
+        assert_eq!(slider.numeric_value(), Some(4000.0));
+        assert_eq!(slider.value(), Some(format_hms(day + 4000, day).as_str()));
+
+        let (msgs, _) = run_key(segs.clone(), Some(day + 4000), true, ArrowRight);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 4010 && *to_unix == day + 7200
+            ),
+            "ArrowRight: {msgs:?}"
+        );
+        let (msgs, _) = run_key(segs.clone(), Some(day + 4000), true, Home);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 3600 && *to_unix == day + 7200
+            ),
+            "Home: {msgs:?}"
+        );
+        let (msgs, _) = run_key(segs.clone(), Some(day + 4000), true, End);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 39_590 && *to_unix == day + 39_600
+            ),
+            "End: {msgs:?}"
+        );
+
+        // Focused with no current position: Left -> end, Right -> home, AccessKit falls back cleanly.
+        let (msgs, nodes) = run_key(segs.clone(), None, true, ArrowRight);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 3600 && *to_unix == day + 7200
+            ),
+            "ArrowRight (position=None): {msgs:?}"
+        );
+        let slider = nodes
+            .values()
+            .find(|n| n.role() == Role::Slider)
+            .expect("slider node");
+        assert_eq!(slider.numeric_value(), Some(0.0));
+        assert_eq!(slider.value(), Some("--:--:--"));
+
+        let (msgs, _) = run_key(segs.clone(), None, true, ArrowLeft);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 39_590 && *to_unix == day + 39_600
+            ),
+            "ArrowLeft (position=None): {msgs:?}"
+        );
+
+        // Unfocused: keys do nothing.
+        for k in [ArrowLeft, ArrowRight, Home, End] {
+            let (msgs, _) = run_key(segs.clone(), Some(day + 4000), false, k);
+            assert!(msgs.is_empty(), "unfocused {k:?}: {msgs:?}");
+        }
+
+        // Focused with no segments: keys do nothing.
+        for k in [ArrowLeft, ArrowRight, Home, End] {
+            let (msgs, _) = run_key(vec![], None, true, k);
+            assert!(msgs.is_empty(), "empty segments {k:?}: {msgs:?}");
+        }
+    }
+
+    #[test]
+    fn play_bar_tab_order_is_strictly_left_to_right() {
+        let step_play_bar = |selection: Option<(i64, i64)>, expected: &[&str]| {
+            let mut p = pb(vec![(3600, 7200)], vec![]);
+            p.playing = Some((3600, 7200));
+            p.selection = selection;
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            ctx.enable_accesskit();
+            let mut nodes = std::collections::HashMap::new();
+            let mut got = Vec::new();
+            // First settle 2 frames, then press Tab once per expected widget.
+            for pass in 0..(2 + expected.len()) {
+                let events = if pass >= 2 {
+                    vec![key(egui::Key::Tab, true, false)]
+                } else {
+                    vec![]
+                };
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(1280.0, 120.0),
+                        )),
+                        events,
+                        time: Some(pass as f64 * 0.1),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let tl = Timeline {
+                            events: &[],
+                            position: Some(4000),
+                            bar: play_bar(&p, false, Some(4000), false),
+                            clip_export: true,
+                            clip_busy: false,
+                            tools: PlaybackTools {
+                                snapshot: true,
+                                export: Some(true),
+                            },
+                            loading: false,
+                        };
+                        let mut msgs = Vec::new();
+                        play_bar_row(ui, &p, &tl, &mut msgs);
+                    },
+                );
+                out.textures_delta.clear();
+                if let Some(u) = out.platform_output.accesskit_update {
+                    let focus = u.focus;
+                    for (id, n) in u.nodes {
+                        nodes.insert(id, n);
+                    }
+                    if pass >= 2 {
+                        let focused = nodes
+                            .get(&focus)
+                            .and_then(|n| Some((n.label()?.to_owned(), n.bounds()?.x0 as f32)));
+                        got.push(focused);
+                    }
+                }
+            }
+            let labels: Vec<&str> = got
+                .iter()
+                .map(|o| o.as_ref().map_or("", |(l, _)| l.as_str()))
+                .collect();
+            assert_eq!(labels, expected, "selection={selection:?}");
+            let xs: Vec<f32> = got
+                .iter()
+                .filter_map(|o| o.as_ref().map(|(_, x)| *x))
+                .collect();
+            assert!(
+                xs.windows(2).all(|w| w[0] < w[1]),
+                "x-coordinates must strictly increase: {got:?}"
+            );
+        };
+
+        step_play_bar(
+            Some((3900, 4500)),
+            &[
+                i18n::playback_back_10(),
+                i18n::playback_pause(),
+                i18n::playback_forward_10(),
+                i18n::playback_play_selection(),
+                i18n::clip_export(),
+                i18n::playback_clear_selection(),
+                i18n::playback_refresh(),
+                i18n::playback_snapshot(),
+            ],
+        );
+        step_play_bar(
+            None,
+            &[
+                i18n::playback_back_10(),
+                i18n::playback_pause(),
+                i18n::playback_forward_10(),
+                i18n::playback_refresh(),
+                i18n::playback_snapshot(),
+                i18n::clip_export(),
+            ],
+        );
     }
 
     #[test]
@@ -2921,5 +3829,35 @@ mod tests {
             playback_action_msg(TileAction::AddCamera, &id),
             Msg::OpenAddCamera
         ));
+    }
+
+    #[test]
+    fn speed_chip_colors_meet_aa_contrast_and_avoid_banned_pairs() {
+        use camdeck_config::model::AccentPref;
+        for accent in [AccentPref::Blue, AccentPref::Rose] {
+            theme::set_accent(accent);
+            for mode in [theme::ThemeMode::Dark, theme::ThemeMode::Light] {
+                let p = theme::palette_for(mode);
+                for enabled in [false, true] {
+                    for selected in [false, true] {
+                        for hovered in [false, true] {
+                            let (bg, fg, _) = speed_chip_colors(p, enabled, selected, hovered);
+                            if mode == theme::ThemeMode::Dark {
+                                assert!(
+                                    !(fg == p.text_faint && bg == p.bg_active),
+                                    "banned dark pair text_faint on bg_active ({accent:?}, enabled={enabled}, selected={selected}, hovered={hovered})"
+                                );
+                            }
+                            let ratio = theme::contrast(fg, bg);
+                            assert!(
+                                ratio >= 4.5,
+                                "speed chip contrast {ratio:.2} < 4.5 ({accent:?} {mode:?} enabled={enabled} selected={selected} hovered={hovered})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        theme::set_accent(AccentPref::Blue);
     }
 }

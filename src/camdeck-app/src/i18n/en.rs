@@ -286,6 +286,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackSelectHint => "Drag on the timeline to select a stretch",
         Key::PlaybackPaused => "Paused",
         Key::PlaybackSpeedHalf => "0.5×",
+        Key::PlaybackSpeedGroup => "Playback speed",
         Key::ClipFrom => "Start",
         Key::ClipTo => "End",
         Key::ClipFolder => "Folder",
