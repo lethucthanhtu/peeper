@@ -120,13 +120,21 @@ pub fn matching_preset_nearest(
     presets: &[(String, PtzPosition)],
 ) -> Option<&str> {
     let positions: Vec<_> = presets.iter().map(|(_, position)| *position).collect();
-    unique_nearest_match(observed, &positions).map(|index| presets[index].0.as_str())
+    match nearest_match(observed, &positions) {
+        Match::One(index) => Some(presets[index].0.as_str()),
+        Match::Nothing | Match::Several => None,
+    }
 }
 
-/// Index of the only position that `observed` matches with its own nearest-neighbour
-/// tolerance. `None` when nothing matches or several do.
-fn unique_nearest_match(observed: PtzPosition, positions: &[PtzPosition]) -> Option<usize> {
-    let mut found = None;
+/// How many positions `observed` matches with each one's own nearest-neighbour tolerance.
+enum Match {
+    Nothing,
+    One(usize),
+    Several,
+}
+
+fn nearest_match(observed: PtzPosition, positions: &[PtzPosition]) -> Match {
+    let mut found = Match::Nothing;
     for (index, position) in positions.iter().enumerate() {
         let others: Vec<_> = positions
             .iter()
@@ -134,10 +142,10 @@ fn unique_nearest_match(observed: PtzPosition, positions: &[PtzPosition]) -> Opt
             .filter_map(|(other_index, other)| (other_index != index).then_some(*other))
             .collect();
         if observed.matches(*position, preset_tolerance(*position, &others)) {
-            if found.is_some() {
-                return None;
+            if matches!(found, Match::One(_)) {
+                return Match::Several;
             }
-            found = Some(index);
+            found = Match::One(index);
         }
     }
     found
@@ -158,8 +166,9 @@ fn widen(position: CorePosition) -> Option<PtzPosition> {
 
 /// Maps a device position to a saved preset. Presets without a stored position are skipped
 /// (never invent a PresetId). No preset with a position -> Unknown. Exactly one match with
-/// the nearest-preset tolerance -> Preset(id). Nothing or several (ambiguous) -> Elsewhere.
-/// A non-finite observed position carries no information -> Unknown.
+/// the nearest-preset tolerance -> Preset(id). Nothing matches -> Elsewhere. Several match
+/// (ambiguous) or the observed position is non-finite -> Unknown: no information, so a
+/// correct active preset is never cleared.
 pub fn resolve_preset(observed: CorePosition, presets: &[Preset]) -> PtzObservation {
     let positioned: Vec<(&Preset, PtzPosition)> = presets
         .iter()
@@ -172,17 +181,20 @@ pub fn resolve_preset(observed: CorePosition, presets: &[Preset]) -> PtzObservat
         return PtzObservation::Unknown;
     };
     let positions: Vec<PtzPosition> = positioned.iter().map(|(_, position)| *position).collect();
-    unique_nearest_match(observed, &positions).map_or(PtzObservation::Elsewhere, |index| {
-        PtzObservation::Preset(positioned[index].0.id.clone())
-    })
+    match nearest_match(observed, &positions) {
+        Match::One(index) => PtzObservation::Preset(positioned[index].0.id.clone()),
+        Match::Nothing => PtzObservation::Elsewhere,
+        Match::Several => PtzObservation::Unknown,
+    }
 }
 
-/// Emits an observation only after two consecutive equal non-Unknown polls, and only when
-/// it differs from the last one emitted. Unknown resets the streak and emits nothing.
+/// Emits an observation after two consecutive equal non-Unknown polls. It keeps emitting on
+/// every further equal poll: the reducer ignores a repeat, and it must see the preset again
+/// after something else cleared it (scene jump, failed goto). Unknown resets the streak and
+/// emits nothing.
 #[derive(Debug, Default)]
 pub struct Stabilizer {
     pending: Option<PtzObservation>,
-    emitted: Option<PtzObservation>,
 }
 
 impl Stabilizer {
@@ -195,10 +207,6 @@ impl Stabilizer {
             self.pending = Some(obs);
             return None;
         }
-        if self.emitted.as_ref() == Some(&obs) {
-            return None;
-        }
-        self.emitted = Some(obs.clone());
         Some(obs)
     }
 
@@ -380,13 +388,15 @@ mod tests {
 
     #[test]
     fn ambiguous_close_presets_never_guess() {
+        // Several presets match: the position says nothing certain, so it is Unknown and
+        // never clears a correct active preset. Only "matches nothing" is Elsewhere.
         let same_spot = [
             core_preset("1", Some((0.3, 0.3))),
             core_preset("2", Some((0.3, 0.3))),
         ];
         assert_eq!(
             resolve_preset(at(0.3, 0.3), &same_spot),
-            PtzObservation::Elsewhere
+            PtzObservation::Unknown
         );
         let close = [
             core_preset("1", Some((0.0, 0.0))),
@@ -456,8 +466,9 @@ mod tests {
         let mut stabilizer = Stabilizer::default();
         assert_eq!(stabilizer.observe(preset_obs("1")), None);
         assert_eq!(stabilizer.observe(preset_obs("1")), Some(preset_obs("1")));
-        // Already emitted: a third equal poll stays quiet.
-        assert_eq!(stabilizer.observe(preset_obs("1")), None);
+        // No dedupe: the reducer ignores a repeat, and a preset cleared meanwhile (scene
+        // jump, failed goto) must come back with the next stable poll.
+        assert_eq!(stabilizer.observe(preset_obs("1")), Some(preset_obs("1")));
         // A flip needs its own two polls.
         assert_eq!(stabilizer.observe(PtzObservation::Elsewhere), None);
         assert_eq!(stabilizer.observe(preset_obs("1")), None);
@@ -480,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_forgets_the_streak_and_the_last_emission() {
+    fn reset_forgets_the_streak() {
         let mut stabilizer = Stabilizer::default();
         assert_eq!(stabilizer.observe(preset_obs("1")), None);
         stabilizer.reset();

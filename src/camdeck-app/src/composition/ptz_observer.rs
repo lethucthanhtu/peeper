@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use camdeck_core::caps::CapabilityKind;
@@ -74,6 +74,11 @@ impl Cadence {
         }
     }
 
+    /// Peeper moved the camera: the read-error back-off is over, poll at the fast cadence.
+    fn note_own_move(&mut self) {
+        self.failures = 0;
+    }
+
     /// `None` once the camera cannot report a position; `since_move` is the time since
     /// Peeper's own last move, if any.
     fn next_delay(&self, since_move: Option<Duration>) -> Option<Duration> {
@@ -95,6 +100,8 @@ impl Cadence {
 struct Controls {
     presets: Mutex<Vec<Preset>>,
     last_move: Mutex<Option<Instant>>,
+    /// Counts own moves, so a read that began before one can be told from one that began after.
+    move_generation: AtomicU64,
     wake: Notify,
     gave_up: AtomicBool,
 }
@@ -103,7 +110,12 @@ impl Controls {
     /// Peeper moved the camera: restart the wait, with the fast cadence and a fresh streak.
     fn note_move(&self) {
         *lock(&self.last_move) = Some(Instant::now());
+        self.move_generation.fetch_add(1, Ordering::AcqRel);
         self.wake.notify_one();
+    }
+
+    fn move_generation(&self) -> u64 {
+        self.move_generation.load(Ordering::Acquire)
     }
 
     fn since_move(&self) -> Option<Duration> {
@@ -131,12 +143,25 @@ async fn run<S: PositionSource>(
     let mut cadence = Cadence::default();
     let mut stabilizer = Stabilizer::default();
     loop {
+        let generation = ctl.move_generation();
         let read = source.position().await;
-        cadence.record(&read);
-        if let Ok(position) = read {
-            let observed = resolve_preset(position, &lock(&ctl.presets));
-            if let Some(stable) = stabilizer.observe(observed) {
-                emit(stable);
+        if ctl.move_generation() != generation {
+            // Peeper moved the camera while this read was in flight: it may report the position
+            // from before the move, and must not overwrite the destination.
+            stabilizer.reset();
+        } else {
+            cadence.record(&read);
+            if let Ok(position) = read {
+                let mut observed = resolve_preset(position, &lock(&ctl.presets));
+                // Between presets is expected while the camera travels after our own move.
+                if observed == PtzObservation::Elsewhere
+                    && ctl.since_move().is_some_and(|age| age < MOVE_WINDOW)
+                {
+                    observed = PtzObservation::Unknown;
+                }
+                if let Some(stable) = stabilizer.observe(observed) {
+                    emit(stable);
+                }
             }
         }
         // A move of our own during the wait (or the read) restarts it at the fast cadence and
@@ -148,7 +173,10 @@ async fn run<S: PositionSource>(
             };
             tokio::select! {
                 () = tokio::time::sleep(delay) => break,
-                () = ctl.wake.notified() => stabilizer.reset(),
+                () = ctl.wake.notified() => {
+                    stabilizer.reset();
+                    cadence.note_own_move();
+                }
             }
         }
     }
@@ -305,6 +333,8 @@ mod tests {
 
     enum Reply {
         At(PtzPosition),
+        /// Reports the position only after the delay (a slow network read).
+        Slow(PtzPosition, Duration),
         Fail,
         Unsupported,
     }
@@ -337,18 +367,28 @@ mod tests {
     impl PositionSource for FakePtz {
         async fn position(&self) -> Result<PtzPosition, Error> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            let mut script = lock(&self.script);
-            let mut last = lock(&self.last);
-            if let Some(next) = script.pop_front() {
-                *last = Some(next);
+            let (reply, delay) = {
+                let mut script = lock(&self.script);
+                let mut last = lock(&self.last);
+                if let Some(next) = script.pop_front() {
+                    *last = Some(next);
+                }
+                match last.as_ref().expect("script is not empty") {
+                    Reply::At(p) => (Ok(*p), Duration::ZERO),
+                    Reply::Slow(p, delay) => (Ok(*p), *delay),
+                    Reply::Fail => (Err(Error::Timeout), Duration::ZERO),
+                    Reply::Unsupported => (
+                        Err(Error::NotSupported {
+                            capability: CapabilityKind::Ptz,
+                        }),
+                        Duration::ZERO,
+                    ),
+                }
+            };
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
             }
-            match last.as_ref().expect("script is not empty") {
-                Reply::At(p) => Ok(*p),
-                Reply::Fail => Err(Error::Timeout),
-                Reply::Unsupported => Err(Error::NotSupported {
-                    capability: CapabilityKind::Ptz,
-                }),
-            }
+            reply
         }
     }
 
@@ -793,6 +833,76 @@ mod tests {
         advance(secs(3)).await;
         assert_eq!(fake.calls(), 3);
         observers.shutdown();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stale_read_after_own_move_is_discarded() {
+        let fake = FakePtz::new(vec![Reply::At(pos(0.0)), Reply::Slow(pos(0.0), secs(5))]);
+        let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
+        let (task, seen) = spawn_run(&fake, &ctl);
+        settle().await; // read 1: preset 1, streak 1
+        advance(secs(10)).await; // read 2 starts and takes 5 s
+        assert_eq!(fake.calls(), 2);
+        advance(secs(1)).await;
+        ctl.note_move(); // Peeper sends the camera elsewhere while read 2 is in flight
+        advance(secs(4)).await; // read 2 completes with the position from before the move
+        assert!(
+            lock(&seen).is_empty(),
+            "a read begun before the move says nothing about after it: {:?}",
+            lock(&seen)
+        );
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn elsewhere_during_own_move_window_is_not_sent() {
+        let fake = FakePtz::at(0.25); // between the presets while the camera travels
+        let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
+        let (task, seen) = spawn_run(&fake, &ctl);
+        settle().await;
+        ctl.note_move();
+        settle().await;
+        run_for(25).await; // polls every 3 s, all inside the 30 s window
+        assert!(fake.calls() >= 8);
+        assert!(lock(&seen).is_empty(), "{:?}", lock(&seen));
+        // Once the window is over, the camera really is elsewhere.
+        run_for(40).await;
+        let seen = lock(&seen);
+        assert!(!seen.is_empty());
+        assert!(seen.iter().all(|obs| *obs == PtzObservation::Elsewhere));
+        drop(seen);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn matched_preset_is_sent_inside_the_own_move_window() {
+        let fake = FakePtz::at(0.5);
+        let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
+        let (task, seen) = spawn_run(&fake, &ctl);
+        settle().await;
+        ctl.note_move();
+        settle().await;
+        run_for(7).await;
+        assert_eq!(
+            lock(&seen).first(),
+            Some(&PtzObservation::Preset(PresetId::new("2")))
+        );
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn own_move_resets_error_back_off() {
+        let fake = FakePtz::new(vec![Reply::Fail]);
+        let ctl = controls(vec![preset("1", 0.0)]);
+        let (task, _) = spawn_run(&fake, &ctl);
+        settle().await;
+        assert_eq!(fake.calls(), 1, "the failed read starts a 30 s back-off");
+        advance(secs(5)).await;
+        ctl.note_move();
+        settle().await;
+        advance(secs(3)).await; // the fast cadence applies again, not the rest of the back-off
+        assert_eq!(fake.calls(), 2);
+        task.abort();
     }
 
     #[tokio::test(start_paused = true)]
