@@ -38,6 +38,8 @@ Each secret is one Credential Manager entry. The target name is `camdeck/<ref>`:
 |--------|-------------|
 | Password of a LAN camera | `camdeck/lan/<camera uuid>` |
 | Value stored by a bridge sign-in | `camdeck/bridge/<bridgeId>/<accountId>/<name>` |
+| Encryption key or verification code of a cloud camera | `camdeck/device-key/<camera id>` |
+| Token of the local MCP server ([docs/mcp.md](docs/mcp.md)) | `camdeck/mcp/http-token` |
 
 The `camdeck` prefix is the original project name. It is kept on purpose so existing entries
 keep working after the rename to Peeper.
@@ -115,9 +117,17 @@ Bridges are separate programs. The bridge protocol
 - `scripts\check.ps1` runs `cargo deny` and `cargo audit` on every merge candidate.
 - The bridge fake (`camdeck-bridge-fake --leak-secret`) and the conformance suite
   (`camdeck-bridge-conformance`) test that the app masks a secret a bridge tries to print.
-- The repository is scanned with gitleaks. Reviewed false positives (fake keys in WireMock
-  test fixtures) are listed in `.gitleaksignore`. Add an entry there only after you have
-  confirmed that the value is fake.
+- The CI `secrets` job scans the whole git history with gitleaks. Reviewed false positives
+  (fake keys in test fixtures) are listed in `.gitleaksignore`. Add an entry there only after
+  you have confirmed that the value is fake.
+- The CI `semgrep` job runs the project rules in `.semgrep/` (TLS checks stay on, no secret in
+  a log line, a panic or a child process argument) and the `p/rust`, `p/secrets` and
+  `p/github-actions` registry packs.
+- `security.yml` runs CodeQL on the Rust code and the workflows, and OSV-Scanner on both
+  `Cargo.lock` files. `scorecard.yml` runs OpenSSF Scorecard. Results go to the Security tab.
+- Why each check exists and what it skips is in
+  [ADR-0055](docs/adr/0055-governance-gates.md). The threats these checks cover are in
+  [docs/security/threat-model.md](docs/security/threat-model.md).
 
 ## If a secret leaks
 
@@ -136,20 +146,60 @@ If a real secret reaches a commit, a log, a screenshot, an issue or a chat:
 If you find a vulnerability, a secret in the repository or logs, or behaviour that could
 expose a camera:
 
-1. Do not open a public issue or discuss it in a place where others can read it.
-2. Tell the repository owner directly and privately. Use the same channel you normally use
-   to reach the owner.
-3. Include what you saw, how to reproduce it, which version (`Cargo.toml` version and
-   commit) it affects, and the impact you expect. Do not include real secrets in the
-   report; describe where they are instead.
+1. Do not open a public issue, pull request or discussion about it.
+2. Report it privately through GitHub: open the repository's **Security** tab and choose
+   **Report a vulnerability**. This creates a private security advisory that only you and the
+   maintainers can see.
+3. Include what you saw, how to reproduce it, which version it affects (the version in the
+   About screen or `Cargo.toml`, and the commit if you built it yourself), and the impact you
+   expect. Do not include real secrets, device serials or camera addresses in the report;
+   describe where they are instead.
 
-The owner will confirm receipt, decide on a fix, and record the change under **Security** in
-[CHANGELOG.md](CHANGELOG.md).
+If the **Report a vulnerability** button is missing, open a public issue that says only that
+you have a security report and asks for a private channel. Put no details in that issue.
+
+### What happens next
+
+Peeper is maintained by one person in their free time, so these are targets, not promises:
+
+| Step | Target |
+|------|--------|
+| Confirm that the report arrived | 7 days |
+| First assessment (valid or not, rough severity) | 14 days |
+| Fix or mitigation for a high or critical problem | 30 days, or as soon as a release can be made |
+| Fix for a low or medium problem | The next regular release |
+
+The fix is listed under **Security** in [CHANGELOG.md](CHANGELOG.md). With your agreement, the
+advisory is published after a fixed release is out, and you are credited by the name you choose.
+
+### Scope
+
+In scope:
+
+- The Windows app (`peeper.exe`) and its installer.
+- The bridges (`camdeck-bridge-ezviz`, `camdeck-bridge-imou`), the bridge protocol and the
+  32-bit `ezviz-cas` helper.
+- The local MCP server ([docs/mcp.md](docs/mcp.md)): authentication, the switches, and what a
+  tool can reach.
+- The update check and update install.
+- The Android and iOS apps in `mobile/`.
+- How Peeper stores, sends or logs secrets, and the CI and release workflows in this repository.
+
+Out of scope:
+
+- Problems in vendor clouds, vendor apps, vendor DLLs or camera firmware. Report those to the
+  vendor.
+- Attacks that need administrator rights or full control of the user's Windows account. A
+  program that runs as the same user can already read that user's Credential Manager entries.
+- Cleartext RTSP or ONVIF on the local network when the camera offers nothing else. This is a
+  known limit of those protocols (see the threat model).
+- Reports from automated scanners with no shown impact.
 
 ## Supported versions
 
-Only the latest commit on `main` is supported. Peeper is under construction and has no
-released versions that receive separate security fixes.
+Security fixes go into `main` and ship in the next release. Only the latest release and the
+latest commit on `main` are supported. Older releases do not get separate fixes; update to the
+latest release (Peeper checks for updates itself unless you turned that off).
 
 ## Related documents
 
@@ -159,3 +209,6 @@ released versions that receive separate security fixes.
   redaction.
 - [ADR-0007](docs/adr/0007-secret-storage-keyring.md) – secret storage.
 - [ADR-0012](docs/adr/0012-tls-in-ezviz-bridge.md) – TLS only in bridges.
+- [ADR-0055](docs/adr/0055-governance-gates.md) – automated security checks.
+- [docs/security/threat-model.md](docs/security/threat-model.md) – threats and open gaps.
+- [PRIVACY.md](PRIVACY.md) – what Peeper stores and sends.

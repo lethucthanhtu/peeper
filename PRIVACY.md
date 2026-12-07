@@ -1,0 +1,110 @@
+# Privacy
+
+This page says what Peeper stores on your device, what it sends over the network and to whom,
+and how to delete it. It describes the code in this repository. If the code and this page ever
+disagree, the code wins, and the page is a bug: please report it.
+
+## In short
+
+- Peeper has no account, no server of its own, no telemetry, no analytics and no crash
+  reporting. The project receives nothing from your copy of Peeper.
+- Your cameras, settings, snapshots, recordings and logs stay on your device.
+- Passwords, codes and tokens are kept in the system secret store, never in a file.
+- Peeper talks to the network only to reach your cameras, the vendor clouds of accounts you
+  added yourself, and GitHub to check for updates.
+
+## What Peeper stores on your device
+
+### Windows
+
+Everything is kept in the data folder. That is `data\` next to `peeper.exe`, or the folder in
+the `CAMDECK_HOME` environment variable if you set it. With the installer, `peeper.exe` is in
+`%LOCALAPPDATA%\Programs\Peeper`.
+
+| What | Where | Content |
+|------|-------|---------|
+| Settings | `config.toml` | Camera names and addresses, rooms, layout choices, schedules, detection areas, shortcuts, and settings. No passwords. |
+| Layout | `layout.toml`, `import-done.toml` | The grid and whether an import already ran. |
+| Logs | `logs\` | One app log per day; the last 7 days are kept. Each bridge has its own log, capped at 10 MB per day. Logs can contain camera names, host names and IP addresses. Passwords, tokens and the secret parts of URLs are removed before a line is written. |
+| Bridge data | `bridges\<bridge>\` | Working data of a cloud bridge. The bridge protocol forbids passwords and tokens here; those go to the secret store. |
+| Snapshots | `snapshots\`, or a folder you choose | Pictures you take. |
+| Recordings and clips | The snapshot folder, or a folder you choose | Video you record or export. |
+| Alarm pictures | `toast-cache\` | Small copies of alarm pictures for notifications. Old ones are deleted when Peeper starts. |
+| Update files | `updates\` | Downloaded installers and the install log. |
+| Small markers | `notify-seen`, `detect-gpu-loading.marker` | A time stamp and a start-up flag. |
+
+Secrets are stored in Windows Credential Manager, protected by your Windows sign-in. Their
+names start with `camdeck/`. They are: LAN camera passwords, values a cloud sign-in returns
+(such as session tokens), camera encryption keys or verification codes, and the token of the
+local MCP server. Peeper never stores your EZVIZ password; it uses it once to sign in. Codes you
+type during sign-in (SMS, email, captcha) are used once and not stored. See
+[SECURITY.md](SECURITY.md) for details.
+
+Motion and person detection runs on your PC with a model that ships with Peeper. No picture is
+sent anywhere for detection.
+
+If you use **Import from EZVIZ Studio**, Peeper reads that app's profile from your user folders
+to copy the camera list. It does this only when you start the import.
+
+### Android and iOS
+
+- Settings and logs are in the app's private storage.
+- Secrets are in the Android Keystore or the iOS Keychain. On iOS they stay on this device and
+  are not in backups.
+- On Android, app data is excluded from cloud backup and device transfer.
+- Snapshots you take are saved to your photo library or gallery. Peeper asks for permission
+  first. On iOS it asks for "add only" access, so it cannot read your other photos.
+
+## What leaves your device, and to whom
+
+| Destination | When | What is sent |
+|-------------|------|--------------|
+| Your cameras on the local network | When you add a camera, open it, or search the network | Normal camera protocol traffic (WS-Discovery, ONVIF, RTSP) and the camera's password. Many cameras only support these protocols without encryption, so others on the same network may be able to see this traffic. |
+| EZVIZ cloud (servers under `ezvizlife.com` and `ezvizru.com`) | Only after you add an EZVIZ account | Your sign-in details and the requests needed to list cameras, play video and control them. EZVIZ handles this data under its own privacy policy. |
+| Imou cloud (`openapi.easy4ip.com`) | Only after you add an Imou account | Your own Imou Open Platform app id and secret, and the requests needed to list cameras, play video and control them. Imou handles this data under its own privacy policy. |
+| GitHub (`api.github.com`, `github.com`, `*.githubusercontent.com`) | Every 6 hours, if the automatic update check is on (it is on by default) | A normal web request for the latest release. It contains Peeper's version in the user agent. GitHub sees your IP address, like for any web request. If an update is found and automatic download is on, the installer is downloaded too. |
+| An AI app on the same PC (MCP) | Only if you turn on the MCP server and allow AI agents. All switches are off by default | Camera names, status, snapshots and alarm pictures that the AI app asks for. The server listens only on `127.0.0.1`, so other devices cannot reach it. The AI app may send what it gets to its own provider; that is under the AI app's terms. See [docs/mcp.md](docs/mcp.md). |
+| Links in the app | Only when you click them | Your browser opens the page. |
+
+On the phones, the EZVIZ and Imou parts run inside the app, and send the same data to the same
+clouds.
+
+Nothing else is sent. Peeper does not download anything at run time except updates. Fonts
+come from your system, and the detection model is part of the install.
+
+## Your choices
+
+- **Update check:** turn off the automatic check and the automatic download in Settings. You
+  can still check by hand.
+- **Cloud accounts:** do not add one, or sign out. Signing out deletes the account's stored
+  credentials.
+- **MCP:** leave it off, which is the default.
+- **Logs:** set a lower log level in `config.toml` (`log_level`) or with the `CAMDECK_LOG`
+  environment variable.
+
+## How to delete your data
+
+- **One camera:** remove it in Peeper. For a LAN camera this also deletes its password.
+- **One cloud account:** sign out of it in Peeper. This deletes its stored credentials.
+- **Everything on Windows:**
+  1. Uninstall Peeper. Uninstall does not delete your data on purpose, so a reinstall keeps
+     your cameras.
+  2. Delete the data folder.
+  3. Delete the Credential Manager entries whose names start with `camdeck/` (Control Panel,
+     Credential Manager, Windows Credentials).
+  4. Delete snapshots, recordings and clips you saved in other folders.
+- **Phones:** uninstall the app. This removes its private storage and its secrets. Pictures
+  you saved to the photo library stay there until you delete them.
+- **Data at the vendor:** Peeper cannot delete data that EZVIZ or Imou keep in their clouds.
+  Use the vendor's app or contact the vendor.
+
+## Your cameras and other people
+
+Peeper is a tool. If your cameras record other people, for example visitors, neighbours or
+staff, you may have duties under privacy law where you live. See [DISCLAIMER.md](DISCLAIMER.md).
+
+## Changes
+
+Changes to this page are listed in [CHANGELOG.md](CHANGELOG.md) and are visible in the git
+history. Questions or problems: see [SECURITY.md](SECURITY.md) for a private channel, or open an
+issue for anything that is not sensitive.
