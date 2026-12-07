@@ -1057,6 +1057,7 @@ mod tests {
         Preset {
             id: PresetId::new(id),
             name: name.into(),
+            position: None,
         }
     }
 
@@ -1116,6 +1117,7 @@ mod tests {
         let p = Preset {
             id: PresetId::new("7"),
             name: "Cổng".into(),
+            position: None,
         };
         assert!(matches!(
             preset_goto(&id, &p),
@@ -1239,10 +1241,12 @@ mod tests {
                 Preset {
                     id: PresetId::new("1"),
                     name: "Cổng".into(),
+                    position: None,
                 },
                 Preset {
                     id: PresetId::new("2"),
                     name: "Sân".into(),
+                    position: None,
                 },
             ],
         );

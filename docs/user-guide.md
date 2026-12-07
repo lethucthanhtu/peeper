@@ -294,6 +294,7 @@ Open **Presets** to see saved positions (**Position {n}**, or **No presets**).
 - **Save position** stores where the camera points now.
 - **Rename** and **Delete position** manage existing ones.
 - Click a position to move the camera there.
+- For LAN cameras that report PTZ position, Peeper updates the active preset area when the camera is moved from another app. On those cameras, a large scene change that Peeper did not cause clears the area until the next position check recognizes a preset. Scene changes within 30 seconds of Peeper's own preset move are ignored, and on cameras whose position is not read the area is never cleared this way.
 
 ### Preset schedule
 

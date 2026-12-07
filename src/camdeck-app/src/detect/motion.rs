@@ -137,15 +137,24 @@ impl MotionDetector {
         sensitivity: f32,
         area: Option<&DetectionArea>,
     ) -> Vec<Detection> {
+        self.detect_in_with_scene_jump(frame, sensitivity, area).0
+    }
+
+    pub fn detect_in_with_scene_jump(
+        &mut self,
+        frame: &Bgra<'_>,
+        sensitivity: f32,
+        area: Option<&DetectionArea>,
+    ) -> (Vec<Detection>, bool) {
         let Some(cur) = downscale(frame, GRID) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         let prev = self.prev.replace(cur);
         let (Some(prev), Some(cur)) = (prev, &self.prev) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
         if prev.w != cur.w || prev.h != cur.h {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let t = threshold(sensitivity);
         let mut mask: Vec<bool> = prev
@@ -156,7 +165,7 @@ impl MotionDetector {
             .collect();
         let changed = mask.iter().filter(|&&m| m).count();
         if changed as f32 > GLOBAL_CHANGE * mask.len() as f32 {
-            return Vec::new();
+            return (Vec::new(), true);
         }
         let (w, h) = (cur.w as f32, cur.h as f32);
         if let Some(area) = area {
@@ -165,14 +174,17 @@ impl MotionDetector {
                 *m &= area.covers((x as f32 + 0.5) / w, (y as f32 + 0.5) / h);
             }
         }
-        regions(&mask, cur.w, cur.h, min_cells(sensitivity))
-            .into_iter()
-            .map(|(x0, y0, x1, y1, n)| Detection {
-                rect: NormRect::new(x0 as f32 / w, y0 as f32 / h, x1 as f32 / w, y1 as f32 / h),
-                class: Class::Motion,
-                score: n as f32 / ((x1 - x0) * (y1 - y0)) as f32,
-            })
-            .collect()
+        (
+            regions(&mask, cur.w, cur.h, min_cells(sensitivity))
+                .into_iter()
+                .map(|(x0, y0, x1, y1, n)| Detection {
+                    rect: NormRect::new(x0 as f32 / w, y0 as f32 / h, x1 as f32 / w, y1 as f32 / h),
+                    class: Class::Motion,
+                    score: n as f32 / ((x1 - x0) * (y1 - y0)) as f32,
+                })
+                .collect(),
+            false,
+        )
     }
 }
 
@@ -239,6 +251,28 @@ mod tests {
         let mut m = MotionDetector::new();
         assert!(m.detect(&frame(&v, 64, 32, stride), 0.5).is_empty());
         assert!(m.detect(&frame(&v, 64, 32, stride), 1.0).is_empty());
+    }
+
+    #[test]
+    fn global_change_reports_one_scene_jump() {
+        let (dark, stride) = testutil::solid(64, 32, [10, 10, 10]);
+        let (bright, _) = testutil::solid(64, 32, [240, 240, 240]);
+        let mut detector = MotionDetector::new();
+        assert!(
+            !detector
+                .detect_in_with_scene_jump(&frame(&dark, 64, 32, stride), 0.5, None)
+                .1
+        );
+        assert!(
+            detector
+                .detect_in_with_scene_jump(&frame(&bright, 64, 32, stride), 0.5, None)
+                .1
+        );
+        assert!(
+            !detector
+                .detect_in_with_scene_jump(&frame(&bright, 64, 32, stride), 0.5, None)
+                .1
+        );
     }
 
     #[test]

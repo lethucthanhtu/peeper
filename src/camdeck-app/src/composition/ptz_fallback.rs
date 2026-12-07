@@ -298,6 +298,7 @@ mod tests {
                 Ok(vec![Preset {
                     id: PresetId::new("cloud-1"),
                     name: "Cổng".into(),
+                    position: None,
                 }])
             })
         }

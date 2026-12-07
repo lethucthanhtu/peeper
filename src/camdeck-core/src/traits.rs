@@ -248,10 +248,21 @@ impl PtzVelocity {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A device-reported PTZ position in ONVIF generic position space: `pan` and `tilt` in
+/// `-1.0..=1.0`, `zoom` in `0.0..=1.0` when the lens reports it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PtzPosition {
+    pub pan: f32,
+    pub tilt: f32,
+    pub zoom: Option<f32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
     pub id: PresetId,
     pub name: String,
+    /// Where the preset points, when the device reports it.
+    pub position: Option<PtzPosition>,
 }
 
 pub trait Ptz: Send + Sync {
@@ -267,6 +278,15 @@ pub trait Ptz: Send + Sync {
     fn goto_preset<'a>(&'a self, id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>>;
     /// Saves the current position as a new preset and returns its token.
     fn set_preset<'a>(&'a self, _name: Option<&'a str>) -> BoxFuture<'a, Result<PresetId, Error>> {
+        Box::pin(async {
+            Err(Error::NotSupported {
+                capability: crate::caps::CapabilityKind::Ptz,
+            })
+        })
+    }
+    /// The current pan/tilt/zoom position. `NotSupported` when the device does not report
+    /// a usable position.
+    fn position(&self) -> BoxFuture<'_, Result<PtzPosition, Error>> {
         Box::pin(async {
             Err(Error::NotSupported {
                 capability: crate::caps::CapabilityKind::Ptz,
@@ -419,6 +439,37 @@ mod tests {
         assert_eq!(v.tilt, -1.0);
         assert_eq!(v.zoom, 0.5);
         assert_eq!(PtzVelocity::clamped(f32::NAN, 0.0, 0.0).pan, 0.0);
+    }
+
+    struct BarePtz;
+
+    impl Ptz for BarePtz {
+        fn continuous_move(
+            &self,
+            _v: PtzVelocity,
+            _timeout: Duration,
+        ) -> BoxFuture<'_, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn stop(&self) -> BoxFuture<'_, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn presets(&self) -> BoxFuture<'_, Result<Vec<Preset>, Error>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn goto_preset<'a>(&'a self, _id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn position_defaults_to_not_supported() {
+        assert!(matches!(
+            BarePtz.position().await,
+            Err(Error::NotSupported {
+                capability: CapabilityKind::Ptz
+            })
+        ));
     }
 
     fn spec(secret: Option<&str>) -> DeviceSpec {

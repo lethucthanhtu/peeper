@@ -1,6 +1,6 @@
 # Device bugs, December 2026: preset area, SD card, talk
 
-Status: research and reverse engineering only. No production code was changed, no camera or vendor cloud was contacted, EZVIZ Studio was never run (its DLLs were read statically, nothing copied). Base: `main` 35c1166 (0.5.9). Date: 2026-12-06.
+Status: Item 1 steps 0-5 implemented (December 2026); steps 6-7 and the live check remain. Code changes use local tests/fakes only; no camera or vendor cloud was contacted, EZVIZ Studio was never run (its DLLs were read statically, nothing copied). Base research: `main` 35c1166 (0.5.9). Date: 2026-12-06.
 Tags: **Confirmed** (read in code, log or binary), **Inferred** (follows from evidence), **Guess** (needs a live check).
 Paths are relative to the repo root. Logs were read only through the masking grep helper; no serial, address, token or URL appears here.
 
@@ -25,6 +25,12 @@ Peeper's "current preset" is a **dead-reckoned guess**, set only by Peeper's own
 2. **Visual matching** of the live frame to a per-preset reference. This works for any brand and is the fallback when `GetStatus` is empty or absent.
 
 The fix needs a read-only owner live check (section 6) to choose between them. Until then a **safe interim** is cheap: when the whole picture jumps without a Peeper move, forget the preset so detection falls back to full frame (section 4, step 0).
+
+### Implementation status (December 2026)
+
+- Done: step 0 (scene jump without Peeper's own move clears the preset, `Msg::SceneJumped`, only on cameras whose position observer is running and never within 30 s of Peeper's own move); step 1 (`Ptz::position()`, `Preset.position`); step 2 (ONVIF `GetStatus`, `PTZPosition` kept in presets, one-time probe and session cache); step 3 (`ptz_observe.rs`: `resolve_preset`, two-poll `Stabilizer`, `Msg::PtzObserved` reducer rules; a position with only some pan/tilt axes never matches a preset); step 4 (`composition/ptz_observer.rs`: polls only live cameras with a positioned preset and a preset area or schedule; first read at once, then 10 s, 3 s for 30 s after Peeper's own move; `NotSupported` or an auth error stops it for the session; inside the 30 s own-move window only the goto target is reported; errors back off 30 s, 60 s, 5 min); step 5 tolerance rule.
+- Not done: `MoveStatus` is not exposed in core, so `moving_status_is_unknown` is not implemented (two stable polls stand in for it); no extra read on editor open or on a `GLOBAL_CHANGE` trip; the visual route (step 6) and the preset-combobox state (step 7). Preset positions are read with the preset list, so a preset re-saved in the vendor app keeps its old stored position (and is matched wrongly) until the tile reconnects and reloads its presets.
+- The owner must still run the consented, read-only live check in section 6 before H8c position matching counts as confirmed; the tolerance values stay **Guess** until then.
 
 ### 1. Root cause (Confirmed)
 

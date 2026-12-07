@@ -126,10 +126,12 @@ fn state_with_camera(root: &Path) -> (AppState, DeviceId) {
                 Preset {
                     id: PresetId::new("1"),
                     name: "Driveway".into(),
+                    position: None,
                 },
                 Preset {
                     id: PresetId::new("2"),
                     name: "Porch".into(),
+                    position: None,
                 },
             ],
         ),

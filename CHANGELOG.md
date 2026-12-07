@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The camera tile **More** menu has proper padding around its items, and its headings, switches, sliders and quick controls now line up with the action rows, so **Edit detection area…** no longer looks out of place.
 - In **Settings > MCP**, each Copy button now sits in the top-right corner of its snippet block, like a code block's copy button, and **Reveal**, **Copy token** and **Regenerate** no longer touch.
 - Orca can now connect to Peeper's MCP. Orca refused a server added by URL alone ("This app isn't supported yet"): it probes without a token, gets 401 and finds no OAuth sign-in. **Settings > MCP > Connect an AI app** now has an **Orca** setup to paste into Orca's **Add a server**, with the `Authorization: Bearer <token>` header (replace `<token>` with **Copy token**). Orca keeps the token in its own credential store. See `docs/mcp.md`.
+- Detection no longer keeps a preset-specific area after the camera is observed at another saved PTZ position or after an unexplained global scene jump. LAN ONVIF cameras that report position are observed without sending movement commands; unsupported positions remain unknown.
 
 ## [0.5.11] - 2026-12-07
 

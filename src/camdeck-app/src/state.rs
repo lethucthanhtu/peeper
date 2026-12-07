@@ -4,7 +4,7 @@
 //! composition root (`wiring::apply`) executes. It does no I/O. Secrets pass through
 //! as effects only and are never stored in the state.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -53,6 +53,10 @@ pub struct CameraView {
 
 /// Longest group name kept, in characters.
 pub const GROUP_MAX_CHARS: usize = 32;
+
+/// How long after Peeper's own move a large scene change is taken as that move settling.
+/// Matches the observer's fast-poll window.
+pub(crate) const OWN_MOVE_WINDOW: Duration = Duration::from_secs(30);
 
 /// A group name as saved: inner runs of blanks folded to one space, trimmed, at most
 /// [`GROUP_MAX_CHARS`] characters. `None` when nothing is left (no group).
@@ -480,6 +484,10 @@ pub enum Msg {
     Retry(DeviceId),
     EphemeralSecret(DeviceId, SecretString),
     Ptz(DeviceId, PtzCmd),
+    PtzObserved(DeviceId, PtzObservation),
+    /// Whether the camera's position is being polled (after a first good read) or no longer is.
+    PtzObserverActive(DeviceId, bool),
+    SceneJumped(DeviceId),
     Snapshot(DeviceId),
     /// Starts or stops recording a live tile.
     ToggleRecord(DeviceId),
@@ -750,6 +758,13 @@ pub enum Msg {
     ),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PtzObservation {
+    Preset(PresetId),
+    Elsewhere,
+    Unknown,
+}
+
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
 #[derive(Debug)]
 pub enum Effect {
@@ -991,9 +1006,13 @@ pub struct AppState {
     pub active_preset: HashMap<DeviceId, PresetId>,
     /// How many times each camera was moved; detection lets the picture settle after a change.
     pub ptz_moves: HashMap<DeviceId, u64>,
+    ptz_activity: HashMap<DeviceId, Instant>,
     /// The camera's `ptz_moves` when its scheduled goto was sent: a late "reached" counts only
     /// when no other move came in between.
     pending_scheduled: HashMap<DeviceId, u64>,
+    /// Cameras whose position is being polled: only there can a preset cleared by a scene jump
+    /// be found again.
+    pub(crate) ptz_observing: HashSet<DeviceId>,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -1058,7 +1077,9 @@ impl AppState {
             presets: HashMap::new(),
             active_preset: HashMap::new(),
             ptz_moves: HashMap::new(),
+            ptz_activity: HashMap::new(),
             pending_scheduled: HashMap::new(),
+            ptz_observing: HashSet::new(),
             playback: None,
             recordings: HashMap::new(),
             audio: AudioState::default(),
@@ -1205,6 +1226,11 @@ impl AppState {
                 self.active_preset.remove(id);
             }
         }
+    }
+
+    /// When Peeper last moved camera `id` by hand (move, point or goto), if it did.
+    pub fn last_own_move(&self, id: &DeviceId) -> Option<Instant> {
+        self.ptz_activity.get(id).copied()
     }
 
     /// The preset schedule saved for `id`, or an empty enabled schedule when absent.
@@ -1825,6 +1851,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.area_sync.forget(&id);
             state.active_preset.remove(&id);
             state.ptz_moves.remove(&id);
+            state.ptz_activity.remove(&id);
+            state.pending_scheduled.remove(&id);
+            state.ptz_observing.remove(&id);
             state.settings.live_quality.remove(id.as_str());
             state.settings.preset_schedules.remove(id.as_str());
             state.preset_scheduler.forget(&id);
@@ -1988,6 +2017,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 PtzCmd::Move(_) | PtzCmd::Point { .. } | PtzCmd::Goto(_)
             ) {
                 state.preset_scheduler.note_manual(&id);
+                state.ptz_activity.insert(id.clone(), Instant::now());
             }
             match &cmd {
                 PtzCmd::Goto(p) => state.note_move(&id, Some(p.clone())),
@@ -1997,6 +2027,47 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let mut fx = area_sync_schedule(state, &id);
             fx.push(Effect::Ptz(id, cmd));
             fx
+        }
+        Msg::PtzObserved(id, observed) => {
+            // Repeats of what is already known change nothing, so they bump no counter and
+            // schedule no area sync.
+            match observed {
+                PtzObservation::Preset(preset) if state.active_preset.get(&id) != Some(&preset) => {
+                    state.note_move(&id, Some(preset));
+                    area_sync_schedule(state, &id)
+                }
+                PtzObservation::Elsewhere if state.active_preset.contains_key(&id) => {
+                    state.note_move(&id, None);
+                    area_sync_schedule(state, &id)
+                }
+                PtzObservation::Preset(_) | PtzObservation::Elsewhere | PtzObservation::Unknown => {
+                    Vec::new()
+                }
+            }
+        }
+        Msg::PtzObserverActive(id, on) => {
+            if on {
+                state.ptz_observing.insert(id);
+            } else {
+                state.ptz_observing.remove(&id);
+            }
+            Vec::new()
+        }
+        Msg::SceneJumped(id) => {
+            // A large frame change may be a vendor-app move, but also an IR switch, an exposure
+            // change or a slow camera still turning after Peeper's own goto. Clear the preset
+            // only where polling can find it again, and never while our own move settles.
+            let recent_move = state
+                .ptz_activity
+                .get(&id)
+                .is_some_and(|at| at.elapsed() < OWN_MOVE_WINDOW);
+            if state.ptz_observing.contains(&id)
+                && !recent_move
+                && !state.pending_scheduled.contains_key(&id)
+            {
+                state.note_move(&id, None);
+            }
+            Vec::new()
         }
         Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
         Msg::ToggleRecord(id) => {
@@ -2404,6 +2475,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                         entry.push(Preset {
                             id: preset,
                             name: clean.unwrap_or_default(),
+                            position: None,
                         });
                     }
                 }
@@ -3155,6 +3227,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
                 let moves = state.ptz_moves.get(&due.device).copied().unwrap_or(0);
                 state.pending_scheduled.insert(due.device.clone(), moves);
+                // The scheduled travel is Peeper's own move: it must not read as a vendor-app one.
+                // The scheduler's manual hold is `note_manual`, so this does not pause it.
+                state
+                    .ptz_activity
+                    .insert(due.device.clone(), Instant::now());
                 fx.push(Effect::ScheduledGotoPreset {
                     device: due.device,
                     preset_number: due.preset,
@@ -5625,6 +5702,208 @@ mod tests {
         assert_eq!(st.detect_view(&id).area, None);
     }
 
+    #[test]
+    fn stable_position_observation_switches_the_active_area_only_on_change() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let (p1, p2) = (PresetId::new("1"), PresetId::new("2"));
+        set_area(&mut st, &id, &p1);
+        set_area(&mut st, &id, &p2);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let before = st.detect_view(&id).moves;
+
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(p1.clone())),
+        );
+        assert_eq!(st.detect_view(&id).moves, before);
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(p2.clone())),
+        );
+        assert_eq!(st.active_preset.get(&id), Some(&p2));
+        assert_eq!(st.detect_view(&id).area.as_deref(), Some(&left_half()));
+        assert_eq!(st.detect_view(&id).moves, before + 1);
+    }
+
+    #[test]
+    fn elsewhere_clears_the_mask_and_unknown_observation_changes_nothing() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let before = st.detect_view(&id).moves;
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Unknown),
+        );
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+        assert_eq!(st.detect_view(&id).moves, before);
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Elsewhere),
+        );
+        assert!(!st.active_preset.contains_key(&id));
+        assert_eq!(st.detect_view(&id).area, None);
+        assert_eq!(st.detect_view(&id).moves, before + 1);
+        // Repeats are idempotent: no active preset left, so Elsewhere is not a move.
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Elsewhere),
+        );
+        assert_eq!(st.detect_view(&id).moves, before + 1);
+    }
+
+    #[test]
+    fn observed_preset_change_schedules_area_sync() {
+        let id = DeviceId::lan("cam-1");
+        let (mut st, p1) = syncing(&id);
+        let p2 = PresetId::new("2");
+        set_area(&mut st, &id, &p2);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1)));
+        let moves = st.detect_view(&id).moves;
+
+        let fx = update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(p2.clone())),
+        );
+        assert!(
+            matches!(
+                fx.as_slice(),
+                [Effect::AreaSyncAfter(d, m, delay)]
+                    if d == &id && *m == moves + 1 && *delay == crate::area_sync::SETTLE
+            ),
+            "{fx:?}"
+        );
+        // The same observation again changes nothing, so nothing is scheduled.
+        let fx = update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(p2)),
+        );
+        assert!(fx.is_empty(), "{fx:?}");
+    }
+
+    #[test]
+    fn scene_jump_during_scheduled_goto_is_ignored() {
+        use time::macros::datetime;
+        let id = DeviceId::lan("a");
+        let mut st = state_with(&id);
+        schedule_at_07(&id, &mut st);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        let p1 = PresetId::new("1");
+        let _ = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 06:59:58 +07:00)),
+        );
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 07:00:05 +07:00)),
+        );
+        assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
+        // The goto counts as the camera's own move: the ticker speeds up, and the scheduler is
+        // not told a human moved it.
+        assert!(st.last_own_move(&id).is_some());
+
+        // The camera travels to the scheduled preset: the picture jumps, which is no news.
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.detect_view(&id).moves, 0);
+        // Still ignored while the goto is pending, even past the short window.
+        st.ptz_activity.remove(&id);
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.detect_view(&id).moves, 0);
+
+        update(&mut st, Msg::ScheduledPresetReached(id.clone(), p1.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+    }
+
+    /// Moves the camera's last own move into the past, beyond any settle window.
+    fn age_own_move(st: &mut AppState, id: &DeviceId, by: Duration) {
+        let at = Instant::now()
+            .checked_sub(by)
+            .expect("the clock is past the boot");
+        st.ptz_activity.insert(id.clone(), at);
+    }
+
+    #[test]
+    fn scene_jump_clears_stale_preset_but_not_after_a_recent_own_move() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let before = st.detect_view(&id).moves;
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+        assert_eq!(st.detect_view(&id).moves, before);
+
+        st.ptz_activity.remove(&id);
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert!(!st.active_preset.contains_key(&id));
+        assert_eq!(st.detect_view(&id).moves, before + 1);
+    }
+
+    /// Regression (QC P2): an IR switch or lightning on a camera whose position nobody polls
+    /// dropped the real preset's area until the next manual goto.
+    #[test]
+    fn scene_jump_without_a_running_observer_keeps_the_preset() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        st.ptz_activity.remove(&id);
+        let before = st.detect_view(&id).moves;
+
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+        assert!(st.detect_view(&id).area.is_some());
+        assert_eq!(st.detect_view(&id).moves, before);
+
+        // An observer that stopped (gave up, tile offline) cannot restore it either.
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(&mut st, Msg::PtzObserverActive(id.clone(), false));
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+    }
+
+    /// Regression (QC P2): a slow camera still turning after a goto, past the old 3 s guard.
+    #[test]
+    fn scene_jump_after_a_slow_or_scheduled_goto_is_ignored() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        let p1 = PresetId::new("1");
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        age_own_move(&mut st, &id, Duration::from_secs(10));
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1), "manual goto");
+
+        // A scheduled goto that was reached: the camera may still settle.
+        st.pending_scheduled.insert(id.clone(), st.ptz_moves[&id]);
+        update(&mut st, Msg::ScheduledPresetReached(id.clone(), p1.clone()));
+        age_own_move(&mut st, &id, Duration::from_secs(10));
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert_eq!(st.active_preset.get(&id), Some(&p1), "scheduled goto");
+
+        // Once the settle window is over, the jump is news again.
+        age_own_move(&mut st, &id, OWN_MOVE_WINDOW + Duration::from_secs(1));
+        update(&mut st, Msg::SceneJumped(id.clone()));
+        assert!(!st.active_preset.contains_key(&id));
+    }
+
+    #[test]
+    fn removing_a_camera_forgets_its_observer() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        assert!(st.ptz_observing.contains(&id));
+        update(&mut st, Msg::RemoveCamera(id.clone()));
+        assert!(!st.ptz_observing.contains(&id));
+    }
+
     /// Regression: a manual goto that failed left its preset active, so the preset's area was
     /// used on a picture that never got there.
     #[test]
@@ -5917,10 +6196,15 @@ mod tests {
         assert_eq!(st.active_preset.get(&id), None);
         assert!(st.preset_area(&id, &p2).is_some());
         update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p2)));
+        assert!(st.last_own_move(&id).is_some());
         update(&mut st, Msg::RemoveCamera(id.clone()));
         assert!(st.settings.preset_areas.is_empty());
         assert!(st.active_preset.is_empty());
         assert!(st.ptz_moves.is_empty());
+        assert!(
+            st.last_own_move(&id).is_none(),
+            "the activity stamp goes too"
+        );
     }
 
     #[test]

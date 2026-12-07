@@ -15,8 +15,8 @@ use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore};
 use camdeck_core::source::{RtspUrl, SourceDescriptor};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
-    BoxFuture, DetectionAreas, Device, DeviceSpec, Image, LiveStream, Preset, Ptz, PtzVelocity,
-    Snapshot, StreamSession,
+    BoxFuture, DetectionAreas, Device, DeviceSpec, Image, LiveStream, Preset, Ptz, PtzPosition,
+    PtzVelocity, Snapshot, StreamSession,
 };
 use url::Url;
 
@@ -673,6 +673,13 @@ impl Ptz for LanDevice {
         Box::pin(async move {
             let (client, token) = self.ptz_target().await?;
             client.set_preset(&token, name).await
+        })
+    }
+
+    fn position(&self) -> BoxFuture<'_, Result<PtzPosition, Error>> {
+        Box::pin(async move {
+            let (client, token) = self.ptz_target().await?;
+            client.ptz_position(&token).await
         })
     }
 

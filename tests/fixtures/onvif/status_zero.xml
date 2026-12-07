@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Recorded-shape ONVIF PTZ GetStatus response of a node that always reports 0,0. -->
+<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl">
+<env:Body>
+<tptz:GetStatusResponse>
+<tptz:PTZStatus>
+<tt:Position><tt:PanTilt x="0" y="0"/></tt:Position>
+<tt:MoveStatus><tt:PanTilt>IDLE</tt:PanTilt></tt:MoveStatus>
+</tptz:PTZStatus>
+</tptz:GetStatusResponse>
+</env:Body>
+</env:Envelope>

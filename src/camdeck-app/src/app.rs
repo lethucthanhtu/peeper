@@ -312,6 +312,7 @@ impl CamDeckApp {
         }
         self.rt
             .set_schedules_active(self.state.has_enabled_preset_schedule());
+        crate::wiring::sync_ptz_observers(&self.state, &mut self.rt);
         self.rt.eco.store(
             self.state.settings.eco,
             std::sync::atomic::Ordering::Relaxed,

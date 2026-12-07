@@ -173,6 +173,13 @@ pub fn get_presets(profile: &str) -> String {
     )
 }
 
+pub fn get_status(profile: &str) -> String {
+    format!(
+        r#"<tptz:GetStatus xmlns:tptz="{PTZ_NS}"><tptz:ProfileToken>{}</tptz:ProfileToken></tptz:GetStatus>"#,
+        xml_escape(profile)
+    )
+}
+
 pub fn goto_preset(profile: &str, preset: &PresetId) -> String {
     format!(
         r#"<tptz:GotoPreset xmlns:tptz="{PTZ_NS}"><tptz:ProfileToken>{}</tptz:ProfileToken><tptz:PresetToken>{}</tptz:PresetToken></tptz:GotoPreset>"#,
@@ -229,6 +236,15 @@ mod tests {
         assert!(s1.contains("<tt:Protocol>RTSP</tt:Protocol>"));
         assert!(get_snapshot_uri("P&1", false).contains("P&amp;1"));
         assert!(get_snapshot_uri("P", true).contains("tr2:GetSnapshotUri"));
+    }
+
+    #[test]
+    fn get_status_body_matches_fixture() {
+        assert_eq!(
+            get_status("Profile_1"),
+            r#"<tptz:GetStatus xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl"><tptz:ProfileToken>Profile_1</tptz:ProfileToken></tptz:GetStatus>"#
+        );
+        assert!(get_status("a<b").contains("<tptz:ProfileToken>a&lt;b</tptz:ProfileToken>"));
     }
 
     #[test]

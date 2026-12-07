@@ -1692,10 +1692,12 @@ mod tests {
             Preset {
                 id: PresetId::new("1"),
                 name: "Gate".into(),
+                position: None,
             },
             Preset {
                 id: PresetId::new("3"),
                 name: "Yard".into(),
+                position: None,
             },
         ];
         assert_eq!(resolve_preset_id(&numeric, 3), Some(PresetId::new("3")));
@@ -1707,10 +1709,12 @@ mod tests {
             Preset {
                 id: PresetId::new("home-tok"),
                 name: "Home".into(),
+                position: None,
             },
             Preset {
                 id: PresetId::new("drive-tok"),
                 name: "Driveway".into(),
+                position: None,
             },
         ];
         // Opaque tokens carry no number: a list position is inference, so nothing resolves.
@@ -1722,10 +1726,12 @@ mod tests {
             Preset {
                 id: PresetId::new("home-tok"),
                 name: "Home".into(),
+                position: None,
             },
             Preset {
                 id: PresetId::new("2"),
                 name: "Two".into(),
+                position: None,
             },
         ];
         assert_eq!(resolve_preset_id(&mixed, 2), Some(PresetId::new("2")));

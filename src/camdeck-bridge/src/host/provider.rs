@@ -1529,6 +1529,7 @@ impl Ptz for BridgeDevice {
                 .map(|p| Preset {
                     id: PresetId::new(p.id),
                     name: p.name,
+                    position: None,
                 })
                 .collect())
         })

@@ -6,13 +6,13 @@ use std::time::Duration;
 use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::Error;
 use camdeck_core::ids::PresetId;
-use camdeck_core::traits::{BoxFuture, Preset, PtzVelocity};
+use camdeck_core::traits::{BoxFuture, Preset, PtzPosition, PtzVelocity};
 use tokio::sync::{mpsc, oneshot};
 use url::Url;
 
 use super::OnvifClient;
 use super::device::is_fatal;
-use super::parse::{parse_presets, parse_set_preset, parse_zoom_support};
+use super::parse::{PtzStatus, parse_presets, parse_set_preset, parse_status, parse_zoom_support};
 use super::soap;
 
 const NO_PTZ: Error = Error::NotSupported {
@@ -83,8 +83,47 @@ impl OnvifClient {
             .map(|p| Preset {
                 id: p.id,
                 name: p.name,
+                position: p.position,
             })
             .collect())
+    }
+
+    /// One `GetStatus` call, without the session cache. A body without a position is a
+    /// protocol error.
+    pub async fn get_status(&self, profile: &str) -> Result<PtzStatus, Error> {
+        let bytes = self.ptz_call(&soap::get_status(profile)).await?;
+        parse_status(&bytes)
+            .ok_or_else(|| Error::Protocol("GetStatusResponse has no position".into()))
+    }
+
+    /// The current PTZ position. The first call probes `GetStatus` once: a numeric
+    /// position that is not a constant 0,0 marks the node as usable, anything else
+    /// (fault, empty body, constant 0,0) caches "no position" for the session so an
+    /// unsupported camera is never asked again and answers `NotSupported`. Timeouts,
+    /// offline and auth errors are not cached.
+    pub async fn ptz_position(&self, profile: &str) -> Result<PtzPosition, Error> {
+        let mut probed = None;
+        let usable = self
+            .ptz_position
+            .get_or_try_init(|| async {
+                match self.get_status(profile).await {
+                    Ok(status) if !status.is_constant_zero() => {
+                        probed = Some(status.position);
+                        Ok(true)
+                    }
+                    Ok(_) => Ok(false),
+                    Err(e) if is_fatal(&e) => Err(e),
+                    Err(_) => Ok(false),
+                }
+            })
+            .await?;
+        if !*usable {
+            return Err(NO_PTZ);
+        }
+        match probed {
+            Some(position) => Ok(position),
+            None => self.get_status(profile).await.map(|status| status.position),
+        }
     }
 
     pub async fn goto_preset(&self, profile: &str, preset: &PresetId) -> Result<(), Error> {
