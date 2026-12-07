@@ -1,6 +1,6 @@
 # Device bugs, December 2026: preset area, SD card, talk
 
-Status: implementation in progress for Item 1 steps 0-5. Code changes use local tests/fakes only; no camera or vendor cloud was contacted, EZVIZ Studio was never run (its DLLs were read statically, nothing copied). Base research: `main` 35c1166 (0.5.9). Date: 2026-12-06.
+Status: Item 1 steps 0-5 implemented (December 2026); steps 6-7 and the live check remain. Code changes use local tests/fakes only; no camera or vendor cloud was contacted, EZVIZ Studio was never run (its DLLs were read statically, nothing copied). Base research: `main` 35c1166 (0.5.9). Date: 2026-12-06.
 Tags: **Confirmed** (read in code, log or binary), **Inferred** (follows from evidence), **Guess** (needs a live check).
 Paths are relative to the repo root. Logs were read only through the masking grep helper; no serial, address, token or URL appears here.
 
@@ -28,9 +28,9 @@ The fix needs a read-only owner live check (section 6) to choose between them. U
 
 ### Implementation status (December 2026)
 
-- Implemented: core PTZ position API, ONVIF status/preset-position parsing and session capability probe; pure position matching helpers; reducer messages and scene-jump signal; polling ticker is being integrated.
-- Not implemented: visual matching route (step 6) and preset-combobox state (step 7).
-- Validation and exact follow-ups are recorded in the work report; the owner must still run the consented, read-only live check in section 6 before treating H8c position matching as confirmed.
+- Done: step 0 (scene jump without Peeper's own move clears the preset, `Msg::SceneJumped`); step 1 (`Ptz::position()`, `Preset.position`); step 2 (ONVIF `GetStatus`, `PTZPosition` kept in presets, one-time probe and session cache); step 3 (`ptz_observe.rs`: `resolve_preset`, two-poll `Stabilizer`, `Msg::PtzObserved` reducer rules; a position with only some pan/tilt axes never matches a preset); step 4 (`composition/ptz_observer.rs`: polls only live cameras with a positioned preset and a preset area or schedule; first read at once, then 10 s, 3 s for 30 s after Peeper's own move; `NotSupported` stops it for the session; errors back off 30 s, 60 s, 5 min); step 5 tolerance rule.
+- Not done: `MoveStatus` is not exposed in core, so `moving_status_is_unknown` is not implemented (two stable polls stand in for it); no extra read on editor open or on a `GLOBAL_CHANGE` trip; the visual route (step 6) and the preset-combobox state (step 7).
+- The owner must still run the consented, read-only live check in section 6 before H8c position matching counts as confirmed; the tolerance values stay **Guess** until then.
 
 ### 1. Root cause (Confirmed)
 
