@@ -13,6 +13,33 @@ use crate::proto::message::RpcError;
 /// Used when a `RateLimited` error carries no usable `retryAfterMs`.
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(1);
 
+/// Longest bridge error message kept; the rest is dropped.
+const MAX_MESSAGE: usize = 200;
+/// Longest vendor error code kept.
+const MAX_CODE: usize = 64;
+
+/// Bridge error text is untrusted and ends up in logs and the UI: words that look like a URL,
+/// a `key=value` pair, an address, a path or a long token are replaced and the text is capped.
+fn log_safe(text: &str, max: usize) -> String {
+    text.split_whitespace()
+        .map(|w| if sensitive(w) { "[…]" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max)
+        .collect()
+}
+
+fn sensitive(word: &str) -> bool {
+    let digits = word.chars().filter(char::is_ascii_digit).count();
+    let letters = word.chars().filter(|c| c.is_alphabetic()).count();
+    word.contains("://")
+        || word.contains(['@', '\\', '='])
+        || (word.matches('.').count() >= 3 && digits >= 4)
+        || word.matches(':').count() >= 2
+        || (digits > 0 && letters > 0 && digits + letters >= 8)
+}
+
 /// Maps a bridge error reply for `method` to the cross-seam error (arch §7.1 table).
 ///
 /// −32601 is never a protocol violation: the bridge simply lacks the capability that the
@@ -46,13 +73,16 @@ pub fn map_rpc_error(e: &RpcError, method: &str) -> Error {
         codes::VENDOR => Error::Vendor {
             code: field("vendorCode")
                 .map(|v| match v {
-                    Value::String(s) => s.clone(),
-                    other => other.to_string(),
+                    Value::String(s) => s.chars().take(MAX_CODE).collect(),
+                    other => other.to_string().chars().take(MAX_CODE).collect(),
                 })
                 .unwrap_or_default(),
-            message: field("vendorMessage")
-                .and_then(Value::as_str)
-                .map_or_else(|| e.message.clone(), str::to_owned),
+            message: log_safe(
+                field("vendorMessage")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&e.message),
+                MAX_MESSAGE,
+            ),
         },
         codes::INCOMPATIBLE => Error::Incompatible {
             supported: field("supported")
@@ -66,9 +96,9 @@ pub fn map_rpc_error(e: &RpcError, method: &str) -> Error {
                 .unwrap_or_default(),
         },
         codes::PARSE_ERROR | codes::INVALID_REQUEST | codes::INVALID_PARAMS => {
-            Error::Protocol(format!("{method}: {}", e.message))
+            Error::Protocol(format!("{method}: {}", log_safe(&e.message, MAX_MESSAGE)))
         }
-        _ => Error::Internal(format!("{method}: {}", e.message)),
+        _ => Error::Internal(format!("{method}: {}", log_safe(&e.message, MAX_MESSAGE))),
     }
 }
 
@@ -227,5 +257,33 @@ mod tests {
             Error::Internal(_)
         ));
         assert!(matches!(map_rpc_error(&err(-1), "x"), Error::Internal(_)));
+    }
+
+    fn shown(e: &Error) -> String {
+        format!("{e} {e:?}")
+    }
+
+    #[test]
+    fn rpc_error_text_is_redacted_and_capped() {
+        let nasty = "failed token=FAKE-TOKEN-123 at https://example.invalid/x?sig=abc end";
+        for code in [-32050, -32600, -32099] {
+            let mut e = RpcError::new(code, nasty);
+            if code == -32050 {
+                e.data = Some(json!({"vendorMessage": nasty, "vendorCode": "E-1"}));
+            }
+            let text = shown(&map_rpc_error(&e, "stream.open"));
+            assert!(!text.contains("FAKE-TOKEN-123"), "{code}: {text}");
+            assert!(!text.contains("example.invalid"), "{code}: {text}");
+            assert!(!text.contains("sig=abc"), "{code}: {text}");
+            assert!(text.contains("failed"), "{code}: {text}");
+        }
+        let long = "x".repeat(10_000);
+        let e = map_rpc_error(&RpcError::new(-32099, long.as_str()), "x");
+        assert!(shown(&e).len() < 600, "{}", shown(&e).len());
+        let e = RpcError {
+            data: Some(json!({"vendorCode": long})),
+            ..err(-32050)
+        };
+        assert!(shown(&map_rpc_error(&e, "x")).len() < 600);
     }
 }
