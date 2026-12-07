@@ -596,6 +596,29 @@ async fn devices_stop_at_the_page_cap() {
     assert_eq!(requests(&server).await.len(), 50);
 }
 
+/// A JSON reply past the API cap is refused instead of buffered whole.
+#[tokio::test]
+async fn json_reply_over_the_api_cap_is_refused() {
+    let server = MockServer::start().await;
+    let pad = "a".repeat((4 << 20) + 1);
+    mount(
+        &server,
+        "GET",
+        "/v3/userdevices/v1/resources/pagelist",
+        json_reply(json!({
+            "meta": {"code": 200},
+            "page": {"hasNext": false},
+            "deviceInfos": [],
+            "pad": pad
+        })),
+    )
+    .await;
+
+    let err = expect_err(api(&server).devices(&session()).await);
+
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+}
+
 #[tokio::test]
 async fn session_with_a_foreign_api_domain_sends_nothing() {
     let server = MockServer::start().await;
