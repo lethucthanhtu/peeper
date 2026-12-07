@@ -736,6 +736,7 @@ pub mod radius {
 /// Type scale, in points (Segoe UI).
 pub mod text {
     pub const CAPTION: f32 = 11.5;
+    pub const MONO: f32 = 12.0;
     pub const BODY_SM: f32 = 12.5;
     pub const BODY: f32 = 14.0;
     pub const TITLE: f32 = 16.0;
@@ -2319,7 +2320,7 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
         (TextStyle::Heading, font(text::HEADING)),
         (
             TextStyle::Monospace,
-            FontId::new(12.0, FontFamily::Monospace),
+            FontId::new(text::MONO, FontFamily::Monospace),
         ),
     ]
     .into();

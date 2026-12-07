@@ -184,7 +184,7 @@ const RULE_W: f32 = space::MD;
 /// The fill of a tool while it is on: REC turns red, the others a light glass.
 pub fn tool_on_fill(t: Tool) -> egui::Color32 {
     match t {
-        Tool::Record => color::RECORDING,
+        Tool::Record => theme::dark().danger_fill,
         _ => color::FULLSCREEN_TOOL_ON,
     }
 }
@@ -354,7 +354,7 @@ fn top_bar(ui: &mut egui::Ui, rect: Rect, top: &TopInfo<'_>) -> Vec<Msg> {
     let clock = clock_now();
     let clock_galley =
         ui.painter()
-            .layout_no_wrap(clock, egui::FontId::monospace(text::BODY), color::TEXT);
+            .layout_no_wrap(clock, egui::FontId::monospace(text::MONO), color::TEXT);
     let exit_w = theme::size::ICON_BUTTON;
     let right_w = clock_galley.size().x + space::MD + exit_w;
     let right = Rect::from_min_max(egui::pos2(inner.max.x - right_w, inner.min.y), inner.max);
@@ -446,10 +446,11 @@ pub fn chip_list(top: &TopInfo<'_>) -> Vec<TopChip> {
         });
     }
     if let Some(elapsed) = top.recording {
+        let dark = theme::dark();
         out.push(TopChip {
             text: format!("REC {}", i18n::record_elapsed(elapsed)),
-            fg: color::TEXT,
-            bg: color::RECORDING,
+            fg: dark.on_danger,
+            bg: dark.danger_fill,
             dot: None,
         });
     }
@@ -907,7 +908,7 @@ mod tests {
 
     #[test]
     fn rec_turns_red_while_recording_and_the_other_tools_a_light_glass() {
-        assert_eq!(tool_on_fill(Tool::Record), color::RECORDING);
+        assert_eq!(tool_on_fill(Tool::Record), theme::dark().danger_fill);
         for t in [
             Tool::Snapshot,
             Tool::Mic,
@@ -917,6 +918,23 @@ mod tests {
         ] {
             assert_eq!(tool_on_fill(t), color::FULLSCREEN_TOOL_ON, "{t:?}");
         }
+    }
+
+    #[test]
+    fn rec_tool_fill_meets_wcag_aa_contrast() {
+        let dark = theme::dark();
+        let fill = tool_on_fill(Tool::Record);
+        assert_eq!(fill, dark.danger_fill);
+        let on_danger_ratio = theme::contrast(dark.on_danger, fill);
+        assert!(
+            on_danger_ratio >= 4.5,
+            "on_danger on REC fill contrast {on_danger_ratio:.2} < 4.5"
+        );
+        let text_ratio = theme::contrast(dark.text, fill);
+        assert!(
+            text_ratio >= 4.5,
+            "dark text on REC fill contrast {text_ratio:.2} < 4.5"
+        );
     }
 
     #[test]
@@ -974,6 +992,82 @@ mod tests {
     fn clock_pads_to_two_digits() {
         assert_eq!(clock_text(7, 5, 9), "07:05:09");
         assert_eq!(clock_text(23, 59, 0), "23:59:00");
+    }
+
+    #[test]
+    fn top_bar_clock_uses_monospace_mono_size() {
+        fn visit_galleys(shape: &egui::Shape, f: &mut impl FnMut(&egui::Galley)) {
+            match shape {
+                egui::Shape::Text(t) => f(&t.galley),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| visit_galleys(s, f)),
+                _ => {}
+            }
+        }
+        fn is_clock(s: &str) -> bool {
+            let b = s.as_bytes();
+            b.len() == 8
+                && b[2] == b':'
+                && b[5] == b':'
+                && [0, 1, 3, 4, 6, 7].iter().all(|&i| b[i].is_ascii_digit())
+        }
+        let info = TopInfo {
+            slot: 0,
+            name: "Gate",
+            state: TileState::Live,
+            resolution: None,
+            recording: None,
+        };
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, TOP_H));
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 200.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            top_bar(ui, rect, &info);
+        });
+        out.textures_delta.clear();
+        let mut clock_font = None;
+        for s in &out.shapes {
+            visit_galleys(&s.shape, &mut |g| {
+                if is_clock(g.text()) {
+                    clock_font = g.job.sections.first().map(|sec| sec.format.font_id.clone());
+                }
+            });
+        }
+        assert_eq!(
+            clock_font,
+            Some(egui::FontId::monospace(text::MONO)),
+            "fullscreen top bar clock must use FontId::monospace(text::MONO) (12.0)"
+        );
+    }
+
+    #[test]
+    fn rec_chip_uses_danger_fill_and_meets_wcag_aa_contrast() {
+        let dark = theme::dark();
+        let top = TopInfo {
+            slot: 0,
+            name: "Gate",
+            state: TileState::Live,
+            resolution: Some("1080p".into()),
+            recording: Some(Duration::from_secs(75)),
+        };
+        let chips = chip_list(&top);
+        let rec = chips
+            .iter()
+            .find(|c| c.text.starts_with("REC "))
+            .expect("REC chip present while recording");
+        assert_eq!(rec.fg, dark.on_danger);
+        assert_eq!(rec.bg, dark.danger_fill);
+        let ratio = theme::contrast(rec.fg, rec.bg);
+        assert!(
+            ratio >= 4.5,
+            "REC chip contrast {ratio:.2} must meet WCAG AA (>= 4.5)"
+        );
     }
 
     #[test]
