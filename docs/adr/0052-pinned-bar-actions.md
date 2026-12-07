@@ -1,4 +1,4 @@
-# ADR-0051: Pin More-menu actions to the hover bar
+# ADR-0052: Pin More-menu actions to the hover bar
 
 - Status: Accepted
 - Date: 2026-12-07
