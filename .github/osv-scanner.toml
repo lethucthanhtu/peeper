@@ -1,0 +1,22 @@
+# Reviewed OSV-Scanner exceptions (ADR-0055). Each one needs a reason and a date to look again.
+# These are "unmaintained" notices, not vulnerabilities; cargo audit reports them as warnings.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-03-01
+reason = "zvariant is unmaintained. Only on the Linux AT-SPI path of accesskit (eframe); not built for Windows."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-03-01
+reason = "zbus_names is unmaintained. Only on the Linux AT-SPI path of accesskit (eframe); not built for Windows."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-03-01
+reason = "zvariant_derive is unmaintained. Only on the Linux AT-SPI path of accesskit (eframe); not built for Windows."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+ignoreUntil = 2027-03-01
+reason = "basic-toml is unmaintained; no fixed version. Used by askama (UniFFI binding generation) at build time on config files from this repository."

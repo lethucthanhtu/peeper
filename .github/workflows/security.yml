@@ -1,0 +1,68 @@
+# Code scanning (ADR-0055): CodeQL for the Rust code and the workflows, and OSV-Scanner for the
+# lockfiles. Results go to the repository's Security tab. Every action is pinned to a commit SHA.
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays, so new advisories show up even when nobody pushes.
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  codeql:
+    name: codeql (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # build-mode none: CodeQL reads the source without compiling, so the Windows-only
+        # crates do not need a Windows runner or FFmpeg.
+        language: [rust, actions]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialise CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Analyse
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+
+  # The lockfiles of the main workspace and the 32-bit helper. The Android build has no Gradle
+  # lockfile and the iOS app no Package.resolved yet, so there is nothing to scan there.
+  # Reviewed exceptions with reasons are in .github/osv-scanner.toml.
+  osv-scanner:
+    name: osv-scanner
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      scan-args: |-
+        --config=.github/osv-scanner.toml
+        --lockfile=Cargo.lock
+        --lockfile=helpers/ezviz-cas/Cargo.lock
+      # A pull request from a fork gets a read-only token and cannot upload results.
+      upload-sarif: ${{ github.event_name != 'pull_request' }}
