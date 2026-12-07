@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Fuzzing for the parsers of untrusted input: a `fuzz/` cargo-fuzz project with eleven targets and a deterministic corpus test per parser that runs on stable. It found and fixed a panic on a non-ASCII record time from the EZVIZ cloud.
+
 ## [0.5.13] - 2026-12-07
 
 ### Fixed
