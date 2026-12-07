@@ -23,7 +23,7 @@ Evidence tags used throughout:
 | Bridge protocol & schema | `docs/bridge-protocol.md:264, 468, 479`; `src/camdeck-bridge/src/proto/methods.rs:358-360, 1198-1200, 1414`; `src/camdeck-bridge/schema/camdeck-bridge-1.schema.json` | `ControlCaps.imageFlip: bool`, `SettingKey::ImageFlip` (`"imageFlip"`, `ValueType::Switch`), and additive `SettingResult.unverified: bool` (currently always `false`). |
 | Bridge host | `src/camdeck-bridge/src/host/provider.rs:907, 936, 1016-1022, 1047-1056` | Maps `QuickControl::ImageFlip` <-> `SettingKey::ImageFlip` and enforces `caps.image_flip` (`Error::NotSupported` before RPC). |
 | EZVIZ bridge | `src/camdeck-bridge-ezviz/src/api/wire.rs:446-461`; `src/camdeck-bridge-ezviz/src/api/http/controls.rs:25-26, 250-264, 485-506`; `src/camdeck-bridge-ezviz/src/controls.rs:280-288, 381-401`; `src/camdeck-bridge-ezviz/src/devices.rs:105` | Sets `image_flip = true` if `supportExt["37"] > 0` (`SupportMirrorCenter`) or `FEATURE_INFO.*.Video.VideoAdjustment.ImageFlip.enabled` exists. Writes via IoT `PUT /v3/iot-feature/feature/{SERIAL}/Video/1/VideoAdjustment/ImageFlip` when `image_flip_iot` is present, else falls back to legacy `PUT /v3/basics/v1/devices/{serial}/1/CENTER/mirror` guarded by an in-memory `Latched.flipped` boolean. |
-| Imou bridge | `src/camdeck-bridge-imou/src/devices.rs:111`; `src/camdeck-bridge-imou/src/rpc.rs:111-136`; `src/camdeck-bridge-imou/src/api/client.rs:544-588, 600-735` | Hardcodes `image_flip: false`, omits `"imageFlip"` from `initialize` capabilities, and returns `Err(ApiError::NotSupported)` for `SettingKey::ImageFlip`. |
+| Imou bridge | `src/camdeck-bridge-imou/src/devices.rs:111`; `src/camdeck-bridge-imou/src/rpc.rs:111-136`; `src/camdeck-bridge-imou/src/api/client.rs:544-588, 600-735` | Historical (pre-Phase 2): hardcoded `image_flip: false`, omitted `"imageFlip"` from `initialize` capabilities and returned `Err(ApiError::NotSupported)` for `SettingKey::ImageFlip`. Phase 2 (2026-12-06) implemented `FrameReverse` support. |
 | LAN / ONVIF provider | `src/camdeck-lan/src/device.rs`; `src/camdeck-lan/src/onvif/` | No `QuickControls` implementation (`image_flip: false`); no ONVIF `Rotate` SOAP calls. LAN tiles borrow `quick_controls` from a serial-matched cloud twin (`src/camdeck-app/src/composition/quick.rs:57-85`). |
 | Desktop UI & state | `src/camdeck-app/src/ui/audio.rs:240-245`; `src/camdeck-app/src/ui/quick.rs:73-91`; `src/camdeck-app/src/quick.rs:18-196`; `src/camdeck-app/src/ui/tile.rs:1287` | Flip appears in the tile's **More** menu (`ui/quick.rs:80`). Purely camera-side RPC; no local UV/software flip exists. |
 
@@ -46,8 +46,8 @@ Evidence tags used throughout:
    `PUT /v3/basics/v1/devices/{serial}/1/CENTER/mirror` came from `pyEzvizApi` and has never been sent to the owner's H8c (`docs/recon/ezviz-quick-controls.md:3`). EZVIZ Studio itself has zero HTTP flip endpoints in `LibDataAccess.dll` and instead sends CAS `DisplayCtrl` XML (`0x3466`/`0x2036`). Whether H8c firmware accepts `/v3/basics/v1/devices/{serial}/1/CENTER/mirror` or requires IoT `Video_1` / CAS `DisplayCtrl` is unproven until the live check runs.
 5. **UI click race (`src/camdeck-app/src/ui/quick.rs:80`) — Verified code.**  
    Quick-control buttons pass `enabled = true` even while `state.quick.busy(id, c)` is `true`. On a stateless toggle endpoint, a double-click while the first request is in flight fires two toggles that cancel each other out.
-6. **Imou and pure-LAN cameras are unimplemented — Verified code.**  
-   Imou hardcodes `image_flip: false` (`src/camdeck-bridge-imou/src/devices.rs:111`), and pure-LAN/ONVIF devices have no `QuickControls` implementation.
+6. **Pure-LAN cameras are unimplemented — Verified code.**  
+   Pure-LAN/ONVIF devices have no `QuickControls` implementation. (Imou was unimplemented when this was written; Phase 2 added `FrameReverse` support.)
 
 ---
 
@@ -184,3 +184,14 @@ Phase 1 (steps 1–3) and Phase 2 (plus §5 items 1–4) are implemented; Phase 
    - Open **More** menu and confirm `frameReverseStatus` matches the camera's real orientation, then toggle Flip on and back off via `modifyFrameReverseStatus`.
 4. **ONVIF capability probe (optional, read-only, if Phase 4 is pursued):**
    - Send ONVIF `GetVideoSourceConfigurations` + `GetVideoSourceConfigurationOptions` to H8c port 80 and check whether `Extension.Rotate` lists `180`.
+
+---
+
+## 7. 0.5.11 live failure on the H8c (2026-12-07)
+
+The owner clicked Flip on the real H8c in 0.5.11. The IoT write returned HTTP 200 with `meta.code 400 "Incorrect request parameter."`, and the `msgDetail` was not logged.
+
+- **Likely cause (hypothesis, unverified live):** the IoT `VideoAdjustment.ImageFlip` feature takes `enabled` (bool) and `imageFlipStyle` (`LEFTRIGHT`, `UPDOWN`, `CENTER`, `AUTO`). We sent only `enabled`.
+- **Fix:** send `imageFlipStyle` (the device's own read-back style, else `CENTER`); on a vendor `400` from the IoT write, try the legacy `/CENTER/mirror` once (latched, unverified, no loop); log a masked `msgDetail` on every refusal. Details: [ezviz-flip-mirror.md](../recon/ezviz-flip-mirror.md) section 6.
+- **Imou:** `DV1019` and `DV1026` now map to `NotSupported`.
+- **Live check (owner):** click Flip once on the H8c tile with the feed visible, then read the bridge log for `cloud call refused`, `image flip written` and `image flip iot refused, trying legacy`. Click again to confirm the picture returns upright.
