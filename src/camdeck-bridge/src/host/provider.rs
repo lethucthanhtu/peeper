@@ -473,24 +473,34 @@ impl Inner {
 
     /// `account.credentialsUpdated`: store the new secrets under the account's refs.
     async fn credentials_updated(&self, update: CredentialsUpdated) -> Result<(), Error> {
-        let refs = self
-            .store_credentials(&update.account_id, update.credentials)
-            .await?;
-        let existing = self
+        // The bridge is untrusted: only an account this app tracks may get secret-store entries,
+        // and one update stays small, so a bridge cannot fill the store with made-up entries.
+        let Some(mut meta) = self
             .accounts
             .accounts(&self.bridge_id)
             .into_iter()
-            .find(|a| a.account_id == update.account_id);
-        if let Some(mut meta) = existing {
-            let before = meta.credential_refs.len();
-            for r in refs {
-                if !meta.credential_refs.contains(&r) {
-                    meta.credential_refs.push(r);
-                }
+            .find(|a| a.account_id == update.account_id)
+        else {
+            return Err(Error::Protocol(
+                "bridge updated credentials of an unknown account".into(),
+            ));
+        };
+        if update.credentials.len() > MAX_CREDENTIAL_KEYS {
+            return Err(Error::Protocol(
+                "bridge sent too many credential keys".into(),
+            ));
+        }
+        let refs = self
+            .store_credentials(&update.account_id, update.credentials)
+            .await?;
+        let before = meta.credential_refs.len();
+        for r in refs {
+            if !meta.credential_refs.contains(&r) {
+                meta.credential_refs.push(r);
             }
-            if meta.credential_refs.len() != before {
-                self.accounts.save_account(&self.bridge_id, meta)?;
-            }
+        }
+        if meta.credential_refs.len() != before {
+            self.accounts.save_account(&self.bridge_id, meta)?;
         }
         Ok(())
     }
@@ -618,6 +628,10 @@ fn ended_event(id: SessionId, reason: Option<&str>) -> ProviderEvent {
 
 /// Longest account id or credential key accepted from a bridge.
 const MAX_REF_PART: usize = 128;
+
+/// Most credential keys one `account.credentialsUpdated` may carry. The bridges send 4 at most
+/// (EZVIZ session, refresh session, API domain, feature code).
+const MAX_CREDENTIAL_KEYS: usize = 16;
 
 /// True when `part` is safe as one segment of `bridge/<bridge>/<account>/<key>`: not empty,
 /// not too long, no separators or control characters, not `.` or `..`.
@@ -2514,6 +2528,69 @@ mod tests {
                 .store_credentials("me@example.invalid", creds("token"))
                 .await
                 .is_ok()
+        );
+    }
+
+    fn update(account: &str, credentials: BTreeMap<String, SecretValue>) -> CredentialsUpdated {
+        CredentialsUpdated {
+            account_id: account.to_owned(),
+            credentials,
+            r#ref: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn credentials_updated_for_an_unknown_account_stores_nothing() {
+        let rig = rig();
+        let r = rig
+            .provider
+            .inner
+            .credentials_updated(update("made-up", creds("token")))
+            .await;
+        assert!(matches!(r, Err(Error::Protocol(_))), "{r:?}");
+        assert!(rig.store.sets.lock().unwrap().is_empty());
+        assert!(rig.accounts.accounts("fake").is_empty());
+    }
+
+    #[tokio::test]
+    async fn credentials_updated_with_too_many_keys_stores_nothing() {
+        let rig = rig();
+        save_account(&rig, "acc-1", &[]);
+        let many: BTreeMap<String, SecretValue> = (0..=MAX_CREDENTIAL_KEYS)
+            .map(|i| {
+                (
+                    format!("k{i}"),
+                    SecretValue {
+                        secret: "fake-secret-value".into(),
+                    },
+                )
+            })
+            .collect();
+        let r = rig
+            .provider
+            .inner
+            .credentials_updated(update("acc-1", many))
+            .await;
+        assert!(matches!(r, Err(Error::Protocol(_))), "{r:?}");
+        assert!(rig.store.sets.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn credentials_updated_for_a_known_account_is_stored_and_tracked() {
+        let rig = rig();
+        save_account(&rig, "acc-1", &[]);
+        rig.provider
+            .inner
+            .credentials_updated(update("acc-1", creds("token")))
+            .await
+            .unwrap();
+        assert_eq!(
+            *rig.store.sets.lock().unwrap(),
+            vec!["bridge/fake/acc-1/token".to_owned()]
+        );
+        assert_eq!(
+            rig.accounts.accounts("fake")[0].credential_refs,
+            vec!["bridge/fake/acc-1/token".to_owned()]
         );
     }
 
