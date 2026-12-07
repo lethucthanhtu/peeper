@@ -481,22 +481,40 @@ pub fn handle(app: &mut CamDeckApp, job: Job) {
     }
 }
 
+/// Checks a layout request against what the layout will be once `grid` is applied, so that a bad
+/// page changes nothing. Changing the grid repacks every placed camera, so the page count is the
+/// one of the new grid.
+fn check_layout(state: &AppState, grid: Option<Grid>, page: Option<usize>) -> Result<(), Failure> {
+    let Some(page) = page else {
+        return Ok(());
+    };
+    let pages = match grid.filter(|g| *g != state.layout.grid) {
+        Some(g) => {
+            let placed = state.layout.pages.iter().flatten().flatten().count();
+            placed.div_ceil(g.tiles()).max(1)
+        }
+        None => state.layout.pages.len(),
+    };
+    if page == 0 || page > pages {
+        return Err(Failure::new(
+            ErrorCode::Invalid,
+            format!("Page must be from 1 to {pages}."),
+        ));
+    }
+    Ok(())
+}
+
 fn run_layout(
     app: &mut CamDeckApp,
     grid: Option<Grid>,
     page: Option<usize>,
 ) -> Result<Reply, Failure> {
+    // Validate everything first: a request that fails must not have changed the grid.
+    check_layout(&app.state, grid, page)?;
     if let Some(grid) = grid {
         app.dispatch(vec![Msg::SetGrid(grid)]);
     }
     if let Some(page) = page {
-        let pages = app.state.layout.pages.len();
-        if page == 0 || page > pages {
-            return Err(Failure::new(
-                ErrorCode::Invalid,
-                format!("Page must be from 1 to {pages}."),
-            ));
-        }
         app.dispatch(crate::ui::page_steps(app.state.page, page - 1));
     }
     Ok(done(format!(
@@ -1192,6 +1210,32 @@ mod tests {
             panic!("alarms");
         };
         assert!(pictures.is_empty());
+    }
+
+    #[test]
+    fn a_page_that_does_not_exist_is_refused_before_the_grid_changes() {
+        let mut st = state();
+        // Five cameras: two pages of four, one page of nine.
+        st.layout.pages = vec![
+            (0..4)
+                .map(|n| Some(DeviceId::lan(&format!("S{n}"))))
+                .collect(),
+            vec![Some(DeviceId::lan("S4")), None, None, None],
+        ];
+        assert_eq!(st.layout.grid, Grid::G4);
+        assert!(check_layout(&st, None, Some(2)).is_ok());
+        assert!(check_layout(&st, Some(Grid::G4), Some(2)).is_ok());
+        assert!(check_layout(&st, Some(Grid::G1), Some(5)).is_ok());
+        assert!(check_layout(&st, Some(Grid::G1), None).is_ok());
+        // Page 2 exists now but not once the grid is 9: the request fails as a whole.
+        let err = check_layout(&st, Some(Grid::G9), Some(2)).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Invalid);
+        assert_eq!(err.message, "Page must be from 1 to 1.");
+        assert!(check_layout(&st, None, Some(0)).is_err());
+        assert!(check_layout(&st, None, Some(3)).is_err());
+        // Checking never touches the layout.
+        assert_eq!(st.layout.grid, Grid::G4);
+        assert_eq!(st.layout.pages.len(), 2);
     }
 
     // ---- the endpoint ----------------------------------------------------------------------
