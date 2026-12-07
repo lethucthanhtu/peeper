@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::Error;
-use camdeck_core::ids::DeviceId;
+use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{Preset, PtzPosition};
 use camdeck_media::session::StateKind;
@@ -99,6 +99,8 @@ impl Cadence {
 #[derive(Default)]
 struct Controls {
     presets: Mutex<Vec<Preset>>,
+    /// The preset Peeper last sent the camera to, if any.
+    target: Mutex<Option<PresetId>>,
     last_move: Mutex<Option<Instant>>,
     /// Counts own moves, so a read that began before one can be told from one that began after.
     move_generation: AtomicU64,
@@ -126,6 +128,13 @@ impl Controls {
         let mut presets = lock(&self.presets);
         if presets.as_slice() != list {
             *presets = list.to_vec();
+        }
+    }
+
+    fn set_target(&self, preset: Option<&PresetId>) {
+        let mut target = lock(&self.target);
+        if target.as_ref() != preset {
+            *target = preset.cloned();
         }
     }
 
@@ -162,11 +171,18 @@ async fn run<S: PositionSource>(
                     on_active(true);
                 }
                 let mut observed = resolve_preset(position, &lock(&ctl.presets));
-                // Between presets is expected while the camera travels after our own move.
-                if observed == PtzObservation::Elsewhere
-                    && ctl.since_move().is_some_and(|age| age < MOVE_WINDOW)
-                {
-                    observed = PtzObservation::Unknown;
+                // While the camera travels after our own move, it is between presets or still
+                // on the one it left: only the goto target says anything.
+                if ctl.since_move().is_some_and(|age| age < MOVE_WINDOW) {
+                    let target = lock(&ctl.target).clone();
+                    let travelling = match &observed {
+                        PtzObservation::Elsewhere => true,
+                        PtzObservation::Preset(p) => target.as_ref() != Some(p),
+                        PtzObservation::Unknown => false,
+                    };
+                    if travelling {
+                        observed = PtzObservation::Unknown;
+                    }
                 }
                 if let Some(stable) = stabilizer.observe(observed) {
                     emit(stable);
@@ -266,8 +282,10 @@ impl PtzObservers {
             }
             let own_move = state.last_own_move(id);
             let presets = state.presets.get(id).map_or(&[][..], Vec::as_slice);
+            let target = state.active_preset.get(id);
             if let Some(run) = self.running.get_mut(id) {
                 run.ctl.set_presets(presets);
+                run.ctl.set_target(target);
                 if own_move != run.seen_move {
                     run.seen_move = own_move;
                     run.ctl.note_move();
@@ -276,6 +294,7 @@ impl PtzObservers {
             }
             let ctl = Arc::new(Controls::default());
             ctl.set_presets(presets);
+            ctl.set_target(target);
             let (send, report) = (emit.clone(), emit.clone());
             let (device, reporter) = (id.clone(), id.clone());
             let task = handle.spawn(run(
@@ -342,7 +361,7 @@ mod tests {
     };
     use camdeck_config::paths::DataDir;
     use camdeck_core::caps::StreamId;
-    use camdeck_core::ids::{PresetId, PresetKey, ProviderId};
+    use camdeck_core::ids::{PresetKey, ProviderId};
     use camdeck_media::path::TileView;
 
     use super::*;
@@ -914,6 +933,7 @@ mod tests {
     async fn matched_preset_is_sent_inside_the_own_move_window() {
         let fake = FakePtz::at(0.5);
         let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
+        ctl.set_target(Some(&PresetId::new("2")));
         let (task, seen) = spawn_run(&fake, &ctl);
         settle().await;
         ctl.note_move();
@@ -945,6 +965,7 @@ mod tests {
     async fn own_move_resets_the_stabilizer() {
         let fake = FakePtz::at(0.5);
         let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
+        ctl.set_target(Some(&PresetId::new("2")));
         let (task, seen) = spawn_run(&fake, &ctl);
         settle().await; // poll 1: streak 1
         ctl.note_move(); // forgets the streak
@@ -953,6 +974,29 @@ mod tests {
         assert!(lock(&seen).is_empty());
         advance(secs(3)).await; // poll 3: streak 2
         assert_eq!(lock(&seen).len(), 1);
+        task.abort();
+    }
+
+    /// Regression (QC P3): a camera that has not left the old preset yet must not overwrite
+    /// the destination of Peeper's own goto.
+    #[tokio::test(start_paused = true)]
+    async fn own_move_window_drops_presets_other_than_the_target() {
+        let fake = FakePtz::at(0.0); // still on preset 1
+        let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
+        let (task, seen) = spawn_run(&fake, &ctl);
+        settle().await;
+        ctl.set_target(Some(&PresetId::new("2")));
+        ctl.note_move();
+        settle().await;
+        run_for(25).await;
+        assert!(fake.calls() >= 8);
+        assert!(lock(&seen).is_empty(), "{:?}", lock(&seen));
+        // Past the window the camera really is on preset 1 (the goto did not happen).
+        run_for(40).await;
+        assert_eq!(
+            lock(&seen).first(),
+            Some(&PtzObservation::Preset(PresetId::new("1")))
+        );
         task.abort();
     }
 
