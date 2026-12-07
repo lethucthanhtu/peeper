@@ -1218,6 +1218,11 @@ impl AppState {
         }
     }
 
+    /// When Peeper last moved camera `id` by hand (move, point or goto), if it did.
+    pub fn last_own_move(&self, id: &DeviceId) -> Option<Instant> {
+        self.ptz_activity.get(id).copied()
+    }
+
     /// The preset schedule saved for `id`, or an empty enabled schedule when absent.
     pub fn preset_schedule_for(&self, id: &DeviceId) -> CameraPresetSchedule {
         self.settings
@@ -2012,15 +2017,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::PtzObserved(id, observed) => {
             match observed {
-                PtzObservation::Preset(preset)
-                    if state.active_preset.get(&id) != Some(&preset) =>
-                {
+                PtzObservation::Preset(preset) if state.active_preset.get(&id) != Some(&preset) => {
                     state.note_move(&id, Some(preset));
                 }
                 PtzObservation::Elsewhere if state.active_preset.contains_key(&id) => {
                     state.note_move(&id, None);
                 }
-                PtzObservation::Preset(_) | PtzObservation::Elsewhere | PtzObservation::Unknown => {}
+                PtzObservation::Preset(_) | PtzObservation::Elsewhere | PtzObservation::Unknown => {
+                }
             }
             Vec::new()
         }

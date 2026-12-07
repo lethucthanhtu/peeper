@@ -35,6 +35,7 @@ mod cloud;
 mod detection_area;
 mod maintenance;
 mod ptz_fallback;
+mod ptz_observer;
 pub(crate) mod ptz_routing;
 mod quick;
 mod runtime;
@@ -43,6 +44,7 @@ mod tiles;
 
 pub use cloud::CloudDevices;
 use ptz_fallback::ptz;
+pub use ptz_observer::sync_ptz_observers;
 pub use runtime::{BridgeRt, Runtime, health_watch, lan_configs};
 use runtime::{LoginMaps, Notifier, on_login_step, on_login_submitted};
 pub use talk::{probe_device, probe_report};

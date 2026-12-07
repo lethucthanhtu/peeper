@@ -144,6 +144,8 @@ pub struct Runtime {
     schedules_active: Arc<AtomicBool>,
     /// Periodic task that sends [`Msg::AutoUpdateTick`].
     update_task: Option<tokio::task::AbortHandle>,
+    /// Polls where each PTZ camera points, to follow moves made outside Peeper.
+    pub(super) ptz_observers: super::ptz_observer::PtzObservers,
 }
 
 /// How often the update ticker asks whether a check is due (the check itself runs every
@@ -235,6 +237,7 @@ impl Runtime {
             schedule_task: None,
             schedules_active: Arc::new(AtomicBool::new(false)),
             update_task: None,
+            ptz_observers: Default::default(),
         }
     }
 
@@ -460,6 +463,7 @@ impl Runtime {
         if let Some(task) = self.update_task.take() {
             task.abort();
         }
+        self.ptz_observers.shutdown();
         self.tiles.finish_recordings(RECORDING_CLOSE_TIMEOUT);
         self.tiles.stop_playback();
         for id in self.tiles.ids() {

@@ -1,0 +1,812 @@
+//! Polls where each live PTZ camera points, so a move made outside Peeper (the vendor app,
+//! a remote, a scheduler on the camera) updates the active preset and its detection area
+//! (`docs/research/device-bugs-2026-12.md`, item 1).
+//!
+//! The policy is pure ([`Cadence`], [`eligible`]); the loop ([`run`]) only sleeps, reads and
+//! forwards. Only `position()` is ever called: this module never moves a camera.
+//!
+//! [`PtzObservers`] is the registry: [`PtzObservers::sync`] runs after every dispatch and
+//! starts, feeds or aborts one task per camera, so a task never outlives its tile.
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use camdeck_core::caps::CapabilityKind;
+use camdeck_core::error::Error;
+use camdeck_core::ids::DeviceId;
+use camdeck_core::sync::lock;
+use camdeck_core::traits::{Preset, PtzPosition};
+use camdeck_media::session::StateKind;
+use tokio::sync::Notify;
+use tokio::task::AbortHandle;
+use tokio::time::Instant;
+
+use super::runtime::Runtime;
+use super::tiles::TileDevice;
+use crate::ptz_observe::{Stabilizer, resolve_preset};
+use crate::state::{AppState, Msg, PtzObservation};
+
+/// Poll period while nothing recently moved the camera.
+const IDLE_POLL: Duration = Duration::from_secs(10);
+/// Poll period just after Peeper's own move, while the camera is still travelling.
+const MOVE_POLL: Duration = Duration::from_secs(3);
+/// How long after Peeper's own move [`MOVE_POLL`] applies.
+const MOVE_WINDOW: Duration = Duration::from_secs(30);
+/// Waits after consecutive failed reads; the last one repeats.
+const BACKOFF: [Duration; 3] = [
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(300),
+];
+
+/// Where a camera's position is read from.
+pub(super) trait PositionSource: Send + Sync + 'static {
+    fn position(&self) -> impl Future<Output = Result<PtzPosition, Error>> + Send;
+}
+
+impl PositionSource for TileDevice {
+    async fn position(&self) -> Result<PtzPosition, Error> {
+        let dev = self.get().await?;
+        let ptz = dev.ptz().ok_or(Error::NotSupported {
+            capability: CapabilityKind::Ptz,
+        })?;
+        ptz.position().await
+    }
+}
+
+/// How long to wait before the next read, and when to stop reading for good.
+#[derive(Debug, Default)]
+struct Cadence {
+    failures: usize,
+    unsupported: bool,
+}
+
+impl Cadence {
+    fn record(&mut self, read: &Result<PtzPosition, Error>) {
+        match read {
+            Ok(_) => self.failures = 0,
+            Err(Error::NotSupported { .. }) => self.unsupported = true,
+            Err(_) => self.failures += 1,
+        }
+    }
+
+    /// `None` once the camera cannot report a position; `since_move` is the time since
+    /// Peeper's own last move, if any.
+    fn next_delay(&self, since_move: Option<Duration>) -> Option<Duration> {
+        if self.unsupported {
+            return None;
+        }
+        if self.failures > 0 {
+            return Some(BACKOFF[(self.failures - 1).min(BACKOFF.len() - 1)]);
+        }
+        Some(match since_move {
+            Some(age) if age < MOVE_WINDOW => MOVE_POLL,
+            _ => IDLE_POLL,
+        })
+    }
+}
+
+/// What the running task shares with [`PtzObservers`].
+#[derive(Default)]
+struct Controls {
+    presets: Mutex<Vec<Preset>>,
+    last_move: Mutex<Option<Instant>>,
+    wake: Notify,
+    gave_up: AtomicBool,
+}
+
+impl Controls {
+    /// Peeper moved the camera: restart the wait, with the fast cadence and a fresh streak.
+    fn note_move(&self) {
+        *lock(&self.last_move) = Some(Instant::now());
+        self.wake.notify_one();
+    }
+
+    fn since_move(&self) -> Option<Duration> {
+        lock(&self.last_move).map(|at| at.elapsed())
+    }
+
+    fn set_presets(&self, list: &[Preset]) {
+        let mut presets = lock(&self.presets);
+        if presets.as_slice() != list {
+            *presets = list.to_vec();
+        }
+    }
+
+    fn gave_up(&self) -> bool {
+        self.gave_up.load(Ordering::Acquire)
+    }
+}
+
+/// Reads the position until the task is aborted or the camera cannot report one.
+async fn run<S: PositionSource>(
+    source: Arc<S>,
+    ctl: Arc<Controls>,
+    emit: impl Fn(PtzObservation) + Send + 'static,
+) {
+    let mut cadence = Cadence::default();
+    let mut stabilizer = Stabilizer::default();
+    loop {
+        let read = source.position().await;
+        cadence.record(&read);
+        if let Ok(position) = read {
+            let observed = resolve_preset(position, &lock(&ctl.presets));
+            if let Some(stable) = stabilizer.observe(observed) {
+                emit(stable);
+            }
+        }
+        // A move of our own during the wait (or the read) restarts it at the fast cadence and
+        // drops the streak: a position seen before the move says nothing about after it.
+        loop {
+            let Some(delay) = cadence.next_delay(ctl.since_move()) else {
+                ctl.gave_up.store(true, Ordering::Release);
+                return;
+            };
+            tokio::select! {
+                () = tokio::time::sleep(delay) => break,
+                () = ctl.wake.notified() => stabilizer.reset(),
+            }
+        }
+    }
+}
+
+/// Whether camera `id` is worth polling now.
+fn eligible(state: &AppState, id: &DeviceId) -> bool {
+    let live = state
+        .tiles
+        .get(id)
+        .is_some_and(|t| matches!(t.state, StateKind::Live | StateKind::Refreshing));
+    let positioned = state
+        .presets
+        .get(id)
+        .is_some_and(|list| list.iter().any(|p| p.position.is_some()));
+    let has_areas = state
+        .settings
+        .preset_areas
+        .get(id.as_str())
+        .is_some_and(|areas| !areas.is_empty());
+    let has_schedule = state
+        .settings
+        .preset_schedules
+        .get(id.as_str())
+        .is_some_and(|s| s.enabled && s.entries.iter().any(|e| e.enabled));
+    live && positioned && (has_areas || has_schedule)
+}
+
+/// One polling task per eligible camera.
+#[derive(Default)]
+pub(super) struct PtzObservers {
+    running: HashMap<DeviceId, Running>,
+    /// Cameras that cannot report a position: never polled again this session.
+    given_up: HashSet<DeviceId>,
+}
+
+struct Running {
+    /// Address of the polled device, to notice a restarted tile.
+    source: usize,
+    abort: AbortHandle,
+    ctl: Arc<Controls>,
+    seen_move: Option<std::time::Instant>,
+}
+
+impl PtzObservers {
+    pub(super) fn sync<S: PositionSource>(
+        &mut self,
+        state: &AppState,
+        handle: &tokio::runtime::Handle,
+        source_of: impl Fn(&DeviceId) -> Option<Arc<S>>,
+        emit: impl Fn(DeviceId, PtzObservation) + Clone + Send + 'static,
+    ) {
+        // Stop what is no longer wanted: ended (gave up), offline, or no longer eligible.
+        let known: Vec<DeviceId> = self.running.keys().cloned().collect();
+        for id in known {
+            let gave_up = self.running[&id].ctl.gave_up();
+            if gave_up {
+                self.given_up.insert(id.clone());
+            }
+            if gave_up || !eligible(state, &id) {
+                self.stop(&id);
+            }
+        }
+        for id in state.tiles.keys() {
+            if self.given_up.contains(id) || !eligible(state, id) {
+                continue;
+            }
+            let Some(source) = source_of(id) else {
+                self.stop(id);
+                continue;
+            };
+            let address = Arc::as_ptr(&source) as usize;
+            if self.running.get(id).is_some_and(|r| r.source != address) {
+                self.stop(id); // the tile restarted: a new device
+            }
+            let own_move = state.last_own_move(id);
+            let presets = state.presets.get(id).map_or(&[][..], Vec::as_slice);
+            if let Some(run) = self.running.get_mut(id) {
+                run.ctl.set_presets(presets);
+                if own_move != run.seen_move {
+                    run.seen_move = own_move;
+                    run.ctl.note_move();
+                }
+                continue;
+            }
+            let ctl = Arc::new(Controls::default());
+            ctl.set_presets(presets);
+            let send = emit.clone();
+            let device = id.clone();
+            let task = handle.spawn(run(source, ctl.clone(), move |obs| {
+                send(device.clone(), obs);
+            }));
+            self.running.insert(
+                id.clone(),
+                Running {
+                    source: address,
+                    abort: task.abort_handle(),
+                    ctl,
+                    seen_move: own_move,
+                },
+            );
+        }
+    }
+
+    fn stop(&mut self, id: &DeviceId) {
+        if let Some(run) = self.running.remove(id) {
+            run.abort.abort();
+        }
+    }
+
+    /// Aborts every task (app shutdown).
+    pub(super) fn shutdown(&mut self) {
+        for (_, run) in self.running.drain() {
+            run.abort.abort();
+        }
+    }
+}
+
+impl Drop for PtzObservers {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// Starts, feeds and stops the observers from the current state. Called after every dispatch.
+pub fn sync_ptz_observers(state: &AppState, rt: &mut Runtime) {
+    let notifier = rt.notifier();
+    let tiles = &rt.tiles;
+    rt.ptz_observers.sync(
+        state,
+        &rt.handle,
+        |id| tiles.preset_device(id),
+        move |id, obs| notifier.send(Msg::PtzObserved(id, obs)),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::path::Path;
+    use std::sync::atomic::AtomicUsize;
+
+    use camdeck_config::model::{
+        CameraConfig, CameraPresetSchedule, Config, Layout, PresetArea, PresetScheduleEntry,
+        ScheduleTime, Weekday,
+    };
+    use camdeck_config::paths::DataDir;
+    use camdeck_core::caps::StreamId;
+    use camdeck_core::ids::{PresetId, PresetKey, ProviderId};
+    use camdeck_media::path::TileView;
+
+    use super::*;
+    use crate::state::{Effect, PtzCmd, update};
+
+    enum Reply {
+        At(PtzPosition),
+        Fail,
+        Unsupported,
+    }
+
+    /// A camera whose position follows a script; the last reply repeats.
+    struct FakePtz {
+        calls: AtomicUsize,
+        script: Mutex<VecDeque<Reply>>,
+        last: Mutex<Option<Reply>>,
+    }
+
+    impl FakePtz {
+        fn new(script: Vec<Reply>) -> Arc<Self> {
+            Arc::new(FakePtz {
+                calls: AtomicUsize::new(0),
+                script: Mutex::new(script.into()),
+                last: Mutex::new(None),
+            })
+        }
+
+        fn at(pan: f32) -> Arc<Self> {
+            Self::new(vec![Reply::At(pos(pan))])
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl PositionSource for FakePtz {
+        async fn position(&self) -> Result<PtzPosition, Error> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let mut script = lock(&self.script);
+            let mut last = lock(&self.last);
+            if let Some(next) = script.pop_front() {
+                *last = Some(next);
+            }
+            match last.as_ref().expect("script is not empty") {
+                Reply::At(p) => Ok(*p),
+                Reply::Fail => Err(Error::Timeout),
+                Reply::Unsupported => Err(Error::NotSupported {
+                    capability: CapabilityKind::Ptz,
+                }),
+            }
+        }
+    }
+
+    fn pos(pan: f32) -> PtzPosition {
+        PtzPosition {
+            pan,
+            tilt: 0.0,
+            zoom: None,
+        }
+    }
+
+    fn preset(id: &str, pan: f32) -> Preset {
+        Preset {
+            id: PresetId::new(id),
+            name: id.to_owned(),
+            position: Some(pos(pan)),
+        }
+    }
+
+    fn controls(presets: Vec<Preset>) -> Arc<Controls> {
+        let ctl = Arc::new(Controls::default());
+        ctl.set_presets(&presets);
+        ctl
+    }
+
+    type Seen = Arc<Mutex<Vec<PtzObservation>>>;
+
+    fn spawn_run(fake: &Arc<FakePtz>, ctl: &Arc<Controls>) -> (AbortHandle, Seen) {
+        let seen: Seen = Arc::default();
+        let sink = seen.clone();
+        let task = tokio::spawn(run(fake.clone(), ctl.clone(), move |obs| {
+            lock(&sink).push(obs);
+        }));
+        (task.abort_handle(), seen)
+    }
+
+    async fn settle() {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    async fn advance(d: Duration) {
+        tokio::time::advance(d).await;
+        settle().await;
+    }
+
+    /// Advances in one-second steps, so a ticker that re-arms after each wake fires every time.
+    async fn run_for(seconds: u64) {
+        for _ in 0..seconds {
+            advance(Duration::from_secs(1)).await;
+        }
+    }
+
+    fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
+    const MS: Duration = Duration::from_millis(100);
+
+    fn state_with(id: &DeviceId) -> AppState {
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            "Front",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        AppState::new(&dir, &cfg, Layout::default())
+    }
+
+    fn live_view(kind: StateKind) -> TileView {
+        TileView {
+            state: kind,
+            path: None,
+            hint: None,
+            stream: StreamId::Main,
+            retry: None,
+        }
+    }
+
+    fn area() -> PresetArea {
+        PresetArea {
+            kind: "motion".into(),
+            rows: 1,
+            cols: 2,
+            cells: "10".into(),
+        }
+    }
+
+    /// A live camera with positioned presets and one saved preset area: eligible.
+    fn eligible_state(id: &DeviceId) -> AppState {
+        let mut st = state_with(id);
+        st.tiles.insert(id.clone(), live_view(StateKind::Live));
+        st.presets
+            .insert(id.clone(), vec![preset("1", 0.0), preset("2", 0.5)]);
+        st.settings
+            .preset_areas
+            .entry(id.as_str().to_owned())
+            .or_default()
+            .insert("1".into(), area());
+        st
+    }
+
+    fn enabled_schedule() -> CameraPresetSchedule {
+        CameraPresetSchedule {
+            enabled: true,
+            entries: vec![PresetScheduleEntry {
+                time: ScheduleTime::new(7, 0).unwrap(),
+                days: Weekday::ALL.to_vec(),
+                preset: 1,
+                enabled: true,
+            }],
+        }
+    }
+
+    // ---- eligibility -------------------------------------------------------------------
+
+    #[test]
+    fn eligibility_needs_a_live_tile_positioned_presets_and_an_area_or_schedule() {
+        let id = DeviceId::lan("cam-1");
+        assert!(eligible(&eligible_state(&id), &id));
+
+        let mut st = eligible_state(&id);
+        st.tiles
+            .insert(id.clone(), live_view(StateKind::Reconnecting));
+        assert!(!eligible(&st, &id), "offline");
+        st.tiles
+            .insert(id.clone(), live_view(StateKind::Refreshing));
+        assert!(eligible(&st, &id), "refreshing is live");
+        st.tiles.remove(&id);
+        assert!(!eligible(&st, &id), "no tile");
+
+        let mut st = eligible_state(&id);
+        st.presets.remove(&id);
+        assert!(!eligible(&st, &id), "no presets");
+        let bare = Preset {
+            position: None,
+            ..preset("1", 0.0)
+        };
+        st.presets.insert(id.clone(), vec![bare]);
+        assert!(!eligible(&st, &id), "no stored position");
+
+        let mut st = eligible_state(&id);
+        st.settings.preset_areas.clear();
+        assert!(!eligible(&st, &id), "nothing to switch");
+        st.settings
+            .preset_schedules
+            .insert(id.as_str().to_owned(), enabled_schedule());
+        assert!(eligible(&st, &id), "a schedule is enough");
+        st.settings
+            .preset_schedules
+            .insert(id.as_str().to_owned(), CameraPresetSchedule::default());
+        assert!(!eligible(&st, &id), "an empty schedule is not one");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ineligible_camera_is_never_polled() {
+        let id = DeviceId::lan("cam-1");
+        let fake = FakePtz::at(0.0);
+        let mut observers = PtzObservers::default();
+        let mut st = eligible_state(&id);
+        st.settings.preset_areas.clear();
+        let sync = |observers: &mut PtzObservers, st: &AppState| {
+            let fake = fake.clone();
+            observers.sync(
+                st,
+                &tokio::runtime::Handle::current(),
+                move |_| Some(fake.clone()),
+                |_, _| {},
+            );
+        };
+        sync(&mut observers, &st);
+        advance(secs(120)).await;
+        assert_eq!(fake.calls(), 0);
+
+        // Becoming eligible starts it; losing the tile stops it again.
+        st.settings
+            .preset_areas
+            .entry(id.as_str().to_owned())
+            .or_default()
+            .insert("1".into(), area());
+        sync(&mut observers, &st);
+        settle().await;
+        assert_eq!(fake.calls(), 1);
+        st.tiles
+            .insert(id.clone(), live_view(StateKind::DeviceOffline));
+        sync(&mut observers, &st);
+        advance(secs(120)).await;
+        assert_eq!(fake.calls(), 1, "an offline tile is not polled");
+        assert!(observers.running.is_empty());
+    }
+
+    // ---- cadence ----------------------------------------------------------------------
+
+    #[tokio::test(start_paused = true)]
+    async fn polls_immediately_then_every_ten_seconds() {
+        let fake = FakePtz::at(0.0);
+        let (task, _) = spawn_run(&fake, &controls(vec![preset("1", 0.0)]));
+        settle().await;
+        assert_eq!(fake.calls(), 1, "first read at once");
+        advance(secs(10) - MS).await;
+        assert_eq!(fake.calls(), 1);
+        advance(MS).await;
+        assert_eq!(fake.calls(), 2);
+        advance(secs(10)).await;
+        assert_eq!(fake.calls(), 3);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn polls_every_three_seconds_after_own_move() {
+        let fake = FakePtz::at(0.0);
+        let ctl = controls(vec![preset("1", 0.0)]);
+        let (task, _) = spawn_run(&fake, &ctl);
+        settle().await;
+        assert_eq!(fake.calls(), 1);
+
+        ctl.note_move();
+        settle().await;
+        advance(secs(3) - MS).await;
+        assert_eq!(fake.calls(), 1);
+        advance(MS).await;
+        assert_eq!(fake.calls(), 2);
+        advance(secs(3)).await;
+        assert_eq!(fake.calls(), 3);
+        advance(secs(3)).await;
+        assert_eq!(fake.calls(), 4);
+
+        // Past the window the idle period is back.
+        run_for(40).await;
+        let base = fake.calls();
+        run_for(30).await;
+        assert_eq!(fake.calls() - base, 3);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn not_supported_stops_polling_for_the_session() {
+        let fake = FakePtz::new(vec![Reply::Unsupported]);
+        let ctl = controls(vec![preset("1", 0.0)]);
+        let (task, seen) = spawn_run(&fake, &ctl);
+        settle().await;
+        advance(secs(3600)).await;
+        assert_eq!(fake.calls(), 1);
+        assert!(task.is_finished());
+        assert!(ctl.gave_up());
+        assert!(lock(&seen).is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_camera_that_gave_up_is_not_restarted() {
+        let id = DeviceId::lan("cam-1");
+        let fake = FakePtz::new(vec![Reply::Unsupported]);
+        let st = eligible_state(&id);
+        let mut observers = PtzObservers::default();
+        for _ in 0..3 {
+            let fake = fake.clone();
+            observers.sync(
+                &st,
+                &tokio::runtime::Handle::current(),
+                move |_| Some(fake.clone()),
+                |_, _| {},
+            );
+            advance(secs(60)).await;
+        }
+        assert_eq!(fake.calls(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn errors_back_off_30s_60s_then_5min() {
+        let fake = FakePtz::new(vec![Reply::Fail]);
+        let (task, _) = spawn_run(&fake, &controls(vec![preset("1", 0.0)]));
+        settle().await;
+        assert_eq!(fake.calls(), 1);
+        advance(secs(30) - MS).await;
+        assert_eq!(fake.calls(), 1);
+        advance(MS).await;
+        assert_eq!(fake.calls(), 2);
+        advance(secs(60) - MS).await;
+        assert_eq!(fake.calls(), 2);
+        advance(MS).await;
+        assert_eq!(fake.calls(), 3);
+        advance(secs(300) - MS).await;
+        assert_eq!(fake.calls(), 3);
+        advance(MS).await;
+        assert_eq!(fake.calls(), 4);
+        advance(secs(300) - MS).await;
+        assert_eq!(fake.calls(), 4, "the back-off stays at 5 minutes");
+        advance(MS).await;
+        assert_eq!(fake.calls(), 5);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn success_resets_back_off() {
+        let fake = FakePtz::new(vec![
+            Reply::Fail,
+            Reply::Fail,
+            Reply::At(pos(0.0)),
+            Reply::Fail,
+        ]);
+        let (task, _) = spawn_run(&fake, &controls(vec![preset("1", 0.0)]));
+        settle().await;
+        advance(secs(30)).await; // 2nd read fails: 60 s next
+        advance(secs(60)).await; // 3rd read succeeds: idle period next
+        assert_eq!(fake.calls(), 3);
+        advance(secs(10)).await; // 4th read fails: back to 30 s, not 300 s
+        assert_eq!(fake.calls(), 4);
+        advance(secs(30) - MS).await;
+        assert_eq!(fake.calls(), 4);
+        advance(MS).await;
+        assert_eq!(fake.calls(), 5);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancel_stops_the_ticker() {
+        let fake = FakePtz::at(0.0);
+        let (task, _) = spawn_run(&fake, &controls(vec![preset("1", 0.0)]));
+        settle().await;
+        advance(secs(10)).await;
+        assert_eq!(fake.calls(), 2);
+        task.abort();
+        advance(secs(120)).await;
+        assert_eq!(fake.calls(), 2);
+
+        // The registry aborts every task at shutdown.
+        let id = DeviceId::lan("cam-1");
+        let fake = FakePtz::at(0.0);
+        let mut observers = PtzObservers::default();
+        let source = fake.clone();
+        observers.sync(
+            &eligible_state(&id),
+            &tokio::runtime::Handle::current(),
+            move |_| Some(source.clone()),
+            |_, _| {},
+        );
+        settle().await;
+        assert_eq!(fake.calls(), 1);
+        observers.shutdown();
+        advance(secs(120)).await;
+        assert_eq!(fake.calls(), 1);
+    }
+
+    // ---- the position reaches the reducer --------------------------------------------
+
+    #[tokio::test(start_paused = true)]
+    async fn vendor_app_move_updates_active_preset_and_area() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = eligible_state(&id);
+        st.settings
+            .preset_areas
+            .entry(id.as_str().to_owned())
+            .or_default()
+            .insert(
+                "2".into(),
+                PresetArea {
+                    cells: "01".into(),
+                    ..area()
+                },
+            );
+        let (a, b) = (PresetId::new("1"), PresetId::new("2"));
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(a.clone())));
+        let moves = st.detect_view(&id).moves;
+        let area_a = st.detect_view(&id).area;
+        assert!(area_a.is_some());
+
+        // The vendor app turns the camera from preset 1 to preset 2: no Msg::Ptz is sent.
+        let fake = FakePtz::new(vec![
+            Reply::At(pos(0.0)),
+            Reply::At(pos(0.0)),
+            Reply::At(pos(0.5)),
+            Reply::At(pos(0.5)),
+        ]);
+        let ctl = controls(st.presets[&id].clone());
+        let (task, seen) = spawn_run(&fake, &ctl);
+        settle().await;
+        advance(secs(10)).await;
+        assert_eq!(
+            lock(&seen).as_slice(),
+            [PtzObservation::Preset(a.clone())],
+            "two equal polls on preset 1"
+        );
+        advance(secs(10)).await;
+        assert_eq!(lock(&seen).len(), 1, "one poll on preset 2 is not enough");
+        advance(secs(10)).await;
+        let observed = lock(&seen).clone();
+        assert_eq!(
+            observed,
+            [
+                PtzObservation::Preset(a.clone()),
+                PtzObservation::Preset(b.clone())
+            ]
+        );
+        task.abort();
+
+        for obs in observed {
+            let fx: Vec<Effect> = update(&mut st, Msg::PtzObserved(id.clone(), obs));
+            assert!(fx.is_empty());
+        }
+        assert_eq!(st.active_preset.get(&id), Some(&b));
+        assert_ne!(
+            st.detect_view(&id).area,
+            area_a,
+            "the area follows the preset"
+        );
+        assert!(st.detect_view(&id).area.is_some());
+        assert_eq!(st.detect_view(&id).moves, moves + 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn own_move_in_state_speeds_up_the_ticker() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = eligible_state(&id);
+        let fake = FakePtz::at(0.0);
+        let mut observers = PtzObservers::default();
+        let sync = |observers: &mut PtzObservers, st: &AppState| {
+            let fake = fake.clone();
+            observers.sync(
+                st,
+                &tokio::runtime::Handle::current(),
+                move |_| Some(fake.clone()),
+                |_, _| {},
+            );
+        };
+        sync(&mut observers, &st);
+        settle().await;
+        assert_eq!(fake.calls(), 1);
+
+        update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Goto(PresetId::new("2"))),
+        );
+        sync(&mut observers, &st);
+        sync(&mut observers, &st); // the same move is noted once
+        settle().await;
+        advance(secs(3)).await;
+        assert_eq!(fake.calls(), 2);
+        advance(secs(3)).await;
+        assert_eq!(fake.calls(), 3);
+        observers.shutdown();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn own_move_resets_the_stabilizer() {
+        let fake = FakePtz::at(0.5);
+        let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
+        let (task, seen) = spawn_run(&fake, &ctl);
+        settle().await; // poll 1: streak 1
+        ctl.note_move(); // forgets the streak
+        settle().await;
+        advance(secs(3)).await; // poll 2: streak 1 again, nothing emitted
+        assert!(lock(&seen).is_empty());
+        advance(secs(3)).await; // poll 3: streak 2
+        assert_eq!(lock(&seen).len(), 1);
+        task.abort();
+    }
+}
