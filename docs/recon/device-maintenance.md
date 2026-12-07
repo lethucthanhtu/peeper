@@ -29,7 +29,7 @@ fakes; no real camera or account was touched.
 | Feature | Call | Notes |
 |---|---|---|
 | Reboot | `POST /api/device/v2/sysOper/{serial}`, form `oper=1&deviceSerial=…&delay=1` | serial validated before any request |
-| Storage | `POST /api/device/queryStorageStatus`, form `subSerial=…` | `storageStatus`: an array, an object, or a string-encoded JSON array or object; `status` 0 normal, 1 error, 2 unformatted, 3 formatting, -1 unsupported; `capacity` / `freeSpace`. An absent list means unknown, an explicit empty list means no card; the shape is logged as key names and types only |
+| Storage | `POST /api/device/queryStorageStatus`, form `subSerial=…` | `storageStatus`: an array, an object, or a string-encoded JSON array or object; `status` 0 normal, 1 error, 2 unformatted, 3 formatting, -1 unsupported; `capacity` / `freeSpace`. An absent list means unknown, an explicit empty list means no card; the shape is logged as key names and types only. **The H8c reply is an object, not a list**: `storageStatus:{formatingRate, result, storageList:[{capacity, firstRecordTime, hdStatus, healthLevel, index, status, type}]}`; the cards are in `storageList` (read first, before the map form). `hdStatus`, `healthLevel`, `type` and `formatingRate` are not interpreted: their meanings and the unit of `capacity` (MiB assumed) are UNCONFIRMED. Each good read also logs `storage cards` with the integer `status`, `hdStatus`, `type` and `healthLevel` of every card, so the live log can settle the mapping. A reply that cannot be read is an RPC error ("Couldn't read storage"), never an empty list |
 | Status LED | switch type 3 (existing switch path) | flag only when the device lists switch 3 |
 | Wi-Fi | `WIFI.{serial}.signal` in the pagelist response | clamped to 0–100 |
 

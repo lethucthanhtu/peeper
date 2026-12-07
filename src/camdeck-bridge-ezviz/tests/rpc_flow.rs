@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use camdeck_bridge::proto::codes::{AUTH, INVALID_PARAMS, METHOD_NOT_FOUND, NOT_SUPPORTED};
+use camdeck_bridge::proto::codes::{AUTH, INVALID_PARAMS, METHOD_NOT_FOUND, NOT_SUPPORTED, VENDOR};
 use camdeck_bridge::proto::framing::{read_frame, write_frame};
 use camdeck_bridge::proto::message::{Id, Message};
 use camdeck_bridge::proto::methods as m;
@@ -1046,6 +1046,20 @@ async fn siren_auto_stops_after_alarm_duration() {
     // Past the 60 s EZVIZ siren auto-stop window: state expires back to false.
     tokio::time::advance(Duration::from_secs(35)).await;
     assert_eq!(c.call(m::SETTINGS_GET, get).await.unwrap()["value"], false);
+}
+
+#[tokio::test]
+async fn an_unreadable_storage_reply_is_an_error_not_no_card() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+    api.make_storage_unreadable();
+    let e = c
+        .call(m::DEVICE_STORAGE, json!({"deviceId": PTZ_CAM}))
+        .await
+        .expect_err("an unreadable reply must not look like an empty card list");
+    assert_eq!(e.0, VENDOR, "{e:?}");
 }
 
 #[tokio::test]
