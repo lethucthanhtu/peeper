@@ -3,8 +3,20 @@
 Code-verified design, craft, and accessibility audit of the Preset Schedule editor (`src/camdeck-app/src/ui/preset_schedule.rs`, host dialog wiring in `src/camdeck-app/src/ui/mod.rs`, view-model in `src/camdeck-app/src/preset_schedule.rs`, and `i18n/{en,vi}.rs`) against Peeper UI DNA, `DESIGN.md`, `brand.md`, `blueprint.md`, `theme.rs`, and WCAG 2.2 AA / AccessKit requirements.
 
 - **Base commit:** `main` `35c1166` (v0.5.9)
-- **Method:** Static code audit + WCAG contrast verification across Dark, Light, and all 8 derived `AccentPref` presets (including Rose, Green, Amber, Graphite). No production code modified in this task.
+- **Wave 6 resolution (2026-12-07):** All P0 items (#1–#4) and all in-file P1 items (#5–#14, including weekday hit targets bumped to `28×28` with `space::XS` `4 px` gap, keyboard toggle, AccessKit toggle/groups/TabList, and linked-camera deduplication) were fixed in `src/camdeck-app/src/ui/preset_schedule.rs`, `src/camdeck-app/src/preset_schedule.rs`, and the `Dialog::PresetSchedule` wiring in `src/camdeck-app/src/ui/mod.rs`. Cross-file items (`DialogsState::return_focus` for all dialogs, i18n wording in `i18n/{en,vi}.rs`, and remaining P2/P3 polish) stay tracked below.
+- **Method:** Static code audit + WCAG contrast verification across Dark, Light, and all 8 derived `AccentPref` presets (including Rose, Green, Amber, Graphite).
 - **Note on native popup UIA:** Per UI DNA §8.15, native OS popup viewports expose an empty UIA tree under eframe 0.37; AccessKit fixes below apply immediately to embedded fallbacks and kittest suites and will propagate automatically once per-viewport AccessKit lands.
+
+---
+
+## Resolution Status (2026-12-07)
+
+| Status | Audit Items | Notes |
+|---|---|---|
+| **Fixed** | P0 #1–#4 | Left-to-right row Tab order, removed card-wide `0.62` opacity, `dialog_enter` / `text_edit_enter` Enter-to-save, AccessKit labels on Time and Preset inputs. |
+| **Fixed** | P1 #5–#14 (in-file) | Disabled `Done` and `Run now` reason tooltips/descriptions, `2 px` danger focus/invalid borders + `Icon::Warning` + `Live::Polite`, selected camera row `p.text` Semibold + `selected_row_bar` + disabled `cant_leave` tabs, paused day strip + `3 px` inner segment radius + bordered segments + `2 px p.accent` now triangle + AccessKit strip summary, `FocusTarget` in `ScheduleEditorState` (empty/Add/Remove), responsive `avail_h` & `ScrollArea::both()`, truncated preset tooltip, `28×28` weekday & row icon buttons with `4 px` gap, `Role::TabList` / `Role::Group` containers. |
+| **Fixed (bonus from P2)** | P2 #15, #17, #25 | Custom-painted weekday toggle chips with hover/pressed states & Semibold, `TextStyle::Monospace` on Time, `font_semibold(TITLE)` on header, omitted weekday suffix on strip when `now == None`. |
+| **Open (P2 / cross-file)** | P1 #10 host part (`DialogsState::return_focus`), P2 #16 active-dot description nuance, P2 #18 (`i18n/{en,vi}.rs` `RailSchedule`/`FsSchedule`/`Done`→`Save`), P2 #19 (dynamic `master_label` / footer width / `bg_rail` outside `ScrollArea`), P2 #20 (`DragValue` input well visuals), P3 #21–#24 | Deferred to keep this lane strictly scoped to `preset_schedule.rs` and avoid cross-file/i18n churn. |
 
 ---
 
