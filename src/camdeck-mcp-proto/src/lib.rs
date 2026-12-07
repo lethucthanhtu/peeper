@@ -50,19 +50,32 @@ pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_ALARM_CHARS: usize = 200;
 
 /// Characters that are not control characters but show nothing: zero-width, bidi overrides and
-/// isolates, invisible operators, the BOM, and the "tag" and variation-selector blocks that can
-/// hide a whole instruction from a person while a model still reads it.
+/// isolates, invisible operators, the BOM, the "tag" and variation-selector blocks that can
+/// hide a whole instruction from a person while a model still reads it, and fillers that draw as
+/// blanks (combining grapheme joiner, Hangul and Braille fillers, Khmer inherent vowels,
+/// Mongolian free variation selectors, interlinear annotation marks, musical formatting marks).
 fn is_invisible(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'
+            | '\u{034F}'
             | '\u{061C}'
-            | '\u{180E}'
+            | '\u{115F}'
+            | '\u{1160}'
+            | '\u{17B4}'
+            | '\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{2064}'
             | '\u{2066}'..='\u{206F}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{1D173}'..='\u{1D17A}'
             | '\u{E0000}'..='\u{E007F}'
             | '\u{E0100}'..='\u{E01EF}'
     )
@@ -502,6 +515,46 @@ mod tests {
             "abc"
         );
         assert_eq!(agent_text("  a \u{a0}\u{2028} b  ", 10), "a b");
+    }
+
+    #[test]
+    fn agent_text_strips_more_invisible_characters_and_keeps_vietnamese() {
+        let invisible = [
+            '\u{034F}',
+            '\u{115F}',
+            '\u{1160}',
+            '\u{3164}',
+            '\u{FFA0}',
+            '\u{17B4}',
+            '\u{17B5}',
+            '\u{180B}',
+            '\u{180C}',
+            '\u{180D}',
+            '\u{180E}',
+            '\u{180F}',
+            '\u{FE00}',
+            '\u{FE08}',
+            '\u{FE0F}',
+            '\u{FFF9}',
+            '\u{FFFA}',
+            '\u{FFFB}',
+            '\u{1D173}',
+            '\u{1D17A}',
+            '\u{2800}',
+        ];
+        for c in invisible {
+            assert_eq!(
+                agent_text(&format!("a{c}b"), 10),
+                "ab",
+                "U+{:04X}",
+                c as u32
+            );
+        }
+        // Line and paragraph separators are whitespace: they collapse to one space.
+        assert_eq!(agent_text("a\u{2028}b\u{2029}c", 10), "a b c");
+        // Precomposed Vietnamese with diacritics is real text and must survive.
+        let vi = "Camera ph\u{00F2}ng kh\u{00E1}ch \u{0110}\u{1EB7}ng \u{1EA4}n";
+        assert_eq!(agent_text(vi, MAX_NAME_CHARS), vi);
     }
 
     #[test]
