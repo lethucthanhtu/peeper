@@ -88,6 +88,15 @@ there the platform verifier uses the Android or iOS trust store. Neither is part
   not part of the CamDeck package.
 - **ffmpeg.exe** from the same LGPL build: used only to make and publish test fixtures.
 
+## Blender open movies (CC BY 3.0), README screenshots only
+
+The pictures in `docs/images/` show clips from the Blender Foundation open movies Big Buck
+Bunny (https://peach.blender.org), Sintel (https://durian.blender.org) and Tears of Steel
+(https://mango.blender.org). They are (c) Blender Foundation, licensed under Creative Commons
+Attribution 3.0, https://creativecommons.org/licenses/by/3.0/. Only still pictures of Peeper
+showing the clips are in the repository. The video is not committed and is not part of the
+Peeper package. Details are in `docs/images/CREDITS.md`.
+
 ## ffmpeg-sys-next (WTFPL)
 
 The Rust bindings `ffmpeg-sys-next` (and `ffmpeg-next`, if used later) are licensed
