@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Project policies: `PRIVACY.md` (what Peeper stores and sends, and how to delete it), `DISCLAIMER.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), and a **Legal and policies** section in the README. `SECURITY.md` now names private vulnerability reporting on GitHub, response targets, scope and supported versions.
+- Governance: `docs/vision.md` (goals and targets), `docs/security/threat-model.md`, the "Architecture, goals and security gates" section in `docs/process.md`, and ADR-0055.
+- CI: secret scanning (gitleaks), Semgrep project rules and registry packs, CodeQL, OSV-Scanner on both lockfiles, and OpenSSF Scorecard. All actions are pinned by commit SHA and need no new secret.
+
 ## [0.5.13] - 2026-12-07
 
 ### Fixed
