@@ -439,6 +439,12 @@ impl Inner {
         account_id: &str,
         credentials: BTreeMap<String, SecretValue>,
     ) -> Result<Vec<String>, Error> {
+        // The ids come from an untrusted bridge and become parts of a secret-store key.
+        if !is_ref_part(account_id) || !credentials.keys().all(|k| is_ref_part(k)) {
+            return Err(Error::Protocol(
+                "bridge sent an unusable account id or credential key".into(),
+            ));
+        }
         let redactor = self.sup.redactor();
         let entries: Vec<(CredentialRef, SecretString)> = credentials
             .into_iter()
@@ -608,6 +614,20 @@ fn ended_event(id: SessionId, reason: Option<&str>) -> ProviderEvent {
     } else {
         ProviderEvent::StreamEnded(id, StreamEndReason::from_wire(reason))
     }
+}
+
+/// Longest account id or credential key accepted from a bridge.
+const MAX_REF_PART: usize = 128;
+
+/// True when `part` is safe as one segment of `bridge/<bridge>/<account>/<key>`: not empty,
+/// not too long, no separators or control characters, not `.` or `..`.
+fn is_ref_part(part: &str) -> bool {
+    !part.is_empty()
+        && part.chars().count() <= MAX_REF_PART
+        && part != "."
+        && part != ".."
+        && !part.contains(['/', '\\'])
+        && !part.chars().any(char::is_control)
 }
 
 async fn on_notification(inner: &Inner, method: &str, params: Value) {
@@ -2301,5 +2321,164 @@ mod tests {
             check_setting(&m::ControlCaps::default(), SettingKey::DetectionArea, None),
             Err(Error::NotSupported { .. })
         ));
+    }
+
+    // ---- a scripted in-process bridge, for the tests that need a live `Inner` ----
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::host::inproc::{InProcSpawner, ServeFn};
+    use crate::host::manifest::{LoginKind, Manifest, ProtocolRange};
+    use crate::host::supervisor::{Supervisor, SupervisorTuning};
+    use crate::proto::framing::{read_frame, write_frame};
+    use crate::proto::message::Message;
+
+    /// A secret store that records what is asked of it and holds nothing.
+    #[derive(Default)]
+    struct RecordingStore {
+        gets: AtomicUsize,
+        sets: Mutex<Vec<String>>,
+    }
+
+    impl SecretStore for RecordingStore {
+        fn get(&self, _r: &CredentialRef) -> Result<SecretString, SecretError> {
+            self.gets.fetch_add(1, Ordering::SeqCst);
+            Err(SecretError::NotFound)
+        }
+
+        fn set(&self, r: &CredentialRef, _s: &SecretString) -> Result<(), SecretError> {
+            self.sets.lock().unwrap().push(r.as_str().to_owned());
+            Ok(())
+        }
+
+        fn delete(&self, _r: &CredentialRef) -> Result<(), SecretError> {
+            Ok(())
+        }
+    }
+
+    /// Answers `initialize` and every other request with an empty result.
+    fn scripted_bridge() -> ServeFn {
+        Arc::new(|r, mut w, _dir| {
+            Box::pin(async move {
+                let mut r = tokio::io::BufReader::new(r);
+                while let Ok(Some(body)) = read_frame(&mut r).await {
+                    if let Ok(Message::Request { id, method, .. }) = Message::parse(&body) {
+                        let result = if method == "initialize" {
+                            serde_json::json!({
+                                "protocolVersion": "1.0",
+                                "bridge": {"id": "fake", "name": "F", "version": "1.0.0"},
+                                "capabilities": {},
+                                "features": []
+                            })
+                        } else {
+                            serde_json::json!({})
+                        };
+                        let reply = Message::Response { id, result };
+                        let _ = write_frame(&mut w, &reply.to_vec()).await;
+                    }
+                }
+            })
+        })
+    }
+
+    struct Rig {
+        provider: BridgeProvider,
+        store: Arc<RecordingStore>,
+        _dir: tempfile::TempDir,
+    }
+
+    fn rig() -> Rig {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(RecordingStore::default());
+        let accounts = Arc::new(InMemoryBridgeAccounts::new());
+        let manifest = Manifest {
+            id: "fake".into(),
+            name: "Fake".into(),
+            version: "1.0.0".into(),
+            protocol: ProtocolRange {
+                min: "1.0".into(),
+                max: "1.0".into(),
+            },
+            exec: "camdeck-bridge-fake.exe".into(),
+            brands: vec!["Fake".into()],
+            memory_limit_mb: Some(128),
+            display_name: "Fake".into(),
+            i18n_key: None,
+            serial: None,
+            login: LoginKind::Password,
+        };
+        let sup = Supervisor::start(
+            manifest,
+            dir.path().join("data"),
+            Arc::new(InProcSpawner::new().with_bridge("fake", scripted_bridge())),
+            Arc::new(BridgeAccounts::new(
+                "fake".into(),
+                store.clone(),
+                accounts.clone(),
+            )),
+            dir.path().join("logs"),
+            SupervisorTuning::default(),
+        );
+        let provider =
+            BridgeProvider::new(sup, "fake".into(), store.clone(), accounts.clone(), None);
+        Rig {
+            provider,
+            store,
+            _dir: dir,
+        }
+    }
+
+    fn creds(key: &str) -> BTreeMap<String, SecretValue> {
+        BTreeMap::from([(
+            key.to_owned(),
+            SecretValue {
+                secret: "fake-secret-value".into(),
+            },
+        )])
+    }
+
+    #[tokio::test]
+    async fn store_credentials_rejects_unsafe_account_and_key() {
+        let rig = rig();
+        let inner = &rig.provider.inner;
+        let long = "x".repeat(129);
+        for bad in [
+            "",
+            "a/b",
+            "a\\b",
+            "a\0b",
+            "a\nb",
+            "a\u{7f}b",
+            ".",
+            "..",
+            long.as_str(),
+        ] {
+            let r = inner.store_credentials(bad, creds("token")).await;
+            assert!(
+                matches!(r, Err(Error::Protocol(_))),
+                "account {bad:?}: {r:?}"
+            );
+            let r = inner.store_credentials("acc-1", creds(bad)).await;
+            assert!(matches!(r, Err(Error::Protocol(_))), "key {bad:?}: {r:?}");
+        }
+        // One bad key spoils the whole batch: nothing is written.
+        let mut mixed = creds("token");
+        mixed.extend(creds("a/b"));
+        assert!(inner.store_credentials("acc-1", mixed).await.is_err());
+        assert!(rig.store.sets.lock().unwrap().is_empty());
+
+        let ok = "y".repeat(128);
+        let refs = inner
+            .store_credentials("acc-1", creds("token"))
+            .await
+            .unwrap();
+        assert_eq!(refs, vec!["bridge/fake/acc-1/token".to_owned()]);
+        assert!(inner.store_credentials(&ok, creds(&ok)).await.is_ok());
+        assert!(
+            inner
+                .store_credentials("me@example.invalid", creds("token"))
+                .await
+                .is_ok()
+        );
     }
 }
