@@ -725,6 +725,12 @@ async fn presets_are_not_supported_and_send_nothing() {
     assert!(matches!(err, ApiError::NotSupported));
     let err = expect_err(api.goto_preset(&session(), "FAKE0001", 1).await);
     assert!(matches!(err, ApiError::NotSupported));
+    let err = expect_err(api.set_preset(&session(), "FAKE0001", Some("Porch")).await);
+    assert!(matches!(err, ApiError::NotSupported));
+    let err = expect_err(api.rename_preset(&session(), "FAKE0001", 1, "Gate").await);
+    assert!(matches!(err, ApiError::NotSupported));
+    let err = expect_err(api.remove_preset(&session(), "FAKE0001", 1).await);
+    assert!(matches!(err, ApiError::NotSupported));
 
     assert!(requests(&server).await.is_empty());
 }

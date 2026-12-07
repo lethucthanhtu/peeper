@@ -19,8 +19,8 @@ use camdeck_bridge::proto::methods::{
     self as m, AccountConnectParams, AccountIdParams, DeviceIdParams, DevicesList,
     DevicesListParams, EventsListParams, EventsListResult, EventsPictureParams,
     EventsSubscribeParams, EventsUnsubscribeParams, LoginCancelParams, LoginStartParams,
-    LoginSubmitParams, PresetGoto, PresetsList, PtzMoveParams, PtzPointParams, SettingsGetParams,
-    SettingsSetParams, WirePreset,
+    LoginSubmitParams, PresetGoto, PresetRenameParams, PresetSetParams, PresetSetResult,
+    PresetsList, PtzMoveParams, PtzPointParams, SettingsGetParams, SettingsSetParams, WirePreset,
 };
 use camdeck_bridge_sdk::{
     Bridge, BridgeIdentity, Peer, Reply, Request, RpcError, invalid_params, lock, method_not_found,
@@ -274,6 +274,49 @@ async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcErro
                 .map_err(|e| rpc_err(&e))?;
             Ok(Value::Null)
         }
+        m::PTZ_PRESETS_SET => {
+            let p: PresetSetParams = parse(method, params)?;
+            let serial = preset_device(ctx, &p.device_id).await?;
+            let name = p.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+            let index = ctx
+                .accounts
+                .set_preset(&serial, name)
+                .await
+                .map_err(|e| rpc_err(&e))?;
+            to_json(&PresetSetResult {
+                preset_id: index.to_string(),
+            })
+        }
+        m::PTZ_PRESETS_RENAME => {
+            let p: PresetRenameParams = parse(method, params)?;
+            let serial = preset_device(ctx, &p.device_id).await?;
+            let index: u32 = p
+                .preset_id
+                .parse()
+                .map_err(|_| invalid_params("presetId must be a number"))?;
+            let name = p.name.trim();
+            if name.is_empty() {
+                return Err(invalid_params("name must not be empty"));
+            }
+            ctx.accounts
+                .rename_preset(&serial, index, name)
+                .await
+                .map_err(|e| rpc_err(&e))?;
+            Ok(Value::Null)
+        }
+        m::PTZ_PRESETS_REMOVE => {
+            let p: PresetGoto = parse(method, params)?;
+            let serial = preset_device(ctx, &p.device_id).await?;
+            let index: u32 = p
+                .preset_id
+                .parse()
+                .map_err(|_| invalid_params("presetId must be a number"))?;
+            ctx.accounts
+                .remove_preset(&serial, index)
+                .await
+                .map_err(|e| rpc_err(&e))?;
+            Ok(Value::Null)
+        }
         m::STREAM_OPEN => ctx.streams.open(params).await,
         m::STREAM_CLOSE => ctx.streams.close(params).await,
         m::STREAM_KEEPALIVE => ctx.streams.keepalive(params).await,
@@ -342,9 +385,7 @@ async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcErro
             let (serial, caps) = control_device(ctx, &p.device_id).await?;
             to_json(&crate::maintenance::storage(&ctx.accounts, &serial, &caps).await?)
         }
-        m::PTZ_PRESETS_SET | m::PTZ_PRESETS_REMOVE | m::SNAPSHOT_GET | m::AUDIO_TALK_OPEN => {
-            Err(not_supported(method))
-        }
+        m::SNAPSHOT_GET | m::AUDIO_TALK_OPEN => Err(not_supported(method)),
         _ => Err(method_not_found(method)),
     }
 }

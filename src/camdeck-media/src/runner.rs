@@ -371,7 +371,9 @@ impl TileHandle {
         Some((since, state))
     }
 
-    async fn frame_jpeg(&self) -> Result<Vec<u8>, Error> {
+    /// Encodes the latest locally decoded live frame as JPEG without calling any device or
+    /// cloud snapshot API (used for local previews such as PTZ preset thumbnails, ADR-0056).
+    pub async fn frame_jpeg(&self) -> Result<Vec<u8>, Error> {
         let gone = || Error::Offline { device: None };
         let (tx, rx) = oneshot::channel();
         self.ctrl.send(Ctrl::Snapshot(tx)).map_err(|_| gone())?;

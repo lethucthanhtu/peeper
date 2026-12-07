@@ -1033,6 +1033,40 @@ impl CloudApi for HttpApi {
         Box::pin(async { Err(ApiError::NotSupported) })
     }
 
+    /// Legacy `api/device/preset/*` response shapes await live verification
+    /// (`docs/recon/ezviz-live-quality-light-presets.md` §3).
+    fn set_preset<'a>(
+        &'a self,
+        _s: &'a Session,
+        _serial: &'a str,
+        _name: Option<&'a str>,
+    ) -> BoxFut<'a, Result<u32, ApiError>> {
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+
+    /// Legacy `api/device/preset/*` response shapes await live verification
+    /// (`docs/recon/ezviz-live-quality-light-presets.md` §3).
+    fn rename_preset<'a>(
+        &'a self,
+        _s: &'a Session,
+        _serial: &'a str,
+        _index: u32,
+        _name: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+
+    /// Legacy `api/device/preset/*` response shapes await live verification
+    /// (`docs/recon/ezviz-live-quality-light-presets.md` §3).
+    fn remove_preset<'a>(
+        &'a self,
+        _s: &'a Session,
+        _serial: &'a str,
+        _index: u32,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+
     fn alarms<'a>(
         &'a self,
         s: &'a Session,

@@ -878,3 +878,219 @@ async fn device_abilities_gate_image_flip_on_frame_reverse() {
     assert!(w2.capabilities.controls.image_flip);
     assert!(!w3.capabilities.controls.image_flip);
 }
+
+#[tokio::test]
+async fn set_collection_posts_and_looks_up_id() {
+    setup();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/setCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/getCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": {
+                    "collections": [
+                        { "id": 1, "name": "Porch" },
+                        { "id": 2, "name": "Driveway" },
+                        { "id": 5, "name": "Porch" }
+                    ]
+                }
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    // Duplicate name: takes the last matching entry (id 5).
+    let id = api.set_collection(&s, "FAKE0001", "Porch").await.unwrap();
+    assert_eq!(id, 5);
+
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 2);
+    let set_body: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert_signed_envelope(&set_body, "test-app-id", "test-app-secret");
+    assert_eq!(set_body["params"]["token"], "test-access-token");
+    assert_eq!(set_body["params"]["deviceId"], "FAKE0001");
+    assert_eq!(set_body["params"]["channelId"], "0");
+    assert_eq!(set_body["params"]["name"], "Porch");
+
+    // Fallback: no name match picks the highest id; empty list returns Protocol error.
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/setCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/getCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": { "collections": [{ "id": 2, "name": "A" }, { "id": 7, "name": "B" }] }
+            }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(
+        api.set_collection(&s, "FAKE0001", "Unmatched")
+            .await
+            .unwrap(),
+        7
+    );
+
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/setCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/openapi/getCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success", "data": { "collections": [] } }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let err = api
+        .set_collection(&s, "FAKE0001", "Empty")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn rename_collection_looks_up_old_name_and_calls_modify_collection() {
+    setup();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/getCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": {
+                    "collections": [
+                        { "id": 1, "name": "Front Gate" },
+                        { "id": 2, "name": "Driveway" }
+                    ]
+                }
+            }
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/modifyCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    api.rename_collection(&s, "FAKE0001", 2, "Side Yard")
+        .await
+        .unwrap();
+
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 2);
+    let mod_body: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
+    assert_signed_envelope(&mod_body, "test-app-id", "test-app-secret");
+    assert_eq!(mod_body["params"]["token"], "test-access-token");
+    assert_eq!(mod_body["params"]["deviceId"], "FAKE0001");
+    assert_eq!(mod_body["params"]["channelId"], "0");
+    assert_eq!(mod_body["params"]["oldName"], "Driveway");
+    assert_eq!(mod_body["params"]["newName"], "Side Yard");
+
+    // Unknown id returns DV1002 without calling modifyCollection.
+    let err = api
+        .rename_collection(&s, "FAKE0001", 99, "Missing")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ApiError::Vendor { ref code, .. } if code == "DV1002"),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn delete_collection_looks_up_name_and_calls_delete_collection() {
+    setup();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/getCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": {
+                    "collections": [
+                        { "id": 1, "name": "Front Gate" },
+                        { "id": 2, "name": "Driveway" }
+                    ]
+                }
+            }
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/deleteCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    api.delete_collection(&s, "FAKE0001", 1).await.unwrap();
+
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 2);
+    let del_body: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
+    assert_signed_envelope(&del_body, "test-app-id", "test-app-secret");
+    assert_eq!(del_body["params"]["token"], "test-access-token");
+    assert_eq!(del_body["params"]["deviceId"], "FAKE0001");
+    assert_eq!(del_body["params"]["channelId"], "0");
+    assert_eq!(del_body["params"]["names"], json!(["Front Gate"]));
+
+    // Unknown id returns DV1002 without calling deleteCollection.
+    let err = api.delete_collection(&s, "FAKE0001", 99).await.unwrap_err();
+    assert!(
+        matches!(err, ApiError::Vendor { ref code, .. } if code == "DV1002"),
+        "{err:?}"
+    );
+}

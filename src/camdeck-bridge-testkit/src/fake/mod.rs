@@ -269,6 +269,7 @@ fn dispatch(shared: &Arc<Shared>, method: &str, p: &Value) -> Handled {
         | m::PTZ_PRESETS_GOTO
         | m::PTZ_PRESETS_SET
         | m::PTZ_PRESETS_REMOVE
+        | m::PTZ_PRESETS_RENAME
         | m::SNAPSHOT_GET
         | m::EVENTS_SUBSCRIBE
         | m::EVENTS_UNSUBSCRIBE

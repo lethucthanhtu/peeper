@@ -511,6 +511,100 @@ impl CloudApi for HttpApi {
         })
     }
 
+    fn set_collection<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        name: &'a str,
+    ) -> BoxFut<'a, Result<u32, ApiError>> {
+        Box::pin(async move {
+            let url = self.resolve_url(&s.api_domain, "openapi/setCollection");
+            let params = json!({
+                "token": s.access_token.expose_secret(),
+                "deviceId": serial,
+                "channelId": "0",
+                "name": name
+            });
+            let _: serde_json::Value = self
+                .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                .await?;
+            let presets = self.collections(s, serial).await?;
+            presets
+                .iter()
+                .rev()
+                .find(|p| p.name == name)
+                .map(|p| p.index)
+                .or_else(|| presets.iter().map(|p| p.index).max())
+                .ok_or_else(|| {
+                    ApiError::Protocol(
+                        "collection saved but getCollection returned an empty list".into(),
+                    )
+                })
+        })
+    }
+
+    fn rename_collection<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        id: u32,
+        name: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let presets = self.collections(s, serial).await?;
+            let old_name = presets
+                .into_iter()
+                .find(|p| p.index == id)
+                .map(|p| p.name)
+                .ok_or_else(|| ApiError::Vendor {
+                    code: "DV1002".into(),
+                    msg: "collection point not found".into(),
+                })?;
+            let url = self.resolve_url(&s.api_domain, "openapi/modifyCollection");
+            let params = json!({
+                "token": s.access_token.expose_secret(),
+                "deviceId": serial,
+                "channelId": "0",
+                "oldName": old_name,
+                "newName": name
+            });
+            let _: serde_json::Value = self
+                .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                .await?;
+            Ok(())
+        })
+    }
+
+    fn delete_collection<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        id: u32,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let presets = self.collections(s, serial).await?;
+            let name = presets
+                .into_iter()
+                .find(|p| p.index == id)
+                .map(|p| p.name)
+                .ok_or_else(|| ApiError::Vendor {
+                    code: "DV1002".into(),
+                    msg: "collection point not found".into(),
+                })?;
+            let url = self.resolve_url(&s.api_domain, "openapi/deleteCollection");
+            let params = json!({
+                "token": s.access_token.expose_secret(),
+                "deviceId": serial,
+                "channelId": "0",
+                "names": [name]
+            });
+            let _: serde_json::Value = self
+                .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
+                .await?;
+            Ok(())
+        })
+    }
+
     fn get_setting<'a>(
         &'a self,
         s: &'a Session,

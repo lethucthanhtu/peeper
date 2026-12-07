@@ -421,7 +421,9 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 | `ptz.point` | `{ deviceId, x, y }` → `null`. Normalized image coordinates in `[0, 1]` (`(0, 0)` top-left, `(1, 1)` bottom-right). Gated on `ptz.tapToPoint`. | [v1] (1.2) |
 | `ptz.presets.list` | `{ deviceId }` → `{ presets: [{ id, name }] }` | [v1] |
 | `ptz.presets.goto` | `{ deviceId, presetId }` → `null` | [v1] |
-| `ptz.presets.set` / `ptz.presets.remove` | `{ deviceId, presetId?, name? }` → `{ presetId }` / `null` | [reserved] |
+| `ptz.presets.set` | `{ deviceId, presetId?, name? }` → `{ presetId }`. Saves the current camera position as a preset. Optional: bridges that do not support it answer −32010. | [v1] (optional) |
+| `ptz.presets.remove` | `{ deviceId, presetId }` → `null`. Deletes a saved preset. Optional: bridges that do not support it answer −32010. | [v1] (optional) |
+| `ptz.presets.rename` | `{ deviceId, presetId, name }` → `null`. Renames an existing preset without moving or overwriting its position. Optional: bridges that do not support it answer −32010. | [v1] (optional) |
 | `events.subscribe` | `{ deviceIds, kinds? }` → `{ subscriptionId }` | [v1] (ADR-0016, MINOR-compatible, 1.1) |
 | `events.unsubscribe` | `{ subscriptionId }` → `null` | [v1] |
 | `event.alarm` (notification, bridge → core) | `{ subscriptionId, alarm: Alarm }` | [v1] |
@@ -530,7 +532,7 @@ no card slot data. SD format is not part of 1.2.
 | `LiveStream::open/close` | `stream.open` / `stream.close` |
 | `Ptz::continuous_move/stop` | `ptz.move` (repeated) / `ptz.stop` |
 | `Ptz::point` | `ptz.point` (gated on `ptz.tapToPoint`) |
-| `Ptz::presets/goto_preset` | `ptz.presets.list` / `ptz.presets.goto` |
+| `Ptz::presets/goto_preset/set_preset/remove_preset/rename_preset` | `ptz.presets.list` / `ptz.presets.goto` / `ptz.presets.set` / `ptz.presets.remove` / `ptz.presets.rename` |
 | `Snapshot::snapshot` | `snapshot.get` |
 | `Events::list/picture` | `events.list` / `events.picture` |
 | `ProviderEvent::Alarm` | `event.alarm` (after an implicit `events.subscribe` to every device/kind at account connect) |

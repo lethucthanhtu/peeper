@@ -278,6 +278,31 @@ pub trait CloudApi: Send + Sync + 'static {
         collection_id: u32,
     ) -> BoxFut<'a, Result<(), ApiError>>;
 
+    /// Saves the camera's current position as a collection point and returns its id.
+    fn set_collection<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        name: &'a str,
+    ) -> BoxFut<'a, Result<u32, ApiError>>;
+
+    /// Renames a collection point.
+    fn rename_collection<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        id: u32,
+        name: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>>;
+
+    /// Deletes a collection point.
+    fn delete_collection<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        id: u32,
+    ) -> BoxFut<'a, Result<(), ApiError>>;
+
     /// Reads a setting value.
     fn get_setting<'a>(
         &'a self,

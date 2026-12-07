@@ -100,6 +100,10 @@ pub fn schema_json() -> String {
         ),
         (PTZ_PRESETS_REMOVE, request::<PresetGoto, ()>(&mut g)),
         (
+            PTZ_PRESETS_RENAME,
+            request::<PresetRenameParams, ()>(&mut g),
+        ),
+        (
             SNAPSHOT_GET,
             request::<SnapshotGetParams, SnapshotGetResult>(&mut g),
         ),
@@ -275,6 +279,7 @@ mod tests {
             PTZ_PRESETS_GOTO,
             PTZ_PRESETS_SET,
             PTZ_PRESETS_REMOVE,
+            PTZ_PRESETS_RENAME,
             SNAPSHOT_GET,
             EVENTS_SUBSCRIBE,
             EVENTS_UNSUBSCRIBE,

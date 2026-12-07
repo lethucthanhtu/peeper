@@ -1088,6 +1088,39 @@ impl Accounts {
         .await
     }
 
+    /// Saves the camera's current position as a preset and returns its index.
+    pub async fn set_preset(&self, serial: &str, name: Option<&str>) -> Result<u32, ApiError> {
+        let name = name.map(str::to_string);
+        self.on_camera(serial, move |api, s, serial| {
+            let name = name.clone();
+            Box::pin(async move { api.set_preset(&s, &serial, name.as_deref()).await })
+        })
+        .await
+    }
+
+    /// Renames a preset.
+    pub async fn rename_preset(
+        &self,
+        serial: &str,
+        index: u32,
+        name: &str,
+    ) -> Result<(), ApiError> {
+        let name = name.to_string();
+        self.on_camera(serial, move |api, s, serial| {
+            let name = name.clone();
+            Box::pin(async move { api.rename_preset(&s, &serial, index, &name).await })
+        })
+        .await
+    }
+
+    /// Removes a preset.
+    pub async fn remove_preset(&self, serial: &str, index: u32) -> Result<(), ApiError> {
+        self.on_camera(serial, move |api, s, serial| {
+            Box::pin(async move { api.remove_preset(&s, &serial, index).await })
+        })
+        .await
+    }
+
     /// Centres a camera on normalized frame coordinates `(x, y)` in `0.0..=1.0`.
     pub async fn ptz_point(&self, serial: &str, x: f64, y: f64) -> Result<(), ApiError> {
         self.on_camera(serial, move |api, s, serial| {

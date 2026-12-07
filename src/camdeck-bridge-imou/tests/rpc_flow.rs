@@ -642,3 +642,148 @@ async fn image_flip_round_trip_and_unsupported_refusal() {
         .unwrap_err();
     assert_eq!(set_code, NOT_SUPPORTED);
 }
+
+#[tokio::test]
+async fn presets_set_rename_and_remove_flow() {
+    let api = Arc::new(FakeApi::standard());
+    let (mut client, _server) = start(&api);
+    client.initialize().await;
+    let (_account_id, _creds) = client.login_and_connect().await;
+
+    // Create a new preset with an explicit name.
+    let created = client
+        .call(
+            m::PTZ_PRESETS_SET,
+            json!({"deviceId": CRUISER_CAM, "name": "  Garden  "}),
+        )
+        .await
+        .expect("ptz.presets.set succeeds");
+    assert_eq!(created, json!({"presetId": "3"}));
+
+    // Create another preset with a blank name -> falls back to "Preset".
+    let default_named = client
+        .call(
+            m::PTZ_PRESETS_SET,
+            json!({"deviceId": CRUISER_CAM, "name": "   "}),
+        )
+        .await
+        .expect("ptz.presets.set with blank name succeeds");
+    assert_eq!(default_named, json!({"presetId": "4"}));
+
+    let list = client
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": CRUISER_CAM}))
+        .await
+        .expect("ptz.presets.list succeeds");
+    assert_eq!(
+        list["presets"],
+        json!([
+            {"id": "1", "name": "Front Gate"},
+            {"id": "2", "name": "Driveway"},
+            {"id": "3", "name": "Garden"},
+            {"id": "4", "name": "Preset"}
+        ])
+    );
+
+    // Rename preset 3.
+    let renamed = client
+        .call(
+            m::PTZ_PRESETS_RENAME,
+            json!({"deviceId": CRUISER_CAM, "presetId": "3", "name": "Backyard"}),
+        )
+        .await
+        .expect("ptz.presets.rename succeeds");
+    assert!(renamed.is_null());
+
+    // Remove preset 4 and preset 2.
+    let removed = client
+        .call(
+            m::PTZ_PRESETS_REMOVE,
+            json!({"deviceId": CRUISER_CAM, "presetId": "4"}),
+        )
+        .await
+        .expect("ptz.presets.remove succeeds");
+    assert!(removed.is_null());
+
+    let list = client
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": CRUISER_CAM}))
+        .await
+        .expect("ptz.presets.list succeeds");
+    assert_eq!(
+        list["presets"],
+        json!([
+            {"id": "1", "name": "Front Gate"},
+            {"id": "2", "name": "Driveway"},
+            {"id": "3", "name": "Backyard"}
+        ])
+    );
+
+    // Validation errors: non-numeric presetId and empty name.
+    assert_eq!(
+        client
+            .call(
+                m::PTZ_PRESETS_RENAME,
+                json!({"deviceId": CRUISER_CAM, "presetId": "abc", "name": "New"}),
+            )
+            .await
+            .unwrap_err()
+            .0,
+        INVALID_PARAMS
+    );
+    assert_eq!(
+        client
+            .call(
+                m::PTZ_PRESETS_RENAME,
+                json!({"deviceId": CRUISER_CAM, "presetId": "1", "name": "   "}),
+            )
+            .await
+            .unwrap_err()
+            .0,
+        INVALID_PARAMS
+    );
+    assert_eq!(
+        client
+            .call(
+                m::PTZ_PRESETS_REMOVE,
+                json!({"deviceId": CRUISER_CAM, "presetId": "abc"}),
+            )
+            .await
+            .unwrap_err()
+            .0,
+        INVALID_PARAMS
+    );
+
+    // Fixed camera without presets returns NOT_SUPPORTED for all three.
+    assert_eq!(
+        client
+            .call(
+                m::PTZ_PRESETS_SET,
+                json!({"deviceId": CUE_CAM, "name": "Nope"}),
+            )
+            .await
+            .unwrap_err()
+            .0,
+        NOT_SUPPORTED
+    );
+    assert_eq!(
+        client
+            .call(
+                m::PTZ_PRESETS_RENAME,
+                json!({"deviceId": CUE_CAM, "presetId": "1", "name": "Nope"}),
+            )
+            .await
+            .unwrap_err()
+            .0,
+        NOT_SUPPORTED
+    );
+    assert_eq!(
+        client
+            .call(
+                m::PTZ_PRESETS_REMOVE,
+                json!({"deviceId": CUE_CAM, "presetId": "1"}),
+            )
+            .await
+            .unwrap_err()
+            .0,
+        NOT_SUPPORTED
+    );
+}
