@@ -298,21 +298,25 @@ pub fn menu_section(
     offer: AreaOffer,
 ) -> Vec<Msg> {
     let mut out = Vec::new();
-    super::menu::heading(ui, i18n::t(Key::AreaGroup));
-    let mut on = state.area.shown(id);
-    if theme::toggle_row(ui, i18n::t(Key::AreaShow), None, &mut on)
-        .on_hover_text(i18n::t(Key::AreaShowTip))
-        .changed()
-    {
-        out.push(Msg::Area(AreaMsg::Toggle(id.clone())));
-    }
-    if let Some(e) = state.area.overlay_error(id) {
-        ui.label(
-            RichText::new(i18n::area_read_failed(e))
-                .size(text::CAPTION)
-                .color(theme::palette().danger),
-        );
-    }
+    // The heading, switch and notes sit in by the menu row inset; the edit action below is a
+    // full-width menu row that insets its own icon by the same amount, so the two line up.
+    super::menu::inset(ui, |ui| {
+        super::menu::heading(ui, i18n::t(Key::AreaGroup));
+        let mut on = state.area.shown(id);
+        if theme::toggle_row(ui, i18n::t(Key::AreaShow), None, &mut on)
+            .on_hover_text(i18n::t(Key::AreaShowTip))
+            .changed()
+        {
+            out.push(Msg::Area(AreaMsg::Toggle(id.clone())));
+        }
+        if let Some(e) = state.area.overlay_error(id) {
+            ui.label(
+                RichText::new(i18n::area_read_failed(e))
+                    .size(text::CAPTION)
+                    .color(theme::palette().danger),
+            );
+        }
+    });
     match offer {
         AreaOffer::Editable => {
             let busy = state.area.editor().is_some_and(|e| e.busy());
@@ -325,11 +329,13 @@ pub fn menu_section(
             }
         }
         AreaOffer::ReadOnly => {
-            ui.label(
-                RichText::new(i18n::t(Key::AreaReadOnlyHint))
-                    .size(text::CAPTION)
-                    .color(theme::palette().text_muted),
-            );
+            super::menu::inset(ui, |ui| {
+                ui.label(
+                    RichText::new(i18n::t(Key::AreaReadOnlyHint))
+                        .size(text::CAPTION)
+                        .color(theme::palette().text_muted),
+                );
+            });
         }
     }
     out

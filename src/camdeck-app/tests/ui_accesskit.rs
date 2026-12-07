@@ -450,8 +450,8 @@ fn the_tile_more_menu_stays_in_the_window_at_every_corner() {
             assert!(!rows.is_empty(), "the menu has rows: {ctxt}");
             for (i, a) in rows.iter().enumerate() {
                 assert!(area.contains_rect(*a), "row {a:?} is clipped: {ctxt}");
-                assert_eq!(a.left() - area.left(), 7.0, "6 px margin + border: {ctxt}");
-                assert_eq!(area.right() - a.right(), 7.0, "full-width row: {ctxt}");
+                assert_eq!(a.left() - area.left(), theme::size::MENU_PAD + 1.0, "menu padding + border: {ctxt}");
+                assert_eq!(area.right() - a.right(), theme::size::MENU_PAD + 1.0, "full-width row: {ctxt}");
                 for b in &rows[i + 1..] {
                     assert!(
                         !a.intersects(b.shrink(0.5)),
@@ -3291,4 +3291,123 @@ fn the_header_layout_switch_is_a_radio_group_with_one_selected_layout() {
         })
         .count();
     assert_eq!(picked, 1, "exactly one layout is selected");
+}
+
+// ---- #5 tile More menu insets ----
+
+/// Opens the More menu of one tile with the detection area section (editable), the preset
+/// schedule and the device sheet rows. Returns the harness and the popup's outer rect.
+fn open_more_menu_with_area() -> (Harness<'static>, egui::Rect) {
+    use camdeck_app::ui::audio::{self, MoreMenu, TileAudio};
+    use camdeck_app::ui::theme::size;
+
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let more = MoreMenu {
+        device: true,
+        preset_schedule: true,
+        area: Some(AreaOffer::Editable),
+        ..MoreMenu::audio(TileAudio::None)
+    };
+    let popup = audio::more_popup_id(&id);
+    let mut open = false;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(820.0, 620.0))
+        .with_context_setup(install_app_look)
+        .build_ui(move |ui| {
+            let _home = &home;
+            let (_, now) = audio::show_sized(ui, &state, &id, &more, size::ICON_BUTTON, open);
+            open = now;
+        });
+    harness.run();
+    harness.get_by_label(i18n::tile_more()).click();
+    for _ in 0..4 {
+        harness.run();
+    }
+    let area = harness
+        .ctx
+        .memory(|m| m.area_rect(popup))
+        .expect("the More menu is open");
+    (harness, area)
+}
+
+/// The rect of the first `Role::Label` node whose text is `text`.
+fn label_rect(harness: &Harness<'_>, text: &str) -> egui::Rect {
+    harness
+        .query_all_by_label(text)
+        .find(|n| n.accesskit_node().role() == Role::Label)
+        .unwrap_or_else(|| panic!("a label {text:?}"))
+        .rect()
+}
+
+#[test]
+fn tile_more_menu_rows_are_inset_from_the_menu_frame_by_the_menu_padding() {
+    use camdeck_app::ui::theme::size;
+
+    let _restore = setup_english_dark();
+    let (harness, area) = open_more_menu_with_area();
+    let rows: Vec<egui::Rect> = harness
+        .query_all_by_role(Role::MenuItem)
+        .map(|n| n.rect())
+        .collect();
+    assert_eq!(rows.len(), 3, "edit area, preset schedule, device sheet");
+    for r in &rows {
+        let ctxt = format!("row {r:?} in menu {area:?}");
+        assert!(r.left() - area.left() >= size::MENU_PAD, "left inset: {ctxt}");
+        assert!(area.right() - r.right() >= size::MENU_PAD, "right inset: {ctxt}");
+        assert!(r.top() - area.top() >= size::MENU_PAD, "top inset: {ctxt}");
+        assert!(area.bottom() - r.bottom() >= size::MENU_PAD, "bottom inset: {ctxt}");
+    }
+    // The text content of the menu sits further in than the rows, never on the frame.
+    for text in [i18n::t(Key::AreaGroup), i18n::t(Key::AreaShow)] {
+        let r = label_rect(&harness, text);
+        assert!(
+            r.left() - area.left() >= size::MENU_PAD + size::MENU_ROW_INSET,
+            "{text:?} at {r:?} sits on the menu edge {area:?}"
+        );
+    }
+    let switch = harness
+        .get_by_role_and_label(Role::Switch, i18n::t(Key::AreaShow))
+        .rect();
+    assert!(
+        area.right() - switch.right() >= size::MENU_PAD + size::MENU_ROW_INSET,
+        "the switch {switch:?} sits on the menu edge {area:?}"
+    );
+}
+
+#[test]
+fn edit_detection_area_row_lines_up_with_the_other_menu_rows() {
+    use camdeck_app::ui::theme::size;
+
+    let _restore = setup_english_dark();
+    let (harness, _area) = open_more_menu_with_area();
+    let row = |label: &str| {
+        harness
+            .query_by_role_and_label(Role::MenuItem, label)
+            .unwrap_or_else(|| panic!("menu row {label:?}"))
+            .rect()
+    };
+    let edit = row(i18n::t(Key::AreaEdit));
+    let device = row(i18n::t(Key::DeviceSheet));
+    let schedule = row(i18n::t(Key::PresetScheduleTitle));
+    for sibling in [device, schedule] {
+        assert!(
+            (edit.left() - sibling.left()).abs() < 0.5
+                && (edit.width() - sibling.width()).abs() < 0.5
+                && (edit.height() - sibling.height()).abs() < 0.5,
+            "edit row {edit:?} vs sibling {sibling:?}"
+        );
+    }
+    assert!((edit.height() - size::MENU_ITEM_H).abs() < 0.5, "{edit:?}");
+    // The row's icon starts MENU_ROW_INSET in; the section heading and the switch label above
+    // it start on the same line.
+    let icon_left = edit.left() + size::MENU_ROW_INSET;
+    for text in [i18n::t(Key::AreaGroup), i18n::t(Key::AreaShow)] {
+        let r = label_rect(&harness, text);
+        assert!(
+            (r.left() - icon_left).abs() < 0.5,
+            "{text:?} starts at {} but the edit row's icon at {icon_left}",
+            r.left()
+        );
+    }
 }

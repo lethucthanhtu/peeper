@@ -787,6 +787,12 @@ pub mod size {
     pub const MENU_ITEM_H: f32 = 32.0;
     /// The leading icon of a menu action row.
     pub const MENU_ICON: f32 = 16.0;
+    /// Padding between a popup menu's border and its rows: the menu radius `POPUP` 16 minus
+    /// the row radius `MD` 6, so a hovered row's corners run parallel to the menu's.
+    pub const MENU_PAD: f32 = super::space::S10;
+    /// How far a menu's text content (headings, labels, switches, sliders) sits in from a row's
+    /// edge: the same 8 px as the icon of a [`MENU_ITEM_H`] action row, so they line up.
+    pub const MENU_ROW_INSET: f32 = super::space::SM;
     /// The grid glyph of a layout switch segment (1, 4, 9 or 16 tiles).
     pub const LAYOUT_ICON: f32 = 16.0;
 }

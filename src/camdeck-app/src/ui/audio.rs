@@ -175,6 +175,9 @@ pub fn show_sized(
     let more = icons::button_on_dark(ui, Icon::More, i18n::tile_more(), true, was_open, side);
     let popup_id = more_popup_id(id);
     super::menu::anchored(&more, popup_id, |ui| {
+        // Text content (headings, switches, segmented controls, sliders) sits in by the
+        // menu row inset so it lines up with the icon of the action rows below it.
+        use super::menu::inset;
         // Sections in a fixed order, one separator between neighbours. A new entry (for
         // example a stream choice) is one more section here.
         let mut first = true;
@@ -188,33 +191,37 @@ pub fn show_sized(
         // below can run past the scroll cap.
         if menu.live_quality {
             next(ui);
-            out.extend(super::live_quality::show(ui, state, id));
+            out.extend(inset(ui, |ui| super::live_quality::show(ui, state, id)));
         }
         if !menu.quick.is_empty() {
             next(ui);
-            out.extend(super::quick::show(ui, state, id, &menu.quick));
+            out.extend(inset(ui, |ui| super::quick::show(ui, state, id, &menu.quick)));
         }
         if !menu.settings.is_empty() {
             next(ui);
-            out.extend(super::quick::show_settings(ui, state, id, &menu.settings));
+            out.extend(inset(ui, |ui| {
+                super::quick::show_settings(ui, state, id, &menu.settings)
+            }));
         }
         if menu.detect {
             next(ui);
-            out.extend(super::detect_overlay::menu_section(ui, state, id));
+            out.extend(inset(ui, |ui| super::detect_overlay::menu_section(ui, state, id)));
         }
         if menu.audio != TileAudio::None {
             next(ui);
-            super::menu::heading(ui, i18n::audio_volume());
-            let mut pct = (state.audio.volume(id) * 100.0).round();
-            // The slider fills the row; the "%" value sits in its own box on the right.
-            ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(48.0);
-            let slider = ui
-                .add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%"))
-                .on_hover_text(i18n::audio_volume());
-            theme::paint_focus_ring(ui, &slider, radius::MD);
-            if slider.changed() {
-                out.push(Msg::SetVolume(id.clone(), pct / 100.0));
-            }
+            inset(ui, |ui| {
+                super::menu::heading(ui, i18n::audio_volume());
+                let mut pct = (state.audio.volume(id) * 100.0).round();
+                // The slider fills the row; the "%" value sits in its own box on the right.
+                ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(48.0);
+                let slider = ui
+                    .add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%"))
+                    .on_hover_text(i18n::audio_volume());
+                theme::paint_focus_ring(ui, &slider, radius::MD);
+                if slider.changed() {
+                    out.push(Msg::SetVolume(id.clone(), pct / 100.0));
+                }
+            });
         }
         if let Some(offer) = menu.area {
             next(ui);
