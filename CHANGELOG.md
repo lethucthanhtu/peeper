@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.12] - 2026-12-07
+
 ### Changed
 - UI polish to match the design rules: sidebar group names are no longer in capitals, long camera and group names show in full on hover, the layout switch, PTZ zoom, speed and preset buttons and the detection chips are easier to hit and work with screen readers, detection overlays stay readable over video in light mode, gamepad notices appear as normal notifications, and fullscreen bars fade faster.
 - Playback and fullscreen polish: the red REC badge and record button are easier to read, loading playback shows a steady icon instead of a spinning wheel, the playback bar and header follow left-to-right keyboard Tab order with easier-to-hit buttons and chips, cut-off camera names show in full on hover, screen readers now announce the timeline, speed options and events, and playback video follows the rounded frame corners.
