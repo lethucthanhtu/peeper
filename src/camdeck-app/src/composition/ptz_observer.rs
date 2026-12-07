@@ -62,14 +62,15 @@ impl PositionSource for TileDevice {
 #[derive(Debug, Default)]
 struct Cadence {
     failures: usize,
-    unsupported: bool,
+    /// The camera cannot report a position, or refuses the account: retrying is pointless.
+    stopped: bool,
 }
 
 impl Cadence {
     fn record(&mut self, read: &Result<PtzPosition, Error>) {
         match read {
             Ok(_) => self.failures = 0,
-            Err(Error::NotSupported { .. }) => self.unsupported = true,
+            Err(Error::NotSupported { .. } | Error::Auth { .. }) => self.stopped = true,
             Err(_) => self.failures += 1,
         }
     }
@@ -79,10 +80,10 @@ impl Cadence {
         self.failures = 0;
     }
 
-    /// `None` once the camera cannot report a position; `since_move` is the time since
+    /// `None` once the camera cannot report a position or refuses the account; `since_move` is the time since
     /// Peeper's own last move, if any.
     fn next_delay(&self, since_move: Option<Duration>) -> Option<Duration> {
-        if self.unsupported {
+        if self.stopped {
             return None;
         }
         if self.failures > 0 {
@@ -237,7 +238,8 @@ fn eligible(state: &AppState, id: &DeviceId) -> bool {
 #[derive(Default)]
 pub(super) struct PtzObservers {
     running: HashMap<DeviceId, Running>,
-    /// Cameras that cannot report a position: never polled again this session.
+    /// Cameras that cannot report a position or refuse the account: never polled again this
+    /// session.
     given_up: HashSet<DeviceId>,
 }
 
@@ -373,6 +375,8 @@ mod tests {
         Slow(PtzPosition, Duration),
         Fail,
         Unsupported,
+        /// The camera refuses the account.
+        Auth,
     }
 
     /// A camera whose position follows a script; the last reply repeats.
@@ -413,6 +417,7 @@ mod tests {
                     Reply::At(p) => (Ok(*p), Duration::ZERO),
                     Reply::Slow(p, delay) => (Ok(*p), *delay),
                     Reply::Fail => (Err(Error::Timeout), Duration::ZERO),
+                    Reply::Auth => (Err(Error::Auth { user_action: false }), Duration::ZERO),
                     Reply::Unsupported => (
                         Err(Error::NotSupported {
                             capability: CapabilityKind::Ptz,
@@ -998,6 +1003,19 @@ mod tests {
             Some(&PtzObservation::Preset(PresetId::new("1")))
         );
         task.abort();
+    }
+
+    /// Regression (QC P3): a refused account must not be retried every 5 minutes forever.
+    #[tokio::test(start_paused = true)]
+    async fn auth_error_stops_polling_for_the_session() {
+        let fake = FakePtz::new(vec![Reply::Auth]);
+        let ctl = controls(vec![preset("1", 0.0)]);
+        let (_task, seen) = spawn_run(&fake, &ctl);
+        settle().await;
+        advance(secs(3600)).await;
+        assert_eq!(fake.calls(), 1);
+        assert!(ctl.gave_up());
+        assert!(lock(&seen).is_empty());
     }
 
     #[tokio::test(start_paused = true)]
