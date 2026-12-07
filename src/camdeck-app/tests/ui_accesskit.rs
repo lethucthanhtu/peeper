@@ -1069,6 +1069,16 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
         Live::Polite,
         "the inline complaint stays polite"
     );
+    // Further invalid Enters keep replacing the alert: the tree never piles them up.
+    for _ in 0..3 {
+        harness.key_press(EguiKey::Enter);
+        harness.run_steps(2);
+        assert_eq!(
+            harness.query_all_by_role(Role::Alert).count(),
+            1,
+            "repeated invalid Enters must leave at most one Alert node"
+        );
+    }
 
     // Removing the only row returns focus to "Add schedule".
     harness

@@ -1339,29 +1339,46 @@ impl AppState {
     /// The schedule of one physical camera group. The canonical device's saved schedule comes
     /// first, and rows saved on linked twins that it does not already hold are appended, so two
     /// twins with different schedules lose nothing: the dialog shows every row and the next save
-    /// stores them all on the canonical device. The master switch is the first saved one's.
+    /// stores them all on the canonical device. When the twins' master switches agree it is kept
+    /// as is; when they differ the merged master is on and rows from a switched-off schedule are
+    /// switched off one by one, so nothing that would run is lost and nothing that was off starts.
     pub fn group_preset_schedule(
         &self,
         canonical: &DeviceId,
         members: &[DeviceId],
     ) -> CameraPresetSchedule {
-        let saved = std::iter::once(canonical)
+        let saved: Vec<&CameraPresetSchedule> = std::iter::once(canonical)
             .chain(members.iter().filter(|m| *m != canonical))
-            .filter_map(|m| self.settings.preset_schedules.get(m.as_str()));
-        let mut out: Option<CameraPresetSchedule> = None;
-        for s in saved {
-            match out.as_mut() {
-                None => out = Some(s.clone()),
-                Some(acc) => {
-                    for e in &s.entries {
-                        if !acc.entries.contains(e) {
-                            acc.entries.push(e.clone());
-                        }
+            .filter_map(|m| self.settings.preset_schedules.get(m.as_str()))
+            .collect();
+        let Some(first) = saved.first() else {
+            return CameraPresetSchedule::default();
+        };
+        if saved.iter().all(|s| s.enabled == first.enabled) {
+            let mut out = (*first).clone();
+            for s in &saved[1..] {
+                for e in &s.entries {
+                    if !out.entries.contains(e) {
+                        out.entries.push(e.clone());
                     }
                 }
             }
+            return out;
         }
-        out.unwrap_or_default()
+        let mut out = CameraPresetSchedule {
+            enabled: true,
+            entries: Vec::new(),
+        };
+        for s in &saved {
+            for e in &s.entries {
+                let mut e = e.clone();
+                e.enabled &= s.enabled;
+                if !out.entries.contains(&e) {
+                    out.entries.push(e);
+                }
+            }
+        }
+        out
     }
 
     /// The preset schedule of the physical camera `id` belongs to (merged across linked twins),
@@ -3389,21 +3406,24 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.dialogs.open = None;
             let was_active = state.has_enabled_preset_schedule();
-            // Remove any schedule stored on a linked twin of `device` so one physical camera
-            // never ends up with two competing schedules.
-            for twin in state.linked_twins(&device) {
+            // The schedule always belongs to the group's canonical device, whichever twin the
+            // dialog submitted (a dirty editor keeps its former id while canonical selection
+            // moves). Every other twin's copy is removed so one physical camera never ends up
+            // with two competing schedules.
+            let (owner, members) = state.schedule_group(&device);
+            for twin in members.iter().filter(|m| **m != owner) {
                 state.settings.preset_schedules.remove(twin.as_str());
-                state.preset_scheduler.forget(&twin);
+                state.preset_scheduler.forget(twin);
             }
             // An empty list in the default state (enabled) carries nothing: drop it. A switched-off
             // master flag is a choice the user made and is kept even with no rows.
             if schedule.entries.is_empty() && schedule.enabled {
-                state.settings.preset_schedules.remove(device.as_str());
+                state.settings.preset_schedules.remove(owner.as_str());
             } else {
                 state
                     .settings
                     .preset_schedules
-                    .insert(device.as_str().to_owned(), schedule);
+                    .insert(owner.as_str().to_owned(), schedule);
             }
             // The ticker is idle while no schedule is enabled; it resumes at the next tick, which
             // only anchors (no move for time that passed before the schedule existed).
@@ -4073,6 +4093,77 @@ mod tests {
         );
         assert_eq!(st.settings.preset_schedules[lan.as_str()], merged);
         assert!(!st.settings.preset_schedules.contains_key(cloud.as_str()));
+    }
+
+    #[test]
+    fn saving_from_a_stale_twin_id_writes_the_canonical_camera_and_clears_every_twin() {
+        // The LAN camera has loaded presets, so it is canonical; the dialog still submits the
+        // cloud twin's id (a dirty editor keeps the id it opened with).
+        let (mut st, lan, cloud) = linked_twins_state("CS-H8c-R100-AB12CD34", "ab12cd34");
+        schedule_at_07(&lan, &mut st);
+        schedule_at_07(&cloud, &mut st);
+        let mut edited = st.preset_schedule_for(&cloud);
+        edited.entries[0].preset = 3;
+        let _ = update(
+            &mut st,
+            Msg::SavePresetSchedule {
+                device: cloud.clone(),
+                schedule: edited.clone(),
+            },
+        );
+        assert_eq!(
+            st.settings.preset_schedules.get(lan.as_str()),
+            Some(&edited),
+            "the save lands on the canonical camera"
+        );
+        assert!(
+            !st.settings.preset_schedules.contains_key(cloud.as_str()),
+            "the stale twin's copy is removed"
+        );
+        assert_eq!(st.effective_preset_schedules()[lan.as_str()], edited);
+    }
+
+    #[test]
+    fn a_switched_off_canonical_schedule_does_not_switch_off_an_enabled_twin_when_merged() {
+        let (mut st, lan, cloud) = linked_twins_state("CS-H8c-R100-AB12CD34", "ab12cd34");
+        schedule_at_07(&lan, &mut st);
+        schedule_at_07(&cloud, &mut st);
+        st.settings
+            .preset_schedules
+            .get_mut(lan.as_str())
+            .unwrap()
+            .enabled = false;
+        {
+            use camdeck_config::model::ScheduleTime;
+            let cloud_sched = st
+                .settings
+                .preset_schedules
+                .get_mut(cloud.as_str())
+                .unwrap();
+            cloud_sched.entries[0].time = ScheduleTime::new(18, 0).unwrap();
+            cloud_sched.entries[0].preset = 2;
+        }
+        let merged = st.preset_schedule_for(&lan);
+        assert!(merged.enabled, "an enabled twin keeps the merged master on");
+        assert_eq!(merged.entries.len(), 2);
+        assert!(
+            !merged.entries[0].enabled,
+            "the switched-off canonical row stays off"
+        );
+        assert!(
+            merged.entries[1].enabled && merged.entries[1].preset == 2,
+            "the enabled twin's row still runs"
+        );
+        assert!(st.has_enabled_preset_schedule());
+        // Both switched off: the merge stays off as a whole and keeps the rows as they were.
+        st.settings
+            .preset_schedules
+            .get_mut(cloud.as_str())
+            .unwrap()
+            .enabled = false;
+        let off = st.preset_schedule_for(&lan);
+        assert!(!off.enabled);
+        assert!(off.entries.iter().all(|e| e.enabled));
     }
 
     #[test]
