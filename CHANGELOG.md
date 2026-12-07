@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Pin More-menu actions to a tile's hover bar. Each tile's **More** menu has a **Pin to the hover bar** section with a checkbox row for every pinnable action that camera offers (Sound, the quick controls, Preset schedule, Device info). A pinned action shows on every camera's tile and focus-view hover bar, between push-to-talk and **More**, in the order you pinned it, but only on cameras whose **More** menu offers it. Right-click a pinned button for **Unpin from the bar**. A small tile leaves out the pins that do not fit; they stay in **More**. Pins are saved in `config.toml` under `[shortcuts] pinned`, and Sound is pinned until you change it.
 - Quick volume on the hover bar's speaker button. Click it to mute or unmute. Scroll over it to change the volume in 5% steps (up is louder). Right-click it for the **Volume NN%** slider and mute switch. The **More** menu's volume section shows the same heading, switch and slider.
+- The sidebar lists your connected bridges below the cameras, like the accounts in Beeper: one row each for LAN / ONVIF and every enabled bridge (EZVIZ, Imou and others), with a brand mark, the name, the status in words (Connected, Connecting, Error, Disabled after repeated errors, Not installed, Signed out or Not playing) and the camera count. The rows scroll with the cameras, so Accounts & bridges and Add camera stay on screen in a short window. Click a row to open its card in **Settings > Accounts & bridges**; right-click it (or press Shift+F10) for **Reconnect** and **Open settings**. The folded sidebar shows each bridge as an icon with a status dot and a tooltip, and a **+N** button when there are more than fit. Reconnect on LAN / ONVIF never reopens cameras you closed.
 
 ### Fixed
 - The tile hover bar showed two push-to-talk buttons, and the PTZ control covered one of them. It now shows one push-to-talk control that nothing covers.
@@ -17,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pinned quick control reads the camera again while its state is unknown, so it no longer shows off while the control is on. Screen readers hear a pinned quick control as on or off, and a pinned **Siren** pressed from the keyboard puts the focus on **Cancel** in its confirm.
 - A camera action shortcut does nothing on a camera whose **More** menu does not offer the action, rebinding a shortcut keeps your pins, and pins from a newer Peeper are kept when you change the pins.
 - The focus view's hover bar no longer repeats the speaker and preset schedule its tool bar already has.
+- The **Add camera** button at the foot of the camera list no longer floats above an empty gap: the list kept room for an Import row that moved into Add camera, so the button now sits on the panel's normal bottom padding.
 
 ## [0.5.13] - 2026-12-07
 
