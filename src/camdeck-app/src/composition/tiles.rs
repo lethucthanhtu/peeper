@@ -335,6 +335,8 @@ pub struct Tiles {
     pub(super) playback: Option<PlaybackTile>,
     /// Backchannel probe results of LAN tiles (ADR-0017).
     pub(super) talk_probes: super::talk::TalkProbes,
+    /// Talk sessions alive now; keeps the probe away from a talking camera.
+    pub(super) talk_live: super::talk::TalkLive,
     /// The running talk task, at most one.
     pub(super) talk: Option<(DeviceId, tokio::task::AbortHandle)>,
     pub(super) playback_ffmpeg_missing: bool,

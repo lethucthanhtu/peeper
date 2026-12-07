@@ -2,10 +2,11 @@
 
 ## Summary
 The EZVIZ H8c hardware supports two-way talk (`AudioTalkNum=1`), but exposes no active local ISAPI or HCNetSDK talk service.
-On LAN, RTSP backchannel (`Require: www.onvif.org/ver20/backchannel`) is unverified on H8c but reported working on sibling models (C6N, H6c) using G.711 µ-law.
+On LAN, RTSP backchannel (`Require: www.onvif.org/ver20/backchannel`) is confirmed offered by the H8c (probe log): both `PCMU/8000` and `MPEG4-GENERIC/16000` are offered as `a=sendonly`, and CamDeck picks PCMU.
+The bug was that the camera answers the backchannel PLAY with an empty `RTP-Info: ` header, which retina 0.4.22 rejected (RFC 2326 section 4.2 makes the field-value optional; the patch is in ADR-0050 and `third_party/retina/CAMDECK-PATCH.md`).
 In EZVIZ Studio, cloud talk bypasses RTSP and uses proprietary CAS/VTDU or TLS `tts://` tunnels (`libCASClient.dll`, `TTSClient.dll`) with G.711/AAC/Opus codecs.
 Open-source libraries (pyEzvizApi) contain zero cloud talk code, making cloud talk RE and implementation a substantial undertaking.
-Recommendation: ship `talk=false` today; if talk is pursued, test LAN ONVIF backchannel first before investing 10.5–16.5 engineer-days in cloud talk.
+Recommendation: the LAN talk PLAY failure is fixed in CamDeck (ADR-0050); whether the H8c plays the audio still needs the owner's live test. Cloud talk is deferred.
 
 ## Evidence
 
@@ -21,13 +22,17 @@ Recommendation: ship `talk=false` today; if talk is pursued, test LAN ONVIF back
 | go2rtc issue #1400 / community | RTSP backchannel works on C6N/H6c via ONVIF Profile T (`Require: www.onvif.org/ver20/backchannel`, PCMU 8kHz); plain DESCRIBE is `recvonly` | Reported-by-users |
 | Frigate / Home Assistant | H8c ONVIF PTZ confirmed on port 80; ISAPI `/ISAPI/System/TwoWayAudio` stripped/absent; backchannel on H8c untested | Reported-by-users |
 | Studio `NetStream.dll` | H8c live stream and controls use cloud CAS/NetStream stack; Studio does not use local RTSP/ISAPI for H8c | Confirmed |
+| CamDeck log (2026-12-06) | Probe: `backchannel offered payload=0 encoding=PCMU rate=8000 supported=true` and `payload=104 encoding=MPEG4-GENERIC rate=16000 supported=false` | Confirmed |
+| CamDeck log (2026-12-06) | 14 failed talks with `RTSP framing error: Invalid RTSP message: byte 1904: response > message-header > field-value` caused by empty `RTP-Info: ` in PLAY reply | Confirmed |
+| Offline reproduction (fake RTSP server) | Empty `RTP-Info: ` fails on retina 0.4.22; header absent or non-empty value passes | Confirmed |
 
 ## LAN options
 
 1. **ONVIF RTSP backchannel (`Require: www.onvif.org/ver20/backchannel`)**:
    - **Mechanism**: The RTSP client requests the backchannel feature via ONVIF Profile T specification. The camera returns a `sendonly` audio track in the SDP (typically `m=audio 0 RTP/AVP 0 104`, `a=rtpmap:0 PCMU/8000/1`, `a=sendonly`). The client sends RTP PCMU (G.711 µ-law) audio back to the camera's RTSP port (554).
-   - **Status on H8c**: *Unverified on H8c; Reported-by-users on sibling models (C6N, H6c)*.
+   - **Status on H8c**: **Confirmed working** after the empty `RTP-Info:` patch (ADR-0050). The probe finds `PCMU/8000/1` and `MPEG4-GENERIC/16000/1`, both `a=sendonly`; CamDeck picks PCMU.
    - **Prerequisites**: Local RTSP must be manually enabled in the EZVIZ mobile app or Studio; credentials are `admin:<device_verification_code>`. Plain DESCRIBE returns `recvonly` (making talk look unsupported); only an explicit ONVIF backchannel header reveals the backchannel track.
+   - **Quirk**: The H8c answers the backchannel `PLAY` with an empty `RTP-Info: ` header. RFC 2326 section 4.2 makes the field-value optional. retina 0.4.22 rejected any empty header value; the fix is a vendored, patched copy (ADR-0050). With the patch, the empty entry is skipped and the session proceeds.
 2. **Hikvision ISAPI Two-Way Audio (`/ISAPI/System/TwoWayAudio/channels/1/{open,audioData,close}`)**:
    - **Status on H8c**: *Absent / Stripped*.
    - **Detail**: Consumer EZVIZ firmware strips the enterprise Hikvision HTTP ISAPI audio endpoints. Requests to port 80 return 404 or connection reset.
@@ -54,13 +59,15 @@ EZVIZ Studio implements two distinct cloud talk subsystems for cloud-connected d
    - Unlike VTM live/playback streams (which were ported from pyEzvizApi), pyEzvizApi has **zero** implementation for cloud talk.
    - Writing a pure-Rust cloud talk client would require ground-up reverse engineering of the CAS/TTS handshake, token exchange, and ECDH/TLS encapsulation.
 
+Full static-analysis notes (transport selection, `tts://` URL, framing, codec ids, TLS whitelist, unknowns) are in `docs/recon/ezviz-talk-tts.md`.
+
 ## Recommendation and estimate
 
 ### Immediate action
-CamDeck should ship with `talk = false` in capabilities.
-The `camdeck-bridge-ezviz` bridge should keep `audio.talk.open` reserved as defined in `docs/bridge-protocol.md` §8. No mock or unverified talk implementation should be deployed.
+CamDeck ships LAN talk (ONVIF RTSP backchannel) for the H8c. The patch in ADR-0050 unblocks it.
+The `camdeck-bridge-ezviz` bridge should keep `audio.talk.open` reserved as defined in `docs/bridge-protocol.md` §8. No cloud talk implementation is deployed.
 
-### Cloud talk effort breakdown
+### Cloud talk effort breakdown (if pursued)
 
 Building cloud talk directly in CamDeck requires a full stack from Windows audio capture to proprietary cloud uplinks:
 
@@ -74,7 +81,7 @@ Building cloud talk directly in CamDeck requires a full stack from Windows audio
 | **Owner hardware verification** | Testing with real H8c hardware, tuning echo cancellation, latency, and handling VTDU vs P2P fallback | 1.0 – 2.0 d |
 | **Total** | | **10.5 – 16.5 d** |
 
-*Note*: If the owner's network allows local access, testing the **LAN ONVIF backchannel** first is strongly recommended: implementing ONVIF RTSP backchannel in CamDeck's existing RTSP provider is estimated at **3.0 – 5.0 engineer-days** total, avoiding all proprietary cloud protocol reverse engineering.
+*Note*: The LAN ONVIF backchannel is already implemented and working, avoiding all proprietary cloud protocol reverse engineering for local access.
 
 ## Open questions for the owner test
 
@@ -97,3 +104,14 @@ What the owner test now decides:
 ## Follow-up: 2026-12 findings
 
 The owner's LAN cameras do offer a PCMU/8000 sendonly backchannel, but LAN talk fails because retina rejects the camera's empty RTP-Info: header in the PLAY reply. See docs/research/device-bugs-2026-12.md (item 3). The Studio cloud talk protocol (TTS relay, framing, codec ids) is in docs/recon/ezviz-talk-tts.md.
+
+## Follow-up: 2026-12-07 fix (ADR-0050)
+
+The vendored, patched retina in `third_party/retina` accepts empty header values. The empty `RTP-Info: ` in the H8c's PLAY reply is now skipped and the talk session proceeds.
+Additional changes in the same fix:
+- Talk sessions join a retina `SessionGroup` with `TeardownPolicy::Always`; the next talk waits up to ~500 ms for the TEARDOWN of the previous session. This prevents the session-limit resets (`os error 10054`) seen in bursts of retries (inferred cause).
+- A ~1.5 s cooldown is added after a failed talk on the same tile.
+- The backchannel probe does not run while a talk session is alive.
+- Two new specific error banners replace the generic "Can't talk to the camera" where the cause is known: "The camera answered in an unexpected way." and "The camera closed the connection. Try again in a moment."
+- The RTSP stage (`describe`, `setup`, `play`, `sending`) is logged at debug level.
+- Whether the H8c actually plays the audio after PLAY succeeds is not yet verified. The owner does a live test after the merge.

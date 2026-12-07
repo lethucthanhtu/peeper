@@ -16,6 +16,9 @@ members = [
     "src/camdeck-mobile",
     "tests",
 ]
+# Vendored, patched crates (see [patch.crates-io] below) are not workspace members, so the
+# workspace fmt, clippy and test steps leave their upstream code alone.
+exclude = ["third_party/retina"]
 
 [workspace.package]
 version = "0.5.12"
@@ -129,6 +132,11 @@ fastrand = "2.5.0"
 tokio-test = "0.4.6"
 wiremock = "0.6.5"
 tempfile = "3.27.0"
+
+# retina 0.4.22 with a minimal patch that accepts empty RTSP header values such as the EZVIZ
+# H8c's `RTP-Info: ` in the backchannel PLAY reply (ADR-0050, third_party/retina/CAMDECK-PATCH.md).
+[patch.crates-io]
+retina = { path = "third_party/retina" }
 
 # Keep build dirs small (owner: limited disk). Line tables still give file:line backtraces.
 [profile.dev]

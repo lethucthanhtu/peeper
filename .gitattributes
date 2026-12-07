@@ -3,6 +3,7 @@
 
 # Fixtures are byte-exact test inputs; never convert them.
 tests/fixtures/** -text
+third_party/retina/src/**/testdata/** -text
 
 # Binary assets.
 *.png binary
