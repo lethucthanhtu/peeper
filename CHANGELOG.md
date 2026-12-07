@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Fuzzing for the parsers of untrusted input: a `fuzz/` cargo-fuzz project with eleven targets and a deterministic corpus test per parser that runs on stable. It found and fixed a panic on a non-ASCII record time from the EZVIZ cloud.
 
+### Security
+- Security audit of the whole app, summarised in `docs/reviews/security-audit-2026-12.md`. No critical or high issue was found.
+- Camera, preset and alarm names are cleaned before an AI agent sees them through MCP, so text set on a device cannot pose as instructions.
+- A bridge can only use the credentials saved for its own account.
+- Size limits on RTSP messages and frames, vendor cloud replies, bridge messages, EZVIZ stream data and alarm pictures.
+- Logs and error text no longer carry bridge error details, parse errors or the camera address.
+- EZVIZ stream redirects are only followed to the vendor's own hosts.
+- Config files are written through an unpredictable temporary file.
+- Proposed a signed update channel in ADR-0052; updates still rely on the release's own SHA-256 until the owner sets up a signing key.
+
 ## [0.5.13] - 2026-12-07
 
 ### Fixed
