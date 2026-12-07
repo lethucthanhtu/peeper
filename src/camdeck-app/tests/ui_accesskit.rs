@@ -3963,10 +3963,7 @@ fn hover_tile(harness: &mut Harness<'_, WindowHs>, at: egui::Pos2) {
 /// Every talk control in the window, and every other button whose rect covers one of them.
 fn talk_controls_and_overlaps(harness: &Harness<'_, WindowHs>) -> (Vec<egui::Rect>, Vec<String>) {
     let talk = i18n::talk_hold();
-    let mics: Vec<egui::Rect> = harness
-        .query_all_by_label(talk)
-        .map(|n| n.rect())
-        .collect();
+    let mics: Vec<egui::Rect> = harness.query_all_by_label(talk).map(|n| n.rect()).collect();
     let overlaps = harness
         .query_all_by_role(Role::Button)
         .filter(|n| n.accesskit_node().label().as_deref() != Some(talk))
@@ -3985,14 +3982,15 @@ fn a_ptz_tile_shows_one_talk_control_that_nothing_covers() {
     harness.run();
     hover_tile(&mut harness, egui::pos2(760.0, 420.0));
     assert!(
-        harness
-            .query_by_label(i18n::ptz_zoom_in())
-            .is_some(),
+        harness.query_by_label(i18n::ptz_zoom_in()).is_some(),
         "the PTZ zoom pill shows on hover"
     );
     let (mics, overlaps) = talk_controls_and_overlaps(&harness);
     assert_eq!(mics.len(), 1, "one talk control on the tile: {mics:?}");
-    assert!(overlaps.is_empty(), "the talk control is covered by {overlaps:?}");
+    assert!(
+        overlaps.is_empty(),
+        "the talk control is covered by {overlaps:?}"
+    );
 }
 
 #[test]
@@ -4017,6 +4015,13 @@ fn the_focus_view_shows_one_talk_control_that_nothing_covers() {
         "the PTZ zoom pill shows"
     );
     let (mics, overlaps) = talk_controls_and_overlaps(&harness);
-    assert_eq!(mics.len(), 1, "one talk control in the focus view: {mics:?}");
-    assert!(overlaps.is_empty(), "the talk control is covered by {overlaps:?}");
+    assert_eq!(
+        mics.len(),
+        1,
+        "one talk control in the focus view: {mics:?}"
+    );
+    assert!(
+        overlaps.is_empty(),
+        "the talk control is covered by {overlaps:?}"
+    );
 }
