@@ -952,12 +952,17 @@ define_keys! {
     SideLinkConnecting,
     SideLinkError,
     SideLinkSignedOut,
+    SideLinkDisabled,
+    SideLinkNotInstalled,
+    SideLinkIdle,
     SideLanName,
     SideBridgeCameras,
     SideBridgeCamerasOne,
     SideBridgeReconnect,
     SideBridgeOpenSettings,
     SideBridgesA11y,
+    SideBridgesMore,
+    SideBridgesMoreA11y,
     FsBack,
     FsExit,
     FsTalk,
@@ -1859,6 +1864,16 @@ pub fn side_bridge_cameras_in(lang: Lang, n: usize) -> String {
     } else {
         fmt1(lang, Key::SideBridgeCameras, "{n}", &n.to_string())
     }
+}
+
+/// The folded rail's overflow button: "+3", and its screen reader name and tooltip.
+pub fn side_bridges_more(n: usize) -> (String, String) {
+    let lang = current();
+    let n = n.to_string();
+    (
+        fmt1(lang, Key::SideBridgesMore, "{n}", &n),
+        fmt1(lang, Key::SideBridgesMoreA11y, "{n}", &n),
+    )
 }
 
 /// The screen reader name and tooltip of a bridge row in the sidebar: name, status, cameras.

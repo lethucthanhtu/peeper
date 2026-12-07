@@ -192,12 +192,24 @@ pub fn rail(
         }
 
         // Push the folded sidebar's providers, settings and about to the bottom, in creation
-        // (= visual) order.
+        // (= visual) order. Providers that do not fit above settings and about fold into a "+N"
+        // button that opens the sidebar, so settings and about never leave the window.
         let folded: &[SideBridge] = if *sidebar_open { &[] } else { bridges };
-        let n = folded.len() as f32;
-        let rest = ui.available_height() - (2.0 + n) * size::RAIL_BUTTON - (2.0 + n) * space::SM;
-        ui.add_space(rest.max(0.0));
-        msgs.extend(super::side_bridges::rail_buttons(ui, state, tiles, folded));
+        let slot = size::RAIL_BUTTON + space::SM;
+        let room = ui.available_height() - 2.0 * slot;
+        let slots = (room.max(0.0) / slot).floor() as usize;
+        let (shown, hidden) = super::side_bridges::rail_fit(folded.len(), slots);
+        let used = shown + usize::from(hidden > 0);
+        ui.add_space((room - used as f32 * slot).max(0.0));
+        msgs.extend(super::side_bridges::rail_buttons(
+            ui,
+            state,
+            tiles,
+            &folded[..shown],
+        ));
+        if hidden > 0 && super::side_bridges::more_button(ui, hidden).clicked() {
+            *sidebar_open = true;
+        }
         let gear = rail_button(
             ui,
             Icon::Gear,
@@ -452,7 +464,6 @@ pub fn list(
     let footer = space::XS
         + space::SM
         + rows as f32 * (size::ICON_BUTTON + space::XS)
-        + bridges.len() as f32 * (super::side_bridges::ROW_H + space::XS)
         + 1.0
         + space::MD
         + size::DIALOG_BUTTON_H;
@@ -535,10 +546,15 @@ pub fn list(
                         .color(p.text_muted),
                 );
             }
+            // The providers scroll with the cameras, so a short window or a high zoom never
+            // pushes them (or the actions below) out of sight.
+            if !bridges.is_empty() {
+                ui.add_space(space::SM);
+                msgs.extend(super::side_bridges::rows(ui, state, tiles, bridges));
+            }
         });
 
     ui.add_space(space::SM);
-    msgs.extend(super::side_bridges::rows(ui, state, tiles, bridges));
     if side_action(ui, Icon::Link, i18n::accounts_and_bridges()).clicked() {
         msgs.push(Msg::OpenBridges);
     }
@@ -3112,11 +3128,20 @@ pub(crate) mod tests {
         bridges: &'a [SideBridge],
         got: &'a RefCell<Vec<Msg>>,
     ) -> impl FnMut(&mut egui::Ui) + 'a {
+        list_run_bridges_in(st, bridges, got, list_rect())
+    }
+
+    fn list_run_bridges_in<'a>(
+        st: &'a AppState,
+        bridges: &'a [SideBridge],
+        got: &'a RefCell<Vec<Msg>>,
+        rect: egui::Rect,
+    ) -> impl FnMut(&mut egui::Ui) + 'a {
         let sel = RefCell::new(None);
         let ls = RefCell::new(ListState::default());
         move |ui| {
             let (mut sel, mut ls) = (sel.borrow_mut(), ls.borrow_mut());
-            let msgs = in_rect(ui, list_rect(), |ui| {
+            let msgs = in_rect(ui, rect, |ui| {
                 list(
                     ui,
                     st,
@@ -3248,7 +3273,7 @@ pub(crate) mod tests {
                 "a bridge row: {r:?}"
             );
         }
-        // The footer reserves the bridges too, so Add camera still sits on the bottom padding.
+        // The bridges scroll with the cameras, so Add camera still sits on the bottom padding.
         let gap = list_rect().bottom() - stops[6].bottom();
         assert!(gap.abs() < 0.5, "gap under Add camera: {gap}");
     }
@@ -3311,16 +3336,31 @@ pub(crate) mod tests {
 
     #[test]
     fn reconnect_on_lan_retries_only_the_cameras_that_are_down() {
-        // With no tiles every LAN camera reads Offline, so each one is retried.
-        let st = two_cams_state();
-        let msgs = super::super::side_bridges::reconnect_msgs(&st, &NoTiles, &SideKey::Lan);
-        assert_eq!(msgs.len(), 2, "{msgs:?}");
-        assert!(msgs.iter().all(|m| matches!(m, Msg::Retry(_))));
-        let msgs = super::super::side_bridges::reconnect_msgs(
-            &st,
-            &NoTiles,
-            &SideKey::Bridge("imou".into()),
+        use super::super::side_bridges::reconnect_msgs;
+        let (a, b) = two_cameras();
+        let c = DeviceId::lan("cam-3");
+        let mut st = state_with(&[(&a, "Front"), (&b, "Back"), (&c, "Side")], false);
+        // Never opened: nothing to reconnect.
+        assert!(reconnect_msgs(&st, &NoTiles, &SideKey::Lan).is_empty());
+        // The device dropped off, the user closed one, and paused the third.
+        st.tiles
+            .insert(a.clone(), tile_view(StateKind::DeviceOffline));
+        st.tiles.insert(b.clone(), tile_view(StateKind::Closed));
+        st.tiles.insert(c.clone(), tile_view(StateKind::Paused));
+        let msgs = reconnect_msgs(&st, &NoTiles, &SideKey::Lan);
+        assert!(
+            matches!(msgs.as_slice(), [Msg::Retry(id)] if *id == a),
+            "{msgs:?}"
         );
+        // A failed sign-in is down too.
+        st.tiles.insert(c.clone(), tile_view(StateKind::AuthFailed));
+        let msgs = reconnect_msgs(&st, &NoTiles, &SideKey::Lan);
+        assert_eq!(msgs.len(), 2, "{msgs:?}");
+        assert!(
+            !msgs.iter().any(|m| matches!(m, Msg::Retry(id) if *id == b)),
+            "a closed tile is never reopened: {msgs:?}"
+        );
+        let msgs = reconnect_msgs(&st, &NoTiles, &SideKey::Bridge("imou".into()));
         assert!(matches!(msgs.as_slice(), [Msg::BridgeRetry(id)] if id == "imou"));
     }
 
@@ -3392,6 +3432,14 @@ pub(crate) mod tests {
                 accounts: Vec::new(),
             },
         );
+        // Enabled but its program is gone.
+        st.settings.bridges.insert(
+            "tapo".into(),
+            BridgeConfig {
+                enabled: true,
+                accounts: Vec::new(),
+            },
+        );
         st.settings.bridges.insert(
             "off".into(),
             BridgeConfig {
@@ -3420,10 +3468,100 @@ pub(crate) mod tests {
         assert_eq!(
             keys,
             vec![
-                (i18n::t(Key::SideLanName), LinkStatus::Error, 1),
+                // No LAN camera ever opened: idle, not an error.
+                (i18n::t(Key::SideLanName), LinkStatus::Idle, 1),
                 ("EZVIZ", LinkStatus::Connected, 1),
                 ("Imou", LinkStatus::SignedOut, 0),
+                ("Tapo", LinkStatus::NotInstalled, 0),
             ]
         );
+    }
+
+    #[test]
+    fn a_short_list_scrolls_the_bridges_and_keeps_its_actions_on_screen() {
+        let st = two_cams_state();
+        let rows = side_rows();
+        let got = RefCell::new(Vec::new());
+        let short = egui::Rect::from_min_size(
+            list_rect().min,
+            egui::vec2(size::LIST_W - 2.0 * space::MD, 330.0),
+        );
+        let mut run = list_run_bridges_in(&st, &rows, &got, short);
+        let d = Driver::default();
+        d.settle(&mut run);
+        // Tab to each stop and let the scroll area bring it into view before reading where it is.
+        let mut stops = Vec::new();
+        for _ in 0..7 {
+            d.tab(&mut run);
+            d.settle(&mut run);
+            stops.push(d.focused_rect().expect("a stop has the focus"));
+        }
+        // Search, two cameras, two bridges, Accounts & bridges, Add camera: Accounts and Add
+        // stay fixed at the foot, so they sit where they sit after every step.
+        let (accounts, add) = (stops[5], stops[6]);
+        let gap = short.bottom() - add.bottom();
+        assert!(gap.abs() < 0.5, "gap under Add camera: {gap}");
+        for r in &stops {
+            assert!(
+                r.top() >= short.top() - 0.5 && r.bottom() <= short.bottom() + 0.5,
+                "{r:?} outside {short:?}"
+            );
+        }
+        // Each bridge row, once focused, is scrolled into the list above the fixed actions.
+        for r in &stops[3..5] {
+            assert!(
+                (r.height() - BRIDGE_ROW_H).abs() < 0.5,
+                "a bridge row: {r:?}"
+            );
+            assert!(r.bottom() <= accounts.top(), "{r:?} under {accounts:?}");
+        }
+    }
+
+    fn many_bridges(n: usize) -> Vec<SideBridge> {
+        (0..n)
+            .map(|i| SideBridge {
+                key: SideKey::Bridge(format!("b{i}")),
+                name: format!("Bridge {i}"),
+                status: LinkStatus::Connected,
+                cameras: 0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_folded_rail_with_many_bridges_keeps_settings_and_about_and_shows_more() {
+        use egui::accesskit::Role;
+        let st = two_cams_state();
+        let rows = many_bridges(12);
+        let open = RefCell::new(false);
+        let rect = egui::Rect::from_min_size(rail_rect().min, egui::vec2(size::RAIL_W, 420.0));
+        let mut run = |ui: &mut egui::Ui| {
+            let mut flag = *open.borrow();
+            in_rect(ui, rect, |ui| rail(ui, &st, &NoTiles, &rows, &mut flag));
+            *open.borrow_mut() = flag;
+        };
+        let nodes = kit_nodes(&mut run);
+        let named = |want: &str| {
+            nodes
+                .iter()
+                .any(|n| n.role() == Role::Button && n.label() == Some(want))
+        };
+        assert!(named(i18n::settings()), "no Settings button");
+        let shown = rows.iter().filter(|b| named(&b.a11y())).count();
+        assert!(shown < rows.len(), "every bridge drawn: {shown}");
+        let (_, more) = i18n::side_bridges_more(rows.len() - shown);
+        assert!(named(&more), "no {more:?} button");
+
+        let d = Driver::default();
+        d.settle(&mut run);
+        let stops = d.tab_walk(&mut run, 24);
+        // toggle, grid, add, the bridges that fit, +N, settings, about.
+        assert_eq!(stops.len(), 3 + shown + 3, "{stops:?}");
+        for r in &stops {
+            assert!(r.bottom() <= rect.bottom() + 0.5, "{r:?} below {rect:?}");
+        }
+        let more_at = stops[3 + shown];
+        d.click(more_at.center(), &mut run);
+        assert!(*open.borrow(), "+N opens the sidebar");
     }
 }

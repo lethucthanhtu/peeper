@@ -287,17 +287,24 @@ and the **Accounts & bridges** action.
 - Order: **LAN / ONVIF** first (only when LAN cameras exist), then each enabled bridge in id
   order. Status comes from the existing `BridgeState` and tile states; no protocol fields.
 - Row: 40 px tall (`side_bridges::ROW_H`), rows `XS` apart, full sidebar width, radius `CONTROL`.
-  Hover and press use the shared `hover_fade` tint of the camera rows.
+  Hover uses the shared `hover_fade` tint of the camera rows; there is no separate press tint.
 - Mark: a 24 px `bg_hover` square (radius `MD`) centred 18 px from the left, holding the brand
-  monogram (or `Icon::Video` for LAN) in `text_muted`.
+  monogram (or `Icon::Video` for LAN) in `text`.
 - Status dot: radius 4 at the mark's bottom-right corner, on a 5.5 px `bg_panel` ring so it
-  reads on both themes. Tones: Connected `Good`, Connecting `Warn`, Error `Bad`, Signed out
-  `Idle`.
+  reads on both themes. Tones: Connected `Good`, Connecting `Warn`, Error and Not installed
+  `Bad`; Signed out, Disabled after repeated errors and Not playing (LAN with every camera
+  closed or paused) `Idle`. A bridge that is enabled but not installed keeps its display name.
 - Text: the name in `BODY_SM` `text`, truncated with a full-name tooltip; below it, in `CAPTION`,
   "{status} · {n} cameras" in `text_muted`. The status is always a word, never only the dot.
 - Click or Enter opens Settings > Accounts & bridges focused on that card (`Msg::OpenBridge`).
   The context menu (right-click or Shift+F10, anchored to the row when opened by keyboard) has
-  **Reconnect** (`Icon::Refresh`) and **Open settings** (`Icon::Gear`).
+  **Reconnect** (`Icon::Refresh`) and **Open settings** (`Icon::Gear`). On LAN, Reconnect
+  retries only cameras that failed or went offline, never ones the user closed or paused.
+- Scrolling: the rows scroll with the camera list; **Accounts & bridges** and **Add camera**
+  stay fixed below the scroll area. A row that gains keyboard focus scrolls into view.
+- Folded rail: each bridge is its mark (`text_muted` at rest, `text` on hover) with the status
+  dot. When the rail is too short, the last slot becomes a **+N** button (`BODY_SM` semibold,
+  same colours) that opens the sidebar; Settings and About always stay on screen.
 - Folded rail: each bridge is a `RAIL_BUTTON` square with a 26 px mark and the same dot,
   stacked above the gear; the tooltip is the accessible name.
 
