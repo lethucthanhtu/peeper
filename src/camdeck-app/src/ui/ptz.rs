@@ -815,13 +815,16 @@ pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
     Msg::Ptz(id.clone(), PtzCmd::Goto(preset.id.clone()))
 }
 
-/// Resolves the display label of a preset: user-assigned name wins over the camera/bridge name,
-/// falling back to the 1-based position (`"Vị trí {n}"` / `"Position {n}"`).
+/// Resolves the display label of a preset: the provider name is canonical, with a local
+/// user-assigned name used only when the provider has no name.
 pub fn resolve_preset_name(
     index: usize,
     p: &Preset,
     user_names: Option<&BTreeMap<String, String>>,
 ) -> String {
+    if !p.name.trim().is_empty() {
+        return p.name.trim().to_owned();
+    }
     if let Some(custom) = user_names
         .and_then(|m| m.get(p.id.as_str()))
         .map(|s| s.trim())
@@ -829,10 +832,7 @@ pub fn resolve_preset_name(
     {
         return custom.to_owned();
     }
-    match p.name.trim() {
-        "" => i18n::ptz_preset_numbered(index + 1),
-        name => name.to_owned(),
-    }
+    i18n::ptz_preset_numbered(index + 1)
 }
 
 /// The closed dropdown's text: the last picked preset, else the placeholder.
@@ -1429,23 +1429,23 @@ mod tests {
     }
 
     #[test]
-    fn unnamed_presets_are_labelled_by_position_and_user_name_wins() {
+    fn vendor_name_wins_and_local_name_is_fallback_for_unnamed_presets() {
         assert_eq!(resolve_preset_name(0, &preset("1", "Cổng"), None), "Cổng");
         assert_eq!(resolve_preset_name(2, &preset("3", ""), None), "Vị trí 3");
         assert_eq!(resolve_preset_name(4, &preset("x", "  "), None), "Vị trí 5");
 
         let mut custom = BTreeMap::new();
         custom.insert("1".to_owned(), "Cửa chính".to_owned());
-        custom.insert("3".to_owned(), "   ".to_owned());
+        custom.insert("3".to_owned(), "Local only".to_owned());
         assert_eq!(
             resolve_preset_name(0, &preset("1", "Cổng"), Some(&custom)),
-            "Cửa chính",
-            "user name wins over camera/bridge name"
+            "Cổng",
+            "provider name is canonical"
         );
         assert_eq!(
             resolve_preset_name(2, &preset("3", ""), Some(&custom)),
-            "Vị trí 3",
-            "blank user override falls back to numbered position"
+            "Local only",
+            "local name is used when provider has no name"
         );
 
         i18n::set_lang(i18n::Lang::En);
@@ -1469,7 +1469,8 @@ mod tests {
         custom.insert("1".to_owned(), "Sân trước".to_owned());
         assert_eq!(
             presets_title(&list, Some(&custom), Some(&PresetId::new("1"))),
-            "Sân trước"
+            "Cổng",
+            "provider name is canonical in the closed picker too"
         );
         assert_eq!(
             presets_title(&list, None, Some(&PresetId::new("gone"))),

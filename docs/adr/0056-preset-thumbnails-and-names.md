@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-07
-- Relates to: ADR-0008 (TOML config), ADR-0027 (per-preset detection areas), ADR-0029 (preset schedules), ADR-0046 (local frame capture), ADR-0051 (E2E sync)
+- Relates to: ADR-0008 (TOML config), ADR-0027 (per-preset detection areas), ADR-0029 (preset schedules), ADR-0046 (local frame capture), ADR-0051 (E2E sync), ADR-0059 (provider preset names are canonical)
 
 ## Context
 
@@ -43,8 +43,8 @@ Thumbnails are captured purely from the locally decoded live video stream via `T
 - **Provider behaviour**:
   - **ONVIF (`camdeck-lan`)**: reads `<Name>` in `GetPresets` and sends `<tptz:PresetName>` on `SetPreset` (create). `rename_preset` intentionally returns `NotSupported`: ONVIF has no rename-only SOAP operation, and calling `SetPreset` with an existing `PresetToken` overwrites the preset's saved pan/tilt/zoom coordinates with the camera's current position.
   - **Imou (`camdeck-bridge-imou`)**: implements `ptz.presets.set` (`POST /openapi/setCollection`), `ptz.presets.rename` (`POST /openapi/modifyCollection` with `oldName` / `newName`), and `ptz.presets.remove` (`POST /openapi/deleteCollection` with `names: [name]`) in both the HTTP client (wiremock-tested, awaiting live check) and `FakeApi`. The cloud addresses points by name only, so the bridge never guesses: `set` refuses a name already in use and finds the new point by diffing `getCollection` before and after (zero or several new points is an error); `rename` and `remove` refuse, with the vendor error code `PRESET_AMBIGUOUS`, when the point's name is shared with another point (or the new name is already taken), and answer `DV1002` when the point is no longer in the list.
-  - **EZVIZ (`camdeck-bridge-ezviz`)**: the bridge plumbing exists (`CloudApi`, `Accounts`, `FakeApi`, RPC handlers, tested against the fake), but the real `HttpApi` returns `NotSupported` for set, rename and remove and makes no cloud call. Static RE of `Client_DataCenter.dll` / `LibDataAccess.dll` recovered the legacy endpoints `api/device/preset/{list,set,update,config}` (recorded in `docs/recon/ezviz-live-quality-light-presets.md`), but their response envelope on modern accounts is unverified, and calling vendor APIs on real accounts needs the owner's approval. **Limitation: on a real EZVIZ account, preset names are saved only in Peeper.**
-- **App fallback**: renaming a preset updates `Config.preset_names` immediately (optimistic local save) and dispatches `PtzCmd::RenamePreset` asynchronously. When the provider returns `NotSupported` (ONVIF, real EZVIZ), the local name stays and an info banner (English and Vietnamese) says the name is saved only in Peeper. When the provider fails for another reason, a warning banner says the camera did not take the name and that it is saved only in Peeper. When the provider succeeds, presets are re-fetched so the canonical vendor name is reflected.
+  - **EZVIZ (`camdeck-bridge-ezviz`)**: bridge plumbing exists (`CloudApi`, `Accounts`, `FakeApi`, RPC handlers, tested against the fake), but the real `HttpApi` returns `NotSupported` for set, rename and remove and makes no cloud call. Static RE recovered legacy list/write endpoints; modern cloud response shapes remain unverified. See ADR-0059 and `docs/recon/ezviz-preset-names.md`.
+- **App fallback**: renaming a preset updates `Config.preset_names` immediately and dispatches `PtzCmd::RenamePreset` asynchronously. Provider-reported names are canonical and take precedence after refresh; the local name is used only when the provider has no name or a refresh fails. When rename is unsupported or fails, the UI explains that the name is saved only in Peeper. When the provider succeeds, presets are re-fetched so the canonical vendor name is reflected.
 
 ### 3. Preset picker UI (`ui/ptz.rs`)
 
@@ -63,4 +63,4 @@ Thumbnails are captured purely from the locally decoded live video stream via `T
 
 - **Positive**: Every PTZ camera (ONVIF, Imou, EZVIZ, future bridges) gets visual preset previews with zero cloud dependency, bounded disk and GPU memory usage, and inline renaming that writes through to vendors that support safe in-place rename.
 - **Trade-offs**: A preset created before this feature has no thumbnail until the user recalls it once (at which point it settles and captures automatically). Re-capturing on arrival assumes the camera finishes panning within the settle window (4 s); slower cameras will capture on the next visit or can be updated by saving at the position.
-- **Live verification needed**: Imou `setCollection` / `modifyCollection` / `deleteCollection` wire shapes and ONVIF H8c `PresetName` retention are verified via unit and wiremock tests and await a live hardware check.
+- **Live verification needed**: Imou write shapes and ONVIF H8c `PresetName` retention still await hardware checks. EZVIZ cloud preset calls remain disabled pending the approved live verification described in ADR-0059.
