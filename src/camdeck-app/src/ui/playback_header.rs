@@ -193,6 +193,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
                         Sense::hover(),
                     );
                     ui.painter().galley(r.min, galley, p.text);
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &title));
                     if elided {
                         resp.on_hover_text(&title);
                     }
@@ -894,6 +895,113 @@ mod tests {
             best = best.max(painted(&run(0.4 + 0.2 * f64::from(n), vec![])));
         }
         assert!(best >= 2, "hovering the elided title shows it in full");
+    }
+
+    #[test]
+    fn truncated_title_exposes_full_label_in_accesskit_and_hover_tooltip() {
+        use egui::accesskit::Role;
+
+        let long = "Front garden camera with the very long name that cannot fit in header";
+        for (width, expected_title) in [
+            (520.0_f32, long.to_owned()),
+            (800.0_f32, i18n::pb_header_title(long)),
+        ] {
+            let mut i = input((2026, 3, 9), Source::Sd, true, true);
+            i.camera = long;
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            ctx.enable_accesskit();
+            let area =
+                Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width.max(800.0), 200.0));
+            let header = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, HEADER_H));
+            let run = |time: f64, events: Vec<egui::Event>| {
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(area),
+                        time: Some(time),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let _ = show(ui, header, &i);
+                    },
+                );
+                out.textures_delta.clear();
+                out
+            };
+            let painted = |out: &egui::FullOutput| {
+                let mut n = 0;
+                for s in &out.shapes {
+                    visit_text_galley(&s.shape, &mut |g| {
+                        n += usize::from(g.text() == expected_title);
+                    });
+                }
+                n
+            };
+
+            for idx in 0..3 {
+                run(f64::from(idx) * 0.1, vec![]);
+            }
+            let baseline = run(0.3, vec![]);
+
+            // Confirm the title visually truncates at this width.
+            let mut saw_elided = false;
+            for s in &baseline.shapes {
+                visit_text_galley(&s.shape, &mut |g| {
+                    if g.text() == expected_title && g.elided {
+                        saw_elided = true;
+                    }
+                });
+            }
+            assert!(
+                saw_elided,
+                "width={width}: expected title {expected_title:?} to be visually elided"
+            );
+
+            // Confirm AccessKit exposes a Role::Label node with the full untruncated title.
+            // (egui stores the text of a `Role::Label` in `node.value()`, matching `egui::Label`.)
+            let update = baseline
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .expect("accesskit update");
+            let title_node = update
+                .nodes
+                .iter()
+                .map(|(_, n)| n)
+                .find(|n| n.role() == Role::Label && n.value() == Some(expected_title.as_str()))
+                .unwrap_or_else(|| {
+                    let labels: Vec<_> = update
+                        .nodes
+                        .iter()
+                        .filter_map(|(_, n)| {
+                            Some((n.role(), n.label().or_else(|| n.value())?))
+                        })
+                        .collect();
+                    panic!(
+                        "width={width}: expected Role::Label with full title {expected_title:?}, got {labels:?}"
+                    );
+                });
+            assert!(!title_node.is_disabled());
+            let bounds = title_node.bounds().expect("title node bounds");
+            let title_rect = Rect::from_min_max(
+                egui::pos2(bounds.x0 as f32, bounds.y0 as f32),
+                egui::pos2(bounds.x1 as f32, bounds.y1 as f32),
+            );
+
+            // Confirm pointer hover over the elided title still shows the full tooltip.
+            let plain = painted(&baseline);
+            assert_eq!(plain, 1, "width={width}: title painted once without hover");
+            let mut best = plain;
+            run(0.4, vec![egui::Event::PointerMoved(title_rect.center())]);
+            for n in 1..=10 {
+                best = best.max(painted(&run(0.4 + 0.2 * f64::from(n), vec![])));
+            }
+            assert!(
+                best >= 2,
+                "width={width}: hovering the elided title must still show the full tooltip"
+            );
+        }
     }
 
     #[test]

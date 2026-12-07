@@ -1203,6 +1203,21 @@ fn timeline_panel(
                         ),
                     )
                 });
+                ui.ctx().accesskit_node_builder(resp.id, |node| {
+                    let numeric = tl.position.map_or(0.0, |pos| {
+                        (pos - pb.day_start_unix).clamp(0, DAY_SECS) as f64
+                    });
+                    let value = tl.position.map_or_else(
+                        || "--:--:--".to_owned(),
+                        |pos| format_hms(pos, pb.day_start_unix),
+                    );
+                    node.set_min_numeric_value(0.0);
+                    node.set_max_numeric_value(DAY_SECS as f64);
+                    node.set_numeric_value_step(SKIP_SECS as f64);
+                    node.set_numeric_value(numeric);
+                    node.set_value(value);
+                });
+                msgs.extend(track_keys(ui, &resp, pb, tl.position));
                 msgs.extend(track_drag(ui, &resp, track_rect, pb, drag_anchor));
                 paint_track(
                     &ui.painter_at(track_rect),
@@ -1263,6 +1278,46 @@ fn timeline_panel(
             });
     });
     msgs
+}
+
+/// Keyboard seeking while the timeline track has focus: arrows skip [`SKIP_SECS`],
+/// Home jumps to the earliest valid recording, and End jumps to the last [`SKIP_SECS`]
+/// of the latest valid recording.
+fn track_keys(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    pb: &PlaybackState,
+    position: Option<i64>,
+) -> Option<Msg> {
+    if !resp.has_focus() || pb.segments.is_empty() {
+        return None;
+    }
+    let home_target = || {
+        pb.segments
+            .iter()
+            .filter(|&&(s, e)| s < e)
+            .min_by_key(|&&(s, _)| s)
+            .copied()
+    };
+    let end_target = || {
+        pb.segments
+            .iter()
+            .filter(|&&(s, e)| s < e)
+            .max_by_key(|&&(_, e)| e)
+            .map(|&(s, e)| ((e - SKIP_SECS).max(s), e))
+    };
+    let target = if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Home)) {
+        home_target()
+    } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::End)) {
+        end_target()
+    } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)) {
+        position.map_or_else(end_target, |pos| skip_back(&pb.segments, pos))
+    } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)) {
+        position.map_or_else(home_target, |pos| skip_forward(&pb.segments, pos))
+    } else {
+        None
+    };
+    target.map(|(from_unix, to_unix)| Msg::PlaybackPlay { from_unix, to_unix })
 }
 
 /// Dragging on the strip selects a stretch of one recording for a clip; a drag that starts on
@@ -1714,6 +1769,7 @@ fn speed_chips(ui: &mut egui::Ui, enabled: bool, compact: bool) {
     ui.scope_builder(
         egui::UiBuilder::new()
             .accessibility_role(egui::Role::RadioGroup)
+            .accessibility_label(i18n::playback_speed_group())
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
@@ -3275,8 +3331,10 @@ mod tests {
         let min_h = theme::size::BUTTON_H_SM;
 
         assert!(
-            nodes.values().any(|n| n.role() == Role::RadioGroup),
-            "speed chips should sit inside a RadioGroup"
+            nodes.values().any(|n| {
+                n.role() == Role::RadioGroup && n.label() == Some(i18n::playback_speed_group())
+            }),
+            "speed chips should sit inside a labelled RadioGroup"
         );
         for &lbl in &[i18n::playback_speed_half(), "1×", "2×", "4×"] {
             let n = nodes
@@ -3321,6 +3379,11 @@ mod tests {
             .find(|n| n.role() == Role::Slider)
             .expect("timeline track should expose Role::Slider");
         assert!(!slider.is_disabled());
+        assert_eq!(slider.min_numeric_value(), Some(0.0));
+        assert_eq!(slider.max_numeric_value(), Some(DAY_SECS as f64));
+        assert_eq!(slider.numeric_value_step(), Some(SKIP_SECS as f64));
+        assert_eq!(slider.numeric_value(), Some(4000.0));
+        assert_eq!(slider.value(), Some(format_hms(4000, 0).as_str()));
 
         // 2. Without events: segment_chips height and toggled state.
         let nodes = run_panel(&[], None);
@@ -3338,6 +3401,181 @@ mod tests {
             .find(|n| n.label() == Some("10:00 – 11:00"))
             .expect("inactive segment chip");
         assert_eq!(inactive_seg.toggled(), Some(Toggled::False));
+    }
+
+    #[test]
+    fn timeline_track_keyboard_control_and_slider_value() {
+        use eframe::egui::accesskit::Role;
+        use egui::Key::{ArrowLeft, ArrowRight, End, Home, Tab};
+
+        let day = 1_700_000_000;
+        let run_key = |segments: Vec<(i64, i64)>,
+                       position: Option<i64>,
+                       focus_slider: bool,
+                       k: egui::Key|
+         -> (Vec<Msg>, std::collections::HashMap<_, _>) {
+            let mut p = pb(segments, vec![]);
+            p.day_start_unix = day;
+            p.playing = p.segments.first().copied();
+            let ctx = egui::Context::default();
+            theme::install(&ctx);
+            ctx.enable_accesskit();
+            let mut all_nodes = std::collections::HashMap::new();
+            let mut pass = 0usize;
+
+            let mut step = |events: Vec<egui::Event>| -> (Vec<Msg>, Option<Role>) {
+                let mut msgs = Vec::new();
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(1280.0, 400.0),
+                        )),
+                        events,
+                        time: Some(pass as f64 * 0.1),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        let rect = Rect::from_min_size(
+                            Pos2::ZERO,
+                            egui::vec2(1280.0, timeline_height(ui.style())),
+                        );
+                        let tl = Timeline {
+                            events: &[],
+                            position,
+                            bar: play_bar(&p, false, position, false),
+                            clip_export: true,
+                            clip_busy: false,
+                            tools: PlaybackTools {
+                                snapshot: true,
+                                export: Some(true),
+                            },
+                            loading: false,
+                        };
+                        msgs = timeline_panel(ui, rect, &p, &tl, &mut None);
+                    },
+                );
+                pass += 1;
+                out.textures_delta.clear();
+                let mut focused_role = None;
+                if let Some(u) = out.platform_output.accesskit_update {
+                    let focus = u.focus;
+                    for (id, n) in u.nodes {
+                        all_nodes.insert(id, n);
+                    }
+                    focused_role = all_nodes.get(&focus).map(|n| n.role());
+                }
+                (msgs, focused_role)
+            };
+
+            // Settle initial layout.
+            step(vec![]);
+            let (_, mut focused_role) = step(vec![]);
+            if focus_slider {
+                for _ in 0..20 {
+                    if focused_role == Some(Role::Slider) {
+                        break;
+                    }
+                    focused_role = step(vec![key(Tab, true, false)]).1;
+                }
+                assert_eq!(
+                    focused_role,
+                    Some(Role::Slider),
+                    "Tab should reach the timeline slider"
+                );
+            }
+            let (msgs, _) = step(vec![key(k, true, false)]);
+            (msgs, all_nodes)
+        };
+
+        let segs = vec![(day + 3600, day + 7200), (day + 36_000, day + 39_600)];
+
+        // Focused with a current position: Left/Right skip 10s, Home/End jump to ends.
+        let (msgs, nodes) = run_key(segs.clone(), Some(day + 4000), true, ArrowLeft);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 3990 && *to_unix == day + 7200
+            ),
+            "ArrowLeft: {msgs:?}"
+        );
+        let slider = nodes
+            .values()
+            .find(|n| n.role() == Role::Slider)
+            .expect("slider node");
+        assert_eq!(slider.min_numeric_value(), Some(0.0));
+        assert_eq!(slider.max_numeric_value(), Some(DAY_SECS as f64));
+        assert_eq!(slider.numeric_value_step(), Some(SKIP_SECS as f64));
+        assert_eq!(slider.numeric_value(), Some(4000.0));
+        assert_eq!(slider.value(), Some(format_hms(day + 4000, day).as_str()));
+
+        let (msgs, _) = run_key(segs.clone(), Some(day + 4000), true, ArrowRight);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 4010 && *to_unix == day + 7200
+            ),
+            "ArrowRight: {msgs:?}"
+        );
+        let (msgs, _) = run_key(segs.clone(), Some(day + 4000), true, Home);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 3600 && *to_unix == day + 7200
+            ),
+            "Home: {msgs:?}"
+        );
+        let (msgs, _) = run_key(segs.clone(), Some(day + 4000), true, End);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 39_590 && *to_unix == day + 39_600
+            ),
+            "End: {msgs:?}"
+        );
+
+        // Focused with no current position: Left -> end, Right -> home, AccessKit falls back cleanly.
+        let (msgs, nodes) = run_key(segs.clone(), None, true, ArrowRight);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 3600 && *to_unix == day + 7200
+            ),
+            "ArrowRight (position=None): {msgs:?}"
+        );
+        let slider = nodes
+            .values()
+            .find(|n| n.role() == Role::Slider)
+            .expect("slider node");
+        assert_eq!(slider.numeric_value(), Some(0.0));
+        assert_eq!(slider.value(), Some("--:--:--"));
+
+        let (msgs, _) = run_key(segs.clone(), None, true, ArrowLeft);
+        assert!(
+            matches!(
+                msgs.as_slice(),
+                [Msg::PlaybackPlay { from_unix, to_unix }]
+                    if *from_unix == day + 39_590 && *to_unix == day + 39_600
+            ),
+            "ArrowLeft (position=None): {msgs:?}"
+        );
+
+        // Unfocused: keys do nothing.
+        for k in [ArrowLeft, ArrowRight, Home, End] {
+            let (msgs, _) = run_key(segs.clone(), Some(day + 4000), false, k);
+            assert!(msgs.is_empty(), "unfocused {k:?}: {msgs:?}");
+        }
+
+        // Focused with no segments: keys do nothing.
+        for k in [ArrowLeft, ArrowRight, Home, End] {
+            let (msgs, _) = run_key(vec![], None, true, k);
+            assert!(msgs.is_empty(), "empty segments {k:?}: {msgs:?}");
+        }
     }
 
     #[test]

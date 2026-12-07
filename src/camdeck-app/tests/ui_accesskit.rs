@@ -3383,7 +3383,22 @@ fn playback_screen_exposes_accesskit_roles_hit_targets_and_left_to_right_order()
         Some(Toggled::False)
     );
 
-    // Speed chips: RadioButton with 1x selected and height >= 28.
+    // Header title is exposed as an accessible Label with its full text.
+    let full_title = i18n::pb_header_title("Front Gate");
+    assert!(
+        harness
+            .query_all_by_role(Role::Label)
+            .any(|n| n.accesskit_node().value().as_deref() == Some(full_title.as_str())),
+        "playback header title {full_title:?} must be exposed in AccessKit"
+    );
+
+    // Speed chips: named RadioGroup + RadioButtons with 1x selected and height >= 28.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::RadioGroup, i18n::playback_speed_group())
+            .is_some(),
+        "speed radio group must be named"
+    );
     for (lbl, want) in [
         (i18n::playback_speed_half(), Toggled::False),
         ("1×", Toggled::True),
@@ -3424,7 +3439,7 @@ fn playback_screen_exposes_accesskit_roles_hit_targets_and_left_to_right_order()
         "playbar controls must sit left-to-right: {playbar_xs:?}"
     );
 
-    // Timeline track exposes Role::Slider.
+    // Timeline track exposes Role::Slider with numeric value, min, max and formatted time.
     let track_label = format!(
         "{} · {}",
         i18n::playback(),
@@ -3432,12 +3447,37 @@ fn playback_screen_exposes_accesskit_roles_hit_targets_and_left_to_right_order()
     );
     let track = harness.get_by_role_and_label(Role::Slider, &track_label);
     assert!(track.rect().height() >= 28.0);
+    let track_node = track.accesskit_node();
+    assert_eq!(track_node.min_numeric_value(), Some(0.0));
+    assert_eq!(track_node.max_numeric_value(), Some(86_400.0));
+    assert_eq!(track_node.numeric_value(), Some(3_600.0));
+    assert_eq!(track_node.value().as_deref(), Some("01:00:00"));
 
     // Active event chip exposes selected state and >= 28 px height.
     let event_label = format!("{} 01:06", i18n::event_kind_label(&EventKind::Person));
     let ev = harness.get_by_role_and_label(Role::Button, &event_label);
     assert!(ev.rect().height() >= 28.0);
     assert_eq!(ev.accesskit_node().toggled(), Some(Toggled::True));
+
+    // Focusing the timeline slider and pressing ArrowRight steps playback forward.
+    harness
+        .get_by_role_and_label(Role::Slider, &track_label)
+        .focus();
+    harness.run();
+    harness.state_mut().msgs.clear();
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    assert!(
+        harness.state().msgs.iter().any(|m| matches!(
+            m,
+            Msg::PlaybackPlay {
+                from_unix,
+                to_unix
+            } if *from_unix == day_start + 3_610 && *to_unix == day_start + 7_200
+        )),
+        "ArrowRight on focused timeline slider should step forward: {:?}",
+        harness.state().msgs
+    );
 }
 
 /// Playback error state card places Secondary ("Back to live") left of Primary ("Retry")

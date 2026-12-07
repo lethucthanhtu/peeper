@@ -282,6 +282,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackSelectHint => "Kéo trên thanh thời gian để chọn một đoạn",
         Key::PlaybackPaused => "Đã tạm dừng",
         Key::PlaybackSpeedHalf => "0,5×",
+        Key::PlaybackSpeedGroup => "Tốc độ phát",
         Key::ClipFrom => "Bắt đầu",
         Key::ClipTo => "Kết thúc",
         Key::ClipFolder => "Thư mục",

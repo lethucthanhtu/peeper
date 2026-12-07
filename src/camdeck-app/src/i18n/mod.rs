@@ -360,6 +360,7 @@ define_keys! {
     PlaybackSelectHint,
     PlaybackPaused,
     PlaybackSpeedHalf,
+    PlaybackSpeedGroup,
     ClipFrom,
     ClipTo,
     ClipFolder,
@@ -2104,6 +2105,10 @@ pub fn playback_paused() -> &'static str {
 /// The half-speed chip, with the language's decimal separator.
 pub fn playback_speed_half() -> &'static str {
     t(Key::PlaybackSpeedHalf)
+}
+
+pub fn playback_speed_group() -> &'static str {
+    t(Key::PlaybackSpeedGroup)
 }
 
 pub fn playback_segments_count(n: usize) -> String {
