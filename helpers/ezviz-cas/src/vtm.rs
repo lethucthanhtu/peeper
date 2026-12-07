@@ -14,7 +14,7 @@
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use crate::redact::Secret;
@@ -61,6 +61,8 @@ pub enum VtmError {
     /// Encrypted transport (channel 0x0a/0x0b, ECDH): not supported, as in pyEzvizApi.
     EncryptedTransport,
     BadUrl,
+    /// A `streamurl` redirect pointed at a host the relay policy refuses.
+    RedirectRefused,
 }
 
 impl fmt::Display for VtmError {
@@ -76,6 +78,7 @@ impl fmt::Display for VtmError {
             VtmError::Truncated => f.write_str("vtm: stream ended inside a packet"),
             VtmError::EncryptedTransport => f.write_str("vtm: encrypted transport unsupported"),
             VtmError::BadUrl => f.write_str("vtm: bad stream url"),
+            VtmError::RedirectRefused => f.write_str("vtm: redirect to a refused host"),
         }
     }
 }
@@ -277,6 +280,84 @@ pub fn url_endpoint(url: &Secret) -> Result<(String, u16), VtmError> {
     Ok((host.to_owned(), port))
 }
 
+/// EZVIZ cloud domains, as in the bridge's `valid_api_host` (`camdeck-bridge-ezviz` `region.rs`).
+const EZVIZ_SUFFIXES: [&str; 2] = [".ezvizlife.com", ".ezvizru.com"];
+
+/// Whether a server-supplied `streamurl` redirect may be followed to `host`, so a tampered
+/// reply cannot send the relay token to a loopback, LAN or arbitrary third-party host.
+///
+/// Accepts a public IP literal (relays are normally reached by IP) or a host name under an EZVIZ
+/// cloud domain. Refuses `localhost`, other single-label or foreign names (this also rejects the
+/// numeric forms `2130706433` and `0x7f.1`), and every non-public IP literal: loopback, RFC 1918,
+/// CGNAT, link-local, unspecified, multicast, broadcast, documentation, benchmarking, reserved,
+/// IPv6 unique-local and the IPv4-embedding mapped, compatible, NAT64 and 6to4 forms.
+/// A host name is not resolved here, so a name under an EZVIZ domain is trusted to resolve
+/// publicly.
+fn redirect_host_allowed(host: &str) -> bool {
+    match host.parse::<IpAddr>() {
+        Ok(ip) => public_ip(ip),
+        Err(_) => ezviz_host(host),
+    }
+}
+
+fn public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => public_v4(v4),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4() {
+                return public_v4(v4);
+            }
+            let s = v6.segments();
+            !(v6.is_unspecified()
+                || v6.is_loopback()
+                || v6.is_multicast()
+                || s[0] & 0xfe00 == 0xfc00 // unique local
+                || s[0] & 0xffc0 == 0xfe80 // link local
+                || s[0] & 0xffc0 == 0xfec0 // site local
+                || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+                || (s[0] == 0x0064 && s[1] == 0xff9b) // NAT64
+                || s[0] == 0x2002) // 6to4
+        }
+    }
+}
+
+fn public_v4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !(ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || a == 0
+        || a >= 240 // reserved
+        || (a == 100 && b & 0xc0 == 64) // CGNAT 100.64.0.0/10
+        || (a == 192 && b == 0 && c == 0) // IETF protocol assignments
+        || (a == 192 && b == 0 && c == 2) // documentation
+        || (a == 198 && b & 0xfe == 18) // benchmarking
+        || (a == 198 && b == 51 && c == 100) // documentation
+        || (a == 203 && b == 0 && c == 113)) // documentation
+}
+
+fn ezviz_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    if host.len() > 253 {
+        return false;
+    }
+    let Some(suffix) = EZVIZ_SUFFIXES.iter().find(|s| host.ends_with(**s)) else {
+        return false;
+    };
+    host[..host.len() - suffix.len()].split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
 // ---- transport ---------------------------------------------------------------------------
 
 pub trait Conn: Read + Write {
@@ -468,6 +549,9 @@ impl<K: Connector> Client<K> {
                 && redirects < 3
                 && let (Some(u), Some(k)) = (&info.streamurl, &info.vtmstreamkey)
             {
+                if !redirect_host_allowed(&url_endpoint(u)?.0) {
+                    return Err(VtmError::RedirectRefused);
+                }
                 url = u.clone();
                 key = Some(k.clone());
                 redirects += 1;
@@ -720,7 +804,7 @@ mod tests {
             )),
             Ok(rsp(
                 &[
-                    (7, "ysproto://vtm2.example:9000/live?ssn=T2"),
+                    (7, "ysproto://vtm2.ezvizlife.com:9000/live?ssn=T2"),
                     (5, "KEY456"),
                 ],
                 5,
@@ -753,7 +837,7 @@ mod tests {
 
         let log = log.borrow();
         assert_eq!((log[0].0.as_str(), log[0].1), ("vtm.example", 8554));
-        assert_eq!((log[1].0.as_str(), log[1].1), ("vtm2.example", 9000));
+        assert_eq!((log[1].0.as_str(), log[1].1), ("vtm2.ezvizlife.com", 9000));
         let sent = packets(&log[1].2.borrow());
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0].0.code, code::STREAMINFO_REQ);
@@ -762,7 +846,7 @@ mod tests {
             req[0],
             (
                 1,
-                pb::Val::Bytes(b"ysproto://vtm2.example:9000/live?ssn=T2".to_vec())
+                pb::Val::Bytes(b"ysproto://vtm2.ezvizlife.com:9000/live?ssn=T2".to_vec())
             )
         );
         assert_eq!(req[1], (2, pb::Val::Bytes(b"KEY456".to_vec())));
@@ -858,5 +942,87 @@ mod tests {
         let d = format!("{:?}", parse_stream_info(&b).unwrap());
         assert!(!d.contains("SECRET"), "{d}");
         assert!(!format!("{}", VtmError::StreamInfo(1)).contains("SECRET"));
+    }
+
+    #[test]
+    fn redirect_policy_refuses_local_and_private_targets() {
+        for h in [
+            "127.0.0.1",
+            "127.1.2.3",
+            "10.0.0.1",
+            "172.16.0.9",
+            "192.168.1.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "100.64.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "fe80::1",
+            "fd00::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "localhost",
+            "LOCALHOST",
+            "localhost.",
+            "foo.localhost",
+            "printer.local",
+            "intranet",
+            "2130706433",
+            "0x7f.1",
+            "vtm.example",
+            "vtm.ezvizlife.com.evil.com",
+            "evilezvizlife.com",
+            "-a.ezvizlife.com",
+            "a..ezvizlife.com",
+            "",
+        ] {
+            assert!(!redirect_host_allowed(h), "{h:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn redirect_policy_accepts_public_literals_and_ezviz_hosts() {
+        for h in [
+            "8.8.8.8",
+            "47.88.1.1",
+            "2606:4700:4700::1111",
+            "vtmgeo.ezvizlife.com",
+            "a.b.ezvizru.com",
+            "VTM.EzvizLife.com",
+        ] {
+            assert!(redirect_host_allowed(h), "{h:?} must be accepted");
+        }
+    }
+
+    #[test]
+    fn start_refuses_a_redirect_to_an_internal_host_and_never_connects() {
+        for target in [
+            "ysproto://127.0.0.1:9000/live?ssn=T2",
+            "ysproto://10.0.0.1:9000/live?ssn=T2",
+            "ysproto://192.168.1.1:9000/live?ssn=T2",
+            "ysproto://[::1]:9000/live?ssn=T2",
+            "ysproto://localhost:9000/live?ssn=T2",
+        ] {
+            let mut net = FakeNet::default();
+            net.scripts
+                .push_back(vec![Ok(rsp(&[(7, target), (5, "KEY456")], 5))]);
+            // A second script would be consumed only if the redirect were followed.
+            net.scripts.push_back(vec![Ok(rsp(&[(4, "SSN789")], 0))]);
+            let log = net.log.clone();
+            let mut c = Client::new(net, false);
+            let r = c
+                .start(&Secret::new(URL), None, Duration::from_secs(5))
+                .map(|_| ());
+            assert_eq!(r, Err(VtmError::RedirectRefused), "{target}");
+            assert_eq!(
+                log.borrow().len(),
+                1,
+                "{target}: the relay token was re-sent"
+            );
+            assert_eq!(c.counters.redirects, 0);
+        }
     }
 }
