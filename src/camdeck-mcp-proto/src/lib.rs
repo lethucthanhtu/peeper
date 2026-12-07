@@ -133,17 +133,26 @@ impl Call {
     }
 
     /// Tools that change something need both switches: agent access and control actions.
+    ///
+    /// No wildcard arm on purpose: a new tool does not compile until someone decides whether it
+    /// needs control, so it can never silently default to "read-only".
     pub fn needs_control(&self) -> bool {
-        matches!(
-            self,
+        match self {
+            Call::Hello { .. }
+            | Call::AppStatus
+            | Call::ListCameras
+            | Call::Snapshot { .. }
+            | Call::RecentAlarms { .. }
+            | Call::GetEco
+            | Call::UpdateStatus => false,
             Call::FocusCamera { .. }
-                | Call::SetLayout { .. }
-                | Call::Recording { .. }
-                | Call::SetEco { .. }
-                | Call::SetDetection { .. }
-                | Call::PtzMove { .. }
-                | Call::PtzGoto { .. }
-        )
+            | Call::SetLayout { .. }
+            | Call::Recording { .. }
+            | Call::SetEco { .. }
+            | Call::SetDetection { .. }
+            | Call::PtzMove { .. }
+            | Call::PtzGoto { .. } => true,
+        }
     }
 
     /// Tools that only read. A read-only call is safe to send again when a connection turns out to
