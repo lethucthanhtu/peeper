@@ -14,6 +14,10 @@ use camdeck_core::traits::Snapshot;
 /// JPEG quality of the decoded-frame fallback.
 pub const FALLBACK_QUALITY: u8 = 90;
 
+/// Longest camera-name stem, in chars, so a hostile or huge name cannot push the path past
+/// `MAX_PATH` or make the write fail.
+const MAX_STEM_CHARS: usize = 80;
+
 /// Names Windows reserves for devices, with or without an extension.
 const RESERVED: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
@@ -30,13 +34,15 @@ pub fn snapshot_file_name(camera: &str, at: (u16, u8, u8, u8, u8, u8)) -> String
 
 /// A camera name made safe as a Windows file name stem. Unicode letters stay;
 /// `\ / : * ? " < > |` and control characters go; trailing dots and spaces are trimmed; an
-/// empty name becomes `camera`; a reserved name gets a `_` suffix.
+/// empty name becomes `camera`; a reserved name gets a `_` suffix; the stem is cut to
+/// [`MAX_STEM_CHARS`] chars (before the reserved-name suffix).
 pub fn safe_name(camera: &str) -> String {
     let cleaned: String = camera
         .chars()
         .filter(|c| {
             !c.is_control() && !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
         })
+        .take(MAX_STEM_CHARS)
         .collect();
     let mut base = cleaned
         .trim_start()
@@ -228,6 +234,24 @@ mod tests {
         let written = write_new(dir.path(), &name, b"jpeg").expect("write_new");
         assert_eq!(written, dir.path().join("Cam_20261122_090507_3.jpg"));
         assert_eq!(std::fs::read(written).expect("read"), b"jpeg");
+    }
+
+    #[test]
+    fn long_camera_names_are_capped_on_a_char_boundary() {
+        let long = "Cổng trước ".repeat(200);
+        let stem = safe_name(&long);
+        assert!(
+            stem.chars().count() <= MAX_STEM_CHARS,
+            "{} chars",
+            stem.chars().count()
+        );
+        assert!(stem.starts_with("Cổng trước Cổng"));
+        // A cut that lands on a space must not leave a trailing space (Windows strips it).
+        let cut = format!("{} tail", "a".repeat(MAX_STEM_CHARS - 1));
+        assert_eq!(safe_name(&cut), "a".repeat(MAX_STEM_CHARS - 1));
+        let name = snapshot_file_name(&long, AT);
+        assert!(name.ends_with("_20261122_090507.jpg"));
+        assert!(name.chars().count() <= MAX_STEM_CHARS + "_20261122_090507.jpg".len());
     }
 
     #[test]

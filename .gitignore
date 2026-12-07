@@ -9,3 +9,10 @@ target/
 graphify-out/
 /.wix/
 /release-assets/
+
+# cargo-fuzz: generated corpus entries, crash artifacts and the build dir stay local; only the
+# hand-made fake `seed-*` files under fuzz/corpus are tracked.
+/fuzz/corpus/*/*
+!/fuzz/corpus/*/seed-*
+/fuzz/artifacts/
+/fuzz/target/

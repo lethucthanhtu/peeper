@@ -204,6 +204,13 @@ fn parse<T: Serialize + DeserializeOwned + Default>(bytes: Vec<u8>) -> Result<Pa
     }
 }
 
+/// Fuzz and corpus-test entry: the config and layout load path on raw file bytes.
+#[doc(hidden)]
+pub fn exercise_parse(bytes: &[u8]) {
+    let _ = parse::<Config>(bytes.to_vec());
+    let _ = parse::<Layout>(bytes.to_vec());
+}
+
 /// Keys present in `input` but not produced by re-serializing the parsed value.
 fn unknown_keys(input: &toml::Value, known: &toml::Value, prefix: &str, out: &mut Vec<String>) {
     match (input, known) {

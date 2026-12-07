@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Governance: `docs/vision.md` (goals and targets), `docs/security/threat-model.md`, the "Architecture, goals and security gates" section in `docs/process.md`, and ADR-0055.
 - CI: secret scanning (gitleaks), Semgrep project rules and registry packs, CodeQL, OSV-Scanner on both lockfiles, and OpenSSF Scorecard. All actions are pinned by commit SHA and need no new secret.
 - The sidebar lists your connected bridges below the cameras, like the accounts in Beeper: one row each for LAN / ONVIF and every enabled bridge (EZVIZ, Imou and others), with a brand mark, the name, the status in words (Connected, Connecting, Error, Disabled after repeated errors, Not installed, Signed out or Not playing) and the camera count. The rows scroll with the cameras, so Accounts & bridges and Add camera stay on screen in a short window. Click a row to open its card in **Settings > Accounts & bridges**; right-click it (or press Shift+F10) for **Reconnect** and **Open settings**. The folded sidebar shows each bridge as an icon with a status dot and a tooltip, and a **+N** button when there are more than fit. Reconnect on LAN / ONVIF never reopens cameras you closed.
+- Fuzzing for the parsers of untrusted input: a `fuzz/` cargo-fuzz project with eleven targets and a deterministic corpus test per parser that runs on stable. It found and fixed a panic on a non-ASCII record time from the EZVIZ cloud.
 
 ### Fixed
 - The tile hover bar showed two push-to-talk buttons, and the PTZ control covered one of them. It now shows one push-to-talk control that nothing covers.
@@ -32,6 +33,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Linking cameras by serial (preset schedules and other twin matching) now ignores blank serials and refuses a short serial that matches more than one camera, so unrelated cameras are no longer treated as one.
 - Preset schedule dialog: pressing Enter while a row is invalid now announces "Can't save yet." with the reason through an assertive alert, and announces it again on each further attempt.
 - Preset schedule dialog accessibility and UI DNA polish: schedule row controls follow left-to-right keyboard Tab order, switched-off rows keep WCAG AA contrast in dark, light and all accent presets, Time and Preset inputs expose AccessKit labels, validation messages announce via polite live regions with icons and tooltips on disabled actions, Enter saves valid schedules, and adding or removing rows keeps keyboard focus in place.
+
+### Security
+- Security audit of the whole app, summarised in `docs/reviews/security-audit-2026-12.md`. No critical or high issue was found.
+- Camera, preset and alarm names are cleaned before an AI agent sees them through MCP, so text set on a device cannot pose as instructions.
+- A bridge can only use the credentials saved for its own account.
+- Size limits on RTSP messages and frames, vendor cloud replies, bridge messages, EZVIZ stream data and alarm pictures.
+- Logs and error text no longer carry bridge error details, parse errors or the camera address.
+- EZVIZ stream redirects are only followed to the vendor's own hosts.
+- Config files are written through an unpredictable temporary file.
+- Proposed a signed update channel in ADR-0057; updates still rely on the release's own SHA-256 until the owner sets up a signing key.
 
 ## [0.5.13] - 2026-12-07
 

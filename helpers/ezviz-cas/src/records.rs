@@ -139,7 +139,8 @@ pub fn record_time(v: &Value) -> Option<i64> {
             let shape_ok = match s.len() {
                 16 => s.as_bytes()[8] == b'T' && s.ends_with('Z'),
                 19 | 20 => {
-                    matches!(s.as_bytes()[10], b'T' | b' ') && &s[4..5] == "-" && &s[13..14] == ":"
+                    let b = s.as_bytes();
+                    matches!(b[10], b'T' | b' ') && b[4] == b'-' && b[13] == b':'
                 }
                 _ => false,
             };
@@ -332,6 +333,21 @@ mod tests {
             assert_eq!(record_time(&v), None, "{v}");
         }
         assert_eq!(iso(t), "2023-11-14T22:13:20");
+    }
+
+    /// A 19- or 20-byte time string with a multi-byte character used to panic on the
+    /// `&s[4..5]` slice because the cut fell inside the character.
+    #[test]
+    fn record_time_rejects_non_ascii_without_panicking() {
+        for s in [
+            "2023\u{e9}11-14T22:13:20",
+            "2023-1\u{e9}-14T22:13:20",
+            "2023-11-14T22\u{e9}13:20",
+            "2023-11-14T22:13:2\u{e9}",
+            "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+        ] {
+            assert_eq!(record_time(&json!(s)), None, "{s}");
+        }
     }
 
     #[test]

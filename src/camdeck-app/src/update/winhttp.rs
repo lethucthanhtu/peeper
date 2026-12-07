@@ -18,7 +18,7 @@ use windows::Win32::Networking::WinHttp::{
 };
 use windows::core::PCWSTR;
 
-use super::url::{parse_https, resolve_redirect};
+use super::url::{parse_https, redirect_target};
 use super::{Http, HttpError, skipping};
 
 const AGENT: &str = concat!("Peeper/", env!("CARGO_PKG_VERSION"));
@@ -284,9 +284,7 @@ impl Http for WinHttpClient {
             let Some(location) = location else {
                 return Ok(status);
             };
-            current = resolve_redirect(&base, &location)
-                .filter(|u| parse_https(u).is_some())
-                .ok_or(HttpError::BadUrl(location))?;
+            current = redirect_target(&base, &location).ok_or(HttpError::BadUrl(location))?;
         }
         Err(HttpError::Failed("too many redirects".into()))
     }

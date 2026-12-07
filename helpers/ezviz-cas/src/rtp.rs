@@ -18,6 +18,9 @@ const VIDEO_PTS: [u8; 2] = [96, 99];
 /// Largest NAL unit reassembled from fragments before it is dropped.
 const MAX_NAL: usize = 8 << 20;
 
+/// Largest access unit collected before the same-timestamp NAL units are dropped.
+const MAX_AU: usize = 16 << 20;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Packet<'a> {
     pub payload_type: u8,
@@ -72,6 +75,8 @@ pub struct Stats {
     pub invalid: u64,
     pub gaps: u64,
     pub discarded_fragments: u64,
+    /// Access units dropped for passing `MAX_AU`.
+    pub discarded_aus: u64,
 }
 
 pub struct Depacketizer {
@@ -79,6 +84,8 @@ pub struct Depacketizer {
     last_seq: Option<u16>,
     frag: Option<Vec<u8>>,
     au: Vec<u8>,
+    /// The pending AU passed `MAX_AU`: its remaining NAL units are dropped with it.
+    au_overflow: bool,
     au_ts: Option<u32>,
     clock: (Option<u32>, u64),
     out: VecDeque<Unit>,
@@ -93,6 +100,7 @@ impl Depacketizer {
             last_seq: None,
             frag: None,
             au: Vec::new(),
+            au_overflow: false,
             au_ts: None,
             clock: (None, 0),
             out: VecDeque::new(),
@@ -141,11 +149,12 @@ impl Depacketizer {
 
     /// Emits the pending access unit, if any.
     pub fn flush(&mut self) {
+        let overflowed = std::mem::take(&mut self.au_overflow);
         let (Some(ts), Some(codec)) = (self.au_ts.take(), self.codec) else {
             self.au.clear();
             return;
         };
-        if self.au.is_empty() {
+        if overflowed || self.au.is_empty() {
             return;
         }
         let pts_us = self.clock_us(ts);
@@ -174,10 +183,17 @@ impl Depacketizer {
     }
 
     fn nal(&mut self, n: &[u8]) {
-        if !n.is_empty() {
-            self.au.extend_from_slice(&[0, 0, 0, 1]);
-            self.au.extend_from_slice(n);
+        if n.is_empty() || self.au_overflow {
+            return;
         }
+        if self.au.len() + 4 + n.len() > MAX_AU {
+            self.au = Vec::new();
+            self.au_overflow = true;
+            self.stats.discarded_aus += 1;
+            return;
+        }
+        self.au.extend_from_slice(&[0, 0, 0, 1]);
+        self.au.extend_from_slice(n);
     }
 
     fn aggregate(&mut self, p: &[u8], header: usize) {
@@ -459,5 +475,27 @@ mod tests {
             ]
         );
         assert_eq!(u[1], vec![0, 0, 0, 1, 0x02, 0x01, 9, 0x10, 0x11]);
+    }
+
+    #[test]
+    fn constant_timestamp_without_marker_cannot_grow_an_au_without_bound() {
+        let mut d = Depacketizer::new(Some(VideoCodec::H264));
+        let mut nal = vec![0x41];
+        nal.extend(vec![0xcc; 1_000]);
+        // 20 MiB of slices, one timestamp, no marker bit.
+        for seq in 0..21_000u16 {
+            d.push(&packet(96, false, seq, 5_000, &nal));
+            assert!(
+                d.au.len() <= 16 << 20,
+                "pending AU grew to {} bytes",
+                d.au.len()
+            );
+        }
+        d.flush();
+        assert!(
+            std::iter::from_fn(|| d.pop()).all(|u| u.data.len() <= 16 << 20),
+            "an oversized AU was emitted"
+        );
+        assert!(d.stats.discarded_aus > 0, "the dropped AU must be counted");
     }
 }

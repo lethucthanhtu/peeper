@@ -68,6 +68,12 @@ pub fn resolve_redirect(base: &HttpsUrl, location: &str) -> Option<String> {
     }
 }
 
+/// The URL to follow for a redirect from `base` to `location`: it must resolve to an HTTPS URL
+/// that [`parse_https`] accepts (allowed host, port 443, no user info). Anything else is `None`.
+pub fn redirect_target(base: &HttpsUrl, location: &str) -> Option<String> {
+    resolve_redirect(base, location).filter(|u| parse_https(u).is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,5 +137,34 @@ mod tests {
         assert_eq!(resolve_redirect(&base, "http://github.com/b"), None);
         assert_eq!(resolve_redirect(&base, "//evil.example/b"), None);
         assert_eq!(resolve_redirect(&base, "b/c"), None);
+    }
+
+    #[test]
+    fn a_redirect_off_the_allowed_hosts_is_not_followed() {
+        let base = parse_https("https://github.com/o/r/releases/download/v1.0.0/a.msi").unwrap();
+        for bad in [
+            "https://evil.example/a.msi",
+            "https://github.com.evil.example/a.msi",
+            "https://objects.githubusercontent.com.evil.example/a.msi",
+            "https://githubusercontent.com/a.msi",
+            "https://user@objects.githubusercontent.com/a.msi",
+            "https://objects.githubusercontent.com:8443/a.msi",
+            "http://objects.githubusercontent.com/a.msi",
+            "//evil.example/a.msi",
+            "ftp://github.com/a.msi",
+            "a.msi",
+        ] {
+            assert_eq!(redirect_target(&base, bad), None, "{bad}");
+        }
+        for good in [
+            "https://objects.githubusercontent.com/a.msi?sig=1",
+            "https://release-assets.githubusercontent.com/a.msi",
+        ] {
+            assert_eq!(redirect_target(&base, good).as_deref(), Some(good));
+        }
+        assert_eq!(
+            redirect_target(&base, "/o/r/a.msi").as_deref(),
+            Some("https://github.com/o/r/a.msi")
+        );
     }
 }

@@ -177,6 +177,38 @@ pwsh 7; stops at the first failure). Its steps run in this exact order:
 
 A run passes only when it prints `All checks passed.` with exit code 0.
 
+## Fuzzing
+
+Hand-written parsers of untrusted bytes (bridge pipe frames, vendor JSON, the EZVIZ stream, config
+and Studio imports, ONVIF and WS-Discovery XML, the MCP pipe, media NAL/ADTS/record readers) have two
+checks, both fed by the same entry points:
+
+| Check | Where | When it runs |
+|-------|-------|--------------|
+| Deterministic corpus test (empty, truncated, huge length fields, deep nesting, invalid UTF-8, giant numbers, plus a seeded xorshift byte loop) | `tests/parser_corpus.rs` of each crate | Every `cargo test` on stable. |
+| `cargo-fuzz` target | `fuzz/fuzz_targets/*.rs` (own workspace, not part of the root one) | By hand, on nightly. |
+
+A new parser of untrusted input needs a corpus test and, where it is reachable as a pure function, a
+fuzz target. Private parsers get a `#[doc(hidden)] pub` hook (`exercise_*` or a `fuzz_support` module)
+that only calls them and drops the result. A crash found by a fuzz run becomes a regression unit test
+first, then a `fix(security): ...` commit.
+
+```powershell
+. .\scripts\env.ps1
+cargo install cargo-fuzz        # once; needs the nightly toolchain
+cargo +nightly fuzz list
+cargo +nightly fuzz run fuzz_onvif -- -max_total_time=90
+```
+
+On Windows MSVC AddressSanitizer is required: with `-s none` the link fails on the missing
+`__start___sancov_pcs` symbols. ASan binaries (and the `ffmpeg-sys-next` build script they pull in for
+`camdeck-media`) need `clang_rt.asan_dynamic-x86_64.dll` on `PATH`; it sits in
+`<VS Build Tools>/VC/Tools/MSVC/<version>/bin/Hostx64/x64`.
+
+Corpus entries and crash artifacts stay local (`.gitignore`); `fuzz/corpus/<target>/seed-*` are tiny
+hand-made fake inputs, never real device data. Re-run a crash with
+`cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<file>`.
+
 ## Naming and fixture rules
 
 ### No secrets, no real camera data

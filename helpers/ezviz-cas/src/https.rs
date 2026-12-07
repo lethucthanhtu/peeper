@@ -26,6 +26,29 @@ fn last(op: &str) -> String {
     format!("{op} failed ({})", std::io::Error::last_os_error())
 }
 
+/// Makes WinHTTP return a 3xx reply as it is instead of following it. The default policy follows
+/// redirects to any host and re-sends the request headers (session id, tokens) with it, and
+/// nothing here relies on a redirect: `cloud.rs` handles the EZVIZ area switch itself, after a
+/// check of the new host.
+///
+/// # Safety
+/// `request` must be a valid WinHTTP request handle.
+unsafe fn never_redirect(request: *mut core::ffi::c_void) -> Result<(), String> {
+    let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    let ok = unsafe {
+        WinHttpSetOption(
+            request,
+            WINHTTP_OPTION_REDIRECT_POLICY,
+            (&raw const policy).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(last("WinHttpSetOption(redirect policy)"));
+    }
+    Ok(())
+}
+
 /// Sends one HTTPS request to `host:443`. `headers` are `Name: value` pairs.
 pub fn request(
     method: &str,
@@ -68,6 +91,7 @@ pub fn request(
         if r.0.is_null() {
             return Err(last("WinHttpOpenRequest"));
         }
+        never_redirect(r.0)?;
         let hdr: String = headers
             .iter()
             .map(|(k, v)| format!("{k}: {v}\r\n"))
@@ -140,5 +164,70 @@ impl crate::cloud::Transport for WinHttp {
         body: &[u8],
     ) -> Result<(u32, Vec<u8>), String> {
         request(method, host, path, headers, body).map(|r| (r.status, r.body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads the redirect policy of a request handle. No connection is made: WinHTTP opens the
+    /// socket only on `WinHttpSendRequest`.
+    #[test]
+    fn requests_never_follow_redirects() {
+        unsafe {
+            let ua = wide("ezviz-cas-test");
+            let s = H(WinHttpOpen(
+                ua.as_ptr(),
+                WINHTTP_ACCESS_TYPE_NO_PROXY,
+                null(),
+                null(),
+                0,
+            ));
+            assert!(!s.0.is_null(), "{}", last("WinHttpOpen"));
+            let c = H(WinHttpConnect(
+                s.0,
+                wide("localhost").as_ptr(),
+                INTERNET_DEFAULT_HTTPS_PORT,
+                0,
+            ));
+            assert!(!c.0.is_null(), "{}", last("WinHttpConnect"));
+            let r = H(WinHttpOpenRequest(
+                c.0,
+                wide("GET").as_ptr(),
+                wide("/").as_ptr(),
+                null(),
+                null(),
+                null(),
+                WINHTTP_FLAG_SECURE,
+            ));
+            assert!(!r.0.is_null(), "{}", last("WinHttpOpenRequest"));
+            let policy = |h: *mut core::ffi::c_void| {
+                let mut v = u32::MAX;
+                let mut len = size_of::<u32>() as u32;
+                let ok = WinHttpQueryOption(
+                    h,
+                    WINHTTP_OPTION_REDIRECT_POLICY,
+                    (&raw mut v).cast(),
+                    &mut len,
+                );
+                assert_ne!(ok, 0, "{}", last("WinHttpQueryOption"));
+                v
+            };
+            assert_eq!(
+                policy(r.0),
+                WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+                "WinHTTP follows redirects by default"
+            );
+            never_redirect(r.0).unwrap();
+            assert_eq!(policy(r.0), WINHTTP_OPTION_REDIRECT_POLICY_NEVER);
+        }
+    }
+
+    /// `request` must apply the policy itself: a stale handle (not a request) is refused.
+    #[test]
+    fn never_redirect_reports_a_failed_set() {
+        let r = unsafe { never_redirect(std::ptr::null_mut()) };
+        assert!(r.unwrap_err().contains("redirect policy"));
     }
 }

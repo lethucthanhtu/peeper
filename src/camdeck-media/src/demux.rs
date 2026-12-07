@@ -51,6 +51,21 @@ pub trait Tap: Send + Sync {
 /// The stream counts as ended after this long without any item.
 const STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
+/// Largest RTSP message (head and body) accepted from a camera. A DESCRIBE reply with a full
+/// SDP is a few KiB; 256 KiB leaves ample room for cameras with many tracks while a hostile
+/// peer cannot grow memory without bound with an endless header block or a huge
+/// `Content-Length`.
+pub(crate) const MAX_RTSP_MESSAGE: usize = 256 << 10;
+
+/// Largest access unit handed to the decoder and recorder. A 4K keyframe is well under
+/// 2 MiB; an oversize unit is a hostile or corrupt stream and is dropped.
+pub(crate) const MAX_AU_BYTES: usize = 16 << 20;
+
+/// Whether an access unit of `len` bytes is within [`MAX_AU_BYTES`].
+fn au_fits(len: usize) -> bool {
+    len <= MAX_AU_BYTES
+}
+
 const USER_AGENT: &str = concat!("camdeck/", env!("CARGO_PKG_VERSION"));
 
 /// One Annex B access unit (`FrameFormat::SIMPLE` carries parameter sets in-band).
@@ -105,11 +120,25 @@ pub(crate) enum ConnectError {
     Media(MediaError),
 }
 
+/// A short, address-free description of a retina failure. retina's own Display carries the
+/// peer's IP and port (and the OS error text), which must not reach logs or the UI.
+pub(crate) fn rtsp_failure(e: &retina::Error) -> String {
+    rtsp_failure_text(e.is_framing_error(), e.io_error_kind())
+}
+
+fn rtsp_failure_text(framing: bool, io: Option<std::io::ErrorKind>) -> String {
+    match (framing, io) {
+        (true, _) => "rtsp: unexpected or malformed reply".to_owned(),
+        (false, Some(kind)) => format!("rtsp: i/o error ({kind})"),
+        (false, None) => "rtsp: failed".to_owned(),
+    }
+}
+
 impl ConnectError {
     fn from_retina(e: &retina::Error) -> ConnectError {
         match e.status_code() {
             Some(code) => ConnectError::Status(code),
-            None => ConnectError::Media(MediaError::Decoder(format!("rtsp: {e}"))),
+            None => ConnectError::Media(MediaError::Decoder(rtsp_failure(e))),
         }
     }
 }
@@ -222,7 +251,8 @@ fn dims(params: Option<ParametersRef<'_>>) -> (u32, u32) {
 pub(crate) fn options(creds: Option<Credentials>, lenient: bool) -> (SessionOptions, PlayOptions) {
     let mut session = SessionOptions::default()
         .creds(creds)
-        .user_agent(USER_AGENT.to_owned());
+        .user_agent(USER_AGENT.to_owned())
+        .max_message_size(MAX_RTSP_MESSAGE);
     // Some cameras (EZVIZ H8c sub stream) send first packets older than the RTP-Info `seq` of
     // the PLAY reply, and retina then fails the whole session. Over TCP no stale packet of an
     // earlier session can arrive, so the first packet seen is the right start.
@@ -289,7 +319,7 @@ impl RtspStream {
                 )
                 .await;
             if let Err(e) = setup {
-                tracing::debug!(error = %e, "rtsp audio setup failed; video only");
+                tracing::debug!(reason = %rtsp_failure(&e), "rtsp audio setup failed; video only");
                 audio = None;
             }
         }
@@ -328,7 +358,7 @@ impl RtspStream {
             if tap.is_closed() {
                 return Ok(());
             }
-            let item = item.map_err(|e| MediaError::Decoder(format!("rtsp: {e}")))?;
+            let item = item.map_err(|e| MediaError::Decoder(rtsp_failure(&e)))?;
             let frame = match item {
                 CodecItem::VideoFrame(f) => f,
                 CodecItem::AudioFrame(f) => {
@@ -360,6 +390,14 @@ impl RtspStream {
                 _ => continue,
             };
             if frame.stream_id() != stream_i {
+                continue;
+            }
+            if !au_fits(frame.data().len()) {
+                // A hostile or corrupt unit never reaches the decoder or the recorder; the
+                // reference chain is broken, so wait for the next random access point.
+                tracing::warn!(len = frame.data().len(), "oversize access unit dropped");
+                gate.on_queue_full();
+                tap.on_drop();
                 continue;
             }
             clock.on_video(frame.timestamp());
@@ -710,5 +748,91 @@ mod tests {
                 "lenient={lenient}: {au:?}"
             );
         }
+    }
+
+    /// A loopback "camera" that answers the DESCRIBE with `reply` and then holds the
+    /// connection open, like a hostile peer that never finishes its message.
+    async fn hostile_describe(reply: Vec<u8>) -> Url {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("rtsp://{}/x", listener.local_addr().unwrap())).unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf).await;
+            let _ = s.write_all(&reply).await;
+            while matches!(s.read(&mut buf).await, Ok(n) if n > 0) {}
+        });
+        url
+    }
+
+    async fn connect_within_2s(url: Url) -> Result<RtspStream, ConnectError> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            RtspStream::connect(url, None, None, false),
+        )
+        .await
+        .expect("connect must fail fast, not buffer the hostile message")
+    }
+
+    #[tokio::test]
+    async fn a_huge_content_length_is_refused_up_front() {
+        let reply = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 1000000000\r\n\r\n".to_vec();
+        let url = hostile_describe(reply).await;
+        assert!(connect_within_2s(url).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_endless_header_block_is_refused() {
+        let mut reply = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\n".to_vec();
+        let mut i = 0;
+        while reply.len() < 2 * MAX_RTSP_MESSAGE {
+            reply.extend_from_slice(format!("X-Junk-{i}: {:0>64}\r\n", 0).as_bytes());
+            i += 1;
+        }
+        let url = hostile_describe(reply).await;
+        assert!(connect_within_2s(url).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_failed_connect_names_no_peer_address() {
+        let reply = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 1000000000\r\n\r\n".to_vec();
+        let url = hostile_describe(reply).await;
+        let Err(ConnectError::Media(MediaError::Decoder(text))) = connect_within_2s(url).await
+        else {
+            panic!("a framing failure is a media error");
+        };
+        assert!(text.starts_with("rtsp:"), "{text}");
+        assert!(!text.contains("127.0.0.1"), "peer address in: {text}");
+        assert!(!text.contains("conn:"), "connection context in: {text}");
+    }
+
+    #[test]
+    fn failure_text_is_a_short_kind_with_no_address() {
+        use std::io::ErrorKind as K;
+        assert_eq!(
+            rtsp_failure_text(true, None),
+            "rtsp: unexpected or malformed reply"
+        );
+        assert_eq!(
+            rtsp_failure_text(false, Some(K::ConnectionRefused)),
+            "rtsp: i/o error (connection refused)"
+        );
+        assert_eq!(rtsp_failure_text(false, None), "rtsp: failed");
+        for text in [
+            rtsp_failure_text(true, Some(K::TimedOut)),
+            rtsp_failure_text(false, Some(K::TimedOut)),
+            rtsp_failure_text(false, None),
+        ] {
+            assert!(!text.contains("192.0.2."), "{text}");
+        }
+    }
+
+    #[test]
+    fn access_unit_size_is_capped() {
+        assert!(au_fits(0));
+        assert!(au_fits(MAX_AU_BYTES));
+        assert!(!au_fits(MAX_AU_BYTES + 1));
+        assert!(!au_fits(usize::MAX));
     }
 }

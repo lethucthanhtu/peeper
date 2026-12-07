@@ -16,9 +16,9 @@ members = [
     "src/camdeck-mobile",
     "tests",
 ]
-# Vendored, patched crates (see [patch.crates-io] below) are not workspace members, so the
-# workspace fmt, clippy and test steps leave their upstream code alone.
-exclude = ["third_party/retina"]
+# Vendored, patched crates (see [patch.crates-io] below) and the cargo-fuzz project are not
+# workspace members, so the workspace fmt, clippy and test steps leave their code alone.
+exclude = ["third_party/retina", "fuzz"]
 
 [workspace.package]
 version = "0.5.13"

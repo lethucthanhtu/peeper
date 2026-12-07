@@ -118,6 +118,17 @@ pub fn decrypt_picture(body: &[u8], code: &str) -> Result<Vec<u8>, CryptoError> 
     Ok(out)
 }
 
+/// Fuzz entry point: opens `data` as sent, and again behind a valid envelope header (right
+/// hash for a fixed fake code) so the cipher and padding code is reached too.
+pub(crate) fn exercise(data: &[u8]) {
+    const CODE: &str = "ABCDEF";
+    let _ = decrypt_picture(data, CODE);
+    let mut wrapped = MARKER.to_vec();
+    wrapped.extend(md5_hex_bytes(md5_hex_bytes(CODE.as_bytes()).as_bytes()).as_bytes());
+    wrapped.extend_from_slice(data);
+    let _ = decrypt_picture(&wrapped, CODE);
+}
+
 /// Test helper: builds an envelope the way the cloud does (fake codes only).
 #[cfg(test)]
 pub(crate) fn encrypt_picture(plain: &[u8], code: &str) -> Vec<u8> {
