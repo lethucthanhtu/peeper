@@ -3,7 +3,7 @@
 - **Base:** `main` at `98d2a51` (version 0.5.13).
 - **Branch:** `w8-claude-security`.
 - **Date:** 2026-12-07.
-- **Verdict:** no Critical or High finding. Every confirmed Medium and every cheap Low is fixed with a regression test. Open items need a design choice, an owner action or a live check. They are listed with their status, without reproduction details.
+- **Verdict:** no Critical or High finding. Every confirmed Medium and every cheap Low is fixed, almost all with a regression test (exceptions under Method). Open items need a design choice, an owner action or a live check. They are listed with their status, without reproduction details.
 
 ## Scope
 
@@ -31,7 +31,7 @@ Out of scope:
    - `cargo audit`: no vulnerabilities. Warnings: 4 unmaintained crates and 1 yanked crate.
    - `cargo deny` via `scripts/deny.ps1`: ok.
    - `cargo clippy` with extra lints such as `indexing_slicing`, `arithmetic_side_effects`, `cast_possible_truncation` and `multiple_unsafe_ops_per_block`. These were informational and used to pick hot spots.
-3. Fixes went in one small commit per finding, each with its regression test written first.
+3. Fixes went in one small commit per finding, with the regression test written first. Three fixes have no test of their own: SEC-09 (the crate cannot capture log output in tests, and the change replaces the logged text with a constant), SEC-16 (a constant change), and SEC-17 (the compiler now enforces it, because the match is exhaustive).
 4. Fuzzing:
    - `cargo-fuzz` targets live in `fuzz/`, outside the default workspace. They cover bridge framing and JSON-RPC, the vendor JSON models, config load, ONVIF/XML and media framing.
    - Each target ran briefly on nightly.
@@ -63,7 +63,7 @@ Severity follows the impact shown, not the worst case. "Fixed" means fixed in co
 | SEC-17 | Low | CWE-636 | `src/camdeck-mcp-proto/src/lib.rs` | The control check used a non-exhaustive `matches!`, so a new tool could fail open. | Fixed (`e28f655`) |
 | SEC-18 | Low | CWE-20 | `src/camdeck-app/src/mcp.rs:487` | `set_layout` changed the grid before validating the page. | Fixed (`f7c68f2`) |
 | SEC-19 | Low | CWE-248 | `helpers/ezviz-cas/src/records.rs` | A non-ASCII record time from the cloud could panic the bridge (found by fuzzing). | Fixed (`1488531`) |
-| SEC-20 | Info | CWE-209 | `src/camdeck-media/src/demux.rs`, `recorder.rs` | RTSP error text can include the camera address. | Fixed (`1905dd4`) |
+| SEC-20 | Info | CWE-209 | `src/camdeck-media/src/demux.rs` | RTSP error text can include the camera address. | Fixed (`1905dd4`) |
 | SEC-21 | Low | CWE-250 | bridge process spawn | The bridge job object sets no UI limits and no restricted token. | Open: design choice |
 | SEC-22 | Low | CWE-319 | ONVIF client | ONVIF digest auth runs over plain HTTP when the camera offers only HTTP. | Open: camera limit, documented |
 | SEC-23 | Low | CWE-940 | WS-Discovery | A discovery reply's service address is not tied to the reply's source address. | Open: design choice |
