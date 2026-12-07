@@ -295,6 +295,19 @@ impl BridgesState {
         sign_in_label(self.rows.get_or_insert_with(|| scan(root)))
     }
 
+    /// The installed bridges for the sidebar: id, name and whether they sign in to an account.
+    pub fn infos(&mut self, root: &Path) -> Vec<super::side_bridges::BridgeInfo> {
+        self.rows
+            .get_or_insert_with(|| scan(root))
+            .iter()
+            .map(|r| super::side_bridges::BridgeInfo {
+                id: r.id.clone(),
+                name: r.name.clone(),
+                needs_account: r.login.has_accounts(),
+            })
+            .collect()
+    }
+
     pub fn request_focus(&mut self) {
         self.focus_first = true;
     }
@@ -471,7 +484,19 @@ fn bridge_row(
             },
             |ui| {
                 let switch = theme::toggle_switch(ui, &mut enabled, title.trim());
-                theme::focus_if(ui, &switch, std::mem::take(&mut mem.focus_first));
+                // A sidebar bridge row opens the dialog on its own card; an unknown id falls
+                // back to the first card.
+                let target = state.dialogs.bridge_focus.as_deref().filter(|f| {
+                    mem.rows
+                        .as_ref()
+                        .is_some_and(|rows| rows.iter().any(|r| r.id == *f))
+                });
+                let focus_here = mem.focus_first && target.is_none_or(|t| t == row.id);
+                if focus_here {
+                    mem.focus_first = false;
+                    switch.scroll_to_me(Some(egui::Align::Center));
+                }
+                theme::focus_if(ui, &switch, focus_here);
                 if switch.changed() {
                     msgs.push(Msg::BridgeEnable(row.id.clone(), enabled));
                 }
@@ -1045,6 +1070,91 @@ mod tests {
         st.clear_buffers();
         assert!(st.buffers.is_empty());
         assert!(st.focused_login.is_empty());
+    }
+
+    /// Opens the dialog with `focus` as the sidebar's target and presses Space on whatever got
+    /// the focus; returns what the dialog sent.
+    fn space_on_the_focused_card(focus: Option<&str>) -> Vec<Msg> {
+        use std::sync::Mutex;
+
+        use camdeck_config::model::{Config, Layout as GridLayout};
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+        let mut state = AppState::new(&data_dir, &Config::default(), GridLayout::default());
+        state.dialogs.bridge_focus = focus.map(str::to_owned);
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let states: StateLookup = Arc::new(|_| None);
+        let login_steps = Arc::new(Mutex::new(HashMap::new()));
+        let bridges_root = home.path().join("bridges");
+        let dialogs_ctx = DialogContext {
+            data_dir: &data_dir,
+            store: &store,
+            discovery: None,
+            runtime_handle: tokio.handle(),
+            bridges_root: &bridges_root,
+            bridge_states: &states,
+            login_steps: &login_steps,
+        };
+        let cloud = CloudSnapshot::default();
+        let row = |id: &str, name: &str| Row {
+            id: id.into(),
+            name: name.into(),
+            version: "1.0".into(),
+            login: LoginKind::CaptchaSms,
+        };
+        let mut mem = BridgesState {
+            rows: Some(vec![row("ezviz", "EZVIZ"), row("imou", "Imou")]),
+            ..BridgesState::default()
+        };
+        mem.request_focus();
+
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        for _ in 0..3 {
+            theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+                show(ui, &state, &dialogs_ctx, &cloud, &mut mem);
+            });
+        }
+        let mut sent = Vec::new();
+        for pressed in [true, false] {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Space,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..egui::RawInput::default()
+            };
+            theme::run_headless(&ctx, input, |ui| {
+                sent.extend(show(ui, &state, &dialogs_ctx, &cloud, &mut mem));
+            });
+        }
+        sent
+    }
+
+    #[test]
+    fn a_sidebar_bridge_focuses_the_switch_of_its_own_card() {
+        let enabled = |sent: &[Msg]| {
+            sent.iter()
+                .find_map(|m| match m {
+                    Msg::BridgeEnable(id, true) => Some(id.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no switch toggled: {sent:?}"))
+        };
+        assert_eq!(enabled(&space_on_the_focused_card(Some("imou"))), "imou");
+        // No target, or one that is not installed: the first card.
+        assert_eq!(enabled(&space_on_the_focused_card(None)), "ezviz");
+        assert_eq!(enabled(&space_on_the_focused_card(Some("gone"))), "ezviz");
     }
 
     #[test]

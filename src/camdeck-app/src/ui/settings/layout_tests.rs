@@ -394,7 +394,7 @@ fn the_shortcuts_page_fits_while_capturing_and_while_asking() {
     let mut s = setup(Status::Off);
     let mut map = Keymap::default();
     map.bind(Pending::ACTION, Chord::ctrl(eframe::egui::Key::R));
-    s.state.settings.shortcuts = map.to_config();
+    s.state.settings.shortcuts = map.to_config(&Default::default());
     let mut all = Vec::new();
     for state in Pending::ALL {
         for lang in [Lang::Vi, Lang::En] {

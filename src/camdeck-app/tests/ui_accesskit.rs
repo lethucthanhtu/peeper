@@ -2773,6 +2773,20 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
             .is_none()
     );
     let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsEco));
+    // Full duplex talk is the default; the half-duplex switch is off and turns on (ADR-0054).
+    let half_duplex =
+        harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMuteWhileTalking));
+    assert_eq!(half_duplex.accesskit_node().toggled(), Some(Toggled::False));
+    half_duplex.click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::SetMuteLiveWhileTalking(true))),
+        "the switch turns half-duplex talk on"
+    );
 
     harness
         .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsMcp))
@@ -4345,5 +4359,133 @@ fn playback_failed_card_orders_secondary_before_primary() {
     assert!(
         back.center().x < retry.center().x,
         "Secondary must sit left of Primary: back={back:?} retry={retry:?}"
+    );
+}
+
+// =============================================================================================
+// Tile hover bar: one talk control, never under the PTZ pad (owner wave 6 item #2).
+// =============================================================================================
+
+/// A PTZ camera that can listen and talk back: the tile shows the pad, the zoom pill, the
+/// speaker and the push-to-talk mic.
+struct TalkPtzTiles;
+
+impl TileSource for TalkPtzTiles {
+    fn view(&self, _id: &DeviceId) -> Option<TileView> {
+        None
+    }
+
+    fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+        None
+    }
+
+    fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+
+    fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+
+    fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+        Some(Capabilities {
+            ptz: Some(camdeck_core::caps::PtzCaps {
+                continuous: true,
+                presets: true,
+                ..Default::default()
+            }),
+            audio: Some(camdeck_core::caps::AudioCaps {
+                listen: true,
+                talk: true,
+            }),
+            ..Capabilities::default()
+        })
+    }
+}
+
+/// One camera on a 1 x 1 grid, so the tile fills the content area.
+fn one_up_state(root: &Path) -> (AppState, DeviceId) {
+    let (mut state, id) = state_with_camera(root);
+    let _ = update(&mut state, Msg::SetGrid(camdeck_config::model::Grid::G1));
+    let page = state.page;
+    let _ = update(
+        &mut state,
+        Msg::AssignTile {
+            page,
+            slot: 0,
+            device: Some(id.clone()),
+        },
+    );
+    (state, id)
+}
+
+/// Hovers the middle of the window and lets the hover chrome fade in.
+fn hover_tile(harness: &mut Harness<'_, WindowHs>, at: egui::Pos2) {
+    harness.hover_at(at);
+    for _ in 0..12 {
+        harness.step();
+    }
+    harness.run();
+}
+
+/// Every talk control in the window, and every other button whose rect covers one of them.
+fn talk_controls_and_overlaps(harness: &Harness<'_, WindowHs>) -> (Vec<egui::Rect>, Vec<String>) {
+    let talk = i18n::talk_hold();
+    let mics: Vec<egui::Rect> = harness.query_all_by_label(talk).map(|n| n.rect()).collect();
+    let overlaps = harness
+        .query_all_by_role(Role::Button)
+        .filter(|n| n.accesskit_node().label().as_deref() != Some(talk))
+        .filter(|n| mics.iter().any(|m| m.intersects(n.rect().shrink(0.5))))
+        .map(|n| format!("{:?} {:?}", n.accesskit_node().label(), n.rect()))
+        .collect();
+    (mics, overlaps)
+}
+
+#[test]
+fn a_ptz_tile_shows_one_talk_control_that_nothing_covers() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = one_up_state(env.data_dir.root());
+    let mut harness = whole_window_with(&env, state, egui::vec2(1280.0, 800.0), TalkPtzTiles);
+    harness.run();
+    hover_tile(&mut harness, egui::pos2(760.0, 420.0));
+    assert!(
+        harness.query_by_label(i18n::ptz_zoom_in()).is_some(),
+        "the PTZ zoom pill shows on hover"
+    );
+    let (mics, overlaps) = talk_controls_and_overlaps(&harness);
+    assert_eq!(mics.len(), 1, "one talk control on the tile: {mics:?}");
+    assert!(
+        overlaps.is_empty(),
+        "the talk control is covered by {overlaps:?}"
+    );
+}
+
+#[test]
+fn the_focus_view_shows_one_talk_control_that_nothing_covers() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, _) = one_up_state(env.data_dir.root());
+    let _ = update(&mut state, Msg::ToggleFullscreen(0));
+    let mut harness = whole_window_with(&env, state, egui::vec2(1280.0, 800.0), TalkPtzTiles);
+    harness.run();
+    // The pointer rests on the bottom bar: the focus view's bars stay, and the tile's hover
+    // chrome shows too, the worst case for duplicates.
+    hover_tile(&mut harness, egui::pos2(640.0, 770.0));
+    // Playback is on the tile's hover bar and on the focus view's tool bar.
+    assert_eq!(
+        harness.query_all_by_label(i18n::playback()).count(),
+        2,
+        "the focus view's tool bar shows"
+    );
+    assert!(
+        harness.query_by_label(i18n::ptz_zoom_in()).is_some(),
+        "the PTZ zoom pill shows"
+    );
+    let (mics, overlaps) = talk_controls_and_overlaps(&harness);
+    assert_eq!(
+        mics.len(),
+        1,
+        "one talk control in the focus view: {mics:?}"
+    );
+    assert!(
+        overlaps.is_empty(),
+        "the talk control is covered by {overlaps:?}"
     );
 }

@@ -22,6 +22,7 @@ switch to English under [Settings](#settings).
 - [Playback and clips](#playback-and-clips)
 - [Audio and push-to-talk](#audio-and-push-to-talk)
 - [Quick controls](#quick-controls)
+- [Pin actions to the hover bar](#pin-actions-to-the-hover-bar)
 - [Detection area](#detection-area)
 - [Device sheet](#device-sheet)
 - [Notifications](#notifications)
@@ -98,7 +99,7 @@ Open **Advanced** to change **Username**, **RTSP port**, **ONVIF port**, **Main 
 | Generic | you enter it | you enter it | you enter it |
 
 The main stream is used in fullscreen and 1-tile layouts. The sub stream is used for the
-smaller tiles of larger grids.
+smaller tiles of larger grids. A camera's **Live quality** (**Smooth** or **HD**) overrides this.
 
 ### Edit or remove a camera
 
@@ -183,10 +184,38 @@ stops the bridge but keeps the credentials.
 
 A crashing bridge never takes the app down. Other cameras keep playing.
 
+### Bridges in the sidebar
+
+Below the camera list, the sidebar shows one row for each place your cameras come from:
+**LAN / ONVIF** (when you have LAN cameras) and every enabled bridge, such as EZVIZ or Imou.
+Each row shows the brand mark, the name, the status in words and the number of cameras:
+
+| Status | Meaning |
+|--------|---------|
+| **Connected** | The bridge is running, or at least one LAN camera is playing. |
+| **Connecting** | The bridge is starting or waiting to retry, or LAN cameras are connecting. |
+| **Error** | The bridge crashed or is incompatible, or no LAN camera can play. |
+| **Disabled after repeated errors** | The bridge kept failing, so Peeper stopped it. Turn it back on in **Accounts & bridges**. |
+| **Not installed** | The bridge is turned on but its files are missing. Install it from **Accounts & bridges**. |
+| **Signed out** | The bridge needs an account and none is saved. |
+| **Not playing** | Every LAN camera is closed or paused. |
+
+- Click a row (or focus it with Tab and press Enter) to open **Settings > Accounts & bridges**
+  on that bridge's card.
+- Right-click a row, or press Shift+F10 while it has the focus, for **Reconnect** and
+  **Open settings**. Reconnect restarts the bridge; on LAN / ONVIF it retries only the
+  cameras that failed or went offline, not the ones you closed or paused.
+- When the sidebar is folded, each bridge shows as its mark with a status dot. Hover it for
+  the name, status and camera count. If there are more bridges than fit, a **+N** button
+  opens the sidebar to show them all.
+
 ## Import from EZVIZ Studio
 
 On first start, if Peeper finds an EZVIZ Studio profile it offers a one-time import. Later,
-click **Add camera** and choose **Import from EZVIZ Studio**.
+click **Add camera** and choose **Import from EZVIZ Studio**. When `CAMDECK_HOME` is set, Peeper
+does not look for a Studio profile by itself. To import from a Studio folder then, set
+`CAMDECK_STUDIO_DIR` to that folder and restart Peeper; the dialog shows this hint when it
+finds no Studio data. The dialog has no folder picker.
 
 1. The dialog is titled **Import from EZVIZ Studio**. Its helper text reads "Check IPs, then
    click Import. Passwords come later."
@@ -401,10 +430,20 @@ folder.
 
 - **Unmute** and **Mute** turn the camera's sound on and off. Tiles of cameras without audio
   show no speaker button.
+- To change the volume without opening a menu, scroll over the speaker button on the hover
+  bar: each notch changes it by 5%, and up is louder. Right-click the button to see the
+  **Volume NN%** heading, the mute switch and the volume slider. The **More** menu shows the
+  same heading, switch and slider. The volume belongs to each camera.
 - **Hold to talk** is two-way audio. The button appears only when the camera advertises
   talk support. Hold the mic button, or hold the talk key (`Space` by default; change it
   in Settings > Shortcuts) while the tile is focused and you are not typing in a text field. Talk
   is off during playback.
+- While you talk, you hear the camera: the talking tile plays its sound even if it was muted,
+  and other tiles are muted. When you let go, every tile goes back to the sound and volume it
+  had before. Press **Mute** while talking to silence the camera for that talk only.
+- If the camera hears itself and you get an echo, use headphones or turn on
+  **Settings > Advanced > Mute live audio while talking**. Then the talking tile is muted while
+  you talk, as in earlier versions.
 - If Windows blocks the microphone, allow it in Settings > Privacy > Microphone.
 
 ## Quick controls
@@ -423,9 +462,53 @@ supports are shown.
 | **Detection** | **Sensitivity**, **Human** and **Vehicle** detection. |
 | **Night vision** | **Smart**, **Colour**, **IR** or **Off**. |
 | **Defence mode** | **Home**, **Away**, **Sleep** or **Off**. |
-| **Live quality** | **Auto**, **Smooth** or **HD**. |
+| **Live quality** | **Auto**, **Smooth** or **HD**. **HD** always plays the camera's main stream, **Smooth** its sub stream. A camera can still cap the main stream's resolution in its own video-quality setting; Peeper does not change that. |
 
 If the camera rejects a change you see **Couldn't change the setting**.
+
+### HD still looks low-resolution
+
+**HD** makes Peeper play the camera's main stream, but the camera decides how sharp that
+stream is. EZVIZ cameras have their own **video level** (for example smooth, balanced or
+HD) that you set in the EZVIZ mobile app. If it is set low, the main stream is encoded at a
+low resolution, such as 360p, and HD looks no better than **Smooth**. Open the camera's
+settings in the EZVIZ app and raise the video level. Peeper never reads or changes this
+setting.
+
+## Pin actions to the hover bar
+
+You can put the actions you use most on every tile's hover bar, so they are
+one click away instead of inside the **More** menu.
+
+1. Point at a tile and open its **More** menu.
+2. Under **Pin to the hover bar**, click a row to pin it. The pin icon at the end of the row
+   fills in while the action is pinned. Click the row again to unpin it.
+
+The rows you see depend on the camera: **Sound**, the [quick controls](#quick-controls)
+(**Privacy**, **Tracking**, **Alarm light**, **Image flip**, **Status LED**, **Siren**),
+**Preset schedule** and **Device info**. A row shows only when that camera offers the action.
+
+How pins work:
+
+- The set of pins is the same for every camera. A pinned button shows on every tile and on the
+  fullscreen bar, but only on cameras whose **More** menu offers that action.
+- Pinned buttons sit between the push-to-talk button and **More**, in the order you pinned them.
+- A pinned button does the same as the action's keyboard shortcut. A pinned **Siren** still
+  asks "Sound the siren?" first, in the **More** menu, with the focus on **Cancel**.
+- A pinned quick control is filled while it is on. Screen readers announce it as on or off.
+- Scroll over the pinned speaker to change the volume; the level shows next to it while you
+  scroll, even when the sound is muted. Scrolling over the rest of the bar, or pinching, still
+  zooms the picture.
+- In the focus view the tool bar already has the speaker and **Preset schedule**, so the hover
+  bar leaves those pins out.
+- Right-click a pinned button and choose **Unpin from the bar** to remove it.
+- On a small tile, pins that do not fit are left out of the bar. They stay in **More**. The
+  snapshot, record, playback, **More**, fullscreen and close buttons never drop.
+- **Sound** is pinned until you change the pins, so the speaker is on the bar by default.
+
+Peeper saves the pins in `config.toml` under `[shortcuts]` as `pinned`, a list of action ids,
+for example `pinned = ["camera.mute", "camera.siren"]`. An empty list means no pins. If you
+leave `pinned` out, only **Sound** is pinned.
 
 ## Detection area
 

@@ -28,7 +28,8 @@ const STEPPER_BUTTON: f32 = 28.0;
 /// Width of the "n/6" read-out between the stepper buttons.
 const STEPPER_VALUE_W: f32 = 30.0;
 
-fn icon(c: QuickControl) -> Icon {
+/// The icon of quick control `c`, in the More menu and on a pinned hover-bar button.
+pub fn icon(c: QuickControl) -> Icon {
     match c {
         QuickControl::Privacy => Icon::EyeOff,
         QuickControl::Tracking => Icon::Tracking,
@@ -97,13 +98,26 @@ fn show_grid(
             }
         });
     }
+    // Set while this camera's siren confirm shows, so the focus moves to Cancel only as it opens.
+    let shown_id = egui::Id::unique(("camdeck.quick.siren_confirm_shown", id));
     if state.quick.confirm_siren.as_ref() == Some(id) {
         menu::inset_separator(ui);
         ui.label(RichText::new(i18n::siren_confirm()).color(p.text));
         ui.horizontal(|ui| {
             // Cancel on the left, the dangerous action on the right (ui-dna 3.3).
             let kind = theme::ButtonKind::Secondary;
-            if theme::add_button(ui, kind, i18n::cancel(), true).clicked() {
+            let cancel = theme::add_button(ui, kind, i18n::cancel(), true);
+            // The confirm takes the focus as it opens, on the safe choice: a keyboard user who
+            // pressed a pinned Siren lands here, and Enter does not start the siren.
+            let opening = ui.ctx().data_mut(|d| {
+                let was = d.get_temp::<bool>(shown_id).unwrap_or(false);
+                d.insert_temp(shown_id, true);
+                !was
+            });
+            if opening {
+                cancel.request_focus();
+            }
+            if cancel.clicked() {
                 out.push(Msg::Quick(QuickMsg::CancelSiren));
             }
             let kind = theme::ButtonKind::DangerSolid;
@@ -111,6 +125,8 @@ fn show_grid(
                 out.push(Msg::Quick(QuickMsg::ConfirmSiren));
             }
         });
+    } else {
+        ui.ctx().data_mut(|d| d.remove::<bool>(shown_id));
     }
     out
 }
