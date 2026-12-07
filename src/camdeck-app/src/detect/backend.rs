@@ -307,11 +307,10 @@ mod tests {
 
     #[test]
     fn auto_keeps_the_cpu_when_the_gpu_is_not_clearly_faster() {
-        // As fast as the CPU: no gain.
-        let (cpu, _) = Fake::slow(0.5, 20);
-        let (gpu, _) = Fake::slow(0.5, 20);
-        let e = choose(DetectDevice::Auto, cpu, || Ok(gpu));
-        assert_eq!(e.backend(), Backend::Cpu);
+        // As fast as the CPU: no gain. Checked on the rule itself, because two equal real
+        // sleeps can differ by a whole timer tick on a busy Windows runner.
+        let same = Duration::from_millis(20);
+        assert!(!gpu_is_faster(same, same));
         // Slower than the CPU: a software adapter.
         let (cpu, _) = Fake::ok(0.5);
         let (gpu, _) = Fake::slow(0.5, 20);
