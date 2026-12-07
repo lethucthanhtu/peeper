@@ -18,16 +18,39 @@ const MAX_MESSAGE: usize = 200;
 /// Longest vendor error code kept.
 const MAX_CODE: usize = 64;
 
-/// Bridge error text is untrusted and ends up in logs and the UI: words that look like a URL,
-/// a `key=value` pair, an address, a path or a long token are replaced and the text is capped.
+/// Alphanumeric runs this long are treated as tokens, even when they are letters only.
+const LONG_TOKEN: usize = 12;
+
+/// Bridge error text is untrusted and ends up in logs and the UI: control and bidi characters
+/// are dropped, words that look like a URL, a `key=value` pair, an address, a path or a long
+/// token are replaced and the text is capped.
 fn log_safe(text: &str, max: usize) -> String {
-    text.split_whitespace()
+    // Dropped before the words are judged, so a hidden character cannot split a secret.
+    let clean: String = text.chars().filter(|&c| !is_dropped(c)).collect();
+    clean
+        .split_whitespace()
         .map(|w| if sensitive(w) { "[…]" } else { w })
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
         .take(max)
         .collect()
+}
+
+/// Control characters other than whitespace, and characters that show nothing or reorder text:
+/// zero-width characters, bidi marks, embeddings, overrides and isolates, invisible operators,
+/// the soft hyphen and the BOM.
+fn is_dropped(c: char) -> bool {
+    (c.is_control() && !c.is_whitespace())
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+        )
 }
 
 fn sensitive(word: &str) -> bool {
@@ -38,6 +61,9 @@ fn sensitive(word: &str) -> bool {
         || (word.matches('.').count() >= 3 && digits >= 4)
         || word.matches(':').count() >= 2
         || (digits > 0 && letters > 0 && digits + letters >= 8)
+        || word
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|run| run.chars().count() >= LONG_TOKEN)
 }
 
 /// Maps a bridge error reply for `method` to the cross-seam error (arch §7.1 table).
@@ -285,5 +311,44 @@ mod tests {
             ..err(-32050)
         };
         assert!(shown(&map_rpc_error(&e, "x")).len() < 600);
+    }
+
+    #[test]
+    fn log_safe_drops_control_and_bidi_characters() {
+        let hostile = "oops\u{1b}[Hdone \u{202E}evil\u{2066}x\u{2069} \u{200E}a\u{200F}b \u{61C}c \u{0}\u{7}ok";
+        let out = log_safe(hostile, 200);
+        assert_eq!(out, "oops[Hdone evilx ab c ok");
+        assert!(out.chars().all(|c| !c.is_control()), "{out:?}");
+        // The same through the mapped error text, which reaches logs and the UI.
+        let e = map_rpc_error(&RpcError::new(-32050, "boom\u{1b}[2J\u{202E}"), "x");
+        let text = shown(&e);
+        assert!(
+            !text.contains('\u{1b}') && !text.contains('\u{202E}'),
+            "{text}"
+        );
+        let e = map_rpc_error(&RpcError::new(-32099, "boom\u{1b}[2J\u{202E}"), "x");
+        assert!(!shown(&e).contains('\u{202E}'));
+    }
+
+    #[test]
+    fn log_safe_hides_a_control_character_inside_a_secret() {
+        // A control or bidi character must not split a secret into harmless-looking pieces.
+        let out = log_safe("abcd\u{200B}efgh\u{200B}ijklmn", 200);
+        assert_eq!(out, "[…]");
+    }
+
+    #[test]
+    fn log_safe_masks_long_letter_only_tokens_but_keeps_normal_words() {
+        let token = "abcdefghijklmnop";
+        assert_eq!(log_safe(&format!("bad {token} here"), 200), "bad […] here");
+        assert_eq!(log_safe("abcdefghijkl", 200), "[…]");
+        assert_eq!(log_safe("abcdefghijk", 200), "abcdefghijk");
+        let normal = "request timed out; device unavailable, session invalid (rate limited)";
+        assert_eq!(log_safe(normal, 200), normal);
+        // Vietnamese words with diacritics are short and stay.
+        assert_eq!(
+            log_safe("L\u{1ED7}i k\u{1EBF}t n\u{1ED1}i", 200),
+            "L\u{1ED7}i k\u{1EBF}t n\u{1ED1}i"
+        );
     }
 }
