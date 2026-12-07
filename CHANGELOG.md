@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - UI polish to match the design rules: sidebar group names are no longer in capitals, long camera and group names show in full on hover, the layout switch, PTZ zoom, speed and preset buttons and the detection chips are easier to hit and work with screen readers, detection overlays stay readable over video in light mode, gamepad notices appear as normal notifications, and fullscreen bars fade faster.
+- Playback and fullscreen UI polish: the fullscreen REC badge and record button now use high-contrast danger fills, the playback loading screen shows a calm static icon instead of a spinning indicator, playback header and playbar controls tab left to right with taller pill chips, shared header buttons, full camera-name hover tooltips, screen-reader labels on speed chips, events and the timeline, and rounded video corners.
 
 ### Fixed
 - Device info shows an EZVIZ camera's SD card instead of "No card": the H8c lists its cards inside a `storageList` that Peeper did not read, so a card that was there looked missing. A storage reply Peeper cannot read now says "Couldn't read storage" instead of "No card", and Playback keeps the SD card source available. The bridge log gets a `storage cards` line with the card's numeric state codes.

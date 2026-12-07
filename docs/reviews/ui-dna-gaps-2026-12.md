@@ -94,18 +94,21 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
 ## P1 — Frequent Controls, Viewport Overlays, Fullscreen, PTZ, Playback & Toasts
 
 ### P1-1. WCAG contrast failure on Fullscreen REC chip and active REC button (~2.2:1)
+- **Status:** Fixed in 948fb63.
 - **Where:** `fullscreen.rs:187, 446-447`
 - **Current:** `chip_list` sets REC chip `fg: color::TEXT` (`#ECEAE6`) on `bg: color::RECORDING` (`#F27B7B`), and `tool_on_fill(Tool::Record)` fills the round REC button with `color::RECORDING` behind `color::TEXT`. Contrast is ~2.2:1 (fails WCAG AA 4.5:1 text and 3:1 UI contrast).
 - **Rule violated:** `ui-dna.md` §1 Principle 6, §2.3, §6 (`recording`/`danger` `#F27B7B` is a foreground/dot colour; `danger_fill` `#B82A2E` + `on_danger` `#FFFFFF` is the red fill pair).
 - **Fix:** Use `theme::dark().danger_fill` (`#B82A2E`) with `theme::dark().on_danger` (`#FFFFFF`) (~6.0:1).
 
 ### P1-2. WCAG contrast failure on Playback Play/Pause hover fill (~2.7:1)
+- **Status:** Fixed in 61b7ffb.
 - **Where:** `playback.rs:1436`
 - **Current:** `toggle_button` hover uses `(p.accent, p.on_accent)`. In dark mode `p.accent` is `#5B9BFF` behind `#FFFFFF` (~2.7:1).
 - **Rule violated:** `ui-dna.md` §2.2 & §6 (`accent` is for strokes/text/focus rings; `accent_fill_hover` is the hover fill behind `on_accent`).
 - **Fix:** Use `(p.accent_fill_hover, p.on_accent)`.
 
 ### P1-3. Animated `egui::Spinner` in Playback state card (plus 4 more in dialogs — see P2-1)
+- **Status:** Fixed in 61b7ffb.
 - **Where:** `playback.rs:991`
 - **Current:** `ui.add(egui::Spinner::new().size(24.0).color(c))` during `PlaybackStatus::Loading` (contradicting line `1289` in the same file: *"Quiet: a muted hint, no spinner, no popup"*).
 - **Rule violated:** `ui-dna.md` §1 Principle 1, §4 & `DESIGN.md` (*"No looping animation, shimmer or spinner. Busy states change their label"*).
@@ -133,6 +136,7 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
 - **Fix:** Route gamepad notices through `super::toast::notify(ctx, ToastKind::Info, ...)`.
 
 ### P1-7. Off-scale monospace fonts, 22 px chip hit targets, wrong chip radius, and missing focus/a11y in Playback
+- **Status:** Fixed in 948fb63 (`theme::text::MONO` and `fullscreen.rs` clock) and 61b7ffb (`playback.rs`).
 - **Where:** `playback.rs:42, 1136, 1474-1481, 1541, 1549, 1596-1607, 1737`, `fullscreen.rs:357`
 - **Current:**
   - `CHIP_H = 22.0` (`< 28` hit target) with `radius::MD` (6) instead of `radius::PILL` across speed, segment, and event chips.
@@ -142,12 +146,14 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
 - **Fix:** Raise `CHIP_H` to `size::BUTTON_H_SM` (`28.0`), switch to `radius::PILL` / `theme::chip`, standardize monospace to `12.0` (`theme::text::MONO`), and add focus rings + AccessKit roles/states.
 
 ### P1-8. Reversed Tab order in `playback_header.rs` and `playback.rs` playbar
+- **Status:** Fixed in 0111c4b (`playback_header.rs`) and 61b7ffb (`playback.rs`).
 - **Where:** `playback_header.rs:116-129`, `playback.rs:1297-1417`
 - **Current:** Both wrap multiple interactive controls in `Layout::right_to_left(Align::Center)`, reversing Tab order across Close/Cloud/SD/Today/Next/Prev and across speed/Clear/Export/Play.
 - **Rule violated:** `ui-dna.md` §6 (left-to-right creation order).
 - **Fix:** Compute right-cluster width (matching `shell::content_header`) and create widgets left-to-right.
 
 ### P1-9. Playback header custom controls diverge from `theme.rs`
+- **Status:** Fixed in 0111c4b.
 - **Where:** `playback_header.rs:20, 24, 26, 120, 152-160, 227-270, 292-349`
 - **Current:** `CHIP_H = 26.0` (`< 28` target) re-implements `theme::chip`; Close uses `icons::button` (30×30 square `radius::MD`) instead of `theme::close_icon_button` (28×28 pill, 12 px glyph); `today_button` draws a `radius::MD` (6) button instead of `radius::CONTROL` (10); `HEADER_H = 52.0` and `TODAY_H = 28.0` duplicate `size::POPUP_HEADER_H` and `size::BUTTON_H_SM`; truncated title (`152-160`) has no elision tooltip.
 - **Rule violated:** `ui-dna.md` §2.6, §2.7, §2.8, §3.4, §3.7, §6.
@@ -171,6 +177,7 @@ All paths below are under `src/camdeck-app/src/ui/` unless noted. Line numbers w
 - **`quick.rs:203, 224, 253-268`:** `ui.separator()` instead of `menu::separator(ui)`; `toggle_chip` (Human/Vehicle) is `26.0` high (`< 28`), `radius::MD` (6) instead of `radius::PILL` (`theme::chip`), missing `WidgetInfo::selected`, and signals state by fill colour alone (Principle 5).
 
 ### P1-12. Playback video clipping, focus-ring radius, and action order
+- **Status:** Fixed in 61b7ffb.
 - **Where:** `playback.rs:756, 768, 1022-1030, 1126, 1390`
 - **Current:** Video surface uses `radius::MD` (6) with unclipped square `painter.image(...)` instead of rounded `radius::TILE` (12) (§3.1); `paint_focus_ring(ui, &resp, radius::MD)` (`1030, 1390`) draws a 6 px ring inside `radius::CONTROL` (10 px) buttons; `state_card` (`1022-1029`) puts Primary on the left and Secondary on the right (§3.3); timeline card (`1126`) uses `radius::MD` (6) instead of `CONTROL`/`MODAL`.
 
