@@ -1,6 +1,6 @@
 # Device bugs, December 2026: preset area, SD card, talk
 
-Status: research and reverse engineering only. No production code was changed, no camera or vendor cloud was contacted, EZVIZ Studio was never run (its DLLs were read statically, nothing copied). Base: `main` 35c1166 (0.5.9). Date: 2026-12-06.
+Status: implementation in progress for Item 1 steps 0-5. Code changes use local tests/fakes only; no camera or vendor cloud was contacted, EZVIZ Studio was never run (its DLLs were read statically, nothing copied). Base research: `main` 35c1166 (0.5.9). Date: 2026-12-06.
 Tags: **Confirmed** (read in code, log or binary), **Inferred** (follows from evidence), **Guess** (needs a live check).
 Paths are relative to the repo root. Logs were read only through the masking grep helper; no serial, address, token or URL appears here.
 
@@ -25,6 +25,12 @@ Peeper's "current preset" is a **dead-reckoned guess**, set only by Peeper's own
 2. **Visual matching** of the live frame to a per-preset reference. This works for any brand and is the fallback when `GetStatus` is empty or absent.
 
 The fix needs a read-only owner live check (section 6) to choose between them. Until then a **safe interim** is cheap: when the whole picture jumps without a Peeper move, forget the preset so detection falls back to full frame (section 4, step 0).
+
+### Implementation status (December 2026)
+
+- Implemented: core PTZ position API, ONVIF status/preset-position parsing and session capability probe; pure position matching helpers; reducer messages and scene-jump signal; polling ticker is being integrated.
+- Not implemented: visual matching route (step 6) and preset-combobox state (step 7).
+- Validation and exact follow-ups are recorded in the work report; the owner must still run the consented, read-only live check in section 6 before treating H8c position matching as confirmed.
 
 ### 1. Root cause (Confirmed)
 

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Detection no longer keeps a preset-specific area after the camera is observed at another saved PTZ position or after an unexplained global scene jump. LAN ONVIF cameras that report position are observed without sending movement commands; unsupported positions remain unknown.
+
 ## [0.5.11] - 2026-12-07
 
 ### Fixed
