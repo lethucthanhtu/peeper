@@ -50,10 +50,13 @@ to copy the camera list. It does this only when you start the import.
 
 - Settings and logs are in the app's private storage.
 - Secrets are in the Android Keystore or the iOS Keychain. On iOS they stay on this device and
-  are not in backups.
+  are not in backups. On iOS they also stay after you delete the app (see below).
 - On Android, app data is excluded from cloud backup and device transfer.
-- Snapshots you take are saved to your photo library or gallery. Peeper asks for permission
-  first. On iOS it asks for "add only" access, so it cannot read your other photos.
+- Snapshots you take are saved to your photo library or gallery. On iOS Peeper asks for "add
+  only" access, so it cannot read your other photos. On Android 10 and later it needs no
+  permission for this; on older Android it asks for storage access.
+- The Android app asks only for internet access, Wi-Fi state and multicast (to find cameras on
+  the local network), and storage access on Android 9 and older (to save snapshots).
 
 ## What leaves your device, and to whom
 
@@ -61,9 +64,9 @@ to copy the camera list. It does this only when you start the import.
 |-------------|------|--------------|
 | Your cameras on the local network | When you add a camera, open it, or search the network | Normal camera protocol traffic (WS-Discovery, ONVIF, RTSP) and the camera's password. Many cameras only support these protocols without encryption, so others on the same network may be able to see this traffic. |
 | EZVIZ cloud (servers under `ezvizlife.com` and `ezvizru.com`) | Only after you add an EZVIZ account | Your sign-in details and the requests needed to list cameras, play video and control them. EZVIZ handles this data under its own privacy policy. |
-| Imou cloud (`openapi.easy4ip.com`) | Only after you add an Imou account | Your own Imou Open Platform app id and secret, and the requests needed to list cameras, play video and control them. Imou handles this data under its own privacy policy. |
-| GitHub (`api.github.com`, `github.com`, `*.githubusercontent.com`) | Every 6 hours, if the automatic update check is on (it is on by default) | A normal web request for the latest release. It contains Peeper's version in the user agent. GitHub sees your IP address, like for any web request. If an update is found and automatic download is on, the installer is downloaded too. |
-| An AI app on the same PC (MCP) | Only if you turn on the MCP server and allow AI agents. All switches are off by default | Camera names, status, snapshots and alarm pictures that the AI app asks for. The server listens only on `127.0.0.1`, so other devices cannot reach it. The AI app may send what it gets to its own provider; that is under the AI app's terms. See [docs/mcp.md](docs/mcp.md). |
+| Imou cloud (`openapi.easy4ip.com`) | Only after you add an Imou account | Your own Imou Open Platform app id, and the requests needed to list cameras, play video and control them. The app secret itself is not sent: Peeper uses it to sign each request. Imou handles this data under its own privacy policy. |
+| GitHub (`api.github.com`, `github.com`, `*.githubusercontent.com`) | At most every 6 hours (at start and while Peeper runs), if **Check for updates automatically** is on (it is on by default) | A normal web request for the latest release. It contains Peeper's version in the user agent. GitHub sees your IP address, like for any web request. If an update is found and **Download updates in the background** is on, the installer is downloaded too. |
+| An AI app on the same PC (MCP) | Only if you turn on **Allow AI agents (MCP)**, which also starts the local server. Both MCP switches are off by default | Camera names, status, snapshots and alarm pictures that the AI app asks for. The server listens only on `127.0.0.1`, so other devices cannot reach it. The AI app may send what it gets to its own provider; that is under the AI app's terms. See [docs/mcp.md](docs/mcp.md). |
 | Links in the app | Only when you click them | Your browser opens the page. |
 
 On the phones, the EZVIZ and Imou parts run inside the app, and send the same data to the same
@@ -74,10 +77,10 @@ come from your system, and the detection model is part of the install.
 
 ## Your choices
 
-- **Update check:** turn off the automatic check and the automatic download in Settings. You
-  can still check by hand.
-- **Cloud accounts:** do not add one, or sign out. Signing out deletes the account's stored
-  credentials.
+- **Update check:** turn off **Check for updates automatically** and **Download updates in the
+  background** in Settings. You can still check by hand.
+- **Cloud accounts:** do not add one, or sign out. See "How to delete your data" for what
+  signing out removes and what stays.
 - **MCP:** leave it off, which is the default.
 - **Logs:** set a lower log level in `config.toml` (`log_level`) or with the `CAMDECK_LOG`
   environment variable.
@@ -85,7 +88,14 @@ come from your system, and the detection model is part of the install.
 ## How to delete your data
 
 - **One camera:** remove it in Peeper. For a LAN camera this also deletes its password.
-- **One cloud account:** sign out of it in Peeper. This deletes its stored credentials.
+- **One cloud account:** sign out of it in Peeper. If the vendor accepts the sign-out, Peeper
+  deletes the account's sign-in credentials. Two things stay today:
+  - Verification codes you entered for its cameras. On Windows, delete the Credential Manager
+    entries whose names start with `camdeck/device-key/`.
+  - Everything, if the vendor's sign-out fails (for example when you are offline). Try again
+    when you are online.
+
+  A fix that deletes both is planned ([threat model](docs/security/threat-model.md), gap 14).
 - **Everything on Windows:**
   1. Uninstall Peeper. Uninstall does not delete your data on purpose, so a reinstall keeps
      your cameras.
@@ -93,8 +103,13 @@ come from your system, and the detection model is part of the install.
   3. Delete the Credential Manager entries whose names start with `camdeck/` (Control Panel,
      Credential Manager, Windows Credentials).
   4. Delete snapshots, recordings and clips you saved in other folders.
-- **Phones:** uninstall the app. This removes its private storage and its secrets. Pictures
-  you saved to the photo library stay there until you delete them.
+- **Android:** uninstall the app. This removes its private storage and its Keystore secrets.
+- **iOS:** first sign out of every cloud account and remove every camera in the app, then
+  delete the app. Deleting the app removes its private storage, but iOS keeps its Keychain
+  items (passwords, tokens, verification codes) on the device until you remove the account or
+  camera in the app. A reinstall may find them. A fix is planned ([threat model](docs/security/threat-model.md), gap 15).
+- **Both phones:** pictures you saved to the photo library or gallery stay there until you
+  delete them.
 - **Data at the vendor:** Peeper cannot delete data that EZVIZ or Imou keep in their clouds.
   Use the vendor's app or contact the vendor.
 

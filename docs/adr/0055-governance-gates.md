@@ -101,14 +101,14 @@ The owner must do two things in the GitHub settings, because a workflow cannot d
 - A committed secret, a turned-off TLS check, or an `expose_secret()` call written directly in a
   log macro or a child process argument now fails the pull request before review. The Semgrep
   rules see only these direct cases; a secret first copied into a variable still needs review.
-- The helper lockfile is scanned. At the time of writing, OSV-Scanner reports `serde_json` 1.0.154
-  in `helpers/ezviz-cas/Cargo.lock` (RUSTSEC-2026-0649 and RUSTSEC-2026-0650). The root lockfile
-  is already fixed. The fix is `cargo update -p serde_json` in that folder. Until then the
-  `osv-scanner` job fails, and this is wanted.
+- The helper lockfile is scanned too. Its first scan found `serde_json` 1.0.154
+  (RUSTSEC-2026-0649 and RUSTSEC-2026-0650), which was then updated to 1.0.157.
 - Dependabot bumps the pinned actions, but not the Semgrep image digest or the gitleaks version
   and hash. Check both by hand at every release ([process.md](../process.md), "Every release").
-- Unpinned Semgrep registry rules can fail a pull request without a related change. The cost is
-  a rare triage; the gain is new rules without upkeep.
+- The Semgrep registry packs (`p/rust`, `p/secrets`, `p/github-actions`) are not pinned. This is
+  an accepted risk: a changed pack can fail a pull request without a related change, or drop a
+  rule without notice. The cost is a rare triage; the gain is new rules without upkeep. The
+  project rules in `.semgrep/` are versioned with the code.
 - The new jobs add about 5 to 15 minutes of Linux runner time per pull request, in parallel with
   the Windows jobs. The repository is public, so this is free.
 - The rule tables in [process.md](../process.md) and the threat model name these gates. Change all
