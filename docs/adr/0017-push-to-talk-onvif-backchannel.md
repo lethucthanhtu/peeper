@@ -1,6 +1,6 @@
 # ADR-0017: Push-to-talk over the LAN ONVIF RTSP backchannel
 
-- Status: accepted
+- Status: accepted (amended 2026-12-07: ADR-0050 fixes the H8c's empty `RTP-Info:` header in the PLAY reply; "Talk works" is not verified on the H8c until the owner's live test)
 - Date: 2026-11-25
 
 ## Context
