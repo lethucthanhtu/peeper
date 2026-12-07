@@ -536,6 +536,8 @@ struct State {
     image_flip_iot: HashMap<String, bool>,
     /// Vendor code every control call fails with, when set.
     fail_controls: Option<String>,
+    /// Makes storage() answer with an unreadable reply (ApiError::Protocol).
+    unreadable_storage: bool,
     /// Vendor code the next `optionals()` call fails with (consumed once), when set.
     fail_optionals_once: Option<String>,
     /// How many more `alarms()` pages are served before the cloud throttles
@@ -641,6 +643,7 @@ impl FakeApi {
                 smart_fill_light,
                 image_flip_iot,
                 fail_controls: None,
+                unreadable_storage: false,
                 fail_optionals_once: None,
                 alarm_budget: None,
                 ptz_points: Vec::new(),
@@ -686,6 +689,11 @@ impl FakeApi {
     /// vendor code.
     pub fn fail_controls(&self, code: &str) {
         self.st().fail_controls = Some(code.to_string());
+    }
+
+    /// Makes storage() answer with a reply that does not say whether there is a card.
+    pub fn make_storage_unreadable(&self) {
+        self.st().unreadable_storage = true;
     }
 
     /// Makes the next `optionals()` call fail once with this vendor code (simulating a
@@ -1183,6 +1191,11 @@ impl CloudApi for FakeApi {
                 serial: serial.to_string(),
             });
             self.control(&st, s, serial, |_| true)?;
+            if st.unreadable_storage {
+                return Err(ApiError::Protocol(
+                    "storage list missing or unreadable".into(),
+                ));
+            }
             let d = self.device(serial)?;
             Ok(d.storage.iter().enumerate().map(fake_card).collect())
         })

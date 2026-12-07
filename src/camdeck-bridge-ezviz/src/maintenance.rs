@@ -23,7 +23,8 @@ pub async fn reboot(accounts: &Accounts, serial: &str, caps: &ControlCaps) -> Re
 }
 
 /// Reads the camera's storage cards; an empty list means no card. A reply that does
-/// not say (`ApiError::Protocol`) is an empty list too, but leaves the SD state unknown.
+/// not say (`ApiError::Protocol`) leaves the SD state unknown and is an error, never an
+/// empty list: the app would show it as "No card".
 pub async fn storage(
     accounts: &Accounts,
     serial: &str,
@@ -42,9 +43,9 @@ pub async fn storage(
             accounts.set_sd_card(serial, Some(!cards.is_empty())).await;
             cards
         }
-        Err(ApiError::Protocol(_)) => {
+        Err(error @ ApiError::Protocol(_)) => {
             accounts.set_sd_card(serial, None).await;
-            Vec::new()
+            return Err(rpc_err(&error));
         }
         Err(error) => return Err(rpc_err(&error)),
     };

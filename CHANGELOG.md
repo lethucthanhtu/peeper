@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Device info shows an EZVIZ camera's SD card instead of "No card": the H8c lists its cards inside a `storageList` that Peeper did not read, so a card that was there looked missing. A storage reply Peeper cannot read now says "Couldn't read storage" instead of "No card", and Playback keeps the SD card source available. The bridge log gets a `storage cards` line with the card's numeric state codes.
+
 ## [0.5.11] - 2026-12-07
 
 ### Fixed
