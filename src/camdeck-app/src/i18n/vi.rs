@@ -937,6 +937,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleShadowed => {
             "Trùng với một lịch bên dưới vào {days}. Lịch bên dưới sẽ chạy thay."
         }
+        Key::PresetScheduleSaveBlocked => "Chưa lưu được. {reason}",
         Key::PresetScheduleEveryDay => "mỗi ngày",
         Key::PresetScheduleDayRange => "{from} đến {to}",
         Key::PresetScheduleStripLabel => "Vị trí trong ngày",

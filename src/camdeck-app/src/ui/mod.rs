@@ -1693,11 +1693,11 @@ fn dialog(
             out.closed
         }
         Dialog::PresetSchedule(device) => {
-            if dialogs_state.preset_schedule.device.as_ref() != Some(device) {
-                dialogs_state
-                    .preset_schedule
-                    .load(device.clone(), &state.preset_schedule_for(device));
-            }
+            let target = preset_schedule::sync_open_device(
+                state,
+                device,
+                &mut dialogs_state.preset_schedule,
+            );
             let now =
                 crate::preset_schedule::Clock::now_local(&crate::preset_schedule::SystemClock)
                     .map(crate::preset_schedule::day_and_minute);
@@ -1706,8 +1706,8 @@ fn dialog(
                 popups,
                 spec,
                 &mut dialogs_state.preset_schedule,
-                |ui, mem| preset_schedule::show_body(ui, state, device, mem, now),
-                |ui, mem, msgs| preset_schedule::show_footer(ui, device, mem, msgs),
+                |ui, mem| preset_schedule::show_body_outcome(ui, state, &target, mem, now),
+                |ui, mem, body| preset_schedule::show_footer_outcome(ui, &target, mem, body),
             );
             if let Some(m) = out.value {
                 msgs.extend(m);

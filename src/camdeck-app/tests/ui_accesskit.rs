@@ -642,6 +642,459 @@ fn preset_schedule_row_controls_work_via_accesskit() {
 }
 
 #[test]
+fn preset_schedule_weekday_buttons_size_spacing_keyboard_and_accesskit() {
+    use camdeck_app::ui::theme::{size, space};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+
+    struct Hs {
+        state: AppState,
+        device: DeviceId,
+        mem: ScheduleEditorState,
+        emitted: Vec<Msg>,
+    }
+
+    let mut mem = ScheduleEditorState::default();
+    mem.load(id.clone(), &state.preset_schedule_for(&id));
+    mem.add_row();
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(880.0, 560.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut Hs| {
+                let body = camdeck_app::ui::preset_schedule::show_body_outcome(
+                    ui,
+                    &hs.state,
+                    &hs.device,
+                    &mut hs.mem,
+                    Some((Weekday::Mon, 8 * 60)),
+                );
+                let msgs = camdeck_app::ui::preset_schedule::show_footer_outcome(
+                    ui,
+                    &hs.device,
+                    &mut hs.mem,
+                    body,
+                );
+                hs.emitted.extend(msgs);
+            },
+            Hs {
+                state,
+                device: id,
+                mem,
+                emitted: Vec::new(),
+            },
+        );
+    harness.run_steps(2);
+    harness.check_accessibility();
+
+    // Weekday buttons sit in a named AccessKit group.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Group, i18n::t(Key::PresetScheduleDays))
+            .is_some(),
+        "weekday buttons must sit in a labelled Group"
+    );
+
+    // Every weekday chip meets the UI DNA >= 28x28 minimum hit target, has the full day name,
+    // toggled state, and standard >= 4 px (space::XS) horizontal spacing between neighbours.
+    let mut rects = Vec::new();
+    for wd in Weekday::ALL {
+        let name = i18n::weekday_full(wd);
+        let node = harness.get_by_role_and_label(Role::Button, name);
+        let r = node.rect();
+        assert!(
+            r.width() >= size::BUTTON_H_SM && r.height() >= size::BUTTON_H_SM,
+            "weekday {name} below 28x28: {r:?}"
+        );
+        assert_eq!(
+            node.accesskit_node().toggled(),
+            Some(Toggled::True),
+            "weekday {name} starts checked"
+        );
+        rects.push(r);
+    }
+    for pair in rects.windows(2) {
+        let gap = pair[1].left() - pair[0].right();
+        assert!(
+            gap >= space::XS - 0.5,
+            "weekday gap {gap} below standard gap {} ({:?} vs {:?})",
+            space::XS,
+            pair[0],
+            pair[1]
+        );
+    }
+
+    // Keyboard toggle: focus Tuesday, press Space to uncheck, then Enter to check again without
+    // submitting the dialog.
+    let tue = i18n::weekday_full(Weekday::Tue);
+    harness.get_by_role_and_label(Role::Button, tue).focus();
+    harness.run_steps(2);
+    harness.key_press(EguiKey::Space);
+    harness.run_steps(2);
+    assert!(!harness.state().mem.rows[0].days[1]);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::Button, tue)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::False)
+    );
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(2);
+    assert!(harness.state().mem.rows[0].days[1]);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::Button, tue)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+    assert!(
+        harness.state().emitted.is_empty(),
+        "Enter on a focused weekday button must toggle it, not save the dialog"
+    );
+}
+
+#[test]
+fn preset_schedule_dedupes_linked_cameras_and_binds_preset_provider() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let lan_a = DeviceId::lan("cam1");
+    let lan_b = DeviceId::lan("cam2");
+    let cloud_a = DeviceId::bridge("ezviz", "AAAA1111");
+    let cloud_b = DeviceId::bridge("ezviz", "BBBB2222");
+    let cloud_c = DeviceId::bridge("imou", "CCCC3333");
+
+    let mut cfg = Config::default();
+    for (id, name, provider) in [
+        (&lan_a, "Front Gate", ProviderId::lan()),
+        (&lan_b, "Backyard", ProviderId::lan()),
+        (&cloud_a, "Front Gate", ProviderId::bridge("ezviz")),
+        (&cloud_b, "Backyard", ProviderId::bridge("ezviz")),
+        (&cloud_c, "Porch", ProviderId::bridge("imou")),
+    ] {
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            name,
+            provider,
+            PresetKey::new("ezviz-h8c"),
+            "192.0.2.10",
+        ));
+    }
+    let mut state = AppState::new(&test_data_dir(home.path()), &cfg, Layout::default());
+    let _ = update(
+        &mut state,
+        Msg::PresetsLoaded(
+            lan_a.clone(),
+            vec![Preset {
+                id: PresetId::new("1"),
+                name: "Driveway".into(),
+                position: None,
+            }],
+        ),
+    );
+    let _ = update(
+        &mut state,
+        Msg::PresetsLoaded(
+            lan_b.clone(),
+            vec![Preset {
+                id: PresetId::new("1"),
+                name: "Lawn".into(),
+                position: None,
+            }],
+        ),
+    );
+
+    // Linked twins share a hardware serial in the name book (the same serials live tiles report).
+    for (id, serial) in [
+        (&lan_a, "CS-H8c-R100-AAAA1111"),
+        (&cloud_a, "AAAA1111"),
+        (&lan_b, "BBBB2222"),
+        (&cloud_b, "BBBB2222"),
+        (&cloud_c, "CCCC3333"),
+    ] {
+        state.names.insert(
+            id.clone(),
+            camdeck_app::names::VendorInfo {
+                name: None,
+                model: None,
+                serial: Some(serial.into()),
+            },
+        );
+    }
+
+    // Even if opened with the linked cloud twin ID, canonical_device binds to the LAN twin that
+    // holds the presets, and the Cameras list shows 3 physical entries instead of 5.
+    let target = camdeck_app::ui::preset_schedule::canonical_device(&state, &cloud_a);
+    assert_eq!(target, lan_a);
+
+    struct Hs {
+        state: AppState,
+        device: DeviceId,
+        mem: ScheduleEditorState,
+        emitted: Vec<Msg>,
+    }
+
+    let mut mem = ScheduleEditorState::default();
+    mem.load(target.clone(), &state.preset_schedule_for(&target));
+    mem.add_row();
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(880.0, 560.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut Hs| {
+                let body = camdeck_app::ui::preset_schedule::show_body_outcome(
+                    ui,
+                    &hs.state,
+                    &hs.device,
+                    &mut hs.mem,
+                    Some((Weekday::Mon, 8 * 60)),
+                );
+                let msgs = camdeck_app::ui::preset_schedule::show_footer_outcome(
+                    ui,
+                    &hs.device,
+                    &mut hs.mem,
+                    body,
+                );
+                hs.emitted.extend(msgs);
+            },
+            Hs {
+                state,
+                device: target.clone(),
+                mem,
+                emitted: Vec::new(),
+            },
+        );
+    harness.run_steps(2);
+    harness.check_accessibility();
+
+    // Cameras TabList shows 3 physical cameras, not 5.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TabList, i18n::t(Key::PresetScheduleCameras))
+            .is_some(),
+        "Cameras column must expose a labelled TabList"
+    );
+    let tabs: Vec<(String, Option<bool>, Option<Toggled>)> = harness
+        .query_all_by_role(Role::Tab)
+        .map(|n| {
+            let ak = n.accesskit_node();
+            (
+                ak.label().unwrap_or_default(),
+                ak.is_selected(),
+                ak.toggled(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        tabs,
+        vec![
+            ("Front Gate".into(), Some(true), None),
+            ("Backyard".into(), Some(false), None),
+            ("Porch".into(), Some(false), None),
+        ],
+        "5 linked entries must dedupe to 3 physical camera tabs exposing selected state (not toggle)"
+    );
+
+    // Run now targets the preset-capable LAN device, not the linked cloud twin.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleRunNow))
+        .click();
+    harness.run_steps(2);
+    assert!(harness.state().emitted.iter().any(
+        |m| matches!(m, Msg::Ptz(dev, PtzCmd::Goto(p)) if dev == &lan_a && p == &PresetId::new("1"))
+    ));
+}
+
+#[test]
+fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+
+    struct Hs {
+        state: AppState,
+        device: DeviceId,
+        mem: ScheduleEditorState,
+        emitted: Vec<Msg>,
+    }
+
+    let mut mem = ScheduleEditorState::default();
+    mem.load(id.clone(), &state.preset_schedule_for(&id));
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(880.0, 560.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut Hs| {
+                let body = camdeck_app::ui::preset_schedule::show_body_outcome(
+                    ui,
+                    &hs.state,
+                    &hs.device,
+                    &mut hs.mem,
+                    Some((Weekday::Mon, 8 * 60)),
+                );
+                let msgs = camdeck_app::ui::preset_schedule::show_footer_outcome(
+                    ui,
+                    &hs.device,
+                    &mut hs.mem,
+                    body,
+                );
+                hs.emitted.extend(msgs);
+            },
+            Hs {
+                state,
+                device: id,
+                mem,
+                emitted: Vec::new(),
+            },
+        );
+    harness.run_steps(2);
+    harness.check_accessibility();
+
+    // Empty schedule consumes FirstControl by focusing "Add schedule".
+    assert!(harness.state().mem.focus_target.is_none());
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleAdd))
+        .click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().mem.rows.len(), 1);
+
+    // Time input has an AccessKit label and receives focus after Add.
+    let time_input =
+        harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime));
+    assert!(time_input.is_focused(), "Add schedule must focus Time");
+
+    // Wide single-line row controls sit strictly left-to-right matching Tab order:
+    // Toggle < Time < Monday < Sunday < Run now < Remove.
+    let toggle_x = harness
+        .get_by_role_and_label(Role::Switch, i18n::t(Key::PresetScheduleRowEnabled))
+        .rect()
+        .center()
+        .x;
+    let time_x = harness
+        .get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime))
+        .rect()
+        .center()
+        .x;
+    let mon_x = harness
+        .get_by_role_and_label(Role::Button, i18n::weekday_full(Weekday::Mon))
+        .rect()
+        .center()
+        .x;
+    let sun_x = harness
+        .get_by_role_and_label(Role::Button, i18n::weekday_full(Weekday::Sun))
+        .rect()
+        .center()
+        .x;
+    let run_x = harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleRunNow))
+        .rect()
+        .center()
+        .x;
+    let remove_x = harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleRemove))
+        .rect()
+        .center()
+        .x;
+    assert!(
+        toggle_x < time_x && time_x < mon_x && mon_x < sun_x && sun_x < run_x && run_x < remove_x,
+        "row controls must be strictly left-to-right: {:?}",
+        [toggle_x, time_x, mon_x, sun_x, run_x, remove_x]
+    );
+
+    // Invalid time emits a Live::Polite validation label, and pressing Enter keeps focus on the
+    // invalid Time input (never stranding focus) with its error description attached.
+    {
+        let input =
+            harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime));
+        input.focus();
+        input.set_text_value_accesskit("25:99");
+    }
+    harness.run_steps(2);
+    let err_text = i18n::t(Key::PresetScheduleInvalidTime);
+    let err_node = harness.get_by_label(err_text);
+    assert_eq!(err_node.accesskit_node().live(), Live::Polite);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime))
+            .is_focused(),
+        "Time input must be focused BEFORE pressing Enter (focused={:?})",
+        harness.ctx.memory(|m| m.focused())
+    );
+
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(2);
+    let time_after_enter =
+        harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime));
+    assert!(
+        time_after_enter.is_focused(),
+        "Enter on invalid Time must keep focus on the Time input (focused={:?}, time={:?})",
+        harness.ctx.memory(|m| m.focused()),
+        harness.state().mem.rows[0].time_text
+    );
+    assert_eq!(
+        time_after_enter.accesskit_node().description().as_deref(),
+        Some(err_text),
+        "invalid Time input must expose the error text as its AccessKit description"
+    );
+    assert!(
+        harness.state().emitted.is_empty(),
+        "Enter on invalid Time must not emit SavePresetSchedule"
+    );
+
+    // Enter adds an assertive Alert node, so screen readers announce why nothing was saved.
+    let alert_text = i18n::preset_schedule_save_blocked(err_text);
+    let alert_id = {
+        let alert = harness.get_by_role_and_label(Role::Alert, &alert_text);
+        assert_eq!(alert.accesskit_node().live(), Live::Assertive);
+        alert.accesskit_node().id()
+    };
+    // A second Enter replaces it with a fresh node, which is announced again.
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(2);
+    let alert = harness.get_by_role_and_label(Role::Alert, &alert_text);
+    assert_eq!(alert.accesskit_node().live(), Live::Assertive);
+    assert_ne!(
+        alert.accesskit_node().id(),
+        alert_id,
+        "each invalid Enter must create a new alert node"
+    );
+    assert_eq!(
+        harness.get_by_label(err_text).accesskit_node().live(),
+        Live::Polite,
+        "the inline complaint stays polite"
+    );
+    // Further invalid Enters keep replacing the alert: the tree never piles them up.
+    for _ in 0..3 {
+        harness.key_press(EguiKey::Enter);
+        harness.run_steps(2);
+        assert_eq!(
+            harness.query_all_by_role(Role::Alert).count(),
+            1,
+            "repeated invalid Enters must leave at most one Alert node"
+        );
+    }
+
+    // Removing the only row returns focus to "Add schedule".
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleRemove))
+        .click();
+    harness.run_steps(2);
+    assert!(harness.state().mem.rows.is_empty());
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleAdd))
+            .is_focused(),
+        "removing the last row must return focus to Add schedule"
+    );
+}
+
+#[test]
 fn detection_area_editor_keyboard_path_works_via_accesskit() {
     let _restore = setup_english_dark();
     let home = tempfile::tempdir().expect("tempdir");
