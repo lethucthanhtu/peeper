@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Orca can now connect to Peeper's MCP. Orca refused a server added by URL alone ("This app isn't supported yet"): it probes without a token, gets 401 and finds no OAuth sign-in. **Settings > MCP > Connect an AI app** now has an **Orca** setup to paste into Orca's **Add a server**, with the `Authorization: Bearer <token>` header (replace `<token>` with **Copy token**). Orca keeps the token in its own credential store. See `docs/mcp.md`.
+
 ## [0.5.11] - 2026-12-07
 
 ### Fixed

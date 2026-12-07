@@ -1,7 +1,8 @@
 # ADR-0047: MCP over Streamable HTTP (loopback, opt-in) next to stdio
 
 - Status: Accepted (owner, 2026-12-06). Amended 2026-12-06: the addendum's option 2 is chosen, so
-  Peeper serves HTTP in-process and `peeper-mcp.exe` and stdio are gone (see Step 0 below)
+  Peeper serves HTTP in-process and `peeper-mcp.exe` and stdio are gone (see Step 0 below).
+  Amended 2026-12-07: Orca client (see the last section)
 - Date: 2026-12-06
 - Relates to: ADR-0038 (MCP over stdio and a named pipe), ADR-0045 (Web UI sidecar), ADR-0012
   (no TLS in `camdeck-app`), ADR-0007 (secrets in Credential Manager), ADR-0010 (supervision)
@@ -554,3 +555,55 @@ Tick each with a test or a stated evidence; unticked items block release.
 3. So removing `peeper-mcp.exe` means Claude Desktop loses direct support. That is your decision.
 4. If you accept it, I recommend moving the web address into `peeper.exe` and deleting the program in two steps. It removes about a thousand lines and an installer part, and the cost is that a bug in that code can now crash Peeper itself.
 5. If you want Claude Desktop to keep working with no extra install, keep things as they are.
+
+## Amendment (2026-12-07): Orca client
+
+### Problem
+
+Orca 1.4.292 could not add Peeper over HTTP, although the old stdio `peeper-mcp.exe` worked in it.
+
+### What Orca supports (read from its installed bundles, reproduced 2026-12-07)
+
+- Agents connect with the TypeScript MCP SDK's `StreamableHTTPClientTransport`. The URL policy
+  allows `https:` anywhere and `http:` only on `localhost`, `127.0.0.1` and `[::1]`.
+- A server is added in **Settings > MCP servers > Add a server** by pasting a URL, a command or a
+  JSON config (Claude-style `{"mcpServers": {...}}`, with `type`, `url` and `headers`), or through
+  **Custom server**, which has header key/value rows. Headers go to Orca's credential store, not
+  to its server list or to the agents' config files.
+- Agents get a local Orca relay URL and a short-lived relay header. The relay adds the saved
+  headers upstream and sends `Host: 127.0.0.1:<port>` and no `Origin`, so Peeper's Host and Origin
+  checks pass.
+
+### Root cause
+
+Adding the bare URL makes Orca send an unauthenticated `initialize` probe. Peeper answers 401 with
+`WWW-Authenticate: Bearer`, which is correct. Orca then tries OAuth discovery
+(`/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource`,
+`/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`). Peeper offers no
+OAuth, so Orca reports "This app isn't supported yet" and does not save the server. Reproduced with
+a fake loopback server that logged the same request sequence.
+
+With the header supplied (pasted JSON or Custom server), Orca saves the server without a probe, and
+`initialize` (200), `notifications/initialized` (202), `tools/list` (200) and a read-only
+`list_cameras` call (200) all succeed through the relay against the installed Peeper 0.5.11.
+
+### Options
+
+- (a) Docs and a **Connect Orca** setup in **Connect an AI app**: a pasteable JSON with the
+  `Authorization` header and a `<token>` placeholder.
+- (b) A stdio bridge exe that reads the token from Credential Manager.
+- (c) OAuth on Peeper's server, so the bare URL works.
+
+### Decision
+
+(a). The server is correct and needs no change: no server bug was found. Orca already stores the
+header in its own credential store and keeps it away from the agents, which is what (b) would add,
+without a new exe, installer part or token reader. (c) adds an authorization server to a
+loopback-only tool for one client's paste flow. The snippet carries only a placeholder, like the
+other setups; a unit test checks it never holds a real token.
+
+### Consequences
+
+- The user must paste the JSON (or use Custom server) and put the token in; a bare URL still fails,
+  and `docs/mcp.md` says so.
+- After **Regenerate** or **New port**, the user edits the server in Orca.

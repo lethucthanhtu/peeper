@@ -150,6 +150,39 @@ Add this to `settings.json` (`%USERPROFILE%\.gemini\settings.json`):
 
 Gemini CLI fills in `$PEEPER_MCP_TOKEN` from the environment.
 
+### Orca
+
+Orca (the multi-agent IDE) connects over Streamable HTTP and allows plain `http://` only on
+`localhost`, `127.0.0.1` and `[::1]`, so Peeper's address is fine. Orca keeps the token in its own
+credential store and gives its agents a local relay, so the token never reaches the agents' config
+files.
+
+**Do not paste only the URL.** Orca then probes the address without a token, gets 401, looks for an
+OAuth sign-in (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`,
+`/.well-known/openid-configuration`), finds none and stops with "This app isn't supported yet".
+Peeper uses a fixed token, not OAuth, so Orca needs the header.
+
+1. In Peeper, copy the **Orca** setup from **Connect an AI app**:
+
+   ```json
+   {
+     "mcpServers": {
+       "peeper": {
+         "type": "http",
+         "url": "http://127.0.0.1:<port>/mcp",
+         "headers": { "Authorization": "Bearer <token>" }
+       }
+     }
+   }
+   ```
+
+2. In Orca, open **Settings > MCP servers > Add a server**, paste it and replace `<token>` with the
+   token (**Copy token**). Or choose **Custom server**, enter the URL and add the header
+   `Authorization` with the value `Bearer <token>`.
+3. Start a new agent session in Orca so it picks up the server.
+
+After **Regenerate** or **New port**, edit the server in Orca and enter the new value.
+
 ### Claude Desktop
 
 Claude Desktop cannot add a custom connector that points at your own PC, so Peeper comes with a
@@ -267,6 +300,8 @@ token.
 - **401, or "token refused"**: the token is wrong, or it was regenerated. Press **Copy token** in
   the panel again and update your AI app. If you are not sure the token is private, use
   **Regenerate**, then update every AI app.
+- **Orca says "This app isn't supported yet"**: the server was added with the URL only. Remove
+  it and add it again with the `Authorization` header; see [Orca](#orca).
 - **403**: the Host or Origin was refused. Use the address exactly as the panel shows it, not a
   hostname. A browser cannot call it.
 - **"AI agent access is off. In Peeper, open Settings > MCP and turn on "Allow AI agents
