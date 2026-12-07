@@ -42,6 +42,12 @@ fn averror_eagain() -> c_int {
     -ff::EAGAIN
 }
 
+/// An FFmpeg packet length: `av_new_packet` takes a `c_int`, so a larger buffer is an error
+/// rather than a silently wrapped (negative or short) size.
+pub(crate) fn packet_len(len: usize) -> Result<c_int, String> {
+    c_int::try_from(len).map_err(|_| format!("packet of {len} bytes is too large for FFmpeg"))
+}
+
 pub(crate) enum Recv {
     Frame,
     Again,
@@ -104,10 +110,11 @@ impl Decoder {
 
     /// Sends one Annex B access unit.
     pub(crate) fn send(&mut self, data: &[u8]) -> Result<(), String> {
+        let len = packet_len(data.len())?;
         // SAFETY: pkt is owned; av_new_packet allocates `len` bytes plus zeroed padding.
         unsafe {
             ff::av_packet_unref(self.pkt);
-            let r = ff::av_new_packet(self.pkt, data.len() as c_int);
+            let r = ff::av_new_packet(self.pkt, len);
             if r < 0 {
                 return Err(format!("av_new_packet: {}", err_str(r)));
             }
@@ -535,6 +542,15 @@ mod tests {
         assert_eq!(shared.frames(), 0);
         assert_eq!(dec.consecutive_errors, 0);
         assert_eq!(shared.skips(), 3);
+    }
+
+    #[test]
+    fn packet_len_rejects_what_a_c_int_cannot_hold() {
+        assert_eq!(packet_len(0), Ok(0));
+        assert_eq!(packet_len(1 << 20), Ok(1 << 20));
+        assert_eq!(packet_len(c_int::MAX as usize), Ok(c_int::MAX));
+        assert!(packet_len(c_int::MAX as usize + 1).is_err());
+        assert!(packet_len(usize::MAX).is_err());
     }
 
     #[test]

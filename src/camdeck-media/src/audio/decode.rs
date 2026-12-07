@@ -10,7 +10,7 @@ use ffmpeg_sys_next as ff;
 
 use super::AudioCodec;
 use crate::adts;
-use crate::pipeline::decode_cpu::{err_str, init};
+use crate::pipeline::decode_cpu::{err_str, init, packet_len};
 
 /// Decoded audio: interleaved samples in -1.0..=1.0.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,10 +72,11 @@ impl AudioDecoder {
         if data.is_empty() {
             return Ok(out);
         }
+        let len = packet_len(data.len())?;
         // SAFETY: pkt is owned; av_new_packet allocates `len` bytes plus zeroed padding.
         unsafe {
             ff::av_packet_unref(self.pkt);
-            let r = ff::av_new_packet(self.pkt, data.len() as c_int);
+            let r = ff::av_new_packet(self.pkt, len);
             if r < 0 {
                 return Err(format!("av_new_packet: {}", err_str(r)));
             }
