@@ -11,7 +11,6 @@ use camdeck_core::ids::DeviceId;
 
 use super::TileSource;
 use super::icons::{self, Icon};
-use super::theme::{self, radius};
 use crate::i18n;
 use crate::state::{AppState, Msg};
 
@@ -141,9 +140,11 @@ impl MoreMenu {
     }
 }
 
-/// The speaker button (with audio), then the overflow button holding the quick controls,
-/// detection / night-vision settings, and volume slider (right to left). Opening the menu
-/// reads the current control and setting values.
+/// The overflow ("More") button and its menu: live quality, quick controls, detection /
+/// night-vision settings, volume (with the mute switch), detection area, preset schedule,
+/// device sheet, then the "Pin to the hover bar" section. The speaker itself is a pinned
+/// action ([`super::pins`]). Opening the menu reads the current control and setting values;
+/// closing it while the siren waits for its confirm cancels the siren.
 ///
 /// Returns `(msgs, more_menu_open)`. The caller keeps the tile hover bar visible while
 /// `more_menu_open` is `true` so moving the pointer onto the popup never hides the bar or
@@ -159,17 +160,6 @@ pub fn show_sized(
     let mut out = Vec::new();
     if !menu.shown() {
         return (out, false);
-    }
-    let speaker = match speaker_button(state, id, menu.audio) {
-        SpeakerButton::Hidden => None,
-        SpeakerButton::Unmute => Some((Icon::SpeakerMuted, i18n::audio_unmute(), false)),
-        SpeakerButton::Mute => Some((Icon::Speaker, i18n::audio_mute(), true)),
-        SpeakerButton::Failed => Some((Icon::Warning, i18n::audio_failed(), true)),
-    };
-    if let Some((icon, tip, active)) = speaker
-        && icons::button_on_dark(ui, icon, tip, true, active, side).clicked()
-    {
-        out.push(Msg::ToggleAudio(id.clone()));
     }
     let more = icons::button_on_dark(ui, Icon::More, i18n::tile_more(), true, was_open, side);
     let popup_id = more_popup_id(id);
@@ -212,19 +202,9 @@ pub fn show_sized(
         }
         if menu.audio != TileAudio::None {
             next(ui);
-            inset(ui, |ui| {
-                super::menu::heading(ui, i18n::audio_volume());
-                let mut pct = (state.audio.volume(id) * 100.0).round();
-                // The slider fills the row; the "%" value sits in its own box on the right.
-                ui.spacing_mut().slider_width = (ui.available_width() - 56.0).max(48.0);
-                let slider = ui
-                    .add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%"))
-                    .on_hover_text(i18n::audio_volume());
-                theme::paint_focus_ring(ui, &slider, radius::MD);
-                if slider.changed() {
-                    out.push(Msg::SetVolume(id.clone(), pct / 100.0));
-                }
-            });
+            out.extend(inset(ui, |ui| {
+                super::pins::volume(ui, state, id, menu.audio)
+            }));
         }
         if let Some(offer) = menu.area {
             next(ui);
@@ -246,8 +226,15 @@ pub fn show_sized(
                 ui.close();
             }
         }
+        if super::pins::any_offered(menu) {
+            next(ui);
+            out.extend(super::pins::menu_section(ui, state, menu));
+        }
     });
     let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    if was_open && !is_open && state.quick.confirm_siren.as_ref() == Some(id) {
+        out.push(Msg::Quick(crate::quick::QuickMsg::CancelSiren));
+    }
     if is_open && !was_open {
         if !menu.quick.is_empty() {
             out.push(Msg::Quick(crate::quick::QuickMsg::Open(id.clone())));
@@ -275,6 +262,7 @@ mod tests {
 
     use super::*;
     use crate::state::update;
+    use crate::ui::theme;
 
     fn state(ids: &[&DeviceId]) -> AppState {
         let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));

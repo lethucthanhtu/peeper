@@ -62,6 +62,8 @@ pub struct QuickState {
     siren_seq: HashMap<DeviceId, u64>,
     /// Devices whose privacy was read after their stream failed, until it plays again.
     probed: HashSet<DeviceId>,
+    /// How often each device's state was forgotten, so a cached "already read" goes stale.
+    epochs: HashMap<DeviceId, u64>,
     seq: u64,
 }
 
@@ -69,6 +71,12 @@ impl QuickState {
     /// The believed state of a control; `None` until read or set.
     pub fn get(&self, id: &DeviceId, c: QuickControl) -> Option<bool> {
         self.slots.get(&(id.clone(), c)).and_then(|s| s.on)
+    }
+
+    /// Bumped each time the device's state is forgotten: a reader that remembers it read the
+    /// state compares epochs to know it must read again.
+    pub fn epoch(&self, id: &DeviceId) -> u64 {
+        self.epochs.get(id).copied().unwrap_or(0)
     }
 
     /// Whether a change of this control is in flight.
@@ -88,6 +96,7 @@ impl QuickState {
 
     /// Drops everything known about a removed or edited camera.
     pub fn forget(&mut self, id: &DeviceId) {
+        *self.epochs.entry(id.clone()).or_default() += 1;
         self.slots.retain(|(d, _), _| d != id);
         self.siren_seq.remove(id);
         self.probed.remove(id);
@@ -310,9 +319,13 @@ mod tests {
         let mut q = QuickState::default();
         q.update(QuickMsg::Read(a(), Privacy, Some(true)));
         q.update(QuickMsg::Set(a(), Siren, true));
+        assert_eq!(q.epoch(&a()), 0);
         q.forget(&a());
         assert!(!q.privacy_on(&a()));
+        assert_eq!(q.get(&a(), Privacy), None);
         assert_eq!(q.confirm_siren, None);
+        // The epoch moves on, so the hover bar reads the forgotten state again.
+        assert_eq!(q.epoch(&a()), 1);
     }
 
     #[test]

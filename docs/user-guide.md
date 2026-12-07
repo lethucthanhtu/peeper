@@ -22,6 +22,7 @@ switch to English under [Settings](#settings).
 - [Playback and clips](#playback-and-clips)
 - [Audio and push-to-talk](#audio-and-push-to-talk)
 - [Quick controls](#quick-controls)
+- [Pin actions to the hover bar](#pin-actions-to-the-hover-bar)
 - [Detection area](#detection-area)
 - [Device sheet](#device-sheet)
 - [Notifications](#notifications)
@@ -429,6 +430,10 @@ folder.
 
 - **Unmute** and **Mute** turn the camera's sound on and off. Tiles of cameras without audio
   show no speaker button.
+- To change the volume without opening a menu, scroll over the speaker button on the hover
+  bar: each notch changes it by 5%, and up is louder. Right-click the button to see the
+  **Volume NN%** heading, the mute switch and the volume slider. The **More** menu shows the
+  same heading, switch and slider. The volume belongs to each camera.
 - **Hold to talk** is two-way audio. The button appears only when the camera advertises
   talk support. Hold the mic button, or hold the talk key (`Space` by default; change it
   in Settings > Shortcuts) while the tile is focused and you are not typing in a text field. Talk
@@ -469,6 +474,41 @@ HD) that you set in the EZVIZ mobile app. If it is set low, the main stream is e
 low resolution, such as 360p, and HD looks no better than **Smooth**. Open the camera's
 settings in the EZVIZ app and raise the video level. Peeper never reads or changes this
 setting.
+
+## Pin actions to the hover bar
+
+You can put the actions you use most on every tile's hover bar, so they are
+one click away instead of inside the **More** menu.
+
+1. Point at a tile and open its **More** menu.
+2. Under **Pin to the hover bar**, click a row to pin it. The pin icon at the end of the row
+   fills in while the action is pinned. Click the row again to unpin it.
+
+The rows you see depend on the camera: **Sound**, the [quick controls](#quick-controls)
+(**Privacy**, **Tracking**, **Alarm light**, **Image flip**, **Status LED**, **Siren**),
+**Preset schedule** and **Device info**. A row shows only when that camera offers the action.
+
+How pins work:
+
+- The set of pins is the same for every camera. A pinned button shows on every tile and on the
+  fullscreen bar, but only on cameras whose **More** menu offers that action.
+- Pinned buttons sit between the push-to-talk button and **More**, in the order you pinned them.
+- A pinned button does the same as the action's keyboard shortcut. A pinned **Siren** still
+  asks "Sound the siren?" first, in the **More** menu, with the focus on **Cancel**.
+- A pinned quick control is filled while it is on. Screen readers announce it as on or off.
+- Scroll over the pinned speaker to change the volume; the level shows next to it while you
+  scroll, even when the sound is muted. Scrolling over the rest of the bar, or pinching, still
+  zooms the picture.
+- In the focus view the tool bar already has the speaker and **Preset schedule**, so the hover
+  bar leaves those pins out.
+- Right-click a pinned button and choose **Unpin from the bar** to remove it.
+- On a small tile, pins that do not fit are left out of the bar. They stay in **More**. The
+  snapshot, record, playback, **More**, fullscreen and close buttons never drop.
+- **Sound** is pinned until you change the pins, so the speaker is on the bar by default.
+
+Peeper saves the pins in `config.toml` under `[shortcuts]` as `pinned`, a list of action ids,
+for example `pinned = ["camera.mute", "camera.siren"]`. An empty list means no pins. If you
+leave `pinned` out, only **Sound** is pinned.
 
 ## Detection area
 

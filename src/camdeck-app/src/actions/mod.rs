@@ -1,12 +1,15 @@
 //! The action registry: every command a user can run in the main window, with a stable id, a
 //! label, a category, default keys and what it needs to act. Keyboard shortcuts use it now; the
-//! gamepad remap, the command palette and pinned hover actions will read the same list.
+//! gamepad remap, the command palette and the pinned hover-bar buttons ([`pins`]) read the same
+//! list.
 //! See `docs/superpowers/specs/2026-12-06-action-registry.md`.
 
 pub mod chord;
 pub mod dispatch;
 pub mod keymap;
+pub mod pins;
 
+use camdeck_core::caps::QuickControl;
 use eframe::egui::Key as K;
 
 use crate::i18n::Key;
@@ -29,6 +32,16 @@ pub enum ActionId {
     Record,
     Mute,
     Talk,
+    /// The quick controls and sheets of a camera's More menu. Unbound until the user picks a
+    /// key; they can also be pinned to the hover bar ([`pins`]).
+    QuickPrivacy,
+    QuickTracking,
+    QuickAlarmLight,
+    QuickImageFlip,
+    QuickStatusLed,
+    QuickSiren,
+    PresetSchedule,
+    DeviceSheet,
     PtzUp,
     PtzDown,
     PtzLeft,
@@ -89,7 +102,7 @@ pub enum Trigger {
 }
 
 impl ActionId {
-    pub const ALL: [ActionId; 21] = [
+    pub const ALL: [ActionId; 29] = [
         ActionId::Fullscreen,
         ActionId::FocusNext,
         ActionId::FocusPrev,
@@ -103,6 +116,14 @@ impl ActionId {
         ActionId::Record,
         ActionId::Mute,
         ActionId::Talk,
+        ActionId::QuickPrivacy,
+        ActionId::QuickTracking,
+        ActionId::QuickAlarmLight,
+        ActionId::QuickImageFlip,
+        ActionId::QuickStatusLed,
+        ActionId::QuickSiren,
+        ActionId::PresetSchedule,
+        ActionId::DeviceSheet,
         ActionId::PtzUp,
         ActionId::PtzDown,
         ActionId::PtzLeft,
@@ -129,6 +150,14 @@ impl ActionId {
             ActionId::Record => "camera.record",
             ActionId::Mute => "camera.mute",
             ActionId::Talk => "camera.talk",
+            ActionId::QuickPrivacy => "camera.privacy",
+            ActionId::QuickTracking => "camera.tracking",
+            ActionId::QuickAlarmLight => "camera.alarm_light",
+            ActionId::QuickImageFlip => "camera.image_flip",
+            ActionId::QuickStatusLed => "camera.status_led",
+            ActionId::QuickSiren => "camera.siren",
+            ActionId::PresetSchedule => "camera.preset_schedule",
+            ActionId::DeviceSheet => "camera.device_sheet",
             ActionId::PtzUp => "ptz.up",
             ActionId::PtzDown => "ptz.down",
             ActionId::PtzLeft => "ptz.left",
@@ -159,6 +188,14 @@ impl ActionId {
             ActionId::Record => Key::ActRecord,
             ActionId::Mute => Key::ActMute,
             ActionId::Talk => Key::ActTalk,
+            ActionId::QuickPrivacy => Key::ActQuickPrivacy,
+            ActionId::QuickTracking => Key::ActQuickTracking,
+            ActionId::QuickAlarmLight => Key::ActQuickAlarmLight,
+            ActionId::QuickImageFlip => Key::ActQuickImageFlip,
+            ActionId::QuickStatusLed => Key::ActQuickStatusLed,
+            ActionId::QuickSiren => Key::ActQuickSiren,
+            ActionId::PresetSchedule => Key::ActPresetSchedule,
+            ActionId::DeviceSheet => Key::ActDeviceSheet,
             ActionId::PtzUp => Key::ActPtzUp,
             ActionId::PtzDown => Key::ActPtzDown,
             ActionId::PtzLeft => Key::ActPtzLeft,
@@ -175,7 +212,10 @@ impl ActionId {
         match self {
             Fullscreen | FocusNext | FocusPrev | Search | Notifications => Category::View,
             Layout1 | Layout4 | Layout9 | Layout16 => Category::Layout,
-            Snapshot | Record | Mute | Talk => Category::Camera,
+            Snapshot | Record | Mute | Talk | QuickPrivacy | QuickTracking | QuickAlarmLight
+            | QuickImageFlip | QuickStatusLed | QuickSiren | PresetSchedule | DeviceSheet => {
+                Category::Camera
+            }
             PtzUp | PtzDown | PtzLeft | PtzRight | PtzZoomIn | PtzZoomOut => Category::Ptz,
             Eco | Settings => Category::App,
         }
@@ -213,6 +253,14 @@ impl ActionId {
             ActionId::Record => const { &[Chord::key(K::R)] },
             ActionId::Mute => const { &[Chord::key(K::M)] },
             ActionId::Talk => const { &[Chord::key(K::Space)] },
+            ActionId::QuickPrivacy
+            | ActionId::QuickTracking
+            | ActionId::QuickAlarmLight
+            | ActionId::QuickImageFlip
+            | ActionId::QuickStatusLed
+            | ActionId::QuickSiren
+            | ActionId::PresetSchedule
+            | ActionId::DeviceSheet => &[],
             ActionId::PtzUp => const { &[Chord::key(K::ArrowUp)] },
             ActionId::PtzDown => const { &[Chord::key(K::ArrowDown)] },
             ActionId::PtzLeft => const { &[Chord::key(K::ArrowLeft)] },
@@ -221,6 +269,33 @@ impl ActionId {
             ActionId::PtzZoomOut => const { &[Chord::key(K::Minus)] },
             ActionId::Eco => const { &[Chord::ctrl(K::E)] },
             ActionId::Settings => const { &[Chord::ctrl(K::Comma)] },
+        }
+    }
+}
+
+impl ActionId {
+    /// The quick control this action switches, if it is one.
+    pub fn quick_control(self) -> Option<QuickControl> {
+        match self {
+            ActionId::QuickPrivacy => Some(QuickControl::Privacy),
+            ActionId::QuickTracking => Some(QuickControl::Tracking),
+            ActionId::QuickAlarmLight => Some(QuickControl::AlarmLight),
+            ActionId::QuickImageFlip => Some(QuickControl::ImageFlip),
+            ActionId::QuickStatusLed => Some(QuickControl::StatusLed),
+            ActionId::QuickSiren => Some(QuickControl::Siren),
+            _ => None,
+        }
+    }
+
+    /// The action that switches quick control `c`.
+    pub fn of_quick(c: QuickControl) -> ActionId {
+        match c {
+            QuickControl::Privacy => ActionId::QuickPrivacy,
+            QuickControl::Tracking => ActionId::QuickTracking,
+            QuickControl::AlarmLight => ActionId::QuickAlarmLight,
+            QuickControl::ImageFlip => ActionId::QuickImageFlip,
+            QuickControl::StatusLed => ActionId::QuickStatusLed,
+            QuickControl::Siren => ActionId::QuickSiren,
         }
     }
 }
@@ -332,6 +407,18 @@ mod tests {
         ] {
             assert_eq!(from_toast_launch(other), None, "{other:?}");
         }
+    }
+
+    #[test]
+    fn every_quick_control_has_its_own_action() {
+        for c in QuickControl::ALL {
+            let a = ActionId::of_quick(c);
+            assert_eq!(a.quick_control(), Some(c));
+            assert_eq!(a.category(), Category::Camera);
+            assert_eq!(a.trigger(), Trigger::Press);
+            assert!(a.defaults().is_empty(), "{a:?} starts unbound");
+        }
+        assert_eq!(ActionId::Mute.quick_control(), None);
     }
 
     #[test]

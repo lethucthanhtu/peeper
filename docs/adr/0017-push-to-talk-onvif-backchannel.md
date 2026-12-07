@@ -44,7 +44,7 @@ Requirements:
   - Polling the receive side answers RTCP and sends retina's keepalive.
   - Release drops the `TalkHandle`. Its stop channel closes and the session tears down (TEARDOWN, then the socket closes).
 - **App state** (`crate::talk::TalkState`, pure, unit tested).
-  - Each frame, the UI reports which tile the user holds talk on. The hold comes from the mouse held on a mic button (tile hover bar, or next to the PTZ pad) or from Space held on the keyboard-focused tile.
+  - Each frame, the UI reports which tile the user holds talk on. The hold comes from the mouse held on the one mic button of the view (the tile hover bar, or the focus view's tool bar) or from Space held on the keyboard-focused tile.
   - `TalkState::hold` turns changes into `Effect::StartTalk(id, seq)` and `Effect::StopTalk(id)`. A new hold stops the old tile first, so only one tile talks.
   - The hold is dropped when the window loses focus or playback covers the grid.
   - Each start gets a sequence number, and updates from an older talk are ignored.

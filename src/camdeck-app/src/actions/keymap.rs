@@ -78,8 +78,11 @@ impl Keymap {
     }
 
     /// Only the actions whose chords differ from the defaults; an empty list means unbound.
-    pub fn to_config(&self) -> ShortcutsConfig {
+    /// The pinned bar buttons share the `[shortcuts]` section but are not part of the keymap,
+    /// so they are carried over from `saved` as they are.
+    pub fn to_config(&self, saved: &ShortcutsConfig) -> ShortcutsConfig {
         ShortcutsConfig {
+            pinned: saved.pinned.clone(),
             bindings: ActionId::ALL
                 .into_iter()
                 .filter(|a| !self.is_default(*a))
@@ -165,6 +168,7 @@ mod tests {
 
     fn saved(pairs: &[(&str, &[&str])]) -> ShortcutsConfig {
         ShortcutsConfig {
+            pinned: None,
             bindings: pairs
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect()))
@@ -176,7 +180,11 @@ mod tests {
     fn defaults_save_nothing_and_an_old_config_loads_the_defaults() {
         let map = Keymap::from_config(&ShortcutsConfig::default());
         assert_eq!(map, Keymap::default());
-        assert!(map.to_config().bindings.is_empty());
+        assert!(
+            map.to_config(&ShortcutsConfig::default())
+                .bindings
+                .is_empty()
+        );
         assert_eq!(map.action_for(Chord::key(Key::S)), Some(ActionId::Snapshot));
         assert_eq!(
             map.action_for(Chord::key(Key::Equals)),
@@ -190,7 +198,7 @@ mod tests {
         map.bind(ActionId::Snapshot, Chord::ctrl(Key::S));
         map.unbind(ActionId::Mute);
         map.bind(ActionId::Talk, Chord::key(Key::T));
-        let cfg = map.to_config();
+        let cfg = map.to_config(&ShortcutsConfig::default());
         assert_eq!(cfg.bindings["camera.snapshot"], vec!["Ctrl+S".to_string()]);
         assert!(cfg.bindings["camera.mute"].is_empty());
         assert_eq!(cfg.bindings.len(), 3);
@@ -257,10 +265,27 @@ mod tests {
     }
 
     #[test]
+    fn a_rebound_shortcut_keeps_the_pins() {
+        let saved = ShortcutsConfig {
+            pinned: Some(vec!["camera.siren".into(), "camera.future".into()]),
+            ..ShortcutsConfig::default()
+        };
+        let mut map = Keymap::from_config(&saved);
+        map.bind(ActionId::Snapshot, Chord::ctrl(Key::S));
+        let cfg = map.to_config(&saved);
+        assert_eq!(cfg.pinned, saved.pinned);
+        assert_eq!(cfg.bindings["camera.snapshot"], vec!["Ctrl+S".to_string()]);
+    }
+
+    #[test]
     fn talk_holds_space_by_default_and_a_saved_space_works_for_talk_only() {
         let map = Keymap::default();
         assert_eq!(map.chords(ActionId::Talk), &[Chord::key(Key::Space)]);
-        assert!(map.to_config().bindings.is_empty());
+        assert!(
+            map.to_config(&ShortcutsConfig::default())
+                .bindings
+                .is_empty()
+        );
         let map = Keymap::from_config(&saved(&[
             ("camera.talk", &["T"]),
             ("camera.mute", &["Space"]),

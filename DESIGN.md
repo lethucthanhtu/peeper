@@ -136,12 +136,21 @@ outer radius minus the inset.
   only. A live tile shows a green dot by the name; other states show a chip with an icon and a
   word.
   - Hover bar: 26 px buttons, 2 px gap, 3 px inset, on a black α176 pill with radius 10, set
-    8 px in from the top right corner.
+    8 px in from the top right corner. Its order is Snapshot, Record, Playback, Mic (when the
+    camera supports it), pinned actions, More, Fullscreen, Close.
+  - Pins use the same 26 px button, 2 px gap and 3 px inset as fixed buttons. When a tile is too
+    small, pins drop first and remain in **More**; fixed buttons never drop. Right-click a pinned
+    button to unpin it. A pinned quick control is filled when on and exposes that as a toggle
+    state. Only the pinned speaker takes the scroll wheel (volume); the rest of the bar and pinch
+    still zoom. The focus view's hover bar leaves out the speaker and preset schedule pins, which
+    its tool bar already has.
   - Focus and selection rings are drawn inside the tile.
 - **Menu:** container with radius 16 and padding 10 (radius minus the 6 px row radius). Actions
   are full-width 32 px rows (`menu::action`: 16 px glyph 8 px in + label + hover fill), split by
   separators with 8 px around them, never shaped like text inputs. Headings, switches and
-  sliders sit 8 px in (`menu::inset`) so they line up with the action icons.
+  sliders sit 8 px in (`menu::inset`) so they line up with the action icons. The **Pin to the
+  hover bar** rows are full-width menu rows with a trailing pin icon: filled and text-coloured
+  when pinned, muted when not.
 - **Toast:** bottom centre, 360 wide, radius 16.
   - The 16 px glyph is centred on the text, one line or two.
   - Warnings and errors stay until dismissed and carry a 4 px strip.

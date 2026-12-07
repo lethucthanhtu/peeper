@@ -187,6 +187,13 @@ impl Default for GamepadConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShortcutsConfig {
+    /// Actions pinned to every camera's hover bar, by action id, in pin order. `None` (left out
+    /// of the file) means the default pins; an empty list means the user unpinned everything.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_pinned"
+    )]
+    pub pinned: Option<Vec<String>>,
     /// Changed actions only: action id -> chords such as `"Ctrl+Comma"`. An empty list means
     /// the user unbound the action.
     #[serde(
@@ -227,10 +234,30 @@ fn lenient_bindings<'de, D: Deserializer<'de>>(
         .collect())
 }
 
+/// `pinned` that is not a list means the default pins; an entry that is not a string is dropped
+/// and the others stay.
+fn lenient_pinned<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
+    let toml::Value::Array(raw) = toml::Value::deserialize(d)? else {
+        tracing::warn!("[shortcuts] pinned ignored: not a list");
+        return Ok(None);
+    };
+    Ok(Some(
+        raw.into_iter()
+            .filter_map(|v| match v {
+                toml::Value::String(id) => Some(id),
+                _ => {
+                    tracing::warn!("pinned action ignored: not a string");
+                    None
+                }
+            })
+            .collect(),
+    ))
+}
+
 impl ShortcutsConfig {
     /// No overrides: the table is left out of `config.toml`.
     pub fn is_empty(&self) -> bool {
-        self.bindings.is_empty()
+        self.bindings.is_empty() && self.pinned.is_none()
     }
 }
 
@@ -1241,6 +1268,47 @@ bindings = [1, 2]
         .unwrap();
         assert_eq!(c.shortcuts.bindings.len(), 1);
         assert_eq!(c.shortcuts.bindings["camera.snapshot"], vec!["Ctrl+S"]);
+    }
+
+    #[test]
+    fn pinned_actions_round_trip_in_order_and_default_when_missing() {
+        let c: Config = toml::from_str(
+            "version = 1
+",
+        )
+        .unwrap();
+        assert_eq!(c.shortcuts.pinned, None);
+
+        let mut c = Config::default();
+        c.shortcuts.pinned = Some(vec!["camera.privacy".into(), "camera.mute".into()]);
+        let text = toml::to_string(&c).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.shortcuts.pinned, c.shortcuts.pinned, "{text}");
+
+        // Unpinning everything is kept, not read back as the defaults.
+        c.shortcuts.pinned = Some(Vec::new());
+        let back: Config = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.shortcuts.pinned, Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_pinned_list_of_the_wrong_type_loads_as_the_defaults() {
+        let c: Config = toml::from_str(
+            "version = 1
+[shortcuts]
+pinned = \"camera.mute\"
+",
+        )
+        .unwrap();
+        assert_eq!(c.shortcuts.pinned, None);
+        let c: Config = toml::from_str(
+            "version = 1
+[shortcuts]
+pinned = [5, \"camera.mute\"]
+",
+        )
+        .unwrap();
+        assert_eq!(c.shortcuts.pinned, Some(vec!["camera.mute".to_string()]));
     }
 
     #[test]
