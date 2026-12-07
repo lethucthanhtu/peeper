@@ -550,6 +550,9 @@ pub fn draw(
                 let mut out = Vec::new();
                 let can_talk = talk::can_talk(caps);
                 let more_open = tile_menus.contains(id);
+                // One talk control per view: the hover bar's, or in the focus view the tool
+                // bar's (`fullscreen.rs`).
+                let bar_talk = can_talk && state.fullscreen.is_none();
                 let (action_msgs, still_open, mic) = tile_actions(
                     ui,
                     state,
@@ -557,7 +560,7 @@ pub fn draw(
                     tile,
                     &more_menu(state, tiles, id),
                     more_open,
-                    can_talk,
+                    bar_talk,
                 );
                 out.extend(action_msgs);
                 if still_open {
@@ -567,28 +570,6 @@ pub fn draw(
                 }
                 if mic {
                     *held = Some(id.clone());
-                }
-                if can_talk
-                    && tile.reveal > 0.0
-                    && caps.is_some_and(|c| ptz::ptz_controls(c).arrows)
-                {
-                    let r = ptz::pad_radius(tile.rect);
-                    let at = egui::Rect::from_min_size(
-                        tile.rect.max
-                            - egui::vec2(
-                                space::MD + 2.0 * r + space::SM + TILE_ACTION,
-                                space::MD + TILE_ACTION,
-                            ),
-                        egui::vec2(TILE_ACTION, TILE_ACTION),
-                    );
-                    let mic = ui
-                        .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
-                            talk::button(ui, state, id, TILE_ACTION)
-                        })
-                        .inner;
-                    if mic {
-                        *held = Some(id.clone());
-                    }
                 }
                 if can_talk && keys_open && talk::key_held(ui.ctx(), tile, keymap) {
                     *held = Some(id.clone());
