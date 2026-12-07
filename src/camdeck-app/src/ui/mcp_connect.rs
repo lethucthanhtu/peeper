@@ -199,7 +199,7 @@ pub fn mcpb_path(exe_dir: &Path) -> PathBuf {
     }
 }
 
-/// One caption, a code block and a Copy button.
+/// One caption and a code block with its Copy button in the top-right corner.
 fn block(ui: &mut egui::Ui, index: usize, caption: &str, body: &str) {
     let p = theme::palette();
     ui.add_space(space::SM);
@@ -209,13 +209,14 @@ fn block(ui: &mut egui::Ui, index: usize, caption: &str, body: &str) {
             .color(p.text_muted),
     );
     ui.add_space(space::XS);
-    egui::Frame::new()
-        .fill(p.bg_input)
-        .stroke(egui::Stroke::new(1.0, p.border))
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::same(8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
+    let ctx = ui.ctx().clone();
+    // Name the button after its caption so a screen reader can tell the blocks apart.
+    let name = i18n::copy_what(caption);
+    super::copy_button::code_block(
+        ui,
+        ("block", index),
+        Some(&name),
+        |ui| {
             ui.add(
                 egui::Label::new(
                     RichText::new(body)
@@ -225,22 +226,19 @@ fn block(ui: &mut egui::Ui, index: usize, caption: &str, body: &str) {
                 )
                 .wrap(),
             );
-        });
-    ui.add_space(space::XS);
-    let ctx = ui.ctx().clone();
-    // Name the button after its caption so a screen reader can tell the blocks apart.
-    let name = i18n::copy_what(caption);
-    super::copy_button::show(ui, ("block", index), Some(&name), || {
-        copy(&ctx, Copied::Plain(body.to_owned()));
-        // The icon changes too, but a toast reaches a screen reader and shows after the
-        // pointer has left the button.
-        super::toast::notify(
-            &ctx,
-            super::toast::ToastKind::Success,
-            i18n::t(Key::SettingsMcpCopied),
-        );
-        true
-    });
+        },
+        || {
+            copy(&ctx, Copied::Plain(body.to_owned()));
+            // The icon changes too, but a toast reaches a screen reader and shows after the
+            // pointer has left the button.
+            super::toast::notify(
+                &ctx,
+                super::toast::ToastKind::Success,
+                i18n::t(Key::SettingsMcpCopied),
+            );
+            true
+        },
+    );
 }
 
 /// What a Copy button puts on the clipboard.
@@ -679,6 +677,8 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
     );
     ui.add_space(space::XS);
     ui.horizontal_wrapped(|ui| {
+        // The Settings page zeroes the item spacing; keep the three buttons a token apart.
+        ui.spacing_mut().item_spacing.x = space::SM;
         let reveal_label = i18n::t(if revealed.is_some() {
             Key::McpHttpHide
         } else {

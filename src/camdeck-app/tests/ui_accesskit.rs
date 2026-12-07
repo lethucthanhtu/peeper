@@ -450,8 +450,16 @@ fn the_tile_more_menu_stays_in_the_window_at_every_corner() {
             assert!(!rows.is_empty(), "the menu has rows: {ctxt}");
             for (i, a) in rows.iter().enumerate() {
                 assert!(area.contains_rect(*a), "row {a:?} is clipped: {ctxt}");
-                assert_eq!(a.left() - area.left(), theme::size::MENU_PAD + 1.0, "menu padding + border: {ctxt}");
-                assert_eq!(area.right() - a.right(), theme::size::MENU_PAD + 1.0, "full-width row: {ctxt}");
+                assert_eq!(
+                    a.left() - area.left(),
+                    theme::size::MENU_PAD + 1.0,
+                    "menu padding + border: {ctxt}"
+                );
+                assert_eq!(
+                    area.right() - a.right(),
+                    theme::size::MENU_PAD + 1.0,
+                    "full-width row: {ctxt}"
+                );
                 for b in &rows[i + 1..] {
                     assert!(
                         !a.intersects(b.shrink(0.5)),
@@ -3297,6 +3305,7 @@ fn the_header_layout_switch_is_a_radio_group_with_one_selected_layout() {
 
 /// Opens the More menu of one tile with the detection area section (editable), the preset
 /// schedule and the device sheet rows. Returns the harness and the popup's outer rect.
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
 fn open_more_menu_with_area() -> (Harness<'static>, egui::Rect) {
     use camdeck_app::ui::audio::{self, MoreMenu, TileAudio};
     use camdeck_app::ui::theme::size;
@@ -3353,10 +3362,19 @@ fn tile_more_menu_rows_are_inset_from_the_menu_frame_by_the_menu_padding() {
     assert_eq!(rows.len(), 3, "edit area, preset schedule, device sheet");
     for r in &rows {
         let ctxt = format!("row {r:?} in menu {area:?}");
-        assert!(r.left() - area.left() >= size::MENU_PAD, "left inset: {ctxt}");
-        assert!(area.right() - r.right() >= size::MENU_PAD, "right inset: {ctxt}");
+        assert!(
+            r.left() - area.left() >= size::MENU_PAD,
+            "left inset: {ctxt}"
+        );
+        assert!(
+            area.right() - r.right() >= size::MENU_PAD,
+            "right inset: {ctxt}"
+        );
         assert!(r.top() - area.top() >= size::MENU_PAD, "top inset: {ctxt}");
-        assert!(area.bottom() - r.bottom() >= size::MENU_PAD, "bottom inset: {ctxt}");
+        assert!(
+            area.bottom() - r.bottom() >= size::MENU_PAD,
+            "bottom inset: {ctxt}"
+        );
     }
     // The text content of the menu sits further in than the rows, never on the frame.
     for text in [i18n::t(Key::AreaGroup), i18n::t(Key::AreaShow)] {
@@ -3408,6 +3426,148 @@ fn edit_detection_area_row_lines_up_with_the_other_menu_rows() {
             (r.left() - icon_left).abs() < 0.5,
             "{text:?} starts at {} but the edit row's icon at {icon_left}",
             r.left()
+        );
+    }
+}
+
+// ---- #16 copy button in block ----
+
+/// The Connect panel (six setups plus the URL block) on its own, wide enough for one line each.
+fn connect_panel_16() -> Harness<'static> {
+    use camdeck_app::ui::mcp_connect::{self, DesktopInstall};
+
+    let desktop = DesktopInstall::new(
+        FakeOpener::new(false),
+        PathBuf::from("no-such-dir/peeper.mcpb"),
+    );
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 1800.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui(move |ui| mcp_connect::panel(ui, 50123, &desktop));
+    harness.run();
+    harness
+}
+
+/// The smallest `Group` node that holds `inner`: the code block drawn around a copy button.
+fn enclosing_group_16<S>(harness: &Harness<'_, S>, inner: egui::Rect) -> Option<egui::Rect> {
+    harness
+        .query_all_by_role(Role::Group)
+        .map(|g| g.rect())
+        .filter(|g| g.contains_rect(inner))
+        .min_by(|a, b| a.area().total_cmp(&b.area()))
+}
+
+/// The copy button of the block captioned `caption` sits one padding (plus the 1 px border) in
+/// from the block's top-right corner.
+fn assert_copy_in_top_right_corner_16<S>(harness: &Harness<'_, S>, caption: Key) {
+    use camdeck_app::ui::theme::space;
+
+    let name = i18n::copy_what(i18n::t(caption));
+    let button = harness.get_by_role_and_label(Role::Button, &name).rect();
+    let block = enclosing_group_16(harness, button)
+        .unwrap_or_else(|| panic!("{name:?} is not inside a code block"));
+    let eps = 0.75;
+    let inset = space::SM + 1.0;
+    assert!(
+        (block.right() - button.right() - inset).abs() <= eps,
+        "{name:?}: right edge {} sits one padding in from the block's {}",
+        button.right(),
+        block.right()
+    );
+    assert!(
+        (button.top() - block.top() - inset).abs() <= eps,
+        "{name:?}: top {} sits one padding below the block's {}",
+        button.top(),
+        block.top()
+    );
+    assert!(
+        button.bottom() <= block.bottom() - inset + eps,
+        "{name:?}: the button stays inside the block"
+    );
+}
+
+#[test]
+fn every_connect_block_has_its_copy_button_in_its_top_right_corner_16() {
+    let _restore = setup_english_dark();
+    let harness = connect_panel_16();
+    for caption in [
+        Key::McpHttpClaudeCode,
+        Key::McpHttpClaudeCodeJson,
+        Key::McpCodex,
+        Key::McpHttpCursor,
+        Key::McpHttpVsCode,
+        Key::McpGemini,
+    ] {
+        assert_copy_in_top_right_corner_16(&harness, caption);
+    }
+}
+
+#[test]
+fn the_server_address_block_has_its_copy_button_in_its_top_right_corner_16() {
+    let _restore = setup_english_dark();
+    let harness = desktop_harness(FakeOpener::new(false), true);
+    assert_copy_in_top_right_corner_16(&harness, Key::McpHttpUrl);
+}
+
+#[test]
+fn connect_block_text_does_not_run_under_its_copy_button_16() {
+    use camdeck_app::ui::theme::space;
+
+    let _restore = setup_english_dark();
+    let harness = connect_panel_16();
+    let name = i18n::copy_what(i18n::t(Key::McpHttpClaudeCode));
+    let button = harness.get_by_role_and_label(Role::Button, &name).rect();
+    let block = enclosing_group_16(&harness, button)
+        .unwrap_or_else(|| panic!("the button is inside a code block"));
+    let text: Vec<egui::Rect> = harness
+        .query_all_by_role(Role::Label)
+        .map(|l| l.rect())
+        .filter(|l| block.contains_rect(*l))
+        .collect();
+    assert!(!text.is_empty(), "the block holds its snippet text");
+    for t in text {
+        assert!(
+            t.right() <= button.left() - space::SM + 0.75,
+            "text ending at {} runs under the button starting at {}",
+            t.right(),
+            button.left()
+        );
+    }
+}
+
+#[test]
+fn token_action_buttons_are_a_gap_token_apart_16() {
+    use camdeck_app::ui::theme::space;
+
+    let _restore = setup_english_dark();
+    let h = desktop_harness(FakeOpener::new(false), true);
+    let mut rects: Vec<(String, egui::Rect)> = [
+        i18n::t(Key::McpHttpReveal),
+        "Copy token",
+        i18n::t(Key::McpHttpRegenerate),
+    ]
+    .into_iter()
+    .map(|name| {
+        (
+            name.to_owned(),
+            h.get_by_role_and_label(Role::Button, name).rect(),
+        )
+    })
+    .collect();
+    rects.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    for pair in rects.windows(2) {
+        let ((a_name, a), (b_name, b)) = (&pair[0], &pair[1]);
+        assert!(
+            // The text button is 28 px and the icon button 30 px high, so their centres differ by 1.
+            (a.center().y - b.center().y).abs() < 2.0,
+            "{a_name:?} {a:?} and {b_name:?} {b:?} share one row"
+        );
+        assert!(
+            b.left() - a.right() >= space::SM - 0.01,
+            "{a_name:?} -> {b_name:?}: gap {} is under the {} px token",
+            b.left() - a.right(),
+            space::SM
         );
     }
 }
