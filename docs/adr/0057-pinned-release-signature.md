@@ -1,4 +1,4 @@
-# ADR-0056: Pinned release signature for the in-app updater (minisign, Authenticode later)
+# ADR-0057: Pinned release signature for the in-app updater (minisign, Authenticode later)
 
 - Status: Proposed
 - Date: 2026-12-07

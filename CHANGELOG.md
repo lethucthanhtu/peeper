@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Logs and error text no longer carry bridge error details, parse errors or the camera address.
 - EZVIZ stream redirects are only followed to the vendor's own hosts.
 - Config files are written through an unpredictable temporary file.
-- Proposed a signed update channel in ADR-0056; updates still rely on the release's own SHA-256 until the owner sets up a signing key.
+- Proposed a signed update channel in ADR-0057; updates still rely on the release's own SHA-256 until the owner sets up a signing key.
 
 ## [0.5.13] - 2026-12-07
 

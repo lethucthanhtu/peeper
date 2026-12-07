@@ -47,7 +47,7 @@ Severity follows the impact shown, not the worst case. "Fixed" means fixed in co
 | SEC-01 | Medium | CWE-1427 | `src/camdeck-mcp-proto/src/lib.rs:78` | Camera, preset and alarm text supplied by a device reached an AI agent unfiltered. | Fixed (`9042797`) |
 | SEC-02 | Medium | CWE-639 | `src/camdeck-bridge/src/host/provider.rs:1364` | A bridge could name any stored credential in `stream.open`. | Fixed (`4016ee7`) |
 | SEC-03 | Medium | CWE-770 | `src/camdeck-media/src/demux.rs` | RTSP sessions set no message size or access-unit limit. | Fixed (`87b046e`), awaiting live check |
-| SEC-04 | Medium | CWE-494 | `src/camdeck-app/src/update/` | The MSI hash comes from the same release as the MSI, and the release has no pinned signature. | Open: ADR-0056 (Proposed), needs an owner key |
+| SEC-04 | Medium | CWE-494 | `src/camdeck-app/src/update/` | The MSI hash comes from the same release as the MSI, and the release has no pinned signature. | Open: ADR-0057 (Proposed), needs an owner key |
 | SEC-05 | Low | CWE-918 | `helpers/ezviz-cas/src/vtm.rs:296` | A VTM redirect could point the helper at any host. | Fixed (`2b6a82c`), awaiting live check |
 | SEC-06 | Low | CWE-770 | `helpers/ezviz-cas/src/ps.rs`, `rtp.rs` | The CAS demuxers had no access-unit size cap. | Fixed (`49d899a`) |
 | SEC-07 | Low | CWE-770 | `src/camdeck-bridge-ezviz/src/api/http.rs`, `src/camdeck-bridge-imou/src/api/client.rs` | Vendor JSON reply bodies were read without a size limit. | Fixed (`4c3b140`, `e92095c`) |
