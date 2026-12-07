@@ -518,6 +518,13 @@ impl CloudApi for HttpApi {
         name: &'a str,
     ) -> BoxFut<'a, Result<u32, ApiError>> {
         Box::pin(async move {
+            // The cloud addresses collection points by name only, so the new point is found by
+            // diffing the list around the call, and a name that is already taken is refused
+            // (a second point with the same name could never be renamed or deleted safely).
+            let before = self.collections(s, serial).await?;
+            if before.iter().any(|p| p.name == name) {
+                return Err(ambiguous_collection());
+            }
             let url = self.resolve_url(&s.api_domain, "openapi/setCollection");
             let params = json!({
                 "token": s.access_token.expose_secret(),
@@ -528,18 +535,17 @@ impl CloudApi for HttpApi {
             let _: serde_json::Value = self
                 .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
                 .await?;
-            let presets = self.collections(s, serial).await?;
-            presets
+            let after = self.collections(s, serial).await?;
+            let mut added = after
                 .iter()
-                .rev()
-                .find(|p| p.name == name)
-                .map(|p| p.index)
-                .or_else(|| presets.iter().map(|p| p.index).max())
-                .ok_or_else(|| {
-                    ApiError::Protocol(
-                        "collection saved but getCollection returned an empty list".into(),
-                    )
-                })
+                .filter(|p| !before.iter().any(|b| b.index == p.index));
+            match (added.next(), added.next()) {
+                (Some(p), None) if p.name == name => Ok(p.index),
+                (None, _) => Err(ApiError::Protocol(
+                    "collection saved but getCollection shows no new point".into(),
+                )),
+                _ => Err(ambiguous_collection()),
+            }
         })
     }
 
@@ -552,14 +558,10 @@ impl CloudApi for HttpApi {
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
             let presets = self.collections(s, serial).await?;
-            let old_name = presets
-                .into_iter()
-                .find(|p| p.index == id)
-                .map(|p| p.name)
-                .ok_or_else(|| ApiError::Vendor {
-                    code: "DV1002".into(),
-                    msg: "collection point not found".into(),
-                })?;
+            let old_name = unique_collection_name(&presets, id)?;
+            if presets.iter().any(|p| p.index != id && p.name == name) {
+                return Err(ambiguous_collection());
+            }
             let url = self.resolve_url(&s.api_domain, "openapi/modifyCollection");
             let params = json!({
                 "token": s.access_token.expose_secret(),
@@ -583,14 +585,7 @@ impl CloudApi for HttpApi {
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
             let presets = self.collections(s, serial).await?;
-            let name = presets
-                .into_iter()
-                .find(|p| p.index == id)
-                .map(|p| p.name)
-                .ok_or_else(|| ApiError::Vendor {
-                    code: "DV1002".into(),
-                    msg: "collection point not found".into(),
-                })?;
+            let name = unique_collection_name(&presets, id)?;
             let url = self.resolve_url(&s.api_domain, "openapi/deleteCollection");
             let params = json!({
                 "token": s.access_token.expose_secret(),
@@ -604,7 +599,6 @@ impl CloudApi for HttpApi {
             Ok(())
         })
     }
-
     fn get_setting<'a>(
         &'a self,
         s: &'a Session,
@@ -957,6 +951,30 @@ impl CloudApi for HttpApi {
     ) -> BoxFut<'a, Result<Vec<CloudRecord>, ApiError>> {
         Box::pin(self.cloud_records_impl(s, serial, begin, end))
     }
+}
+
+fn ambiguous_collection() -> ApiError {
+    ApiError::Vendor {
+        code: "PRESET_AMBIGUOUS".into(),
+        msg: "several preset points share this name, so the cloud cannot address one".into(),
+    }
+}
+
+/// The name of collection point `id`, only when no other point shares it: the cloud's rename and
+/// delete take a name, so a shared name could hit the wrong point.
+fn unique_collection_name(presets: &[CloudPreset], id: u32) -> Result<String, ApiError> {
+    let name = presets
+        .iter()
+        .find(|p| p.index == id)
+        .map(|p| p.name.clone())
+        .ok_or_else(|| ApiError::Vendor {
+            code: "DV1002".into(),
+            msg: "collection point not found".into(),
+        })?;
+    if presets.iter().filter(|p| p.name == name).count() > 1 {
+        return Err(ambiguous_collection());
+    }
+    Ok(name)
 }
 
 #[cfg(test)]
