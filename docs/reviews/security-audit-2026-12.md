@@ -64,6 +64,9 @@ Severity follows the impact shown, not the worst case. "Fixed" means fixed in co
 | SEC-18 | Low | CWE-20 | `src/camdeck-app/src/mcp.rs:487` | `set_layout` changed the grid before validating the page. | Fixed (`f7c68f2`) |
 | SEC-19 | Low | CWE-248 | `helpers/ezviz-cas/src/records.rs` | A non-ASCII record time from the cloud could panic the bridge (found by fuzzing). | Fixed (`1488531`) |
 | SEC-20 | Info | CWE-209 | `src/camdeck-media/src/demux.rs` | RTSP error text can include the camera address. | Fixed (`1905dd4`) |
+| SEC-32 | Low | CWE-1427 | `src/camdeck-mcp-proto/src/lib.rs` | The text filter for AI agents missed variation selectors and other invisible format characters. | Fixed (`bbce783`) |
+| SEC-33 | Low | CWE-770 | `src/camdeck-bridge/src/host/provider.rs` | A bridge's credential update was stored before the account was checked, and the number of keys was not limited. | Fixed (`ed91cbd`) |
+| SEC-34 | Low | CWE-117 | `src/camdeck-bridge/src/host/errors.rs` | Bridge error text kept control and bidi characters, and a letters-only token was not masked. | Fixed (`7c6a780`) |
 | SEC-21 | Low | CWE-250 | bridge process spawn | The bridge job object sets no UI limits and no restricted token. | Open: design choice |
 | SEC-22 | Low | CWE-319 | ONVIF client | ONVIF digest auth runs over plain HTTP when the camera offers only HTTP. | Open: camera limit, documented |
 | SEC-23 | Low | CWE-940 | WS-Discovery | A discovery reply's service address is not tied to the reply's source address. | Open: design choice |
@@ -78,11 +81,14 @@ Severity follows the impact shown, not the worst case. "Fixed" means fixed in co
 
 Hardening without a separate finding: packet lengths passed to ffmpeg are converted with a checked cast (`8c7db68`), and snapshot file names are capped at 80 characters (`779a9d9`).
 
-Residual risk on SEC-03: the 16 MiB access-unit cap protects the decoder and recorder, but retina has already buffered the frame by then. SEC-05 allows public IP literals and vendor domains; DNS names are not resolved before the check.
+Residual risk on SEC-03: the 16 MiB access-unit cap protects the decoder and recorder, but retina has already buffered the frame by then. SEC-05 allows public IP literals and vendor domains; DNS names are not resolved before the check, so this part stays open (Low-Medium). SEC-34 masks any letters-and-digits run of 12 or more characters, so some long English words in bridge errors are masked too.
 
-## Not a security issue, noted for follow-up
+## Noted for follow-up
 
 - The ONVIF `percent_decode` skips an escape at the very end of a string. This is a functional bug, not a security issue.
+- `src/camdeck-app/src/composition/ptz_fallback.rs` has its own copy of the error-text redactor without the SEC-34 changes.
+- Two presets whose names match after cleaning cannot be told apart by an MCP `ptz_goto_preset` call; the first one wins.
+- The Imou bridge's offline error can carry the request URL text.
 
 ## Checked and fine
 
