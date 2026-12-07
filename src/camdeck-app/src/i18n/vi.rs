@@ -551,6 +551,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpGemini => {
             "Gemini CLI: settings.json (thay <token> bằng mã bí mật; dùng nút Sao chép mã ở trên)"
         }
+        Key::McpOrca => {
+            "Orca: Settings > MCP servers > Add a server, dán đoạn này (thay <token> bằng mã bí mật; dùng nút Sao chép mã ở trên). Chỉ dán URL thì không kết nối được"
+        }
         Key::McpDesktopTitle => "Claude Desktop",
         Key::McpDesktopInstall => "Cài vào Claude Desktop",
         Key::McpDesktopStep1 => {

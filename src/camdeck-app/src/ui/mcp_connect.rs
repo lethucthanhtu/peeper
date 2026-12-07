@@ -2,7 +2,7 @@
 //!
 //! Shown under the MCP switches in Settings > MCP while agent access is on. [`http_panel`] shows
 //! the loopback address, its port and the token; [`panel`] gives a ready-to-paste setup for Claude
-//! Code, Codex, Cursor, VS Code and Gemini CLI, each with a Copy button, and an Install button for
+//! Code, Codex, Cursor, VS Code, Gemini CLI and Orca, each with a Copy button, and an Install button for
 //! Claude Desktop that opens the `peeper.mcpb` extension next to `peeper.exe`. The text of each
 //! setup is built by [`HttpSetup`], a pure value, so it is unit-tested without a window. None of
 //! the setups holds the token: they read it from an environment variable, ask for it or show a
@@ -292,6 +292,8 @@ pub fn panel(ui: &mut egui::Ui, port: u16, desktop: &DesktopInstall) {
     block(ui, 3, i18n::t(Key::McpHttpCursor), &setup.cursor());
     block(ui, 4, i18n::t(Key::McpHttpVsCode), &setup.vscode());
     block(ui, 5, i18n::t(Key::McpGemini), &setup.gemini());
+    // Index 6 is the URL block in `http_panel`.
+    block(ui, 7, i18n::t(Key::McpOrca), &setup.orca());
     desktop.show(ui, port);
     ui.add_space(space::SM);
 }
@@ -349,6 +351,18 @@ impl HttpSetup {
     pub fn gemini(&self) -> String {
         let doc = json!({ "mcpServers": { SERVER_NAME: {
             "httpUrl": self.url(),
+            "headers": { "Authorization": format!("Bearer {TOKEN_PLACEHOLDER}") },
+        } } });
+        serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
+    }
+
+    /// Orca's "Add a server" paste. Orca stores the header as its own credential; a bare URL
+    /// fails there, because Orca probes without a token, gets 401 and finds no OAuth.
+    #[allow(clippy::expect_used)] // a JSON value of strings always serializes
+    pub fn orca(&self) -> String {
+        let doc = json!({ "mcpServers": { SERVER_NAME: {
+            "type": "http",
+            "url": self.url(),
             "headers": { "Authorization": format!("Bearer {TOKEN_PLACEHOLDER}") },
         } } });
         serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
@@ -902,6 +916,20 @@ mod tests {
         assert!(!text.contains(crate::mcp_http::TOKEN_PREFIX), "{text}");
     }
 
+    /// Orca only sends a bearer it stores itself: the paste must carry the header, or Orca probes
+    /// the bare URL, gets 401, finds no OAuth and gives up.
+    #[test]
+    fn the_orca_paste_carries_the_authorization_header_and_no_token() {
+        let setup = HttpSetup::new(12345);
+        let text = setup.orca();
+        assert!(!text.contains(crate::mcp_http::TOKEN_PREFIX), "{text}");
+        let doc: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+        let server = &doc["mcpServers"]["peeper"];
+        assert_eq!(server["type"], "http");
+        assert_eq!(server["url"], "http://127.0.0.1:12345/mcp");
+        assert_eq!(server["headers"]["Authorization"], "Bearer <token>");
+    }
+
     #[test]
     fn no_setup_names_the_stdio_helper() {
         let setup = HttpSetup::new(12345);
@@ -912,6 +940,7 @@ mod tests {
             setup.cursor(),
             setup.vscode(),
             setup.gemini(),
+            setup.orca(),
         ] {
             assert!(!text.contains("peeper-mcp"), "{text}");
             assert!(!text.contains("\"command\""), "{text}");

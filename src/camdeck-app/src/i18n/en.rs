@@ -557,6 +557,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpGemini => {
             "Gemini CLI: settings.json (replace <token> with the token; use Copy token above)"
         }
+        Key::McpOrca => {
+            "Orca: Settings > MCP servers > Add a server, paste this (replace <token> with the token; use Copy token above). A bare URL does not work"
+        }
         Key::McpDesktopTitle => "Claude Desktop",
         Key::McpDesktopInstall => "Install in Claude Desktop",
         Key::McpDesktopStep1 => {

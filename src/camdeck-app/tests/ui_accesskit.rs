@@ -3267,3 +3267,32 @@ fn storage_browse_is_free_again_after_reopening_settings() {
         "the abandoned dialog's answer is ignored"
     );
 }
+
+/// Connect Orca: the panel shows the Orca step with its own named copy button, next to the others.
+#[test]
+fn the_connect_panel_has_a_connect_orca_entry_with_its_copy_button() {
+    use camdeck_app::ui::mcp_connect::{self, DesktopInstall};
+
+    let _restore = setup_english_dark();
+    let desktop = DesktopInstall::new(
+        FakeOpener::new(false),
+        PathBuf::from("no-such-dir/peeper.mcpb"),
+    );
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 2000.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui(move |ui| mcp_connect::panel(ui, 50123, &desktop));
+    harness.run();
+
+    let caption = i18n::t(Key::McpOrca);
+    assert!(caption.starts_with("Orca:"), "{caption}");
+    let _ = harness.get_by_label(caption);
+    assert_eq!(
+        harness
+            .query_all_by_role_and_label(Role::Button, &i18n::copy_what(caption))
+            .count(),
+        1,
+        "the Orca step has one copy button named after it"
+    );
+}
