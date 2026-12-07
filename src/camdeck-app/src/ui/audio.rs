@@ -38,7 +38,7 @@ pub enum SpeakerButton {
 }
 
 pub fn speaker_button(state: &AppState, id: &DeviceId, audio: TileAudio) -> SpeakerButton {
-    match (audio, state.audio.plays(id)) {
+    match (audio, state.live_audio_plays(id)) {
         (TileAudio::None, _) => SpeakerButton::Hidden,
         (_, false) => SpeakerButton::Unmute,
         (TileAudio::Ready, true) => SpeakerButton::Mute,
@@ -57,11 +57,10 @@ pub fn sync(
     for cam in &state.cameras {
         let plays = state.audio.plays(&cam.id);
         let visible = shown(&cam.id);
-        // Half-duplex (ADR-0017): a talking tile's own audio is muted, there is no AEC.
-        let talking = state.talk.is_on(&cam.id);
+        // Talk overrides the user's choice without changing it (ADR-0054, amends ADR-0017).
         tiles.set_audio(
             &cam.id,
-            plays && visible && !talking,
+            state.live_audio_plays(&cam.id) && visible,
             state.audio.volume(&cam.id),
         );
         if plays && !visible {
@@ -379,21 +378,146 @@ mod tests {
         assert_eq!(st.audio.on, None);
     }
 
+    /// The last `set_audio` per device after one `sync` with every tile shown.
+    fn synced(st: &AppState) -> Vec<(DeviceId, bool, f32)> {
+        let tiles = Fake::default();
+        sync(st, &tiles, |_| true);
+        tiles.set.into_inner()
+    }
+
     #[test]
-    fn a_talking_tile_is_muted_without_losing_its_audio_choice() {
+    fn talk_unmutes_the_talking_tile_at_its_own_volume() {
+        // Full duplex (ADR-0054): a muted tile plays while it talks, and the user's mute
+        // choice itself is untouched.
         let a = DeviceId::lan("a");
         let mut st = state(&[&a]);
-        let tiles = Fake::default();
+        update(&mut st, Msg::SetVolume(a.clone(), 0.4));
+        update(&mut st, Msg::TalkHold(Some(a.clone())));
+
+        assert_eq!(synced(&st), vec![(a.clone(), true, 0.4)]);
+        assert_eq!(
+            speaker_button(&st, &a, TileAudio::Ready),
+            SpeakerButton::Mute
+        );
+        assert_eq!(st.audio.on, None, "the saved mute choice is kept");
+    }
+
+    #[test]
+    fn talk_mutes_the_other_tile_and_every_end_path_restores_it() {
+        use crate::talk::{TalkFailure, TalkUpdate};
+        let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+        let start = |end: &dyn Fn(&mut AppState)| {
+            let mut st = state(&[&a, &b]);
+            update(&mut st, Msg::ToggleAudio(a.clone()));
+            update(&mut st, Msg::SetVolume(a.clone(), 0.3));
+            update(&mut st, Msg::SetVolume(b.clone(), 0.7));
+            update(&mut st, Msg::TalkHold(Some(b.clone())));
+            update(&mut st, Msg::TalkUpdate(b.clone(), 1, TalkUpdate::Talking));
+            assert_eq!(
+                synced(&st),
+                vec![(a.clone(), false, 0.3), (b.clone(), true, 0.7)],
+                "one output at a time: the talking tile"
+            );
+            end(&mut st);
+            st
+        };
+        let before = vec![(a.clone(), true, 0.3), (b.clone(), false, 0.7)];
+        type End<'a> = (&'a str, &'a dyn Fn(&mut AppState));
+        let ends: [End; 4] = [
+            ("stop", &|st| {
+                update(st, Msg::TalkHold(None));
+            }),
+            ("ended", &|st| {
+                update(st, Msg::TalkUpdate(b.clone(), 1, TalkUpdate::Ended));
+            }),
+            ("error", &|st| {
+                update(
+                    st,
+                    Msg::TalkUpdate(b.clone(), 1, TalkUpdate::Failed(TalkFailure::MicMissing)),
+                );
+            }),
+            ("camera switch to the unmuted tile ends on b", &|st| {
+                update(st, Msg::TalkHold(None));
+                update(st, Msg::TalkHold(Some(a.clone())));
+                assert_eq!(
+                    synced(st),
+                    vec![(a.clone(), true, 0.3), (b.clone(), false, 0.7)]
+                );
+                update(st, Msg::TalkHold(None));
+            }),
+        ];
+        for (name, end) in ends {
+            let st = start(end);
+            assert_eq!(synced(&st), before, "{name}");
+            assert!(st.audio.plays(&a) && !st.audio.plays(&b), "{name}");
+        }
+
+        // Switching talk straight from b to a.
+        let st = start(&|st| {
+            update(st, Msg::TalkHold(Some(a.clone())));
+        });
+        assert_eq!(
+            synced(&st),
+            vec![(a.clone(), true, 0.3), (b.clone(), false, 0.7)]
+        );
+
+        // Closing the talking tile.
+        let st = start(&|st| {
+            update(st, Msg::RemoveCamera(b.clone()));
+        });
+        assert_eq!(synced(&st), vec![(a.clone(), true, 0.3)]);
+    }
+
+    #[test]
+    fn muting_during_talk_lasts_only_for_that_talk() {
+        let a = DeviceId::lan("a");
+        let mut st = state(&[&a]);
+        update(&mut st, Msg::TalkHold(Some(a.clone())));
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        assert_eq!(synced(&st), vec![(a.clone(), false, 1.0)]);
+        assert_eq!(
+            speaker_button(&st, &a, TileAudio::Ready),
+            SpeakerButton::Unmute
+        );
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        assert_eq!(synced(&st), vec![(a.clone(), true, 1.0)]);
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+
+        update(&mut st, Msg::TalkHold(None));
+        assert_eq!(st.audio.on, None, "the saved choice is still muted");
+        assert_eq!(synced(&st), vec![(a.clone(), false, 1.0)]);
+        update(&mut st, Msg::TalkHold(Some(a.clone())));
+        assert_eq!(
+            synced(&st),
+            vec![(a, true, 1.0)],
+            "the next talk unmutes again"
+        );
+    }
+
+    #[test]
+    fn with_mute_while_talking_on_a_talking_tile_is_muted_without_losing_its_audio_choice() {
+        let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+        let mut st = state(&[&a, &b]);
+        update(&mut st, Msg::SetMuteLiveWhileTalking(true));
         update(&mut st, Msg::ToggleAudio(a.clone()));
         update(&mut st, Msg::TalkHold(Some(a.clone())));
 
+        let tiles = Fake::default();
         assert!(sync(&st, &tiles, |_| true).is_empty(), "no StopAudio");
-        assert_eq!(tiles.set.borrow().as_slice(), &[(a.clone(), false, 1.0)]);
+        assert_eq!(
+            tiles.set.into_inner(),
+            vec![(a.clone(), false, 1.0), (b.clone(), false, 1.0)]
+        );
+
+        // Talking on b leaves the unmuted tile a playing (the old half-duplex rule).
+        update(&mut st, Msg::TalkHold(Some(b.clone())));
+        assert_eq!(
+            synced(&st),
+            vec![(a.clone(), true, 1.0), (b.clone(), false, 1.0)]
+        );
 
         update(&mut st, Msg::TalkHold(None));
-        tiles.set.borrow_mut().clear();
-        sync(&st, &tiles, |_| true);
-        assert_eq!(tiles.set.borrow().as_slice(), &[(a, true, 1.0)]);
+        assert_eq!(synced(&st), vec![(a, true, 1.0), (b, false, 1.0)]);
     }
 
     #[test]

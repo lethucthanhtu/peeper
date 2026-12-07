@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Talk is now two-way: while you hold talk, you hear the camera instead of having its sound muted. Other tiles are muted during the talk, and every tile gets its previous sound and volume back when the talk ends. A new setting, **Settings > Advanced > Mute live audio while talking (reduces echo)**, brings back the old behaviour (ADR-0054).
 - The log now records which live stream Peeper picks for a camera (main or sub, with the quality and Eco setting) and when the stream actually switches, so an HD camera that looks low-resolution can be traced to the stream or to the camera's own video-quality setting.
 - When CAMDECK_HOME is set, Peeper no longer looks for an EZVIZ Studio profile on its own, so a test or demo profile never offers the real cameras. Picking a Studio folder by hand still works.
 - The user guide now explains why **HD** can still look like 360p: **HD** plays the camera's main stream, but an EZVIZ camera encodes that stream at the video level set in the EZVIZ mobile app, which Peeper does not change.

@@ -405,6 +405,12 @@ folder.
   talk support. Hold the mic button, or hold the talk key (`Space` by default; change it
   in Settings > Shortcuts) while the tile is focused and you are not typing in a text field. Talk
   is off during playback.
+- While you talk, you hear the camera: the talking tile plays its sound even if it was muted,
+  and other tiles are muted. When you let go, every tile goes back to the sound and volume it
+  had before. Press **Mute** while talking to silence the camera for that talk only.
+- If the camera hears itself and you get an echo, use headphones or turn on
+  **Settings > Advanced > Mute live audio while talking**. Then the talking tile is muted while
+  you talk, as in earlier versions.
 - If Windows blocks the microphone, allow it in Settings > Privacy > Microphone.
 
 ## Quick controls

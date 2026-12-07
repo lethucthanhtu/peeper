@@ -194,10 +194,12 @@ pub enum PlaybackStatus {
 /// Tile audio (ADR-0015): at most one tile plays, every tile starts muted.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioState {
-    /// The one unmuted tile.
+    /// The one unmuted tile: the user's choice, kept while a talk overrides it (ADR-0054).
     pub on: Option<DeviceId>,
     /// Volume per tile in `0.0..=1.0`, for this session only.
     volumes: HashMap<DeviceId, f32>,
+    /// The talking tile the user muted during the current talk; cleared when a talk starts.
+    talk_muted: Option<DeviceId>,
 }
 
 impl AudioState {
@@ -252,6 +254,8 @@ pub struct SettingsView {
     /// Launch Peeper minimised to the tray when Windows start-up runs it.
     pub start_minimized: bool,
     pub decode: DecodeMode,
+    /// Mute the talking tile's live audio while talk is on (half duplex, ADR-0054).
+    pub mute_live_while_talking: bool,
     pub snapshot_dir: Option<PathBuf>,
     /// `None` means the snapshot folder.
     pub record_dir: Option<PathBuf>,
@@ -573,6 +577,8 @@ pub enum Msg {
     /// Replace the HTTP token; the old one stops working at once.
     McpHttpRegenerate,
     SetDecodeMode(DecodeMode),
+    /// Mute the talking tile's live audio while talk is on (ADR-0054).
+    SetMuteLiveWhileTalking(bool),
     SetSnapshotDir(Option<PathBuf>),
     SetRecordDir(Option<PathBuf>),
     SetLogLevel(Option<String>),
@@ -1025,6 +1031,26 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Whether `id` talks with its live audio on (full duplex, ADR-0054).
+    pub fn talk_unmutes(&self, id: &DeviceId) -> bool {
+        !self.settings.mute_live_while_talking && self.talk.is_on(id)
+    }
+
+    /// Whether `id`'s live audio plays now. Derived every frame from the user's choice and
+    /// the talk, so every way a talk ends restores the choice exactly (ADR-0054):
+    /// - full duplex (default): the talking tile plays, unless muted for this talk, and is
+    ///   the only output;
+    /// - half duplex (`mute_live_while_talking`): the talking tile is muted (ADR-0017).
+    pub fn live_audio_plays(&self, id: &DeviceId) -> bool {
+        match self.talk.active() {
+            Some(t) if !self.settings.mute_live_while_talking => {
+                t == id && self.audio.talk_muted.as_ref() != Some(id)
+            }
+            Some(t) if t == id => false,
+            _ => self.audio.plays(id),
+        }
+    }
+
     pub fn new(dir: &DataDir, config: &Config, layout: Layout) -> AppState {
         let mut s = AppState {
             cameras: config
@@ -1049,6 +1075,7 @@ impl AppState {
                 close_to_tray: config.ui.close_to_tray,
                 start_minimized: config.ui.start_minimized,
                 decode: config.media.decode,
+                mute_live_while_talking: config.media.mute_live_while_talking,
                 snapshot_dir: config.snapshots.dir.clone(),
                 record_dir: config.recordings.dir.clone(),
                 clip_dir: config.recordings.clip_dir.clone(),
@@ -1152,6 +1179,7 @@ impl AppState {
         c.ui.close_to_tray = self.settings.close_to_tray;
         c.ui.start_minimized = self.settings.start_minimized;
         c.media.decode = self.settings.decode;
+        c.media.mute_live_while_talking = self.settings.mute_live_while_talking;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
         c.recordings.dir = self.settings.record_dir.clone();
         c.recordings.clip_dir = self.settings.clip_dir.clone();
@@ -2529,6 +2557,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.decode = mode;
             vec![Effect::SaveConfig]
         }
+        Msg::SetMuteLiveWhileTalking(on) => {
+            if state.settings.mute_live_while_talking == on {
+                return Vec::new();
+            }
+            state.settings.mute_live_while_talking = on;
+            vec![Effect::SaveConfig]
+        }
         Msg::SetSnapshotDir(dir) => {
             state.settings.snapshot_dir = dir;
             vec![Effect::SaveConfig]
@@ -2568,7 +2603,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::ToggleAudio(id) => {
-            if state.camera(&id).is_some() {
+            if state.camera(&id).is_some() && state.talk_unmutes(&id) {
+                // Full duplex: the speaker button mutes this talk only, the saved choice stays.
+                state.audio.talk_muted = match state.audio.talk_muted {
+                    Some(_) => None,
+                    None => Some(id),
+                };
+            } else if state.camera(&id).is_some() {
                 state.audio.on = if state.audio.plays(&id) {
                     None
                 } else {
@@ -2596,7 +2637,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .hold(held)
                 .into_iter()
                 .map(|cmd| match cmd {
-                    crate::talk::TalkCmd::Start(id, seq) => Effect::StartTalk(id, seq),
+                    crate::talk::TalkCmd::Start(id, seq) => {
+                        state.audio.talk_muted = None;
+                        Effect::StartTalk(id, seq)
+                    }
                     crate::talk::TalkCmd::Stop(id) => Effect::StopTalk(id),
                 })
                 .collect()
@@ -6329,6 +6373,27 @@ mod tests {
         // The setting is never written to config.toml.
         let toml = serde_json::to_string(&st.to_config()).unwrap();
         assert!(!toml.contains("run_on_startup"), "{toml}");
+    }
+
+    #[test]
+    fn mute_live_while_talking_defaults_off_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert!(
+            !st.settings.mute_live_while_talking,
+            "full duplex by default"
+        );
+        let fx = update(&mut st, Msg::SetMuteLiveWhileTalking(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetMuteLiveWhileTalking(true)).is_empty());
+
+        let cfg = st.to_config();
+        assert!(cfg.media.mute_live_while_talking);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        assert!(
+            AppState::new(&dir, &cfg, Layout::default())
+                .settings
+                .mute_live_while_talking
+        );
     }
 
     #[test]

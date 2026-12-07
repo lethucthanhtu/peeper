@@ -2323,6 +2323,19 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
             .is_none()
     );
     let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsEco));
+    // Full duplex talk is the default; the half-duplex switch is off and turns on (ADR-0054).
+    harness
+        .get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMuteWhileTalking))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::SetMuteLiveWhileTalking(true))),
+        "the switch turns half-duplex talk on"
+    );
 
     harness
         .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsMcp))

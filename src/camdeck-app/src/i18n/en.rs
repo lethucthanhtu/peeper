@@ -585,6 +585,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecodeAuto => "Auto",
         Key::SettingsDecodeCpu => "CPU",
         Key::SettingsDecodeTooltip => "Auto prefers GPU; switch to CPU if video glitches.",
+        Key::SettingsMuteWhileTalking => "Mute live audio while talking (reduces echo)",
+        Key::SettingsMuteWhileTalkingHint => {
+            "Off: you hear the camera while you talk. Turn on if the camera hears itself and echoes."
+        }
         Key::SettingsLogLevel => "Log level",
         Key::SettingsLogDefault => "Default",
         Key::SettingsLogRestartTip => "Applies after restart.",

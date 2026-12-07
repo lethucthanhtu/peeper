@@ -579,6 +579,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecodeAuto => "Tự động",
         Key::SettingsDecodeCpu => "CPU",
         Key::SettingsDecodeTooltip => "Tự động ưu tiên GPU; chuyển CPU nếu gặp lỗi hiển thị.",
+        Key::SettingsMuteWhileTalking => "Tắt tiếng trực tiếp khi đàm thoại (giảm tiếng vọng)",
+        Key::SettingsMuteWhileTalkingHint => {
+            "Tắt: bạn nghe camera trong lúc nói. Bật nếu camera bị vọng lại tiếng của chính nó."
+        }
         Key::SettingsLogLevel => "Mức nhật ký",
         Key::SettingsLogDefault => "Mặc định",
         Key::SettingsLogRestartTip => "Áp dụng sau khi khởi động lại.",

@@ -595,6 +595,8 @@ define_keys! {
     SettingsDecodeAuto,
     SettingsDecodeCpu,
     SettingsDecodeTooltip,
+    SettingsMuteWhileTalking,
+    SettingsMuteWhileTalkingHint,
     SettingsLogLevel,
     SettingsLogDefault,
     SettingsLogRestartTip,
