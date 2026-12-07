@@ -66,7 +66,7 @@ components:
   icon-button: { size: 30, tile-size: 26, radius: 6, glyph-stroke: 1.5, hover: "bg-hover" }
   tile-action-bar: { button: 26, gap: 2, inset: 3, corner-inset: 8, radius: 10, fill: "black/176", fade: "120ms" }
   tile-caption: { height: 30, name-halo: "black/200", hover-fade: "black/140 to 0", strip: "none" }
-  menu: { radius: 16, padding: 6, width: 264, item-height: 32, item-icon: 16, item-radius: 6, fill: "bg-raised" }
+  menu: { radius: 16, padding: 10, width: 264, item-height: 32, item-icon: 16, item-inset: 8, item-radius: 6, fill: "bg-raised" }
   toast: { width: 360, min-height: 44, radius: 16, padding: "12 10", glyph: 16, align: "center" }
   settings-group: { radius: 16, fill: "bg-card", padding: "16 6", row-min-height: 30, gap: 12 }
   toggle: { width: 40, height: 22, knob: 16, inset: 3, motion: "120ms" }
@@ -138,9 +138,10 @@ outer radius minus the inset.
   - Hover bar: 26 px buttons, 2 px gap, 3 px inset, on a black α176 pill with radius 10, set
     8 px in from the top right corner.
   - Focus and selection rings are drawn inside the tile.
-- **Menu:** container with radius 16 and padding 6. Actions are full-width 32 px rows
-  (`menu::action`: 16 px glyph + label + hover fill), split by separators with 8 px around them,
-  never shaped like text inputs.
+- **Menu:** container with radius 16 and padding 10 (radius minus the 6 px row radius). Actions
+  are full-width 32 px rows (`menu::action`: 16 px glyph 8 px in + label + hover fill), split by
+  separators with 8 px around them, never shaped like text inputs. Headings, switches and
+  sliders sit 8 px in (`menu::inset`) so they line up with the action icons.
 - **Toast:** bottom centre, 360 wide, radius 16.
   - The 16 px glyph is centred on the text, one line or two.
   - Warnings and errors stay until dismissed and carry a 4 px strip.

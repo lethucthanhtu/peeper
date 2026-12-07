@@ -12,6 +12,7 @@ use std::time::Duration;
 use eframe::egui;
 
 use super::icons::{self, Icon};
+use super::theme::{self, radius, size, space};
 use crate::i18n::{self, Key};
 
 /// How long the button shows "Copied" after a click, in seconds.
@@ -77,6 +78,47 @@ pub fn show(
     } else if let Some(left) = left {
         ui.ctx().request_repaint_after(left);
     }
+    resp
+}
+
+/// A framed block (the input fill, a 1 px border, `radius::MD`) with the Copy button in its
+/// top-right corner, like the copy button of a Markdown code block.
+///
+/// `body` draws the content; it gets the width left of the button (button plus [`space::SM`]
+/// gap), so a long line wraps before it reaches the button. `name`, `salt` and `copy` are as in
+/// [`show`]. The returned response is the whole block; it is also a group node for screen readers.
+pub fn code_block(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    name: Option<&str>,
+    body: impl FnOnce(&mut egui::Ui),
+    copy: impl FnOnce() -> bool,
+) -> egui::Response {
+    let p = theme::palette();
+    let resp = egui::Frame::new()
+        .fill(p.bg_input)
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .corner_radius(radius::MD)
+        .inner_margin(egui::Margin::same(space::SM as i8))
+        .show(ui, |ui| {
+            let full = ui.available_width();
+            ui.set_width(full);
+            ui.set_min_height(size::ICON_BUTTON);
+            let top_left = ui.cursor().min;
+            ui.scope(|ui| {
+                ui.set_max_width((full - size::ICON_BUTTON - space::SM).max(0.0));
+                body(ui);
+            });
+            let corner = egui::Rect::from_min_size(
+                egui::pos2(top_left.x + full - size::ICON_BUTTON, top_left.y),
+                egui::vec2(size::ICON_BUTTON, size::ICON_BUTTON),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
+                show(ui, salt, name, copy);
+            });
+        })
+        .response;
+    resp.widget_info(|| egui::WidgetInfo::new(egui::Role::Group));
     resp
 }
 

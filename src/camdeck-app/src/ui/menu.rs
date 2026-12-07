@@ -15,9 +15,9 @@ use super::theme::{self, radius, size, space, text};
 pub const WIDTH: f32 = 264.0;
 /// The narrowest a tile menu is squeezed to in a very small window.
 const MIN_WIDTH: f32 = size::MENU_MIN_W;
-/// What the popup frame adds around the content across both sides: the 6 px menu margin and
-/// the 1 px border, left and right.
-const FRAME_PAD: f32 = 14.0;
+/// What the popup frame adds around the content across both sides: the [`size::MENU_PAD`]
+/// padding and the 1 px border, left and right.
+const FRAME_PAD: f32 = 2.0 * (size::MENU_PAD + 1.0);
 
 /// Content width of a tile menu in a viewport `viewport_w` points wide: [`WIDTH`], or less
 /// when the window is too narrow to hold it with a small margin on both sides.
@@ -81,7 +81,11 @@ fn sized<R>(
     let viewport = ctx.content_rect();
     let width = fit_width(want, viewport.width());
     let max_h = modal::max_popup_height(viewport.height());
+    // Every menu gets the menu padding, not egui's shared popup margin (tooltips, combo boxes),
+    // so a row never runs up to the rounded border.
+    let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(menu_margin());
     popup
+        .frame(frame)
         .show(|ui| {
             ui.set_width(width);
             egui::ScrollArea::vertical()
@@ -93,6 +97,25 @@ fn sized<R>(
                 .inner
         })
         .map(|r| r.inner)
+}
+
+/// The padding inside a menu's border, [`size::MENU_PAD`] on every side.
+fn menu_margin() -> egui::Margin {
+    egui::Margin::same(size::MENU_PAD as i8)
+}
+
+/// Lays out `add` [`size::MENU_ROW_INSET`] in from both sides of the menu, so text content
+/// (headings, labels, switches, sliders, segmented controls) starts where the icon of an
+/// [`action`] row starts instead of on the menu's edge. Action and pick-list rows stay outside
+/// it: they are full width and inset their own content.
+pub fn inset<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(size::MENU_ROW_INSET as i8, 0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
 }
 
 /// One row of a pick list: full width, left aligned, a long label is cut with an ellipsis
@@ -141,7 +164,7 @@ pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
         };
         let icon_rect = egui::Rect::from_center_size(
             egui::pos2(
-                rect.left() + space::SM + size::MENU_ICON / 2.0,
+                rect.left() + size::MENU_ROW_INSET + size::MENU_ICON / 2.0,
                 rect.center().y,
             ),
             egui::Vec2::splat(size::MENU_ICON),
@@ -152,7 +175,7 @@ pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
             .into_galley(
                 ui,
                 Some(egui::TextWrapMode::Truncate),
-                (rect.right() - space::SM - text_left).max(0.0),
+                (rect.right() - size::MENU_ROW_INSET - text_left).max(0.0),
                 egui::TextStyle::Body,
             );
         let pos = egui::pos2(text_left, rect.center().y - galley.size().y / 2.0);
@@ -170,6 +193,16 @@ pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
 /// side of a 1 px line).
 pub fn separator(ui: &mut egui::Ui) {
     ui.add(egui::Separator::default().spacing(1.0));
+}
+
+/// A [`separator`] drawn inside [`inset`]: it grows back out by `MENU_ROW_INSET` on each side,
+/// so it is as wide as the separators between the menu's sections.
+pub fn inset_separator(ui: &mut egui::Ui) {
+    ui.add(
+        egui::Separator::default()
+            .spacing(1.0)
+            .grow(size::MENU_ROW_INSET),
+    );
 }
 
 /// A small muted section title.
@@ -573,10 +606,8 @@ mod tests {
     #[test]
     fn menu_rows_follow_the_spacing_spec() {
         let (area, rows) = menu_layout();
-        // 6 px menu margin plus the 1 px border on each side.
-        let ctx = egui::Context::default();
-        theme::install(&ctx);
-        let inset = f32::from(ctx.global_style().spacing.menu_margin.left) + 1.0;
+        // The menu padding plus the 1 px border on each side.
+        let inset = size::MENU_PAD + 1.0;
         assert_eq!(
             FRAME_PAD,
             2.0 * inset,
