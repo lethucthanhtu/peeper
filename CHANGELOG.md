@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Device info shows an EZVIZ camera's SD card instead of "No card": the H8c lists its cards inside a `storageList` that Peeper did not read, so a card that was there looked missing. A storage reply Peeper cannot read now says "Couldn't read storage" instead of "No card", and Playback keeps the SD card source available. The bridge log gets a `storage cards` line with the card's numeric state codes.
+- EZVIZ image flip: the cloud write now names the flip style (180 degrees by default, or the style the camera reports), which the cloud most likely rejected as an incorrect parameter without it. If the cloud still refuses it, Peeper tries the older flip call once, and skips it when the camera already has the requested state. A refused flip now logs the cloud's masked reason. Imou cameras that report the flip as unsupported now say so instead of showing a raw error.
 
 ## [0.5.11] - 2026-12-07
 

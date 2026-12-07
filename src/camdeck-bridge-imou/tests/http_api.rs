@@ -751,6 +751,56 @@ async fn modify_frame_reverse_status_writes_and_maps_errors() {
 }
 
 #[tokio::test]
+async fn modify_frame_reverse_status_maps_dv1019_to_not_supported() {
+    setup();
+    let server = MockServer::start().await;
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/modifyFrameReverseStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "DV1019", "msg": "function not supported" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let err = api
+        .set_setting(
+            &s,
+            "FAKE0001",
+            SettingKey::ImageFlip,
+            &SettingValue::Switch(true),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::NotSupported), "{err:?}");
+}
+
+#[tokio::test]
+async fn frame_reverse_status_maps_dv1026_to_not_supported() {
+    setup();
+    let server = MockServer::start().await;
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/frameReverseStatus"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "DV1026", "msg": "capability not supported" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let err = api
+        .get_setting(&s, "FAKE0001", SettingKey::ImageFlip)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ApiError::NotSupported), "{err:?}");
+}
+#[tokio::test]
 async fn device_abilities_gate_image_flip_on_frame_reverse() {
     setup();
     let server = MockServer::start().await;

@@ -76,3 +76,19 @@ Disassembly (`llvm-objdump`, x86) traces `PBtn_CenterMirror` straight to the wir
 ## 5. Local renderer transforms (`PlayCtrl.dll`)
 
 `PlayCtrl.dll` exports `PlayM4_SetRotateAngle`, `PlayM4_SetOverlayFlipMode`, and `MP_SetReverseDisplayBuf`. Those transform local display buffers only and do not alter camera orientation.
+
+## 6. 0.5.11 live failure and the IoT `ImageFlip` schema (2026-12-07)
+
+On the owner's real H8c, 0.5.11 sent the IoT write and the cloud answered HTTP 200 with `meta.code 400 "Incorrect request parameter."`. The bridge did not log `msgDetail`, so the exact reason was invisible.
+
+- **Schema (pyEzvizApi fixture):** the IoT feature `VideoAdjustment.ImageFlip` has two fields: `enabled` (bool) and `imageFlipStyle` (enum `LEFTRIGHT`, `UPDOWN`, `CENTER`, `AUTO`). 0.5.11 sent `{"value":{"enabled":<bool>}}` and left the style out.
+- **Hypothesis (not verified live):** the missing `imageFlipStyle` is what the cloud rejected as an incorrect parameter. Secondary hypotheses: a wrong `resourceIdentifier` or `localIndex`, or an H8c that has no IoT `ImageFlip` at all.
+- **Fix:** the IoT body is now `{"value":{"enabled":<bool>,"imageFlipStyle":"<style>"}}`. The style is the one read back from the device's own `ImageFlip` value when it is one of the four known names, otherwise `CENTER` (180 degrees, matching Studio's `Mirror Command="CENTER"`). Unknown or junk values are dropped, never forwarded.
+- **Fallback:** when the IoT write is refused with vendor code `400`, the bridge tries the legacy `PUT /v3/basics/v1/devices/{serial}/1/CENTER/mirror` once. That result stays latched and unverified, and there is no retry loop. Other vendor errors do not fall back.
+- **Diagnostics:** the refusal log now carries a masked `msgDetail` (serials, ids and long tokens hidden). The bridge logs `image flip written` with `path:iot` or `path:legacy`, and `image flip iot refused, trying legacy`.
+- **Studio:** Studio has no IoT flip. It sends only the CAS `DisplayCtrl` `Mirror Command="CENTER"` (section 4), and the cached H8c ability XML lists `Mirror` range `0,1,2,3` (section 1).
+
+### Imou
+
+- `DV1019` and `DV1026` from `frameReverseStatus` / `modifyFrameReverseStatus` mean the capability or function is not supported. The Imou bridge maps both to `NotSupported`, so the Flip control reports "not supported" instead of a raw vendor error. `DV1020` and `DV1009` are left unchanged.
+- **Deprecation note:** the legacy `frameReverseStatus` endpoint may be deprecated by the vendor in favour of the v2 `device.property.get/set` calls on `image.orient.enabled` (integer `0` normal, `1` reversed). The bridge does not use that path yet.

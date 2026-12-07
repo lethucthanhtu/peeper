@@ -304,6 +304,7 @@ fn map_api_result<T: Default>(result: ApiResult<T>) -> Result<T, ApiError> {
         "OP1014" => Err(ApiError::RateLimited),
         "FL1001" => Err(ApiError::DeviceLimitExceeded),
         "DV1007" | "DV1014" | "DV1030" => Err(ApiError::DeviceOffline),
+        "DV1019" | "DV1026" => Err(ApiError::NotSupported),
         _ => Err(ApiError::Vendor {
             code: result.code,
             msg: result.msg,
