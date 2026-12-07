@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Pin More-menu actions to a tile's hover bar. Each tile's **More** menu has a **Pin to the hover bar** section with a checkbox row for every pinnable action that camera offers (Sound, the quick controls, Preset schedule, Device info). A pinned action shows on every camera's tile and focus-view hover bar, between push-to-talk and **More**, in the order you pinned it, but only on cameras whose **More** menu offers it. Right-click a pinned button for **Unpin from the bar**. A small tile leaves out the pins that do not fit; they stay in **More**. Pins are saved in `config.toml` under `[shortcuts] pinned`, and Sound is pinned until you change it.
+- Quick volume on the hover bar's speaker button. Click it to mute or unmute. Scroll over it to change the volume in 5% steps (up is louder). Right-click it for the **Volume NN%** slider and mute switch. The **More** menu's volume section shows the same heading, switch and slider.
+
+### Fixed
+- The tile hover bar showed two push-to-talk buttons, and the PTZ control covered one of them. It now shows one push-to-talk control that nothing covers.
+- Scrolling over the tile hover bar no longer zooms the tile.
+
 ## [0.5.13] - 2026-12-07
 
 ### Fixed

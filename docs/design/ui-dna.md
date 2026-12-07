@@ -234,8 +234,11 @@ is open, the main window gets `scrim_modal`.
     `n·26 + (n−1)·2 + 6` wide and 32 high.
   - Look: the pill fill is `scrim` (black α176) with radius `ACTIONS_RADIUS` (`CONTROL` 10).
     Buttons use `icons::button_on_dark`.
-  - Button order: snapshot, record, playback, talk (if supported), More / audio, fullscreen,
-    remove from grid.
+  - Button order: snapshot, record, playback, talk (if supported), pins in their saved order,
+    More, fullscreen, close.
+  - Pins use the same 26 px button, 2 px gap and 3 px inset as fixed buttons. Pins drop first
+    when the bar is too wide and stay available in More; fixed buttons never drop. Each pin only
+    appears on cameras whose More menu offers that action. Right-click a pinned button to unpin.
   - Visibility: the bar fades in over 0.12 s on hover or focus. It stays while focus is inside
     it or while the More menu is open (`set_actions_pinned`).
 - Outlines and rings, all drawn **inside** the tile:
@@ -380,6 +383,10 @@ Semibold 600 `BODY` label.
   `menu::inset`, which adds `MENU_ROW_INSET` 8 px left and right. Its text then starts where an
   action row's icon starts, so a section such as Detection area (heading, switch, then the
   "Edit detection area…" action) reads as one column.
+- **Pin row** (`menu::pin_row`): an action row with a trailing pin icon, for the "Pin to the
+  hover bar" section of the tile More menu. The pin is filled and `text` coloured when the
+  action is pinned, outline and `text_muted` when not. Role::MenuItemCheckBox, named
+  "Pin {name} to the bar". See 3.1 for how pins sit on the bar.
 - Heading (`menu::heading`): `CAPTION`, strong, `text_muted`.
 - Separator (`menu::separator`): a 1 px `border` line with 8 px above and below.
 - Inline choice (`menu::segmented`):
