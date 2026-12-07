@@ -291,6 +291,16 @@ mod tests {
     }
 
     #[test]
+    fn a_listed_card_is_never_shown_as_no_card() {
+        let mut listed = card(StorageState::Normal);
+        listed.total_bytes = Some(29_808 * 1024 * 1024);
+        let lines = storage_lines(&StorageView::Loaded(vec![listed]));
+        assert_eq!(lines.len(), 1);
+        assert_ne!(lines[0].1, i18n::t(Key::StorageNoCard));
+        assert_eq!(lines[0].0, i18n::storage_card_n(1));
+    }
+
+    #[test]
     fn sizes_format_in_gb_or_mb() {
         assert_eq!(format_bytes(31_254_904_832), "31.3 GB");
         assert_eq!(format_bytes(512_000_000), "512 MB");
