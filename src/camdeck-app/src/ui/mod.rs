@@ -33,6 +33,7 @@ pub mod record;
 pub mod settings;
 pub mod shell;
 pub mod shortcut_settings;
+pub mod side_bridges;
 pub mod snapshot;
 pub mod talk;
 pub mod theme;
@@ -419,6 +420,9 @@ pub fn draw(
         .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
 
     let chrome = Chrome::of(state, ui_state.sidebar_open);
+    let info = ui_state.dialogs.bridges.infos(dialogs.bridges_root);
+    let lookup = dialogs.bridge_states;
+    let side = side_bridges::collect(state, tiles, &|id| lookup(id), &info);
     if chrome.rail {
         egui::Panel::left("camdeck.rail")
             .exact_size(size::RAIL_W)
@@ -430,7 +434,13 @@ pub fn draw(
                     .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
             )
             .show(ui, |ui| {
-                msgs.extend(shell::rail(ui, state, &mut ui_state.sidebar_open));
+                msgs.extend(shell::rail(
+                    ui,
+                    state,
+                    tiles,
+                    &side,
+                    &mut ui_state.sidebar_open,
+                ));
             });
     }
 
@@ -452,6 +462,7 @@ pub fn draw(
                     &hidden,
                     &mut ui_state.grid.selected,
                     &mut ui_state.list,
+                    &side,
                 ));
             });
     }
@@ -2490,7 +2501,13 @@ mod tests {
                         .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
                 )
                 .show(ui, |ui| {
-                    msgs.extend(shell::rail(ui, state, &mut ui_state.sidebar_open));
+                    msgs.extend(shell::rail(
+                        ui,
+                        state,
+                        &shell::tests::NoTiles,
+                        &[],
+                        &mut ui_state.sidebar_open,
+                    ));
                 });
         }
         if chrome.list {
@@ -2510,6 +2527,7 @@ mod tests {
                         &HashSet::new(),
                         &mut ui_state.grid.selected,
                         &mut ui_state.list,
+                        &[],
                     ));
                 });
         }

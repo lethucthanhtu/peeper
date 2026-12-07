@@ -279,6 +279,33 @@ is open, the main window gets `scrim_modal`.
 | Use `icons::button` with a tooltip for every toolbar action | Add text buttons or a second accent to the toolbar |
 | Use red only on hover of the close caption | Tint other caption buttons |
 
+### 3.2.1 Sidebar bridge rows (`ui/side_bridges.rs`, `ui/shell.rs`)
+
+Beeper's account list, for cameras: one row per source of cameras, between the camera list
+and the **Accounts & bridges** action.
+
+- Order: **LAN / ONVIF** first (only when LAN cameras exist), then each enabled bridge in id
+  order. Status comes from the existing `BridgeState` and tile states; no protocol fields.
+- Row: 40 px tall (`side_bridges::ROW_H`), rows `XS` apart, full sidebar width, radius `CONTROL`.
+  Hover and press use the shared `hover_fade` tint of the camera rows.
+- Mark: a 24 px `bg_hover` square (radius `MD`) centred 18 px from the left, holding the brand
+  monogram (or `Icon::Video` for LAN) in `text_muted`.
+- Status dot: radius 4 at the mark's bottom-right corner, on a 5.5 px `bg_panel` ring so it
+  reads on both themes. Tones: Connected `Good`, Connecting `Warn`, Error `Bad`, Signed out
+  `Idle`.
+- Text: the name in `BODY_SM` `text`, truncated with a full-name tooltip; below it, in `CAPTION`,
+  "{status} · {n} cameras" in `text_muted`. The status is always a word, never only the dot.
+- Click or Enter opens Settings > Accounts & bridges focused on that card (`Msg::OpenBridge`).
+  The context menu (right-click or Shift+F10, anchored to the row when opened by keyboard) has
+  **Reconnect** (`Icon::Refresh`) and **Open settings** (`Icon::Gear`).
+- Folded rail: each bridge is a `RAIL_BUTTON` square with a 26 px mark and the same dot,
+  stacked above the gear; the tooltip is the accessible name.
+
+| Do | Don't |
+|---|---|
+| Pair the dot with the status word | Show status by colour alone |
+| Keep the bridge rows after the cameras in Tab order | Put bridges above the camera list |
+
 ### 3.3 Buttons (`theme::button`, `DialogAction`)
 
 All buttons have radius 10, height 34 (`DIALOG_BUTTON_H`), minimum width 76 in dialogs, and a
@@ -590,6 +617,7 @@ Semibold 600 `BODY` label.
   - Tiles: the double ring from 3.1.
 - **Tab order** matches the visual order. Create widgets left to right and top to bottom. Never
   reorder Tab with `focus` tricks.
+  The sidebar goes: search, cameras, bridge rows, Accounts & bridges, Add camera.
 - **Keys:**
   - Esc closes the top popup, menu, toast or dialog. A pending answer inside the dialog (a key
     capture, a shortcut conflict, the reset-all question, the regenerate-token question) takes the Esc first and cancels
@@ -610,6 +638,7 @@ Semibold 600 `BODY` label.
 | Segmented cells | RadioButton | Label, selected |
 | Settings nav | Tab | Label, selected |
 | List rows | ListItem | Camera name, selected |
+| Sidebar bridge rows | Button | "{name}, {status}, {n} cameras" |
 | Toast | Alert (error) / Status | Text, live region assertive / polite |
 | Copy button | Button | Caller name ("Copy token", "Copy: <caption>"; "Copy" by default), then "Copied" for 2 s |
 | Shortcut Change / Reset | Button | "Change: {action} ({keys in words})", "Reset: {action}" |

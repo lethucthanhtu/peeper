@@ -295,6 +295,19 @@ impl BridgesState {
         sign_in_label(self.rows.get_or_insert_with(|| scan(root)))
     }
 
+    /// The installed bridges for the sidebar: id, name and whether they sign in to an account.
+    pub fn infos(&mut self, root: &Path) -> Vec<super::side_bridges::BridgeInfo> {
+        self.rows
+            .get_or_insert_with(|| scan(root))
+            .iter()
+            .map(|r| super::side_bridges::BridgeInfo {
+                id: r.id.clone(),
+                name: r.name.clone(),
+                needs_account: r.login.has_accounts(),
+            })
+            .collect()
+    }
+
     pub fn request_focus(&mut self) {
         self.focus_first = true;
     }
@@ -471,7 +484,19 @@ fn bridge_row(
             },
             |ui| {
                 let switch = theme::toggle_switch(ui, &mut enabled, title.trim());
-                theme::focus_if(ui, &switch, std::mem::take(&mut mem.focus_first));
+                // A sidebar bridge row opens the dialog on its own card; an unknown id falls
+                // back to the first card.
+                let target = state.dialogs.bridge_focus.as_deref().filter(|f| {
+                    mem.rows
+                        .as_ref()
+                        .is_some_and(|rows| rows.iter().any(|r| r.id == *f))
+                });
+                let focus_here = mem.focus_first && target.is_none_or(|t| t == row.id);
+                if focus_here {
+                    mem.focus_first = false;
+                    switch.scroll_to_me(Some(egui::Align::Center));
+                }
+                theme::focus_if(ui, &switch, focus_here);
                 if switch.changed() {
                     msgs.push(Msg::BridgeEnable(row.id.clone(), enabled));
                 }
