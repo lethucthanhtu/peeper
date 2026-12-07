@@ -24,6 +24,39 @@ use crate::talk::{TalkFailure, TalkUpdate};
 /// Backchannel probe result per LAN device: `true` when it offers PCMU or PCMA.
 pub type TalkProbes = Arc<Mutex<HashMap<DeviceId, bool>>>;
 
+/// Talk sessions that are alive, per device, with the number of the talk. The probe reads it
+/// so it never opens a second RTSP session next to a talk (the camera allows few at once).
+pub type TalkLive = Arc<Mutex<HashMap<DeviceId, u64>>>;
+
+/// Marks talk `seq` of a device alive until it is dropped. A task that is aborted drops its
+/// locals, so the mark goes away with the session. A newer talk on the same device is not
+/// cleared by the drop of an older one.
+pub(super) struct LiveGuard {
+    live: TalkLive,
+    id: DeviceId,
+    seq: u64,
+}
+
+impl LiveGuard {
+    pub(super) fn new(live: &TalkLive, id: DeviceId, seq: u64) -> LiveGuard {
+        lock(live).insert(id.clone(), seq);
+        LiveGuard {
+            live: live.clone(),
+            id,
+            seq,
+        }
+    }
+}
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        let mut live = lock(&self.live);
+        if live.get(&self.id) == Some(&self.seq) {
+            live.remove(&self.id);
+        }
+    }
+}
+
 /// Lets the tile's own connection go first; the probe is a second DESCRIBE.
 const PROBE_DELAY: Duration = Duration::from_secs(3);
 
@@ -63,15 +96,21 @@ pub(crate) async fn talk_target(
     target
 }
 
-/// Probes the backchannel of a LAN tile and records whether it can talk.
+/// Probes the backchannel of a LAN tile and records whether it can talk. Never starts while a
+/// talk on the same device is alive; it waits for the talk to end. (A talk that starts during
+/// the probe's own DESCRIBE is not stopped: that request is short.)
 pub(super) async fn probe(
     id: DeviceId,
     opener: Arc<dyn SourceOpener>,
     store: Arc<dyn SecretStore>,
     probes: TalkProbes,
+    live: TalkLive,
     n: Notifier,
 ) {
     tokio::time::sleep(PROBE_DELAY).await;
+    while lock(&live).contains_key(&id) {
+        tokio::time::sleep(PROBE_DELAY).await;
+    }
     let result = match talk_target(&*opener, store).await {
         Ok(t) => session::probe(&t).await,
         Err(e) => Err(e),
@@ -102,12 +141,15 @@ pub(super) async fn probe(
     }
 }
 
+/// The banner a talk error maps to; the classes differ in what the user can do about them.
 pub(crate) fn failure(e: &TalkError) -> TalkFailure {
     match e {
         TalkError::Mic(MicError::Missing) => TalkFailure::MicMissing,
         TalkError::Mic(MicError::Denied) => TalkFailure::MicDenied,
         TalkError::Unsupported => TalkFailure::Unsupported,
         TalkError::Auth => TalkFailure::Auth,
+        TalkError::Protocol(_) => TalkFailure::Protocol,
+        TalkError::Reset(_) => TalkFailure::Reset,
         TalkError::Mic(MicError::Failed(_)) | TalkError::Rtsp(_) => TalkFailure::Failed,
     }
 }
@@ -121,6 +163,7 @@ pub(super) async fn run(
     store: Arc<dyn SecretStore>,
     mic: Arc<dyn Microphone>,
     n: Notifier,
+    _alive: LiveGuard,
 ) {
     let send = |up| n.send(Msg::TalkUpdate(id.clone(), seq, up));
     let target = match talk_target(&*opener, store).await {
@@ -277,6 +320,69 @@ mod tests {
         assert_eq!(lock(&fake.closed).len(), 1, "closed on error too");
     }
 
+    /// Counts `open` calls and fails them, so a probe that runs never touches the network.
+    #[derive(Default)]
+    struct Refusing {
+        opens: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SourceOpener for Refusing {
+        fn open(&self) -> BoxFuture<'_, Result<StreamSession, Error>> {
+            self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async { Err(Error::Auth { user_action: true }) })
+        }
+
+        fn close<'a>(&'a self, _: &'a SessionId) -> BoxFuture<'a, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    fn opens(o: &Refusing) -> usize {
+        o.opens.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn probe_waits_while_a_talk_is_alive() {
+        let id = DeviceId::lan("a");
+        let live = TalkLive::default();
+        let guard = LiveGuard::new(&live, id.clone(), 1);
+        let opener = Arc::new(Refusing::default());
+        let probes = TalkProbes::default();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let n = Notifier {
+            tx,
+            repaint: Arc::new(|| {}),
+        };
+        let task = tokio::spawn(probe(
+            id.clone(),
+            opener.clone(),
+            store(),
+            probes.clone(),
+            live,
+            n,
+        ));
+        tokio::time::sleep(PROBE_DELAY * 4).await;
+        assert_eq!(opens(&opener), 0, "no DESCRIBE next to a talk");
+        assert!(lock(&probes).is_empty());
+        drop(guard);
+        tokio::time::sleep(PROBE_DELAY + Duration::from_secs(1)).await;
+        assert_eq!(opens(&opener), 1, "probes once the talk is gone");
+        task.await.unwrap();
+        assert_eq!(lock(&probes).get(&id), Some(&false));
+    }
+
+    #[test]
+    fn an_older_talk_does_not_clear_the_mark_of_a_newer_one() {
+        let id = DeviceId::lan("a");
+        let live = TalkLive::default();
+        let old = LiveGuard::new(&live, id.clone(), 1);
+        let new = LiveGuard::new(&live, id.clone(), 2);
+        drop(old);
+        assert_eq!(lock(&live).get(&id), Some(&2));
+        drop(new);
+        assert!(lock(&live).is_empty());
+    }
+
     #[test]
     fn errors_map_to_user_failures() {
         assert_eq!(
@@ -292,6 +398,22 @@ mod tests {
         assert_eq!(
             failure(&TalkError::Rtsp("reset".into())),
             TalkFailure::Failed
+        );
+    }
+
+    #[test]
+    fn framing_error_maps_to_protocol_failure() {
+        assert_eq!(
+            failure(&TalkError::Protocol("RTSP framing error".into())),
+            TalkFailure::Protocol
+        );
+    }
+
+    #[test]
+    fn reset_maps_to_reset_failure() {
+        assert_eq!(
+            failure(&TalkError::Reset("os error 10054".into())),
+            TalkFailure::Reset
         );
     }
 

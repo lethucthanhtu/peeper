@@ -133,6 +133,8 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::TalkUnsupported => "This camera can't take talk",
         Key::TalkAuth => "Wrong camera password — can't talk",
+        Key::TalkProtocol => "The camera answered in an unexpected way",
+        Key::TalkReset => "The camera closed the connection — try again in a moment",
         Key::TalkFailed => "Can't talk to the camera",
         Key::TileMore => "More",
         Key::QuickPrivacy => "Privacy",

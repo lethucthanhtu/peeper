@@ -211,6 +211,8 @@ define_keys! {
     TalkMicDenied,
     TalkUnsupported,
     TalkAuth,
+    TalkProtocol,
+    TalkReset,
     TalkFailed,
     TileMore,
     QuickPrivacy,
@@ -2193,6 +2195,8 @@ pub fn talk_failed(why: crate::talk::TalkFailure) -> &'static str {
         F::MicDenied => Key::TalkMicDenied,
         F::Unsupported => Key::TalkUnsupported,
         F::Auth => Key::TalkAuth,
+        F::Protocol => Key::TalkProtocol,
+        F::Reset => Key::TalkReset,
         F::Failed => Key::TalkFailed,
     })
 }
@@ -3119,6 +3123,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn every_talk_failure_has_its_own_banner_in_every_language() {
+        use crate::talk::TalkFailure as F;
+        let all = [
+            F::MicMissing,
+            F::MicDenied,
+            F::Unsupported,
+            F::Auth,
+            F::Protocol,
+            F::Reset,
+            F::Failed,
+        ];
+        for &lang in Lang::ALL {
+            set_lang(lang);
+            let texts: BTreeSet<&str> = all.iter().map(|&f| talk_failed(f)).collect();
+            assert_eq!(
+                texts.len(),
+                all.len(),
+                "{lang:?} banners collide: {texts:?}"
+            );
+            for t in texts {
+                assert!(!t.contains("://") && !t.contains('{'), "{t:?}");
+            }
+        }
+        set_lang(Lang::En);
     }
 
     #[test]

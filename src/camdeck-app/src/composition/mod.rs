@@ -133,6 +133,7 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
                 main,
                 rt.store.clone(),
                 rt.tiles.talk_probes.clone(),
+                rt.tiles.talk_live.clone(),
                 rt.notifier(),
             ));
         }
@@ -535,9 +536,16 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 return;
             };
             let mic = Arc::new(camdeck_media::talk::capture::WasapiMic);
-            let task =
-                rt.handle
-                    .spawn(talk::run(id.clone(), seq, opener, rt.store.clone(), mic, n));
+            let alive = talk::LiveGuard::new(&rt.tiles.talk_live, id.clone(), seq);
+            let task = rt.handle.spawn(talk::run(
+                id.clone(),
+                seq,
+                opener,
+                rt.store.clone(),
+                mic,
+                n,
+                alive,
+            ));
             rt.tiles.talk = Some((id, task.abort_handle()));
         }
         Effect::StopTalk(id) => rt.tiles.stop_talk(&id),

@@ -131,6 +131,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TalkMicDenied => "Windows chặn micro — bật trong Cài đặt › Quyền riêng tư › Micro",
         Key::TalkUnsupported => "Camera không hỗ trợ đàm thoại",
         Key::TalkAuth => "Sai mật khẩu camera — không nói được",
+        Key::TalkProtocol => "Camera phản hồi không đúng định dạng",
+        Key::TalkReset => "Camera đã ngắt kết nối — thử lại sau giây lát",
         Key::TalkFailed => "Không nói được với camera",
         Key::TileMore => "Thêm",
         Key::QuickPrivacy => "Riêng tư",

@@ -4005,9 +4005,13 @@ mod tests {
         assert!(update(&mut st, Msg::TalkHold(Some(DeviceId::lan("missing")))).is_empty());
         let fx = update(&mut st, Msg::TalkHold(Some(a.clone())));
         assert!(matches!(&fx[..], [Effect::StartTalk(id, 1)] if *id == a));
+        let fx = update(&mut st, Msg::TalkHold(None));
+        assert!(matches!(&fx[..], [Effect::StopTalk(id)] if *id == a));
+
+        update(&mut st, Msg::TalkHold(Some(a.clone())));
         update(
             &mut st,
-            Msg::TalkUpdate(a.clone(), 1, TalkUpdate::Failed(TalkFailure::MicMissing)),
+            Msg::TalkUpdate(a.clone(), 2, TalkUpdate::Failed(TalkFailure::MicMissing)),
         );
         assert!(!st.talk.is_on(&a));
         assert!(
@@ -4017,11 +4021,10 @@ mod tests {
         );
         let fx = update(&mut st, Msg::TalkHold(None));
         assert!(fx.is_empty(), "a failed talk has nothing to stop");
+        let fx = update(&mut st, Msg::TalkHold(Some(a.clone())));
+        assert!(fx.is_empty(), "a press right after a failure waits");
 
-        update(&mut st, Msg::TalkHold(Some(a.clone())));
-        let fx = update(&mut st, Msg::TalkHold(None));
-        assert!(matches!(&fx[..], [Effect::StopTalk(id)] if *id == a));
-
+        let mut st = state_with(&a);
         update(&mut st, Msg::TalkHold(Some(a.clone())));
         update(&mut st, Msg::RemoveCamera(a.clone()));
         assert!(!st.talk.is_on(&a), "the tile teardown ends the talk");
