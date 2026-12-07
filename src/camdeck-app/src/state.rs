@@ -641,6 +641,12 @@ pub enum Msg {
         preset: PresetId,
         pixels: ThumbPixels,
     },
+    /// Thumbnails read back from disk after a preset list arrived. Unlike `PresetThumbReady`
+    /// these never replace a picture that is already shown, which is at least as new.
+    PresetThumbsRestored {
+        device: DeviceId,
+        thumbs: Vec<(PresetId, ThumbPixels)>,
+    },
     /// The settle window after moving to `preset` elapsed; captures a thumbnail if no newer
     /// PTZ move happened (`moves` still matches `ptz_moves`).
     PresetThumbSettleDue {
@@ -1092,6 +1098,9 @@ pub struct AppState {
     pub started_at: std::time::SystemTime,
 }
 
+/// Most decoded preview pixels kept in memory across all cameras (8 MiB, about 35 pictures).
+const PRESET_THUMB_MEM_CAP: usize = 8 * 1024 * 1024;
+
 impl AppState {
     /// The talk that overrides the user's audio choice now, and whether it is full duplex
     /// (ADR-0054). A full-duplex talk takes over only once it is talking, so a talk that
@@ -1285,6 +1294,31 @@ impl AppState {
 
     pub fn preset_names_for(&self, id: &DeviceId) -> Option<&BTreeMap<String, String>> {
         self.settings.preset_names.get(id.as_str())
+    }
+
+    /// Keeps decoded preview pixels in memory, newest revision wins; the oldest pictures go first
+    /// once the total passes [PRESET_THUMB_MEM_CAP] (they reload from disk when shown again).
+    fn store_preset_thumb(&mut self, device: DeviceId, preset: PresetId, pixels: ThumbPixels) {
+        if pixels.rgba.len() > PRESET_THUMB_MEM_CAP {
+            return;
+        }
+        self.preset_thumb_rev = self.preset_thumb_rev.wrapping_add(1).max(1);
+        self.preset_thumbs
+            .insert((device, preset), (self.preset_thumb_rev, pixels));
+        let mut total: usize = self.preset_thumbs.values().map(|(_, p)| p.rgba.len()).sum();
+        while total > PRESET_THUMB_MEM_CAP {
+            let Some(oldest) = self
+                .preset_thumbs
+                .iter()
+                .min_by_key(|(_, (rev, _))| *rev)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some((_, gone)) = self.preset_thumbs.remove(&oldest) {
+                total = total.saturating_sub(gone.rgba.len());
+            }
+        }
     }
 
     /// Cached preview thumbnail pixels and revision for `(id, preset)`, if available.
@@ -2097,10 +2131,15 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::PresetsLoaded(id, list) => {
             if state.camera(&id).is_some() {
                 let keep: Vec<PresetId> = list.iter().map(|p| p.id.clone()).collect();
+                state.presets.insert(id.clone(), list);
+                // An empty list is never trusted to prune pictures: a read that went to the
+                // wrong route or failed looks the same. Deleting a preset removes its picture.
+                if keep.is_empty() {
+                    return Vec::new();
+                }
                 state
                     .preset_thumbs
                     .retain(|(d, p), _| d != &id || keep.iter().any(|k| k == p));
-                state.presets.insert(id.clone(), list);
                 return vec![Effect::SyncPresetThumbs { device: id, keep }];
             }
             Vec::new()
@@ -2619,10 +2658,22 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .is_some_and(|list| list.iter().any(|p| p.id == preset))
                 || state.active_preset.get(&device) == Some(&preset);
             if state.camera(&device).is_some() && known_preset {
-                state.preset_thumb_rev = state.preset_thumb_rev.wrapping_add(1).max(1);
-                state
-                    .preset_thumbs
-                    .insert((device, preset), (state.preset_thumb_rev, pixels));
+                state.store_preset_thumb(device, preset, pixels);
+            }
+            Vec::new()
+        }
+        Msg::PresetThumbsRestored { device, thumbs } => {
+            if state.camera(&device).is_some() {
+                for (preset, pixels) in thumbs {
+                    let known = state
+                        .presets
+                        .get(&device)
+                        .is_some_and(|list| list.iter().any(|p| p.id == preset));
+                    let key = (device.clone(), preset);
+                    if known && !state.preset_thumbs.contains_key(&key) {
+                        state.store_preset_thumb(key.0, key.1, pixels);
+                    }
+                }
             }
             Vec::new()
         }
@@ -6154,9 +6205,77 @@ mod tests {
         assert!(st.preset_thumb(&id, &p1).is_none());
         assert!(st.preset_thumb(&id, &p2).is_some());
 
-        // Reloading presets without p2 prunes p2 from memory too.
-        update(&mut st, Msg::PresetsLoaded(id.clone(), Vec::new()));
+        // An empty list (failed or route-uncertain read) neither prunes memory nor disk.
+        let fx = update(&mut st, Msg::PresetsLoaded(id.clone(), Vec::new()));
+        assert!(fx.is_empty(), "{fx:?}");
+        assert!(st.preset_thumb(&id, &p2).is_some());
+
+        // A list without p2 prunes it from memory and disk.
+        let only_p1 = vec![Preset {
+            id: p1.clone(),
+            name: "Gate".into(),
+            position: None,
+        }];
+        let fx = update(&mut st, Msg::PresetsLoaded(id.clone(), only_p1));
+        assert!(matches!(fx.as_slice(), [Effect::SyncPresetThumbs { .. }]));
         assert!(st.preset_thumb(&id, &p2).is_none());
+
+        // Pictures read back from disk never replace a newer one already shown.
+        let newer = ThumbPixels {
+            size: [2, 2],
+            rgba: std::sync::Arc::from(vec![9u8; 16]),
+        };
+        update(
+            &mut st,
+            Msg::PresetThumbReady {
+                device: id.clone(),
+                preset: p1.clone(),
+                pixels: newer.clone(),
+            },
+        );
+        update(
+            &mut st,
+            Msg::PresetThumbsRestored {
+                device: id.clone(),
+                thumbs: vec![(p1.clone(), thumb_px())],
+            },
+        );
+        assert_eq!(st.preset_thumb(&id, &p1).unwrap().1.size, newer.size);
+    }
+
+    #[test]
+    fn decoded_preset_pictures_in_memory_stay_under_the_cap_and_drop_the_oldest() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let big = |b: u8| ThumbPixels {
+            size: [1024, 1024],
+            rgba: std::sync::Arc::from(vec![b; 1024 * 1024 * 4]),
+        };
+        let ids: Vec<PresetId> = (1..=4).map(|n| PresetId::new(n.to_string())).collect();
+        let list = ids
+            .iter()
+            .map(|p| Preset {
+                id: p.clone(),
+                name: p.as_str().into(),
+                position: None,
+            })
+            .collect();
+        update(&mut st, Msg::PresetsLoaded(id.clone(), list));
+        for p in &ids {
+            update(
+                &mut st,
+                Msg::PresetThumbReady {
+                    device: id.clone(),
+                    preset: p.clone(),
+                    pixels: big(1),
+                },
+            );
+        }
+        // Four 4 MiB pictures do not fit in 8 MiB: the two oldest are gone.
+        assert!(st.preset_thumb(&id, &ids[0]).is_none());
+        assert!(st.preset_thumb(&id, &ids[1]).is_none());
+        assert!(st.preset_thumb(&id, &ids[2]).is_some());
+        assert!(st.preset_thumb(&id, &ids[3]).is_some());
     }
 
     fn left_half() -> DetectionArea {

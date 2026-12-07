@@ -1126,7 +1126,9 @@ fn preset_card<'a>(
                 ui.horizontal(|ui| {
                     let gap = space::XS;
                     ui.spacing_mut().item_spacing.x = gap;
-                    let edit_w = (inner_w - PRESET_ICON - gap).max(48.0);
+                    let edit_w = (inner_w - 2.0 * (PRESET_ICON + gap)).max(48.0);
+                    let edit_label =
+                        i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetRename), label);
                     if let Some(edit) = editing.as_mut() {
                         let te = ui.add_sized(
                             egui::vec2(edit_w, PRESET_ICON),
@@ -1134,11 +1136,7 @@ fn preset_card<'a>(
                                 .hint_text(i18n::t(Key::PtzPresetNameHint)),
                         );
                         te.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::Role::TextInput,
-                                true,
-                                i18n::t(Key::PtzPresetNameHint),
-                            )
+                            egui::WidgetInfo::labeled(egui::Role::TextInput, true, &edit_label)
                         });
                         theme::focus_if(ui, &te, std::mem::take(&mut edit.focus_first));
                         if theme::text_edit_enter(ui, &te) {
@@ -1150,6 +1148,18 @@ fn preset_card<'a>(
                         .clicked()
                     {
                         finish = Some(editing.as_ref().map(|e| e.buf.clone()));
+                    }
+                    if icons::button_sized(
+                        ui,
+                        Icon::Close,
+                        i18n::t(Key::Cancel),
+                        true,
+                        false,
+                        PRESET_ICON,
+                    )
+                    .clicked()
+                    {
+                        finish = Some(None);
                     }
                 });
                 if let Some(maybe_name) = finish {
@@ -1167,22 +1177,20 @@ fn preset_card<'a>(
                     let gap = space::XXS;
                     ui.spacing_mut().item_spacing.x = gap;
                     let name_w = (inner_w - 2.0 * (PRESET_ICON + gap)).max(40.0);
-                    let name_resp = ui
-                        .add_sized(
-                            egui::vec2(name_w, PRESET_ICON),
-                            egui::Label::new(
-                                egui::RichText::new(label)
-                                    .size(text::BODY_SM)
-                                    .color(pal.text),
-                            )
-                            .truncate()
-                            .sense(egui::Sense::click()),
+                    // Plain text: the go-to button above is the card's single control, so the
+                    // name takes no focus and shows no click target.
+                    ui.add_sized(
+                        egui::vec2(name_w, PRESET_ICON),
+                        egui::Label::new(
+                            egui::RichText::new(label)
+                                .size(text::BODY_SM)
+                                .color(pal.text),
                         )
-                        .on_hover_text(label);
-                    if name_resp.clicked() {
-                        action = Some(PresetAction::Goto(p));
-                        ui.close();
-                    }
+                        .truncate()
+                        .selectable(false)
+                        .sense(egui::Sense::hover()),
+                    )
+                    .on_hover_text(label);
 
                     let rename_tip =
                         i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetRename), label);
@@ -2521,7 +2529,7 @@ mod tests {
 
         // Inline TextEdit is visible and focused.
         assert!(
-            h.query_by_role_and_label(Role::TextInput, i18n::t(Key::PtzPresetNameHint))
+            h.query_by_role_and_label(Role::TextInput, &rename_gate)
                 .is_some(),
             "inline rename field must open inside the card"
         );
@@ -2535,7 +2543,7 @@ mod tests {
             "first Escape must keep the preset picker open"
         );
         assert!(
-            h.query_by_role_and_label(Role::TextInput, i18n::t(Key::PtzPresetNameHint))
+            h.query_by_role_and_label(Role::TextInput, &rename_gate)
                 .is_none(),
             "inline edit must close on Escape"
         );

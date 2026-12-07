@@ -9,7 +9,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use camdeck_core::ids::{DeviceId, PresetId};
@@ -33,6 +34,8 @@ pub const MAX_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
 /// Default in-memory GPU texture LRU cache cap (8 MiB).
 pub const DEFAULT_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 
+/// Files younger than this survive a prune: the list it uses may predate them.
+const PRUNE_GRACE: std::time::Duration = std::time::Duration::from_secs(120);
 const JPEG_FALLBACK_QUALITY: u8 = 60;
 const SOURCE_MAX_SIDE: u32 = 8192;
 const SOURCE_MAX_ALLOC: u64 = 128 * 1024 * 1024;
@@ -158,6 +161,50 @@ pub fn encode_thumbnail(src_jpeg_or_png: &[u8]) -> Option<(Vec<u8>, ThumbPixels)
     Some((jpeg, pixels))
 }
 
+/// Delete generations. A capture records the generation of its camera and preset before it grabs
+/// a frame; deleting a preset or camera bumps the generation, so a capture that was still in
+/// flight can no longer write its file back (privacy: deleted pictures stay deleted). All disk
+/// operations of the store run under this one lock, which also orders prune, load and write.
+#[derive(Default)]
+struct Gens {
+    camera: HashMap<PathBuf, u64>,
+    preset: HashMap<PathBuf, u64>,
+}
+
+static GENS: OnceLock<Mutex<Gens>> = OnceLock::new();
+static GEN_SEQ: AtomicU64 = AtomicU64::new(1);
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn lock_gens() -> std::sync::MutexGuard<'static, Gens> {
+    GENS.get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+}
+
+/// Proof of what was alive when a capture started (see [`begin_capture`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptureToken {
+    camera: u64,
+    preset: u64,
+}
+
+/// Records the delete generations of `(device, preset)`. Call before grabbing the frame.
+pub fn begin_capture(root: &Path, device: &DeviceId, preset: &PresetId) -> CaptureToken {
+    let g = lock_gens();
+    CaptureToken {
+        camera: g
+            .camera
+            .get(&camera_dir(root, device))
+            .copied()
+            .unwrap_or(0),
+        preset: g
+            .preset
+            .get(&thumb_path(root, device, preset))
+            .copied()
+            .unwrap_or(0),
+    }
+}
+
 /// Encodes `src_bytes` and writes the thumbnail atomically under `root`, enforcing the
 /// global disk budget afterwards. Returns decoded RGBA pixels on success so the caller
 /// does not have to re-decode from disk.
@@ -167,15 +214,36 @@ pub fn save_thumbnail(
     preset: &PresetId,
     src_bytes: &[u8],
 ) -> Option<ThumbPixels> {
+    let token = begin_capture(root, device, preset);
+    save_thumbnail_if_current(root, device, preset, src_bytes, token)
+}
+
+/// Like [`save_thumbnail`], but writes nothing when the preset or camera was deleted since
+/// `token` was taken.
+pub fn save_thumbnail_if_current(
+    root: &Path,
+    device: &DeviceId,
+    preset: &PresetId,
+    src_bytes: &[u8],
+    token: CaptureToken,
+) -> Option<ThumbPixels> {
+    // Decode and encode outside the lock; only the file work is serialized.
     let (jpeg, pixels) = encode_thumbnail(src_bytes)?;
     let dir = camera_dir(root, device);
+    let path = thumb_path(root, device, preset);
+    let g = lock_gens();
+    let now = (
+        g.camera.get(&dir).copied().unwrap_or(0),
+        g.preset.get(&path).copied().unwrap_or(0),
+    );
+    if now != (token.camera, token.preset) {
+        return None;
+    }
     if let Err(e) = std::fs::create_dir_all(&dir) {
         tracing::warn!(error = %e, "failed to create preset thumbnail dir");
         return None;
     }
-
-    let path = thumb_path(root, device, preset);
-    let tmp = path.with_extension("tmp");
+    let tmp = path.with_extension(format!("{}.tmp", TMP_SEQ.fetch_add(1, Ordering::Relaxed)));
     let write_result = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(&jpeg)?;
@@ -192,11 +260,11 @@ pub fn save_thumbnail(
     enforce_budget(root, MAX_THUMB_COUNT, MAX_TOTAL_BYTES);
     Some(pixels)
 }
-
 /// Loads and decodes a cached preset thumbnail from disk. Returns `None` if missing,
 /// oversized (`> MAX_THUMB_BYTES`), corrupt, or exceeding decode limits.
 pub fn load_thumbnail(root: &Path, device: &DeviceId, preset: &PresetId) -> Option<ThumbPixels> {
     let path = thumb_path(root, device, preset);
+    let _g = lock_gens();
     let meta = std::fs::metadata(&path).ok()?;
     if !meta.is_file() || meta.len() > MAX_THUMB_BYTES as u64 {
         return None;
@@ -224,6 +292,9 @@ fn remove_dir_if_empty(dir: &Path) {
 /// Deletes the cached thumbnail for one preset and removes the camera's folder if empty.
 pub fn delete_preset(root: &Path, device: &DeviceId, preset: &PresetId) {
     let path = thumb_path(root, device, preset);
+    let mut g = lock_gens();
+    g.preset
+        .insert(path.clone(), GEN_SEQ.fetch_add(1, Ordering::Relaxed));
     if let Err(e) = std::fs::remove_file(&path)
         && e.kind() != std::io::ErrorKind::NotFound
     {
@@ -235,6 +306,9 @@ pub fn delete_preset(root: &Path, device: &DeviceId, preset: &PresetId) {
 /// Deletes all cached thumbnails for a camera.
 pub fn delete_camera(root: &Path, device: &DeviceId) {
     let dir = camera_dir(root, device);
+    let mut g = lock_gens();
+    g.camera
+        .insert(dir.clone(), GEN_SEQ.fetch_add(1, Ordering::Relaxed));
     if let Err(e) = std::fs::remove_dir_all(&dir)
         && e.kind() != std::io::ErrorKind::NotFound
     {
@@ -245,7 +319,23 @@ pub fn delete_camera(root: &Path, device: &DeviceId) {
 /// Deletes any `.jpg` or `.tmp` file in the camera's thumbnail directory that does not
 /// correspond to a preset in `keep`, then removes the directory if empty.
 pub fn prune_camera(root: &Path, device: &DeviceId, keep: &[PresetId]) {
+    prune_camera_older_than(root, device, keep, PRUNE_GRACE);
+}
+
+/// [`prune_camera`] with an explicit grace period for fresh files.
+pub fn prune_camera_older_than(
+    root: &Path,
+    device: &DeviceId,
+    keep: &[PresetId],
+    grace: std::time::Duration,
+) {
+    // An empty list is never trusted (a failed or route-uncertain read looks the same), and a
+    // file written moments ago may belong to a preset the list was read too early to show.
+    if keep.is_empty() {
+        return;
+    }
     let dir = camera_dir(root, device);
+    let _g = lock_gens();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
@@ -259,7 +349,13 @@ pub fn prune_camera(root: &Path, device: &DeviceId, keep: &[PresetId]) {
             continue;
         }
         let name = entry.file_name();
-        let keep_it = name.to_str().is_some_and(|s| keep_names.contains(s));
+        let recent = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < grace);
+        let keep_it = recent || name.to_str().is_some_and(|s| keep_names.contains(s));
         if !keep_it {
             let _ = std::fs::remove_file(&path);
         }
@@ -635,14 +731,18 @@ mod tests {
         let stray_tmp = camera_dir(&root, &dev).join("deadbeef01234567.tmp");
         std::fs::write(&stray_tmp, b"partial").unwrap();
 
+        // A fresh file survives a prune with the default grace period.
         prune_camera(&root, &dev, std::slice::from_ref(&keep1));
+        assert!(thumb_path(&root, &dev, &drop1).exists());
+        let now = std::time::Duration::ZERO;
+        prune_camera_older_than(&root, &dev, std::slice::from_ref(&keep1), now);
         assert!(thumb_path(&root, &dev, &keep1).is_file());
         assert!(!thumb_path(&root, &dev, &drop1).exists());
         assert!(!stray_tmp.exists());
 
-        // Pruning with an empty keep list removes everything and the empty camera dir.
-        prune_camera(&root, &dev, &[]);
-        assert!(!camera_dir(&root, &dev).exists());
+        // An empty list is never trusted: nothing is pruned.
+        prune_camera_older_than(&root, &dev, &[], now);
+        assert!(thumb_path(&root, &dev, &keep1).is_file());
     }
 
     #[test]
@@ -778,5 +878,47 @@ mod tests {
         let cache = PresetThumbCache::default();
         assert_eq!(cache.max_bytes, DEFAULT_CACHE_MAX_BYTES);
         assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn a_capture_in_flight_cannot_bring_back_a_deleted_preset_or_camera() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("preset-thumbs");
+        let dev = DeviceId::lan("cam-race");
+        let p = PresetId::new("1");
+        let jpg = create_test_jpeg(64, 48);
+
+        let token = begin_capture(&root, &dev, &p);
+        delete_preset(&root, &dev, &p);
+        assert!(save_thumbnail_if_current(&root, &dev, &p, &jpg, token).is_none());
+        assert!(!thumb_path(&root, &dev, &p).exists());
+
+        let token = begin_capture(&root, &dev, &p);
+        delete_camera(&root, &dev);
+        assert!(save_thumbnail_if_current(&root, &dev, &p, &jpg, token).is_none());
+        assert!(!camera_dir(&root, &dev).exists());
+
+        // A capture that starts after the delete works again.
+        let token = begin_capture(&root, &dev, &p);
+        assert!(save_thumbnail_if_current(&root, &dev, &p, &jpg, token).is_some());
+        assert!(thumb_path(&root, &dev, &p).is_file());
+    }
+
+    #[test]
+    fn temp_files_are_unique_and_never_left_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("preset-thumbs");
+        let dev = DeviceId::lan("cam-tmp");
+        let p = PresetId::new("1");
+        let jpg = create_test_jpeg(64, 48);
+        for _ in 0..3 {
+            assert!(save_thumbnail(&root, &dev, &p, &jpg).is_some());
+        }
+        let names: Vec<_> = std::fs::read_dir(camera_dir(&root, &dev))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "{names:?}");
     }
 }

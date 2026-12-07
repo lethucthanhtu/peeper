@@ -3980,7 +3980,7 @@ fn preset_thumbnail_picker_inline_rename_and_actions_work_via_accesskit() {
         harness.run();
         assert!(
             harness
-                .query_by_role_and_label(Role::TextInput, i18n::t(Key::PtzPresetNameHint))
+                .query_by_role_and_label(Role::TextInput, &rename_btn)
                 .is_some(),
             "inline rename TextInput should appear"
         );

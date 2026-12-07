@@ -319,6 +319,8 @@ define_keys! {
     PtzPresetNameHint,
     PtzPresetSaveFailed,
     PtzPresetDeleteFailed,
+    PtzPresetRenameFailed,
+    PtzPresetRenameLocalOnly,
     PtzPresetNoPreview,
 
     // Window chrome
@@ -2624,6 +2626,20 @@ pub fn ptz_preset_save_failed(e: &Error) -> String {
         "{error}",
         error_kind_in(lang, e),
     )
+}
+
+pub fn ptz_preset_rename_failed(e: &Error) -> String {
+    let lang = current();
+    fmt1(
+        lang,
+        Key::PtzPresetRenameFailed,
+        "{error}",
+        error_kind_in(lang, e),
+    )
+}
+
+pub fn ptz_preset_rename_local_only() -> &'static str {
+    t(Key::PtzPresetRenameLocalOnly)
 }
 
 pub fn ptz_preset_delete_failed(e: &Error) -> String {
