@@ -384,6 +384,16 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Fuzzing and corpus-test entry: every private parser of a reply datagram, on raw bytes.
+#[doc(hidden)]
+pub fn exercise_probe(bytes: &[u8]) {
+    let _ = parse_probe_matches(bytes);
+    let text = String::from_utf8_lossy(bytes);
+    let _ = pick_xaddr(&text);
+    let _ = scope_name(&text);
+    let _ = percent_decode(&text);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
