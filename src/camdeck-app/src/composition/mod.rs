@@ -451,6 +451,37 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     });
                 }
             }
+            crate::state::PtzCmd::RenamePreset { preset, name } => {
+                if let Some(dev) = rt.tiles.preset_device(&id) {
+                    rt.handle.spawn(async move {
+                        let res = async {
+                            let d = dev.get().await?;
+                            let p = d.ptz().ok_or(Error::NotSupported {
+                                capability: camdeck_core::caps::CapabilityKind::Ptz,
+                            })?;
+                            p.rename_preset(&preset, &name).await
+                        }
+                        .await;
+                        match res {
+                            Ok(()) => {
+                                let list = fetch_presets(dev).await;
+                                n.send(Msg::PresetRenamed { device: id, list });
+                            }
+                            Err(Error::NotSupported { .. }) => {
+                                // Normal fallback for providers without a safe in-place rename
+                                // (e.g. ONVIF SetPreset or EZVIZ cloud): local name stays.
+                            }
+                            Err(e) => {
+                                ptz_fallback::warn_failed(
+                                    "renaming PTZ preset failed",
+                                    &e,
+                                    "presets",
+                                );
+                            }
+                        }
+                    });
+                }
+            }
             crate::state::PtzCmd::DeletePreset(preset) => {
                 if let Some(dev) = rt.tiles.preset_device(&id) {
                     rt.handle.spawn(async move {
@@ -507,6 +538,86 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     }
                 });
             }
+        }
+        Effect::CapturePresetThumb { device, preset } => {
+            let Some(h) = rt.tiles.handles.get(&device).cloned() else {
+                return;
+            };
+            let root = rt.data_dir().preset_thumbs();
+            rt.handle.spawn(async move {
+                let Ok(jpeg) = h.frame_jpeg().await else {
+                    return;
+                };
+                let dev_save = device.clone();
+                let preset_save = preset.clone();
+                let saved = tokio::task::spawn_blocking(move || {
+                    crate::preset_thumbs::save_thumbnail(&root, &dev_save, &preset_save, &jpeg)
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(pixels) = saved {
+                    n.send(Msg::PresetThumbReady {
+                        device,
+                        preset,
+                        pixels,
+                    });
+                }
+            });
+        }
+        Effect::CapturePresetThumbAfter {
+            device,
+            preset,
+            moves,
+            delay,
+        } => {
+            rt.handle.spawn(async move {
+                tokio::time::sleep(delay).await;
+                n.send(Msg::PresetThumbSettleDue {
+                    device,
+                    preset,
+                    moves,
+                });
+            });
+        }
+        Effect::DeletePresetThumb { device, preset } => {
+            let root = rt.data_dir().preset_thumbs();
+            rt.handle.spawn_blocking(move || {
+                crate::preset_thumbs::delete_preset(&root, &device, &preset);
+            });
+        }
+        Effect::DeleteCameraPresetThumbs(device) => {
+            let root = rt.data_dir().preset_thumbs();
+            rt.handle.spawn_blocking(move || {
+                crate::preset_thumbs::delete_camera(&root, &device);
+            });
+        }
+        Effect::SyncPresetThumbs { device, keep } => {
+            let root = rt.data_dir().preset_thumbs();
+            rt.handle.spawn(async move {
+                let dev_io = device.clone();
+                let loaded = tokio::task::spawn_blocking(move || {
+                    crate::preset_thumbs::prune_camera(&root, &dev_io, &keep);
+                    let mut out = Vec::new();
+                    for preset in keep {
+                        if let Some(px) =
+                            crate::preset_thumbs::load_thumbnail(&root, &dev_io, &preset)
+                        {
+                            out.push((preset, px));
+                        }
+                    }
+                    out
+                })
+                .await
+                .unwrap_or_default();
+                for (preset, pixels) in loaded {
+                    n.send(Msg::PresetThumbReady {
+                        device: device.clone(),
+                        preset,
+                        pixels,
+                    });
+                }
+            });
         }
         Effect::StartRecording(id, name, dir) => {
             let Some(h) = rt.tiles.handles.get(&id).cloned() else {

@@ -239,7 +239,7 @@ The main window shows your cameras as tiles.
   get the standard Windows one. Dialogs and the Notification Centre open in their own windows,
   owned by Peeper. Alt+Tab shows a single Peeper entry, and you can Alt+Tab away from any popup
   to another app — the popup goes behind it. Small confirmations (Verify code, Save preset,
-  Rename preset, Camera group) appear inside the main window over a dimmed
+  Camera group) appear inside the main window over a dimmed
   backdrop and block the grid until you close them; other popups leave the main window usable.
   Peeper remembers each popup's position and size across restarts.
 
@@ -289,11 +289,12 @@ available the tile says **PTZ unavailable**.
 
 ### Presets
 
-Open **Presets** to see saved positions (**Position {n}**, or **No presets**).
+Open **Presets** to see a two-column grid of saved positions, each with a preview thumbnail and a name (**Position {n}**, or **No presets** when none are saved yet).
 
-- **Save position** stores where the camera points now.
-- **Rename** and **Delete position** manage existing ones.
-- Click a position to move the camera there.
+- **Save position** stores where the camera points now (with an optional name) and captures a preview thumbnail from the live video.
+- Click a preset card to move the camera there. After the camera arrives and settles, Peeper refreshes that preset's preview thumbnail automatically from the live stream — no cloud calls are made.
+- Click the **Rename** (pencil) button on a card to edit its name inline (`Enter` saves; `Esc` cancels editing without closing the preset picker). Where the camera or bridge supports safe in-place rename (such as Imou), Peeper writes the name back to the vendor as well; otherwise it keeps your name locally. ONVIF cameras also receive the name when saving a new position.
+- Click **Delete position** (trash) to remove a preset along with its cached thumbnail.
 - For LAN cameras that report PTZ position, Peeper updates the active preset area when the camera is moved from another app. On those cameras, a large scene change that Peeper did not cause clears the area until the next position check recognizes a preset. Scene changes within 30 seconds of Peeper's own preset move are ignored, and on cameras whose position is not read the area is never cleared this way.
 
 ### Preset schedule
@@ -871,6 +872,7 @@ You can see the active path in **Settings > Advanced > Data folder**.
   logs\              log files
   bridges\<id>\      per-bridge working data
   toast-cache\       small pictures for Windows notifications (pruned automatically)
+  preset-thumbs\     local JPEG preview thumbnails for PTZ presets (bounded, pruned automatically)
   notify-seen        when Peeper last ran, for the startup summary
   snapshots\         default snapshot folder
 ```

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- PTZ preset preview thumbnails and inline rename: opening **Presets** on a camera tile now shows a two-column grid of preset cards with a 16:9 preview thumbnail and an editable name, like the EZVIZ app. Thumbnails are captured automatically from the live video when a preset is saved and refreshed after the camera settles on arrival, stored locally as bounded JPEGs under `<data folder>\preset-thumbs\` with no cloud calls, and deleted with the preset.
+- Vendor preset name write-through: renaming, saving, or deleting presets now forwards through `ptz.presets.set`, `ptz.presets.rename`, and `ptz.presets.remove` for bridges that support them (including Imou `setCollection`, `modifyCollection`, and `deleteCollection`), while ONVIF continues sending `PresetName` on save and cameras without safe in-place rename keep names locally.
+
 ## [0.5.13] - 2026-12-07
 
 ### Fixed

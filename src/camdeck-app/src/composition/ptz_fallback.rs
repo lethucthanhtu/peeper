@@ -58,6 +58,7 @@ pub(super) async fn ptz(
             PtzCmd::Point { .. }
                 | PtzCmd::Goto(_)
                 | PtzCmd::SavePreset(_)
+                | PtzCmd::RenamePreset { .. }
                 | PtzCmd::DeletePreset(_)
         )
     {
@@ -90,7 +91,9 @@ async fn send(dev: &TileDevice, cmd: &PtzCmd) -> Option<Result<(), Error>> {
         PtzCmd::Stop => p.stop().await,
         PtzCmd::Point { x, y } => p.point(*x, *y).await,
         PtzCmd::Goto(preset) => p.goto_preset(preset).await,
-        PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => return None,
+        PtzCmd::SavePreset(_) | PtzCmd::RenamePreset { .. } | PtzCmd::DeletePreset(_) => {
+            return None;
+        }
     })
 }
 

@@ -239,6 +239,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetNameHint => "Tên vị trí (tuỳ chọn)",
         Key::PtzPresetSaveFailed => "Không lưu được vị trí: {error}.",
         Key::PtzPresetDeleteFailed => "Không xoá được vị trí: {error}.",
+        Key::PtzPresetNoPreview => "Chưa có ảnh xem trước",
 
         // Window chrome
         Key::WindowMinimize => "Thu nhỏ",

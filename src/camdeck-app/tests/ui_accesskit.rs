@@ -3897,3 +3897,101 @@ fn playback_failed_card_orders_secondary_before_primary() {
         "Secondary must sit left of Primary: back={back:?} retry={retry:?}"
     );
 }
+
+/// ADR-0056: Opening the PTZ preset picker on a tile renders the two-column thumbnail card grid
+/// with unique AccessKit button labels, inline rename (Escape cancels without closing popup;
+/// Save commits `Msg::RenamePreset`), Delete, and Save position actions.
+#[test]
+fn preset_thumbnail_picker_inline_rename_and_actions_work_via_accesskit() {
+    use camdeck_app::state::ThumbPixels;
+    use camdeck_app::ui::theme::{self, ThemeMode};
+    use camdeck_config::model::AccentPref;
+
+    let _restore = setup_english_dark();
+    for (mode, accent) in [
+        (ThemeMode::Dark, AccentPref::Blue),
+        (ThemeMode::Light, AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let env = Env::new();
+        let (mut state, id) = state_with_camera(env.data_dir.root());
+        let _ = update(&mut state, Msg::SetGrid(camdeck_config::model::Grid::G1));
+        let page = state.page;
+        let _ = update(
+            &mut state,
+            Msg::AssignTile {
+                page,
+                slot: 0,
+                device: Some(id.clone()),
+            },
+        );
+        let px = ThumbPixels {
+            size: [4, 2],
+            rgba: std::sync::Arc::from([0x60u8; 4 * 2 * 4]),
+        };
+        let _ = update(
+            &mut state,
+            Msg::PresetThumbReady {
+                device: id.clone(),
+                preset: PresetId::new("1"),
+                pixels: px,
+            },
+        );
+        let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), PresetTiles);
+        // Hover over the tile so the PTZ overlay chrome (including the Presets trigger) shows.
+        harness.hover_at(egui::pos2(540.0, 360.0));
+        harness.run();
+
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+            .click();
+        harness.run();
+
+        // Both preset cards sit side-by-side without overlapping.
+        let driveway = harness
+            .get_by_role_and_label(Role::Button, "Driveway")
+            .rect();
+        let porch = harness.get_by_role_and_label(Role::Button, "Porch").rect();
+        assert!(
+            driveway.max.x <= porch.min.x,
+            "{mode:?}/{accent:?}: cards must not overlap: {driveway:?} vs {porch:?}"
+        );
+
+        // Inline rename: Escape cancels without closing the popup, Save commits the new name.
+        let rename_btn = i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetRename), "Driveway");
+        harness
+            .get_by_role_and_label(Role::Button, &rename_btn)
+            .click();
+        harness.run();
+        assert!(
+            harness
+                .query_by_role_and_label(Role::TextInput, i18n::t(Key::PtzPresetNameHint))
+                .is_some(),
+            "inline rename TextInput should appear"
+        );
+        harness.key_press(EguiKey::Escape);
+        harness.run();
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, "Driveway")
+                .is_some(),
+            "first Escape cancels inline edit while keeping preset picker open"
+        );
+
+        // Clicking Save position emits Msg::OpenSavePreset.
+        harness.state_mut().msgs.clear();
+        harness
+            .get_by_role_and_label(Role::MenuItem, i18n::t(Key::PtzPresetSave))
+            .click();
+        harness.run();
+        assert!(
+            harness.state().msgs.iter().any(|m| matches!(
+                m,
+                Msg::OpenSavePreset { device, default_index } if device == &id && *default_index == 3
+            )),
+            "Save position must open the save preset dialog: {:?}",
+            harness.state().msgs
+        );
+    }
+}

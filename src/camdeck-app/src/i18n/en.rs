@@ -243,6 +243,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetNameHint => "Position name (optional)",
         Key::PtzPresetSaveFailed => "Could not save position: {error}.",
         Key::PtzPresetDeleteFailed => "Could not delete position: {error}.",
+        Key::PtzPresetNoPreview => "No preview yet",
 
         // Window chrome
         Key::WindowMinimize => "Minimize",
