@@ -579,6 +579,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecodeAuto => "Tự động",
         Key::SettingsDecodeCpu => "CPU",
         Key::SettingsDecodeTooltip => "Tự động ưu tiên GPU; chuyển CPU nếu gặp lỗi hiển thị.",
+        Key::SettingsMuteWhileTalking => "Tắt tiếng trực tiếp khi đàm thoại (giảm tiếng vọng)",
+        Key::SettingsMuteWhileTalkingHint => {
+            "Tắt: bạn nghe camera trong lúc nói. Bật nếu camera bị vọng lại tiếng của chính nó."
+        }
         Key::SettingsLogLevel => "Mức nhật ký",
         Key::SettingsLogDefault => "Mặc định",
         Key::SettingsLogRestartTip => "Áp dụng sau khi khởi động lại.",
@@ -733,6 +737,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportNoScanner => "Không có bộ quét mạng. Nhập IP thủ công.",
         Key::ImportLoadFailed => "Không đọc được dữ liệu EZVIZ Studio: {error}",
         Key::ImportNotFound => "Không tìm thấy dữ liệu EZVIZ Studio.",
+        Key::ImportStudioDirHint => {
+            "Để nhập từ thư mục khác, đặt CAMDECK_STUDIO_DIR là thư mục đó rồi khởi động lại Peeper."
+        }
         Key::ImportEmpty => "Không có camera nào trong EZVIZ Studio.",
         Key::ImportColName => "Tên",
         Key::ImportColSerial => "Sê-ri",

@@ -213,7 +213,8 @@ from `<folder of peeper.exe>\bridges\<id>\`.
 
 | Variable | Purpose |
 |----------|---------|
-| `CAMDECK_HOME` | Override data directory. |
+| `CAMDECK_HOME` | Override data directory. When set, the Studio importer does not search the default EZVIZ Studio folders. |
+| `CAMDECK_STUDIO_DIR` | Folder the Studio importer reads instead of the default EZVIZ Studio folders. Read by debug builds, and by release builds only when `CAMDECK_HOME` is set. |
 | `CAMDECK_DECODE` | `cpu` forces CPU decode. Any other value or unset leaves the automatic path (GPU D3D11VA when available). `env.ps1` sets `cpu`. |
 | `CAMDECK_LOG` | Log level filter; overrides the `level` in `config.toml`. Default `info`. |
 | `CAMDECK_TOOLS` | Override the shared tools folder. |

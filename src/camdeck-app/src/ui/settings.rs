@@ -1205,6 +1205,18 @@ fn advanced_section(
             },
         );
         theme::settings_divider(ui);
+        let mut mute_talk = state.settings.mute_live_while_talking;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsMuteWhileTalking),
+            Some(i18n::t(Key::SettingsMuteWhileTalkingHint)),
+            &mut mute_talk,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetMuteLiveWhileTalking(mute_talk));
+        }
+        theme::settings_divider(ui);
 
         let current = state.settings.log_level.as_deref();
         theme::settings_row(ui, i18n::t(Key::SettingsLogLevel), None, |ui| {

@@ -589,6 +589,9 @@ impl CameraConfig {
 #[serde(default)]
 pub struct MediaConfig {
     pub decode: DecodeMode,
+    /// Half duplex: mute the talking tile's live audio while talk is on (ADR-0017). Default
+    /// `false`: the talking tile plays its live audio (full duplex, ADR-0054).
+    pub mute_live_while_talking: bool,
 }
 
 /// `dir = None` means `<DataDir>\snapshots`.
@@ -1883,5 +1886,17 @@ time = "06:00"
         let back: Config = toml::from_str(&text).unwrap();
         assert!(back.ui.close_to_tray);
         assert!(back.ui.start_minimized);
+    }
+
+    #[test]
+    fn mute_live_while_talking_defaults_off_and_round_trips() {
+        // Older config files without the key keep full-duplex talk (ADR-0054).
+        let old: Config = toml::from_str("[media]\ndecode = \"auto\"\n").unwrap();
+        assert!(!old.media.mute_live_while_talking);
+
+        let mut cfg = Config::default();
+        cfg.media.mute_live_while_talking = true;
+        let back: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        assert!(back.media.mute_live_while_talking);
     }
 }

@@ -197,10 +197,12 @@ pub enum PlaybackStatus {
 /// Tile audio (ADR-0015): at most one tile plays, every tile starts muted.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioState {
-    /// The one unmuted tile.
+    /// The one unmuted tile: the user's choice, kept while a talk overrides it (ADR-0054).
     pub on: Option<DeviceId>,
     /// Volume per tile in `0.0..=1.0`, for this session only.
     volumes: HashMap<DeviceId, f32>,
+    /// The talking tile the user muted during the current talk; cleared when a talk starts.
+    talk_muted: Option<DeviceId>,
 }
 
 impl AudioState {
@@ -255,6 +257,8 @@ pub struct SettingsView {
     /// Launch Peeper minimised to the tray when Windows start-up runs it.
     pub start_minimized: bool,
     pub decode: DecodeMode,
+    /// Mute the talking tile's live audio while talk is on (half duplex, ADR-0054).
+    pub mute_live_while_talking: bool,
     pub snapshot_dir: Option<PathBuf>,
     /// `None` means the snapshot folder.
     pub record_dir: Option<PathBuf>,
@@ -578,6 +582,8 @@ pub enum Msg {
     /// Replace the HTTP token; the old one stops working at once.
     McpHttpRegenerate,
     SetDecodeMode(DecodeMode),
+    /// Mute the talking tile's live audio while talk is on (ADR-0054).
+    SetMuteLiveWhileTalking(bool),
     SetSnapshotDir(Option<PathBuf>),
     SetRecordDir(Option<PathBuf>),
     SetLogLevel(Option<String>),
@@ -1030,6 +1036,34 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The talk that overrides the user's audio choice now, and whether it is full duplex
+    /// (ADR-0054). A full-duplex talk takes over only once it is talking, so a talk that
+    /// fails while connecting does not blip the audio; a half-duplex talk mutes its tile
+    /// from the start, as in ADR-0017.
+    fn talk_override(&self) -> Option<(&DeviceId, bool)> {
+        let t = self.talk.active()?;
+        if self.settings.mute_live_while_talking {
+            Some((t, false))
+        } else if self.talk.phase(t) == Some(crate::talk::TalkPhase::Talking) {
+            Some((t, true))
+        } else {
+            None
+        }
+    }
+
+    /// Whether `id`'s live audio plays now. Derived every frame from the user's choice and
+    /// the talk, so the end of a talk brings the choice back as it was (ADR-0054):
+    /// - full duplex (default): the talking tile plays, unless muted for this talk, and is
+    ///   the only output;
+    /// - half duplex (`mute_live_while_talking`): the talking tile is muted (ADR-0017).
+    pub fn live_audio_plays(&self, id: &DeviceId) -> bool {
+        match self.talk_override() {
+            Some((t, true)) => t == id && self.audio.talk_muted.as_ref() != Some(id),
+            Some((t, false)) if t == id => false,
+            _ => self.audio.plays(id),
+        }
+    }
+
     pub fn new(dir: &DataDir, config: &Config, layout: Layout) -> AppState {
         let mut s = AppState {
             cameras: config
@@ -1054,6 +1088,7 @@ impl AppState {
                 close_to_tray: config.ui.close_to_tray,
                 start_minimized: config.ui.start_minimized,
                 decode: config.media.decode,
+                mute_live_while_talking: config.media.mute_live_while_talking,
                 snapshot_dir: config.snapshots.dir.clone(),
                 record_dir: config.recordings.dir.clone(),
                 clip_dir: config.recordings.clip_dir.clone(),
@@ -1157,6 +1192,7 @@ impl AppState {
         c.ui.close_to_tray = self.settings.close_to_tray;
         c.ui.start_minimized = self.settings.start_minimized;
         c.media.decode = self.settings.decode;
+        c.media.mute_live_while_talking = self.settings.mute_live_while_talking;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
         c.recordings.dir = self.settings.record_dir.clone();
         c.recordings.clip_dir = self.settings.clip_dir.clone();
@@ -1873,6 +1909,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.audio.plays(&id) {
                 state.audio.on = None;
             }
+            if state.audio.talk_muted.as_ref() == Some(&id) {
+                state.audio.talk_muted = None;
+            }
             state.talk.forget(&id);
             state.quick.forget(&id);
             state.cam_settings.forget(&id);
@@ -1996,6 +2035,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.chosen.get(&id) == Some(&stream) {
                 return Vec::new();
             }
+            tracing::info!(
+                stream = ?stream,
+                quality = ?state.live_quality(&id),
+                eco = state.settings.eco,
+                "live stream chosen"
+            );
             state.chosen.insert(id.clone(), stream.clone());
             vec![Effect::SwitchStream(id, stream)]
         }
@@ -2536,6 +2581,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.decode = mode;
             vec![Effect::SaveConfig]
         }
+        Msg::SetMuteLiveWhileTalking(on) => {
+            if state.settings.mute_live_while_talking == on {
+                return Vec::new();
+            }
+            state.settings.mute_live_while_talking = on;
+            vec![Effect::SaveConfig]
+        }
         Msg::SetSnapshotDir(dir) => {
             state.settings.snapshot_dir = dir;
             vec![Effect::SaveConfig]
@@ -2575,12 +2627,31 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::ToggleAudio(id) => {
-            if state.camera(&id).is_some() {
-                state.audio.on = if state.audio.plays(&id) {
-                    None
-                } else {
-                    Some(id)
-                };
+            // Every speaker click (tile button, fullscreen, shortcut) lands here, so this is
+            // where a talk's override is honoured (ADR-0054). A click changes only what the
+            // button shows now; the saved choice never flips out of sight.
+            if state.camera(&id).is_none() {
+                return Vec::new();
+            }
+            match state.talk_override() {
+                // Full duplex: the talker's button mutes this talk only.
+                Some((t, true)) if *t == id => {
+                    state.audio.talk_muted = match state.audio.talk_muted {
+                        Some(_) => None,
+                        None => Some(id),
+                    };
+                }
+                // Full duplex: every other tile is silenced by the talk; ignore the click.
+                // Half duplex: the talker is muted by the talk; ignore the click.
+                Some((_, true)) => {}
+                Some((t, false)) if *t == id => {}
+                _ => {
+                    state.audio.on = if state.audio.plays(&id) {
+                        None
+                    } else {
+                        Some(id)
+                    };
+                }
             }
             Vec::new()
         }
@@ -2603,7 +2674,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .hold(held)
                 .into_iter()
                 .map(|cmd| match cmd {
-                    crate::talk::TalkCmd::Start(id, seq) => Effect::StartTalk(id, seq),
+                    crate::talk::TalkCmd::Start(id, seq) => {
+                        state.audio.talk_muted = None;
+                        Effect::StartTalk(id, seq)
+                    }
                     crate::talk::TalkCmd::Stop(id) => Effect::StopTalk(id),
                 })
                 .collect()
@@ -5524,6 +5598,28 @@ mod tests {
     }
 
     #[test]
+    fn high_quality_switches_a_smooth_camera_back_to_the_main_stream() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        update(
+            &mut st,
+            Msg::SetLiveQuality(id.clone(), LiveQuality::Smooth),
+        );
+        let fx = update(&mut st, Msg::StreamChosen(id.clone(), StreamId::Sub));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SwitchStream(_, StreamId::Sub)]
+        ));
+        update(&mut st, Msg::SetLiveQuality(id.clone(), LiveQuality::High));
+        let fx = update(&mut st, Msg::StreamChosen(id.clone(), StreamId::Main));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SwitchStream(_, StreamId::Main)]
+        ));
+        assert!(update(&mut st, Msg::StreamChosen(id.clone(), StreamId::Main)).is_empty());
+        assert_eq!(st.chosen.get(&id), Some(&StreamId::Main));
+    }
+    #[test]
     fn preset_names_rename_save_delete_and_roundtrip_config() {
         let id = DeviceId::lan("cam-1");
         let mut st = state_with(&id);
@@ -6314,6 +6410,42 @@ mod tests {
         // The setting is never written to config.toml.
         let toml = serde_json::to_string(&st.to_config()).unwrap();
         assert!(!toml.contains("run_on_startup"), "{toml}");
+    }
+
+    #[test]
+    fn mute_live_while_talking_defaults_off_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert!(
+            !st.settings.mute_live_while_talking,
+            "full duplex by default"
+        );
+        let fx = update(&mut st, Msg::SetMuteLiveWhileTalking(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetMuteLiveWhileTalking(true)).is_empty());
+
+        let cfg = st.to_config();
+        assert!(cfg.media.mute_live_while_talking);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        assert!(
+            AppState::new(&dir, &cfg, Layout::default())
+                .settings
+                .mute_live_while_talking
+        );
+    }
+
+    #[test]
+    fn removing_the_talking_camera_clears_its_talk_mute() {
+        let a = DeviceId::lan("a");
+        let mut st = state_with(&a);
+        update(&mut st, Msg::TalkHold(Some(a.clone())));
+        update(
+            &mut st,
+            Msg::TalkUpdate(a.clone(), 1, crate::talk::TalkUpdate::Talking),
+        );
+        update(&mut st, Msg::ToggleAudio(a.clone()));
+        assert_eq!(st.audio.talk_muted, Some(a.clone()));
+        update(&mut st, Msg::RemoveCamera(a));
+        assert_eq!(st.audio.talk_muted, None);
     }
 
     #[test]

@@ -585,6 +585,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecodeAuto => "Auto",
         Key::SettingsDecodeCpu => "CPU",
         Key::SettingsDecodeTooltip => "Auto prefers GPU; switch to CPU if video glitches.",
+        Key::SettingsMuteWhileTalking => "Mute live audio while talking (reduces echo)",
+        Key::SettingsMuteWhileTalkingHint => {
+            "Off: you hear the camera while you talk. Turn on if the camera hears itself and echoes."
+        }
         Key::SettingsLogLevel => "Log level",
         Key::SettingsLogDefault => "Default",
         Key::SettingsLogRestartTip => "Applies after restart.",
@@ -741,6 +745,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportNoScanner => "Network scan unavailable. Enter IPs manually.",
         Key::ImportLoadFailed => "Could not read EZVIZ Studio data: {error}",
         Key::ImportNotFound => "EZVIZ Studio data not found.",
+        Key::ImportStudioDirHint => {
+            "To import from another folder, set CAMDECK_STUDIO_DIR to it and restart Peeper."
+        }
         Key::ImportEmpty => "No cameras found in EZVIZ Studio.",
         Key::ImportColName => "Name",
         Key::ImportColSerial => "Serial",
