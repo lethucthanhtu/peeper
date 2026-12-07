@@ -564,7 +564,8 @@ impl CloudApi for HttpApi {
                 .iter()
                 .filter(|p| !before.iter().any(|b| b.index == p.index));
             match (added.next(), added.next()) {
-                (Some(p), None) if p.name == name => Ok(p.index),
+                // Exactly one new point is ours even if the cloud normalised its name.
+                (Some(p), None) => Ok(p.index),
                 (None, _) => Err(ApiError::Protocol(
                     "collection saved but getCollection shows no new point".into(),
                 )),

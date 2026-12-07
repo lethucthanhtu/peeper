@@ -386,6 +386,13 @@ impl CloudApi for FakeApi {
                 code: "DV1002".into(),
                 msg: "collection point not found".into(),
             })?;
+            if list.iter().any(|p| p.name == name) {
+                return Err(ApiError::Vendor {
+                    code: "PRESET_AMBIGUOUS".into(),
+                    msg: "several preset points share this name, so the cloud cannot address one"
+                        .into(),
+                });
+            }
             let next_id = list
                 .iter()
                 .map(|p| p.index)

@@ -670,6 +670,16 @@ async fn presets_set_rename_and_remove_flow() {
         .expect("ptz.presets.set with blank name succeeds");
     assert_eq!(default_named, json!({"presetId": "4"}));
 
+    // A second blank name must not collide with the first generated one.
+    let second_default = client
+        .call(
+            m::PTZ_PRESETS_SET,
+            json!({"deviceId": CRUISER_CAM, "name": ""}),
+        )
+        .await
+        .expect("a second blank-name save succeeds");
+    assert_eq!(second_default, json!({"presetId": "5"}));
+
     let list = client
         .call(m::PTZ_PRESETS_LIST, json!({"deviceId": CRUISER_CAM}))
         .await
@@ -681,6 +691,7 @@ async fn presets_set_rename_and_remove_flow() {
             {"id": "2", "name": "Driveway"},
             {"id": "3", "name": "Garden"},
             {"id": "4", "name": "Preset"}
+            ,{"id": "5", "name": "Preset 2"}
         ])
     );
 
@@ -694,15 +705,17 @@ async fn presets_set_rename_and_remove_flow() {
         .expect("ptz.presets.rename succeeds");
     assert!(renamed.is_null());
 
-    // Remove preset 4 and preset 2.
-    let removed = client
-        .call(
-            m::PTZ_PRESETS_REMOVE,
-            json!({"deviceId": CRUISER_CAM, "presetId": "4"}),
-        )
-        .await
-        .expect("ptz.presets.remove succeeds");
-    assert!(removed.is_null());
+    // Remove the two generated presets.
+    for id in ["4", "5"] {
+        let removed = client
+            .call(
+                m::PTZ_PRESETS_REMOVE,
+                json!({"deviceId": CRUISER_CAM, "presetId": id}),
+            )
+            .await
+            .expect("ptz.presets.remove succeeds");
+        assert!(removed.is_null());
+    }
 
     let list = client
         .call(m::PTZ_PRESETS_LIST, json!({"deviceId": CRUISER_CAM}))

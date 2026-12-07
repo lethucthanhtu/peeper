@@ -266,15 +266,26 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
         m::PTZ_PRESETS_SET => {
             let p: PresetSetParams = parse(method, params)?;
             let serial = preset_device(ctx, &p.device_id).await?;
-            let name = p
-                .name
-                .as_deref()
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .unwrap_or("Preset");
+            let given = p.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
+            let name = match given {
+                Some(n) => n.to_string(),
+                // A generated default must not collide with an existing name, because the
+                // cloud addresses points by name and refuses a shared one.
+                None => {
+                    let taken: Vec<String> = ctx
+                        .accounts
+                        .presets(&serial)
+                        .await
+                        .map_err(|e| rpc_err(&e))?
+                        .into_iter()
+                        .map(|p| p.name)
+                        .collect();
+                    free_preset_name(&taken)
+                }
+            };
             let id = ctx
                 .accounts
-                .set_preset(&serial, name)
+                .set_preset(&serial, &name)
                 .await
                 .map_err(|e| rpc_err(&e))?;
             to_json(&PresetSetResult {
@@ -409,6 +420,18 @@ async fn call(ctx: &ImouBridge, method: &str, params: Value) -> Result<Value, Rp
 }
 
 /// Reads the camera's alarm region as an area value.
+/// "Preset", then "Preset 2", "Preset 3", ... whichever is not taken yet.
+fn free_preset_name(taken: &[String]) -> String {
+    let base = "Preset";
+    if !taken.iter().any(|t| t == base) {
+        return base.to_string();
+    }
+    (2u32..)
+        .map(|n| format!("{base} {n}"))
+        .find(|c| !taken.contains(c))
+        .unwrap_or_else(|| base.to_string())
+}
+
 async fn read_area(accounts: &Accounts, serial: &str) -> Result<m::DetectionAreaValue, RpcError> {
     match accounts
         .get_setting(serial, m::SettingKey::DetectionArea)
