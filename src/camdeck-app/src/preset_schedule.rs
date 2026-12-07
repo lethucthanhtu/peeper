@@ -547,13 +547,24 @@ impl EditorRow {
     }
 }
 
+/// Which control in the preset schedule editor should receive keyboard focus next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusTarget {
+    /// First interactive control on open: row 0's Time input, or "Add schedule" when empty.
+    FirstControl,
+    /// The Time input of the row at `usize`.
+    RowTime(usize),
+    /// The "Add schedule" button.
+    AddButton,
+}
+
 /// Pure view-model for editing one camera's preset schedule.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScheduleEditorState {
     pub device: Option<DeviceId>,
     pub enabled: bool,
     pub rows: Vec<EditorRow>,
-    pub focus_first: bool,
+    pub focus_target: Option<FocusTarget>,
 }
 
 impl ScheduleEditorState {
@@ -561,23 +572,29 @@ impl ScheduleEditorState {
         self.device = Some(device);
         self.enabled = schedule.enabled;
         self.rows = schedule.entries.iter().map(EditorRow::from_entry).collect();
-        self.focus_first = true;
+        self.focus_target = Some(FocusTarget::FirstControl);
     }
 
     pub fn clear(&mut self) {
         self.device = None;
         self.enabled = true;
         self.rows.clear();
-        self.focus_first = false;
+        self.focus_target = None;
     }
 
     pub fn add_row(&mut self) {
         self.rows.push(EditorRow::new_default());
+        self.focus_target = Some(FocusTarget::RowTime(self.rows.len() - 1));
     }
 
     pub fn remove_row(&mut self, index: usize) {
         if index < self.rows.len() {
             self.rows.remove(index);
+            self.focus_target = Some(if self.rows.is_empty() {
+                FocusTarget::AddButton
+            } else {
+                FocusTarget::RowTime(index.min(self.rows.len() - 1))
+            });
         }
     }
 
