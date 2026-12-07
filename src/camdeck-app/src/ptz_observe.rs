@@ -2,6 +2,10 @@
 
 use std::time::Duration;
 
+use camdeck_core::traits::{Preset, PtzPosition as CorePosition};
+
+use crate::state::PtzObservation;
+
 /// Pan, tilt, and zoom coordinates reported by ONVIF, when available.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PtzPosition {
@@ -15,8 +19,10 @@ impl PtzPosition {
         Self { pan, tilt, zoom }
     }
 
-    /// Tests whether every axis present in both positions is within `tolerance`.
-    /// At least pan or tilt must be comparable; zoom alone is not a scene location.
+    /// Tests whether two positions describe the same place within `tolerance`.
+    /// A scene axis (pan, tilt) known on one side only never matches: an observation that
+    /// lacks tilt must not match every tilt. At least one scene axis must be compared; zoom
+    /// is compared only when both sides have it and never identifies a scene on its own.
     pub fn matches(self, other: Self, tolerance: f64) -> bool {
         if !tolerance.is_finite() || tolerance < 0.0 {
             return false;
@@ -27,11 +33,15 @@ impl PtzPosition {
             (self.tilt, other.tilt, true),
             (self.zoom, other.zoom, false),
         ] {
-            if let (Some(left), Some(right)) = (left, right) {
-                if !left.is_finite() || !right.is_finite() || (left - right).abs() > tolerance {
-                    return false;
+            match (left, right) {
+                (Some(left), Some(right)) => {
+                    if !left.is_finite() || !right.is_finite() || (left - right).abs() > tolerance {
+                        return false;
+                    }
+                    compared_scene_axis |= scene_axis;
                 }
-                compared_scene_axis |= scene_axis;
+                (Some(_), None) | (None, Some(_)) if scene_axis => return false,
+                _ => {}
             }
         }
         compared_scene_axis
@@ -64,16 +74,22 @@ pub fn preset_tolerance(target: PtzPosition, others: &[PtzPosition]) -> f64 {
     nearest.map_or(0.02, |distance| 0.02_f64.min(0.35 * distance))
 }
 
+/// Distance over the scene axes. `None` when the positions can never match each other
+/// (an axis known on one side only, non-finite values, or no scene axis at all).
 fn scene_distance(left: PtzPosition, right: PtzPosition) -> Option<f64> {
     let mut squared = 0.0;
     let mut count = 0;
     for (left, right) in [(left.pan, right.pan), (left.tilt, right.tilt)] {
-        if let (Some(left), Some(right)) = (left, right) {
-            if !left.is_finite() || !right.is_finite() {
-                return None;
+        match (left, right) {
+            (Some(left), Some(right)) => {
+                if !left.is_finite() || !right.is_finite() {
+                    return None;
+                }
+                squared += (left - right).powi(2);
+                count += 1;
             }
-            squared += (left - right).powi(2);
-            count += 1;
+            (Some(_), None) | (None, Some(_)) => return None,
+            (None, None) => {}
         }
     }
     (count > 0).then(|| squared.sqrt())
@@ -81,11 +97,11 @@ fn scene_distance(left: PtzPosition, right: PtzPosition) -> Option<f64> {
 
 /// Returns the id of the only preset whose saved position matches within `tolerance`.
 /// Returns `None` when nothing matches or several presets do, so a preset is never guessed.
-pub fn matching_preset<'a>(
+pub fn matching_preset(
     observed: PtzPosition,
-    presets: &'a [(String, PtzPosition)],
+    presets: &[(String, PtzPosition)],
     tolerance: f64,
-) -> Option<&'a str> {
+) -> Option<&str> {
     let mut found = None;
     for (id, position) in presets {
         if observed.matches(*position, tolerance) {
@@ -99,35 +115,131 @@ pub fn matching_preset<'a>(
 }
 
 /// Matches with a candidate-specific tolerance that narrows near another preset.
-pub fn matching_preset_nearest<'a>(
+pub fn matching_preset_nearest(
     observed: PtzPosition,
-    presets: &'a [(String, PtzPosition)],
-) -> Option<&'a str> {
+    presets: &[(String, PtzPosition)],
+) -> Option<&str> {
+    let positions: Vec<_> = presets.iter().map(|(_, position)| *position).collect();
+    unique_nearest_match(observed, &positions).map(|index| presets[index].0.as_str())
+}
+
+/// Index of the only position that `observed` matches with its own nearest-neighbour
+/// tolerance. `None` when nothing matches or several do.
+fn unique_nearest_match(observed: PtzPosition, positions: &[PtzPosition]) -> Option<usize> {
     let mut found = None;
-    for (index, (id, position)) in presets.iter().enumerate() {
-        let others: Vec<_> = presets
+    for (index, position) in positions.iter().enumerate() {
+        let others: Vec<_> = positions
             .iter()
             .enumerate()
-            .filter_map(|(other_index, (_, other))| (other_index != index).then_some(*other))
+            .filter_map(|(other_index, other)| (other_index != index).then_some(*other))
             .collect();
         if observed.matches(*position, preset_tolerance(*position, &others)) {
             if found.is_some() {
                 return None;
             }
-            found = Some(id.as_str());
+            found = Some(index);
         }
     }
     found
 }
 
+/// A saved position the device reported with a non-finite axis: it matches nothing, and
+/// `scene_distance` ignores it.
+const UNUSABLE: PtzPosition = PtzPosition::new(Some(f64::NAN), Some(f64::NAN), None);
+
+/// Widens a device position to `f64`; `None` when pan or tilt is not finite.
+/// A non-finite zoom is dropped (zoom never identifies a scene).
+fn widen(position: CorePosition) -> Option<PtzPosition> {
+    let pan = f64::from(position.pan);
+    let tilt = f64::from(position.tilt);
+    let zoom = position.zoom.map(f64::from).filter(|zoom| zoom.is_finite());
+    (pan.is_finite() && tilt.is_finite()).then(|| PtzPosition::new(Some(pan), Some(tilt), zoom))
+}
+
+/// Maps a device position to a saved preset. Presets without a stored position are skipped
+/// (never invent a PresetId). No preset with a position -> Unknown. Exactly one match with
+/// the nearest-preset tolerance -> Preset(id). Nothing or several (ambiguous) -> Elsewhere.
+/// A non-finite observed position carries no information -> Unknown.
+pub fn resolve_preset(observed: CorePosition, presets: &[Preset]) -> PtzObservation {
+    let positioned: Vec<(&Preset, PtzPosition)> = presets
+        .iter()
+        .filter_map(|preset| Some((preset, widen(preset.position?).unwrap_or(UNUSABLE))))
+        .collect();
+    if positioned.is_empty() {
+        return PtzObservation::Unknown;
+    }
+    let Some(observed) = widen(observed) else {
+        return PtzObservation::Unknown;
+    };
+    let positions: Vec<PtzPosition> = positioned.iter().map(|(_, position)| *position).collect();
+    unique_nearest_match(observed, &positions).map_or(PtzObservation::Elsewhere, |index| {
+        PtzObservation::Preset(positioned[index].0.id.clone())
+    })
+}
+
+/// Emits an observation only after two consecutive equal non-Unknown polls, and only when
+/// it differs from the last one emitted. Unknown resets the streak and emits nothing.
+#[derive(Debug, Default)]
+pub struct Stabilizer {
+    pending: Option<PtzObservation>,
+    emitted: Option<PtzObservation>,
+}
+
+impl Stabilizer {
+    pub fn observe(&mut self, obs: PtzObservation) -> Option<PtzObservation> {
+        if obs == PtzObservation::Unknown {
+            self.pending = None;
+            return None;
+        }
+        if self.pending.as_ref() != Some(&obs) {
+            self.pending = Some(obs);
+            return None;
+        }
+        if self.emitted.as_ref() == Some(&obs) {
+            return None;
+        }
+        self.emitted = Some(obs.clone());
+        Some(obs)
+    }
+
+    /// Forget everything (e.g. after Peeper's own move or a reconnect).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use camdeck_core::ids::PresetId;
 
     #[test]
-    fn matches_partial_axes_but_requires_pan_or_tilt() {
-        let one_axis = PtzPosition::new(Some(0.2), None, None);
-        assert!(one_axis.matches(PtzPosition::new(Some(0.21), Some(0.5), None), 0.02));
+    fn partial_axes_never_match_a_full_preset() {
+        let preset = PtzPosition::new(Some(0.21), Some(0.5), None);
+        let pan_only = PtzPosition::new(Some(0.2), None, None);
+        let tilt_only = PtzPosition::new(None, Some(0.5), None);
+        assert!(!pan_only.matches(preset, 0.02));
+        assert!(!preset.matches(pan_only, 0.02));
+        assert!(!tilt_only.matches(preset, 0.02));
+        assert!(!preset.matches(tilt_only, 0.02));
+    }
+
+    #[test]
+    fn missing_tilt_does_not_match_any_tilt() {
+        let pan_only = PtzPosition::new(Some(0.2), None, None);
+        for tilt in [-1.0, 0.0, 0.5, 1.0] {
+            let preset = PtzPosition::new(Some(0.2), Some(tilt), None);
+            assert!(!pan_only.matches(preset, 0.02), "tilt {tilt}");
+        }
+    }
+
+    #[test]
+    fn matches_axes_present_on_both_sides_and_ignores_missing_zoom() {
+        let pan_only = PtzPosition::new(Some(0.2), None, None);
+        assert!(pan_only.matches(PtzPosition::new(Some(0.21), None, Some(0.4)), 0.02));
+        let full = PtzPosition::new(Some(0.2), Some(0.5), Some(0.3));
+        assert!(full.matches(PtzPosition::new(Some(0.21), Some(0.5), None), 0.02));
+        assert!(!full.matches(PtzPosition::new(Some(0.2), Some(0.5), Some(0.5)), 0.02));
         assert!(
             !PtzPosition::new(None, None, Some(0.2))
                 .matches(PtzPosition::new(None, None, Some(0.2)), 0.02)
@@ -194,10 +306,20 @@ mod tests {
     }
 
     #[test]
+    fn presets_that_can_never_match_do_not_shrink_the_tolerance() {
+        let target = PtzPosition::new(Some(0.0), Some(0.0), None);
+        let pan_only_neighbour = PtzPosition::new(Some(0.04), None, None);
+        assert_eq!(preset_tolerance(target, &[pan_only_neighbour]), 0.02);
+    }
+
+    #[test]
     fn nearest_tolerance_does_not_alias_close_presets() {
         let presets = vec![
             ("a".to_owned(), PtzPosition::new(Some(0.0), Some(0.0), None)),
-            ("b".to_owned(), PtzPosition::new(Some(0.04), Some(0.0), None)),
+            (
+                "b".to_owned(),
+                PtzPosition::new(Some(0.04), Some(0.0), None),
+            ),
         ];
         assert_eq!(
             matching_preset_nearest(PtzPosition::new(Some(0.0), Some(0.0), None), &presets),
@@ -207,5 +329,165 @@ mod tests {
             matching_preset_nearest(PtzPosition::new(Some(0.02), Some(0.0), None), &presets),
             None
         );
+    }
+
+    fn core_preset(id: &str, position: Option<(f32, f32)>) -> Preset {
+        Preset {
+            id: PresetId::new(id),
+            name: format!("preset {id}"),
+            position: position.map(|(pan, tilt)| CorePosition {
+                pan,
+                tilt,
+                zoom: None,
+            }),
+        }
+    }
+
+    fn at(pan: f32, tilt: f32) -> CorePosition {
+        CorePosition {
+            pan,
+            tilt,
+            zoom: None,
+        }
+    }
+
+    fn preset_obs(id: &str) -> PtzObservation {
+        PtzObservation::Preset(PresetId::new(id))
+    }
+
+    #[test]
+    fn resolves_exact_and_near_position() {
+        let presets = [
+            core_preset("1", Some((0.1, 0.2))),
+            core_preset("2", Some((0.8, -0.4))),
+        ];
+        assert_eq!(resolve_preset(at(0.1, 0.2), &presets), preset_obs("1"));
+        assert_eq!(resolve_preset(at(0.8, -0.41), &presets), preset_obs("2"));
+    }
+
+    #[test]
+    fn outside_tolerance_is_elsewhere() {
+        let presets = [core_preset("1", Some((0.1, 0.2)))];
+        assert_eq!(
+            resolve_preset(at(0.1, 0.3), &presets),
+            PtzObservation::Elsewhere
+        );
+        assert_eq!(
+            resolve_preset(at(0.5, 0.2), &presets),
+            PtzObservation::Elsewhere
+        );
+    }
+
+    #[test]
+    fn ambiguous_close_presets_never_guess() {
+        let same_spot = [
+            core_preset("1", Some((0.3, 0.3))),
+            core_preset("2", Some((0.3, 0.3))),
+        ];
+        assert_eq!(
+            resolve_preset(at(0.3, 0.3), &same_spot),
+            PtzObservation::Elsewhere
+        );
+        let close = [
+            core_preset("1", Some((0.0, 0.0))),
+            core_preset("2", Some((0.04, 0.0))),
+        ];
+        assert_eq!(resolve_preset(at(0.0, 0.0), &close), preset_obs("1"));
+        assert_eq!(
+            resolve_preset(at(0.02, 0.0), &close),
+            PtzObservation::Elsewhere
+        );
+    }
+
+    #[test]
+    fn sparse_tokens_not_aliased() {
+        let presets = [
+            core_preset("3", None),
+            core_preset("7", Some((0.5, 0.5))),
+            core_preset("9", None),
+        ];
+        assert_eq!(resolve_preset(at(0.5, 0.5), &presets), preset_obs("7"));
+        assert_eq!(
+            resolve_preset(at(0.0, 0.0), &presets),
+            PtzObservation::Elsewhere
+        );
+        let none_positioned = [core_preset("3", None), core_preset("7", None)];
+        assert_eq!(
+            resolve_preset(at(0.5, 0.5), &none_positioned),
+            PtzObservation::Unknown
+        );
+        assert_eq!(resolve_preset(at(0.5, 0.5), &[]), PtzObservation::Unknown);
+    }
+
+    #[test]
+    fn non_finite_positions_never_match() {
+        let presets = [core_preset("1", Some((0.1, 0.2)))];
+        assert_eq!(
+            resolve_preset(at(f32::NAN, 0.2), &presets),
+            PtzObservation::Unknown
+        );
+        let broken = [core_preset("1", Some((f32::INFINITY, 0.2)))];
+        assert_eq!(
+            resolve_preset(at(0.1, 0.2), &broken),
+            PtzObservation::Elsewhere
+        );
+    }
+
+    #[test]
+    fn zoom_is_compared_only_when_both_sides_have_it() {
+        let mut preset = core_preset("1", Some((0.1, 0.2)));
+        preset.position.as_mut().unwrap().zoom = Some(0.5);
+        let presets = [preset];
+        let zoomed = |zoom| CorePosition {
+            pan: 0.1,
+            tilt: 0.2,
+            zoom,
+        };
+        assert_eq!(resolve_preset(zoomed(None), &presets), preset_obs("1"));
+        assert_eq!(resolve_preset(zoomed(Some(0.5)), &presets), preset_obs("1"));
+        assert_eq!(
+            resolve_preset(zoomed(Some(0.9)), &presets),
+            PtzObservation::Elsewhere
+        );
+    }
+
+    #[test]
+    fn needs_two_matching_polls() {
+        let mut stabilizer = Stabilizer::default();
+        assert_eq!(stabilizer.observe(preset_obs("1")), None);
+        assert_eq!(stabilizer.observe(preset_obs("1")), Some(preset_obs("1")));
+        // Already emitted: a third equal poll stays quiet.
+        assert_eq!(stabilizer.observe(preset_obs("1")), None);
+        // A flip needs its own two polls.
+        assert_eq!(stabilizer.observe(PtzObservation::Elsewhere), None);
+        assert_eq!(stabilizer.observe(preset_obs("1")), None);
+        assert_eq!(stabilizer.observe(PtzObservation::Elsewhere), None);
+        assert_eq!(
+            stabilizer.observe(PtzObservation::Elsewhere),
+            Some(PtzObservation::Elsewhere)
+        );
+    }
+
+    #[test]
+    fn unknown_resets_the_streak_and_emits_nothing() {
+        let mut stabilizer = Stabilizer::default();
+        assert_eq!(stabilizer.observe(preset_obs("1")), None);
+        assert_eq!(stabilizer.observe(PtzObservation::Unknown), None);
+        assert_eq!(stabilizer.observe(preset_obs("1")), None);
+        assert_eq!(stabilizer.observe(preset_obs("1")), Some(preset_obs("1")));
+        assert_eq!(stabilizer.observe(PtzObservation::Unknown), None);
+        assert_eq!(stabilizer.observe(PtzObservation::Unknown), None);
+    }
+
+    #[test]
+    fn reset_forgets_the_streak_and_the_last_emission() {
+        let mut stabilizer = Stabilizer::default();
+        assert_eq!(stabilizer.observe(preset_obs("1")), None);
+        stabilizer.reset();
+        assert_eq!(stabilizer.observe(preset_obs("1")), None);
+        assert_eq!(stabilizer.observe(preset_obs("1")), Some(preset_obs("1")));
+        stabilizer.reset();
+        assert_eq!(stabilizer.observe(preset_obs("1")), None);
+        assert_eq!(stabilizer.observe(preset_obs("1")), Some(preset_obs("1")));
     }
 }
