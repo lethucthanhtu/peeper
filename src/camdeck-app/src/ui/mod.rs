@@ -1695,7 +1695,6 @@ fn dialog(
         Dialog::PresetSchedule(device) => {
             let target = preset_schedule::sync_open_device(
                 state,
-                Some(tiles),
                 device,
                 &mut dialogs_state.preset_schedule,
             );
@@ -1707,9 +1706,7 @@ fn dialog(
                 popups,
                 spec,
                 &mut dialogs_state.preset_schedule,
-                |ui, mem| {
-                    preset_schedule::show_body_with_tiles(ui, state, Some(tiles), &target, mem, now)
-                },
+                |ui, mem| preset_schedule::show_body_outcome(ui, state, &target, mem, now),
                 |ui, mem, body| preset_schedule::show_footer_outcome(ui, &target, mem, body),
             );
             if let Some(m) = out.value {

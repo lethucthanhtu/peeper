@@ -665,10 +665,9 @@ fn preset_schedule_weekday_buttons_size_spacing_keyboard_and_accesskit() {
         .with_context_setup(install_app_look)
         .build_ui_state(
             |ui, hs: &mut Hs| {
-                let body = camdeck_app::ui::preset_schedule::show_body_with_tiles(
+                let body = camdeck_app::ui::preset_schedule::show_body_outcome(
                     ui,
                     &hs.state,
-                    None,
                     &hs.device,
                     &mut hs.mem,
                     Some((Weekday::Mon, 8 * 60)),
@@ -761,38 +760,6 @@ fn preset_schedule_weekday_buttons_size_spacing_keyboard_and_accesskit() {
 
 #[test]
 fn preset_schedule_dedupes_linked_cameras_and_binds_preset_provider() {
-    struct LinkedTiles {
-        serials: Vec<(DeviceId, &'static str)>,
-        preset_caps: Vec<DeviceId>,
-    }
-
-    impl TileSource for LinkedTiles {
-        fn view(&self, _id: &DeviceId) -> Option<TileView> {
-            None
-        }
-        fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
-            None
-        }
-        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
-        fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
-        fn capabilities(&self, id: &DeviceId) -> Option<Capabilities> {
-            let mut caps = Capabilities::default();
-            if self.preset_caps.contains(id) {
-                caps.ptz = Some(camdeck_core::caps::PtzCaps {
-                    presets: true,
-                    ..Default::default()
-                });
-            }
-            Some(caps)
-        }
-        fn serial(&self, id: &DeviceId) -> Option<String> {
-            self.serials
-                .iter()
-                .find(|(d, _)| d == id)
-                .map(|(_, s)| (*s).to_owned())
-        }
-    }
-
     let _restore = setup_english_dark();
     let home = tempfile::tempdir().expect("tempdir");
     let lan_a = DeviceId::lan("cam1");
@@ -841,25 +808,31 @@ fn preset_schedule_dedupes_linked_cameras_and_binds_preset_provider() {
         ),
     );
 
-    let tiles = LinkedTiles {
-        serials: vec![
-            (lan_a.clone(), "CS-H8c-R100-AAAA1111"),
-            (cloud_a.clone(), "AAAA1111"),
-            (lan_b.clone(), "BBBB2222"),
-            (cloud_b.clone(), "BBBB2222"),
-            (cloud_c.clone(), "CCCC3333"),
-        ],
-        preset_caps: vec![lan_a.clone(), lan_b.clone()],
-    };
+    // Linked twins share a hardware serial in the name book (the same serials live tiles report).
+    for (id, serial) in [
+        (&lan_a, "CS-H8c-R100-AAAA1111"),
+        (&cloud_a, "AAAA1111"),
+        (&lan_b, "BBBB2222"),
+        (&cloud_b, "BBBB2222"),
+        (&cloud_c, "CCCC3333"),
+    ] {
+        state.names.insert(
+            id.clone(),
+            camdeck_app::names::VendorInfo {
+                name: None,
+                model: None,
+                serial: Some(serial.into()),
+            },
+        );
+    }
 
-    // Even if opened with the linked cloud twin ID, canonical_device binds to the preset-capable
-    // LAN provider and the Cameras list shows 3 physical entries instead of 5.
-    let target = camdeck_app::ui::preset_schedule::canonical_device(&state, Some(&tiles), &cloud_a);
+    // Even if opened with the linked cloud twin ID, canonical_device binds to the LAN twin that
+    // holds the presets, and the Cameras list shows 3 physical entries instead of 5.
+    let target = camdeck_app::ui::preset_schedule::canonical_device(&state, &cloud_a);
     assert_eq!(target, lan_a);
 
     struct Hs {
         state: AppState,
-        tiles: LinkedTiles,
         device: DeviceId,
         mem: ScheduleEditorState,
         emitted: Vec<Msg>,
@@ -874,10 +847,9 @@ fn preset_schedule_dedupes_linked_cameras_and_binds_preset_provider() {
         .with_context_setup(install_app_look)
         .build_ui_state(
             |ui, hs: &mut Hs| {
-                let body = camdeck_app::ui::preset_schedule::show_body_with_tiles(
+                let body = camdeck_app::ui::preset_schedule::show_body_outcome(
                     ui,
                     &hs.state,
-                    Some(&hs.tiles),
                     &hs.device,
                     &mut hs.mem,
                     Some((Weekday::Mon, 8 * 60)),
@@ -892,7 +864,6 @@ fn preset_schedule_dedupes_linked_cameras_and_binds_preset_provider() {
             },
             Hs {
                 state,
-                tiles,
                 device: target.clone(),
                 mem,
                 emitted: Vec::new(),
@@ -960,10 +931,9 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
         .with_context_setup(install_app_look)
         .build_ui_state(
             |ui, hs: &mut Hs| {
-                let body = camdeck_app::ui::preset_schedule::show_body_with_tiles(
+                let body = camdeck_app::ui::preset_schedule::show_body_outcome(
                     ui,
                     &hs.state,
-                    None,
                     &hs.device,
                     &mut hs.mem,
                     Some((Weekday::Mon, 8 * 60)),
@@ -1075,6 +1045,29 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
     assert!(
         harness.state().emitted.is_empty(),
         "Enter on invalid Time must not emit SavePresetSchedule"
+    );
+
+    // Enter adds an assertive Alert node, so screen readers announce why nothing was saved.
+    let alert_text = i18n::preset_schedule_save_blocked(err_text);
+    let alert_id = {
+        let alert = harness.get_by_role_and_label(Role::Alert, &alert_text);
+        assert_eq!(alert.accesskit_node().live(), Live::Assertive);
+        alert.accesskit_node().id()
+    };
+    // A second Enter replaces it with a fresh node, which is announced again.
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(2);
+    let alert = harness.get_by_role_and_label(Role::Alert, &alert_text);
+    assert_eq!(alert.accesskit_node().live(), Live::Assertive);
+    assert_ne!(
+        alert.accesskit_node().id(),
+        alert_id,
+        "each invalid Enter must create a new alert node"
+    );
+    assert_eq!(
+        harness.get_by_label(err_text).accesskit_node().live(),
+        Live::Polite,
+        "the inline complaint stays polite"
     );
 
     // Removing the only row returns focus to "Add schedule".

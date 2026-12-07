@@ -1300,56 +1300,95 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    /// The preset schedule saved for `id` (or, if absent on `id`, the first saved schedule on a
-    /// linked twin of the same physical camera), or an empty enabled schedule when absent.
-    pub fn preset_schedule_for(&self, id: &DeviceId) -> CameraPresetSchedule {
-        if let Some(s) = self.settings.preset_schedules.get(id.as_str()) {
-            return s.clone();
-        }
-        for twin in self.linked_twins(id) {
-            if let Some(s) = self.settings.preset_schedules.get(twin.as_str()) {
-                return s.clone();
-            }
-        }
-        CameraPresetSchedule::default()
+    /// The one canonical device of a physical camera group, shared by the schedule dialog, the
+    /// ticker, the PTZ observer and save-time cleanup so they never disagree on which twin owns
+    /// the schedule. Ranks, highest first:
+    /// 1. a member with loaded presets (the device "Run now" and the ticker move),
+    /// 2. a LAN camera over a cloud bridge device,
+    /// 3. a member that already holds a saved schedule,
+    /// 4. list order.
+    pub fn schedule_canonical(&self, members: &[DeviceId]) -> Option<DeviceId> {
+        members
+            .iter()
+            .enumerate()
+            .max_by_key(|(idx, id)| {
+                (
+                    self.presets.get(*id).is_some_and(|p| !p.is_empty()),
+                    !id.is_bridge(),
+                    self.settings.preset_schedules.contains_key(id.as_str()),
+                    std::cmp::Reverse(*idx),
+                )
+            })
+            .map(|(_, id)| id.clone())
     }
 
-    /// Effective preset schedules deduplicated to at most one entry per physical camera group so
-    /// the background ticker never fires two schedules for the same physical device.
-    ///
-    /// When a group holds a schedule on a linked twin (e.g. a cloud twin saved before the LAN
-    /// camera appeared), it is mapped onto the group's canonical provider (preferring loaded
-    /// presets, then LAN over bridge, then a saved schedule, then list order).
+    /// The physical camera group holding `id` (just `id` when it has no linked twin) and its
+    /// canonical device.
+    pub fn schedule_group(&self, id: &DeviceId) -> (DeviceId, Vec<DeviceId>) {
+        let members = self
+            .physical_camera_groups()
+            .into_iter()
+            .find(|g| g.contains(id))
+            .unwrap_or_else(|| vec![id.clone()]);
+        let canonical = self
+            .schedule_canonical(&members)
+            .unwrap_or_else(|| id.clone());
+        (canonical, members)
+    }
+
+    /// The schedule of one physical camera group. The canonical device's saved schedule comes
+    /// first, and rows saved on linked twins that it does not already hold are appended, so two
+    /// twins with different schedules lose nothing: the dialog shows every row and the next save
+    /// stores them all on the canonical device. The master switch is the first saved one's.
+    pub fn group_preset_schedule(
+        &self,
+        canonical: &DeviceId,
+        members: &[DeviceId],
+    ) -> CameraPresetSchedule {
+        let saved = std::iter::once(canonical)
+            .chain(members.iter().filter(|m| *m != canonical))
+            .filter_map(|m| self.settings.preset_schedules.get(m.as_str()));
+        let mut out: Option<CameraPresetSchedule> = None;
+        for s in saved {
+            match out.as_mut() {
+                None => out = Some(s.clone()),
+                Some(acc) => {
+                    for e in &s.entries {
+                        if !acc.entries.contains(e) {
+                            acc.entries.push(e.clone());
+                        }
+                    }
+                }
+            }
+        }
+        out.unwrap_or_default()
+    }
+
+    /// The preset schedule of the physical camera `id` belongs to (merged across linked twins),
+    /// or an empty enabled schedule when none is saved.
+    pub fn preset_schedule_for(&self, id: &DeviceId) -> CameraPresetSchedule {
+        let (canonical, members) = self.schedule_group(id);
+        self.group_preset_schedule(&canonical, &members)
+    }
+
+    /// Effective preset schedules deduplicated to at most one entry per physical camera group,
+    /// keyed by the group's [`Self::schedule_canonical`] device, so the background ticker never
+    /// fires two schedules for the same physical device. A schedule saved on a linked twin (e.g.
+    /// a cloud twin saved before the LAN camera appeared) runs on the canonical device.
     pub fn effective_preset_schedules(&self) -> BTreeMap<String, CameraPresetSchedule> {
         let mut out = BTreeMap::new();
         for group in self.physical_camera_groups() {
-            let Some(canonical) = group
+            if !group
                 .iter()
-                .enumerate()
-                .max_by_key(|(idx, id)| {
-                    (
-                        self.presets.get(id).is_some_and(|p| !p.is_empty()),
-                        !id.is_bridge(),
-                        self.settings.preset_schedules.contains_key(id.as_str()),
-                        std::cmp::Reverse(*idx),
-                    )
-                })
-                .map(|(_, id)| id)
-            else {
+                .any(|m| self.settings.preset_schedules.contains_key(m.as_str()))
+            {
+                continue;
+            }
+            let Some(canonical) = self.schedule_canonical(&group) else {
                 continue;
             };
-            let sched = self
-                .settings
-                .preset_schedules
-                .get(canonical.as_str())
-                .or_else(|| {
-                    group
-                        .iter()
-                        .find_map(|m| self.settings.preset_schedules.get(m.as_str()))
-                });
-            if let Some(s) = sched {
-                out.insert(canonical.as_str().to_owned(), s.clone());
-            }
+            let sched = self.group_preset_schedule(&canonical, &group);
+            out.insert(canonical.as_str().to_owned(), sched);
         }
         out
     }
@@ -3991,6 +4030,48 @@ mod tests {
             },
         );
         assert!(st.settings.preset_schedules.contains_key(lan.as_str()));
+        assert!(!st.settings.preset_schedules.contains_key(cloud.as_str()));
+    }
+
+    #[test]
+    fn twins_with_different_schedules_merge_instead_of_losing_one_on_save() {
+        let (mut st, lan, cloud) = linked_twins_state("CS-H8c-R100-AB12CD34", "ab12cd34");
+        schedule_at_07(&lan, &mut st);
+        schedule_at_07(&cloud, &mut st);
+        // The cloud twin's copy differs: it also holds an 18:00 row for preset 2.
+        {
+            use camdeck_config::model::ScheduleTime;
+            let cloud_sched = st
+                .settings
+                .preset_schedules
+                .get_mut(cloud.as_str())
+                .unwrap();
+            let mut evening = cloud_sched.entries[0].clone();
+            evening.time = ScheduleTime::new(18, 0).unwrap();
+            evening.preset = 2;
+            cloud_sched.entries.push(evening);
+        }
+        let merged = st.preset_schedule_for(&cloud);
+        assert_eq!(
+            merged.entries.len(),
+            2,
+            "identical rows dedupe, distinct rows are kept"
+        );
+        assert_eq!(
+            merged.entries[0].preset, 1,
+            "the canonical camera's rows come first"
+        );
+        assert_eq!(merged.entries[1].preset, 2);
+        assert_eq!(st.effective_preset_schedules()[lan.as_str()], merged);
+        // Saving what the editor shows keeps every row before the twin entry is removed.
+        let _ = update(
+            &mut st,
+            Msg::SavePresetSchedule {
+                device: lan.clone(),
+                schedule: merged.clone(),
+            },
+        );
+        assert_eq!(st.settings.preset_schedules[lan.as_str()], merged);
         assert!(!st.settings.preset_schedules.contains_key(cloud.as_str()));
     }
 

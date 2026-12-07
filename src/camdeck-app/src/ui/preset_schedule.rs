@@ -13,11 +13,10 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
 
-use camdeck_config::model::{CameraPresetSchedule, Weekday};
+use camdeck_config::model::Weekday;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::Preset;
 
-use super::TileSource;
 use super::icons::{self, Icon};
 use super::ptz::resolve_preset_name;
 use super::theme::{self, ButtonKind, DialogAction, Palette, radius, size, space, text};
@@ -28,7 +27,6 @@ use crate::preset_schedule::{
     next_run, resolve_preset_id, shadowed_days,
 };
 use crate::state::{AppState, Msg, PtzCmd};
-use crate::wiring::{group_by_serial, normalize_serial};
 
 /// Weekday toggle buttons meet the UI DNA 28 x 28 minimum hit target with the standard 4 px gap.
 const DAY_BTN_W: f32 = size::BUTTON_H_SM;
@@ -171,25 +169,6 @@ fn next_run_line(
     })
 }
 
-/// Effective saved schedule for a physical camera group whose canonical id is `primary`:
-/// reads `primary` first, falling back to any linked twin in `members` so schedules stored
-/// under a cloud twin before a LAN twin appeared stay visible and migrate cleanly on save.
-fn group_schedule_for_members(
-    state: &AppState,
-    primary: &DeviceId,
-    members: &[DeviceId],
-) -> CameraPresetSchedule {
-    if let Some(s) = state.settings.preset_schedules.get(primary.as_str()) {
-        return s.clone();
-    }
-    for m in members {
-        if let Some(s) = state.settings.preset_schedules.get(m.as_str()) {
-            return s.clone();
-        }
-    }
-    CameraPresetSchedule::default()
-}
-
 /// What a camera's row in the column shows: how many schedules it has and whether they are on.
 /// The physical camera being edited reads from the editor, the others from the group's saved state.
 fn camera_summary_for_group(
@@ -201,7 +180,7 @@ fn camera_summary_for_group(
     if mem.device.as_ref().is_some_and(|d| members.contains(d)) {
         return (mem.rows.len(), mem.enabled && !mem.rows.is_empty());
     }
-    let s = group_schedule_for_members(state, primary, members);
+    let s = state.group_preset_schedule(primary, members);
     (s.entries.len(), s.enabled && !s.entries.is_empty())
 }
 
@@ -282,64 +261,19 @@ fn first_invalid_reason(rows: &[EditorRow]) -> Option<&'static str> {
     None
 }
 
-/// The normalised hardware serial of `id`, from live tiles first and `state.names` as fallback.
-/// Empty or whitespace-only serials are treated as absent so `Some("")` never blocks the fallback.
-fn device_serial(
-    state: &AppState,
-    tiles: Option<&dyn TileSource>,
-    id: &DeviceId,
-) -> Option<String> {
-    normalize_serial(tiles.and_then(|t| t.serial(id)).as_deref())
-        .or_else(|| normalize_serial(state.names.get(id).and_then(|v| v.serial.as_deref())))
-}
-
 /// Whether `id` has loaded presets in `state.presets`.
 fn device_has_loaded_presets(state: &AppState, id: &DeviceId) -> bool {
     state.presets.get(id).is_some_and(|p| !p.is_empty())
 }
 
-/// Whether `id` advertises preset capability via live tiles.
-fn device_advertises_presets(tiles: Option<&dyn TileSource>, id: &DeviceId) -> bool {
-    tiles
-        .and_then(|t| t.capabilities(id))
-        .and_then(|c| c.ptz)
-        .is_some_and(|p| p.presets)
-}
-
-/// Groups configured cameras by physical device using unambiguous serial matching.
-fn physical_camera_groups(state: &AppState, tiles: Option<&dyn TileSource>) -> Vec<Vec<DeviceId>> {
-    let entries: Vec<(DeviceId, Option<String>)> = state
-        .cameras
-        .iter()
-        .map(|cam| (cam.id.clone(), device_serial(state, tiles, &cam.id)))
-        .collect();
-    group_by_serial(&entries)
-}
-
-/// Picks the canonical provider for one physical camera group:
-/// 1. Prefer a provider that already holds loaded presets in `state.presets`.
-/// 2. Prefer a provider advertising preset capability.
-/// 3. Prefer the LAN tile over a cloud bridge (matches `hidden_bridge_cameras` and `Tiles::preset_device`).
-/// 4. Prefer an entry that already holds a saved schedule.
-/// 5. Keep list order on ties.
-fn pick_group_provider(
-    state: &AppState,
-    tiles: Option<&dyn TileSource>,
-    members: &[DeviceId],
-) -> Option<DeviceId> {
-    members
-        .iter()
-        .enumerate()
-        .max_by_key(|(idx, id)| {
-            (
-                device_has_loaded_presets(state, id),
-                device_advertises_presets(tiles, id),
-                !id.is_bridge(),
-                state.settings.preset_schedules.contains_key(id.as_str()),
-                std::cmp::Reverse(*idx),
-            )
-        })
-        .map(|(_, id)| id.clone())
+/// Each physical camera group with its canonical device, from [`AppState::schedule_canonical`]:
+/// the same choice the ticker, the PTZ observer and save-time cleanup make.
+fn canonical_groups(state: &AppState) -> Vec<(DeviceId, Vec<DeviceId>)> {
+    state
+        .physical_camera_groups()
+        .into_iter()
+        .filter_map(|members| Some((state.schedule_canonical(&members)?, members)))
+        .collect()
 }
 
 /// Preset data for one physical camera group, read from the device that owns it.
@@ -378,48 +312,33 @@ fn group_presets<'a>(
     }
 }
 
-/// The deduplicated physical camera ids, in list order, each bound to its canonical provider.
-pub fn camera_ids_with_tiles(state: &AppState, tiles: Option<&dyn TileSource>) -> Vec<DeviceId> {
-    physical_camera_groups(state, tiles)
+/// The deduplicated physical camera ids, in list order, each its group's canonical device.
+pub fn camera_ids(state: &AppState) -> Vec<DeviceId> {
+    canonical_groups(state)
         .into_iter()
-        .filter_map(|members| pick_group_provider(state, tiles, &members))
+        .map(|(c, _)| c)
         .collect()
 }
 
-/// Resolves `device` to the canonical provider of its physical camera group (for example,
-/// mapping a linked cloud twin to its preset-capable LAN tile).
-pub fn canonical_device(
-    state: &AppState,
-    tiles: Option<&dyn TileSource>,
-    device: &DeviceId,
-) -> DeviceId {
-    physical_camera_groups(state, tiles)
-        .into_iter()
-        .find(|members| members.contains(device))
-        .and_then(|members| pick_group_provider(state, tiles, &members))
-        .unwrap_or_else(|| device.clone())
+/// Resolves `device` to the canonical device of its physical camera group (for example, mapping
+/// a linked cloud twin to its preset-holding LAN camera). Same as [`AppState::schedule_group`].
+pub fn canonical_device(state: &AppState, device: &DeviceId) -> DeviceId {
+    state.schedule_group(device).0
 }
 
 /// Synchronizes `mem` with the open `Dialog::PresetSchedule(dialog_device)` and returns the
 /// active device id for this frame:
-/// - Loads the physical group's schedule (falling back to a linked twin's saved schedule when the
-///   canonical provider has none yet) so switching to a LAN twin never hides an existing cloud
-///   schedule.
-/// - While `mem.is_dirty()`, keeps the open device id stable if a background capability change
-///   updates `pick_group_provider` within the same physical group, so unsaved edits are never
-///   discarded or re-keyed mid-edit.
+/// - Loads the physical group's schedule (merged across linked twins, see
+///   [`AppState::group_preset_schedule`]) so switching to a LAN twin never hides an existing
+///   cloud schedule.
+/// - While `mem.is_dirty()`, keeps the open device id stable if newly loaded presets change the
+///   group's canonical device, so unsaved edits are never discarded or re-keyed mid-edit.
 pub fn sync_open_device(
     state: &AppState,
-    tiles: Option<&dyn TileSource>,
     dialog_device: &DeviceId,
     mem: &mut ScheduleEditorState,
 ) -> DeviceId {
-    let members = physical_camera_groups(state, tiles)
-        .into_iter()
-        .find(|m| m.contains(dialog_device))
-        .unwrap_or_else(|| vec![dialog_device.clone()]);
-    let canonical =
-        pick_group_provider(state, tiles, &members).unwrap_or_else(|| dialog_device.clone());
+    let (canonical, members) = state.schedule_group(dialog_device);
     if let Some(open_dev) = mem.device.clone()
         && members.contains(&open_dev)
     {
@@ -427,15 +346,15 @@ pub fn sync_open_device(
             return open_dev;
         }
         if open_dev != canonical {
-            // Re-target cleanly without moving keyboard focus when capabilities settle.
+            // Re-target cleanly without moving keyboard focus when presets settle.
             let prev_focus = mem.focus_target;
-            let sched = group_schedule_for_members(state, &canonical, &members);
+            let sched = state.group_preset_schedule(&canonical, &members);
             mem.load(canonical.clone(), &sched);
             mem.focus_target = prev_focus;
         }
         return canonical;
     }
-    let sched = group_schedule_for_members(state, &canonical, &members);
+    let sched = state.group_preset_schedule(&canonical, &members);
     mem.load(canonical.clone(), &sched);
     canonical
 }
@@ -550,12 +469,6 @@ fn camera_row(
     } else {
         resp
     }
-}
-
-/// The deduplicated ids of every physical camera, in list order (using `state.names`).
-#[cfg(test)]
-fn camera_ids(state: &AppState) -> Vec<DeviceId> {
-    camera_ids_with_tiles(state, None)
 }
 
 /// The left column: one entry per physical camera, the open one picked.
@@ -933,14 +846,14 @@ fn flag_invalid(ui: &egui::Ui, resp: &egui::Response) {
 
 /// One schedule, 36 px high on one line: switch, time, preset, weekdays, run now and remove. When
 /// the row is too narrow for that the weekday buttons drop to a second line inside the same card.
-/// Complaints follow below.
+/// Complaints follow below. `blocked` is why the schedule cannot be saved (`None` when it can).
 #[allow(clippy::too_many_arguments)]
 fn schedule_row(
     ui: &mut egui::Ui,
     idx: usize,
     row: &mut EditorRow,
     focus_target: &mut Option<FocusTarget>,
-    can_save: bool,
+    blocked: Option<&'static str>,
     field_enter: &mut bool,
     shadowed: Option<[bool; 7]>,
     presets: Option<&[Preset]>,
@@ -948,6 +861,7 @@ fn schedule_row(
 ) -> Option<RowAction> {
     let p = theme::palette();
     let mut action = None;
+    let can_save = blocked.is_none();
     let row_valid = row.is_valid();
     let border = if !row_valid {
         p.danger
@@ -1143,10 +1057,17 @@ fn schedule_row(
                         ui.add_space(space::XS);
                     }
 
-                    let error_live = if invalid_enter {
-                        Live::Assertive
+                    // Enter on an unsaveable row adds an assertive alert node; every further
+                    // attempt replaces it with a fresh node so screen readers announce it again.
+                    let alert_key = ui.make_persistent_id(("enter_alert", idx));
+                    let attempts = if time_ok && can_save {
+                        ui.data_mut(|d| d.remove::<u32>(alert_key));
+                        0
                     } else {
-                        Live::Polite
+                        let n = ui.data(|d| d.get_temp::<u32>(alert_key)).unwrap_or(0);
+                        let n = n + u32::from(invalid_enter);
+                        ui.data_mut(|d| d.insert_temp(alert_key, n));
+                        n
                     };
                     let complaints = [
                         (!time_ok, Key::PresetScheduleInvalidTime),
@@ -1165,10 +1086,26 @@ fn schedule_row(
                                         .color(p.danger),
                                 );
                                 ui.ctx().accesskit_node_builder(lbl.id, |node| {
-                                    node.set_live(error_live);
+                                    node.set_live(Live::Polite);
                                 });
                             });
                         }
+                    }
+                    let alert = first_invalid_reason(std::slice::from_ref(row)).or(blocked);
+                    if attempts > 0
+                        && let Some(reason) = alert
+                    {
+                        ui.add_space(space::XS);
+                        ui.push_id(("enter_alert", attempts), |ui| {
+                            let message = i18n::preset_schedule_save_blocked(reason);
+                            let lbl = ui
+                                .label(RichText::new(&message).size(text::CAPTION).color(p.danger));
+                            ui.ctx().accesskit_node_builder(lbl.id, |node| {
+                                node.set_role(egui::accesskit::Role::Alert);
+                                node.set_label(message);
+                                node.set_live(Live::Assertive);
+                            });
+                        });
                     }
                     if let Some(days) = shadowed {
                         ui.add_space(space::XS);
@@ -1269,7 +1206,7 @@ fn editor_pane(
         );
         ui.add_space(space::SM);
     } else {
-        let can_save = mem.can_save();
+        let blocked = first_invalid_reason(&mem.rows);
         let shadowed = shadowed_days(&mem.rows);
         let mut remove_idx = None;
         ui.push_id("preset_schedule_rows", |ui| {
@@ -1282,7 +1219,7 @@ fn editor_pane(
                             idx,
                             row,
                             &mut mem.focus_target,
-                            can_save,
+                            blocked,
                             field_enter,
                             shadowed.get(idx).copied().flatten(),
                             presets,
@@ -1332,12 +1269,12 @@ fn editor_pane(
     });
 }
 
-/// Renders the body of the Preset Schedule dialog using live tile metadata (for linked-camera
-/// deduplication and preset-provider resolution). Returns [`BodyOutcome`] for the footer.
-pub fn show_body_with_tiles(
+/// Renders the body of the Preset Schedule dialog. Linked cameras are grouped and resolved to
+/// their canonical device by [`AppState::schedule_group`], the same rule the ticker uses.
+/// Returns [`BodyOutcome`] for the footer.
+pub fn show_body_outcome(
     ui: &mut egui::Ui,
     state: &AppState,
-    tiles: Option<&dyn TileSource>,
     device: &DeviceId,
     mem: &mut ScheduleEditorState,
     now: Option<(Weekday, u16)>,
@@ -1351,19 +1288,9 @@ pub fn show_body_with_tiles(
     let nav_w = (total.x * 0.34).clamp(nav_min, 244.0);
     let content_w = (total.x - nav_w - 1.0).max(0.0);
 
-    let groups = physical_camera_groups(state, tiles);
-    let ids: Vec<DeviceId> = groups
-        .iter()
-        .filter_map(|members| pick_group_provider(state, tiles, members))
-        .collect();
-    let active_group_idx = groups.iter().position(|members| members.contains(device));
-    let active_members: Vec<DeviceId> = active_group_idx
-        .map(|i| groups[i].clone())
-        .unwrap_or_else(|| vec![device.clone()]);
-    let label_id = active_group_idx
-        .and_then(|i| ids.get(i))
-        .cloned()
-        .unwrap_or_else(|| device.clone());
+    let (ids, groups): (Vec<DeviceId>, Vec<Vec<DeviceId>>) =
+        canonical_groups(state).into_iter().unzip();
+    let (label_id, active_members) = state.schedule_group(device);
     // Keep the open device id stable while the editor holds unsaved edits.
     let active_device = if mem.is_dirty()
         && let Some(open_dev) = mem.device.as_ref()
@@ -1447,7 +1374,7 @@ pub fn show_body_with_tiles(
     }
 }
 
-/// Renders the body of the Preset Schedule dialog without live tile metadata (uses `state.names`).
+/// Renders the body of the Preset Schedule dialog, returning only its messages.
 pub fn show_body(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -1455,7 +1382,7 @@ pub fn show_body(
     mem: &mut ScheduleEditorState,
     now: Option<(Weekday, u16)>,
 ) -> Vec<Msg> {
-    show_body_with_tiles(ui, state, None, device, mem, now).msgs
+    show_body_outcome(ui, state, device, mem, now).msgs
 }
 
 /// The footer's buttons, in the order [`theme::dialog_actions`] reports clicks.
@@ -1489,7 +1416,7 @@ fn footer_click(
     }
 }
 
-/// Renders the footer with Enter-to-save support from [`show_body_with_tiles`].
+/// Renders the footer with Enter-to-save support from [`show_body_outcome`].
 pub fn show_footer_outcome(
     ui: &mut egui::Ui,
     device: &DeviceId,
@@ -1861,7 +1788,7 @@ mod tests {
                     1,
                     &mut mem.rows[0],
                     &mut focus,
-                    true,
+                    None,
                     &mut enter,
                     None,
                     with_name.then_some(presets.as_slice()),
@@ -2064,8 +1991,8 @@ mod tests {
         );
         state.presets.insert(lan.clone(), presets());
 
-        assert_eq!(canonical_device(&state, None, &cloud), lan);
-        assert_eq!(canonical_device(&state, None, &lan), lan);
+        assert_eq!(canonical_device(&state, &cloud), lan);
+        assert_eq!(canonical_device(&state, &lan), lan);
     }
 
     #[test]
@@ -2313,83 +2240,74 @@ mod tests {
         assert_eq!(ids, vec![cloud]);
     }
 
-    struct MockTiles {
-        serials: Vec<(DeviceId, String)>,
-        preset_caps: Vec<DeviceId>,
-    }
-
-    impl TileSource for MockTiles {
-        fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
-            None
-        }
-        fn take_frame(&self, _id: &DeviceId) -> Option<camdeck_core::frame::DecodedFrame> {
-            None
-        }
-        fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
-        fn set_target(&self, _id: &DeviceId, _size: camdeck_core::frame::TileSize) {}
-        fn capabilities(&self, id: &DeviceId) -> Option<camdeck_core::caps::Capabilities> {
-            let mut caps = camdeck_core::caps::Capabilities::default();
-            if self.preset_caps.contains(id) {
-                caps.ptz = Some(camdeck_core::caps::PtzCaps {
-                    presets: true,
-                    ..Default::default()
-                });
-            }
-            Some(caps)
-        }
-        fn serial(&self, id: &DeviceId) -> Option<String> {
-            self.serials
-                .iter()
-                .find(|(d, _)| d == id)
-                .map(|(_, s)| s.clone())
-        }
-    }
-
     #[test]
-    fn empty_tile_serial_falls_back_to_state_names() {
+    fn dialog_and_ticker_pick_the_same_canonical_device() {
         use crate::names::VendorInfo;
+        use camdeck_config::model::{CameraPresetSchedule, PresetScheduleEntry, ScheduleTime};
 
         let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
         let lan = DeviceId::lan("cam1");
         let cloud = DeviceId::bridge("ezviz", "FFFF6666");
         let mut cfg = Config::default();
-        cfg.camera.push(CameraConfig::new(
-            lan.clone(),
-            "Gate",
-            ProviderId::lan(),
-            PresetKey::new("ezviz-h8c"),
-            "192.0.2.10",
-        ));
-        cfg.camera.push(CameraConfig::new(
-            cloud.clone(),
-            "Gate",
-            ProviderId::bridge("ezviz"),
-            PresetKey::new("ezviz-h8c"),
-            "192.0.2.10",
-        ));
+        for (id, provider) in [
+            (cloud.clone(), ProviderId::bridge("ezviz")),
+            (lan.clone(), ProviderId::lan()),
+        ] {
+            cfg.camera.push(CameraConfig::new(
+                id,
+                "Gate",
+                provider,
+                PresetKey::new("ezviz-h8c"),
+                "192.0.2.10",
+            ));
+        }
+        cfg.preset_schedules.insert(
+            cloud.as_str().to_owned(),
+            CameraPresetSchedule {
+                enabled: true,
+                entries: vec![PresetScheduleEntry {
+                    time: ScheduleTime::new(7, 0).expect("valid time"),
+                    days: Weekday::ALL.to_vec(),
+                    preset: 1,
+                    enabled: true,
+                }],
+            },
+        );
         let mut state = AppState::new(&dir, &cfg, Layout::default());
-        state.names.insert(
-            lan.clone(),
-            VendorInfo {
-                name: Some("Gate".into()),
-                model: None,
-                serial: Some("CS-H8c-R100-FFFF6666".into()),
-            },
-        );
-        state.names.insert(
-            cloud.clone(),
-            VendorInfo {
-                name: Some("Gate".into()),
-                model: None,
-                serial: Some("FFFF6666".into()),
-            },
-        );
-        // Live tiles report empty/blank strings: must normalize to None and fall back to state.names.
-        let tiles = MockTiles {
-            serials: vec![(lan.clone(), String::new()), (cloud.clone(), "   ".into())],
-            preset_caps: vec![lan.clone()],
-        };
-        assert_eq!(camera_ids_with_tiles(&state, Some(&tiles)), vec![lan]);
+        for (id, serial) in [(&lan, "CS-H8c-R100-FFFF6666"), (&cloud, "FFFF6666")] {
+            state.names.insert(
+                id.clone(),
+                VendorInfo {
+                    name: Some("Gate".into()),
+                    model: None,
+                    serial: Some(serial.into()),
+                },
+            );
+        }
+        // Each preset-loading stage: none loaded, only the cloud twin, then both.
+        let stages: [&[&DeviceId]; 3] = [&[], &[&cloud], &[&cloud, &lan]];
+        for loaded in stages {
+            for id in loaded {
+                state.presets.insert((*id).clone(), presets());
+            }
+            let ticker: Vec<String> = state.effective_preset_schedules().into_keys().collect();
+            assert_eq!(ticker.len(), 1, "one schedule per physical camera");
+            for opened in [&lan, &cloud] {
+                assert_eq!(canonical_device(&state, opened).as_str(), ticker[0]);
+                let mut mem = ScheduleEditorState::default();
+                assert_eq!(
+                    sync_open_device(&state, opened, &mut mem).as_str(),
+                    ticker[0]
+                );
+            }
+            assert_eq!(
+                camera_ids(&state)
+                    .iter()
+                    .map(|d| d.as_str().to_owned())
+                    .collect::<Vec<_>>(),
+                ticker,
+            );
+        }
     }
 
     #[test]
@@ -2448,38 +2366,31 @@ mod tests {
             },
         );
 
-        // 1. Open dialog with cloud id while LAN is canonical: editor loads the twin's saved schedule.
-        let mut tiles = MockTiles {
-            serials: vec![
-                (cloud.clone(), "ABCD1234".into()),
-                (lan.clone(), "CS-H8c-R100-ABCD1234".into()),
-            ],
-            preset_caps: vec![cloud.clone()],
-        };
+        // 1. Only the cloud twin has loaded presets, so it is canonical: the editor opens on it.
+        state.presets.insert(cloud.clone(), presets());
         let mut mem = ScheduleEditorState::default();
-        let target1 = sync_open_device(&state, Some(&tiles), &cloud, &mut mem);
-        assert_eq!(target1, cloud, "cloud initially advertises presets");
+        let target1 = sync_open_device(&state, &cloud, &mut mem);
+        assert_eq!(target1, cloud, "cloud initially holds the presets");
         assert_eq!(mem.rows.len(), 1, "cloud schedule loaded");
         assert!(!mem.is_dirty());
 
-        // 2. User edits a row (editor becomes dirty), then capability shifts to LAN.
+        // 2. User edits a row (editor becomes dirty), then LAN presets load and LAN becomes canonical.
         mem.rows[0].time_text = "08:30".into();
         assert!(mem.is_dirty());
-        tiles.preset_caps = vec![lan.clone()];
         state.presets.insert(lan.clone(), presets());
-        let target_dirty = sync_open_device(&state, Some(&tiles), &cloud, &mut mem);
+        let target_dirty = sync_open_device(&state, &cloud, &mut mem);
         assert_eq!(
             target_dirty, cloud,
-            "dirty editor must keep its open device id stable across capability change"
+            "dirty editor must keep its open device id stable when the canonical device changes"
         );
         assert_eq!(
             mem.rows[0].time_text, "08:30",
-            "unsaved edits must not be wiped on capability change"
+            "unsaved edits must not be wiped when the canonical device changes"
         );
 
         // 3. Reopening cleanly (not dirty) with cloud id targets LAN and still loads cloud's saved schedule.
         mem.clear();
-        let target_clean = sync_open_device(&state, Some(&tiles), &cloud, &mut mem);
+        let target_clean = sync_open_device(&state, &cloud, &mut mem);
         assert_eq!(target_clean, lan);
         assert_eq!(
             mem.rows.len(),
@@ -2598,7 +2509,17 @@ mod tests {
             let mut focus = None;
             let mut enter = false;
             ui.set_width(600.0);
-            schedule_row(ui, 0, row, &mut focus, false, &mut enter, None, None, None);
+            schedule_row(
+                ui,
+                0,
+                row,
+                &mut focus,
+                first_invalid_reason(std::slice::from_ref(row)),
+                &mut enter,
+                None,
+                None,
+                None,
+            );
         };
         // Warm up, then Tab three times (Toggle -> Time -> Preset) to focus the invalid DragValue.
         theme::run_headless(&ctx, input.clone(), |ui| draw_row(ui, &mut mem.rows[0]));
