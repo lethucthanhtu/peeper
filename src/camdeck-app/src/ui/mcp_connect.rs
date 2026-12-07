@@ -292,9 +292,10 @@ pub fn panel(ui: &mut egui::Ui, port: u16, desktop: &DesktopInstall) {
     block(ui, 3, i18n::t(Key::McpHttpCursor), &setup.cursor());
     block(ui, 4, i18n::t(Key::McpHttpVsCode), &setup.vscode());
     block(ui, 5, i18n::t(Key::McpGemini), &setup.gemini());
-    // Index 6 is the URL block in `http_panel`.
-    block(ui, 7, i18n::t(Key::McpOrca), &setup.orca());
     desktop.show(ui, port);
+    // Index 6 is the URL block in `http_panel`. Orca comes after Claude Desktop so the earlier
+    // setups keep their place.
+    block(ui, 7, i18n::t(Key::McpOrca), &setup.orca());
     ui.add_space(space::SM);
 }
 
