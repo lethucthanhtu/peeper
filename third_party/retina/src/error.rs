@@ -28,6 +28,25 @@ impl Error {
             _ => None,
         }
     }
+
+    // camdeck patch: lets callers classify a failure without parsing the Display text, which
+    // carries addresses and locale-dependent OS messages.
+    /// Returns true if the peer sent an unparsable or unexpected RTSP message.
+    pub fn is_framing_error(&self) -> bool {
+        matches!(self.0.as_ref(), ErrorInt::RtspFramingError { .. })
+    }
+
+    // camdeck patch: see `is_framing_error`.
+    /// Returns the kind of the underlying I/O error for connect, read, write and UDP errors.
+    pub fn io_error_kind(&self) -> Option<std::io::ErrorKind> {
+        match self.0.as_ref() {
+            ErrorInt::ConnectError(source)
+            | ErrorInt::RtspReadError { source, .. }
+            | ErrorInt::WriteError { source, .. }
+            | ErrorInt::UdpRecvError { source, .. } => Some(source.kind()),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, derive_more::Display, derive_more::Error)]
@@ -36,7 +55,7 @@ pub(crate) enum ErrorInt {
     #[display("Invalid argument: {_0}")]
     InvalidArgument(#[error(not(source))] String),
 
-    /// Unparseable or unexpected RTSP message.
+    /// Unparsable or unexpected RTSP message.
     #[display("RTSP framing error: {description}\n\nconn: {conn_ctx}\nmsg: {msg_ctx}")]
     RtspFramingError {
         conn_ctx: ConnectionContext,

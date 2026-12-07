@@ -13,7 +13,7 @@ header value, so the whole response fails to parse and talk never starts.
 
 ## What changed
 
-Every changed line is marked `// camdeck patch:`. Nothing else was changed.
+Every change to upstream code is marked `// camdeck patch:`. Nothing else was changed.
 
 - `src/rtsp/parse.rs`: the header parser no longer returns `invalid("field-value")` for an
   empty value.
@@ -21,10 +21,14 @@ Every changed line is marked `// camdeck patch:`. Nothing else was changed.
 - `src/client/parse.rs`, `parse_play`: empty `RTP-Info` entries are skipped.
 - `src/client/parse.rs`, `parse_session_id`: an empty session id is still refused. The
   check used to come for free from `HeaderValue::try_from`, which now accepts empty values.
+- `src/error.rs`: two read-only accessors on `Error`, `is_framing_error()` and
+  `io_error_kind()`, so camdeck can classify a failure without parsing the Display text
+  (which names peer addresses).
 
 Tests added: `rtsp::parse::tests::parse_response_with_empty_header_value` (every split of
-the bytes) and `client::parse::tests::rtp_info_empty_is_ignored`. retina's own test suite
-(252 tests) passes with the patch.
+the bytes) `client::parse::tests::rtp_info_empty_is_ignored` and
+`client::parse::tests::session_id_empty_is_refused`. retina's own test suite (253 tests)
+passes with the patch.
 
 Files removed from the crates.io package: `.cargo_vcs_info.json`, `.cargo-ok`, `Cargo.lock`.
 The licence files come from the upstream tag, because the crates.io package has none.

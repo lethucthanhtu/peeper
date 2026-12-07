@@ -1995,6 +1995,24 @@ mod tests {
         assert_eq!(&*parse_session_id(" a b\t", " a b\t").unwrap(), "a b");
     }
 
+    /// camdeck patch: empty header values now parse, so an empty session id
+    /// must still be refused, with or without a timeout.
+    #[test]
+    fn session_id_empty_is_refused() {
+        let raws: [&'static [u8]; 3] = [
+            b"RTSP/1.0 200 OK\r\nCSeq: 2\r\nSession: \r\n\
+              Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n",
+            b"RTSP/1.0 200 OK\r\nCSeq: 2\r\nSession: ;timeout=60\r\n\
+              Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n",
+            b"RTSP/1.0 200 OK\r\nCSeq: 2\r\nSession:  ;timeout=60\r\n\
+              Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n",
+        ];
+        for raw in raws {
+            let e = parse_setup(&response(raw).0).unwrap_err();
+            assert!(e.contains("Empty or invalid session id"), "{e}");
+        }
+    }
+
     /// Tests parsing a DESCRIBE response from an Anjvision camera whose
     /// `Content-Base` header (`192.168.1.10:554/stream0/`) lacks the
     /// `rtsp://` scheme prefix.
