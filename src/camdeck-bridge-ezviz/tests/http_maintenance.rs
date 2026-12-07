@@ -17,6 +17,7 @@ const SYS_OPER: &str = "/api/device/v2/sysOper/FAKE0001";
 const STORAGE: &str = "/api/device/queryStorageStatus";
 const MIB: u64 = 1024 * 1024;
 const STORAGE_FIXTURE: &str = include_str!("../fixtures/storage-status-masked.json");
+const STORAGE_NESTED_FIXTURE: &str = include_str!("../fixtures/storage-nested-masked.json");
 
 fn session() -> Session {
     Session {
@@ -165,6 +166,19 @@ async fn storage_string_encoded_list_reads_cards() {
     assert_eq!(cards[0].state, CloudStorageState::Normal);
     assert_eq!(cards[0].total_bytes, Some(29_808 * MIB));
     assert_eq!(cards[0].free_bytes, Some(3_530 * MIB));
+}
+
+#[tokio::test]
+async fn storage_nested_storage_list_reads_cards() {
+    let server = MockServer::start().await;
+    let body: Value = serde_json::from_str(STORAGE_NESTED_FIXTURE).unwrap();
+    assert!(body["storageStatus"].is_object());
+    answer(&server, "POST", STORAGE, body).await;
+    let cards = api(&server).storage(&session(), "FAKE0001").await.unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].index, 1);
+    assert_eq!(cards[0].state, CloudStorageState::Normal);
+    assert_eq!(cards[0].total_bytes, Some(29_808 * MIB));
 }
 
 #[tokio::test]

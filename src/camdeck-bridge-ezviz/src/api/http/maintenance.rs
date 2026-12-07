@@ -71,24 +71,29 @@ impl HttpApi {
             "storage reply",
             serde_json::json!({"shape": describe_shape(&reply.body)}),
         );
-        parse_storage(&reply.body)
+        let cards = parse_storage(&reply.body);
+        if cards.is_ok() {
+            crate::log::log(
+                "info",
+                "storage cards",
+                serde_json::json!({"cards": state_codes(&reply.body)}),
+            );
+        }
+        cards
     }
 }
 
-/// Reads the `storageStatus` list: an array, an object or a string holding either. An
-/// explicit empty array means no card. A missing list, a type that is none of those, or a
-/// list without one readable card is [`ApiError::Protocol`]: the card state is unknown.
-/// Entries with status `-1` (storage not supported) and non-objects are not cards.
+/// Reads the `storageStatus` list: an array, an object or a string holding either. The
+/// real H8c reply is an object whose `storageList` holds the cards. An explicit empty
+/// array means no card. A missing list, a type that is none of those, or a list without
+/// one readable card is [`ApiError::Protocol`]: the card state is unknown. Entries with
+/// status `-1` (storage not supported) and non-objects are not cards.
 pub(crate) fn parse_storage(body: &Value) -> Result<Vec<CloudStorage>, ApiError> {
     let unknown = || ApiError::Protocol("storage list missing or unreadable".into());
-    let list = body.get("storageStatus").ok_or_else(unknown)?;
-    let entries = match decode_json_list(list).ok_or_else(unknown)? {
-        Value::Array(items) if items.is_empty() => return Ok(Vec::new()),
-        Value::Array(items) => items,
-        Value::Object(map) if map.contains_key("status") => vec![Value::Object(map)],
-        Value::Object(map) => map.into_iter().map(|(_, entry)| entry).collect(),
-        _ => return Err(unknown()),
-    };
+    let entries = storage_entries(body).ok_or_else(unknown)?;
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
     let cards: Vec<CloudStorage> = entries
         .iter()
         .enumerate()
@@ -98,6 +103,42 @@ pub(crate) fn parse_storage(body: &Value) -> Result<Vec<CloudStorage>, ApiError>
         return Err(unknown());
     }
     Ok(cards)
+}
+
+fn storage_entries(body: &Value) -> Option<Vec<Value>> {
+    let list = decode_json_list(body.get("storageStatus")?)?;
+    Some(match list {
+        Value::Array(items) => items,
+        Value::Object(mut map) if map.contains_key("storageList") => {
+            match decode_json_list(&map.remove("storageList")?)? {
+                Value::Array(items) => items,
+                Value::Object(entry) if !entry.is_empty() => vec![Value::Object(entry)],
+                _ => return None,
+            }
+        }
+        Value::Object(map) if map.contains_key("status") => vec![Value::Object(map)],
+        Value::Object(map) if !map.is_empty() => map.into_iter().map(|(_, entry)| entry).collect(),
+        _ => return None,
+    })
+}
+
+/// The integer state codes of each card (`status`, `hdStatus`, `type`): numbers only, so
+/// the log can settle what the codes mean without leaking anything.
+fn state_codes(body: &Value) -> Vec<Value> {
+    storage_entries(body)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Value::as_object)
+        .map(|entry| {
+            let code = |key: &str| entry.get(key).and_then(value_as_i64);
+            serde_json::json!({
+                "status": code("status"),
+                "hdStatus": code("hdStatus"),
+                "type": code("type"),
+                "healthLevel": code("healthLevel"),
+            })
+        })
+        .collect()
 }
 
 fn decode_json_list(v: &Value) -> Option<Value> {
@@ -234,5 +275,74 @@ mod tests {
         .unwrap();
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].state, CloudStorageState::Error);
+    }
+
+    #[test]
+    fn storage_nested_storage_list_reads_the_card() {
+        let body: Value =
+            serde_json::from_str(include_str!("../../../fixtures/storage-nested-masked.json"))
+                .unwrap();
+        assert!(body["storageStatus"]["storageList"].is_array());
+        let cards = parse_storage(&body).expect("the card inside storageList is read");
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].index, 1);
+        assert_eq!(cards[0].state, CloudStorageState::Normal);
+        assert_eq!(cards[0].total_bytes, Some(29_808 * MIB));
+    }
+
+    #[test]
+    fn storage_nested_list_forms_and_empty() {
+        let entry = json!({"index": 1, "status": 0, "capacity": 100});
+        let forms = [
+            json!({"storageStatus": {"result": "0", "storageList": [entry.clone()]}}),
+            json!({"storageStatus": {"storageList": entry.clone()}}),
+            json!({"storageStatus": {"storageList": json!([entry.clone()]).to_string()}}),
+            json!({"storageStatus": json!({"storageList": [entry.clone()]}).to_string()}),
+        ];
+        for body in forms {
+            let cards = parse_storage(&body).expect("readable");
+            assert_eq!(cards.len(), 1, "{body}");
+            assert_eq!(cards[0].state, CloudStorageState::Normal);
+        }
+        for empty in [
+            json!({"storageStatus": {"storageList": []}}),
+            json!({"storageStatus": {"formatingRate": "-1", "storageList": "[]"}}),
+        ] {
+            assert!(parse_storage(&empty).expect("explicit empty").is_empty());
+        }
+        let err = parse_storage(&json!({"storageStatus": {"result": "0"}})).unwrap_err();
+        assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+    }
+
+    #[test]
+    fn a_listed_card_is_never_dropped_for_an_unknown_state_code() {
+        let body = json!({"storageStatus": {"storageList": [
+            {"index": 1, "status": 7, "hdStatus": 0, "capacity": 100}
+        ]}});
+        let cards = parse_storage(&body).expect("a listed card is a card");
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].state, CloudStorageState::Error);
+    }
+
+    #[test]
+    fn storage_list_edge_cases_are_unknown_or_listed_cards() {
+        for unreadable in [
+            json!({"storageStatus": {}}),
+            json!({"storageStatus": "{}"}),
+            json!({"storageStatus": {"storageList": {}}}),
+            json!({"storageStatus": {"storageList": null}}),
+            json!({"storageStatus": {"storageList": ""}}),
+        ] {
+            let err = parse_storage(&unreadable).unwrap_err();
+            assert!(
+                matches!(err, ApiError::Protocol(_)),
+                "{unreadable}: {err:?}"
+            );
+        }
+        let both =
+            json!({"storageStatus": {"status": 5, "storageList": [{"index": 1, "status": 0}]}});
+        let cards = parse_storage(&both).unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].state, CloudStorageState::Normal);
     }
 }

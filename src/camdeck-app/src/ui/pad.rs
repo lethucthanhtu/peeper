@@ -11,15 +11,14 @@ use camdeck_config::model::GamepadConfig;
 use camdeck_core::ids::DeviceId;
 
 use super::grid::cols;
-use super::{GRIDS, TileSource, UiState, ptz, theme};
+use super::toast::{self, ToastKind};
+use super::{GRIDS, TileSource, UiState, ptz};
 use crate::gamepad::PadSource;
 use crate::gamepad::controller::{Command, Controller, Live, TickCtx};
 use crate::gamepad::mapping::Action;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg, PtzCmd};
 
-/// How long a gamepad notice stays up.
-const NOTICE_SECS: f64 = 3.0;
 /// Digital zoom speed at a full trigger, in e-folds per second.
 const ZOOM_RATE: f32 = 1.5;
 /// Pan speed of the zoomed view at full right stick, in points per second.
@@ -33,7 +32,6 @@ pub struct PadUi {
     source: Option<Box<dyn PadSource>>,
     controller: Controller,
     cfg_seen: Option<GamepadConfig>,
-    notice: Option<(String, f64)>,
 }
 
 impl PadUi {
@@ -102,9 +100,7 @@ pub fn frame(
             saved: &saved,
         },
     );
-    if let Some(text) = out.notice {
-        pad.notice = Some((text, now + NOTICE_SECS));
-    }
+    post_notice(ctx, out.notice);
     if pad.controller.busy() {
         ctx.request_repaint_after(BUSY_REPAINT);
     }
@@ -123,7 +119,6 @@ pub fn frame(
     if out.nudge.is_some() {
         ui_state.grid.pad_nudge = out.nudge;
     }
-    show_notice(ctx, &mut ui_state.pad.notice, now);
     out.msgs
 }
 
@@ -336,35 +331,12 @@ pub(crate) fn cycle(slots: &[Option<DeviceId>], from: usize, fwd: bool) -> Optio
         .find(|&i| slots[i].is_some())
 }
 
-/// A small note at the bottom centre: hot-plug, no PTZ, missing preset.
-fn show_notice(ctx: &egui::Context, notice: &mut Option<(String, f64)>, now: f64) {
-    let Some((text, until)) = notice.as_ref() else {
-        return;
-    };
-    if now >= *until {
-        *notice = None;
-        return;
+/// Hands a gamepad note (hot-plug, no PTZ, missing preset) to the shared toast stack, which
+/// times it, dedupes a repeat and announces it as a polite status.
+fn post_notice(ctx: &egui::Context, notice: Option<String>) {
+    if let Some(text) = notice {
+        toast::notify(ctx, ToastKind::Info, text);
     }
-    let p = theme::palette();
-    egui::Area::new(egui::Id::unique("camdeck.pad.notice"))
-        .anchor(
-            egui::Align2::CENTER_BOTTOM,
-            egui::vec2(0.0, -theme::space::XL),
-        )
-        .interactable(false)
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(p.bg_raised)
-                .stroke(egui::Stroke::new(1.0, p.border))
-                .corner_radius(theme::radius::MD)
-                .inner_margin(egui::Margin::symmetric(
-                    theme::space::MD as i8,
-                    theme::space::SM as i8,
-                ))
-                .show(ui, |ui| ui.label(egui::RichText::new(text).color(p.text)));
-        });
-    ctx.request_repaint_after(Duration::from_secs_f64((until - now).max(0.0)));
 }
 
 #[cfg(test)]
@@ -376,6 +348,7 @@ mod tests {
     use camdeck_core::ids::PresetId;
     use camdeck_core::traits::{Preset, PtzVelocity};
 
+    use super::super::theme;
     use super::*;
     use crate::gamepad::{FakeSource, PadButton, PadEvent, PadKind};
 
@@ -531,6 +504,73 @@ mod tests {
             pan.x < 0.0 && pan.y > 0.0,
             "view moves right and up: {pan:?}"
         );
+    }
+
+    /// One frame of the toast host after `post_notice(notice)`, twice (egui sizes an `Area` on
+    /// its first pass). Returns the host and the last frame's output.
+    fn toasts_after(
+        notices: &[Option<&str>],
+    ) -> (super::super::toast::ToastHost, egui::FullOutput) {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        theme::set_mode(theme::ThemeMode::Dark);
+        ctx.enable_accesskit();
+        let mut host = super::super::toast::ToastHost::default();
+        for n in notices {
+            post_notice(&ctx, n.map(str::to_owned));
+        }
+        let mut last = None;
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                time: Some(0.0),
+                ..egui::RawInput::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                host.show(ui.ctx(), &[]);
+            });
+            out.textures_delta.clear();
+            last = Some(out);
+        }
+        (host, last.expect("two frames ran"))
+    }
+
+    #[test]
+    fn a_gamepad_notice_is_an_info_toast_in_the_shared_host() {
+        use super::super::toast::ToastKind;
+        let (host, _) = toasts_after(&[Some("Controller connected")]);
+        let shown: Vec<_> = host
+            .queue()
+            .visible()
+            .map(|t| (t.kind, t.text.as_str()))
+            .collect();
+        assert_eq!(shown, [(ToastKind::Info, "Controller connected")]);
+    }
+
+    #[test]
+    fn no_notice_posts_no_toast_and_a_repeated_one_is_not_stacked() {
+        let (host, _) = toasts_after(&[None]);
+        assert!(host.queue().is_empty());
+        let (host, _) = toasts_after(&[Some("No PTZ"), Some("No PTZ")]);
+        assert_eq!(host.queue().len(), 1, "the toast queue dedupes");
+    }
+
+    #[test]
+    fn a_gamepad_notice_is_a_polite_status_region() {
+        use egui::accesskit::{Live, Role};
+        let (_, out) = toasts_after(&[Some("No PTZ on this camera")]);
+        let update = out.platform_output.accesskit_update.expect("accesskit on");
+        let node = update
+            .nodes
+            .iter()
+            .map(|(_, n)| n)
+            .find(|n| n.label() == Some("No PTZ on this camera"))
+            .expect("the notice has a node");
+        assert_eq!(node.role(), Role::Status);
+        assert_eq!(node.live(), Some(Live::Polite));
     }
 
     #[test]

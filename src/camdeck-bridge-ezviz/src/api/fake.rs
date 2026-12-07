@@ -538,6 +538,8 @@ struct State {
     fail_controls: Option<String>,
     fail_image_flip_iot: Option<String>,
     image_flip_styles: Vec<Option<String>>,
+    /// Makes storage() answer with an unreadable reply (ApiError::Protocol).
+    unreadable_storage: bool,
     /// Vendor code the next `optionals()` call fails with (consumed once), when set.
     fail_optionals_once: Option<String>,
     /// How many more `alarms()` pages are served before the cloud throttles
@@ -645,6 +647,7 @@ impl FakeApi {
                 fail_controls: None,
                 fail_image_flip_iot: None,
                 image_flip_styles: Vec::new(),
+                unreadable_storage: false,
                 fail_optionals_once: None,
                 alarm_budget: None,
                 ptz_points: Vec::new(),
@@ -701,6 +704,11 @@ impl FakeApi {
     /// The `imageFlipStyle` of every styled IoT image flip write so far, in order.
     pub fn image_flip_styles(&self) -> Vec<Option<String>> {
         self.st().image_flip_styles.clone()
+    }
+
+    /// Makes storage() answer with a reply that does not say whether there is a card.
+    pub fn make_storage_unreadable(&self) {
+        self.st().unreadable_storage = true;
     }
 
     /// Makes the next `optionals()` call fail once with this vendor code (simulating a
@@ -1198,6 +1206,11 @@ impl CloudApi for FakeApi {
                 serial: serial.to_string(),
             });
             self.control(&st, s, serial, |_| true)?;
+            if st.unreadable_storage {
+                return Err(ApiError::Protocol(
+                    "storage list missing or unreadable".into(),
+                ));
+            }
             let d = self.device(serial)?;
             Ok(d.storage.iter().enumerate().map(fake_card).collect())
         })
