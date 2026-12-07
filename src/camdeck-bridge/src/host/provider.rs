@@ -618,7 +618,8 @@ async fn on_notification(inner: &Inner, method: &str, params: Value) {
                 let id = session_id(&ended.session_id, inner.sup.generation());
                 inner.emit(ended_event(id, ended.reason.as_deref()));
             }
-            Err(e) => tracing::warn!(error = %e, "malformed stream.ended"),
+            // The error text may quote the params, which come from an untrusted bridge.
+            Err(_) => tracing::warn!("malformed stream.ended"),
         },
         m::ACCOUNT_CREDENTIALS_UPDATED => {
             match serde_json::from_value::<CredentialsUpdated>(params) {
@@ -634,9 +635,9 @@ async fn on_notification(inner: &Inner, method: &str, params: Value) {
         m::EVENT_ALARM => match serde_json::from_value::<EventAlarm>(params) {
             Ok(note) => match inner.map_alarm(&note.alarm) {
                 Ok(alarm) => inner.emit(ProviderEvent::Alarm(alarm)),
-                Err(e) => tracing::warn!(error = %e, "malformed event.alarm"),
+                Err(_) => tracing::warn!("rejected event.alarm"),
             },
-            Err(e) => tracing::warn!(error = %e, "malformed event.alarm"),
+            Err(_) => tracing::warn!("malformed event.alarm"),
         },
         _ => {}
     }
