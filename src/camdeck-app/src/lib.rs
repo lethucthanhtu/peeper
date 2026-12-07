@@ -35,6 +35,7 @@ pub mod picture_cache;
 #[allow(unsafe_code)]
 pub mod popup_owner;
 pub mod preset_schedule;
+pub mod preset_thumbs;
 pub mod ptz_observe;
 pub mod quick;
 #[allow(unsafe_code)]

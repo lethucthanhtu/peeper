@@ -301,6 +301,20 @@ pub trait Ptz: Send + Sync {
             })
         })
     }
+    /// Renames an existing preset on the camera or cloud without moving it, when supported.
+    /// Providers whose protocol cannot rename without overwriting the saved position (such as
+    /// ONVIF `SetPreset`) leave the default `NotSupported`, so the app keeps the name locally.
+    fn rename_preset<'a>(
+        &'a self,
+        _id: &'a PresetId,
+        _name: &'a str,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async {
+            Err(Error::NotSupported {
+                capability: crate::caps::CapabilityKind::Ptz,
+            })
+        })
+    }
     /// Centres the camera on normalized video coordinates (`x`, `y` in `0.0..=1.0`,
     /// `(0, 0)` top-left and `(1, 1)` bottom-right). `NotSupported` unless
     /// `PtzCaps::tap_to_point`.
@@ -466,6 +480,16 @@ mod tests {
     async fn position_defaults_to_not_supported() {
         assert!(matches!(
             BarePtz.position().await,
+            Err(Error::NotSupported {
+                capability: CapabilityKind::Ptz
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn rename_preset_defaults_to_not_supported() {
+        assert!(matches!(
+            BarePtz.rename_preset(&PresetId::from("1"), "Gate").await,
             Err(Error::NotSupported {
                 capability: CapabilityKind::Ptz
             })

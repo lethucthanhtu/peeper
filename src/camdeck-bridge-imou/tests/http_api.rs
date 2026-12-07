@@ -911,3 +911,299 @@ async fn device_abilities_gate_image_flip_on_frame_reverse() {
     assert!(w2.capabilities.controls.image_flip);
     assert!(!w3.capabilities.controls.image_flip);
 }
+
+/// Mounts one `getCollection` answer that serves `times` calls, then yields to later mounts.
+async fn mount_collections(server: &MockServer, list: serde_json::Value, times: u64) {
+    Mock::given(method("POST"))
+        .and(path("/openapi/getCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success", "data": { "collections": list } }
+        })))
+        .up_to_n_times(times)
+        .mount(server)
+        .await;
+}
+
+async fn mount_ok(server: &MockServer, endpoint: &str, expect: u64) {
+    Mock::given(method("POST"))
+        .and(path(format!("/openapi/{endpoint}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(expect)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn set_collection_posts_and_finds_the_new_point_by_diffing_the_list() {
+    setup();
+    let server = MockServer::start().await;
+    mount_ok(&server, "setCollection", 1).await;
+    mount_collections(
+        &server,
+        json!([{ "id": 1, "name": "Porch" }, { "id": 2, "name": "Driveway" }]),
+        1,
+    )
+    .await;
+    mount_collections(
+        &server,
+        json!([
+            { "id": 1, "name": "Porch" },
+            { "id": 2, "name": "Driveway" },
+            { "id": 5, "name": "Yard" }
+        ]),
+        1,
+    )
+    .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+    let id = api.set_collection(&s, "FAKE0001", "Yard").await.unwrap();
+    assert_eq!(id, 5);
+
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 3);
+    let set_body: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
+    assert_signed_envelope(&set_body, "test-app-id", "test-app-secret");
+    assert_eq!(set_body["params"]["token"], "test-access-token");
+    assert_eq!(set_body["params"]["deviceId"], "FAKE0001");
+    assert_eq!(set_body["params"]["channelId"], "0");
+    assert_eq!(set_body["params"]["name"], "Yard");
+}
+
+#[tokio::test]
+async fn set_collection_refuses_a_taken_name_without_calling_the_cloud_write() {
+    setup();
+    let server = MockServer::start().await;
+    mount_ok(&server, "setCollection", 0).await;
+    mount_collections(&server, json!([{ "id": 1, "name": "Porch" }]), 5).await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+    let err = api
+        .set_collection(&s, "FAKE0001", "Porch")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ApiError::Vendor { ref code, .. } if code == "PRESET_AMBIGUOUS"),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn set_collection_errors_when_no_new_point_or_several_appear() {
+    setup();
+    // No new point (list unchanged or empty) is a protocol error, never a guess.
+    for (before, after) in [
+        (
+            json!([{ "id": 2, "name": "A" }]),
+            json!([{ "id": 2, "name": "A" }]),
+        ),
+        (json!([]), json!([])),
+    ] {
+        let server = MockServer::start().await;
+        mount_ok(&server, "setCollection", 1).await;
+        mount_collections(&server, before, 1).await;
+        mount_collections(&server, after, 1).await;
+        let api = HttpApi::with_base_url(&server.uri()).unwrap();
+        let s = test_session(&server.uri());
+        let err = api.set_collection(&s, "FAKE0001", "New").await.unwrap_err();
+        assert!(matches!(err, ApiError::Protocol(_)), "{err:?}");
+    }
+    // The list changed under us: two new points appeared, so the saved one is ambiguous.
+    let server = MockServer::start().await;
+    mount_ok(&server, "setCollection", 1).await;
+    mount_collections(&server, json!([{ "id": 1, "name": "A" }]), 1).await;
+    mount_collections(
+        &server,
+        json!([
+            { "id": 1, "name": "A" },
+            { "id": 2, "name": "New" },
+            { "id": 3, "name": "Other" }
+        ]),
+        1,
+    )
+    .await;
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+    let err = api.set_collection(&s, "FAKE0001", "New").await.unwrap_err();
+    assert!(
+        matches!(err, ApiError::Vendor { ref code, .. } if code == "PRESET_AMBIGUOUS"),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn rename_and_delete_refuse_duplicate_names_and_never_write() {
+    setup();
+    let server = MockServer::start().await;
+    mount_ok(&server, "modifyCollection", 0).await;
+    mount_ok(&server, "deleteCollection", 0).await;
+    mount_collections(
+        &server,
+        json!([
+            { "id": 1, "name": "Porch" },
+            { "id": 2, "name": "Porch" },
+            { "id": 3, "name": "Gate" }
+        ]),
+        10,
+    )
+    .await;
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    for id in [1, 2] {
+        let err = api.rename_collection(&s, "FAKE0001", id, "Side").await;
+        assert!(
+            matches!(err, Err(ApiError::Vendor { ref code, .. }) if code == "PRESET_AMBIGUOUS"),
+            "{err:?}"
+        );
+        let err = api.delete_collection(&s, "FAKE0001", id).await;
+        assert!(
+            matches!(err, Err(ApiError::Vendor { ref code, .. }) if code == "PRESET_AMBIGUOUS"),
+            "{err:?}"
+        );
+    }
+    // Renaming onto a name another point already has is refused too.
+    let err = api.rename_collection(&s, "FAKE0001", 3, "Porch").await;
+    assert!(
+        matches!(err, Err(ApiError::Vendor { ref code, .. }) if code == "PRESET_AMBIGUOUS"),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_changed_list_never_hits_another_point() {
+    setup();
+    // Id 2 was in the app's list, but the cloud list no longer has it.
+    let server = MockServer::start().await;
+    mount_ok(&server, "modifyCollection", 0).await;
+    mount_ok(&server, "deleteCollection", 0).await;
+    mount_collections(&server, json!([{ "id": 1, "name": "Porch" }]), 10).await;
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+    let err = api.rename_collection(&s, "FAKE0001", 2, "Side").await;
+    assert!(
+        matches!(err, Err(ApiError::Vendor { ref code, .. }) if code == "DV1002"),
+        "{err:?}"
+    );
+    let err = api.delete_collection(&s, "FAKE0001", 2).await;
+    assert!(
+        matches!(err, Err(ApiError::Vendor { ref code, .. }) if code == "DV1002"),
+        "{err:?}"
+    );
+}
+#[tokio::test]
+async fn rename_collection_looks_up_old_name_and_calls_modify_collection() {
+    setup();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/getCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": {
+                    "collections": [
+                        { "id": 1, "name": "Front Gate" },
+                        { "id": 2, "name": "Driveway" }
+                    ]
+                }
+            }
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/modifyCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    api.rename_collection(&s, "FAKE0001", 2, "Side Yard")
+        .await
+        .unwrap();
+
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 2);
+    let mod_body: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
+    assert_signed_envelope(&mod_body, "test-app-id", "test-app-secret");
+    assert_eq!(mod_body["params"]["token"], "test-access-token");
+    assert_eq!(mod_body["params"]["deviceId"], "FAKE0001");
+    assert_eq!(mod_body["params"]["channelId"], "0");
+    assert_eq!(mod_body["params"]["oldName"], "Driveway");
+    assert_eq!(mod_body["params"]["newName"], "Side Yard");
+
+    // Unknown id returns DV1002 without calling modifyCollection.
+    let err = api
+        .rename_collection(&s, "FAKE0001", 99, "Missing")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ApiError::Vendor { ref code, .. } if code == "DV1002"),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn delete_collection_looks_up_name_and_calls_delete_collection() {
+    setup();
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/getCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {
+                "code": "0",
+                "msg": "success",
+                "data": {
+                    "collections": [
+                        { "id": 1, "name": "Front Gate" },
+                        { "id": 2, "name": "Driveway" }
+                    ]
+                }
+            }
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/openapi/deleteCollection"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": { "code": "0", "msg": "success" }
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let api = HttpApi::with_base_url(&server.uri()).unwrap();
+    let s = test_session(&server.uri());
+
+    api.delete_collection(&s, "FAKE0001", 1).await.unwrap();
+
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 2);
+    let del_body: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
+    assert_signed_envelope(&del_body, "test-app-id", "test-app-secret");
+    assert_eq!(del_body["params"]["token"], "test-access-token");
+    assert_eq!(del_body["params"]["deviceId"], "FAKE0001");
+    assert_eq!(del_body["params"]["channelId"], "0");
+    assert_eq!(del_body["params"]["names"], json!(["Front Gate"]));
+
+    // Unknown id returns DV1002 without calling deleteCollection.
+    let err = api.delete_collection(&s, "FAKE0001", 99).await.unwrap_err();
+    assert!(
+        matches!(err, ApiError::Vendor { ref code, .. } if code == "DV1002"),
+        "{err:?}"
+    );
+}

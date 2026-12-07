@@ -414,6 +414,29 @@ pub enum FakeCall {
         /// Preset index.
         index: u32,
     },
+    /// `set_preset`.
+    SetPreset {
+        /// Camera serial.
+        serial: String,
+        /// Optional preset name.
+        name: Option<String>,
+    },
+    /// `rename_preset`.
+    RenamePreset {
+        /// Camera serial.
+        serial: String,
+        /// Preset index.
+        index: u32,
+        /// New preset name.
+        name: String,
+    },
+    /// `remove_preset`.
+    RemovePreset {
+        /// Camera serial.
+        serial: String,
+        /// Preset index.
+        index: u32,
+    },
     /// `alarms`.
     Alarms {
         /// Day asked for (`YYYYMMDD`).
@@ -511,6 +534,8 @@ struct State {
     valid_sid: String,
     valid_refresh: String,
     reject_refresh: bool,
+    /// Current presets per serial (for cameras that support presets).
+    presets: HashMap<String, Vec<CloudPreset>>,
     /// Current switch state per (serial, type).
     switches: HashMap<(String, u32), bool>,
     /// Current motion sensitivity per serial.
@@ -560,6 +585,22 @@ impl FakeApi {
     /// Builds the fake from a fixture.
     pub fn from_fixture(fixture: FakeFixture) -> Self {
         let devices = fixture.devices.clone().unwrap_or_else(default_devices);
+        let presets = devices
+            .iter()
+            .filter(|d| !d.presets.is_empty())
+            .map(|d| {
+                (
+                    d.serial.clone(),
+                    d.presets
+                        .iter()
+                        .map(|p| CloudPreset {
+                            index: p.index,
+                            name: p.name.clone(),
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
         let switches = devices
             .iter()
             .flat_map(|d| {
@@ -633,6 +674,7 @@ impl FakeApi {
                 valid_sid: String::new(),
                 valid_refresh: String::new(),
                 reject_refresh: false,
+                presets,
                 switches,
                 sensitivity,
                 motion_area,
@@ -1025,13 +1067,7 @@ impl CloudApi for FakeApi {
             if d.presets.is_empty() {
                 return Err(ApiError::NotSupported);
             }
-            Ok(d.presets
-                .iter()
-                .map(|p| CloudPreset {
-                    index: p.index,
-                    name: p.name.clone(),
-                })
-                .collect())
+            Ok(st.presets.get(serial).cloned().unwrap_or_default())
         })
     }
 
@@ -1049,11 +1085,118 @@ impl CloudApi for FakeApi {
             });
             self.check(&st, s)?;
             let d = self.device(serial)?;
-            if !d.presets.iter().any(|p| p.index == index) {
+            if d.presets.is_empty()
+                || !st
+                    .presets
+                    .get(serial)
+                    .is_some_and(|list| list.iter().any(|p| p.index == index))
+            {
                 return Err(ApiError::NotSupported);
             }
             if !d.online {
                 return Err(ApiError::DeviceOffline);
+            }
+            Ok(())
+        })
+    }
+
+    fn set_preset<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        name: Option<&'a str>,
+    ) -> BoxFut<'a, Result<u32, ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::SetPreset {
+                serial: serial.to_string(),
+                name: name.map(str::to_string),
+            });
+            self.check(&st, s)?;
+            let d = self.device(serial)?;
+            if d.presets.is_empty() {
+                return Err(ApiError::NotSupported);
+            }
+            if !d.online {
+                return Err(ApiError::DeviceOffline);
+            }
+            let list = st.presets.entry(serial.to_string()).or_default();
+            let next_index = list
+                .iter()
+                .map(|p| p.index)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let preset_name = name
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("Preset {next_index}"));
+            list.push(CloudPreset {
+                index: next_index,
+                name: preset_name,
+            });
+            Ok(next_index)
+        })
+    }
+
+    fn rename_preset<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        index: u32,
+        name: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::RenamePreset {
+                serial: serial.to_string(),
+                index,
+                name: name.to_string(),
+            });
+            self.check(&st, s)?;
+            let d = self.device(serial)?;
+            if d.presets.is_empty() {
+                return Err(ApiError::NotSupported);
+            }
+            if !d.online {
+                return Err(ApiError::DeviceOffline);
+            }
+            let preset = st
+                .presets
+                .get_mut(serial)
+                .and_then(|list| list.iter_mut().find(|p| p.index == index))
+                .ok_or(ApiError::NotSupported)?;
+            preset.name = name.to_string();
+            Ok(())
+        })
+    }
+
+    fn remove_preset<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        index: u32,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut st = self.st();
+            st.calls.push(FakeCall::RemovePreset {
+                serial: serial.to_string(),
+                index,
+            });
+            self.check(&st, s)?;
+            let d = self.device(serial)?;
+            if d.presets.is_empty() {
+                return Err(ApiError::NotSupported);
+            }
+            if !d.online {
+                return Err(ApiError::DeviceOffline);
+            }
+            let list = st.presets.get_mut(serial).ok_or(ApiError::NotSupported)?;
+            let before = list.len();
+            list.retain(|p| p.index != index);
+            if list.len() == before {
+                return Err(ApiError::NotSupported);
             }
             Ok(())
         })

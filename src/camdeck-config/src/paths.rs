@@ -86,6 +86,13 @@ impl DataDir {
         self.root.join("toast-cache")
     }
 
+    /// Directory for locally captured PTZ preset thumbnails.
+    /// Subdirectories and files are named after hashes of the device and preset ids
+    /// and hold downscaled JPEGs.
+    pub fn preset_thumbs(&self) -> PathBuf {
+        self.root.join("preset-thumbs")
+    }
+
     /// Last-seen marker for notifications: unix seconds, rewritten every 10 s while
     /// Peeper runs and once more on a clean exit. Events between this time and start-up
     /// count as missed.
@@ -225,6 +232,15 @@ mod tests {
             d.detect_gpu_marker(),
             Path::new("E:\\x\\detect-gpu-loading.marker")
         );
+        assert_eq!(d.preset_thumbs(), Path::new("E:\\x\\preset-thumbs"));
+    }
+
+    #[test]
+    fn preset_thumbs_lives_under_root() {
+        let d = DataDir::resolve(Some("E:\\data-root".into()), Path::new("E:\\unused"));
+        let p = d.preset_thumbs();
+        assert_eq!(p, Path::new("E:\\data-root\\preset-thumbs"));
+        assert!(p.starts_with(d.root()));
     }
 
     #[test]

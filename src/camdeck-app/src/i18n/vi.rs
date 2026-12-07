@@ -239,6 +239,13 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetNameHint => "Tên vị trí (tuỳ chọn)",
         Key::PtzPresetSaveFailed => "Không lưu được vị trí: {error}.",
         Key::PtzPresetDeleteFailed => "Không xoá được vị trí: {error}.",
+        Key::PtzPresetNoPreview => "Chưa có ảnh xem trước",
+        Key::PtzPresetRenameFailed => {
+            "Camera không nhận tên mới ({error}). Tên chỉ được lưu trong Peeper."
+        }
+        Key::PtzPresetRenameLocalOnly => {
+            "Camera này không lưu được tên vị trí, nên tên chỉ được lưu trong Peeper."
+        }
 
         // Window chrome
         Key::WindowMinimize => "Thu nhỏ",

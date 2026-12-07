@@ -44,6 +44,55 @@ pub fn anchored<R>(
     sized(popup, &anchor.ctx, id.with("scroll"), WIDTH, add)
 }
 
+/// Shows a menu popup under `anchor` with preferred content width `want_width` (clamped to the
+/// viewport width), returning what `add` returned while open. Used by wider anchored pickers
+/// such as the two-column PTZ preset thumbnail grid (ADR-0056).
+pub fn anchored_wide<R>(
+    anchor: &egui::Response,
+    id: egui::Id,
+    want_width: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let popup = egui::Popup::menu(anchor)
+        .id(id)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    sized_wide(popup, &anchor.ctx, id.with("scroll"), want_width, add)
+}
+
+/// Content width for a wider anchored popup that wants `want` points, clamped to fit `viewport_w`.
+pub fn fit_wide(want: f32, viewport_w: f32) -> f32 {
+    if viewport_w <= 0.0 {
+        return want;
+    }
+    (viewport_w - 2.0 * space::SM - FRAME_PAD).clamp(MIN_WIDTH.min(want), want)
+}
+
+fn sized_wide<R>(
+    popup: egui::Popup<'_>,
+    ctx: &egui::Context,
+    scroll_id: egui::Id,
+    want: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let viewport = ctx.content_rect();
+    let width = fit_wide(want, viewport.width());
+    let max_h = modal::max_popup_height(viewport.height());
+    let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(menu_margin());
+    popup
+        .frame(frame)
+        .show(|ui| {
+            ui.set_width(width);
+            egui::ScrollArea::vertical()
+                .id_salt(scroll_id)
+                .max_width(width)
+                .max_height(max_h)
+                .auto_shrink([false, true])
+                .show(ui, add)
+                .inner
+        })
+        .map(|r| r.inner)
+}
+
 /// Width of a plain pick list (empty-slot camera choice, right-click menu): narrower than
 /// the settings menu, still fixed so it never balloons with a long camera name.
 pub const LIST_WIDTH: f32 = 220.0;

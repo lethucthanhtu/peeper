@@ -661,6 +661,48 @@ impl Accounts {
         .await
     }
 
+    pub async fn set_preset(&self, serial: &str, name: &str) -> Result<u32, ApiError> {
+        let account = self.account_for_serial(serial).await?;
+        let serial = serial.to_string();
+        let name = name.to_string();
+        self.with_session(&account, move |api, s| {
+            let serial = serial.clone();
+            let name = name.clone();
+            Box::pin(async move { api.set_collection(&s, &serial, &name).await })
+        })
+        .await
+    }
+
+    pub async fn rename_preset(
+        &self,
+        serial: &str,
+        collection_id: u32,
+        name: &str,
+    ) -> Result<(), ApiError> {
+        let account = self.account_for_serial(serial).await?;
+        let serial = serial.to_string();
+        let name = name.to_string();
+        self.with_session(&account, move |api, s| {
+            let serial = serial.clone();
+            let name = name.clone();
+            Box::pin(async move {
+                api.rename_collection(&s, &serial, collection_id, &name)
+                    .await
+            })
+        })
+        .await
+    }
+
+    pub async fn remove_preset(&self, serial: &str, collection_id: u32) -> Result<(), ApiError> {
+        let account = self.account_for_serial(serial).await?;
+        let serial = serial.to_string();
+        self.with_session(&account, move |api, s| {
+            let serial = serial.clone();
+            Box::pin(async move { api.delete_collection(&s, &serial, collection_id).await })
+        })
+        .await
+    }
+
     pub async fn reboot(&self, serial: &str) -> Result<(), ApiError> {
         let account = self.account_for_serial(serial).await?;
         let serial = serial.to_string();

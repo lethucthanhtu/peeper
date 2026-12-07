@@ -18,10 +18,10 @@ use camdeck_core::traits::{Preset, PtzVelocity};
 use super::grid::OverlayCtx;
 use super::icons::{self, Icon};
 use super::menu;
-use super::modal;
 use super::theme::{self, color, radius, size, space, text};
 use super::zoom::{TileZoom, screen_to_video, video_to_screen};
 use crate::i18n::{self, Key};
+use crate::preset_thumbs::PresetThumbCache;
 use crate::state::{AppState, Msg, PtzCmd};
 
 /// How often a held direction is sent again.
@@ -219,6 +219,14 @@ struct PointMarker {
     at: Duration,
 }
 
+/// Active inline rename editor inside the preset picker popup.
+#[derive(Clone, Debug)]
+struct InlinePresetEdit {
+    preset: PresetId,
+    buf: String,
+    focus_first: bool,
+}
+
 /// Per-tile PTZ state kept between frames.
 #[derive(Clone, Debug, Default)]
 struct PtzMemory {
@@ -228,6 +236,10 @@ struct PtzMemory {
     presets_open: bool,
     /// The preset picked last, shown in the closed dropdown.
     last_preset: Option<PresetId>,
+    /// Inline rename editor open inside the preset picker, if any.
+    editing: Option<InlinePresetEdit>,
+    /// Preset whose card should receive focus on the frame after cancelling an inline edit.
+    restore_focus: Option<PresetId>,
     /// Tap-to-point mode toggle for this tile.
     point_mode: bool,
     /// Time of the last dispatched tap-to-point command (rate-limit gate).
@@ -244,11 +256,14 @@ struct PtzMemory {
 pub struct PtzState {
     pub speed: PtzSpeed,
     tiles: HashMap<DeviceId, PtzMemory>,
+    /// In-memory LRU cache of uploaded preset preview textures (ADR-0056).
+    thumbs: PresetThumbCache,
 }
 
 impl PtzState {
     pub fn retain(&mut self, keep: impl Fn(&DeviceId) -> bool) {
         self.tiles.retain(|id, _| keep(id));
+        self.thumbs.retain_cameras(keep);
     }
 }
 
@@ -282,6 +297,7 @@ pub fn show(
     let speed_now = ptz_state.speed;
     let now = Duration::from_secs_f64(ctx.input(|i| i.time).max(0.0));
     let mem = ptz_state.tiles.entry(id.clone()).or_default();
+    let thumbs = &mut ptz_state.thumbs;
     if !controls.tap_to_point {
         mem.point_mode = false;
     }
@@ -346,36 +362,46 @@ pub fn show(
         );
         let list = state.presets.get(id).map_or(&[][..], Vec::as_slice);
         let user_names = state.preset_names_for(id);
+        let chosen = state.active_preset.get(id).or(mem.last_preset.as_ref());
         let out = ui
             .scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
                 presets(
                     ui,
+                    state,
                     id,
                     list,
                     user_names,
-                    mem.last_preset.as_ref(),
+                    chosen,
                     mem.presets_open,
+                    &mut mem.editing,
+                    &mut mem.restore_focus,
+                    thumbs,
                 )
             })
             .inner;
         mem.presets_open = out.open;
+        if !out.open {
+            mem.editing = None;
+            mem.restore_focus = None;
+        }
         focus_in |= out.focused;
         match out.action {
             Some(PresetAction::Goto(p)) => {
                 mem.last_preset = Some(p.id.clone());
                 msgs.push(preset_goto(id, p));
             }
-            Some(PresetAction::Rename { preset, initial }) => {
-                msgs.push(Msg::OpenRenamePreset {
+            Some(PresetAction::CommitRename { preset, name }) => {
+                msgs.push(Msg::RenamePreset {
                     device: id.clone(),
                     preset,
-                    initial,
+                    name,
                 });
             }
             Some(PresetAction::Delete(preset)) => {
                 if mem.last_preset.as_ref() == Some(&preset) {
                     mem.last_preset = None;
                 }
+                thumbs.remove(id, &preset);
                 msgs.push(Msg::DeletePreset {
                     device: id.clone(),
                     preset,
@@ -391,6 +417,8 @@ pub fn show(
         }
     } else {
         mem.presets_open = false;
+        mem.editing = None;
+        mem.restore_focus = None;
     }
     if !controls.arrows {
         if controls.tap_to_point && (show_chrome || mem.point_mode) {
@@ -821,138 +849,477 @@ fn presets_title(
         )
 }
 
-/// Content width of the presets list and the side of its row buttons.
-const PRESET_LIST_W: f32 = menu::LIST_WIDTH + 24.0;
-/// Side of a row button in the presets list: the small-button hit target.
+/// Preferred content width of the two-column preset thumbnail grid (2 × 170 + 8 gap).
+const PRESET_GRID_W: f32 = 348.0;
+/// Minimum popup content width to show two columns side by side; narrower viewports use one.
+const PRESET_TWO_COL_MIN_W: f32 = 224.0;
+/// Side of a row button in the presets grid: the small-button hit target.
 const PRESET_ICON: f32 = size::BUTTON_H_SM;
-/// Width of the closed presets dropdown over the video.
+/// Width of the closed presets trigger button over the video.
 const PRESETS_W: f32 = 150.0;
 
 enum PresetAction<'a> {
     Goto(&'a Preset),
-    Rename { preset: PresetId, initial: String },
+    CommitRename { preset: PresetId, name: String },
     Delete(PresetId),
     Save { default_index: usize },
 }
 
-/// What the presets dropdown reports for one frame.
+/// What the presets picker reports for one frame.
 struct PresetsOut<'a> {
     action: Option<PresetAction<'a>>,
     open: bool,
-    /// The keyboard focus sits on the closed dropdown button.
+    /// The keyboard focus sits on the closed trigger button.
     focused: bool,
 }
 
-/// The presets dropdown, filled by wiring when the tile goes live. The closed button sits on the
-/// video, so it uses the dark palette; the popup list keeps the active theme.
-/// Shows a muted placeholder while the list is empty, per-item rename/delete icons, and a
-/// "Save position" action at the bottom.
+/// Center-crops `tex_size` to cover `target_size` without stretching.
+fn thumb_uv_cover(tex_size: Vec2, target_size: Vec2) -> Rect {
+    if tex_size.x <= 0.0 || tex_size.y <= 0.0 || target_size.x <= 0.0 || target_size.y <= 0.0 {
+        return Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    }
+    let tex_aspect = tex_size.x / tex_size.y;
+    let dst_aspect = target_size.x / target_size.y;
+    if tex_aspect > dst_aspect {
+        let keep = (dst_aspect / tex_aspect).clamp(0.0, 1.0);
+        let pad = 0.5 * (1.0 - keep);
+        Rect::from_min_max(egui::pos2(pad, 0.0), egui::pos2(1.0 - pad, 1.0))
+    } else {
+        let keep = (tex_aspect / dst_aspect).clamp(0.0, 1.0);
+        let pad = 0.5 * (1.0 - keep);
+        Rect::from_min_max(egui::pos2(0.0, pad), egui::pos2(1.0, 1.0 - pad))
+    }
+}
+
+/// Paints a double focus ring (accent outer + white inner) so keyboard focus stays readable
+/// over both bright and dark camera thumbnails (ui-dna §3.1).
+fn paint_thumb_focus_ring(ui: &egui::Ui, resp: &egui::Response, corner: u8) {
+    if !resp.has_focus() {
+        return;
+    }
+    let pal = theme::palette();
+    let painter = ui.painter();
+    painter.rect_stroke(
+        resp.rect.shrink(1.0),
+        CornerRadius::same(corner),
+        Stroke::new(2.0, pal.accent),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        resp.rect.shrink(3.0),
+        CornerRadius::same(corner.saturating_sub(2)),
+        Stroke::new(2.0, theme::dark().white),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Draws the closed dark-over-video trigger button for the preset picker.
+fn preset_trigger(ui: &mut egui::Ui, label: &str, open: bool) -> egui::Response {
+    let dark = theme::dark();
+    let desired = egui::vec2(ui.available_width().min(PRESETS_W), size::BUTTON_H_SM);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.is_pointer_button_down_on() {
+            dark.bg_active
+        } else if open || resp.hovered() {
+            dark.bg_hover
+        } else {
+            dark.scrim
+        };
+        let border = if open {
+            Stroke::new(1.5, dark.accent)
+        } else {
+            Stroke::new(1.0, dark.border_strong)
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(radius::MD),
+            fill,
+            border,
+            egui::StrokeKind::Inside,
+        );
+        let icon_side = 12.0;
+        let pad_x = space::SM;
+        let text_right = (rect.max.x - pad_x - icon_side - space::XS).max(rect.min.x + pad_x);
+        let text_w = (text_right - (rect.min.x + pad_x)).max(0.0);
+        let galley = ui.fonts_mut(|f| {
+            f.layout_job(egui::text::LayoutJob {
+                text: label.to_owned(),
+                sections: vec![egui::text::LayoutSection {
+                    leading_space: 0.0,
+                    byte_range: egui::text::ByteIndex(0)..egui::text::ByteIndex(label.len()),
+                    format: egui::TextFormat {
+                        font_id: egui::FontId::proportional(text::BODY_SM),
+                        color: dark.text,
+                        ..Default::default()
+                    },
+                }],
+                wrap: egui::text::TextWrapping {
+                    max_width: text_w,
+                    max_rows: 1,
+                    break_anywhere: true,
+                    overflow_character: Some('…'),
+                },
+                ..Default::default()
+            })
+        });
+        let text_pos = egui::pos2(rect.min.x + pad_x, rect.center().y - 0.5 * galley.size().y);
+        painter.galley(text_pos, galley, dark.text);
+
+        let chev = Rect::from_center_size(
+            egui::pos2(rect.max.x - pad_x - 0.5 * icon_side, rect.center().y),
+            egui::vec2(icon_side, icon_side),
+        );
+        icons::paint(painter, chev, Icon::ChevronDown, dark.text_muted);
+    }
+    let resp = resp.on_hover_text(i18n::ptz_preset());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, i18n::ptz_preset()));
+    theme::paint_focus_ring(ui, &resp, radius::MD);
+    resp
+}
+
+/// Renders one preset card inside the two-column thumbnail grid.
+#[allow(clippy::too_many_arguments)]
+fn preset_card<'a>(
+    ui: &mut egui::Ui,
+    p: &'a Preset,
+    index: usize,
+    label: &str,
+    selected: bool,
+    card_w: f32,
+    tex: Option<&egui::TextureHandle>,
+    editing: &mut Option<InlinePresetEdit>,
+    restore_focus: &mut Option<PresetId>,
+    focus_card_initial: bool,
+) -> Option<PresetAction<'a>> {
+    let pal = theme::palette();
+    let dark = theme::dark();
+    let mut action = None;
+    let is_editing = editing.as_ref().is_some_and(|e| e.preset == p.id);
+
+    let frame_fill = if selected {
+        pal.accent_soft
+    } else {
+        pal.bg_card
+    };
+    let frame_stroke = if selected {
+        Stroke::new(1.5, pal.accent)
+    } else {
+        Stroke::new(1.0, pal.border)
+    };
+    let inner_pad = space::XS;
+    let inner_w = (card_w - 2.0 * inner_pad).max(48.0);
+    let thumb_h = (inner_w * 9.0 / 16.0).round().max(48.0);
+    // Nested corner radius: outer CARD (10) minus inner_pad (4) = MD (6).
+    let thumb_r = radius::MD;
+
+    egui::Frame::new()
+        .fill(frame_fill)
+        .stroke(frame_stroke)
+        .corner_radius(CornerRadius::same(radius::CARD))
+        .inner_margin(egui::Margin::same(inner_pad as i8))
+        .show(ui, |ui| {
+            ui.set_width(inner_w);
+            ui.spacing_mut().item_spacing.y = space::XS;
+
+            // 16:9 preview thumbnail (primary keyboard-focusable Goto target).
+            let (thumb_rect, thumb_resp) =
+                ui.allocate_exact_size(egui::vec2(inner_w, thumb_h), egui::Sense::click());
+            let should_focus = focus_card_initial || restore_focus.as_ref() == Some(&p.id);
+            if should_focus {
+                theme::focus_if(ui, &thumb_resp, true);
+                if restore_focus.as_ref() == Some(&p.id) {
+                    *restore_focus = None;
+                }
+            }
+            thumb_resp.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, selected, label)
+            });
+            if ui.is_rect_visible(thumb_rect) {
+                let painter = ui.painter();
+                painter.rect_filled(thumb_rect, CornerRadius::same(thumb_r), dark.bg_tile);
+                if let Some(tex) = tex {
+                    let uv = thumb_uv_cover(tex.size_vec2(), thumb_rect.size());
+                    egui::Image::new(tex)
+                        .uv(uv)
+                        .corner_radius(CornerRadius::same(thumb_r))
+                        .paint_at(ui, thumb_rect);
+                } else {
+                    painter.rect_stroke(
+                        thumb_rect,
+                        CornerRadius::same(thumb_r),
+                        Stroke::new(1.0, dark.border),
+                        egui::StrokeKind::Inside,
+                    );
+                    let icon_rect =
+                        Rect::from_center_size(thumb_rect.center(), egui::vec2(20.0, 20.0));
+                    icons::paint(painter, icon_rect, Icon::Camera, dark.border_strong);
+                }
+                if thumb_resp.hovered() {
+                    painter.rect_stroke(
+                        thumb_rect,
+                        CornerRadius::same(thumb_r),
+                        Stroke::new(1.5, pal.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+
+                // Top-left position chip (links visual card to preset number).
+                let num_text = (index + 1).to_string();
+                let chip_galley = ui.fonts_mut(|f| {
+                    f.layout_no_wrap(
+                        num_text,
+                        egui::FontId::proportional(text::CAPTION),
+                        theme::dark().white,
+                    )
+                });
+                let chip_size = egui::vec2(
+                    (chip_galley.size().x + 2.0 * space::S6).max(20.0),
+                    (chip_galley.size().y + 2.0).max(18.0),
+                );
+                let chip_rect = Rect::from_min_size(
+                    thumb_rect.min + egui::vec2(space::XS, space::XS),
+                    chip_size,
+                );
+                painter.rect_filled(chip_rect, CornerRadius::same(radius::MD), dark.scrim_soft);
+                painter.galley(
+                    chip_rect.center() - 0.5 * chip_galley.size(),
+                    chip_galley,
+                    theme::dark().white,
+                );
+
+                // Top-right check badge when selected (shape + colour, never colour alone).
+                if selected {
+                    let badge_side = 18.0;
+                    let badge_rect = Rect::from_min_size(
+                        egui::pos2(
+                            thumb_rect.max.x - space::XS - badge_side,
+                            thumb_rect.min.y + space::XS,
+                        ),
+                        egui::vec2(badge_side, badge_side),
+                    );
+                    painter.rect_filled(
+                        badge_rect,
+                        CornerRadius::same(radius::PILL),
+                        pal.accent_fill,
+                    );
+                    icons::paint(painter, badge_rect.shrink(3.5), Icon::Check, pal.on_accent);
+                }
+
+                paint_thumb_focus_ring(ui, &thumb_resp, thumb_r);
+            }
+            let hover_tip = if tex.is_some() {
+                label.to_owned()
+            } else {
+                format!("{label} — {}", i18n::ptz_preset_no_preview())
+            };
+            let thumb_resp = thumb_resp.on_hover_text(hover_tip);
+            if thumb_resp.clicked() {
+                action = Some(PresetAction::Goto(p));
+                ui.close();
+            }
+
+            // Bottom row: either inline rename editor or name + Edit / Delete icon buttons.
+            if is_editing {
+                let mut finish: Option<Option<String>> = None;
+                ui.horizontal(|ui| {
+                    let gap = space::XS;
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let edit_w = (inner_w - 2.0 * (PRESET_ICON + gap)).max(48.0);
+                    let edit_label =
+                        i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetRename), label);
+                    if let Some(edit) = editing.as_mut() {
+                        let te = ui.add_sized(
+                            egui::vec2(edit_w, PRESET_ICON),
+                            egui::TextEdit::singleline(&mut edit.buf)
+                                .hint_text(i18n::t(Key::PtzPresetNameHint)),
+                        );
+                        te.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::TextInput, true, &edit_label)
+                        });
+                        theme::focus_if(ui, &te, std::mem::take(&mut edit.focus_first));
+                        if theme::text_edit_enter(ui, &te) {
+                            finish = Some(Some(edit.buf.clone()));
+                        }
+                    }
+                    let save_label = i18n::t(Key::Save);
+                    if icons::button_sized(ui, Icon::Check, save_label, true, false, PRESET_ICON)
+                        .clicked()
+                    {
+                        finish = Some(editing.as_ref().map(|e| e.buf.clone()));
+                    }
+                    if icons::button_sized(
+                        ui,
+                        Icon::Close,
+                        i18n::t(Key::Cancel),
+                        true,
+                        false,
+                        PRESET_ICON,
+                    )
+                    .clicked()
+                    {
+                        finish = Some(None);
+                    }
+                });
+                if let Some(maybe_name) = finish {
+                    if let Some(name) = maybe_name {
+                        action = Some(PresetAction::CommitRename {
+                            preset: p.id.clone(),
+                            name,
+                        });
+                    }
+                    *editing = None;
+                    *restore_focus = Some(p.id.clone());
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    let gap = space::XXS;
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let name_w = (inner_w - 2.0 * (PRESET_ICON + gap)).max(40.0);
+                    // Plain text: the go-to button above is the card's single control, so the
+                    // name takes no focus and shows no click target.
+                    ui.add_sized(
+                        egui::vec2(name_w, PRESET_ICON),
+                        egui::Label::new(
+                            egui::RichText::new(label)
+                                .size(text::BODY_SM)
+                                .color(pal.text),
+                        )
+                        .truncate()
+                        .selectable(false)
+                        .sense(egui::Sense::hover()),
+                    )
+                    .on_hover_text(label);
+
+                    let rename_tip =
+                        i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetRename), label);
+                    if icons::button_sized(ui, Icon::Edit, &rename_tip, true, false, PRESET_ICON)
+                        .clicked()
+                    {
+                        *editing = Some(InlinePresetEdit {
+                            preset: p.id.clone(),
+                            buf: label.to_owned(),
+                            focus_first: true,
+                        });
+                    }
+
+                    let delete_tip =
+                        i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetDelete), label);
+                    if icons::button_sized(ui, Icon::Trash, &delete_tip, true, false, PRESET_ICON)
+                        .clicked()
+                    {
+                        action = Some(PresetAction::Delete(p.id.clone()));
+                        ui.close();
+                    }
+                });
+            }
+        });
+    action
+}
+
+/// The presets picker, filled by wiring when the tile goes live. The closed button sits on the
+/// video, so it uses the dark palette; the popup thumbnail grid keeps the active theme (ADR-0056).
+#[allow(clippy::too_many_arguments)]
 fn presets<'a>(
     ui: &mut egui::Ui,
+    state: &AppState,
     id: &DeviceId,
     list: &'a [Preset],
     user_names: Option<&BTreeMap<String, String>>,
     chosen: Option<&PresetId>,
     was_open: bool,
+    editing: &mut Option<InlinePresetEdit>,
+    restore_focus: &mut Option<PresetId>,
+    thumbs: &mut PresetThumbCache,
 ) -> PresetsOut<'a> {
     let mut action = None;
-    let popup_h = modal::max_popup_height(ui.ctx().content_rect().height());
-    let combo = ui
-        .scope(|ui| {
-            theme::apply_palette(ui.style_mut(), theme::ThemeMode::Dark);
-            egui::ComboBox::from_id_salt(("camdeck.ptz.presets", id))
-                .selected_text(presets_title(list, user_names, chosen))
-                .height(popup_h)
-                .show_ui(ui, |ui| {
-                    // One fixed width (the same as the other tile lists) so a long preset name is cut
-                    // with an ellipsis instead of widening the popup past the window edge.
-                    let width = menu::fit_width(PRESET_LIST_W, ui.ctx().content_rect().width());
-                    ui.set_width(width);
-                    if list.is_empty() {
-                        // Match the popup's own palette: in light mode it may inherit the dark
-                        // style of the button, and the light muted grey is unreadable on it.
-                        let muted = if ui.visuals().dark_mode {
-                            theme::dark().text_muted
-                        } else {
-                            theme::palette().text_muted
-                        };
-                        ui.label(egui::RichText::new(i18n::ptz_no_presets()).color(muted));
-                    }
-                    for (i, p) in list.iter().enumerate() {
+    let title = presets_title(list, user_names, chosen);
+    let trigger = preset_trigger(ui, &title, was_open);
+    let popup_id = ui.make_persistent_id(("camdeck.ptz.presets", id));
+
+    // When inline-editing a preset name inside the picker, Escape cancels the inline edit first
+    // and keeps the preset popup open (ui-dna §3.1). A second Escape closes the popup normally.
+    if was_open
+        && editing.is_some()
+        && ui
+            .ctx()
+            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        && let Some(ed) = editing.take()
+    {
+        *restore_focus = Some(ed.preset);
+    }
+
+    let opened = menu::anchored_wide(&trigger, popup_id, PRESET_GRID_W, |ui| {
+        let pal = theme::palette();
+        let width = ui.available_width();
+        let cols = if width >= PRESET_TWO_COL_MIN_W { 2 } else { 1 };
+        let gap = space::SM;
+        let card_w = if cols == 2 {
+            ((width - gap) / 2.0).floor()
+        } else {
+            width
+        };
+
+        if list.is_empty() {
+            menu::inset(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(i18n::ptz_no_presets())
+                        .size(text::BODY_SM)
+                        .color(pal.text_muted),
+                );
+            });
+        } else {
+            let ctx = ui.ctx().clone();
+            ui.spacing_mut().item_spacing.y = gap;
+            for (row_idx, chunk) in list.chunks(cols).enumerate() {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for (col_idx, p) in chunk.iter().enumerate() {
+                        let i = row_idx * cols + col_idx;
                         let label = resolve_preset_name(i, p, user_names);
+                        let tex = if let Some((rev, px)) = state.preset_thumb(id, &p.id) {
+                            if thumbs.revision(id, &p.id) != Some(rev) {
+                                Some(thumbs.insert_pixels(id.clone(), p.id.clone(), rev, px, &ctx))
+                            } else {
+                                thumbs.get(id, &p.id)
+                            }
+                        } else {
+                            None
+                        };
                         ui.push_id(p.id.as_str(), |ui| {
-                            ui.horizontal(|ui| {
-                                let gap = space::XXS;
-                                ui.spacing_mut().item_spacing.x = gap;
-                                let name_w =
-                                    (ui.available_width() - 2.0 * (PRESET_ICON + gap)).max(48.0);
-                                let item = ui
-                                    .add_sized(
-                                        egui::vec2(name_w, PRESET_ICON),
-                                        egui::Button::selectable(
-                                            chosen == Some(&p.id),
-                                            egui::RichText::new(&label).size(theme::text::BODY),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&label);
-                                if i == 0 {
-                                    theme::focus_if(ui, &item, !was_open);
-                                }
-                                theme::paint_focus_ring(ui, &item, radius::MD);
-                                if item.clicked() {
-                                    action = Some(PresetAction::Goto(p));
-                                }
-                                if icons::button_sized(
-                                    ui,
-                                    Icon::Edit,
-                                    i18n::t(Key::PtzPresetRename),
-                                    true,
-                                    false,
-                                    PRESET_ICON,
-                                )
-                                .clicked()
-                                {
-                                    action = Some(PresetAction::Rename {
-                                        preset: p.id.clone(),
-                                        initial: label.clone(),
-                                    });
-                                    ui.close();
-                                }
-                                if icons::button_sized(
-                                    ui,
-                                    Icon::Trash,
-                                    i18n::t(Key::PtzPresetDelete),
-                                    true,
-                                    false,
-                                    PRESET_ICON,
-                                )
-                                .clicked()
-                                {
-                                    action = Some(PresetAction::Delete(p.id.clone()));
-                                    ui.close();
-                                }
-                            });
+                            if let Some(a) = preset_card(
+                                ui,
+                                p,
+                                i,
+                                &label,
+                                chosen == Some(&p.id),
+                                card_w,
+                                tex.as_ref(),
+                                editing,
+                                restore_focus,
+                                i == 0 && !was_open,
+                            ) {
+                                action = Some(a);
+                            }
                         });
                     }
-                    menu::separator(ui);
-                    if menu::action(ui, Icon::Plus, i18n::t(Key::PtzPresetSave)).clicked() {
-                        action = Some(PresetAction::Save {
-                            default_index: list.len() + 1,
-                        });
-                        ui.close();
-                    }
-                })
-        })
-        .inner;
-    let open = combo.inner.is_some();
-    let resp = combo.response.on_hover_text(i18n::ptz_preset());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, i18n::ptz_preset()));
-    theme::paint_focus_ring(ui, &resp, radius::MD);
+                });
+            }
+        }
+        menu::separator(ui);
+        if menu::action(ui, Icon::Plus, i18n::t(Key::PtzPresetSave)).clicked() {
+            action = Some(PresetAction::Save {
+                default_index: list.len() + 1,
+            });
+            ui.close();
+        }
+    });
+
     PresetsOut {
         action,
-        open,
-        focused: resp.has_focus(),
+        open: opened.is_some(),
+        focused: trigger.has_focus(),
     }
 }
 
@@ -1392,7 +1759,21 @@ mod tests {
         // Empty preset list renders cleanly when opened.
         let empty_id = DeviceId::lan("cam-empty");
         theme::run_headless(&ctx, raw_with(Vec::new()), |ui| {
-            let out = presets(ui, &empty_id, &[], None, None, false);
+            let mut editing = None;
+            let mut restore_focus = None;
+            let mut thumbs = PresetThumbCache::default();
+            let out = presets(
+                ui,
+                &state,
+                &empty_id,
+                &[],
+                None,
+                None,
+                false,
+                &mut editing,
+                &mut restore_focus,
+                &mut thumbs,
+            );
             assert!(out.action.is_none());
             assert!(!out.open);
         });
@@ -1991,5 +2372,235 @@ mod tests {
         assert!(!pill.intersects(pad_rect), "zoom pill clear of the pad");
         assert!(speed_row_bottom(pad_rect) <= pill.min.y);
         assert!(speed_row_bottom(pad_rect) <= pad_rect.min.y);
+    }
+
+    // ---- ADR-0056: preset thumbnail card grid & inline rename ----
+
+    struct PresetPickerHarness {
+        state: AppState,
+        id: DeviceId,
+        caps: Capabilities,
+        tile: OverlayCtx,
+        ptz: PtzState,
+        msgs: Vec<Msg>,
+    }
+
+    fn preset_picker_harness(with_thumb: bool) -> Harness<'static, PresetPickerHarness> {
+        let id = DeviceId::lan("cam-1");
+        let mut state = test_state();
+        state.presets.insert(
+            id.clone(),
+            vec![
+                Preset {
+                    id: PresetId::new("1"),
+                    name: "Gate".into(),
+                    position: None,
+                },
+                Preset {
+                    id: PresetId::new("2"),
+                    name: "Yard".into(),
+                    position: None,
+                },
+            ],
+        );
+        if with_thumb {
+            let px = crate::state::ThumbPixels {
+                size: [4, 2],
+                rgba: std::sync::Arc::from([0x33u8; 4 * 2 * 4]),
+            };
+            state
+                .preset_thumbs
+                .insert((id.clone(), PresetId::new("1")), (1, px));
+        }
+        let caps = Capabilities {
+            ptz: Some(PtzCaps {
+                continuous: true,
+                presets: true,
+                ..PtzCaps::default()
+            }),
+            ..Capabilities::default()
+        };
+        let tile_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(560.0, 420.0));
+        let tile = OverlayCtx {
+            rect: tile_rect,
+            slot: 0,
+            hovered: true,
+            selected: true,
+            focused: false,
+            reveal: 1.0,
+            keyboard: true,
+            video_rect: Some(tile_rect),
+            zoom: TileZoom::default(),
+            video_click: None,
+        };
+        let hs = PresetPickerHarness {
+            state,
+            id,
+            caps,
+            tile,
+            ptz: PtzState::default(),
+            msgs: Vec::new(),
+        };
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(560.0, 420.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(
+                |ui, hs: &mut PresetPickerHarness| {
+                    let emitted = show(
+                        ui,
+                        &hs.state,
+                        &hs.id,
+                        Some(&hs.caps),
+                        &hs.tile,
+                        &mut hs.ptz,
+                        &Keymap::default(),
+                    );
+                    hs.msgs.extend(emitted);
+                },
+                hs,
+            );
+        h.run();
+        h
+    }
+
+    #[test]
+    fn preset_thumbnail_grid_opens_lays_out_two_columns_and_dispatches_goto() {
+        let mut h = preset_picker_harness(true);
+        h.get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+            .click();
+        h.run();
+
+        let gate = h.get_by_role_and_label(Role::Button, "Gate").rect();
+        let yard = h.get_by_role_and_label(Role::Button, "Yard").rect();
+        // Two-column layout: Gate is on the left of Yard, same row, non-overlapping.
+        assert!(
+            gate.max.x <= yard.min.x,
+            "cards must not overlap: {gate:?} vs {yard:?}"
+        );
+        assert!(
+            (gate.min.y - yard.min.y).abs() <= 2.0,
+            "first two cards sit on the same row: {gate:?} vs {yard:?}"
+        );
+        // Thumbnail texture was uploaded for preset 1.
+        assert_eq!(h.state().ptz.thumbs.len(), 1);
+
+        // Rename and Delete icon buttons have unique labels and >= 28 px hit targets.
+        for label in [
+            i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetRename), "Gate"),
+            i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetDelete), "Gate"),
+        ] {
+            let r = h.get_by_role_and_label(Role::Button, &label).rect();
+            assert!(
+                r.width() >= size::BUTTON_H_SM && r.height() >= size::BUTTON_H_SM,
+                "{label}: {r:?}"
+            );
+        }
+
+        // Clicking a preset card emits Goto and closes the popup.
+        h.get_by_role_and_label(Role::Button, "Yard").click();
+        h.run();
+        let id = h.state().id.clone();
+        assert!(
+            h.state().msgs.iter().any(
+                |m| matches!(m, Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2"))
+            ),
+            "expected Goto(2), got {:?}",
+            h.state().msgs
+        );
+        assert!(
+            !h.state().ptz.tiles[&id].presets_open,
+            "popup closes after selecting a preset"
+        );
+    }
+
+    #[test]
+    fn inline_preset_rename_supports_escape_cancel_and_enter_commit() {
+        let mut h = preset_picker_harness(false);
+        h.get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+            .click();
+        h.run();
+
+        let rename_gate = i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetRename), "Gate");
+        h.get_by_role_and_label(Role::Button, &rename_gate).click();
+        h.run();
+
+        // Inline TextEdit is visible and focused.
+        assert!(
+            h.query_by_role_and_label(Role::TextInput, &rename_gate)
+                .is_some(),
+            "inline rename field must open inside the card"
+        );
+
+        // First Escape cancels inline edit WITHOUT closing the preset popup.
+        h.key_press(egui::Key::Escape);
+        h.run();
+        let id = h.state().id.clone();
+        assert!(
+            h.state().ptz.tiles[&id].presets_open,
+            "first Escape must keep the preset picker open"
+        );
+        assert!(
+            h.query_by_role_and_label(Role::TextInput, &rename_gate)
+                .is_none(),
+            "inline edit must close on Escape"
+        );
+        assert!(
+            h.state().msgs.is_empty(),
+            "cancelling inline edit must not emit RenamePreset"
+        );
+
+        // Open inline rename again, edit the buffer, and click Save.
+        h.get_by_role_and_label(Role::Button, &rename_gate).click();
+        h.run();
+        if let Some(ed) = h
+            .state_mut()
+            .ptz
+            .tiles
+            .get_mut(&id)
+            .and_then(|m| m.editing.as_mut())
+        {
+            ed.buf = "Main Gate".into();
+        }
+        h.run();
+        h.get_by_role_and_label(Role::Button, i18n::t(Key::Save))
+            .click();
+        h.run();
+
+        assert!(
+            h.state().msgs.iter().any(|m| matches!(
+                m,
+                Msg::RenamePreset { device, preset, name }
+                    if device == &id && preset == &PresetId::new("1") && name == "Main Gate"
+            )),
+            "expected RenamePreset(Main Gate), got {:?}",
+            h.state().msgs
+        );
+        assert!(
+            h.state().ptz.tiles[&id].presets_open,
+            "committing inline rename keeps the picker open so the user sees the new name"
+        );
+
+        // Escape when not editing closes the preset popup.
+        h.key_press(egui::Key::Escape);
+        h.run();
+        assert!(
+            !h.state().ptz.tiles[&id].presets_open,
+            "Escape when not editing must close the preset picker"
+        );
+    }
+
+    #[test]
+    fn thumb_uv_cover_preserves_aspect_ratio() {
+        let same = thumb_uv_cover(egui::vec2(320.0, 180.0), egui::vec2(160.0, 90.0));
+        assert!((same.min.x - 0.0).abs() < 1e-5 && (same.max.x - 1.0).abs() < 1e-5);
+        assert!((same.min.y - 0.0).abs() < 1e-5 && (same.max.y - 1.0).abs() < 1e-5);
+
+        // 4:3 source into 16:9 target crops top and bottom symmetrically.
+        let tall = thumb_uv_cover(egui::vec2(400.0, 300.0), egui::vec2(160.0, 90.0));
+        assert!((tall.min.x - 0.0).abs() < 1e-5 && (tall.max.x - 1.0).abs() < 1e-5);
+        assert!(tall.min.y > 0.1 && (tall.min.y + tall.max.y - 1.0).abs() < 1e-5);
     }
 }

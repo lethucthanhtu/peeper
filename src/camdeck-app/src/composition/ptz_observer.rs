@@ -889,7 +889,11 @@ mod tests {
 
         for obs in observed {
             let fx: Vec<Effect> = update(&mut st, Msg::PtzObserved(id.clone(), obs));
-            assert!(fx.is_empty());
+            assert!(
+                fx.iter()
+                    .all(|e| matches!(e, Effect::CapturePresetThumbAfter { .. })),
+                "{fx:?}"
+            );
         }
         assert_eq!(st.active_preset.get(&id), Some(&b));
         assert_ne!(

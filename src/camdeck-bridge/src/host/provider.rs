@@ -44,10 +44,11 @@ use crate::proto::methods::{
     DetectionAreaValue, DeviceIdParams, DevicesList, DevicesListParams, EventAlarm,
     EventsListParams, EventsListResult, EventsPictureParams, EventsSubscribeParams,
     LoginCancelParams, LoginStartParams, LoginSubmitParams, LoginValue, PlaybackListParams,
-    PlaybackListResult, PlaybackOpenParams, PresetGoto, PresetsList, PtzMoveParams, PtzPointParams,
-    SecretValue, SessionParams, SettingKey, SettingResult, SettingValue, SettingsGetParams,
-    SettingsSetParams, SnapshotGetParams, SnapshotGetResult, StorageResult, StreamEnded,
-    StreamKind, StreamOpenParams, StreamOpenResult, WireAlarm, WireAuth, WireCodec, WireDevice,
+    PlaybackListResult, PlaybackOpenParams, PresetGoto, PresetRenameParams, PresetSetParams,
+    PresetSetResult, PresetsList, PtzMoveParams, PtzPointParams, SecretValue, SessionParams,
+    SettingKey, SettingResult, SettingValue, SettingsGetParams, SettingsSetParams,
+    SnapshotGetParams, SnapshotGetResult, StorageResult, StreamEnded, StreamKind, StreamOpenParams,
+    StreamOpenResult, WireAlarm, WireAuth, WireCodec, WireDevice,
 };
 
 /// The login steps and fields [`BridgeProvider`]'s login methods deal in.
@@ -1616,6 +1617,45 @@ impl Ptz for BridgeDevice {
         })
     }
 
+    fn set_preset<'a>(&'a self, name: Option<&'a str>) -> BoxFuture<'a, Result<PresetId, Error>> {
+        Box::pin(async move {
+            let params = PresetSetParams {
+                device_id: self.wire_id.clone(),
+                preset_id: None,
+                name: name.map(str::to_owned),
+            };
+            let res: PresetSetResult = self.call(m::PTZ_PRESETS_SET, params).await?;
+            Ok(PresetId::new(res.preset_id))
+        })
+    }
+
+    fn remove_preset<'a>(&'a self, id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let params = PresetGoto {
+                device_id: self.wire_id.clone(),
+                preset_id: id.as_str().to_owned(),
+            };
+            self.call::<_, Value>(m::PTZ_PRESETS_REMOVE, params).await?;
+            Ok(())
+        })
+    }
+
+    fn rename_preset<'a>(
+        &'a self,
+        id: &'a PresetId,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            let params = PresetRenameParams {
+                device_id: self.wire_id.clone(),
+                preset_id: id.as_str().to_owned(),
+                name: name.to_owned(),
+            };
+            self.call::<_, Value>(m::PTZ_PRESETS_RENAME, params).await?;
+            Ok(())
+        })
+    }
+
     fn point(&self, x: f32, y: f32) -> BoxFuture<'_, Result<(), Error>> {
         Box::pin(async move {
             if !self.caps.ptz.is_some_and(|p| p.tap_to_point) {
@@ -2703,5 +2743,251 @@ mod tests {
         };
         assert_eq!(r.as_str(), "bridge/fake/acc-1/token");
         assert!(rig.store.gets.lock().unwrap().is_empty());
+    }
+
+    mod ptz_presets {
+        use super::*;
+
+        struct NullSecretStore;
+
+        impl SecretStore for NullSecretStore {
+            fn get(&self, _key: &CredentialRef) -> Result<SecretString, SecretError> {
+                Err(SecretError::NotFound)
+            }
+
+            fn set(&self, _key: &CredentialRef, _value: &SecretString) -> Result<(), SecretError> {
+                Ok(())
+            }
+
+            fn delete(&self, _key: &CredentialRef) -> Result<(), SecretError> {
+                Ok(())
+            }
+        }
+
+        struct NoAccounts;
+
+        impl AccountReplay for NoAccounts {
+            fn accounts(&self) -> Vec<(String, BTreeMap<String, SecretString>)> {
+                Vec::new()
+            }
+        }
+
+        async fn spawn_ptz_provider(
+            handler: impl Fn(&str, &Value) -> Result<Value, crate::proto::message::RpcError>
+            + Send
+            + Sync
+            + 'static,
+        ) -> (
+            BridgeProvider,
+            SupervisorHandle,
+            Arc<Mutex<Vec<(String, Value)>>>,
+            tempfile::TempDir,
+        ) {
+            use crate::host::inproc::{InProcSpawner, ServeFn};
+            use crate::host::manifest::{LoginKind, Manifest, ProtocolRange};
+            use crate::host::supervisor::{Supervisor, SupervisorTuning};
+            use crate::proto::framing::{read_frame, write_frame};
+            use crate::proto::message::Message;
+            use futures::FutureExt as _;
+            use serde_json::json;
+            use tokio::io::BufReader;
+
+            let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+            let seen_bridge = Arc::clone(&seen);
+            let handler = Arc::new(handler);
+
+            let serve: ServeFn = Arc::new(move |r, mut w, _dir| {
+                let seen = Arc::clone(&seen_bridge);
+                let handler = Arc::clone(&handler);
+                async move {
+                    let mut r = BufReader::new(r);
+                    while let Ok(Some(frame)) = read_frame(&mut r).await {
+                        let Ok(msg) = Message::parse(&frame) else {
+                            return;
+                        };
+                        match msg {
+                            Message::Request { id, method, params } => {
+                                let params = params.unwrap_or(Value::Null);
+                                let reply = match method.as_str() {
+                                    m::INITIALIZE => Ok(json!({
+                                        "protocolVersion": "1.2",
+                                        "bridge": {"id": "fake", "name": "Fake", "version": "1.0.0"},
+                                        "capabilities": {
+                                            "devices": {"list": true},
+                                            "ptz": {"continuous": true, "presets": true}
+                                        }
+                                    })),
+                                    m::DEVICES_LIST => Ok(json!({
+                                        "devices": [{
+                                            "id": "fake:CAM-1",
+                                            "accountId": "acc-1",
+                                            "name": "Front",
+                                            "online": true,
+                                            "capabilities": {
+                                                "ptz": {"continuous": true, "presets": true}
+                                            }
+                                        }]
+                                    })),
+                                    m::PING => Ok(json!({})),
+                                    m::SHUTDOWN => Ok(Value::Null),
+                                    _ => {
+                                        lock(&seen).push((method.clone(), params.clone()));
+                                        handler(&method, &params)
+                                    }
+                                };
+                                let out = match reply {
+                                    Ok(result) => Message::Response { id, result },
+                                    Err(error) => Message::ErrorResponse { id, error },
+                                };
+                                if write_frame(&mut w, &out.to_vec()).await.is_err() {
+                                    return;
+                                }
+                            }
+                            Message::Notification { method, .. } if method == m::EXIT => return,
+                            _ => {}
+                        }
+                    }
+                }
+                .boxed()
+            });
+
+            let spawner = Arc::new(InProcSpawner::new().with_bridge("fake", serve));
+            let manifest = Manifest {
+                id: "fake".into(),
+                name: "Fake".into(),
+                version: "1.0.0".into(),
+                protocol: ProtocolRange {
+                    min: "1.0".into(),
+                    max: "1.2".into(),
+                },
+                exec: "fake".into(),
+                brands: vec![],
+                memory_limit_mb: None,
+                display_name: "Fake".into(),
+                i18n_key: None,
+                serial: None,
+                login: LoginKind::Password,
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let sup = Supervisor::start(
+                manifest,
+                dir.path().to_path_buf(),
+                spawner,
+                Arc::new(NoAccounts),
+                dir.path().to_path_buf(),
+                SupervisorTuning::default(),
+            );
+            let mut state = sup.state();
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                state.wait_for(|s| *s == BridgeState::Running),
+            )
+            .await
+            .expect("bridge reached Running")
+            .unwrap();
+
+            let provider = BridgeProvider::new(
+                sup.clone(),
+                "fake".into(),
+                Arc::new(NullSecretStore),
+                Arc::new(InMemoryBridgeAccounts::new()),
+                None,
+            );
+            (provider, sup, seen, dir)
+        }
+
+        #[tokio::test]
+        async fn bridge_ptz_set_remove_and_rename_preset_round_trip() {
+            use crate::proto::codes;
+            use crate::proto::message::RpcError;
+            use serde_json::json;
+
+            let (provider, sup, seen, _dir) = spawn_ptz_provider(|method, _params| match method {
+                m::PTZ_PRESETS_SET => Ok(json!({"presetId": "7"})),
+                m::PTZ_PRESETS_REMOVE | m::PTZ_PRESETS_RENAME => Ok(Value::Null),
+                other => Err(RpcError::new(
+                    codes::METHOD_NOT_FOUND,
+                    format!("unexpected {other}"),
+                )),
+            })
+            .await;
+
+            let devices = provider.devices().await.unwrap();
+            let ptz = devices[0].ptz().expect("device exposes PTZ");
+
+            let created = ptz.set_preset(Some("Front gate")).await.unwrap();
+            assert_eq!(created, PresetId::new("7"));
+            let created_unnamed = ptz.set_preset(None).await.unwrap();
+            assert_eq!(created_unnamed, PresetId::new("7"));
+            ptz.rename_preset(&created, "Side door").await.unwrap();
+            ptz.remove_preset(&created).await.unwrap();
+
+            let recorded = lock(&seen).clone();
+            assert_eq!(
+                recorded,
+                vec![
+                    (
+                        m::PTZ_PRESETS_SET.to_owned(),
+                        json!({"deviceId": "fake:CAM-1", "name": "Front gate"}),
+                    ),
+                    (
+                        m::PTZ_PRESETS_SET.to_owned(),
+                        json!({"deviceId": "fake:CAM-1"}),
+                    ),
+                    (
+                        m::PTZ_PRESETS_RENAME.to_owned(),
+                        json!({"deviceId": "fake:CAM-1", "presetId": "7", "name": "Side door"}),
+                    ),
+                    (
+                        m::PTZ_PRESETS_REMOVE.to_owned(),
+                        json!({"deviceId": "fake:CAM-1", "presetId": "7"}),
+                    ),
+                ]
+            );
+
+            sup.shutdown().await;
+        }
+
+        #[tokio::test]
+        async fn bridge_ptz_preset_errors_map_method_not_found_and_not_supported() {
+            use crate::proto::codes;
+            use crate::proto::message::RpcError;
+
+            let (provider, sup, _seen, _dir) = spawn_ptz_provider(|method, _params| match method {
+                m::PTZ_PRESETS_SET => Err(RpcError::new(codes::NOT_SUPPORTED, "unsupported")),
+                m::PTZ_PRESETS_REMOVE => Err(RpcError::new(codes::METHOD_NOT_FOUND, "missing")),
+                m::PTZ_PRESETS_RENAME => Err(RpcError::new(codes::NOT_SUPPORTED, "unsupported")),
+                other => Err(RpcError::new(
+                    codes::METHOD_NOT_FOUND,
+                    format!("unexpected {other}"),
+                )),
+            })
+            .await;
+
+            let devices = provider.devices().await.unwrap();
+            let ptz = devices[0].ptz().expect("device exposes PTZ");
+            let id = PresetId::new("7");
+
+            assert_eq!(
+                ptz.set_preset(Some("Gate")).await,
+                Err(Error::NotSupported {
+                    capability: CapabilityKind::Ptz,
+                })
+            );
+            assert_eq!(
+                ptz.remove_preset(&id).await,
+                Err(Error::NotSupported {
+                    capability: CapabilityKind::Ptz,
+                })
+            );
+            assert_eq!(
+                ptz.rename_preset(&id, "Gate").await,
+                Err(Error::NotSupported {
+                    capability: CapabilityKind::Ptz,
+                })
+            );
+
+            sup.shutdown().await;
+        }
     }
 }

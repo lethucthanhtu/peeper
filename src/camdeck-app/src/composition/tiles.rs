@@ -547,7 +547,10 @@ impl Tiles {
         }
         if matches!(
             cmd,
-            PtzCmd::Goto(_) | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_)
+            PtzCmd::Goto(_)
+                | PtzCmd::SavePreset(_)
+                | PtzCmd::RenamePreset { .. }
+                | PtzCmd::DeletePreset(_)
         ) {
             return self.preset_device(id);
         }

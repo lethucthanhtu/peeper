@@ -579,6 +579,37 @@ pub trait CloudApi: Send + Sync + 'static {
         serial: &'a str,
         index: u32,
     ) -> BoxFut<'a, Result<(), ApiError>>;
+    /// Saves the camera's current position as a preset and returns its index.
+    fn set_preset<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        name: Option<&'a str>,
+    ) -> BoxFut<'a, Result<u32, ApiError>> {
+        let _ = (s, serial, name);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Renames a preset.
+    fn rename_preset<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        index: u32,
+        name: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, index, name);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
+    /// Removes a preset.
+    fn remove_preset<'a>(
+        &'a self,
+        s: &'a Session,
+        serial: &'a str,
+        index: u32,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        let _ = (s, serial, index);
+        Box::pin(async { Err(ApiError::NotSupported) })
+    }
     /// Lists one page of the account's alarms of local day `date` (`YYYYMMDD`),
     /// newest first: from the newest when `end_time` is `None`, else older than the
     /// alarm id `end_time` (the previous page's last id). Recon `ezviz-alarms.md` §1.2.

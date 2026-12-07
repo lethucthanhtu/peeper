@@ -243,6 +243,13 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetNameHint => "Position name (optional)",
         Key::PtzPresetSaveFailed => "Could not save position: {error}.",
         Key::PtzPresetDeleteFailed => "Could not delete position: {error}.",
+        Key::PtzPresetNoPreview => "No preview yet",
+        Key::PtzPresetRenameFailed => {
+            "The camera did not take the new name ({error}). It is saved only in Peeper."
+        }
+        Key::PtzPresetRenameLocalOnly => {
+            "This camera cannot store preset names, so the name is saved only in Peeper."
+        }
 
         // Window chrome
         Key::WindowMinimize => "Minimize",

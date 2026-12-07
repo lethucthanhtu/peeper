@@ -268,6 +268,7 @@ pub(super) fn pin_ptz<K: Clone + Eq + Hash, V: Clone>(
         PtzCmd::Point { .. }
         | PtzCmd::Goto(_)
         | PtzCmd::SavePreset(_)
+        | PtzCmd::RenamePreset { .. }
         | PtzCmd::DeletePreset(_) => fresh,
     }
 }

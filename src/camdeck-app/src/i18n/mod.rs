@@ -319,6 +319,9 @@ define_keys! {
     PtzPresetNameHint,
     PtzPresetSaveFailed,
     PtzPresetDeleteFailed,
+    PtzPresetRenameFailed,
+    PtzPresetRenameLocalOnly,
+    PtzPresetNoPreview,
 
     // Window chrome
     WindowMinimize,
@@ -2607,6 +2610,15 @@ pub fn ptz_no_presets() -> &'static str {
     t(Key::PtzNoPresets)
 }
 
+pub fn ptz_preset_no_preview() -> &'static str {
+    t(Key::PtzPresetNoPreview)
+}
+
+/// Unique accessible label pairing a preset action ("Rename", "Delete position") with its name.
+pub fn ptz_preset_action_for(action: &str, name: &str) -> String {
+    format!("{action}: {name}")
+}
+
 pub fn ptz_preset_save_failed(e: &Error) -> String {
     let lang = current();
     fmt1(
@@ -2615,6 +2627,20 @@ pub fn ptz_preset_save_failed(e: &Error) -> String {
         "{error}",
         error_kind_in(lang, e),
     )
+}
+
+pub fn ptz_preset_rename_failed(e: &Error) -> String {
+    let lang = current();
+    fmt1(
+        lang,
+        Key::PtzPresetRenameFailed,
+        "{error}",
+        error_kind_in(lang, e),
+    )
+}
+
+pub fn ptz_preset_rename_local_only() -> &'static str {
+    t(Key::PtzPresetRenameLocalOnly)
 }
 
 pub fn ptz_preset_delete_failed(e: &Error) -> String {

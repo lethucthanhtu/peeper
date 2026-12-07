@@ -228,6 +228,38 @@ async fn probe_lan(
     (n.repaint)();
 }
 
+/// Writes a preset name through to the camera or cloud. The name is already saved locally; when
+/// the provider cannot store it (or fails), the user is told it lives only in Peeper.
+async fn rename_preset_remote(
+    id: DeviceId,
+    dev: Arc<TileDevice>,
+    preset: camdeck_core::ids::PresetId,
+    name: String,
+    n: Notifier,
+) {
+    let res = async {
+        let d = dev.get().await?;
+        let p = d.ptz().ok_or(Error::NotSupported {
+            capability: camdeck_core::caps::CapabilityKind::Ptz,
+        })?;
+        p.rename_preset(&preset, &name).await
+    }
+    .await;
+    match res {
+        Ok(()) => {
+            let list = fetch_presets(dev).await;
+            n.send(Msg::PresetRenamed { device: id, list });
+        }
+        Err(Error::NotSupported { .. }) => {
+            n.banner(BannerKind::Info, i18n::ptz_preset_rename_local_only());
+        }
+        Err(e) => {
+            ptz_fallback::warn_failed("renaming PTZ preset failed", &e, "presets");
+            n.banner(BannerKind::Warning, i18n::ptz_preset_rename_failed(&e));
+        }
+    }
+}
+
 /// The presets of a tile's device; `None` without the presets capability or on error.
 async fn fetch_presets(dev: Arc<TileDevice>) -> Option<Vec<Preset>> {
     let dev = dev.get().await.ok()?;
@@ -452,6 +484,12 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     });
                 }
             }
+            crate::state::PtzCmd::RenamePreset { preset, name } => {
+                if let Some(dev) = rt.tiles.preset_device(&id) {
+                    rt.handle
+                        .spawn(rename_preset_remote(id, dev, preset, name, n));
+                }
+            }
             crate::state::PtzCmd::DeletePreset(preset) => {
                 if let Some(dev) = rt.tiles.preset_device(&id) {
                     rt.handle.spawn(async move {
@@ -508,6 +546,94 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     }
                 });
             }
+        }
+        Effect::CapturePresetThumb { device, preset } => {
+            let Some(h) = rt.tiles.handles.get(&device).cloned() else {
+                return;
+            };
+            let root = rt.data_dir().preset_thumbs();
+            rt.handle.spawn(async move {
+                // Taken before the frame: a delete that lands while the frame is grabbed or
+                // encoded makes the write below a no-op.
+                let token = crate::preset_thumbs::begin_capture(&root, &device, &preset);
+                let Ok(jpeg) = h.frame_jpeg().await else {
+                    return;
+                };
+                let dev_save = device.clone();
+                let preset_save = preset.clone();
+                let saved = tokio::task::spawn_blocking(move || {
+                    crate::preset_thumbs::save_thumbnail_if_current(
+                        &root,
+                        &dev_save,
+                        &preset_save,
+                        &jpeg,
+                        token,
+                    )
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(pixels) = saved {
+                    n.send(Msg::PresetThumbReady {
+                        device,
+                        preset,
+                        pixels,
+                    });
+                }
+            });
+        }
+        Effect::CapturePresetThumbAfter {
+            device,
+            preset,
+            moves,
+            delay,
+        } => {
+            rt.handle.spawn(async move {
+                tokio::time::sleep(delay).await;
+                n.send(Msg::PresetThumbSettleDue {
+                    device,
+                    preset,
+                    moves,
+                });
+            });
+        }
+        Effect::DeletePresetThumb { device, preset } => {
+            let root = rt.data_dir().preset_thumbs();
+            rt.handle.spawn_blocking(move || {
+                crate::preset_thumbs::delete_preset(&root, &device, &preset);
+            });
+        }
+        Effect::DeleteCameraPresetThumbs(device) => {
+            let root = rt.data_dir().preset_thumbs();
+            rt.handle.spawn_blocking(move || {
+                crate::preset_thumbs::delete_camera(&root, &device);
+            });
+        }
+        Effect::SyncPresetThumbs { device, keep } => {
+            let root = rt.data_dir().preset_thumbs();
+            rt.handle.spawn(async move {
+                let dev_io = device.clone();
+                let loaded = tokio::task::spawn_blocking(move || {
+                    crate::preset_thumbs::prune_camera(&root, &dev_io, &keep);
+                    let mut out = Vec::new();
+                    for preset in keep {
+                        if let Some(px) =
+                            crate::preset_thumbs::load_thumbnail(&root, &dev_io, &preset)
+                        {
+                            out.push((preset, px));
+                        }
+                    }
+                    out
+                })
+                .await
+                .unwrap_or_default();
+                if !loaded.is_empty() {
+                    n.send(Msg::PresetThumbsRestored {
+                        device,
+                        thumbs: loaded,
+                    });
+                }
+            });
         }
         Effect::StartRecording(id, name, dir) => {
             let Some(h) = rt.tiles.handles.get(&id).cloned() else {
@@ -1486,6 +1612,25 @@ mod ptz_login_tests {
             "{failed:?}"
         );
         assert!(goto(false).is_empty(), "a goto that worked reports nothing");
+    }
+
+    #[test]
+    fn a_rename_the_provider_cannot_store_tells_the_user_it_stays_in_peeper() {
+        let cam = FakePtz::new(true);
+        let (n, rx) = test_notifier();
+        block_on(rename_preset_remote(
+            cam.id.clone(),
+            TileDevice::ready(cam),
+            PresetId::new("1"),
+            "Gate".into(),
+            n,
+        ));
+        let msgs: Vec<Msg> = rx.try_iter().collect();
+        assert!(
+            matches!(msgs.as_slice(), [Msg::Banner(b)]
+                if b.kind == BannerKind::Info && b.text == i18n::ptz_preset_rename_local_only()),
+            "{msgs:?}"
+        );
     }
 
     #[test]

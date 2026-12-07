@@ -374,6 +374,84 @@ impl CloudApi for FakeApi {
         })
     }
 
+    fn set_collection<'a>(
+        &'a self,
+        _s: &'a Session,
+        serial: &'a str,
+        name: &'a str,
+    ) -> BoxFut<'a, Result<u32, ApiError>> {
+        Box::pin(async move {
+            let mut guard = lock(&self.collections);
+            let list = guard.get_mut(serial).ok_or_else(|| ApiError::Vendor {
+                code: "DV1002".into(),
+                msg: "collection point not found".into(),
+            })?;
+            if list.iter().any(|p| p.name == name) {
+                return Err(ApiError::Vendor {
+                    code: "PRESET_AMBIGUOUS".into(),
+                    msg: "several preset points share this name, so the cloud cannot address one"
+                        .into(),
+                });
+            }
+            let next_id = list
+                .iter()
+                .map(|p| p.index)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            list.push(CloudPreset {
+                index: next_id,
+                name: name.to_string(),
+            });
+            Ok(next_id)
+        })
+    }
+
+    fn rename_collection<'a>(
+        &'a self,
+        _s: &'a Session,
+        serial: &'a str,
+        id: u32,
+        name: &'a str,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut guard = lock(&self.collections);
+            let preset = guard
+                .get_mut(serial)
+                .and_then(|list| list.iter_mut().find(|p| p.index == id))
+                .ok_or_else(|| ApiError::Vendor {
+                    code: "DV1002".into(),
+                    msg: "collection point not found".into(),
+                })?;
+            preset.name = name.to_string();
+            Ok(())
+        })
+    }
+
+    fn delete_collection<'a>(
+        &'a self,
+        _s: &'a Session,
+        serial: &'a str,
+        id: u32,
+    ) -> BoxFut<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            let mut guard = lock(&self.collections);
+            let list = guard.get_mut(serial).ok_or_else(|| ApiError::Vendor {
+                code: "DV1002".into(),
+                msg: "collection point not found".into(),
+            })?;
+            let before = list.len();
+            list.retain(|p| p.index != id);
+            if list.len() == before {
+                return Err(ApiError::Vendor {
+                    code: "DV1002".into(),
+                    msg: "collection point not found".into(),
+                });
+            }
+            Ok(())
+        })
+    }
+
     fn get_setting<'a>(
         &'a self,
         _s: &'a Session,

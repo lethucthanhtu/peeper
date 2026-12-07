@@ -57,10 +57,12 @@ pub const PTZ_POINT: &str = "ptz.point";
 pub const PTZ_PRESETS_LIST: &str = "ptz.presets.list";
 /// `ptz.presets.goto` request.
 pub const PTZ_PRESETS_GOTO: &str = "ptz.presets.goto";
-/// `ptz.presets.set` request [reserved].
+/// `ptz.presets.set` request (optional; bridges without it answer −32010).
 pub const PTZ_PRESETS_SET: &str = "ptz.presets.set";
-/// `ptz.presets.remove` request [reserved].
+/// `ptz.presets.remove` request (optional; bridges without it answer −32010).
 pub const PTZ_PRESETS_REMOVE: &str = "ptz.presets.remove";
+/// `ptz.presets.rename` request (optional; bridges without it answer −32010).
+pub const PTZ_PRESETS_RENAME: &str = "ptz.presets.rename";
 /// `snapshot.get` request.
 pub const SNAPSHOT_GET: &str = "snapshot.get";
 /// `events.subscribe` request (bp §8, v1.1).
@@ -960,7 +962,7 @@ pub struct PresetGoto {
     pub preset_id: String,
 }
 
-/// `ptz.presets.set` params [reserved].
+/// `ptz.presets.set` params (optional; bridges without it answer −32010).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PresetSetParams {
@@ -974,12 +976,24 @@ pub struct PresetSetParams {
     pub name: Option<String>,
 }
 
-/// `ptz.presets.set` result [reserved].
+/// `ptz.presets.set` result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PresetSetResult {
     /// Preset id.
     pub preset_id: String,
+}
+
+/// `ptz.presets.rename` params (optional; bridges without it answer −32010).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetRenameParams {
+    /// Device id.
+    pub device_id: String,
+    /// Preset id.
+    pub preset_id: String,
+    /// New display name.
+    pub name: String,
 }
 
 /// `$/fake.ptzState` notification (fake bridge only).
@@ -1580,6 +1594,26 @@ mod tests {
         let back = serde_json::to_value(&e).unwrap();
         assert_eq!(back["alarm"]["hasPicture"], true);
         assert_eq!(back["alarm"]["deviceId"], "ezviz:CAM-1");
+    }
+
+    #[test]
+    fn preset_rename_params_round_trips_camel_case() {
+        let params = PresetRenameParams {
+            device_id: "ezviz:CAM-1".into(),
+            preset_id: "3".into(),
+            name: "Front gate".into(),
+        };
+        let value = serde_json::to_value(&params).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "deviceId": "ezviz:CAM-1",
+                "presetId": "3",
+                "name": "Front gate"
+            })
+        );
+        let back: PresetRenameParams = serde_json::from_value(value).unwrap();
+        assert_eq!(back, params);
     }
 
     #[test]

@@ -1456,8 +1456,31 @@
       ],
       "type": "object"
     },
+    "PresetRenameParams": {
+      "description": "`ptz.presets.rename` params (optional; bridges without it answer −32010).",
+      "properties": {
+        "deviceId": {
+          "description": "Device id.",
+          "type": "string"
+        },
+        "name": {
+          "description": "New display name.",
+          "type": "string"
+        },
+        "presetId": {
+          "description": "Preset id.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceId",
+        "presetId",
+        "name"
+      ],
+      "type": "object"
+    },
     "PresetSetParams": {
-      "description": "`ptz.presets.set` params [reserved].",
+      "description": "`ptz.presets.set` params (optional; bridges without it answer −32010).",
       "properties": {
         "deviceId": {
           "description": "Device id.",
@@ -1484,7 +1507,7 @@
       "type": "object"
     },
     "PresetSetResult": {
-      "description": "`ptz.presets.set` result [reserved].",
+      "description": "`ptz.presets.set` result.",
       "properties": {
         "presetId": {
           "description": "Preset id.",
@@ -2684,6 +2707,16 @@
       "kind": "request",
       "params": {
         "$ref": "#/$defs/PresetGoto"
+      },
+      "result": {
+        "type": "null"
+      }
+    },
+    "ptz.presets.rename": {
+      "direction": "core->bridge",
+      "kind": "request",
+      "params": {
+        "$ref": "#/$defs/PresetRenameParams"
       },
       "result": {
         "type": "null"

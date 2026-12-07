@@ -28,13 +28,22 @@ Already shipped before this work, so nothing new was needed. See [ezviz-quick-co
 - PROVEN (code and wiremock tests): alarm light is `SWITCH` row type `303`, written with PUT `/v3/devices/{serial}/{ch}/{enable}/{type}/switchStatus`, offered only with `supportExt` 113. Siren is PUT `/v3/devices/{serial}/0/sendAlarm` with `enable=2` (start) or `1` (stop), offered only with `supportExt` 7 or 214, with a confirm step and a 60 s auto-stop. Both are `QuickControl` entries (`AlarmLight`, `Siren`) shown in the More menu only when the device reports them.
 - INFERRED, not implemented: siren sound mode (pyezvizapi `SoundMode`: soft 0, intense 1, silent 2), floodlight brightness and the intelligent fill light. Brightness would reuse the `NightVision_Model.luminance` keyValue path that `camdeck-bridge-ezviz/src/controls.rs` already writes for night vision, but which keyValue holds the white-light brightness on the H8c is unconfirmed.
 
-## 3. PTZ preset names
+## 3. PTZ preset names and thumbnails
 
-- PROVEN: Studio's DataCenter has `api/device/preset/list`, `set`, `update` and `config`, and the CAS layer has `PtzPresetCtrl`. The request and response shapes were not recovered, so none of it is implemented.
-- PROVEN (our code): names are stored locally per camera in `Config.preset_names` (`state.rs`), shown by `resolve_preset_name` in `ui/ptz.rs` (user name, else the camera's name, else "Position N"), and can be renamed, saved and deleted; covered by `preset_names_rename_save_delete_and_roundtrip_config`. On ONVIF the name is also sent as `PresetName` when a preset is saved (`camdeck-lan/src/onvif/soap.rs`), so a camera that keeps it shows it back. Existing presets keep working because the local name only overrides the display.
-- PROVEN: ONVIF has no rename-only call; a rename must be a save over the same token.
-- INFERRED: whether the H8c returns custom preset names over ONVIF, the maximum preset count, and the shape of the cloud preset calls (the Open Platform has similar endpoints that were not checked).
-- Consequence: names are consistent inside camdeck. They are not synced to the EZVIZ app, because the cloud preset calls are unverified.
+- PROVEN (static RE of `E:\Applications\Ezviz Studio\hplugin\Client_DataCenter\Client_DataCenter.dll`, `LibDataAccess.dll`, and `EzvizStudio.exe`):
+  - `LibDataAccess.dll` registers four legacy v1 cloud preset paths (`0x12ee4..0x12f34`), backed by four `DCBusiness_*` classes in `Client_DataCenter.dll`:
+    - `DCBusiness_QueryPresetPoint` → `api/device/preset/list`: form params `sessionId=%s&channelNo=%d&subSerial=%s&clientType=%d&clientVersion=%s`
+    - `DCBusiness_SetPresetPoint` → `api/device/preset/set`: form params `sessionId=%s&channelNo=%d&subSerial=%s&name=%s&clientType=%d&clientVersion=%s&filePath=%s` (with multipart `Filedata` `image/jpeg` upload in `LibDataAccess.dll` when `filePath` is supplied)
+    - `DCBusiness_UpdatePresetPoint` → `api/device/preset/update`: form params `sessionId=%s&channelNo=%d&index=%d&name=%s&subSerial=%s&clientType=%d&clientVersion=%s&filePath=%s`
+    - `DCBusiness_ClearPresetPoint` → `api/device/preset/config`: form params `sessionId=%s&channelNo=%d&subSerial=%s&index=%d&configPreset=%s&clientType=%d&clientVersion=%s` where `configPreset` is `GOTO_PRESET` or `CLE_PRESET`
+  - `EzvizStudio.exe` (`CPresetGetingThread`, `CPTZControlFm`, `CPresetItem`) models each preset item as `(nIndex, nChannelNo, sDevSerial, sPresetName, sPicUrl)` with inline rename (`CPresetItem QLineEdit#LED_Name` in `DefaultSkin.dll`) and local fallback icon `presetDef.png`.
+  - CAS also defines `PtzPresetCtrl` (`0x3460`), kept forbidden in `ezviz-cas`.
+  - What remains unverified: the exact JSON array/field wrapper inside `api/device/preset/list`'s `resultCode` response and whether modern regional EZVIZ accounts (which `camdeck-bridge-ezviz` accesses over `/v3/...`) still accept these legacy `api/...` v1 endpoints. Because of that, `HttpApi` keeps cloud presets disabled (`NotSupported`, sending zero HTTP requests) until verified against a live account, while `FakeApi` and the RPC layer wire `ptz.presets.{list,goto,set,rename,remove}`.
+- PROVEN (our code): names are stored locally per camera in `Config.preset_names` (`state.rs`), shown by `resolve_preset_name` in `ui/ptz.rs` (user name, else the camera's name, else "Position N"), and edited inline in the preset thumbnail picker (`ui/ptz.rs`) or via `Dialog::RenamePreset`. When a bridge supports `ptz.presets.rename` (such as Imou's `modifyCollection`), the rename is written through asynchronously; when unsupported (ONVIF, EZVIZ cloud), the local name stays silently. On ONVIF, `PresetName` is sent on `SetPreset` when creating a preset (`camdeck-lan/src/onvif/soap.rs`, verified in `tests/onvif_ptz.rs`).
+- PROVEN: ONVIF has no rename-only call; calling `SetPreset` with an existing `PresetToken` overwrites the stored PTZ coordinates with the camera's current position, so `LanDevice::rename_preset` intentionally returns `NotSupported` to avoid corrupting preset angles.
+- PROVEN (our code, ADR-0056): preset thumbnails are captured locally from the decoded live stream (`TileHandle::frame_jpeg()`) on save and after the camera settles on arrival, stored as bounded JPEGs under `<DataDir>\preset-thumbs\` with hashed names and zero cloud calls.
+- INFERRED: whether the H8c returns custom preset names over ONVIF, the maximum preset count, and whether regional EZVIZ cloud accounts accept the legacy `api/device/preset/*` endpoints above.
+- Consequence: preset thumbnails and inline names work uniformly across all brands inside CamDeck without cloud calls. EZVIZ cloud sync of preset names/pictures remains off until live-verified.
 
 ## Owner hardware test list
 

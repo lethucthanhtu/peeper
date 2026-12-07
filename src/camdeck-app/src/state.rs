@@ -304,6 +304,12 @@ pub struct SettingsView {
     pub detect_gpu_marker: PathBuf,
 }
 
+/// How long after a preset goto before capturing a fresh thumbnail from the live stream,
+/// giving the pan/tilt motor time to reach the target and the picture to settle (ADR-0056).
+pub const PRESET_THUMB_GOTO_SETTLE: Duration = Duration::from_secs(4);
+/// Shorter settle window after `PtzObserved` already confirmed arrival at a preset (ADR-0056).
+pub const PRESET_THUMB_OBSERVED_SETTLE: Duration = Duration::from_millis(1500);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PtzCmd {
     Move(PtzVelocity),
@@ -315,6 +321,10 @@ pub enum PtzCmd {
     },
     Goto(PresetId),
     SavePreset(Option<String>),
+    RenamePreset {
+        preset: PresetId,
+        name: String,
+    },
     DeletePreset(PresetId),
 }
 
@@ -620,6 +630,30 @@ pub enum Msg {
         preset: PresetId,
         list: Option<Vec<Preset>>,
     },
+    /// A vendor-side preset rename completed; refreshes the camera's preset list when available.
+    PresetRenamed {
+        device: DeviceId,
+        list: Option<Vec<Preset>>,
+    },
+    /// A preset preview thumbnail was captured or loaded from disk (ADR-0056).
+    PresetThumbReady {
+        device: DeviceId,
+        preset: PresetId,
+        pixels: ThumbPixels,
+    },
+    /// Thumbnails read back from disk after a preset list arrived. Unlike `PresetThumbReady`
+    /// these never replace a picture that is already shown, which is at least as new.
+    PresetThumbsRestored {
+        device: DeviceId,
+        thumbs: Vec<(PresetId, ThumbPixels)>,
+    },
+    /// The settle window after moving to `preset` elapsed; captures a thumbnail if no newer
+    /// PTZ move happened (`moves` still matches `ptz_moves`).
+    PresetThumbSettleDue {
+        device: DeviceId,
+        preset: PresetId,
+        moves: u64,
+    },
     BridgeEnable(String, bool),
     BridgeLoginStart(String),
     BridgeLoginSubmit(String, BTreeMap<String, SecretString>),
@@ -786,6 +820,31 @@ pub enum Effect {
     StopTile(DeviceId),
     /// Fetch the PTZ presets of a device that just went live.
     FetchPresets(DeviceId),
+    /// Capture a preset preview thumbnail from the live decoded frame and save it under
+    /// `<DataDir>\preset-thumbs\` (ADR-0056). Never calls the vendor cloud or snapshot API.
+    CapturePresetThumb {
+        device: DeviceId,
+        preset: PresetId,
+    },
+    /// Wait `delay` and then send [`Msg::PresetThumbSettleDue`] for move generation `moves`.
+    CapturePresetThumbAfter {
+        device: DeviceId,
+        preset: PresetId,
+        moves: u64,
+        delay: Duration,
+    },
+    /// Remove the cached preview thumbnail for one deleted preset.
+    DeletePresetThumb {
+        device: DeviceId,
+        preset: PresetId,
+    },
+    /// Remove all cached preset thumbnails for a removed camera.
+    DeleteCameraPresetThumbs(DeviceId),
+    /// Prune orphaned thumbnail files for `device` and load existing thumbnails for `keep`.
+    SyncPresetThumbs {
+        device: DeviceId,
+        keep: Vec<PresetId>,
+    },
     SwitchStream(DeviceId, StreamId),
     RetryTile(DeviceId),
     SetEphemeral(DeviceId, SecretString),
@@ -980,6 +1039,10 @@ pub struct AppState {
     pub chosen: HashMap<DeviceId, StreamId>,
     /// PTZ presets per device, fetched when its tile goes live.
     pub presets: HashMap<DeviceId, Vec<Preset>>,
+    /// Decoded preset preview thumbnails keyed by `(device, preset)` with a monotonic revision
+    /// so the UI texture cache uploads refreshed frames cleanly (ADR-0056).
+    pub preset_thumbs: HashMap<(DeviceId, PresetId), (u64, ThumbPixels)>,
+    preset_thumb_rev: u64,
     /// Active playback view, if open.
     pub playback: Option<PlaybackState>,
     /// When each running recording started.
@@ -1034,6 +1097,9 @@ pub struct AppState {
     /// When the app started. Alarms older than this go to the centre without a toast.
     pub started_at: std::time::SystemTime,
 }
+
+/// Most decoded preview pixels kept in memory across all cameras (8 MiB, about 35 pictures).
+const PRESET_THUMB_MEM_CAP: usize = 8 * 1024 * 1024;
 
 impl AppState {
     /// The talk that overrides the user's audio choice now, and whether it is full duplex
@@ -1115,6 +1181,8 @@ impl AppState {
             },
             chosen: HashMap::new(),
             presets: HashMap::new(),
+            preset_thumbs: HashMap::new(),
+            preset_thumb_rev: 0,
             active_preset: HashMap::new(),
             ptz_moves: HashMap::new(),
             ptz_activity: HashMap::new(),
@@ -1226,6 +1294,38 @@ impl AppState {
 
     pub fn preset_names_for(&self, id: &DeviceId) -> Option<&BTreeMap<String, String>> {
         self.settings.preset_names.get(id.as_str())
+    }
+
+    /// Keeps decoded preview pixels in memory, newest revision wins; the oldest pictures go first
+    /// once the total passes [PRESET_THUMB_MEM_CAP] (they reload from disk when shown again).
+    fn store_preset_thumb(&mut self, device: DeviceId, preset: PresetId, pixels: ThumbPixels) {
+        if pixels.rgba.len() > PRESET_THUMB_MEM_CAP {
+            return;
+        }
+        self.preset_thumb_rev = self.preset_thumb_rev.wrapping_add(1).max(1);
+        self.preset_thumbs
+            .insert((device, preset), (self.preset_thumb_rev, pixels));
+        let mut total: usize = self.preset_thumbs.values().map(|(_, p)| p.rgba.len()).sum();
+        while total > PRESET_THUMB_MEM_CAP {
+            let Some(oldest) = self
+                .preset_thumbs
+                .iter()
+                .min_by_key(|(_, (rev, _))| *rev)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some((_, gone)) = self.preset_thumbs.remove(&oldest) {
+                total = total.saturating_sub(gone.rgba.len());
+            }
+        }
+    }
+
+    /// Cached preview thumbnail pixels and revision for `(id, preset)`, if available.
+    pub fn preset_thumb(&self, id: &DeviceId, preset: &PresetId) -> Option<(u64, &ThumbPixels)> {
+        self.preset_thumbs
+            .get(&(id.clone(), preset.clone()))
+            .map(|(rev, px)| (*rev, px))
     }
 
     /// The local detection area saved for preset `preset` of camera `id`.
@@ -1950,6 +2050,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             *slot = cam.into();
             state.chosen.remove(&id);
             state.presets.remove(&id);
+            state.preset_thumbs.retain(|(d, _), _| d != &id);
             state.talk.forget(&id);
             state.quick.forget(&id);
             state.cam_settings.forget(&id);
@@ -2013,6 +2114,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.tiles.remove(&id);
             state.chosen.remove(&id);
             state.presets.remove(&id);
+            state.preset_thumbs.retain(|(d, _), _| d != &id);
             state.settings.preset_names.remove(id.as_str());
             state.settings.preset_areas.remove(id.as_str());
             state.settings.preset_area_sync.remove(id.as_str());
@@ -2047,6 +2149,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.day_events.forget_device(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
+                Effect::DeleteCameraPresetThumbs(id.clone()),
                 Effect::SaveConfig,
                 Effect::SaveLayout,
             ];
@@ -2154,7 +2257,17 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::PresetsLoaded(id, list) => {
             if state.camera(&id).is_some() {
-                state.presets.insert(id, list);
+                let keep: Vec<PresetId> = list.iter().map(|p| p.id.clone()).collect();
+                state.presets.insert(id.clone(), list);
+                // An empty list is never trusted to prune pictures: a read that went to the
+                // wrong route or failed looks the same. Deleting a preset removes its picture.
+                if keep.is_empty() {
+                    return Vec::new();
+                }
+                state
+                    .preset_thumbs
+                    .retain(|(d, p), _| d != &id || keep.iter().any(|k| k == p));
+                return vec![Effect::SyncPresetThumbs { device: id, keep }];
             }
             Vec::new()
         }
@@ -2199,13 +2312,29 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
                 state.ptz_activity.insert(id.clone(), Instant::now());
             }
+            let mut settle_thumb = None;
             match &cmd {
-                PtzCmd::Goto(p) => state.note_move(&id, Some(p.clone())),
+                PtzCmd::Goto(p) => {
+                    state.note_move(&id, Some(p.clone()));
+                    let moves = state.ptz_moves.get(&id).copied().unwrap_or(0);
+                    settle_thumb = Some(Effect::CapturePresetThumbAfter {
+                        device: id.clone(),
+                        preset: p.clone(),
+                        moves,
+                        delay: PRESET_THUMB_GOTO_SETTLE,
+                    });
+                }
                 PtzCmd::Move(_) | PtzCmd::Point { .. } => state.note_move(&id, None),
-                PtzCmd::Stop | PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => {}
+                PtzCmd::Stop
+                | PtzCmd::SavePreset(_)
+                | PtzCmd::RenamePreset { .. }
+                | PtzCmd::DeletePreset(_) => {}
             }
             let mut fx = area_sync_schedule(state, &id);
             fx.push(Effect::Ptz(id, cmd));
+            if let Some(thumb) = settle_thumb {
+                fx.push(thumb);
+            }
             fx
         }
         Msg::PtzObserved(id, observed) => {
@@ -2213,8 +2342,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             // schedule no area sync.
             match observed {
                 PtzObservation::Preset(preset) if state.active_preset.get(&id) != Some(&preset) => {
-                    state.note_move(&id, Some(preset));
-                    area_sync_schedule(state, &id)
+                    state.note_move(&id, Some(preset.clone()));
+                    let moves = state.ptz_moves.get(&id).copied().unwrap_or(0);
+                    let mut fx = area_sync_schedule(state, &id);
+                    fx.push(Effect::CapturePresetThumbAfter {
+                        device: id,
+                        preset,
+                        moves,
+                        delay: PRESET_THUMB_OBSERVED_SETTLE,
+                    });
+                    fx
                 }
                 PtzObservation::Elsewhere if state.active_preset.contains_key(&id) => {
                     state.note_move(&id, None);
@@ -2608,6 +2745,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             let trimmed = name.trim();
+            let mut fx = Vec::new();
             if trimmed.is_empty() {
                 clear_preset_name(&mut state.settings.preset_names, &device, &preset);
             } else {
@@ -2617,11 +2755,78 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     .entry(device.as_str().to_owned())
                     .or_default()
                     .insert(preset.as_str().to_owned(), trimmed.to_owned());
+                fx.push(Effect::Ptz(
+                    device,
+                    PtzCmd::RenamePreset {
+                        preset,
+                        name: trimmed.to_owned(),
+                    },
+                ));
             }
             if matches!(state.dialogs.open, Some(Dialog::RenamePreset { .. })) {
                 state.dialogs.open = None;
             }
-            vec![Effect::SaveConfig]
+            fx.push(Effect::SaveConfig);
+            fx
+        }
+        Msg::PresetRenamed { device, list } => {
+            if let Some(list) = list
+                && state.camera(&device).is_some()
+            {
+                state.presets.insert(device, list);
+            }
+            Vec::new()
+        }
+        Msg::PresetThumbReady {
+            device,
+            preset,
+            pixels,
+        } => {
+            let known_preset = state
+                .presets
+                .get(&device)
+                .is_some_and(|list| list.iter().any(|p| p.id == preset))
+                || state.active_preset.get(&device) == Some(&preset);
+            if state.camera(&device).is_some() && known_preset {
+                state.store_preset_thumb(device, preset, pixels);
+            }
+            Vec::new()
+        }
+        Msg::PresetThumbsRestored { device, thumbs } => {
+            if state.camera(&device).is_some() {
+                for (preset, pixels) in thumbs {
+                    let known = state
+                        .presets
+                        .get(&device)
+                        .is_some_and(|list| list.iter().any(|p| p.id == preset));
+                    let key = (device.clone(), preset);
+                    if known && !state.preset_thumbs.contains_key(&key) {
+                        state.store_preset_thumb(key.0, key.1, pixels);
+                    }
+                }
+            }
+            Vec::new()
+        }
+        Msg::PresetThumbSettleDue {
+            device,
+            preset,
+            moves,
+        } => {
+            let still_at_move = state.ptz_moves.get(&device).copied() == Some(moves);
+            let still_active = state.active_preset.get(&device) == Some(&preset);
+            let live = state
+                .tiles
+                .get(&device)
+                .is_some_and(|t| t.state == StateKind::Live);
+            let known = state
+                .presets
+                .get(&device)
+                .is_some_and(|list| list.iter().any(|p| p.id == preset));
+            if still_at_move && still_active && live && known {
+                vec![Effect::CapturePresetThumb { device, preset }]
+            } else {
+                Vec::new()
+            }
         }
         Msg::SavePreset { device, name } => {
             if state.camera(&device).is_none() {
@@ -2653,26 +2858,33 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     .insert(preset.as_str().to_owned(), custom.clone());
                 save_config = true;
             }
+            let live = state
+                .tiles
+                .get(&device)
+                .is_some_and(|t| t.state == StateKind::Live);
             match list {
                 Some(list) => {
-                    state.presets.insert(device, list);
+                    state.presets.insert(device.clone(), list);
                 }
                 None => {
-                    let entry = state.presets.entry(device).or_default();
+                    let entry = state.presets.entry(device.clone()).or_default();
                     if !entry.iter().any(|p| p.id == preset) {
                         entry.push(Preset {
-                            id: preset,
+                            id: preset.clone(),
                             name: clean.unwrap_or_default(),
                             position: None,
                         });
                     }
                 }
             }
+            let mut fx = Vec::new();
             if save_config {
-                vec![Effect::SaveConfig]
-            } else {
-                Vec::new()
+                fx.push(Effect::SaveConfig);
             }
+            if live {
+                fx.push(Effect::CapturePresetThumb { device, preset });
+            }
+            fx
         }
         Msg::DeletePreset { device, preset } => {
             if state.camera(&device).is_none() {
@@ -2691,9 +2903,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.active_preset.get(&device) == Some(&preset) {
                 state.active_preset.remove(&device);
             }
+            state
+                .preset_thumbs
+                .remove(&(device.clone(), preset.clone()));
             match list {
                 Some(list) => {
-                    state.presets.insert(device, list);
+                    state.presets.insert(device.clone(), list);
                 }
                 None => {
                     if let Some(entry) = state.presets.get_mut(&device) {
@@ -2701,11 +2916,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     }
                 }
             }
+            let mut fx = vec![Effect::DeletePresetThumb { device, preset }];
             if had_name || had_area {
-                vec![Effect::SaveConfig]
-            } else {
-                Vec::new()
+                fx.push(Effect::SaveConfig);
             }
+            fx
         }
         Msg::SetDecodeMode(mode) => {
             state.settings.decode = mode;
@@ -3470,8 +3685,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let sent_at = state.pending_scheduled.remove(&device);
             let moves = state.ptz_moves.get(&device).copied().unwrap_or(0);
             if sent_at == Some(moves) {
-                state.note_move(&device, Some(preset));
-                return area_sync_schedule(state, &device);
+                state.note_move(&device, Some(preset.clone()));
+                let new_moves = state.ptz_moves.get(&device).copied().unwrap_or(0);
+                let mut fx = area_sync_schedule(state, &device);
+                fx.push(Effect::CapturePresetThumbAfter {
+                    device,
+                    preset,
+                    moves: new_moves,
+                    delay: PRESET_THUMB_GOTO_SETTLE,
+                });
+                return fx;
             }
             Vec::new()
         }
@@ -5960,7 +6183,7 @@ mod tests {
         let p1 = PresetId::new("1");
         let p2 = PresetId::new("2");
 
-        // Rename persists via SaveConfig and survives config round-trip.
+        // Rename persists via SaveConfig and forwards to provider/bridge, surviving config round-trip.
         let fx = update(
             &mut st,
             Msg::RenamePreset {
@@ -5969,7 +6192,16 @@ mod tests {
                 name: "  Cổng chính  ".into(),
             },
         );
-        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(
+            matches!(
+                fx.as_slice(),
+                [
+                    Effect::Ptz(d, PtzCmd::RenamePreset { preset, name }),
+                    Effect::SaveConfig,
+                ] if d == &id && preset == &p1 && name == "Cổng chính"
+            ),
+            "unexpected effects: {fx:?}"
+        );
         assert_eq!(
             st.preset_names_for(&id)
                 .and_then(|m| m.get(p1.as_str()))
@@ -6016,7 +6248,7 @@ mod tests {
             Some("Sân sau")
         );
 
-        // Deleting a preset clears its stored name and persists via SaveConfig.
+        // Deleting a preset clears its stored name, deletes its thumbnail, and persists via SaveConfig.
         let fx = update(
             &mut st,
             Msg::PresetDeleted {
@@ -6025,7 +6257,16 @@ mod tests {
                 list: None,
             },
         );
-        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(
+            matches!(
+                fx.as_slice(),
+                [
+                    Effect::DeletePresetThumb { device, preset },
+                    Effect::SaveConfig,
+                ] if device == &id && preset == &p2
+            ),
+            "unexpected effects: {fx:?}"
+        );
         assert!(
             st.preset_names_for(&id)
                 .and_then(|m| m.get(p2.as_str()))
@@ -6052,8 +6293,323 @@ mod tests {
                 name: "Gate".into(),
             },
         );
-        update(&mut st, Msg::RemoveCamera(id.clone()));
+        let fx = update(&mut st, Msg::RemoveCamera(id.clone()));
         assert!(st.preset_names_for(&id).is_none());
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, Effect::DeleteCameraPresetThumbs(d) if d == &id))
+        );
+    }
+
+    #[test]
+    fn preset_thumb_captured_on_save_when_live_and_skipped_when_offline() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+
+        // Offline tile: saving a preset does not request a live-frame capture.
+        let fx = update(
+            &mut st,
+            Msg::PresetSaved {
+                device: id.clone(),
+                preset: p1.clone(),
+                name: Some("Gate".into()),
+                list: None,
+            },
+        );
+        assert!(
+            !fx.iter()
+                .any(|e| matches!(e, Effect::CapturePresetThumb { .. }))
+        );
+
+        // Live tile: saving a preset captures a thumbnail immediately from the live frame.
+        st.tiles.insert(
+            id.clone(),
+            TileView {
+                state: StateKind::Live,
+                path: None,
+                hint: None,
+                stream: StreamId::Main,
+                retry: None,
+            },
+        );
+        let p2 = PresetId::new("2");
+        let fx = update(
+            &mut st,
+            Msg::PresetSaved {
+                device: id.clone(),
+                preset: p2.clone(),
+                name: Some("Yard".into()),
+                list: None,
+            },
+        );
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, Effect::CapturePresetThumb { device, preset } if device == &id && preset == &p2)),
+            "expected immediate live thumbnail capture on save, got {fx:?}"
+        );
+    }
+
+    #[test]
+    fn preset_thumb_settle_after_goto_cancels_on_newer_move_or_failure() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        let p2 = PresetId::new("2");
+        st.tiles.insert(
+            id.clone(),
+            TileView {
+                state: StateKind::Live,
+                path: None,
+                hint: None,
+                stream: StreamId::Main,
+                retry: None,
+            },
+        );
+        let sync_fx = update(
+            &mut st,
+            Msg::PresetsLoaded(
+                id.clone(),
+                vec![
+                    Preset {
+                        id: p1.clone(),
+                        name: "Gate".into(),
+                        position: None,
+                    },
+                    Preset {
+                        id: p2.clone(),
+                        name: "Yard".into(),
+                        position: None,
+                    },
+                ],
+            ),
+        );
+        assert!(matches!(
+            sync_fx.as_slice(),
+            [Effect::SyncPresetThumbs { device, keep }] if device == &id && keep == &[p1.clone(), p2.clone()]
+        ));
+
+        // Goto schedules a settle capture for its move generation.
+        let fx = update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let moves = fx
+            .iter()
+            .find_map(|e| match e {
+                Effect::CapturePresetThumbAfter {
+                    device,
+                    preset,
+                    moves,
+                    delay,
+                } if device == &id && preset == &p1 && *delay == PRESET_THUMB_GOTO_SETTLE => {
+                    Some(*moves)
+                }
+                _ => None,
+            })
+            .expect("CapturePresetThumbAfter scheduled");
+
+        // When the settle timer fires with matching move generation, capture runs.
+        let fx = update(
+            &mut st,
+            Msg::PresetThumbSettleDue {
+                device: id.clone(),
+                preset: p1.clone(),
+                moves,
+            },
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::CapturePresetThumb { device, preset }] if device == &id && preset == &p1
+        ));
+
+        // A newer manual move cancels a stale settle timer.
+        let fx2 = update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p2.clone())));
+        let moves2 = fx2
+            .iter()
+            .find_map(|e| match e {
+                Effect::CapturePresetThumbAfter { moves, .. } => Some(*moves),
+                _ => None,
+            })
+            .expect("second settle scheduled");
+        update(
+            &mut st,
+            Msg::Ptz(
+                id.clone(),
+                PtzCmd::Move(camdeck_core::traits::PtzVelocity {
+                    pan: 0.5,
+                    tilt: 0.0,
+                    zoom: 0.0,
+                }),
+            ),
+        );
+        let stale = update(
+            &mut st,
+            Msg::PresetThumbSettleDue {
+                device: id.clone(),
+                preset: p2.clone(),
+                moves: moves2,
+            },
+        );
+        assert!(stale.is_empty(), "manual move must cancel stale settle");
+
+        // A failed goto cancels its settle timer too.
+        let fx3 = update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let moves3 = fx3
+            .iter()
+            .find_map(|e| match e {
+                Effect::CapturePresetThumbAfter { moves, .. } => Some(*moves),
+                _ => None,
+            })
+            .expect("third settle scheduled");
+        update(&mut st, Msg::PtzGotoFailed(id.clone(), p1.clone()));
+        let after_fail = update(
+            &mut st,
+            Msg::PresetThumbSettleDue {
+                device: id.clone(),
+                preset: p1.clone(),
+                moves: moves3,
+            },
+        );
+        assert!(after_fail.is_empty(), "failed goto must cancel settle");
+    }
+
+    #[test]
+    fn preset_thumb_ready_updates_revision_and_cleans_up_on_delete_or_prune() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        let p2 = PresetId::new("2");
+        update(
+            &mut st,
+            Msg::PresetsLoaded(
+                id.clone(),
+                vec![
+                    Preset {
+                        id: p1.clone(),
+                        name: "Gate".into(),
+                        position: None,
+                    },
+                    Preset {
+                        id: p2.clone(),
+                        name: "Yard".into(),
+                        position: None,
+                    },
+                ],
+            ),
+        );
+        let px = ThumbPixels {
+            size: [2, 2],
+            rgba: std::sync::Arc::from([255u8; 16]),
+        };
+        update(
+            &mut st,
+            Msg::PresetThumbReady {
+                device: id.clone(),
+                preset: p1.clone(),
+                pixels: px.clone(),
+            },
+        );
+        let rev1 = st.preset_thumb(&id, &p1).expect("thumb stored").0;
+        update(
+            &mut st,
+            Msg::PresetThumbReady {
+                device: id.clone(),
+                preset: p1.clone(),
+                pixels: px.clone(),
+            },
+        );
+        let rev2 = st.preset_thumb(&id, &p1).expect("thumb refreshed").0;
+        assert!(rev2 > rev1, "refresh must bump revision");
+
+        update(
+            &mut st,
+            Msg::PresetThumbReady {
+                device: id.clone(),
+                preset: p2.clone(),
+                pixels: px,
+            },
+        );
+        // Deleting p1 drops only p1's thumbnail.
+        update(
+            &mut st,
+            Msg::PresetDeleted {
+                device: id.clone(),
+                preset: p1.clone(),
+                list: None,
+            },
+        );
+        assert!(st.preset_thumb(&id, &p1).is_none());
+        assert!(st.preset_thumb(&id, &p2).is_some());
+
+        // An empty list (failed or route-uncertain read) neither prunes memory nor disk.
+        let fx = update(&mut st, Msg::PresetsLoaded(id.clone(), Vec::new()));
+        assert!(fx.is_empty(), "{fx:?}");
+        assert!(st.preset_thumb(&id, &p2).is_some());
+
+        // A list without p2 prunes it from memory and disk.
+        let only_p1 = vec![Preset {
+            id: p1.clone(),
+            name: "Gate".into(),
+            position: None,
+        }];
+        let fx = update(&mut st, Msg::PresetsLoaded(id.clone(), only_p1));
+        assert!(matches!(fx.as_slice(), [Effect::SyncPresetThumbs { .. }]));
+        assert!(st.preset_thumb(&id, &p2).is_none());
+
+        // Pictures read back from disk never replace a newer one already shown.
+        let newer = ThumbPixels {
+            size: [2, 2],
+            rgba: std::sync::Arc::from(vec![9u8; 16]),
+        };
+        update(
+            &mut st,
+            Msg::PresetThumbReady {
+                device: id.clone(),
+                preset: p1.clone(),
+                pixels: newer.clone(),
+            },
+        );
+        update(
+            &mut st,
+            Msg::PresetThumbsRestored {
+                device: id.clone(),
+                thumbs: vec![(p1.clone(), thumb_px())],
+            },
+        );
+        assert_eq!(st.preset_thumb(&id, &p1).unwrap().1.size, newer.size);
+    }
+
+    #[test]
+    fn decoded_preset_pictures_in_memory_stay_under_the_cap_and_drop_the_oldest() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let big = |b: u8| ThumbPixels {
+            size: [1024, 1024],
+            rgba: std::sync::Arc::from(vec![b; 1024 * 1024 * 4]),
+        };
+        let ids: Vec<PresetId> = (1..=4).map(|n| PresetId::new(n.to_string())).collect();
+        let list = ids
+            .iter()
+            .map(|p| Preset {
+                id: p.clone(),
+                name: p.as_str().into(),
+                position: None,
+            })
+            .collect();
+        update(&mut st, Msg::PresetsLoaded(id.clone(), list));
+        for p in &ids {
+            update(
+                &mut st,
+                Msg::PresetThumbReady {
+                    device: id.clone(),
+                    preset: p.clone(),
+                    pixels: big(1),
+                },
+            );
+        }
+        // Four 4 MiB pictures do not fit in 8 MiB: the two oldest are gone.
+        assert!(st.preset_thumb(&id, &ids[0]).is_none());
+        assert!(st.preset_thumb(&id, &ids[1]).is_none());
+        assert!(st.preset_thumb(&id, &ids[2]).is_some());
+        assert!(st.preset_thumb(&id, &ids[3]).is_some());
     }
 
     fn left_half() -> DetectionArea {
@@ -6210,10 +6766,10 @@ mod tests {
         update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1)));
         let moves = st.detect_view(&id).moves;
 
-        let fx = update(
+        let fx = no_thumbs(update(
             &mut st,
             Msg::PtzObserved(id.clone(), PtzObservation::Preset(p2.clone())),
-        );
+        ));
         assert!(
             matches!(
                 fx.as_slice(),
@@ -6398,6 +6954,20 @@ mod tests {
         (st, p1)
     }
 
+    /// Drops the preset-thumbnail effects so the area-sync tests assert only on their own effects.
+    fn no_thumbs(fx: Vec<Effect>) -> Vec<Effect> {
+        fx.into_iter()
+            .filter(|e| {
+                !matches!(
+                    e,
+                    Effect::CapturePresetThumb { .. }
+                        | Effect::CapturePresetThumbAfter { .. }
+                        | Effect::DeletePresetThumb { .. }
+                )
+            })
+            .collect()
+    }
+
     fn sync_due(st: &mut AppState, id: &DeviceId, at: Instant) -> Vec<Effect> {
         let moves = st.ptz_moves.get(id).copied().unwrap_or(0);
         update(
@@ -6416,7 +6986,10 @@ mod tests {
         let mut st = state_with(&id);
         let p1 = PresetId::new("1");
         set_area(&mut st, &id, &p1);
-        let fx = update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let fx = no_thumbs(update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())),
+        ));
         assert!(matches!(fx.as_slice(), [Effect::Ptz(..)]), "off: no push");
         assert!(sync_due(&mut st, &id, Instant::now()).is_empty());
 
@@ -6442,7 +7015,10 @@ mod tests {
     fn a_goto_pushes_the_preset_area_after_it_settles() {
         let id = DeviceId::lan("cam-1");
         let (mut st, p1) = syncing(&id);
-        let fx = update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        let fx = no_thumbs(update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())),
+        ));
         assert!(matches!(
             fx.as_slice(),
             [Effect::AreaSyncAfter(d, 1, delay), Effect::Ptz(..)]
@@ -6488,10 +7064,10 @@ mod tests {
         // A manual move leaves no active preset, so nothing to push even when current.
         assert!(sync_due(&mut st, &id, Instant::now()).is_empty());
         // A preset without a saved area pushes nothing.
-        let fx = update(
+        let fx = no_thumbs(update(
             &mut st,
             Msg::Ptz(id.clone(), PtzCmd::Goto(PresetId::new("2"))),
-        );
+        ));
         assert!(matches!(fx.as_slice(), [Effect::Ptz(..)]));
         assert!(sync_due(&mut st, &id, Instant::now()).is_empty());
     }
@@ -6629,14 +7205,14 @@ mod tests {
         set_area(&mut st, &id, &p1);
         set_area(&mut st, &id, &p2);
         update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
-        let fx = update(
+        let fx = no_thumbs(update(
             &mut st,
             Msg::PresetDeleted {
                 device: id.clone(),
                 preset: p1.clone(),
                 list: None,
             },
-        );
+        ));
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert_eq!(st.preset_area(&id, &p1), None);
         assert_eq!(st.active_preset.get(&id), None);

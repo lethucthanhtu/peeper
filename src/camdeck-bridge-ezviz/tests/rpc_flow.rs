@@ -390,13 +390,173 @@ async fn presets_list_and_goto() {
 }
 
 #[tokio::test]
+async fn presets_set_rename_and_remove_flow() {
+    let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    // Save a new preset with an explicit name, and one with no name (auto-named).
+    let created = c
+        .call(
+            m::PTZ_PRESETS_SET,
+            json!({"deviceId": PTZ_CAM, "name": "  Vườn  "}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created, json!({"presetId": "3"}));
+    assert!(api.calls().contains(&FakeCall::SetPreset {
+        serial: "FAKE0000001".into(),
+        name: Some("Vườn".into()),
+    }));
+
+    let auto_named = c
+        .call(m::PTZ_PRESETS_SET, json!({"deviceId": PTZ_CAM}))
+        .await
+        .unwrap();
+    assert_eq!(auto_named, json!({"presetId": "4"}));
+
+    let list = c
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": PTZ_CAM}))
+        .await
+        .unwrap();
+    assert_eq!(
+        list["presets"],
+        json!([
+            {"id": "1", "name": "Cửa"},
+            {"id": "2", "name": "Sân"},
+            {"id": "3", "name": "Vườn"},
+            {"id": "4", "name": "Preset 4"}
+        ])
+    );
+
+    // Rename preset 3.
+    let ok = c
+        .call(
+            m::PTZ_PRESETS_RENAME,
+            json!({"deviceId": PTZ_CAM, "presetId": "3", "name": "Hành lang"}),
+        )
+        .await
+        .unwrap();
+    assert!(ok.is_null());
+    assert!(api.calls().contains(&FakeCall::RenamePreset {
+        serial: "FAKE0000001".into(),
+        index: 3,
+        name: "Hành lang".into(),
+    }));
+
+    // Remove preset 4.
+    let ok = c
+        .call(
+            m::PTZ_PRESETS_REMOVE,
+            json!({"deviceId": PTZ_CAM, "presetId": "4"}),
+        )
+        .await
+        .unwrap();
+    assert!(ok.is_null());
+    assert!(api.calls().contains(&FakeCall::RemovePreset {
+        serial: "FAKE0000001".into(),
+        index: 4,
+    }));
+
+    let list = c
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": PTZ_CAM}))
+        .await
+        .unwrap();
+    assert_eq!(
+        list["presets"],
+        json!([
+            {"id": "1", "name": "Cửa"},
+            {"id": "2", "name": "Sân"},
+            {"id": "3", "name": "Hành lang"}
+        ])
+    );
+
+    // Validation errors: bad presetId and empty name.
+    assert_eq!(
+        c.call(
+            m::PTZ_PRESETS_RENAME,
+            json!({"deviceId": PTZ_CAM, "presetId": "abc", "name": "X"}),
+        )
+        .await
+        .unwrap_err()
+        .0,
+        INVALID_PARAMS
+    );
+    assert_eq!(
+        c.call(
+            m::PTZ_PRESETS_RENAME,
+            json!({"deviceId": PTZ_CAM, "presetId": "1", "name": "   "}),
+        )
+        .await
+        .unwrap_err()
+        .0,
+        INVALID_PARAMS
+    );
+    assert_eq!(
+        c.call(
+            m::PTZ_PRESETS_REMOVE,
+            json!({"deviceId": PTZ_CAM, "presetId": "abc"}),
+        )
+        .await
+        .unwrap_err()
+        .0,
+        INVALID_PARAMS
+    );
+
+    // Unknown preset index maps ApiError::NotSupported -> NOT_SUPPORTED.
+    assert_eq!(
+        c.call(
+            m::PTZ_PRESETS_REMOVE,
+            json!({"deviceId": PTZ_CAM, "presetId": "99"}),
+        )
+        .await
+        .unwrap_err()
+        .0,
+        NOT_SUPPORTED
+    );
+
+    // A camera without presets returns NOT_SUPPORTED for set, rename, and remove.
+    assert_eq!(
+        c.call(
+            m::PTZ_PRESETS_SET,
+            json!({"deviceId": FIXED_CAM, "name": "Nope"}),
+        )
+        .await
+        .unwrap_err()
+        .0,
+        NOT_SUPPORTED
+    );
+    assert_eq!(
+        c.call(
+            m::PTZ_PRESETS_RENAME,
+            json!({"deviceId": FIXED_CAM, "presetId": "1", "name": "Nope"}),
+        )
+        .await
+        .unwrap_err()
+        .0,
+        NOT_SUPPORTED
+    );
+    assert_eq!(
+        c.call(
+            m::PTZ_PRESETS_REMOVE,
+            json!({"deviceId": FIXED_CAM, "presetId": "1"}),
+        )
+        .await
+        .unwrap_err()
+        .0,
+        NOT_SUPPORTED
+    );
+}
+
+#[tokio::test]
 async fn snapshot_and_stream_not_supported() {
     let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
     let (mut c, _) = start(&api);
     let done = c.sign_in().await;
     c.connect(&done).await;
 
-    for method in [m::SNAPSHOT_GET, m::PTZ_PRESETS_SET] {
+    for method in [m::SNAPSHOT_GET, m::AUDIO_TALK_OPEN] {
         let err = c
             .call(method, json!({"deviceId": PTZ_CAM}))
             .await
