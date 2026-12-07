@@ -65,12 +65,30 @@ fn studio_roots_with(
     override_dir: Option<OsString>,
     defaults: impl FnOnce() -> Vec<PathBuf>,
 ) -> Vec<PathBuf> {
-    let isolated = env_home.is_some_and(|home| !home.is_empty());
+    let isolated = is_isolated(env_home);
     match override_dir {
-        Some(dir) if (debug || isolated) && !dir.is_empty() => vec![PathBuf::from(dir)],
+        Some(dir) if override_allowed(debug, isolated) && !dir.is_empty() => {
+            vec![PathBuf::from(dir)]
+        }
         _ if isolated => Vec::new(),
         _ => defaults(),
     }
+}
+
+/// Whether `CAMDECK_STUDIO_DIR` is read in this run, so the dialog can point to it.
+fn studio_dir_override_allowed() -> bool {
+    override_allowed(
+        cfg!(debug_assertions),
+        is_isolated(std::env::var_os("CAMDECK_HOME")),
+    )
+}
+
+fn is_isolated(env_home: Option<OsString>) -> bool {
+    env_home.is_some_and(|home| !home.is_empty())
+}
+
+fn override_allowed(debug: bool, isolated: bool) -> bool {
+    debug || isolated
 }
 
 /// The first root that holds a Studio profile, with that root.
@@ -633,7 +651,12 @@ fn draw_body(
         other => {
             match other {
                 Some(Loaded::Failed(e)) => theme::error_notice(ui, &i18n::import_load_failed(e)),
-                _ => muted(ui, i18n::t(Key::ImportNotFound)),
+                _ => {
+                    muted(ui, i18n::t(Key::ImportNotFound));
+                    if studio_dir_override_allowed() {
+                        muted(ui, i18n::t(Key::ImportStudioDirHint));
+                    }
+                }
             }
             return ImportBody {
                 rescan: false,
@@ -966,6 +989,17 @@ mod tests {
             photo_dir(&r),
             PhotoDir::Skipped(PathBuf::from("photos"), DirRejected::NotAbsolute)
         );
+    }
+
+    #[test]
+    fn the_studio_dir_hint_shows_only_when_the_override_is_read() {
+        assert!(override_allowed(true, is_isolated(None)));
+        assert!(override_allowed(
+            false,
+            is_isolated(Some(OsString::from("home")))
+        ));
+        assert!(!override_allowed(false, is_isolated(None)));
+        assert!(!override_allowed(false, is_isolated(Some(OsString::new()))));
     }
 
     #[test]

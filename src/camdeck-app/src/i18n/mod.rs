@@ -747,6 +747,7 @@ define_keys! {
     ImportNoScanner,
     ImportLoadFailed,
     ImportNotFound,
+    ImportStudioDirHint,
     ImportEmpty,
     ImportColName,
     ImportColSerial,

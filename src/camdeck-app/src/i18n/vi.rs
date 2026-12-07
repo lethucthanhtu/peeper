@@ -737,6 +737,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportNoScanner => "Không có bộ quét mạng. Nhập IP thủ công.",
         Key::ImportLoadFailed => "Không đọc được dữ liệu EZVIZ Studio: {error}",
         Key::ImportNotFound => "Không tìm thấy dữ liệu EZVIZ Studio.",
+        Key::ImportStudioDirHint => {
+            "Để nhập từ thư mục khác, đặt CAMDECK_STUDIO_DIR là thư mục đó rồi khởi động lại Peeper."
+        }
         Key::ImportEmpty => "Không có camera nào trong EZVIZ Studio.",
         Key::ImportColName => "Tên",
         Key::ImportColSerial => "Sê-ri",

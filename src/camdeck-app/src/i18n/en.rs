@@ -745,6 +745,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportNoScanner => "Network scan unavailable. Enter IPs manually.",
         Key::ImportLoadFailed => "Could not read EZVIZ Studio data: {error}",
         Key::ImportNotFound => "EZVIZ Studio data not found.",
+        Key::ImportStudioDirHint => {
+            "To import from another folder, set CAMDECK_STUDIO_DIR to it and restart Peeper."
+        }
         Key::ImportEmpty => "No cameras found in EZVIZ Studio.",
         Key::ImportColName => "Name",
         Key::ImportColSerial => "Serial",
