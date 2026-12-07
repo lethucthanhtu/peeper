@@ -195,7 +195,9 @@ pub fn show_sized(
         }
         if !menu.quick.is_empty() {
             next(ui);
-            out.extend(inset(ui, |ui| super::quick::show(ui, state, id, &menu.quick)));
+            out.extend(inset(ui, |ui| {
+                super::quick::show(ui, state, id, &menu.quick)
+            }));
         }
         if !menu.settings.is_empty() {
             next(ui);
@@ -205,7 +207,9 @@ pub fn show_sized(
         }
         if menu.detect {
             next(ui);
-            out.extend(inset(ui, |ui| super::detect_overlay::menu_section(ui, state, id)));
+            out.extend(inset(ui, |ui| {
+                super::detect_overlay::menu_section(ui, state, id)
+            }));
         }
         if menu.audio != TileAudio::None {
             next(ui);
