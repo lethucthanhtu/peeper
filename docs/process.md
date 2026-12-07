@@ -126,7 +126,7 @@ in the pull request which of them ran. "Not applicable" is a valid answer.
 | No known vulnerable dependency | `cargo audit` in `scripts\check.ps1`; OSV-Scanner over both lockfiles (`security.yml`); weekly Dependabot | Automated, required |
 | The MSI installs, upgrades and uninstalls | CI `installer` job | Automated, required |
 | No secret in the repository or its history | CI `secrets` job (gitleaks) | Automated, required (ADR-0055) |
-| TLS checks stay on; no secret in a log line, a panic or a child process argument | CI `semgrep` job with the rules in `.semgrep/` | Automated, required (ADR-0055) |
+| TLS checks stay on; no `expose_secret()` written directly in a log line, a panic or a child process argument (indirect cases need review) | CI `semgrep` job with the rules in `.semgrep/` | Automated, required (ADR-0055) |
 | Common Rust and workflow security bugs | CI `semgrep` registry packs; CodeQL (`security.yml`) | Automated (ADR-0055). CodeQL needs code scanning turned on. |
 | Third-party actions pinned to a commit SHA; workflow tokens least privilege | Convention, kept current by Dependabot; actionlint on workflow changes; Scorecard and CodeQL `actions` report drift | Review and report (ADR-0055) |
 | The Semgrep image digest and the gitleaks version are current | Not bumped by Dependabot | Manual, every release |

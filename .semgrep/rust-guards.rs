@@ -6,8 +6,17 @@ fn tls(builder: reqwest::ClientBuilder) {
     let _ = builder.danger_accept_invalid_certs(true);
     // ruleid: rust-no-invalid-certs
     let _ = builder.danger_accept_invalid_hostnames(true);
+    // ruleid: rust-no-invalid-certs
+    let _ = builder.danger_accept_invalid_certs(insecure);
     // ok: rust-no-invalid-certs
     let _ = builder.danger_accept_invalid_certs(false);
+}
+
+fn rustls_cfg(config: rustls::ClientConfig, verifier: Arc<NoVerify>) {
+    // ruleid: rust-no-invalid-certs
+    config.dangerous().set_certificate_verifier(verifier);
+    // ok: rust-no-invalid-certs
+    let _ = config.alpn_protocols.len();
 }
 
 fn logs(password: &SecretString) {

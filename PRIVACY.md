@@ -25,7 +25,7 @@ the `CAMDECK_HOME` environment variable if you set it. With the installer, `peep
 |------|-------|---------|
 | Settings | `config.toml` | Camera names and addresses, rooms, layout choices, schedules, detection areas, shortcuts, and settings. No passwords. |
 | Layout | `layout.toml`, `import-done.toml` | The grid and whether an import already ran. |
-| Logs | `logs\` | One app log per day; the last 7 days are kept. Each bridge has its own log, capped at 10 MB per day. Logs can contain camera names, host names and IP addresses. Passwords, tokens and the secret parts of URLs are removed before a line is written. |
+| Logs | `logs\` | One app log per day; the last 7 days are kept. Each bridge has its own log, capped at 10 MB per day. Logs can contain camera names, host names and IP addresses. Peeper tries to keep passwords, tokens and the secret parts of URLs out of the logs. Do not share logs in public without reading them first. |
 | Bridge data | `bridges\<bridge>\` | Working data of a cloud bridge. The bridge protocol forbids passwords and tokens here; those go to the secret store. |
 | Snapshots | `snapshots\`, or a folder you choose | Pictures you take. |
 | Recordings and clips | The snapshot folder, or a folder you choose | Video you record or export. |

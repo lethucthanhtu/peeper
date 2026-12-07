@@ -49,7 +49,9 @@ Details:
 - **Semgrep** runs in the `semgrep/semgrep:1.188.0` container pinned by digest, with metrics off.
   - Project rules live in `.semgrep/rust-guards.yaml`, with tests in `.semgrep/rust-guards.rs`.
     The job tests the rules before it uses them. The rules are `rust-no-invalid-certs`,
-    `rust-no-secret-in-log` and `rust-no-secret-in-child-process`.
+    `rust-no-secret-in-log` and `rust-no-secret-in-child-process`. `rust-no-invalid-certs` flags
+    `danger_accept_invalid_certs` and `danger_accept_invalid_hostnames` with any value except a
+    literal `false`, and the rustls `dangerous()` and custom verifier calls.
   - Registry packs are not pinned: the registry serves the latest rules. A new rule can fail a
     pull request that did not change anything related. Then review the finding and either fix
     it or add an exclusion with a reason to this ADR and to `ci.yml`.
@@ -68,7 +70,8 @@ Details:
   crates do not need a Windows runner, FFmpeg or WiX. The `actions` language checks the workflow
   files.
 - **OSV-Scanner** uses Google's reusable workflow. It scans `Cargo.lock` and
-  `helpers/ezviz-cas/Cargo.lock`. The Android and iOS apps have no lockfile yet (no Gradle
+  `helpers/ezviz-cas/Cargo.lock`. `spikes/s1/Cargo.lock` is left out, because spikes are not built
+  or shipped. The Android and iOS apps have no lockfile yet (no Gradle
   lockfile, no `Package.resolved`), so there is nothing to scan there. `.github/osv-scanner.toml`
   ignores four "unmaintained" notices until 2027-03-01, each with a reason: `zvariant`,
   `zbus_names`, `zvariant_derive` and `basic-toml`. They have no security fix to take. On a pull
@@ -95,8 +98,9 @@ The owner must do two things in the GitHub settings, because a workflow cannot d
 
 ## Consequences
 
-- A committed secret, a turned-off TLS check, or a secret in a log or child process argument now
-  fails the pull request before review.
+- A committed secret, a turned-off TLS check, or an `expose_secret()` call written directly in a
+  log macro or a child process argument now fails the pull request before review. The Semgrep
+  rules see only these direct cases; a secret first copied into a variable still needs review.
 - The helper lockfile is scanned. At the time of writing, OSV-Scanner reports `serde_json` 1.0.154
   in `helpers/ezviz-cas/Cargo.lock` (RUSTSEC-2026-0649 and RUSTSEC-2026-0650). The root lockfile
   is already fixed. The fix is `cargo update -p serde_json` in that folder. Until then the

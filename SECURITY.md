@@ -75,7 +75,7 @@ Bridges are separate programs. The bridge protocol
   mask secrets in protocol traces without understanding each message.
 - A bridge must not write a secret to stderr, to files in its data folder, or anywhere else.
   The app also scans each bridge's stderr for every secret it sent that bridge and masks any
-  match. A bridge that leaks a secret fails the conformance suite.
+  match. The conformance suite checks this masking with a fake bridge that prints a secret.
 - A per-device key (`key` in `stream.open`) must not be persisted by the bridge or printed
   to stderr.
 - The text and image of a picture captcha, and the answer, are not logged.
@@ -120,8 +120,8 @@ Bridges are separate programs. The bridge protocol
 - The CI `secrets` job scans the whole git history with gitleaks. Reviewed false positives
   (fake keys in test fixtures) are listed in `.gitleaksignore`. Add an entry there only after
   you have confirmed that the value is fake.
-- The CI `semgrep` job runs the project rules in `.semgrep/` (TLS checks stay on, no secret in
-  a log line, a panic or a child process argument) and the `p/rust`, `p/secrets` and
+- The CI `semgrep` job runs the project rules in `.semgrep/` (TLS checks stay on; no `expose_secret()`
+  written directly in a log line, a panic or a child process argument) and the `p/rust`, `p/secrets` and
   `p/github-actions` registry packs.
 - `security.yml` runs CodeQL on the Rust code and the workflows, and OSV-Scanner on both
   `Cargo.lock` files. `scorecard.yml` runs OpenSSF Scorecard. Results go to the Security tab.
@@ -194,6 +194,10 @@ Out of scope:
 - Cleartext RTSP or ONVIF on the local network when the camera offers nothing else. This is a
   known limit of those protocols (see the threat model).
 - Reports from automated scanners with no shown impact.
+
+Known limit, already tracked: update installers are checked against a SHA-256 file from the same
+GitHub release, but their signature is not verified yet. Someone who can publish a release can
+ship code to every install. See gap 1 in the [threat model](docs/security/threat-model.md).
 
 ## Supported versions
 

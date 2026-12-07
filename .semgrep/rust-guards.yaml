@@ -9,9 +9,17 @@ rules:
     message: >-
       Do not turn off TLS certificate or host name checks. Bridges talk to vendor clouds over
       TLS with the OS trust store (ADR-0012). Fix the trust problem instead.
+    # Any argument except a literal `false` counts, so a variable or `cfg!(...)` cannot hide it.
+    # rustls has no single switch; its custom verifier hooks are flagged too.
     pattern-either:
-      - pattern: $C.danger_accept_invalid_certs(true)
-      - pattern: $C.danger_accept_invalid_hostnames(true)
+      - patterns:
+          - pattern-either:
+              - pattern: $C.danger_accept_invalid_certs($X)
+              - pattern: $C.danger_accept_invalid_hostnames($X)
+          - pattern-not: $C.$F(false)
+      - pattern: $C.dangerous()
+      - pattern: $C.with_custom_certificate_verifier(...)
+      - pattern: $C.set_certificate_verifier(...)
 
   - id: rust-no-secret-in-log
     languages: [rust]
