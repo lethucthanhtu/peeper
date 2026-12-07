@@ -97,6 +97,13 @@ Attribution 3.0, https://creativecommons.org/licenses/by/3.0/. Only still pictur
 showing the clips are in the repository. The video is not committed and is not part of the
 Peeper package. Details are in `docs/images/CREDITS.md`.
 
+## Contributor Covenant (CC BY 4.0), CODE_OF_CONDUCT.md only
+
+`CODE_OF_CONDUCT.md` is adapted from the Contributor Covenant, version 2.1,
+https://www.contributor-covenant.org/version/2/1/code_of_conduct.html. It is licensed under
+Creative Commons Attribution 4.0, https://creativecommons.org/licenses/by/4.0/. The only change is
+the contact method for reports. It is not part of the Peeper package.
+
 ## ffmpeg-sys-next (WTFPL)
 
 The Rust bindings `ffmpeg-sys-next` (and `ffmpeg-next`, if used later) are licensed

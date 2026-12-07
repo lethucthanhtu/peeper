@@ -223,3 +223,71 @@ jobs:
           cargo test --locked --no-default-features
           -p camdeck-core -p camdeck-lan -p camdeck-bridge -p camdeck-bridge-sdk
           -p camdeck-bridge-testkit -p camdeck-config
+
+  # No secret in the repository or its history (ADR-0055). gitleaks is downloaded from its
+  # release and checked against a pinned SHA-256; Dependabot does not bump it, so a bump is a
+  # normal change to the two values below.
+  secrets:
+    name: secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - name: Check out the whole history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+
+      # --redact keeps any finding's value out of the log. Reviewed fake values from tests are
+      # listed in .gitleaksignore.
+      - name: Scan the history
+        run: '"$RUNNER_TEMP/gitleaks" git --redact --no-banner --exit-code 1 .'
+
+  # Project rules in .semgrep/ (ADR-0055): TLS checks stay on, no secret in a log line, a panic
+  # or a child process argument. The image is pinned by digest; Dependabot does not bump it.
+  semgrep:
+    name: semgrep (.semgrep rules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the rules
+        run: >
+          semgrep --test --metrics=off --disable-version-check
+          --config .semgrep/rust-guards.yaml .semgrep/rust-guards.rs
+
+      - name: Scan
+        run: >
+          semgrep scan --error --metrics=off --disable-version-check
+          --config .semgrep/rust-guards.yaml --exclude .semgrep .
+
+      # Registry packs. Rule ids excluded below are audit hints with no fix to make; the reasons
+      # are in ADR-0055. Registry rules are not pinned, so a new rule can fail this step: review
+      # the finding, then fix it or add a reasoned exclusion to the ADR and here.
+      - name: Scan with the registry packs
+        run: >
+          semgrep scan --error --metrics=off --disable-version-check
+          --config p/rust --config p/secrets --config p/github-actions
+          --exclude-rule rust.lang.security.unsafe-usage.unsafe-usage
+          --exclude-rule rust.lang.security.current-exe.current-exe
+          --exclude-rule rust.lang.security.args.args
+          --exclude-rule rust.lang.security.args-os.args-os
+          --exclude-rule rust.lang.security.temp-dir.temp-dir
+          --exclude-rule rust.lang.security.insecure-hashes.insecure-hashes
+          --exclude .semgrep .

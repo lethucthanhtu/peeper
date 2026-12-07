@@ -1,3 +1,5 @@
-# Reviewed false positives: wiremock test fixtures, not real credentials.
-f9a0bc013b87d24d87b158935632ef7f04f7403a:src/camdeck-bridge-imou/tests/http_api.rs:generic-api-key:40
-abab4c79c5033bebee65ee653866f6d8512dd12d:src/camdeck-bridge-ezviz/tests/http_api.rs:generic-api-key:102
+# Reviewed false positives: fake values in test fixtures, not real credentials (ADR-0055).
+# Format: <commit>:<file>:<rule>:<line>. Add a line only after checking the value is fake.
+49c330e1a8f947416c828cb2ed8db9c6a39ad739:extensions/claude-desktop/test/proxy.test.js:generic-api-key:13
+8eef88bc5420d61a051fa812633f288684aa7e02:src/camdeck-bridge-imou/tests/http_api.rs:generic-api-key:40
+1af2fc16a28c91d61f7196be37601a8ed672a946:src/camdeck-bridge-ezviz/tests/http_api.rs:generic-api-key:102

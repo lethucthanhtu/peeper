@@ -1,0 +1,43 @@
+# Small Semgrep ruleset for Peeper (ADR-0055). Each rule guards a rule from AGENTS.md or an ADR
+# that clippy and cargo deny cannot see. The CI semgrep job runs `semgrep --test .semgrep/` on
+# rust-guards.rs first, then these rules over the repository. Keep the list short and exact:
+# a rule that fires on good code gets ignored.
+rules:
+  - id: rust-no-invalid-certs
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      Do not turn off TLS certificate or host name checks. Bridges talk to vendor clouds over
+      TLS with the OS trust store (ADR-0012). Fix the trust problem instead.
+    # Any argument except a literal `false` counts, so a variable or `cfg!(...)` cannot hide it.
+    # rustls has no single switch; its custom verifier hooks are flagged too.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: $C.danger_accept_invalid_certs($X)
+              - pattern: $C.danger_accept_invalid_hostnames($X)
+          - pattern-not: $C.$F(false)
+      - pattern: $C.dangerous()
+      - pattern: $C.with_custom_certificate_verifier(...)
+      - pattern: $C.set_certificate_verifier(...)
+
+  - id: rust-no-secret-in-log
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      A secret is exposed inside a log, print or panic macro. Secrets never go to logs
+      (AGENTS.md, SECURITY.md). Log a fact about the secret, not its value.
+    # Semgrep does not parse Rust macro arguments, so this is a regex: a log, print or panic
+    # macro whose arguments, up to the end of the statement, call expose_secret().
+    pattern-regex: \b(print|println|eprint|eprintln|dbg|panic|unreachable|todo|unimplemented|trace|debug|info|warn|error|event|log)!\s*[(\[{][^;]*?\.expose_secret\(\)
+
+  - id: rust-no-secret-in-child-process
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      A secret is passed to a child process as an argument or environment variable, where other
+      programs of the same user can read it. Send it on stdin (bridge-protocol.md, Appendix A).
+    pattern-either:
+      - pattern: $CMD.arg(<... $S.expose_secret() ...>)
+      - pattern: $CMD.args(<... $S.expose_secret() ...>)
+      - pattern: $CMD.env($K, <... $S.expose_secret() ...>)

@@ -143,6 +143,16 @@ dependency policy and licence checks.
 
 Rules for every human and AI agent working in this repo are in [AGENTS.md](AGENTS.md).
 
+## Legal and policies
+
+| Read this | For |
+|-----------|-----|
+| [PRIVACY.md](PRIVACY.md) | What Peeper stores on your device, what it sends and to whom, and how to delete it. |
+| [DISCLAIMER.md](DISCLAIMER.md) | Peeper is unofficial; trademarks; no warranty; your duties when you record people. |
+| [SECURITY.md](SECURITY.md) | How secrets are kept, and how to report a security problem privately. |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | How we treat each other in this project. |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | Licences of third-party software and content. |
+
 ## License
 
 `MIT OR Apache-2.0`: use either one. The texts are in [LICENSE-MIT](LICENSE-MIT) and
@@ -158,3 +168,8 @@ Made by Le Thuc Thanh Tu.
 - GitHub: <https://github.com/lethucthanhtu>
 
 The same credit is in **Settings > About Peeper**.
+
+---
+
+Peeper is an unofficial project, not affiliated with or endorsed by any camera maker. See
+[DISCLAIMER.md](DISCLAIMER.md).
