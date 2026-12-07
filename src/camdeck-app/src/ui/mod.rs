@@ -385,6 +385,11 @@ pub fn draw(
     ui_state.popups.set_main_hwnd(main_hwnd(frame));
     let p = theme::palette();
 
+    // Camera shortcuts (quick controls, device sheet) only reach a camera whose menu offers them.
+    ui_state.keys.menu = pad::current(state, ui_state.grid.selected.as_ref()).map(|(_, id)| {
+        let menu = more_menu(state, tiles, &id);
+        (id, menu)
+    });
     let mut msgs = shell::shortcuts(
         &ctx,
         state,

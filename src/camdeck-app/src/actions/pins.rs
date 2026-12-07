@@ -48,16 +48,20 @@ pub fn is_pinned(cfg: &ShortcutsConfig, a: ActionId) -> bool {
     pinned(cfg).contains(&a)
 }
 
-/// `cfg` with `a` pinned at the end, or unpinned when it was pinned.
+/// `cfg` with `a` pinned at the end, or unpinned when it was pinned. The saved list is edited as
+/// it is, so ids this version does not know (from a newer Peeper) keep their place.
 pub fn toggled(cfg: &ShortcutsConfig, a: ActionId) -> ShortcutsConfig {
-    let mut list = pinned(cfg);
-    if let Some(i) = list.iter().position(|p| *p == a) {
-        list.remove(i);
+    let mut list: Vec<String> = match &cfg.pinned {
+        Some(ids) => ids.clone(),
+        None => DEFAULT.iter().map(|a| a.id().to_string()).collect(),
+    };
+    if is_pinned(cfg, a) {
+        list.retain(|id| ActionId::from_id(id) != Some(a));
     } else if pinnable(a) {
-        list.push(a);
+        list.push(a.id().to_string());
     }
     ShortcutsConfig {
-        pinned: Some(list.iter().map(|a| a.id().to_string()).collect()),
+        pinned: Some(list),
         ..cfg.clone()
     }
 }
@@ -112,6 +116,21 @@ mod tests {
         assert!(pinned(&c).is_empty());
         // Actions that are not in the menu are not pinned.
         assert!(pinned(&toggled(&c, ActionId::Fullscreen)).is_empty());
+    }
+
+    #[test]
+    fn toggling_keeps_the_ids_this_version_does_not_know() {
+        let c = cfg(Some(&["camera.future", "camera.mute"]));
+        let c = toggled(&c, ActionId::DeviceSheet);
+        assert_eq!(
+            c.pinned.as_deref(),
+            Some(&["camera.future", "camera.mute", "camera.device_sheet"].map(String::from)[..])
+        );
+        let c = toggled(&c, ActionId::Mute);
+        assert_eq!(
+            c.pinned.as_deref(),
+            Some(&["camera.future", "camera.device_sheet"].map(String::from)[..])
+        );
     }
 
     #[test]

@@ -119,7 +119,7 @@ pub fn button(
     let (icon, tip, on) = look(state, id, a, menu);
     let resp = icons::button_on_dark(ui, icon, &tip, true, on, side);
     if resp.clicked() {
-        out.extend(dispatch::on_camera(a, state, id));
+        out.extend(dispatch::on_camera(a, state, id, menu));
     }
     if a == ActionId::Mute && resp.hovered() {
         // Up is louder. The grid skips its scroll zoom over the bar (`tile::over_actions`).
