@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Preset schedule dialog: weekday toggle buttons now meet the 28 × 28 minimum hit target with a 4 px gap, toggle from the keyboard (Space/Enter), and expose AccessKit toggle state with full day names inside a labelled group.
-- Preset schedule dialog: linked cameras (such as an ONVIF LAN camera paired with its EZVIZ cloud twin) now appear as one entry per physical camera in the Cameras list, bound to the provider that holds presets.
+- Preset schedule dialog: linked cameras (such as an ONVIF LAN camera paired with its EZVIZ cloud twin) now appear as one entry per physical camera in the Cameras list using unambiguous serial matching, load any schedule previously saved on a linked twin, keep the open camera stable while editing, bind presets and saving to the preset-capable provider, and never run duplicate schedules for one physical camera.
 - Preset schedule dialog accessibility and UI DNA polish: schedule row controls follow left-to-right keyboard Tab order, switched-off rows keep WCAG AA contrast in dark, light and all accent presets, Time and Preset inputs expose AccessKit labels, validation messages announce via polite live regions with icons and tooltips on disabled actions, Enter saves valid schedules, and adding or removing rows keeps keyboard focus in place.
 
 ## [0.5.13] - 2026-12-07
