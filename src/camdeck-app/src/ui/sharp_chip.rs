@@ -99,7 +99,7 @@ impl SharpChip {
         let label = self.label();
         let font = theme::font(text::CAPTION);
         let ppp = painter.pixels_per_point();
-        let id = egui::Id::new(("camdeck.sharp_chip.galley", self));
+        let id = egui::Id::unique(("camdeck.sharp_chip.galley", self));
         let ctx = painter.ctx();
         let cached = ctx.data(|d| d.get_temp::<Arc<egui::Galley>>(id));
         if let Some(g) = cached.filter(|g| {
