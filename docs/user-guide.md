@@ -16,6 +16,7 @@ switch to English under [Settings](#settings).
 - [Add a LAN camera](#add-a-lan-camera)
 - [Sign in to a cloud account](#sign-in-to-a-cloud-account)
 - [Peeper account and sync](#peeper-account-and-sync)
+  - [Sign in and sync](#sign-in-and-sync)
 - [Import from EZVIZ Studio](#import-from-ezviz-studio)
 - [The grid](#the-grid)
 - [Pan, tilt, zoom and presets](#pan-tilt-zoom-and-presets)
@@ -228,40 +229,68 @@ The camera list no longer shows bridge rows under the cameras.
 
 ## Peeper account and sync
 
-> **Preview.** This version has the screens and the flow, but no sync service is connected
-> yet. **Settings > Accounts & bridges > Peeper account** says "Sign-in is not available in
-> this version", and everything stays on this PC. The steps below describe how it will work
-> once a service is switched on.
+> **Availability.** Sign-in works only in a build that was set up with a sync service. If
+> **Settings > Accounts & bridges > Peeper account** says "Sign-in is not available in this
+> version", this build has none, and everything stays on this PC. This version sets up your keys;
+> your cameras and settings do not sync yet (see [Sign in and sync](#sign-in-and-sync)).
 
-Signing in to your Peeper account is the only step you must take. After it, your cameras and
-settings come down to this PC by themselves. There is no passphrase: Peeper makes the encryption
-keys and keeps them in the Windows secret store.
+Signing in to your Peeper account is the only step you must take. There is no password to make
+and no passphrase: you sign in with Google, and Peeper makes the encryption keys and keeps them in
+the Windows secret store.
 
-1. Open **Settings > Accounts & bridges**. In **Peeper account**, type your **E-mail** and
-   **Password** and click **Sign in** (or press Enter).
-2. Peeper gets the keys ready (see [Keys and devices](#keys-and-devices)). On your first device
-   this shows a recovery code once; on a new PC it asks you to approve it from a device you
-   already use.
-3. The first sync starts. When it ends, the group lists what came down: how many cameras, cloud
-   accounts and settings.
-4. From then on Peeper syncs when it starts, with no click.
+### Sign in and sync
+
+After this section you are signed in, your keys are ready, and you know what Peeper does and does
+not sync today.
+
+1. Open **Settings > Accounts & bridges**. In **Peeper account**, click **Sign in with Google**.
+   The hint under the button says "Opens your browser. Peeper never sees your Google password."
+2. Your browser opens on a Google page. Choose your Google account and allow access to your name
+   and e-mail address. Peeper asks for nothing else.
+3. The browser shows a page that says you can close the tab. Close it and come back to Peeper.
+   While you wait, Peeper says "Finish signing in in your browser, then come back here." Click
+   **Cancel sign-in** to stop. Peeper also stops waiting by itself after 3 minutes.
+4. Peeper shows **Signed in as** your e-mail address, and gets the keys ready (see
+   [Keys and devices](#keys-and-devices)). On your first device this shows a recovery code once; on
+   a new PC it asks you to approve it from a device you already use.
+5. Under **Stored in your account**, Peeper shows how many cameras, cloud accounts and settings
+   your account already holds.
+6. From then on Peeper signs you in again when it starts, with no click.
+
+**What works today: keys only.** Once the keys are ready, the group says "Connected. Keys are
+set up; cameras and settings don't sync yet." **Sync now** checks the connection and the keys. It
+does not copy cameras or settings between your PCs yet; that comes in a later version. Until then,
+add your cameras on each PC.
+
+Click **Sign out** to forget the account on this PC. Your cameras and settings stay as they are.
+Signing out also ends the session at the sync service, if there is a connection.
+
+If something goes wrong:
+
+- **"Sign-in is not available in this version".** This build has no sync service. Install a build
+  from the project releases that has one.
+- **The browser page says the sign-in failed, or nothing happens.** Click **Cancel sign-in** and try
+  again. Check that your PC can open the sign-in page in the browser.
+- **Peeper signed you out after a while.** The sync service refused to renew your session, for
+  example because you removed Peeper's access in your Google account. Sign in again.
+- **Peeper says there is no connection.** The service is unreachable or paused. Your cameras and
+  settings keep working from this PC.
 
 The state shows as an icon and a word: **Signing in…**, **Syncing…**, **Up to date**,
 **Needs your attention** or **Sync failed**. A small icon next to the app name in the title bar
 shows the same while you are signed in, with a different shape for each state; hover it to read
 the state.
 
-- **Sync now** is there for when you do not want to wait. You never need it.
-- If a sync fails, a notice says why (wrong e-mail or password, no connection, or the data
-  could not be unlocked on this PC) and **Try again** takes the place of **Sync now**.
-- **Sign out** forgets the account on this PC. Your cameras and settings stay as they are.
+- If a sync fails, a notice says why (no connection, or the data could not be unlocked on this PC)
+  and **Try again** takes the place of **Sync now**.
 
-The whole page works from the keyboard: Tab moves between the fields and buttons, and a screen
-reader reads the state when it changes and reads errors at once.
+The whole page works from the keyboard: Tab moves between the buttons, and a screen reader reads
+the state when it changes and reads errors at once.
 
 ### What syncs
 
-Your camera list, names, areas, layouts, settings and schedules. **Camera passwords,
+Once camera and settings sync ships, it covers your camera list, names, areas, layouts,
+settings and schedules. Today only the keys are set up. **Camera passwords,
 verification codes and cloud sign-ins do not sync.** Enter them again on each device; the
 **Devices that sync** list says so too. They give direct access to your cameras, so they stay on
 the device where you typed them.
@@ -984,7 +1013,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
-| **Accounts & bridges** | **Peeper account** | Sign in once and your cameras and settings sync by themselves. Not available in this version. See [Peeper account and sync](#peeper-account-and-sync). |
+| **Accounts & bridges** | **Peeper account** | Sign in with Google to set up your account keys. Cameras and settings do not sync yet, and sign-in works only in a build with a sync service. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |

@@ -7,8 +7,9 @@
 //! keyring and this device's id are stored here, all in the OS secret store (Credential Manager
 //! on Windows).
 //!
-//! Production still uses [`crate::sync_flow::NoKeys`]: the directory needs a backend that does
-//! not exist yet. Tests run this against `camdeck-sync`'s in-memory directory.
+//! Builds with a sync backend run this over [`crate::cloud::directory::SupabaseDirectory`];
+//! other builds keep [`crate::sync_flow::NoKeys`]. Tests run it against `camdeck-sync`'s
+//! in-memory directory and the mock Supabase server.
 
 use std::sync::Arc;
 

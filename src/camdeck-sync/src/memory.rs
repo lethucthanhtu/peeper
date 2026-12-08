@@ -160,10 +160,21 @@ impl KeyDirectory for MemoryDirectory {
         if s.epoch != expected {
             return Err(DirError::Conflict);
         }
+        if let Some(id) = &c.remove
+            && !s.devices.iter().any(|d| &d.id == id)
+        {
+            return Err(DirError::NotFound);
+        }
+        // A wrap must belong to a device that is listed once this commit applies (the backend
+        // has a foreign key from wraps to devices). Checked before anything changes.
+        let listed = |id: &DeviceId| {
+            c.add.as_ref().is_some_and(|d| &d.id == id)
+                || (c.remove.as_ref() != Some(id) && s.devices.iter().any(|d| &d.id == id))
+        };
+        if !c.wraps.iter().all(|(id, _)| listed(id)) {
+            return Err(DirError::NotFound);
+        }
         if let Some(id) = &c.remove {
-            if !s.devices.iter().any(|d| &d.id == id) {
-                return Err(DirError::NotFound);
-            }
             s.devices.retain(|d| &d.id != id);
             s.pending.retain(|(_, r)| &r.device.id != id);
             s.wrapped.remove(id);
@@ -378,6 +389,43 @@ mod tests {
         assert!(!dir.has_account_key().unwrap());
         assert_eq!(dir.commit(3, remove).err(), Some(DirError::NotFound));
         assert_eq!(dir.epoch().unwrap(), 3);
+    }
+
+    #[test]
+    fn a_wrap_for_a_device_that_is_not_listed_is_refused_and_changes_nothing() {
+        let dir = MemoryDirectory::new();
+        let (a, b) = (DeviceId("a".into()), DeviceId("b".into()));
+        let wrap = |id: &DeviceId| (id.clone(), WrappedKeyring(vec![1]));
+        let stray = Commit {
+            add: Some(info("a")),
+            wraps: vec![wrap(&a), wrap(&b)],
+            ..Commit::default()
+        };
+        assert_eq!(dir.commit(0, stray).err(), Some(DirError::NotFound));
+        assert!(dir.devices().unwrap().is_empty());
+        assert_eq!(dir.epoch().unwrap(), 0);
+        let add_a = Commit {
+            add: Some(info("a")),
+            wraps: vec![wrap(&a)],
+            ..Commit::default()
+        };
+        dir.commit(0, add_a).unwrap();
+        // The device being removed cannot get a wrap in the same commit.
+        let add_b = Commit {
+            add: Some(info("b")),
+            ..Commit::default()
+        };
+        dir.commit(1, add_b).unwrap();
+        let remove_and_wrap = Commit {
+            remove: Some(b.clone()),
+            wraps: vec![wrap(&a), wrap(&b)],
+            ..Commit::default()
+        };
+        assert_eq!(
+            dir.commit(2, remove_and_wrap).err(),
+            Some(DirError::NotFound)
+        );
+        assert_eq!(dir.devices().unwrap().len(), 2);
     }
 
     #[test]

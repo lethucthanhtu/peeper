@@ -3,9 +3,10 @@
 //!
 //! This module has no crypto and no network. [`SyncService`] is the seam for the account and the
 //! sync itself; [`SyncKeys`] is the seam for the end-to-end keys (ADR-0051, decision A: automatic
-//! keys, new devices approved from a signed-in one, a one-time recovery code). The production
-//! build ships [`DisabledSyncService`] and [`NoKeys`], which never leave the PC, until the backend
-//! exists; tests use `FakeSyncService` (test builds only).
+//! keys, new devices approved from a signed-in one, a one-time recovery code). A build without a
+//! sync backend ships [`DisabledSyncService`] and [`NoKeys`], which never leave the PC; a build
+//! with one wires `cloud::SupabaseSync` (Google sign-in). Tests use `FakeSyncService` (test builds
+//! only).
 
 #[cfg(test)]
 use std::sync::Mutex;
@@ -29,11 +30,15 @@ pub struct Preview {
     pub preferences: usize,
 }
 
-/// What one finished sync moved.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SyncReport {
-    pub pulled: usize,
-    pub pushed: usize,
+/// What one finished sync came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncReport {
+    /// Records moved both ways.
+    Synced { pulled: usize, pushed: usize },
+    /// The account is connected and the keys are set up, but this build does not sync cameras
+    /// and settings yet (record push/pull is the next step of ADR-0051). Never shown as "up to
+    /// date": nothing was synced.
+    KeysOnly,
 }
 
 /// Why a sign-in or a sync failed. The UI maps each to a sentence.
@@ -41,8 +46,10 @@ pub struct SyncReport {
 pub enum SyncError {
     /// This build has no sync service.
     Unavailable,
-    /// The service refused the e-mail or password.
+    /// The service refused the sign-in, or the session ended: sign in again.
     BadCredentials,
+    /// The sign-in was cancelled, or not finished in the browser in time.
+    Cancelled,
     /// The service could not be reached.
     Network,
     /// The synced data could not be unlocked on this PC.
@@ -59,7 +66,12 @@ pub trait SyncService: Send + Sync {
     fn available(&self) -> bool;
     /// The account a previous run left signed in, if any.
     fn session(&self) -> Option<Account>;
-    fn sign_in(&self, email: &str, password: &SecretString) -> Result<Account, SyncError>;
+    /// Signs in through the browser (Google) and waits until the user finishes there, cancels
+    /// ([`cancel_sign_in`](Self::cancel_sign_in)) or the wait times out.
+    fn sign_in(&self) -> Result<Account, SyncError>;
+    /// Stops a running [`sign_in`](Self::sign_in); it then returns [`SyncError::Cancelled`].
+    fn cancel_sign_in(&self) {}
+    /// Ends the session on the server and forgets it on this PC.
     fn sign_out(&self);
     /// What a first sync of `account` would bring down.
     fn preview(&self, account: &Account) -> Result<Preview, SyncError>;
@@ -248,7 +260,7 @@ impl SyncService for DisabledSyncService {
     fn session(&self) -> Option<Account> {
         None
     }
-    fn sign_in(&self, _: &str, _: &SecretString) -> Result<Account, SyncError> {
+    fn sign_in(&self) -> Result<Account, SyncError> {
         Err(SyncError::Unavailable)
     }
     fn sign_out(&self) {}
@@ -265,7 +277,6 @@ impl SyncService for DisabledSyncService {
 #[cfg(test)]
 pub struct FakeSyncService {
     email: String,
-    password: String,
     pub preview_data: Preview,
     pub report: SyncReport,
     inner: Mutex<FakeInner>,
@@ -275,6 +286,8 @@ pub struct FakeSyncService {
 #[derive(Default)]
 struct FakeInner {
     session: Option<Account>,
+    /// The error the next sign-in fails with.
+    sign_in_error: Option<SyncError>,
     /// Errors the next syncs fail with, oldest first.
     sync_errors: Vec<SyncError>,
     calls: Vec<&'static str>,
@@ -282,16 +295,16 @@ struct FakeInner {
 
 #[cfg(test)]
 impl FakeSyncService {
-    pub fn new(email: &str, password: &str) -> FakeSyncService {
+    /// A service whose browser sign-in comes back as `email`.
+    pub fn new(email: &str) -> FakeSyncService {
         FakeSyncService {
             email: email.to_owned(),
-            password: password.to_owned(),
             preview_data: Preview {
                 cameras: 2,
                 accounts: 1,
                 preferences: 6,
             },
-            report: SyncReport {
+            report: SyncReport::Synced {
                 pulled: 9,
                 pushed: 0,
             },
@@ -305,6 +318,11 @@ impl FakeSyncService {
             email: self.email.clone(),
         });
         self
+    }
+
+    /// The next sign-in fails with `e`, as when the user cancels in the browser.
+    pub fn fail_next_sign_in(&self, e: SyncError) {
+        lock(&self.inner).sign_in_error = Some(e);
     }
 
     /// The next sync fails with `e`.
@@ -328,14 +346,14 @@ impl SyncService for FakeSyncService {
         i.calls.push("session");
         i.session.clone()
     }
-    fn sign_in(&self, email: &str, password: &SecretString) -> Result<Account, SyncError> {
+    fn sign_in(&self) -> Result<Account, SyncError> {
         let mut i = lock(&self.inner);
         i.calls.push("sign_in");
-        if email != self.email || password.expose_secret() != self.password {
-            return Err(SyncError::BadCredentials);
+        if let Some(e) = i.sign_in_error.take() {
+            return Err(e);
         }
         let account = Account {
-            email: email.to_owned(),
+            email: self.email.clone(),
         };
         i.session = Some(account.clone());
         Ok(account)
@@ -362,12 +380,8 @@ impl SyncService for FakeSyncService {
 
 /// The whole sign-in step the runtime runs off the UI thread: sign in, then preview. The keys
 /// come next, as their own step ([`SyncKeys::prepare`]).
-pub fn run_sign_in(
-    service: &dyn SyncService,
-    email: &str,
-    password: &SecretString,
-) -> Result<(Account, Preview), SyncError> {
-    let account = service.sign_in(email, password)?;
+pub fn run_sign_in(service: &dyn SyncService) -> Result<(Account, Preview), SyncError> {
+    let account = service.sign_in()?;
     let preview = service.preview(&account)?;
     Ok((account, preview))
 }
@@ -469,8 +483,8 @@ impl SyncFlow {
     }
 
     /// The user asked to sign in. False when that cannot start now.
-    pub fn begin_sign_in(&mut self, email: &str) -> bool {
-        if !self.available || self.busy() || self.account.is_some() || email.trim().is_empty() {
+    pub fn begin_sign_in(&mut self) -> bool {
+        if !self.available || self.busy() || self.account.is_some() {
             return false;
         }
         self.status = SyncStatus::SigningIn;
@@ -674,7 +688,10 @@ impl SyncFlow {
             SyncStatus::SignedOut => (Tone::Idle, SyncStatusText::SignedOut),
             SyncStatus::SigningIn => (Tone::Warn, SyncStatusText::SigningIn),
             SyncStatus::Syncing => (Tone::Warn, SyncStatusText::Syncing),
-            SyncStatus::UpToDate(_) => (Tone::Good, SyncStatusText::UpToDate),
+            SyncStatus::UpToDate(SyncReport::Synced { .. }) => {
+                (Tone::Good, SyncStatusText::UpToDate)
+            }
+            SyncStatus::UpToDate(SyncReport::KeysOnly) => (Tone::Idle, SyncStatusText::KeysOnly),
             SyncStatus::NeedsKey => (Tone::Warn, SyncStatusText::NeedsKey),
             SyncStatus::Failed(_) => (Tone::Bad, SyncStatusText::Failed),
         }
@@ -689,6 +706,8 @@ pub enum SyncStatusText {
     SigningIn,
     Syncing,
     UpToDate,
+    /// Connected and the keys are set up; cameras and settings do not sync yet.
+    KeysOnly,
     NeedsKey,
     Failed,
 }
@@ -696,10 +715,6 @@ pub enum SyncStatusText {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn secret(s: &str) -> SecretString {
-        SecretString::from(s.to_owned())
-    }
 
     fn ready() -> SyncFlow {
         SyncFlow {
@@ -713,26 +728,24 @@ mod tests {
         let s = DisabledSyncService;
         assert!(!s.available());
         assert!(s.session().is_none());
-        assert_eq!(
-            s.sign_in("a@b.c", &secret("x")),
-            Err(SyncError::Unavailable)
-        );
+        assert_eq!(s.sign_in(), Err(SyncError::Unavailable));
     }
 
     #[test]
     fn a_sign_in_signs_in_and_previews() {
-        let svc = FakeSyncService::new("a@b.c", "pw");
-        let (account, preview) = run_sign_in(&svc, "a@b.c", &secret("pw")).unwrap();
+        let svc = FakeSyncService::new("a@b.c");
+        let (account, preview) = run_sign_in(&svc).unwrap();
         assert_eq!(account.email, "a@b.c");
         assert_eq!(preview, svc.preview_data);
         assert_eq!(svc.calls(), ["sign_in", "preview"]);
     }
 
     #[test]
-    fn a_wrong_password_stops_before_the_preview() {
-        let svc = FakeSyncService::new("a@b.c", "pw");
-        let r = run_sign_in(&svc, "a@b.c", &secret("nope"));
-        assert_eq!(r, Err(SyncError::BadCredentials));
+    fn a_cancelled_sign_in_stops_before_the_preview() {
+        let svc = FakeSyncService::new("a@b.c");
+        svc.fail_next_sign_in(SyncError::Cancelled);
+        let r = run_sign_in(&svc);
+        assert_eq!(r, Err(SyncError::Cancelled));
         assert_eq!(svc.calls(), ["sign_in"]);
     }
 
@@ -745,19 +758,18 @@ mod tests {
     }
 
     #[test]
-    fn it_cannot_sign_in_while_unavailable_or_busy_or_with_no_email() {
+    fn it_cannot_sign_in_while_unavailable_or_busy() {
         let mut f = SyncFlow::default();
-        assert!(!f.begin_sign_in("a@b.c"));
+        assert!(!f.begin_sign_in());
         let mut f = ready();
-        assert!(!f.begin_sign_in("  "));
-        assert!(f.begin_sign_in("a@b.c"));
-        assert!(!f.begin_sign_in("a@b.c"), "a second click while signing in");
+        assert!(f.begin_sign_in());
+        assert!(!f.begin_sign_in(), "a second click while signing in");
     }
 
     #[test]
     fn a_sign_in_goes_on_to_sync_by_itself_and_keeps_the_preview() {
         let mut f = ready();
-        f.begin_sign_in("a@b.c");
+        f.begin_sign_in();
         let account = Account {
             email: "a@b.c".into(),
         };
@@ -770,13 +782,13 @@ mod tests {
         assert_eq!(next, Some(account));
         assert_eq!(f.status, SyncStatus::Syncing);
         assert_eq!(f.preview, Some(preview));
-        f.finished(Ok(SyncReport {
+        f.finished(Ok(SyncReport::Synced {
             pulled: 9,
             pushed: 0,
         }));
         assert_eq!(
             f.status,
-            SyncStatus::UpToDate(SyncReport {
+            SyncStatus::UpToDate(SyncReport::Synced {
                 pulled: 9,
                 pushed: 0
             })
@@ -785,14 +797,24 @@ mod tests {
     }
 
     #[test]
+    fn a_keys_only_sync_never_reads_as_up_to_date() {
+        let mut f = preparing();
+        f.keys_ready(Ok(KeyOutcome::Ready));
+        f.finished(Ok(SyncReport::KeysOnly));
+        assert_eq!(f.status, SyncStatus::UpToDate(SyncReport::KeysOnly));
+        assert_eq!(f.indicator(), (Tone::Idle, SyncStatusText::KeysOnly));
+        assert_eq!(f.begin_sync(), Some(account()), "Sync now still works");
+    }
+
+    #[test]
     fn a_failed_sign_in_keeps_no_account_and_has_no_retry() {
         let mut f = ready();
-        f.begin_sign_in("a@b.c");
+        f.begin_sign_in();
         assert_eq!(f.signed_in(Err(SyncError::BadCredentials)), None);
         assert_eq!(f.status, SyncStatus::Failed(SyncError::BadCredentials));
         assert_eq!(f.account, None);
         assert_eq!(f.begin_sync(), None, "nothing to retry without an account");
-        assert!(f.begin_sign_in("a@b.c"), "the form takes a new try");
+        assert!(f.begin_sign_in(), "the button takes a new try");
     }
 
     #[test]
@@ -840,14 +862,14 @@ mod tests {
             }),
         );
         f.sign_out();
-        f.finished(Ok(SyncReport::default()));
+        f.finished(Ok(SyncReport::KeysOnly));
         assert_eq!(f.status, SyncStatus::SignedOut);
         assert_eq!(f.preview, None);
     }
 
     #[test]
     fn the_fake_replays_scripted_sync_errors_then_succeeds() {
-        let svc = FakeSyncService::new("a@b.c", "pw");
+        let svc = FakeSyncService::new("a@b.c");
         let account = Account {
             email: "a@b.c".into(),
         };
@@ -987,7 +1009,7 @@ mod tests {
     fn a_regenerated_recovery_code_is_shown_without_stopping_the_sync() {
         let mut f = preparing();
         f.keys_ready(Ok(KeyOutcome::Ready));
-        f.finished(Ok(SyncReport::default()));
+        f.finished(Ok(SyncReport::KeysOnly));
         assert!(f.begin_key_action());
         let code = RecoveryText::new("NEW".into());
         assert_eq!(f.key_done(Ok(KeyDone::NewRecovery(code.clone()))), None);

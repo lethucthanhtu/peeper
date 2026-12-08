@@ -1,6 +1,7 @@
 # ADR-0051: Account sign-in and end-to-end encrypted config sync
 
-- Status: Proposed (backend); key model accepted 2026-12-08 (Q-11 = A)
+- Status: Accepted. Key model accepted 2026-12-08 (Q-11 = A). Backend decided 2026-12-08: Supabase
+  (Free) with Google sign-in, see "Update 2026-12-08: Supabase + Google sign-in decided".
 - Date: 2026-12-07, updated 2026-12-08
 
 ## Context
@@ -87,6 +88,9 @@ access to a cloud-drive folder through the document picker, without the
 iCloud capability, is not verified yet.
 
 ## Decision
+
+> Superseded on 2026-12-08: the owner chose option A (Supabase) with Google sign-in. Folder sync (C)
+> is not built. See "Update 2026-12-08: Supabase + Google sign-in decided".
 
 Build C first. Keep the transport behind a trait so A or B can be added
 later without touching crypto or merge. Do not create any cloud project
@@ -200,6 +204,11 @@ One record per item. `kind` and id:
 
 ### Auth (only for P2 with a hosted backend)
 
+> Decided 2026-12-08: Google sign-in through Supabase Auth, system browser plus PKCE, and nothing
+> else. E-mail one-time codes, magic links and passkeys are not used now (and so no custom SMTP
+> is needed). See "Update 2026-12-08: Supabase + Google sign-in decided". The text below is the
+> original comparison.
+
 Login lets the server accept your requests. The passphrase decrypts.
 They are separate. The login token is kept in `SecretStore` or
 `SecretVault`.
@@ -218,6 +227,10 @@ They are separate. The login token is kept in `SecretStore` or
   Apple ID cannot sign.
 
 ### Client config and the public repo
+
+> Decided 2026-12-08: the `[sync]` section, `PEEPER_SYNC_KEY` and pairing-code config below are
+> not used. The two compile-time variables `PEEPER_SYNC_URL` and `PEEPER_SYNC_ANON_KEY` replace
+> them, see the 2026-12-08 Supabase update.
 
 - The repo holds no URL, no key and no project id.
 - Config comes at runtime, in order: `[sync]` in `config.toml`
@@ -322,6 +335,10 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   It is never stored. **New recovery code** replaces the recipient and rotates the keyring and
   `A`, so the old code stops working and a stale recovery wrap the server kept only opens to old
   keys at an old epoch, which every device refuses as `Rollback`.
+  The code is strong enough against offline brute force by whoever holds the recovery wrap (the
+  server, or a thief of its database): 120 bits means about 2^119 guesses on average, and each
+  guess costs one Argon2id run with 64 MiB of memory. That is far beyond any realistic attacker,
+  so the code needs no extra secret or rate limit.
 - **Epoch and compare-and-swap.** Every directory write is one `commit(expected_epoch, …)`:
   add a device, remove one, the wraps and the recovery recipient, all or nothing. If another write
   came first the directory answers `Conflict` and nothing changes, so a failed removal leaves no
@@ -383,7 +400,9 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   plain copy. Device names from the directory or `COMPUTERNAME` lose control and bidi characters
   and are cut to 64 characters before they are shown.
 - **Production keeps `DisabledSyncService` and `NoKeys`** until the owner approves a backend.
-  No code talks to a network directory. Tests use `camdeck_sync::memory::MemoryDirectory` (behind
+  No code talks to a network directory. (Superseded 2026-12-08: builds compiled with a sync URL
+  and anon key use the real service, see the Supabase update; other builds keep the disabled
+  one.) Tests use `camdeck_sync::memory::MemoryDirectory` (behind
   the `test-support` feature) and an in-memory secret store.
 
 ### Known limits
@@ -412,11 +431,29 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   keyring can still read records written before its removal. New records use the new key.
 - **No device left and no recovery code:** the synced data cannot be read. Local data on each
   PC is unaffected.
+- **A removed device, or a stolen refresh token, keeps write access** until its Supabase session
+  ends. `commit` and `put_records` check only `auth.uid()`, not which device calls. The damage is
+  bounded: after the rotation it cannot read new records, it cannot add a key without the pairing
+  code, its directory writes cannot get past the signature and superset checks every device runs,
+  and its record writes are capped by the rate limits (60 `commit` and 600 `put_records` calls an
+  hour), the per-user quotas (10 000 rows, 32 MiB of envelopes) and the `hlc` bound (at most
+  24 hours ahead of the server clock, so a tombstone cannot be stamped to win for years). It can
+  still delete or overwrite records within those limits, which the user sees as lost edits.
+  Next step: a device-signed proof on `commit` and `put_records` (the call carries a signature by
+  a listed device key over the request, and the server checks it against `devices`), and revoking
+  the removed device's session (tie each device row to its Supabase session id and sign that
+  session out on removal, or sign out every other session and have the remaining devices sign in
+  again).
 
 ### Backend work waiting on owner OK
 
-Nothing below exists. No table, function or project was created. Sketch for Supabase
-(option A); the same shape fits option B.
+> Decided 2026-12-08: the owner approved Supabase. The schema is now written in
+> `supabase/migrations/20261208000000_sync_init.sql` and its contract is `docs/sync-backend.md`.
+> The sketch below is the original proposal; where it differs, the migration wins (size limits,
+> `put_records`, `has_account_key`, `read_recovery`, rate limits). The owner still creates the
+> Supabase project, see `docs/sync-setup.md`.
+
+Sketch for Supabase (option A); the same shape fits option B.
 
 ```sql
 -- every table: row level security on, policy user_id = auth.uid() for select/insert/update/delete
@@ -446,7 +483,233 @@ records(user_id uuid, record_id uuid, kind text, hlc text, deleted bool, envelop
 - Rate limits on recovery reads too (the recovery recipient allows an offline guess only against
   a 120-bit code, but reads should still be limited).
 - `camdeck_sync::memory::MemoryDirectory` enforces this contract in tests.
-- Auth method, SMTP and plan: the open owner questions above.
+- Auth method and plan: decided, see the 2026-12-08 Supabase update (Google only, Free plan, no
+  SMTP).
+
+## Update 2026-12-08: Supabase + Google sign-in decided
+
+The owner approved option A: **Supabase on the Free plan, with Google as the only sign-in
+provider**. This section records the decision, the desktop sign-in flow, the build configuration
+and the threat notes, and then designs the next lane (record push and pull). The owner still
+creates the Supabase project and the Google client by hand; the steps are in
+`docs/sync-setup.md`.
+
+### Decision
+
+- **Backend:** Supabase (Auth + Postgres + Row Level Security), Free plan. The schema is
+  `supabase/migrations/20261208000000_sync_init.sql`. The request contract between it and the
+  client is `docs/sync-backend.md`. Plain REST is enough, so no Supabase SDK is linked.
+- **Sign-in:** Google only, through Supabase Auth, in the system browser with PKCE. Why Google
+  only: it needs no passwords and no e-mail delivery (the built-in Supabase mail sender is meant
+  for the project team only, so e-mail codes would need a paid SMTP service), the user already
+  has the account on every phone and PC, and the same flow works on Windows, Android and iOS.
+  E-mail sign-up and every other provider stay switched off in the Supabase dashboard.
+- **Plan risk, accepted:** a Free project pauses after about a week without activity and can be
+  restored. While it is paused the app sees "no connection" and keeps working from local data
+  (offline first). A keep-alive ping or the paid plan is a later owner choice.
+- **Google consent screen:** scopes `openid`, `email` and `profile` only. While the consent screen
+  is in testing, only listed test users can sign in.
+- Folder sync (option C) is not built. `camdeck-sync` stays I/O-free; the network code lives in
+  `src/camdeck-app/src/cloud/`.
+
+### Desktop sign-in (Windows): PKCE through a loopback
+
+1. The app makes a PKCE pair (a 32-byte random verifier in base64url, and its S256 challenge) and
+   a random `state`.
+2. It binds a one-shot HTTP listener on `127.0.0.1` with a random port.
+3. It opens the system browser at
+   `<url>/auth/v1/authorize?provider=google&redirect_to=http://127.0.0.1:<port>/auth/callback?state=<state>&code_challenge=<challenge>&code_challenge_method=s256`.
+4. Google signs the user in. Supabase sends the browser back to the loopback with `code=`.
+5. The listener waits for one request with the right `state` (compared in fixed time). A
+   missing or wrong `state` gets 400 and the listener keeps waiting, so a stray request cannot end
+   the sign-in. Other paths get 404. A request is capped at 8 KiB, and each connection has
+   5 seconds in total, so a slow client cannot hold the listener past the overall deadline. The wait ends after 3 minutes or when
+   the user presses **Cancel sign-in**. The browser tab gets a short "you can close this tab"
+   page.
+6. The app exchanges the code at `POST /auth/v1/token?grant_type=pkce` with
+   `{auth_code, code_verifier}`.
+
+Session handling:
+
+- The refresh token, the user's e-mail and the user id are stored only in Windows Credential
+  Manager (the app `SecretStore`, credential `camdeck-sync/auth/session`). The access token stays
+  in memory.
+- On start the app restores the session by refreshing it. It also refreshes when the access token
+  is within 60 seconds of expiry, and once after any `401`, then retries the call once.
+- Refresh tokens rotate: the new one is saved at once. A refused refresh signs the user out
+  locally.
+- **Sign-out** calls `POST /auth/v1/logout?scope=local` (best effort) and deletes the stored
+  credential even if the call fails.
+- HTTPS goes through WinHTTP (ADR-0012, ADR-0024): Windows' own TLS, no rustls. The client is
+  locked to the one configured sync host, follows no redirects and caps response bodies. Every
+  request carries `apikey: <anon key>` and `Authorization: Bearer <access token>`.
+- The key directory is a real `KeyDirectory` over PostgREST and RPC as in
+  `docs/sync-backend.md`. Tests run it against an in-process mock server; no test uses the real
+  network.
+
+### Config and build
+
+- Sync exists only if the build was compiled with both `PEEPER_SYNC_URL` (the
+  `https://<project-ref>.supabase.co` URL) and `PEEPER_SYNC_ANON_KEY` (the public anon key) set as
+  environment variables at compile time (`option_env!`). An empty value counts as unset. The URL
+  must be `https`.
+- Debug builds, and only debug builds, also read the same two names from the runtime environment;
+  those override the compiled values. Release builds ignore the runtime environment.
+- Without both values the app installs `DisabledSyncService` and `NoKeys`, and Settings says
+  sign-in is not available.
+- The anon key is public by design: it only identifies the project, and Row Level Security
+  protects the data. It is still never committed to this public repo. The release workflow reads
+  it from the GitHub Actions repository variables `vars.PEEPER_SYNC_URL` and
+  `vars.PEEPER_SYNC_ANON_KEY`, with an empty fallback.
+
+### What this lane does and does not do
+
+It connects the account and sets up the account keys (first setup, pairing, recovery, device
+removal, as in the section above). It does **not** push or pull camera or settings records yet.
+**Sync now** reports a distinct "keys only" state, and the UI says "Connected. Keys are set up;
+cameras and settings don't sync yet." The sign-in preview shows how many encrypted records of
+each kind the account already holds (counts per `kind` from
+`records?select=kind&deleted=eq.false`).
+
+The UI is **Settings > Accounts & bridges > Peeper account**. Signed out, it shows a
+Google-branded **Sign in with Google** button with the hint "Opens your browser. Peeper never sees
+your Google password." While waiting, it says "Finish signing in in your browser, then come back
+here." with **Cancel sign-in**. Signed in, it shows "Signed in as <e-mail>", **Sign out**, the
+"Stored in your account" counts and **Sync now**. This replaces the e-mail and password form of
+ADR-0061. Vietnamese strings exist too.
+
+### Threat notes
+
+- **Token storage.** The refresh token lives only in Windows Credential Manager (DPAPI, per
+  user). The access token lives only in memory. Neither is written to `config.toml`, the log or an
+  error message. A process running as the same Windows user can read the credential; that is the
+  same trust level as the camera passwords (ADR-0007).
+- **Redirect hijack.** The callback listens on `127.0.0.1` only, on a random port, for one
+  request. The `state` value must match, so another page or process cannot feed the app a code it
+  did not ask for (anti-CSRF). PKCE makes a stolen code useless: the exchange needs the verifier,
+  which never leaves the app. The Supabase redirect allow-list holds only the loopback pattern
+  `http://127.0.0.1:*/auth/callback` (the wider `http://127.0.0.1:*/**` only as a fallback if
+  that is refused), so Supabase will not send a code to any other host. Anonymous sign-ins stay
+  off. The owner checks
+  in the live check that the wildcard port is accepted (`docs/sync-setup.md`).
+- **Row Level Security.** Every table lets a user `select` only their own rows
+  (`user_id = auth.uid()`). `authenticated` has no `insert`, `update` or `delete` grant. Every
+  write goes through a `SECURITY DEFINER` function with `search_path` pinned to an empty path that
+  acts only on `auth.uid()` and refuses an anonymous caller. RLS is enabled but not forced: the
+  table owner (`postgres`) bypasses it, and only the `SECURITY DEFINER` functions run as owner,
+  each scoped to `auth.uid()`. Those functions also rate-limit writes, cap each user's rows and
+  envelope bytes, refuse an `hlc` that is malformed or more than 24 hours ahead, and accept a
+  wrap only for a listed device (a foreign key ties `wrapped_keyrings` to `devices`). The server
+  sees only ciphertext, public keys, wrapped bundles, pairing commitments and the plaintext
+  `kind`, `hlc` and `deleted` of a record. It is trusted for availability and the device list, never for confidentiality or
+  integrity (the limits of the key model above still apply).
+- **The anon key is public.** Anyone can read it from the binary. It grants nothing without a
+  user JWT, and the JWT grants only the user's own rows.
+- **Google never sees Peeper data, and Peeper never sees the Google password.** Peeper receives a
+  Supabase session, not a Google token.
+
+### Next: Android and iOS sign-in
+
+Mobile uses the same Supabase project and the same PKCE flow, with a platform redirect: a custom
+scheme or an app link on Android, and `ASWebAuthenticationSession` with a custom scheme on iOS (see
+"Auth" above). Each redirect must be added to the Supabase redirect allow-list. This is not part
+of this lane.
+
+### Next lane: record push/pull
+
+This lane makes the camera list and settings follow the account. It needs **no schema change**:
+the `records` table, its RLS and `put_records` already exist. The work is in `camdeck-sync` (pure
+codec and merge) and `src/camdeck-app/src/cloud/` (transport).
+
+**Row and envelope.** One row per item, with `record_id` (uuid), `kind`, `hlc`, `deleted` and
+`envelope` (bytea, at most 256 KiB). The envelope is the existing **record envelope v1** of
+`camdeck-sync`: `"PSE"`, version `1`, key id (u32 big endian), a 24-byte XChaCha20 nonce, then
+ciphertext and tag, sealed with `Keyring::seal` under the current key. The header holds the key id
+only. There is no separate epoch byte: the key id names the key, and `Keyring::open` picks it. The
+decrypted payload is UTF-8 JSON that starts with its own `schema` number, because the table has no
+schema column. This lets the shape change without a migration.
+
+**Kinds.** They are `camdeck_sync::RecordKind` and nothing else; the wire names are
+`camera`, `camera_prefs`, `bridge_account`, `prefs`, `layout` and `schedule`. There is no secret
+kind: camera passwords, verification codes and vendor tokens never sync (Q-11). The `secret` line
+in the old "What syncs" list is superseded by "What syncs now". This lane ships `camera`,
+`bridge_account` and `prefs`; the other three use the same machinery and follow.
+
+| Kind | Rows | `record_id` | Payload |
+|---|---|---|---|
+| `camera` | one per camera | UUIDv5 of the camera's `DeviceId` under a fixed Peeper namespace | the `camera` fields of "What syncs" |
+| `bridge_account` | one per bridge account | UUIDv5 of `bridge/<bridge>/<account>` under the same namespace | display name and credential refs, never the secrets |
+| `prefs` | one per account | UUIDv5 of `prefs` under the same namespace | the `prefs` fields of "What syncs" |
+
+The same camera added by hand on two PCs has two `DeviceId`s and so two records. This is
+accepted.
+
+**AAD.** `record_aad(kind, record_id)` is `"peeper-sync/v1" 0x00 kind 0x00 id`. It stops a server
+from moving a ciphertext to another record or kind. It does **not** bind the user id or the `hlc`.
+Server-side last-writer-wins by `hlc`, plus the client refusing an `hlc` below the one it already
+holds, covers accidents and a replay of an old copy of the same record. It does not cover a
+malicious server that re-stamps an old ciphertext with a newer `hlc` to win the rule. So this lane
+adds `record_aad_v2(kind, record_id, user_id, hlc)`: `"peeper-sync/v2"` followed by the four
+fields, each after a `0x00`, with `user_id` the Supabase user id. The envelope layout does not
+change, because the `aad` is caller-supplied. A row whose AAD does not authenticate is dropped as
+unreadable. This is a code change in `camdeck-sync`, not a schema change. A tombstone has no
+envelope, so its `hlc` is not authenticated; the server can already delete or withhold rows (see
+the threat model), so this adds no power.
+
+**HLC.** A fixed-width string `<13-digit unix ms>-<6-digit counter>-<device uuid>`: at most 57
+characters, within the 64 of the column, and it sorts in time order as plain text. It replaces the
+"wall milliseconds + 16-bit counter + 8-hex device id" line in "Data model and conflicts". A device
+stamps the larger of its clock and the highest HLC it has seen, and raises the counter on a tie. A
+remote HLC more than 24 hours ahead of the local clock is not adopted, and its row is skipped.
+The server refuses the same in `put_records`: an `hlc` that does not match the format or is more
+than 24 hours ahead of the server clock fails the whole call.
+
+**Conflict rule.** Last writer wins per record by HLC. The server applies it in `put_records`: a
+row is written only if its `hlc` sorts after the stored one, and older or equal rows are skipped,
+not errors. The client applies it again on merge: a pulled row replaces the local item only if its
+HLC is higher than the HLC kept for that record in `sync-state.toml`. A tie goes to the larger
+device uuid. Two edits to different fields of one camera lose one of them, as accepted above.
+
+**Tombstones.** Deleting an item pushes `deleted = true` with a fresh HLC; the envelope may be
+null. The migration has no purge job, so the 90-day rule of "Data model and conflicts" is a later
+change. Until then, tombstones stay, and a device that was offline for a long time still sees the
+delete.
+
+**Push.** The dirty set in `<DataDir>/sync-state.toml` goes out in batches of at most 100 through
+`POST /rest/v1/rpc/put_records`. The client pulls first, then stamps and pushes, so a new HLC
+sorts above everything the server held at that moment. The answer is a count; fewer rows written
+than sent means a newer row was already there, so the client pulls again and merges. Before every
+push the client compares its keyring epoch with the account epoch. If the account is ahead, it
+runs the key step first and does not seal with a key that a removed device may know.
+
+**Pull.** `GET /rest/v1/records?select=record_id,kind,hlc,deleted,envelope&hlc=gt.<cursor>&order=hlc.asc&limit=500`,
+repeated until a page has fewer than 500 rows. The cursor is the highest HLC applied. It is kept
+per account (by user id) in `<DataDir>/sync-state.toml`, outside `config.toml`, and is not a
+secret. To cover rows pushed late by a device with a slow clock, the request uses a cursor 10
+minutes behind; applying a row twice is harmless because the merge is idempotent. An empty cursor
+omits the `hlc` filter. Applying a row writes through the existing `ConfigStore`, so validation
+and migration still apply.
+
+**Keys.**
+
+- *Reading.* The header names the key id, and the keyring opens the record with that key. It holds
+  the current key and up to 16 old ones, so records sealed under an older key still open.
+- *Unknown key id.* A row sealed under a key this device does not have (it is one rotation behind,
+  or the key is more than 16 rotations old) is not opened. The client puts its record id in an
+  "unreadable" set in `sync-state.toml`, carries on with the pull, and retries that set after
+  every keyring change. It never deletes a local item because a row was unreadable.
+- *Re-sealing.* A rotation does not re-encrypt old rows (a known limit above). An item is sealed
+  under the current key the next time it is written. A device that still holds an item the account
+  can no longer open writes it again with a new HLC.
+- *After a device removal.* Removing a device rotates the keyring. The remaining devices adopt the
+  new keyring at their next key check and seal with the new key from then on. A device that has
+  not adopted it yet does not push (the epoch check above). Rows written before the removal stay
+  readable to the removed device, as "Known limits" says.
+
+**What the UI shows.** **Sync now** and the title-bar status move from "keys only" to the normal
+states (syncing, up to date, failed). The Peeper account group shows the time of the last sync and
+how many records came down and went up. If the unreadable set is not empty, it says how many items
+could not be opened on this PC yet. The "keys only" text goes away when this lane ships.
 
 ## Consequences
 
@@ -494,11 +757,14 @@ Bad:
 
 ## Open owner questions
 
-1. Hosted backend: none, owner-run for everyone, or bring your own?
-2. Sign-in method for P2.
+1. Hosted backend: none, owner-run for everyone, or bring your own? Decided 2026-12-08: one
+   owner-run Supabase project (Free plan). Whether to keep it free long term, and the privacy
+   statement for other users' e-mail addresses, stay with the owner.
+2. Sign-in method for P2. Decided 2026-12-08: Google only.
 3. Recovery key: offer it or not. Answered 2026-12-08: a one-time recovery code, see the
    update above.
-4. Do LAN hosts sync? Do layouts and shortcuts sync later?
+4. Do LAN hosts sync? Do layouts and shortcuts sync later? Still open. The "What syncs" lists
+   above stand until the owner answers.
 
 ## Sources
 

@@ -456,14 +456,13 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 });
             });
         }
-        Effect::SyncSignIn { email, password } => {
+        Effect::SyncSignIn => {
             let service = rt.sync.clone();
             rt.handle.spawn_blocking(move || {
-                n.send(Msg::SyncSignedIn(crate::sync_flow::run_sign_in(
-                    &*service, &email, &password,
-                )));
+                n.send(Msg::SyncSignedIn(crate::sync_flow::run_sign_in(&*service)));
             });
         }
+        Effect::SyncCancelSignIn => rt.sync.cancel_sign_in(),
         Effect::SyncKeys(account) => {
             let keys = rt.sync_keys.clone();
             rt.handle.spawn_blocking(move || {
@@ -2050,16 +2049,9 @@ mod startup_update_tests {
     fn a_sign_in_effect_runs_the_service_and_answers_with_the_account_and_preview() {
         use crate::sync_flow::{FakeSyncService, Preview};
         let mut f = fixture();
-        let fake = Arc::new(FakeSyncService::new("a@b.c", "pw"));
+        let fake = Arc::new(FakeSyncService::new("a@b.c"));
         f.rt.sync = fake.clone();
-        apply(
-            Effect::SyncSignIn {
-                email: "a@b.c".into(),
-                password: camdeck_core::secret::SecretString::from("pw".to_owned()),
-            },
-            &f.state,
-            &mut f.rt,
-        );
+        apply(Effect::SyncSignIn, &f.state, &mut f.rt);
         match next_msg(&f) {
             Msg::SyncSignedIn(Ok((account, preview))) => {
                 assert_eq!(account.email, "a@b.c");

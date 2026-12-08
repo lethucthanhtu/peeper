@@ -1,8 +1,8 @@
 //! UI: the "Peeper account" group of Settings > Accounts & bridges (ADR-0061).
 //!
-//! Signed out it is an e-mail field, a password field and one Sign in button. Signed in it shows
-//! who, what the first sign-in brought down, a quiet "Sync now" and, after a failure, the reason
-//! with Try again. Sync itself runs by itself after sign-in and on start. Every string goes
+//! Signed out it is one "Sign in with Google" button that opens the system browser; while the
+//! browser is open it says so and offers Cancel. Signed in it shows who, what the account holds, a
+//! quiet "Sync now" and, after a failure, the reason with Try again. Sync itself runs by itself after sign-in and on start. Every string goes
 //! through [`crate::i18n`]; the status is a polite live region so a screen reader hears it change.
 //!
 //! The account keys (ADR-0051, decision A) need the user only at a few moments: the recovery code
@@ -22,12 +22,9 @@ use crate::sync_flow::{
     SyncStatusText, Tone,
 };
 
-/// What the sign-in form holds between frames. The password and the typed recovery code are
-/// cleared on submit.
+/// What the group holds between frames. The typed recovery code is cleared on submit.
 #[derive(Default)]
 pub struct SyncForm {
-    pub email: String,
-    password: String,
     /// The recovery code typed on a device that waits for approval.
     recovery: String,
     /// The device whose removal waits for "Remove" or "Cancel".
@@ -43,8 +40,6 @@ pub struct SyncForm {
 impl std::fmt::Debug for SyncForm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SyncForm")
-            .field("email", &self.email)
-            .field("password", &"<redacted>")
             .field("recovery", &"<redacted>")
             .field("confirm_remove", &self.confirm_remove)
             .field("confirm_regenerate", &self.confirm_regenerate)
@@ -54,11 +49,6 @@ impl std::fmt::Debug for SyncForm {
 }
 
 impl SyncForm {
-    /// Sets the password text, for tests that cannot type into the field.
-    pub fn set_password(&mut self, password: &str) {
-        self.password = password.to_owned();
-    }
-
     /// Sets the typed recovery code, for tests that cannot type into the field.
     pub fn set_recovery(&mut self, code: &str) {
         self.recovery = code.to_owned();
@@ -86,20 +76,6 @@ impl SyncForm {
         self.confirm_remove = None;
         self.focus_cancel = true;
     }
-
-    /// The submit message, when both fields are filled. Empties the password either way.
-    fn submit(&mut self) -> Option<Msg> {
-        let password = std::mem::take(&mut self.password);
-        let email = self.email.trim().to_owned();
-        if email.is_empty() || password.is_empty() {
-            self.password = password;
-            return None;
-        }
-        Some(Msg::SyncSignIn {
-            email,
-            password: SecretString::from(password),
-        })
-    }
 }
 
 /// The translated words of a status.
@@ -110,6 +86,7 @@ pub fn status_text(text: SyncStatusText) -> &'static str {
         SyncStatusText::SigningIn => Key::SyncStatusSigningIn,
         SyncStatusText::Syncing => Key::SyncStatusSyncing,
         SyncStatusText::UpToDate => Key::SyncStatusUpToDate,
+        SyncStatusText::KeysOnly => Key::SyncStatusKeysOnly,
         SyncStatusText::NeedsKey => Key::SyncStatusNeedsKey,
         SyncStatusText::Failed => Key::SyncStatusFailed,
     })
@@ -120,6 +97,7 @@ pub fn error_text(e: SyncError) -> &'static str {
     i18n::t(match e {
         SyncError::Unavailable => Key::SyncErrorUnavailable,
         SyncError::BadCredentials => Key::SyncErrorBadCredentials,
+        SyncError::Cancelled => Key::SyncErrorCancelled,
         SyncError::Network => Key::SyncErrorNetwork,
         SyncError::Key => Key::SyncErrorKey,
         SyncError::BadRecoveryCode => Key::SyncErrorBadRecoveryCode,
@@ -138,11 +116,12 @@ pub fn tone(t: Tone) -> StatusTone {
 }
 
 /// The icon of a status, so the state reads from its shape and not only its colour: a check when
-/// up to date, arrows while signing in or syncing, a lock when the keys need the user, a warning
+/// up to date, a link when the account is connected but records do not sync yet, arrows while signing in or syncing, a lock when the keys need the user, a warning
 /// on failure, a crossed-out cloud when signed out or unavailable.
 pub fn status_icon(text: SyncStatusText) -> Icon {
     match text {
         SyncStatusText::UpToDate => Icon::Check,
+        SyncStatusText::KeysOnly => Icon::Link,
         SyncStatusText::SigningIn | SyncStatusText::Syncing => Icon::Refresh,
         SyncStatusText::NeedsKey => Icon::Lock,
         SyncStatusText::Failed => Icon::Warning,
@@ -189,14 +168,14 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm) -> Vec<Msg
             |ui| status(ui, state),
         );
         match &sync.account {
-            None => sign_in_form(ui, state, form, &mut msgs),
+            None => sign_in_form(ui, state, &mut msgs),
             Some(account) => signed_in(ui, state, form, &account.email, &mut msgs),
         }
     });
     msgs
 }
 
-fn field(ui: &mut egui::Ui, label: &str, buf: &mut String, password: bool) -> egui::Response {
+fn field(ui: &mut egui::Ui, label: &str, buf: &mut String) -> egui::Response {
     let p = theme::palette();
     let name = ui.label(
         RichText::new(label)
@@ -205,43 +184,145 @@ fn field(ui: &mut egui::Ui, label: &str, buf: &mut String, password: bool) -> eg
     );
     ui.add_space(space::XS);
     let edit = ui
-        .add(
-            egui::TextEdit::singleline(buf)
-                .password(password)
-                .desired_width(f32::INFINITY),
-        )
+        .add(egui::TextEdit::singleline(buf).desired_width(f32::INFINITY))
         .labelled_by(name.id);
     ui.add_space(space::SM);
     edit
 }
 
-fn sign_in_form(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
+fn sign_in_form(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     theme::settings_divider(ui);
     ui.add_space(space::SM);
-    let busy = state.sync.busy();
-    let email = field(ui, i18n::t(Key::SyncEmail), &mut form.email, false);
-    let password = field(ui, i18n::t(Key::SyncPassword), &mut form.password, true);
+    if state.sync.status == SyncStatus::SigningIn {
+        // The browser is open; the app waits for it and says so, with a way out.
+        let p = theme::palette();
+        ui.label(
+            RichText::new(i18n::t(Key::SyncWaitingForBrowser))
+                .font(theme::font(text::BODY_SM))
+                .color(p.text_muted),
+        );
+        ui.add_space(space::SM);
+        if theme::icon_text_button(
+            ui,
+            theme::ButtonKind::Secondary,
+            None,
+            i18n::t(Key::SyncCancelSignIn),
+            false,
+            true,
+        )
+        .clicked()
+        {
+            msgs.push(Msg::SyncCancelSignIn);
+        }
+        ui.add_space(space::SM);
+        return;
+    }
     if let SyncStatus::Failed(e) = state.sync.status {
         theme::error_alert(ui, error_text(e));
         ui.add_space(space::SM);
     }
-    let enter =
-        (theme::text_edit_enter(ui, &email) || theme::text_edit_enter(ui, &password)) && !busy;
-    let clicked = theme::icon_text_button(
-        ui,
-        theme::ButtonKind::Primary,
-        Some(Icon::Link),
-        i18n::t(Key::SyncSignIn),
-        false,
-        !busy,
-    )
-    .clicked();
-    if (clicked || enter)
-        && let Some(msg) = form.submit()
-    {
-        msgs.push(msg);
+    if google_button(ui, !state.sync.busy()).clicked() {
+        msgs.push(Msg::SyncSignIn);
     }
+    ui.add_space(space::XS);
+    ui.label(
+        RichText::new(i18n::t(Key::SyncSignInBrowserHint))
+            .font(theme::font(text::BODY_SM))
+            .color(theme::palette().text_muted),
+    );
     ui.add_space(space::SM);
+}
+
+/// "Sign in with Google": Google's own button (white or near-black, a thin border, the four-colour
+/// G), painted here because no theme button may carry another brand's colours. A button to a
+/// screen reader, with the same focus ring as every other control.
+fn google_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+    let label = i18n::t(Key::SyncSignInGoogle);
+    let (fill, border, ink) = theme::google_button_colors(theme::current_mode());
+    let font = theme::font_semibold(text::BODY);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
+    let logo = 18.0;
+    let pad = 12.0;
+    let width = pad + logo + 10.0 + galley.size().x + pad;
+    let height = theme::size::DIALOG_BUTTON_H.max(40.0);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), sense);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let radius = egui::CornerRadius::same(theme::radius::CONTROL);
+        let fill = if resp.hovered() && enabled {
+            fill.lerp_to_gamma(ink, 0.06)
+        } else {
+            fill
+        };
+        let fade = |c: egui::Color32| if enabled { c } else { c.gamma_multiply(0.5) };
+        painter.rect(
+            rect,
+            radius,
+            fade(fill),
+            egui::Stroke::new(1.0, fade(border)),
+            egui::StrokeKind::Inside,
+        );
+        let logo_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + pad + logo / 2.0, rect.center().y),
+            egui::vec2(logo, logo),
+        );
+        paint_google_g(painter, logo_rect, enabled);
+        let text_pos = egui::pos2(
+            logo_rect.right() + 10.0,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        painter.galley(text_pos, galley, fade(ink));
+    }
+    theme::paint_focus_ring(ui, &resp, theme::radius::CONTROL);
+    resp.on_hover_cursor(if enabled {
+        egui::CursorIcon::PointingHand
+    } else {
+        egui::CursorIcon::NotAllowed
+    })
+}
+
+/// The four-colour "G", drawn as four arcs of a ring and the crossbar.
+fn paint_google_g(painter: &egui::Painter, rect: egui::Rect, enabled: bool) {
+    use egui::Color32;
+    use std::f32::consts::PI;
+    let [blue, green, yellow, red] = theme::GOOGLE_G.map(|col| {
+        if enabled {
+            col
+        } else {
+            col.gamma_multiply(0.5)
+        }
+    });
+    let center = rect.center();
+    let stroke_w = rect.width() * 0.2;
+    let r = rect.width() / 2.0 - stroke_w / 2.0;
+    // Angles in screen space: 0 points right, positive turns clockwise (y grows down).
+    let arc = |from: f32, to: f32, color: Color32| {
+        let steps = 16;
+        let points: Vec<egui::Pos2> = (0..=steps)
+            .map(|i| {
+                let a = from + (to - from) * i as f32 / steps as f32;
+                center + egui::vec2(a.cos(), a.sin()) * r
+            })
+            .collect();
+        painter.add(egui::Shape::line(
+            points,
+            egui::Stroke::new(stroke_w, color),
+        ));
+    };
+    arc(-0.25 * PI, -0.75 * PI, red); // top
+    arc(-0.75 * PI, -1.25 * PI, yellow); // left
+    arc(0.75 * PI, 0.25 * PI, green); // bottom
+    arc(0.25 * PI, 0.0, blue); // lower right, up to the crossbar
+    painter.line_segment(
+        [center, egui::pos2(rect.right() - stroke_w * 0.1, center.y)],
+        egui::Stroke::new(stroke_w, blue),
+    );
 }
 
 fn signed_in(
@@ -526,12 +607,7 @@ fn approval_card(
     ui.add_space(space::SM);
     heading(ui, i18n::t(Key::SyncRecoverTitle));
     ui.add_space(space::XS);
-    let field = field(
-        ui,
-        i18n::t(Key::SyncRecoverField),
-        &mut form.recovery,
-        false,
-    );
+    let field = field(ui, i18n::t(Key::SyncRecoverField), &mut form.recovery);
     let enter = theme::text_edit_enter(ui, &field) && !sync.key_busy;
     let clicked = theme::icon_text_button(
         ui,
@@ -812,30 +888,6 @@ mod tests {
     }
 
     #[test]
-    fn the_form_submits_only_when_both_fields_are_filled_and_clears_the_password() {
-        let mut f = SyncForm::default();
-        assert!(f.submit().is_none());
-        f.email = " a@b.c ".into();
-        assert!(f.submit().is_none(), "no password yet");
-        f.set_password("pw");
-        let Some(Msg::SyncSignIn { email, .. }) = f.submit() else {
-            panic!("expected a sign-in message");
-        };
-        assert_eq!(email, "a@b.c");
-        assert!(
-            f.password.is_empty(),
-            "the password does not stay in the form"
-        );
-    }
-
-    #[test]
-    fn the_form_never_prints_the_password() {
-        let mut f = SyncForm::default();
-        f.set_password("FAKE-PASSWORD");
-        assert!(!format!("{f:?}").contains("FAKE-PASSWORD"));
-    }
-
-    #[test]
     fn every_status_and_error_has_a_sentence() {
         for t in [
             SyncStatusText::Unavailable,
@@ -843,6 +895,7 @@ mod tests {
             SyncStatusText::SigningIn,
             SyncStatusText::Syncing,
             SyncStatusText::UpToDate,
+            SyncStatusText::KeysOnly,
             SyncStatusText::NeedsKey,
             SyncStatusText::Failed,
         ] {
@@ -851,6 +904,7 @@ mod tests {
         for e in [
             SyncError::Unavailable,
             SyncError::BadCredentials,
+            SyncError::Cancelled,
             SyncError::Network,
             SyncError::Key,
             SyncError::BadRecoveryCode,

@@ -1296,15 +1296,14 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapStatusRenamedArea => "Renamed area to {area}",
         Key::SidebarAreaMap => "Area map",
         Key::SyncAccount => "Peeper account",
-        Key::SyncAccountHint => {
-            "Sign in once and your cameras and settings come down by themselves."
-        }
+        Key::SyncAccountHint => "Sign in with Google to connect this PC to your Peeper account.",
         Key::SyncUnavailableHint => {
             "Sign-in is not available in this version. Everything stays on this PC."
         }
-        Key::SyncEmail => "E-mail",
-        Key::SyncPassword => "Password",
-        Key::SyncSignIn => "Sign in",
+        Key::SyncSignInGoogle => "Sign in with Google",
+        Key::SyncSignInBrowserHint => "Opens your browser. Peeper never sees your Google password.",
+        Key::SyncWaitingForBrowser => "Finish signing in in your browser, then come back here.",
+        Key::SyncCancelSignIn => "Cancel sign-in",
         Key::SyncSignOut => "Sign out",
         Key::SyncNow => "Sync now",
         Key::SyncRetry => "Try again",
@@ -1313,17 +1312,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncStatusSigningIn => "Signing in…",
         Key::SyncStatusSyncing => "Syncing…",
         Key::SyncStatusUpToDate => "Up to date",
+        Key::SyncStatusKeysOnly => {
+            "Connected. Keys are set up; cameras and settings don't sync yet."
+        }
         Key::SyncStatusFailed => "Sync failed",
         Key::SyncSignedInAs => "Signed in as {email}",
-        Key::SyncErrorBadCredentials => {
-            "The e-mail or password is not right. Check them and try again."
-        }
+        Key::SyncErrorBadCredentials => "The sign-in was refused or has ended. Sign in again.",
+        Key::SyncErrorCancelled => "Sign-in was cancelled.",
         Key::SyncErrorNetwork => {
             "Peeper could not reach the sync service. Check your connection and try again."
         }
         Key::SyncErrorKey => "The synced data could not be unlocked on this PC.",
         Key::SyncErrorUnavailable => "Sign-in is not available in this version.",
-        Key::SyncPreviewTitle => "Brought down when you signed in",
+        Key::SyncPreviewTitle => "Stored in your account",
         Key::SyncPreviewCounts => {
             "Cameras: {cameras} · Cloud accounts: {accounts} · Settings: {preferences}"
         }
