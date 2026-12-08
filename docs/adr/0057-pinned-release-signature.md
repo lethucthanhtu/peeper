@@ -156,8 +156,10 @@ of both changes are stated under "Key custody" and "Rotation and loss".
   and only then renames the `.part` file to the final name. A finished MSI that is already in the
   staging folder is verified again before it is offered.
 - The pinned key is the constant `RELEASE_PUBLIC_KEY` in `update/release_key.rs`: the `RW...` line
-  of the owner's `minisign.pub`. It is mirrored in the repository variable `MINISIGN_PUBLIC_KEY`,
-  which `release.yml` uses to verify its own signatures. The two must be the same line.
+  of the owner's `minisign.pub`. It is the only copy CI uses: the `gate` job of `release.yml` reads
+  it from the tagged commit, fails when it is empty or malformed, and `publish` verifies every
+  signature against the key installed copies trust (the key pinned by the previous `v*` tag when it
+  pins one, otherwise this one). There is no second copy in a repository variable to drift.
 - The app keeps the verified `.minisig` next to the staged MSI and passes its path to the detached
   helper (`--sig`). The helper opens the MSI once, with share mode `FILE_SHARE_READ` only, so no
   other process can write, rename or delete it while the handle is open. Over the bytes of that
@@ -181,15 +183,18 @@ of both changes are stated under "Key custody" and "Rotation and loss".
   signatures" and installs no update. This is intended: a build must not install anything it cannot
   verify.
 - CI cannot publish an unsigned release. `release.yml` fails the `publish` job before anything is
-  created on GitHub when the secret `MINISIGN_SECRET_KEY` or the variable `MINISIGN_PUBLIC_KEY` is
-  missing or malformed, and when a signature does not verify against the variable.
+  created on GitHub when the secret `MINISIGN_SECRET_KEY` is missing or malformed, when the tagged
+  commit pins no valid `RELEASE_PUBLIC_KEY` (then `gate` already fails), and when a signature does
+  not verify against the key the app trusts.
   `scripts/release.ps1` requires a valid `.minisig` for the MSI and uploads it as a third asset.
 
 ### Key custody
 
 - Only the owner generates and holds the secret key, with `minisign -G -W` (no passphrase, so CI can
   use it without a prompt). The `.key` file is kept offline, on encrypted media with a second copy
-  elsewhere, and its whole content is stored as the GitHub repository secret `MINISIGN_SECRET_KEY`.
+  elsewhere, and its whole content is stored as the secret `MINISIGN_SECRET_KEY` of the GitHub
+  Environment `release`, which only `v*` tags may use and only the `publish` job names (not a
+  repository-wide secret).
   Nobody else, no agent and no script of this repository ever sees it. The repository holds the
   public key only.
 - `release.yml` uses the secret on the signing step of the `publish` job alone (the one job that
@@ -211,10 +216,10 @@ of both changes are stated under "Key custody" and "Rotation and loss".
 One key is pinned, with no spare. Rotation therefore has to be done while the old key still works.
 
 - Planned rotation: generate a new pair offline. Release N carries the new `RELEASE_PUBLIC_KEY` in
-  the app but is still signed by CI with the old key, so the secret `MINISIGN_SECRET_KEY` and the
-  variable `MINISIGN_PUBLIC_KEY` stay on the old key until release N is published. Builds that trust
-  only the old key accept release N, and from then on trust only the new key. After that, replace
-  the secret and the variable with the new pair, retire the old key, and put the new `RW...` line
+  the app but is still signed by CI with the old key, so the secret `MINISIGN_SECRET_KEY` stays on
+  the old key until release N is published; CI checks release N against the key of release N-1.
+  Builds that trust only the old key accept release N, and from then on trust only the new key.
+  After that, replace the secret with the new key, retire the old key, and put the new `RW...` line
   into `SECURITY.md`. Release N+1 is the first one signed with the new key.
 - Key compromised (or the secret leaked): revoke by speed. Generate a new pair, ship a build with the
   new key as soon as possible and replace the secret and variable. Be honest about what this does
@@ -292,9 +297,9 @@ Bad:
 These need the owner and cannot be done by an agent. The steps are in `docs/release.md`.
 
 1. Generate the key pair offline with `minisign -G -W`. Keep the `.key` file safe, with a second copy.
-2. Add the repository secret `MINISIGN_SECRET_KEY` (the content of the `.key` file).
-3. Add the repository variable `MINISIGN_PUBLIC_KEY` (the `RW...` line of the `.pub` file).
-4. Put the same line into `RELEASE_PUBLIC_KEY` in `src/camdeck-app/src/update/release_key.rs`
+2. Create the Environment `release`, restricted to `v*` tags.
+3. Add `MINISIGN_SECRET_KEY` (the content of the `.key` file) as a secret of that Environment.
+4. Put the `RW...` line of the `.pub` file into `RELEASE_PUBLIC_KEY` in `src/camdeck-app/src/update/release_key.rs`
    (remove the `TODO(owner-pubkey)`), and replace `<OWNER_PUBLIC_KEY>` in `SECURITY.md`,
    `docs/release.md` and `docs/user-guide.md`.
 5. Do this before the release that is meant to be the first verifier build.

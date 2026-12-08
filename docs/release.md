@@ -219,15 +219,32 @@ with no pinned key installs no update.
 
    Keep `peeper-release.key` safe: encrypted media and a second copy. If it is lost, installed
    copies cannot update any more (see ADR-0057, "Rotation and loss"). Never commit it.
-2. Add the repository **secret** `MINISIGN_SECRET_KEY` (Settings, Secrets and variables, Actions,
-   Secrets): the whole content of `peeper-release.key`.
-3. Add the repository **variable** `MINISIGN_PUBLIC_KEY` (the Variables tab): the second line of
-   `peeper-release.pub`, the one that starts with `RW` (56 characters). The workflow checks every
-   signature it makes against it.
-4. Put the same `RW...` line into `RELEASE_PUBLIC_KEY` in
-   `src/camdeck-app/src/update/release_key.rs` (and delete the `TODO(owner-pubkey)`), then release
-   a build with it. Copies that exist today have no verifier and take that first release by hash
-   only; every release after it is checked. Put the same line in `SECURITY.md` and
+2. Create the GitHub Environment `release`. Only the `publish` job of the release workflow names
+   it, so the secret key is visible to that job alone, not to every workflow of the repository:
+
+   ```sh
+   gh api -X PUT repos/lethucthanhtu/peeper/environments/release
+   ```
+
+   Then restrict it to tags: Settings, Environments, `release`, Deployment branches and tags,
+   "Selected branches and tags", add the tag rule `v*` (and no branch rule). A run from a branch
+   or any other tag cannot read the secret.
+3. Store the secret key as an **Environment secret** of `release`, from the folder that holds the
+   key file:
+
+   ```sh
+   gh secret set MINISIGN_SECRET_KEY --env release --repo lethucthanhtu/peeper < peeper-release.key
+   ```
+
+   Do not add it as a repository secret. If an older repository secret `MINISIGN_SECRET_KEY`
+   exists, delete it (`gh secret delete MINISIGN_SECRET_KEY --repo lethucthanhtu/peeper`).
+4. Put the second line of `peeper-release.pub` (the one that starts with `RW`, 56 characters) into
+   `RELEASE_PUBLIC_KEY` in `src/camdeck-app/src/update/release_key.rs` (and delete the
+   `TODO(owner-pubkey)`), then release a build with it. This is the only copy of the public key
+   the workflow uses: the `gate` job reads it from the tagged commit and fails when it is empty or
+   malformed, and `publish` verifies every signature it makes against it, so no release passes
+   with a key the app does not trust. Copies that exist today have no verifier and take that first
+   release by hash only; every release after it is checked. Put the same line in `SECURITY.md` and
    `docs/user-guide.md` where `<OWNER_PUBLIC_KEY>` stands.
 5. Check the first signed release on your PC: `minisign -Vm <msi> -P <the RW... line>`.
 
@@ -244,7 +261,8 @@ trusted comment does not name exactly the MSI's file name. Do not use `-l` (lega
 refused).
 
 Rotation and loss: see ADR-0057. In short, a new key ships in an update that is still signed by
-the old key; then swap the secret and the variable and retire the old key. If the key is lost or
+the old key; then swap the Environment secret and `RELEASE_PUBLIC_KEY` together and retire the
+old key. If the key is lost or
 leaked, ship a build with a new key, publish the new public key in `SECURITY.md`, and tell users
 to install that build by hand from the release page and verify it first.
 
@@ -276,9 +294,10 @@ to install that build by hand from the release page and verify it first.
    - `publish` (the only job with `contents: write`) needs all four. It names the files as in the
      table above, writes the phone apps' `.sha256` files, checks every hash, signs every file
      except the `.sha256` files with minisign (`<file>.minisig`, with the secret
-     `MINISIGN_SECRET_KEY`), verifies each signature against the variable `MINISIGN_PUBLIC_KEY`
-     (the job fails, and nothing is published, if either is missing or a signature does not
-     verify), then creates the
+     `MINISIGN_SECRET_KEY` of the Environment `release`), verifies each signature against the
+     key compiled into the app (`RELEASE_PUBLIC_KEY`, read by `gate`; the run fails, and nothing
+     is published, if the secret or the key is missing or a signature does not verify), then
+     creates the
      release as a **draft** with every asset and the generated notes, and only then publishes it
      as latest (`gh release create --verify-tag --draft`, then `gh release edit --draft=false
      --latest`), with the built-in `GITHUB_TOKEN`. No personal token is involved.
