@@ -28,6 +28,9 @@ enum class StringKey(val resName: String) {
     NOTIF_LOW_BATTERY("notif_low_battery"),
     NOTIF_OFFLINE("notif_offline"),
     NOTIF_OTHER("notif_other"),
+
+    SHARP_ON("sharp_chip_on"),
+    SHARP_OFF("sharp_chip_off"),
 }
 
 /** Looks a string up by key. `{n}` style placeholders are written as `%1$s` in the catalogue. */
