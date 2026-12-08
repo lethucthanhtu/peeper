@@ -73,6 +73,8 @@ pub enum Codec {
 pub enum DecodeMode {
     #[default]
     Auto,
+    /// Always try the hardware decoder; a failure falls back to the CPU with a reason.
+    Gpu,
     Cpu,
 }
 
@@ -597,6 +599,18 @@ mod tests {
             serde_json::from_str::<DecodeMode>(r#""cpu""#).unwrap(),
             DecodeMode::Cpu
         );
+    }
+
+    #[test]
+    fn decode_mode_round_trips_all_three_values() {
+        for (mode, text) in [
+            (DecodeMode::Auto, r#""auto""#),
+            (DecodeMode::Gpu, r#""gpu""#),
+            (DecodeMode::Cpu, r#""cpu""#),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), text);
+            assert_eq!(serde_json::from_str::<DecodeMode>(text).unwrap(), mode);
+        }
     }
 
     #[test]

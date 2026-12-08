@@ -680,6 +680,11 @@ impl CameraConfig {
 #[serde(default)]
 pub struct MediaConfig {
     pub decode: DecodeMode,
+    /// The GPU that decodes (and `Auto`/`Gpu` use): a stable id from `camdeck-media`'s
+    /// `adapter_id`. `None` = the system default (the first hardware adapter). Absent in
+    /// older files: `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decode_adapter: Option<String>,
     /// Half duplex: mute the talking tile's live audio while talk is on (ADR-0017). Default
     /// `false`: the talking tile plays its live audio (full duplex, ADR-0054).
     pub mute_live_while_talking: bool,
@@ -2092,6 +2097,54 @@ time = "06:00"
         cfg.media.mute_live_while_talking = true;
         let back: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
         assert!(back.media.mute_live_while_talking);
+    }
+
+    #[test]
+    fn decode_modes_round_trip_and_old_files_load_unchanged() {
+        for (text, mode) in [
+            ("auto", DecodeMode::Auto),
+            ("gpu", DecodeMode::Gpu),
+            ("cpu", DecodeMode::Cpu),
+        ] {
+            let old: Config = toml::from_str(&format!(
+                "[media]
+decode = \"{text}\"
+"
+            ))
+            .unwrap();
+            assert_eq!(old.media.decode, mode);
+            assert_eq!(old.media.decode_adapter, None);
+
+            let mut cfg = Config::default();
+            cfg.media.decode = mode;
+            let saved = toml::to_string(&cfg).unwrap();
+            assert!(saved.contains(&format!("decode = \"{text}\"")), "{saved}");
+            let back: Config = toml::from_str(&saved).unwrap();
+            assert_eq!(back.media.decode, mode);
+        }
+    }
+
+    #[test]
+    fn decode_adapter_is_absent_by_default_and_round_trips() {
+        let cfg = Config::default();
+        assert_eq!(cfg.media.decode_adapter, None);
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(!text.contains("decode_adapter"), "{text}");
+
+        let mut cfg = Config::default();
+        cfg.media.decode = DecodeMode::Gpu;
+        cfg.media.decode_adapter = Some("10de-2484-146b1458-a1#1".into());
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(
+            text.contains("decode_adapter = \"10de-2484-146b1458-a1#1\""),
+            "{text}"
+        );
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.media.decode, DecodeMode::Gpu);
+        assert_eq!(
+            back.media.decode_adapter.as_deref(),
+            Some("10de-2484-146b1458-a1#1")
+        );
     }
 
     #[test]
