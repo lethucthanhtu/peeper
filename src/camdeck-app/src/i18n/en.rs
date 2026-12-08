@@ -250,6 +250,26 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetRenameLocalOnly => {
             "This camera cannot store preset names, so the name is saved only in Peeper."
         }
+        Key::PtzPresetViewCards => "Preset cards",
+        Key::PtzPresetViewList => "Preset list",
+        Key::PtzPresetViewTable => "Preset table",
+        Key::PtzPresetGo => "Go to position",
+        Key::PtzPresetSelect => "Select position",
+        Key::PtzPresetColIndex => "#",
+        Key::PtzPresetColName => "Name",
+        Key::PtzPresetColSource => "Source",
+        Key::PtzPresetColSchedule => "Schedule",
+        Key::PtzPresetColActions => "Actions",
+        Key::PtzPresetSourceCamera => "Camera",
+        Key::PtzPresetSourceCloud => "Cloud",
+        Key::PtzPresetSourceLocal => "Peeper",
+        Key::PtzPresetSourceNone => "Default",
+        Key::PtzPresetSourceCameraTip => "Name reported by the camera",
+        Key::PtzPresetSourceCloudTip => "Name from the cloud account",
+        Key::PtzPresetSourceLocalTip => "Name saved locally in Peeper",
+        Key::PtzPresetSourceNoneTip => "No custom name; numbered by position",
+        Key::PtzPresetSchedulePaused => "Paused",
+        Key::PtzPresetScheduleNone => "None",
 
         // Window chrome
         Key::WindowMinimize => "Minimize",

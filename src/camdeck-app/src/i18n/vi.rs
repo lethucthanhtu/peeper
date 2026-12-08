@@ -246,6 +246,26 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetRenameLocalOnly => {
             "Camera này không lưu được tên vị trí, nên tên chỉ được lưu trong Peeper."
         }
+        Key::PtzPresetViewCards => "Thẻ vị trí",
+        Key::PtzPresetViewList => "Danh sách vị trí",
+        Key::PtzPresetViewTable => "Bảng vị trí",
+        Key::PtzPresetGo => "Đi tới vị trí",
+        Key::PtzPresetSelect => "Chọn vị trí",
+        Key::PtzPresetColIndex => "#",
+        Key::PtzPresetColName => "Tên",
+        Key::PtzPresetColSource => "Nguồn",
+        Key::PtzPresetColSchedule => "Lịch",
+        Key::PtzPresetColActions => "Thao tác",
+        Key::PtzPresetSourceCamera => "Camera",
+        Key::PtzPresetSourceCloud => "Đám mây",
+        Key::PtzPresetSourceLocal => "Peeper",
+        Key::PtzPresetSourceNone => "Mặc định",
+        Key::PtzPresetSourceCameraTip => "Tên do camera trả về",
+        Key::PtzPresetSourceCloudTip => "Tên lấy từ tài khoản đám mây",
+        Key::PtzPresetSourceLocalTip => "Tên lưu cục bộ trong Peeper",
+        Key::PtzPresetSourceNoneTip => "Chưa đặt tên; đánh số theo vị trí",
+        Key::PtzPresetSchedulePaused => "Tạm dừng",
+        Key::PtzPresetScheduleNone => "Không có",
 
         // Window chrome
         Key::WindowMinimize => "Thu nhỏ",

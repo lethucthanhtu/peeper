@@ -9,10 +9,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-use eframe::egui::{self, CornerRadius, Rect, Stroke, Vec2};
+use eframe::egui::accesskit::Role as AkRole;
+use eframe::egui::{self, Align, CornerRadius, Layout, Rect, Stroke, Vec2};
 
+use camdeck_config::model::PresetViewMode;
 use camdeck_core::caps::Capabilities;
-use camdeck_core::ids::{DeviceId, PresetId};
+use camdeck_core::ids::{DeviceId, PresetId, ProviderId};
 use camdeck_core::traits::{Preset, PtzVelocity};
 
 use super::grid::OverlayCtx;
@@ -413,6 +415,9 @@ pub fn show(
                     default_index,
                 });
             }
+            Some(PresetAction::SetViewMode(mode)) => {
+                msgs.push(Msg::SetPresetViewMode(mode));
+            }
             None => {}
         }
     } else {
@@ -437,7 +442,11 @@ pub fn show(
         return msgs;
     }
 
-    let keys = if tile.keyboard && !keyboard_blocked(state) && !ctx.egui_wants_keyboard_input() {
+    let keys = if tile.keyboard
+        && !mem.presets_open
+        && !keyboard_blocked(state)
+        && !ctx.egui_wants_keyboard_input()
+    {
         keyboard(&ctx, keymap)
     } else {
         HeldKeys::default()
@@ -815,24 +824,188 @@ pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
     Msg::Ptz(id.clone(), PtzCmd::Goto(preset.id.clone()))
 }
 
+/// Cleans an untrusted preset name from a camera, cloud bridge, or local config: strips control
+/// characters and invisible characters (`camdeck_bridge::text::is_invisible`), collapses runs of
+/// whitespace (including line/paragraph separators) to a single space, and trims ends.
+pub fn sanitize_preset_name(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut pending_space = false;
+    for c in raw.chars() {
+        if c.is_control() || camdeck_bridge::text::is_invisible(c) {
+            continue;
+        }
+        if c.is_whitespace() {
+            if !out.is_empty() {
+                pending_space = true;
+            }
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            pending_space = false;
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Resolves the display label of a preset: the provider name is canonical, with a local
-/// user-assigned name used only when the provider has no name.
+/// user-assigned name used only when the provider has no name. All untrusted text is stripped of
+/// control and invisible characters before display.
 pub fn resolve_preset_name(
     index: usize,
     p: &Preset,
     user_names: Option<&BTreeMap<String, String>>,
 ) -> String {
-    if !p.name.trim().is_empty() {
-        return p.name.trim().to_owned();
+    let provider = sanitize_preset_name(&p.name);
+    if !provider.is_empty() {
+        return provider;
     }
     if let Some(custom) = user_names
         .and_then(|m| m.get(p.id.as_str()))
-        .map(|s| s.trim())
+        .map(|s| sanitize_preset_name(s))
         .filter(|s| !s.is_empty())
     {
-        return custom.to_owned();
+        return custom;
     }
     i18n::ptz_preset_numbered(index + 1)
+}
+
+/// Where a preset's visible name came from, shown in the Table view's Source column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetSource {
+    /// Reported directly by the camera over LAN / ONVIF.
+    Camera,
+    /// Reported by a cloud bridge or borrowed from a linked cloud twin (ADR-0059).
+    Cloud,
+    /// Saved locally in Peeper (`config.preset_names`) when the provider has no name.
+    Local,
+    /// Unnamed preset falling back to `"Position N"`.
+    Default,
+}
+
+impl PresetSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            PresetSource::Camera => i18n::t(Key::PtzPresetSourceCamera),
+            PresetSource::Cloud => i18n::t(Key::PtzPresetSourceCloud),
+            PresetSource::Local => i18n::t(Key::PtzPresetSourceLocal),
+            PresetSource::Default => i18n::t(Key::PtzPresetSourceNone),
+        }
+    }
+
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            PresetSource::Camera => i18n::t(Key::PtzPresetSourceCameraTip),
+            PresetSource::Cloud => i18n::t(Key::PtzPresetSourceCloudTip),
+            PresetSource::Local => i18n::t(Key::PtzPresetSourceLocalTip),
+            PresetSource::Default => i18n::t(Key::PtzPresetSourceNoneTip),
+        }
+    }
+}
+
+/// Resolves where `p`'s display name originated on `device`.
+pub fn resolve_preset_source(
+    state: &AppState,
+    device: &DeviceId,
+    p: &Preset,
+    user_names: Option<&BTreeMap<String, String>>,
+) -> PresetSource {
+    if state.is_cloud_named_preset(device, &p.id) {
+        return PresetSource::Cloud;
+    }
+    if !sanitize_preset_name(&p.name).is_empty() {
+        let is_bridge = state
+            .camera(device)
+            .is_some_and(|c| c.provider != ProviderId::lan());
+        return if is_bridge {
+            PresetSource::Cloud
+        } else {
+            PresetSource::Camera
+        };
+    }
+    if user_names
+        .and_then(|m| m.get(p.id.as_str()))
+        .is_some_and(|s| !sanitize_preset_name(s).is_empty())
+    {
+        return PresetSource::Local;
+    }
+    PresetSource::Default
+}
+
+/// Compact summary of scheduled moves targeting one preset, for the Table view's Schedule column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresetScheduleSummary {
+    pub short: String,
+    pub tooltip: Option<String>,
+    pub active: bool,
+}
+
+/// Summarises the preset schedule entries targeting `p` on `device` (sharing schedules across
+/// linked twins via `AppState::preset_schedule_for`).
+pub fn preset_schedule_summary(
+    state: &AppState,
+    device: &DeviceId,
+    p: &Preset,
+) -> PresetScheduleSummary {
+    let parsed = p
+        .id
+        .as_str()
+        .parse::<u16>()
+        .ok()
+        .filter(|&n| crate::preset_schedule::preset_number_in_range(n) && n.to_string() == p.id.as_str());
+    let Some(num) = parsed else {
+        return PresetScheduleSummary {
+            short: "—".to_owned(),
+            tooltip: None,
+            active: false,
+        };
+    };
+    let sched = state.preset_schedule_for(device);
+    let matching: Vec<_> = sched.entries.iter().filter(|e| e.preset == num).collect();
+    if matching.is_empty() {
+        return PresetScheduleSummary {
+            short: "—".to_owned(),
+            tooltip: None,
+            active: false,
+        };
+    }
+    let detail_lines: Vec<String> = matching
+        .iter()
+        .map(|e| {
+            let days = e
+                .days
+                .iter()
+                .map(|d| i18n::weekday_short(*d))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if days.is_empty() {
+                e.time.to_string()
+            } else {
+                format!("{} ({days})", e.time)
+            }
+        })
+        .collect();
+    let active_times: Vec<String> = if sched.enabled {
+        matching
+            .iter()
+            .filter(|e| e.enabled && !e.days.is_empty())
+            .map(|e| e.time.to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let short = match active_times.as_slice() {
+        [] => i18n::t(Key::PtzPresetSchedulePaused).to_owned(),
+        [one] => one.clone(),
+        [a, b] => format!("{a}, {b}"),
+        [first, rest @ ..] => format!("{first} +{}", rest.len()),
+    };
+    PresetScheduleSummary {
+        short,
+        tooltip: Some(detail_lines.join("\n")),
+        active: !active_times.is_empty(),
+    }
 }
 
 /// The closed dropdown's text: the last picked preset, else the placeholder.
@@ -849,12 +1022,23 @@ fn presets_title(
         )
 }
 
-/// Preferred content width of the two-column preset thumbnail grid (2 × 170 + 8 gap).
+/// Preferred content width of the two-column preset thumbnail grid (2 × 170 + 8 gap) and list.
 pub(crate) const PRESET_GRID_W: f32 = 348.0;
+/// Preferred content width of the structured preset table (clamped to viewport by `anchored_wide`).
+pub(crate) const PRESET_TABLE_W: f32 = 480.0;
+/// Preferred popup width for a given preset view mode.
+pub(crate) fn preset_popup_width(mode: PresetViewMode) -> f32 {
+    match mode {
+        PresetViewMode::Cards | PresetViewMode::List => PRESET_GRID_W,
+        PresetViewMode::Table => PRESET_TABLE_W,
+    }
+}
 /// Minimum popup content width to show two columns side by side; narrower viewports use one.
 const PRESET_TWO_COL_MIN_W: f32 = 224.0;
-/// Side of a row button in the presets grid: the small-button hit target.
+/// Side of a row button in the presets picker: the small-button hit target.
 const PRESET_ICON: f32 = size::BUTTON_H_SM;
+/// Height of a compact row in List and Table views (>= 28 px hit target with calm breathing room).
+const PRESET_ROW_H: f32 = 34.0;
 /// Width of the closed presets trigger button over the video.
 const PRESETS_W: f32 = 150.0;
 
@@ -864,6 +1048,7 @@ pub(crate) enum PresetAction<'a> {
     CommitRename { preset: PresetId, name: String },
     Delete(PresetId),
     Save { default_index: usize },
+    SetViewMode(PresetViewMode),
 }
 
 /// What the presets picker reports for one frame.
@@ -1031,6 +1216,10 @@ fn preset_card<'a>(
     mut editing: Option<&mut Option<InlinePresetEdit>>,
     restore_focus: &mut Option<PresetId>,
     focus_card_initial: bool,
+    idx: usize,
+    total: usize,
+    nav_cols: usize,
+    nav_ids: &[PresetId],
 ) -> Option<PresetAction<'a>> {
     let pal = theme::palette();
     let dark = theme::dark();
@@ -1155,6 +1344,15 @@ fn preset_card<'a>(
                 format!("{label} — {}", i18n::ptz_preset_no_preview())
             };
             let thumb_resp = thumb_resp.on_hover_text(hover_tip);
+            if thumb_resp.has_focus() && !is_editing {
+                lock_preset_arrows(ui, thumb_resp.id, nav_cols > 1);
+                if let Some(next) = preset_nav_target(ui.ctx(), idx, total, nav_cols)
+                    && next != idx
+                {
+                    *restore_focus = Some(nav_ids[next].clone());
+                    ui.ctx().request_repaint();
+                }
+            }
             if thumb_resp.clicked() {
                 action = Some(PresetAction::Goto(p));
                 ui.close();
@@ -1279,11 +1477,926 @@ pub(crate) struct GridCard<'a> {
     pub chip: String,
 }
 
-/// The thumbnail grid inside a preset picker popup: two columns when the popup is wide enough,
-/// one otherwise, "No presets" when `cards` is empty. Thumbnails come from `source`'s cached
-/// previews. `focus` names the card that takes keyboard focus this frame (the popup just
-/// opened). With `editing` each card also offers rename and delete (the PTZ picker); without
-/// it the cards only pick (the preset schedule).
+/// Locks arrow keys on a focused preset item/row/cell so pressing arrows moves between presets
+/// instead of letting egui shift focus out of the list or grid.
+fn lock_preset_arrows(ui: &egui::Ui, id: egui::Id, horizontal: bool) {
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            id,
+            egui::EventFilter {
+                vertical_arrows: true,
+                horizontal_arrows: horizontal,
+                ..Default::default()
+            },
+        );
+    });
+}
+
+/// Handles keyboard navigation (`ArrowUp`/`ArrowDown`, plus `ArrowLeft`/`ArrowRight` in 2-col
+/// Cards, plus `Home`/`End`) on a focused preset at `idx` of `count`.
+fn preset_nav_target(
+    ctx: &egui::Context,
+    idx: usize,
+    count: usize,
+    cols: usize,
+) -> Option<usize> {
+    if count <= 1 {
+        return None;
+    }
+    let cols = cols.max(1);
+    ctx.input_mut(|i| {
+        let none = egui::Modifiers::NONE;
+        if i.consume_key(none, egui::Key::ArrowDown) {
+            Some((idx + cols).min(count - 1))
+        } else if i.consume_key(none, egui::Key::ArrowUp) {
+            Some(idx.saturating_sub(cols))
+        } else if cols > 1 && i.consume_key(none, egui::Key::ArrowRight) {
+            Some((idx + 1).min(count - 1))
+        } else if cols > 1 && i.consume_key(none, egui::Key::ArrowLeft) {
+            Some(idx.saturating_sub(1))
+        } else if i.consume_key(none, egui::Key::Home) {
+            Some(0)
+        } else if i.consume_key(none, egui::Key::End) {
+            Some(count - 1)
+        } else {
+            None
+        }
+    })
+}
+
+/// One of the three Cards / List / Table switches in the preset picker header: matches the camera
+/// sidebar's 26 px view toggle pattern (ADR-0058, ui-dna §3.2.2).
+fn preset_view_toggle(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
+    let resp = resp.on_hover_text(label);
+    if ui.is_rect_visible(rect) {
+        let pal = theme::palette();
+        let p = ui.painter();
+        let r = CornerRadius::same(radius::CONTROL);
+        if active {
+            p.rect_filled(rect, r, pal.accent_soft);
+        } else if resp.hovered() {
+            p.rect_filled(rect, r, pal.bg_hover);
+        }
+        icons::paint(
+            p,
+            Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0)),
+            icon,
+            if active { pal.accent } else { pal.text_muted },
+        );
+        theme::paint_focus_ring(ui, &resp, radius::CONTROL);
+    }
+    resp
+}
+
+/// Compact header at the top of a preset picker popup: title on the left, Cards / List / Table
+/// view mode toggles on the right (visual order == Tab order). Fixed height avoids egui's
+/// `ScrollArea` height-measurement oscillation on the first frame.
+fn preset_view_header(ui: &mut egui::Ui, mode: PresetViewMode) -> Option<PresetViewMode> {
+    const HEADER_H: f32 = 26.0;
+    let pal = theme::palette();
+    let mut picked = None;
+    let w = ui.available_width();
+    ui.allocate_ui_with_layout(
+        egui::vec2(w, HEADER_H),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.label(
+                egui::RichText::new(i18n::ptz_preset())
+                    .font(theme::font_semibold(text::CAPTION))
+                    .color(pal.text_muted),
+            );
+            let toggle_w = 3.0 * 26.0 + 2.0 * 2.0;
+            let slack = (ui.available_width() - toggle_w).max(0.0);
+            if slack > 0.0 {
+                ui.add_space(slack);
+            }
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (m, icon, key) in [
+                (PresetViewMode::Cards, Icon::Cards, Key::PtzPresetViewCards),
+                (PresetViewMode::List, Icon::ListRows, Key::PtzPresetViewList),
+                (PresetViewMode::Table, Icon::Table, Key::PtzPresetViewTable),
+            ] {
+                if preset_view_toggle(ui, icon, i18n::t(key), mode == m).clicked() && mode != m {
+                    picked = Some(m);
+                }
+            }
+        },
+    );
+    picked
+}
+
+/// Paints a single-line ellipsized label inside `rect` (left-aligned, vertically centred) and
+/// returns whether the text was truncated.
+fn paint_truncated_text(
+    ui: &egui::Ui,
+    rect: Rect,
+    text_str: &str,
+    font_id: egui::FontId,
+    color: egui::Color32,
+) -> bool {
+    let galley = ui.fonts_mut(|f| {
+        f.layout_job(egui::text::LayoutJob {
+            text: text_str.to_owned(),
+            sections: vec![egui::text::LayoutSection {
+                leading_space: 0.0,
+                byte_range: egui::text::ByteIndex(0)..egui::text::ByteIndex(text_str.len()),
+                format: egui::TextFormat {
+                    font_id,
+                    color,
+                    ..Default::default()
+                },
+            }],
+            wrap: egui::text::TextWrapping {
+                max_width: rect.width().max(0.0),
+                max_rows: 1,
+                break_anywhere: true,
+                overflow_character: Some('…'),
+            },
+            ..Default::default()
+        })
+    });
+    let elided = galley.elided;
+    let pos = egui::pos2(rect.min.x, rect.center().y - 0.5 * galley.size().y);
+    ui.painter().galley(pos, galley, color);
+    elided
+}
+
+/// Shared inline rename controls (`TextEdit` + Save + Cancel) used in List and Table modes.
+fn inline_rename_controls<'a>(
+    ui: &mut egui::Ui,
+    p: &'a Preset,
+    label: &str,
+    avail_w: f32,
+    editing: &mut Option<InlinePresetEdit>,
+    restore_focus: &mut Option<PresetId>,
+) -> Option<PresetAction<'a>> {
+    let mut action = None;
+    let mut finish: Option<Option<String>> = None;
+    ui.horizontal(|ui| {
+        let gap = space::XS;
+        ui.spacing_mut().item_spacing.x = gap;
+        let edit_w = (avail_w - 2.0 * (PRESET_ICON + gap)).max(56.0);
+        let edit_label = i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetRename), label);
+        if let Some(edit) = editing.as_mut() {
+            let te = ui.add_sized(
+                egui::vec2(edit_w, PRESET_ICON),
+                egui::TextEdit::singleline(&mut edit.buf)
+                    .hint_text(i18n::t(Key::PtzPresetNameHint)),
+            );
+            te.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &edit_label));
+            theme::focus_if(ui, &te, std::mem::take(&mut edit.focus_first));
+            if theme::text_edit_enter(ui, &te) {
+                finish = Some(Some(edit.buf.clone()));
+            }
+        }
+        if icons::button_sized(
+            ui,
+            Icon::Check,
+            i18n::t(Key::Save),
+            true,
+            false,
+            PRESET_ICON,
+        )
+        .clicked()
+        {
+            finish = Some(editing.as_ref().map(|e| e.buf.clone()));
+        }
+        if icons::button_sized(
+            ui,
+            Icon::Close,
+            i18n::t(Key::Cancel),
+            true,
+            false,
+            PRESET_ICON,
+        )
+        .clicked()
+        {
+            finish = Some(None);
+        }
+    });
+    if let Some(maybe_name) = finish {
+        if let Some(name) = maybe_name {
+            action = Some(PresetAction::CommitRename {
+                preset: p.id.clone(),
+                name,
+            });
+        }
+        *editing = None;
+        *restore_focus = Some(p.id.clone());
+    }
+    action
+}
+
+/// Compact list view of presets: one row per position with index, ellipsized name (tooltip on
+/// hover), explicit Go button, and optional Rename / Delete actions. Supports ArrowUp/ArrowDown,
+/// Home/End, and Enter/Space to go to the focused preset.
+#[allow(clippy::too_many_arguments)]
+fn preset_list<'a>(
+    ui: &mut egui::Ui,
+    cards: &[GridCard<'a>],
+    chosen: Option<&PresetId>,
+    focus: Option<&PresetId>,
+    mut editing: Option<&mut Option<InlinePresetEdit>>,
+    restore_focus: &mut Option<PresetId>,
+) -> Option<PresetAction<'a>> {
+    let pal = theme::palette();
+    let mut action = None;
+    let nav_ids: Vec<PresetId> = cards.iter().map(|c| c.preset.id.clone()).collect();
+    let editable = editing.is_some();
+    let go_verb = if editable {
+        i18n::t(Key::PtzPresetGo)
+    } else {
+        i18n::t(Key::PtzPresetSelect)
+    };
+    let width = ui.available_width();
+    let btn_count: f32 = if editable { 3.0 } else { 1.0 };
+    let gap = space::XS;
+    let actions_w = btn_count * PRESET_ICON + (btn_count - 1.0) * gap;
+
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt("preset_list")
+            .accessibility_role(AkRole::List)
+            .accessibility_label(i18n::ptz_preset()),
+        |ui| {
+            ui.spacing_mut().item_spacing.y = space::XS;
+            for (idx, card) in cards.iter().enumerate() {
+                let p = card.preset;
+                let selected = chosen == Some(&p.id);
+                let is_editing = editing
+                    .as_ref()
+                    .is_some_and(|e| e.as_ref().is_some_and(|e| e.preset == p.id));
+
+                ui.push_id(p.id.as_str(), |ui| {
+                    if let Some(ed) = editing.as_deref_mut().filter(|_| is_editing) {
+                        if let Some(a) =
+                            inline_rename_controls(ui, p, &card.label, width, ed, restore_focus)
+                        {
+                            action = Some(a);
+                        }
+                        return;
+                    }
+
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, PRESET_ROW_H),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let main_w = (width - actions_w - gap).max(80.0);
+                        let (row_rect, row_resp) = ui
+                            .allocate_exact_size(egui::vec2(main_w, PRESET_ROW_H), egui::Sense::click());
+                        let should_focus =
+                            focus == Some(&p.id) || restore_focus.as_ref() == Some(&p.id);
+                        if should_focus {
+                            theme::focus_if(ui, &row_resp, true);
+                            if restore_focus.as_ref() == Some(&p.id) {
+                                *restore_focus = None;
+                            }
+                        }
+                        row_resp.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::ListItem,
+                                true,
+                                selected,
+                                &card.label,
+                            )
+                        });
+                        if ui.is_rect_visible(row_rect) {
+                            let fill = if selected {
+                                pal.accent_soft
+                            } else if row_resp.is_pointer_button_down_on() {
+                                pal.bg_active
+                            } else if row_resp.hovered() {
+                                pal.bg_hover
+                            } else {
+                                pal.bg_card
+                            };
+                            let stroke = if selected {
+                                Stroke::new(1.5, pal.accent)
+                            } else {
+                                Stroke::new(1.0, pal.border)
+                            };
+                            ui.painter().rect(
+                                row_rect,
+                                CornerRadius::same(radius::MD),
+                                fill,
+                                stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                            let mut x = row_rect.min.x + space::SM;
+                            if selected {
+                                let ck = Rect::from_center_size(
+                                    egui::pos2(x + 7.0, row_rect.center().y),
+                                    egui::vec2(14.0, 14.0),
+                                );
+                                icons::paint(ui.painter(), ck, Icon::Check, pal.accent);
+                                x += 14.0 + space::XS;
+                            }
+                            let idx_galley = ui.painter().layout_no_wrap(
+                                format!("#{}", card.chip),
+                                egui::FontId::monospace(text::MONO),
+                                pal.text_muted,
+                            );
+                            ui.painter().galley(
+                                egui::pos2(x, row_rect.center().y - 0.5 * idx_galley.size().y),
+                                idx_galley.clone(),
+                                pal.text_muted,
+                            );
+                            x += idx_galley.size().x + space::SM;
+                            let name_rect = Rect::from_min_max(
+                                egui::pos2(x, row_rect.min.y),
+                                egui::pos2((row_rect.max.x - space::SM).max(x), row_rect.max.y),
+                            );
+                            paint_truncated_text(
+                                ui,
+                                name_rect,
+                                &card.label,
+                                egui::FontId::proportional(text::BODY_SM),
+                                pal.text,
+                            );
+                            theme::paint_focus_ring(ui, &row_resp, radius::MD);
+                        }
+                        let row_resp = row_resp.on_hover_text(&card.label);
+                        if row_resp.has_focus() {
+                            lock_preset_arrows(ui, row_resp.id, false);
+                            if let Some(next) = preset_nav_target(ui.ctx(), idx, cards.len(), 1)
+                                && next != idx
+                            {
+                                *restore_focus = Some(nav_ids[next].clone());
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                        if row_resp.clicked() {
+                            action = Some(PresetAction::Goto(p));
+                            ui.close();
+                        }
+
+                        // Explicit Go / Select action button.
+                        let go_tip = i18n::ptz_preset_action_for(go_verb, &card.label);
+                        if icons::button_sized(
+                            ui,
+                            Icon::ArrowRight,
+                            &go_tip,
+                            true,
+                            false,
+                            PRESET_ICON,
+                        )
+                        .clicked()
+                        {
+                            action = Some(PresetAction::Goto(p));
+                            ui.close();
+                        }
+
+                        if let Some(ed) = editing.as_deref_mut() {
+                            let rename_tip = i18n::ptz_preset_action_for(
+                                i18n::t(Key::PtzPresetRename),
+                                &card.label,
+                            );
+                            if icons::button_sized(
+                                ui,
+                                Icon::Edit,
+                                &rename_tip,
+                                true,
+                                false,
+                                PRESET_ICON,
+                            )
+                            .clicked()
+                            {
+                                *ed = Some(InlinePresetEdit {
+                                    preset: p.id.clone(),
+                                    buf: card.label.clone(),
+                                    focus_first: true,
+                                });
+                            }
+                            let delete_tip = i18n::ptz_preset_action_for(
+                                i18n::t(Key::PtzPresetDelete),
+                                &card.label,
+                            );
+                            if icons::button_sized(
+                                ui,
+                                Icon::Trash,
+                                &delete_tip,
+                                true,
+                                false,
+                                PRESET_ICON,
+                            )
+                            .clicked()
+                            {
+                                action = Some(PresetAction::Delete(p.id.clone()));
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+            }
+        },
+    );
+    action
+}
+
+/// Structured table view of presets with AccessKit grid semantics (`Role::Grid` → `Role::Row` →
+/// `Role::ColumnHeader` / `Role::GridCell`) and five columns: `#`, `Name`, `Source`, `Schedule`,
+/// and `Actions`. Scrolls horizontally in narrow popups so no column overlaps or drops.
+#[allow(clippy::too_many_arguments)]
+fn preset_table<'a>(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    source: &DeviceId,
+    user_names: Option<&BTreeMap<String, String>>,
+    cards: &[GridCard<'a>],
+    chosen: Option<&PresetId>,
+    focus: Option<&PresetId>,
+    mut editing: Option<&mut Option<InlinePresetEdit>>,
+    restore_focus: &mut Option<PresetId>,
+) -> Option<PresetAction<'a>> {
+    const COL_IDX_W: f32 = 34.0;
+    const COL_NAME_MIN_W: f32 = 132.0;
+    const COL_SOURCE_W: f32 = 68.0;
+    const COL_SCHED_W: f32 = 88.0;
+    const HEADER_H: f32 = 28.0;
+
+    let pal = theme::palette();
+    let mut action = None;
+    let nav_ids: Vec<PresetId> = cards.iter().map(|c| c.preset.id.clone()).collect();
+    let editable = editing.is_some();
+    let go_verb = if editable {
+        i18n::t(Key::PtzPresetGo)
+    } else {
+        i18n::t(Key::PtzPresetSelect)
+    };
+    let col_gap = space::S6;
+    let row_pad_x = space::SM;
+    let btn_gap = space::XS;
+    let actions_w = if editable {
+        3.0 * PRESET_ICON + 2.0 * btn_gap
+    } else {
+        PRESET_ICON
+    };
+    let fixed_w = COL_IDX_W + COL_SOURCE_W + COL_SCHED_W + actions_w + 4.0 * col_gap + 2.0 * row_pad_x;
+    let min_table_w = fixed_w + COL_NAME_MIN_W;
+    let table_w = ui.available_width().max(min_table_w);
+    let name_w = (table_w - fixed_w).max(COL_NAME_MIN_W);
+
+    egui::ScrollArea::horizontal()
+        .id_salt(("preset_table_hscroll", source))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .fill(pal.bg_panel)
+                .stroke(Stroke::new(1.0, pal.border))
+                .corner_radius(CornerRadius::same(radius::CONTROL))
+                .inner_margin(egui::Margin::ZERO)
+                .show(ui, |ui| {
+                    ui.set_width(table_w);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .id_salt("preset_table_grid")
+                            .accessibility_role(AkRole::Grid)
+                            .accessibility_label(i18n::ptz_preset()),
+                        |ui| {
+                            // Header row
+                            let header_cols: [(&str, f32); 5] = [
+                                (i18n::t(Key::PtzPresetColIndex), COL_IDX_W),
+                                (i18n::t(Key::PtzPresetColName), name_w),
+                                (i18n::t(Key::PtzPresetColSource), COL_SOURCE_W),
+                                (i18n::t(Key::PtzPresetColSchedule), COL_SCHED_W),
+                                (i18n::t(Key::PtzPresetColActions), actions_w),
+                            ];
+                            ui.scope_builder(
+                                egui::UiBuilder::new()
+                                    .id_salt("header_row")
+                                    .accessibility_role(AkRole::Row),
+                                |ui| {
+                                    let row_start = ui.cursor().min;
+                                    let row_rect = Rect::from_min_size(
+                                        row_start,
+                                        egui::vec2(table_w, HEADER_H),
+                                    );
+                                    if ui.is_rect_visible(row_rect) {
+                                        ui.painter().rect_filled(
+                                            row_rect,
+                                            CornerRadius {
+                                                nw: radius::CONTROL,
+                                                ne: radius::CONTROL,
+                                                sw: 0,
+                                                se: 0,
+                                            },
+                                            pal.bg_rail,
+                                        );
+                                        ui.painter().line_segment(
+                                            [
+                                                egui::pos2(row_rect.min.x, row_rect.max.y),
+                                                egui::pos2(row_rect.max.x, row_rect.max.y),
+                                            ],
+                                            Stroke::new(1.0, pal.border),
+                                        );
+                                    }
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(table_w, HEADER_H),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| {
+                                        ui.spacing_mut().item_spacing.x = col_gap;
+                                        ui.add_space(row_pad_x - col_gap);
+                                        for (col_i, &(title, col_w)) in
+                                            header_cols.iter().enumerate()
+                                        {
+                                            let (cell_rect, resp) = ui.allocate_exact_size(
+                                                egui::vec2(col_w, HEADER_H),
+                                                egui::Sense::hover(),
+                                            );
+                                            resp.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Label,
+                                                    true,
+                                                    title,
+                                                )
+                                            });
+                                            ui.ctx().accesskit_node_builder(resp.id, |node| {
+                                                node.set_role(AkRole::ColumnHeader);
+                                                node.set_label(title.to_owned());
+                                                node.set_column_index(col_i);
+                                            });
+                                            if ui.is_rect_visible(cell_rect) {
+                                                paint_truncated_text(
+                                                    ui,
+                                                    cell_rect,
+                                                    title,
+                                                    theme::font_semibold(text::CAPTION),
+                                                    pal.text_muted,
+                                                );
+                                            }
+                                        }
+                                    });
+                                },
+                            );
+
+                            // Data rows
+                            for (idx, card) in cards.iter().enumerate() {
+                                let p = card.preset;
+                                let selected = chosen == Some(&p.id);
+                                let is_editing = editing
+                                    .as_ref()
+                                    .is_some_and(|e| e.as_ref().is_some_and(|e| e.preset == p.id));
+                                let src_kind = resolve_preset_source(state, source, p, user_names);
+                                let sched = preset_schedule_summary(state, source, p);
+
+                                ui.scope_builder(
+                                    egui::UiBuilder::new()
+                                        .id_salt(("row", p.id.as_str()))
+                                        .accessibility_role(AkRole::Row)
+                                        .accessibility_label(&card.label),
+                                    |ui| {
+                                        let row_start = ui.cursor().min;
+                                        let row_rect = Rect::from_min_size(
+                                            row_start,
+                                            egui::vec2(table_w, PRESET_ROW_H),
+                                        );
+                                        let is_last = idx + 1 == cards.len();
+                                        if ui.is_rect_visible(row_rect) {
+                                            let bg = if selected {
+                                                pal.accent_soft
+                                            } else {
+                                                pal.bg_panel
+                                            };
+                                            let cr = if is_last {
+                                                CornerRadius {
+                                                    nw: 0,
+                                                    ne: 0,
+                                                    sw: radius::CONTROL,
+                                                    se: radius::CONTROL,
+                                                }
+                                            } else {
+                                                CornerRadius::ZERO
+                                            };
+                                            ui.painter().rect_filled(row_rect, cr, bg);
+                                            if idx > 0 {
+                                                ui.painter().line_segment(
+                                                    [
+                                                        egui::pos2(row_rect.min.x, row_rect.min.y),
+                                                        egui::pos2(row_rect.max.x, row_rect.min.y),
+                                                    ],
+                                                    Stroke::new(1.0, pal.border),
+                                                );
+                                            }
+                                        }
+
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(table_w, PRESET_ROW_H),
+                                            Layout::left_to_right(Align::Center),
+                                            |ui| {
+                                            ui.spacing_mut().item_spacing.x = col_gap;
+                                            ui.add_space(row_pad_x - col_gap);
+
+                                            // Col 0: #/index
+                                            let (idx_rect, idx_resp) = ui.allocate_exact_size(
+                                                egui::vec2(COL_IDX_W, PRESET_ROW_H),
+                                                egui::Sense::hover(),
+                                            );
+                                            idx_resp.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Label,
+                                                    true,
+                                                    &card.chip,
+                                                )
+                                            });
+                                            ui.ctx().accesskit_node_builder(idx_resp.id, |node| {
+                                                node.set_role(AkRole::GridCell);
+                                                node.set_label(card.chip.clone());
+                                                node.set_row_index(idx + 1);
+                                                node.set_column_index(0);
+                                            });
+                                            if ui.is_rect_visible(idx_rect) {
+                                                paint_truncated_text(
+                                                    ui,
+                                                    idx_rect,
+                                                    &card.chip,
+                                                    egui::FontId::monospace(text::MONO),
+                                                    pal.text_muted,
+                                                );
+                                            }
+
+                                            // Col 1: Name (primary interactive Goto/focus cell, or inline rename)
+                                            if let Some(ed) =
+                                                editing.as_deref_mut().filter(|_| is_editing)
+                                            {
+                                                ui.scope_builder(
+                                                    egui::UiBuilder::new()
+                                                        .id_salt("name_edit")
+                                                        .accessibility_role(AkRole::GridCell),
+                                                    |ui| {
+                                                        ui.set_width(name_w);
+                                                        if let Some(a) = inline_rename_controls(
+                                                            ui,
+                                                            p,
+                                                            &card.label,
+                                                            name_w,
+                                                            ed,
+                                                            restore_focus,
+                                                        ) {
+                                                            action = Some(a);
+                                                        }
+                                                    },
+                                                );
+                                            } else {
+                                                let (name_rect, name_resp) = ui.allocate_exact_size(
+                                                    egui::vec2(name_w, PRESET_ROW_H),
+                                                    egui::Sense::click(),
+                                                );
+                                                let should_focus = focus == Some(&p.id)
+                                                    || restore_focus.as_ref() == Some(&p.id);
+                                                if should_focus {
+                                                    theme::focus_if(ui, &name_resp, true);
+                                                    if restore_focus.as_ref() == Some(&p.id) {
+                                                        *restore_focus = None;
+                                                    }
+                                                }
+                                                name_resp.widget_info(|| {
+                                                    egui::WidgetInfo::selected(
+                                                        egui::Role::Button,
+                                                        true,
+                                                        selected,
+                                                        &card.label,
+                                                    )
+                                                });
+                                                ui.ctx().accesskit_node_builder(
+                                                    name_resp.id,
+                                                    |node| {
+                                                        node.set_role(AkRole::GridCell);
+                                                        node.set_label(card.label.clone());
+                                                        node.set_selected(selected);
+                                                        node.set_row_index(idx + 1);
+                                                        node.set_column_index(1);
+                                                    },
+                                                );
+                                                if ui.is_rect_visible(name_rect) {
+                                                    if name_resp.hovered() && !selected {
+                                                        ui.painter().rect_filled(
+                                                            name_rect,
+                                                            CornerRadius::same(radius::MD),
+                                                            pal.bg_hover,
+                                                        );
+                                                    }
+                                                    let mut tx = name_rect.min.x + space::XS;
+                                                    if selected {
+                                                        let ck = Rect::from_center_size(
+                                                            egui::pos2(
+                                                                tx + 6.5,
+                                                                name_rect.center().y,
+                                                            ),
+                                                            egui::vec2(13.0, 13.0),
+                                                        );
+                                                        icons::paint(
+                                                            ui.painter(),
+                                                            ck,
+                                                            Icon::Check,
+                                                            pal.accent,
+                                                        );
+                                                        tx += 13.0 + space::XS;
+                                                    }
+                                                    let text_rect = Rect::from_min_max(
+                                                        egui::pos2(tx, name_rect.min.y),
+                                                        egui::pos2(
+                                                            (name_rect.max.x - space::XS).max(tx),
+                                                            name_rect.max.y,
+                                                        ),
+                                                    );
+                                                    paint_truncated_text(
+                                                        ui,
+                                                        text_rect,
+                                                        &card.label,
+                                                        egui::FontId::proportional(text::BODY_SM),
+                                                        pal.text,
+                                                    );
+                                                    theme::paint_focus_ring(
+                                                        ui,
+                                                        &name_resp,
+                                                        radius::MD,
+                                                    );
+                                                }
+                                                let name_resp =
+                                                    name_resp.on_hover_text(&card.label);
+                                                if name_resp.has_focus() {
+                                                    lock_preset_arrows(ui, name_resp.id, false);
+                                                    if let Some(next) = preset_nav_target(
+                                                        ui.ctx(),
+                                                        idx,
+                                                        cards.len(),
+                                                        1,
+                                                    ) && next != idx
+                                                    {
+                                                        *restore_focus = Some(nav_ids[next].clone());
+                                                        ui.ctx().request_repaint();
+                                                    }
+                                                }
+                                                if name_resp.clicked() {
+                                                    action = Some(PresetAction::Goto(p));
+                                                    ui.close();
+                                                }
+                                            }
+
+                                            // Col 2: Source
+                                            let (src_rect, src_resp) = ui.allocate_exact_size(
+                                                egui::vec2(COL_SOURCE_W, PRESET_ROW_H),
+                                                egui::Sense::hover(),
+                                            );
+                                            let src_label = src_kind.label();
+                                            src_resp.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Label,
+                                                    true,
+                                                    src_label,
+                                                )
+                                            });
+                                            ui.ctx().accesskit_node_builder(src_resp.id, |node| {
+                                                node.set_role(AkRole::GridCell);
+                                                node.set_label(src_label.to_owned());
+                                                node.set_row_index(idx + 1);
+                                                node.set_column_index(2);
+                                            });
+                                            if ui.is_rect_visible(src_rect) {
+                                                paint_truncated_text(
+                                                    ui,
+                                                    src_rect,
+                                                    src_label,
+                                                    egui::FontId::proportional(text::CAPTION),
+                                                    pal.text_muted,
+                                                );
+                                            }
+                                            let _ = src_resp.on_hover_text(src_kind.tooltip());
+
+                                            // Col 3: Schedule
+                                            let (sch_rect, sch_resp) = ui.allocate_exact_size(
+                                                egui::vec2(COL_SCHED_W, PRESET_ROW_H),
+                                                egui::Sense::hover(),
+                                            );
+                                            let sch_a11y = if sched.tooltip.is_some() {
+                                                sched.short.clone()
+                                            } else {
+                                                i18n::t(Key::PtzPresetScheduleNone).to_owned()
+                                            };
+                                            sch_resp.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Label,
+                                                    true,
+                                                    &sch_a11y,
+                                                )
+                                            });
+                                            ui.ctx().accesskit_node_builder(sch_resp.id, |node| {
+                                                node.set_role(AkRole::GridCell);
+                                                node.set_label(sch_a11y.clone());
+                                                node.set_row_index(idx + 1);
+                                                node.set_column_index(3);
+                                            });
+                                            if ui.is_rect_visible(sch_rect) {
+                                                paint_truncated_text(
+                                                    ui,
+                                                    sch_rect,
+                                                    &sched.short,
+                                                    egui::FontId::proportional(text::CAPTION),
+                                                    if sched.active {
+                                                        pal.text
+                                                    } else {
+                                                        pal.text_muted
+                                                    },
+                                                );
+                                            }
+                                            let _ = sch_resp.on_hover_text(
+                                                sched
+                                                    .tooltip
+                                                    .as_deref()
+                                                    .unwrap_or(i18n::t(Key::PtzPresetScheduleNone)),
+                                            );
+
+                                            // Col 4: Actions
+                                            ui.scope_builder(
+                                                egui::UiBuilder::new()
+                                                    .id_salt("actions")
+                                                    .accessibility_role(AkRole::GridCell),
+                                                |ui| {
+                                                    ui.set_width(actions_w);
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = btn_gap;
+                                                        let go_tip = i18n::ptz_preset_action_for(
+                                                            go_verb,
+                                                            &card.label,
+                                                        );
+                                                        if icons::button_sized(
+                                                            ui,
+                                                            Icon::ArrowRight,
+                                                            &go_tip,
+                                                            !is_editing,
+                                                            false,
+                                                            PRESET_ICON,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            action = Some(PresetAction::Goto(p));
+                                                            ui.close();
+                                                        }
+                                                        if let Some(ed) = editing.as_deref_mut() {
+                                                            let rename_tip =
+                                                                i18n::ptz_preset_action_for(
+                                                                    i18n::t(Key::PtzPresetRename),
+                                                                    &card.label,
+                                                                );
+                                                            if icons::button_sized(
+                                                                ui,
+                                                                Icon::Edit,
+                                                                &rename_tip,
+                                                                !is_editing,
+                                                                false,
+                                                                PRESET_ICON,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                *ed = Some(InlinePresetEdit {
+                                                                    preset: p.id.clone(),
+                                                                    buf: card.label.clone(),
+                                                                    focus_first: true,
+                                                                });
+                                                            }
+                                                            let delete_tip =
+                                                                i18n::ptz_preset_action_for(
+                                                                    i18n::t(Key::PtzPresetDelete),
+                                                                    &card.label,
+                                                                );
+                                                            if icons::button_sized(
+                                                                ui,
+                                                                Icon::Trash,
+                                                                &delete_tip,
+                                                                !is_editing,
+                                                                false,
+                                                                PRESET_ICON,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                action = Some(PresetAction::Delete(
+                                                                    p.id.clone(),
+                                                                ));
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                    });
+                                                },
+                                            );
+                                        });
+                                    },
+                                );
+                            }
+                        },
+                    );
+                });
+        });
+    action
+}
+
+/// Shared preset picker body with the Cards / List / Table header toggle and the active view
+/// renderer. Used by both the tile PTZ picker (`ui/ptz.rs`) and the schedule picker
+/// (`ui/preset_schedule.rs`), sharing one persisted `state.settings.preset_view_mode`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn preset_grid<'a>(
     ui: &mut egui::Ui,
@@ -1297,15 +2410,13 @@ pub(crate) fn preset_grid<'a>(
     restore_focus: &mut Option<PresetId>,
 ) -> Option<PresetAction<'a>> {
     let pal = theme::palette();
-    let width = ui.available_width();
-    let cols = if width >= PRESET_TWO_COL_MIN_W { 2 } else { 1 };
-    let gap = space::SM;
-    let card_w = if cols == 2 {
-        ((width - gap) / 2.0).floor()
-    } else {
-        width
-    };
+    let mode = state.settings.preset_view_mode;
     let mut action = None;
+    if let Some(next_mode) = preset_view_header(ui, mode) {
+        action = Some(PresetAction::SetViewMode(next_mode));
+    }
+    ui.add_space(space::XS);
+
     if cards.is_empty() {
         menu::inset(ui, |ui| {
             ui.label(
@@ -1314,44 +2425,84 @@ pub(crate) fn preset_grid<'a>(
                     .color(pal.text_muted),
             );
         });
-        return None;
+        return action;
     }
-    let ctx = ui.ctx().clone();
-    ui.spacing_mut().item_spacing.y = gap;
-    for chunk in cards.chunks(cols) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for card in chunk {
-                let p = card.preset;
-                let tex = if let Some((rev, px)) = state.preset_thumb(source, &p.id) {
-                    if thumbs.revision(source, &p.id) != Some(rev) {
-                        Some(thumbs.insert_pixels(source.clone(), p.id.clone(), rev, px, &ctx))
-                    } else {
-                        thumbs.get(source, &p.id)
-                    }
-                } else {
-                    None
-                };
-                ui.push_id(p.id.as_str(), |ui| {
-                    if let Some(a) = preset_card(
-                        ui,
-                        p,
-                        &card.chip,
-                        &card.label,
-                        chosen == Some(&p.id),
-                        card_w,
-                        tex.as_ref(),
-                        editing.as_deref_mut(),
-                        restore_focus,
-                        focus == Some(&p.id),
-                    ) {
-                        action = Some(a);
+
+    let user_names = state.preset_names_for(source);
+    let body_action = match mode {
+        PresetViewMode::Cards => {
+            let width = ui.available_width();
+            let cols = if width >= PRESET_TWO_COL_MIN_W { 2 } else { 1 };
+            let gap = space::SM;
+            let card_w = if cols == 2 {
+                ((width - gap) / 2.0).floor()
+            } else {
+                width
+            };
+            let nav_ids: Vec<PresetId> = cards.iter().map(|c| c.preset.id.clone()).collect();
+            let ctx = ui.ctx().clone();
+            let mut card_action = None;
+            ui.spacing_mut().item_spacing.y = gap;
+            for (chunk_i, chunk) in cards.chunks(cols).enumerate() {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for (in_row, card) in chunk.iter().enumerate() {
+                        let idx = chunk_i * cols + in_row;
+                        let p = card.preset;
+                        let tex = if let Some((rev, px)) = state.preset_thumb(source, &p.id) {
+                            if thumbs.revision(source, &p.id) != Some(rev) {
+                                Some(thumbs.insert_pixels(
+                                    source.clone(),
+                                    p.id.clone(),
+                                    rev,
+                                    px,
+                                    &ctx,
+                                ))
+                            } else {
+                                thumbs.get(source, &p.id)
+                            }
+                        } else {
+                            None
+                        };
+                        ui.push_id(p.id.as_str(), |ui| {
+                            if let Some(a) = preset_card(
+                                ui,
+                                p,
+                                &card.chip,
+                                &card.label,
+                                chosen == Some(&p.id),
+                                card_w,
+                                tex.as_ref(),
+                                editing.as_deref_mut(),
+                                restore_focus,
+                                focus == Some(&p.id),
+                                idx,
+                                cards.len(),
+                                cols,
+                                &nav_ids,
+                            ) {
+                                card_action = Some(a);
+                            }
+                        });
                     }
                 });
             }
-        });
-    }
-    action
+            card_action
+        }
+        PresetViewMode::List => preset_list(ui, cards, chosen, focus, editing, restore_focus),
+        PresetViewMode::Table => preset_table(
+            ui,
+            state,
+            source,
+            user_names,
+            cards,
+            chosen,
+            focus,
+            editing,
+            restore_focus,
+        ),
+    };
+    body_action.or(action)
 }
 
 /// The presets picker, filled by wiring when the tile goes live. The closed button sits on the
@@ -1386,7 +2537,8 @@ fn presets<'a>(
         *restore_focus = Some(ed.preset);
     }
 
-    let opened = menu::anchored_wide(&trigger, popup_id, PRESET_GRID_W, |ui| {
+    let popup_w = preset_popup_width(state.settings.preset_view_mode);
+    let opened = menu::anchored_wide(&trigger, popup_id, popup_w, |ui| {
         let cards: Vec<GridCard<'a>> = list
             .iter()
             .enumerate()
@@ -2704,5 +3856,211 @@ mod tests {
         let tall = thumb_uv_cover(egui::vec2(400.0, 300.0), egui::vec2(160.0, 90.0));
         assert!((tall.min.x - 0.0).abs() < 1e-5 && (tall.max.x - 1.0).abs() < 1e-5);
         assert!(tall.min.y > 0.1 && (tall.min.y + tall.max.y - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn sanitize_preset_name_strips_control_invisible_and_folds_whitespace() {
+        assert_eq!(
+            sanitize_preset_name("  Front\u{200B}\u{202E}  \tGate\n\u{FEFF}\u{E0041}  "),
+            "Front Gate"
+        );
+        assert_eq!(sanitize_preset_name("\u{200B}\u{200D}\u{FEFF} \n"), "");
+        assert_eq!(sanitize_preset_name("<b>Gate</b>"), "<b>Gate</b>");
+
+        // A provider name made only of invisible characters falls back to local or numbered name.
+        let mut custom = BTreeMap::new();
+        custom.insert("1".to_owned(), "Local\u{200B} Porch".to_owned());
+        assert_eq!(
+            resolve_preset_name(0, &preset("1", "\u{200B}\u{FEFF}"), Some(&custom)),
+            "Local Porch"
+        );
+        assert_eq!(
+            resolve_preset_name(1, &preset("2", "\u{202E}\n"), None),
+            i18n::ptz_preset_numbered(2)
+        );
+    }
+
+    #[test]
+    fn resolve_preset_source_distinguishes_camera_cloud_local_and_default() {
+        use camdeck_config::model::{CameraConfig, Config, Layout};
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::ids::{PresetKey, ProviderId};
+
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::resolve(Some(dir.path().join("data").into()), dir.path());
+        let lan_id = DeviceId::lan("cam-lan");
+        let cloud_id = DeviceId::new("bridge:imou:cam-cloud");
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            lan_id.clone(),
+            "LAN Cam",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        cfg.camera.push(CameraConfig::new(
+            cloud_id.clone(),
+            "Cloud Cam",
+            ProviderId::new("bridge:imou"),
+            PresetKey::new("generic"),
+            "",
+        ));
+        let mut st = AppState::new(&data, &cfg, Layout::default());
+        st.cloud_named_presets
+            .insert(lan_id.clone(), std::collections::HashSet::from([PresetId::new("2")]));
+
+        let mut local = BTreeMap::new();
+        local.insert("3".to_owned(), "Saved locally".to_owned());
+
+        assert_eq!(
+            resolve_preset_source(&st, &lan_id, &preset("1", "CameraName"), Some(&local)),
+            PresetSource::Camera
+        );
+        assert_eq!(
+            resolve_preset_source(&st, &lan_id, &preset("2", "EzvizCloud"), Some(&local)),
+            PresetSource::Cloud
+        );
+        assert_eq!(
+            resolve_preset_source(&st, &lan_id, &preset("3", ""), Some(&local)),
+            PresetSource::Local
+        );
+        assert_eq!(
+            resolve_preset_source(&st, &lan_id, &preset("4", ""), Some(&local)),
+            PresetSource::Default
+        );
+        assert_eq!(
+            resolve_preset_source(&st, &cloud_id, &preset("1", "ImouName"), None),
+            PresetSource::Cloud
+        );
+    }
+
+    #[test]
+    fn preset_schedule_summary_reports_active_paused_and_none() {
+        use camdeck_config::model::{
+            CameraConfig, CameraPresetSchedule, Config, Layout, PresetScheduleEntry, ScheduleTime,
+            Weekday,
+        };
+        use camdeck_config::paths::DataDir;
+        use camdeck_core::ids::{PresetKey, ProviderId};
+
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::resolve(Some(dir.path().join("data").into()), dir.path());
+        let id = DeviceId::lan("cam-1");
+        let mut cfg = Config::default();
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            "Cam",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+        cfg.preset_schedules.insert(
+            id.as_str().to_owned(),
+            CameraPresetSchedule {
+                enabled: true,
+                entries: vec![
+                    PresetScheduleEntry {
+                        time: ScheduleTime::new(7, 0).unwrap(),
+                        days: vec![Weekday::Mon, Weekday::Tue],
+                        preset: 1,
+                        enabled: true,
+                    },
+                    PresetScheduleEntry {
+                        time: ScheduleTime::new(17, 30).unwrap(),
+                        days: vec![Weekday::Fri],
+                        preset: 1,
+                        enabled: true,
+                    },
+                    PresetScheduleEntry {
+                        time: ScheduleTime::new(22, 0).unwrap(),
+                        days: vec![Weekday::Sun],
+                        preset: 2,
+                        enabled: false,
+                    },
+                ],
+            },
+        );
+        let st = AppState::new(&data, &cfg, Layout::default());
+
+        let s1 = preset_schedule_summary(&st, &id, &preset("1", "Gate"));
+        assert_eq!(s1.short, "07:00, 17:30");
+        assert!(s1.active);
+        assert!(s1.tooltip.as_deref().is_some_and(|t| t.contains("07:00")));
+
+        let s2 = preset_schedule_summary(&st, &id, &preset("2", "Yard"));
+        assert_eq!(s2.short, i18n::t(Key::PtzPresetSchedulePaused));
+        assert!(!s2.active);
+        assert!(s2.tooltip.as_deref().is_some_and(|t| t.contains("22:00")));
+
+        let s3 = preset_schedule_summary(&st, &id, &preset("3", "Porch"));
+        assert_eq!(s3.short, "—");
+        assert!(!s3.active);
+        assert!(s3.tooltip.is_none());
+    }
+
+    #[test]
+    fn preset_list_and_table_modes_navigate_with_arrows_and_goto_on_enter() {
+        for mode in [PresetViewMode::List, PresetViewMode::Table] {
+            let mut h = preset_picker_harness(false);
+            h.state_mut().state.settings.preset_view_mode = mode;
+            h.run();
+
+            h.get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+                .click();
+            h.run();
+
+            // Verify AccessKit semantics per mode.
+            match mode {
+                PresetViewMode::List => {
+                    let _ = h.get_by_role_and_label(Role::List, i18n::ptz_preset());
+                    assert!(h.get_by_role_and_label(Role::ListItem, "Gate").is_focused());
+                }
+                PresetViewMode::Table => {
+                    let _ = h.get_by_role_and_label(Role::Grid, i18n::ptz_preset());
+                    let headers: Vec<_> = h.query_all_by_role(Role::ColumnHeader).collect();
+                    assert_eq!(headers.len(), 5, "expected 5 column headers");
+                    assert!(h.get_by_role_and_label(Role::GridCell, "Gate").is_focused());
+                }
+                PresetViewMode::Cards => unreachable!(),
+            }
+
+            // ArrowDown moves focus from Gate -> Yard without emitting continuous PTZ Move.
+            h.state_mut().msgs.clear();
+            h.key_press(egui::Key::ArrowDown);
+            h.run();
+            assert!(
+                !h.state()
+                    .msgs
+                    .iter()
+                    .any(|m| matches!(m, Msg::Ptz(_, PtzCmd::Move(_)))),
+                "arrows inside open preset picker must never pan the camera ({mode:?})"
+            );
+            match mode {
+                PresetViewMode::List => {
+                    assert!(h.get_by_role_and_label(Role::ListItem, "Yard").is_focused());
+                }
+                PresetViewMode::Table => {
+                    assert!(h.get_by_role_and_label(Role::GridCell, "Yard").is_focused());
+                }
+                PresetViewMode::Cards => unreachable!(),
+            }
+
+            // Enter goes to Yard and closes the popup.
+            h.key_press(egui::Key::Enter);
+            h.run();
+            let id = h.state().id.clone();
+            assert!(
+                h.state().msgs.iter().any(|m| matches!(
+                    m,
+                    Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+                )),
+                "Enter must dispatch Goto(2) in {mode:?}: {:?}",
+                h.state().msgs
+            );
+            assert!(
+                !h.state().ptz.tiles[&id].presets_open,
+                "Enter must close the preset picker in {mode:?}"
+            );
+        }
     }
 }

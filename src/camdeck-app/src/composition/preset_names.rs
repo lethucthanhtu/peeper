@@ -6,11 +6,11 @@
 //! always stays. The cloud list is read-only, cached per twin for [`NAMES_TTL`] (also after an
 //! error, so a failing cloud is not asked again and again) and never read per frame.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use camdeck_core::ids::DeviceId;
+use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::traits::{Device, Preset};
 use tokio::sync::Mutex;
 
@@ -76,19 +76,30 @@ pub(super) struct NameSource {
     pub(super) cache: PresetNameCache,
 }
 
-/// `list` with the cloud names of `src` filled into its blank names. The cloud is not asked
-/// when there is no twin or every name is already set; on a cloud error `list` is unchanged.
-pub(super) async fn with_cloud_names(list: Vec<Preset>, src: Option<&NameSource>) -> Vec<Preset> {
+/// `list` with the cloud names of `src` filled into its blank names, plus the set of preset IDs
+/// whose name came from the cloud twin. The cloud is not asked when there is no twin or every
+/// name is already set; on a cloud error `list` is unchanged and the borrowed set is empty.
+pub(super) async fn with_cloud_names_tracked(
+    list: Vec<Preset>,
+    src: Option<&NameSource>,
+) -> (Vec<Preset>, HashSet<PresetId>) {
     let Some(src) = src else {
-        return list;
+        return (list, HashSet::new());
     };
     if list.iter().all(|p| !p.name.trim().is_empty()) {
-        return list;
+        return (list, HashSet::new());
     }
     match src.cache.names(&src.twin).await {
-        Some(cloud) => borrow_names(list, &cloud),
-        None => list,
+        Some(cloud) => borrow_names_tracked(list, &cloud),
+        None => (list, HashSet::new()),
     }
+}
+
+/// `list` with the cloud names of `src` filled into its blank names. The cloud is not asked
+/// when there is no twin or every name is already set; on a cloud error `list` is unchanged.
+#[cfg(test)]
+pub(super) async fn with_cloud_names(list: Vec<Preset>, src: Option<&NameSource>) -> Vec<Preset> {
+    with_cloud_names_tracked(list, src).await.0
 }
 
 /// The preset index both sides share: a decimal ONVIF token or EZVIZ cloud index.
@@ -97,8 +108,13 @@ fn index_of(p: &Preset) -> Option<u32> {
 }
 
 /// Fills each blank name in `lan` with the non-blank name of the `cloud` preset of the same
-/// index. A preset with a name, a non-numeric token or no cloud match stays as it is.
-pub(super) fn borrow_names(mut lan: Vec<Preset>, cloud: &[Preset]) -> Vec<Preset> {
+/// index, returning the updated list and the IDs whose names were borrowed from `cloud`.
+/// A preset with a name, a non-numeric token or no cloud match stays as it is.
+pub(super) fn borrow_names_tracked(
+    mut lan: Vec<Preset>,
+    cloud: &[Preset],
+) -> (Vec<Preset>, HashSet<PresetId>) {
+    let mut borrowed = HashSet::new();
     for p in &mut lan {
         if !p.name.trim().is_empty() {
             continue;
@@ -111,9 +127,15 @@ pub(super) fn borrow_names(mut lan: Vec<Preset>, cloud: &[Preset]) -> Vec<Preset
             .find(|c| index_of(c) == Some(index) && !c.name.trim().is_empty())
         {
             p.name.clone_from(&c.name);
+            borrowed.insert(p.id.clone());
         }
     }
-    lan
+    (lan, borrowed)
+}
+
+#[cfg(test)]
+pub(super) fn borrow_names(lan: Vec<Preset>, cloud: &[Preset]) -> Vec<Preset> {
+    borrow_names_tracked(lan, cloud).0
 }
 
 #[cfg(test)]
@@ -304,5 +326,22 @@ mod tests {
 
         let out = with_cloud_names(vec![preset("1", "")], None).await;
         assert_eq!(names(&out), [""]);
+    }
+
+    #[test]
+    fn borrow_names_tracked_marks_only_borrowed_ids() {
+        let lan = vec![
+            preset("1", "CameraName"),
+            preset("2", ""),
+            preset("3", ""),
+        ];
+        let cloud = [
+            preset("1", "CloudOne"),
+            preset("2", "CloudTwo"),
+            preset("3", "   "),
+        ];
+        let (out, borrowed) = borrow_names_tracked(lan, &cloud);
+        assert_eq!(names(&out), ["CameraName", "CloudTwo", ""]);
+        assert_eq!(borrowed, HashSet::from([PresetId::new("2")]));
     }
 }

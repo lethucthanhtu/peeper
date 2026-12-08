@@ -800,6 +800,69 @@ list_mode = {bad}
     }
 
     #[test]
+    fn ui_preset_view_mode_defaults_to_cards_roundtrips_and_unknown_value_falls_back() {
+        use crate::model::{PresetViewMode, ThemePref, UiConfig};
+
+        let (_t, s) = store();
+        // An old v1 config without the key migrates cleanly and defaults to Cards.
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 1
+
+[ui]
+theme = \"dark\"
+",
+        )
+        .unwrap();
+        let old = s.load_config();
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+        assert_eq!(old.value.ui.preset_view_mode, PresetViewMode::Cards);
+
+        for mode in [
+            PresetViewMode::Cards,
+            PresetViewMode::List,
+            PresetViewMode::Table,
+        ] {
+            let c = Config {
+                ui: UiConfig {
+                    preset_view_mode: mode,
+                    ..UiConfig::default()
+                },
+                ..Config::default()
+            };
+            s.save_config(&c).unwrap();
+            let loaded = s.load_config();
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.value.ui.preset_view_mode, mode);
+        }
+
+        // Unknown tokens and non-strings fall back to Cards and keep the rest of [ui].
+        for bad in ["\"grid\"", "5", "true", "[\"table\"]"] {
+            std::fs::write(
+                s.data_dir().config(),
+                format!(
+                    "version = 2
+
+[ui]
+theme = \"light\"
+preset_view_mode = {bad}
+"
+                ),
+            )
+            .unwrap();
+            let loaded = s.load_config();
+            assert!(loaded.warnings.is_empty(), "{bad}: {:?}", loaded.warnings);
+            assert!(loaded.backup.is_none(), "{bad}: config was set aside");
+            assert_eq!(
+                loaded.value.ui.preset_view_mode,
+                PresetViewMode::Cards,
+                "{bad}"
+            );
+            assert_eq!(loaded.value.ui.theme, ThemePref::Light, "{bad}");
+        }
+    }
+
+    #[test]
     fn ui_accent_that_is_not_a_string_falls_back_to_blue_and_keeps_the_rest() {
         use crate::model::{AccentPref, LanguagePref, ThemePref};
 

@@ -17,7 +17,8 @@ use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
     DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, ListMode, NotificationConfig,
-    PopupRect, PresetArea, ScheduleTime, SharperZoom, ShortcutsConfig, ThemePref, UpdatesConfig,
+    PopupRect, PresetArea, PresetViewMode, ScheduleTime, SharperZoom, ShortcutsConfig, ThemePref,
+    UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
@@ -277,6 +278,8 @@ pub struct SettingsView {
     pub start_minimized: bool,
     /// Camera sidebar display mode: rows or cards with a preview (ADR-0058).
     pub list_mode: ListMode,
+    /// PTZ preset picker display mode: thumbnail cards, compact list, or table.
+    pub preset_view_mode: PresetViewMode,
     pub decode: DecodeMode,
     /// Mute the talking tile's live audio while talk is on (half duplex, ADR-0054).
     pub mute_live_while_talking: bool,
@@ -644,6 +647,10 @@ pub enum Msg {
     SetAccent(AccentPref),
     /// Camera sidebar display mode, from the two toggles in the list header (ADR-0058).
     SetListMode(ListMode),
+    /// PTZ preset picker display mode, shared between the tile picker and schedule picker.
+    SetPresetViewMode(PresetViewMode),
+    /// Records which preset IDs of a LAN device borrowed their name from a cloud twin (ADR-0059).
+    PresetCloudNames(DeviceId, HashSet<PresetId>),
     SetSystemTitleBar(bool),
     SetPopupsOnTop(bool),
     SetCloseToTray(bool),
@@ -1185,6 +1192,8 @@ pub struct AppState {
     pub chosen: HashMap<DeviceId, StreamId>,
     /// PTZ presets per device, fetched when its tile goes live.
     pub presets: HashMap<DeviceId, Vec<Preset>>,
+    /// Preset IDs per LAN device whose names were borrowed from a linked cloud twin (ADR-0059).
+    pub cloud_named_presets: HashMap<DeviceId, HashSet<PresetId>>,
     /// Decoded preset preview thumbnails keyed by `(device, preset)` with a monotonic revision
     /// so the UI texture cache uploads refreshed frames cleanly (ADR-0056).
     pub preset_thumbs: HashMap<(DeviceId, PresetId), (u64, ThumbPixels)>,
@@ -1304,6 +1313,7 @@ impl AppState {
                 close_to_tray: config.ui.close_to_tray,
                 start_minimized: config.ui.start_minimized,
                 list_mode: config.ui.list_mode,
+                preset_view_mode: config.ui.preset_view_mode,
                 decode: config.media.decode,
                 mute_live_while_talking: config.media.mute_live_while_talking,
                 sharper_zoom: config.media.sharper_zoom,
@@ -1339,6 +1349,7 @@ impl AppState {
             },
             chosen: HashMap::new(),
             presets: HashMap::new(),
+            cloud_named_presets: HashMap::new(),
             preset_thumbs: HashMap::new(),
             preset_thumb_rev: 0,
             active_preset: HashMap::new(),
@@ -1416,6 +1427,7 @@ impl AppState {
         c.ui.theme = self.settings.theme;
         c.ui.accent = self.settings.accent;
         c.ui.list_mode = self.settings.list_mode;
+        c.ui.preset_view_mode = self.settings.preset_view_mode;
         c.ui.system_title_bar = self.settings.system_title_bar;
         c.ui.popups_on_top = self.settings.popups_on_top;
         c.ui.close_to_tray = self.settings.close_to_tray;
@@ -1458,6 +1470,14 @@ impl AppState {
 
     pub fn preset_names_for(&self, id: &DeviceId) -> Option<&BTreeMap<String, String>> {
         self.settings.preset_names.get(id.as_str())
+    }
+
+    /// Whether `preset`'s current display name on LAN device `id` was borrowed from its EZVIZ
+    /// cloud twin (ADR-0059 addendum).
+    pub fn is_cloud_named_preset(&self, id: &DeviceId, preset: &PresetId) -> bool {
+        self.cloud_named_presets
+            .get(id)
+            .is_some_and(|set| set.contains(preset))
     }
 
     /// Keeps decoded preview pixels in memory, newest revision wins; the oldest pictures go first
@@ -2457,6 +2477,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             *slot = cam.into();
             state.chosen.remove(&id);
             state.presets.remove(&id);
+            state.cloud_named_presets.remove(&id);
             state.preset_thumbs.retain(|(d, _), _| d != &id);
             state.talk.forget(&id);
             state.quick.forget(&id);
@@ -2550,6 +2571,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.tiles.remove(&id);
             state.chosen.remove(&id);
             state.presets.remove(&id);
+            state.cloud_named_presets.remove(&id);
             state.preset_thumbs.retain(|(d, _), _| d != &id);
             state.settings.preset_names.remove(id.as_str());
             state.settings.preset_areas.remove(id.as_str());
@@ -3150,6 +3172,23 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.list_mode = mode;
             vec![Effect::SaveConfig]
         }
+        Msg::SetPresetViewMode(mode) => {
+            if state.settings.preset_view_mode == mode {
+                return Vec::new();
+            }
+            state.settings.preset_view_mode = mode;
+            vec![Effect::SaveConfig]
+        }
+        Msg::PresetCloudNames(id, cloud_ids) => {
+            if state.camera(&id).is_some() {
+                if cloud_ids.is_empty() {
+                    state.cloud_named_presets.remove(&id);
+                } else {
+                    state.cloud_named_presets.insert(id, cloud_ids);
+                }
+            }
+            Vec::new()
+        }
         Msg::SetSystemTitleBar(use_system) => {
             state.settings.system_title_bar = use_system;
             vec![Effect::SaveConfig]
@@ -3427,6 +3466,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state
                 .preset_thumbs
                 .remove(&(device.clone(), preset.clone()));
+            if let Some(set) = state.cloud_named_presets.get_mut(&device) {
+                set.remove(&preset);
+            }
             match list {
                 Some(list) => {
                     state.presets.insert(device.clone(), list);
@@ -9358,6 +9400,23 @@ mod tests {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let back = AppState::new(&dir, &st.to_config(), Layout::default());
         assert_eq!(back.settings.list_mode, ListMode::Cards);
+    }
+
+    #[test]
+    fn preset_view_mode_defaults_to_cards_saves_once_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert_eq!(st.settings.preset_view_mode, PresetViewMode::Cards);
+        // Picking the mode already on screen saves nothing.
+        assert!(update(&mut st, Msg::SetPresetViewMode(PresetViewMode::Cards)).is_empty());
+        for mode in [PresetViewMode::List, PresetViewMode::Table] {
+            let fx = update(&mut st, Msg::SetPresetViewMode(mode));
+            assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+            assert_eq!(st.settings.preset_view_mode, mode);
+            assert_eq!(st.to_config().ui.preset_view_mode, mode);
+            let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+            let back = AppState::new(&dir, &st.to_config(), Layout::default());
+            assert_eq!(back.settings.preset_view_mode, mode);
+        }
     }
 
     #[test]

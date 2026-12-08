@@ -5050,6 +5050,285 @@ fn preset_thumbnail_picker_inline_rename_and_actions_work_via_accesskit() {
     }
 }
 
+/// PTZ preset positions view modes (Cards / List / Table): segmented mode toggle persists in
+/// config, List and Table render with full AccessKit semantics (List/ListItem and
+/// Grid/Row/ColumnHeader/GridCell), cloud/camera source and schedule columns show accurately,
+/// untrusted names strip invisible chars, and ArrowDown + Enter dispatches Goto on a fake PTZ.
+#[test]
+fn preset_view_modes_persist_render_list_and_table_and_keyboard_goto_works() {
+    use camdeck_config::model::{
+        CameraPresetSchedule, PresetScheduleEntry, PresetViewMode, ScheduleTime, Weekday,
+    };
+
+    let _restore = setup_english_dark();
+    for (mode, accent) in [
+        (ThemeMode::Dark, AccentPref::Blue),
+        (ThemeMode::Light, AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let env = Env::new();
+        let (mut state, id) = one_up_state(env.data_dir.root());
+        // Include an untrusted preset name with invisible/bidi chars + a cloud-borrowed name +
+        // a scheduled preset so Table columns are exercised end to end.
+        let _ = update(
+            &mut state,
+            Msg::PresetsLoaded(
+                id.clone(),
+                vec![
+                    Preset {
+                        id: PresetId::new("1"),
+                        name: "Driveway\u{200B}\u{202E} Main Entrance Very Long Camera Label"
+                            .into(),
+                        position: None,
+                    },
+                    Preset {
+                        id: PresetId::new("2"),
+                        name: "Porch".into(),
+                        position: None,
+                    },
+                ],
+            ),
+        );
+        let _ = update(
+            &mut state,
+            Msg::PresetCloudNames(id.clone(), std::collections::HashSet::from([PresetId::new("2")])),
+        );
+        let _ = update(
+            &mut state,
+            Msg::SavePresetSchedule {
+                device: id.clone(),
+                schedule: CameraPresetSchedule {
+                    enabled: true,
+                    entries: vec![PresetScheduleEntry {
+                        time: ScheduleTime::new(7, 0).expect("time"),
+                        days: vec![Weekday::Mon, Weekday::Wed],
+                        preset: 2,
+                        enabled: true,
+                    }],
+                },
+            },
+        );
+
+        let clean_first = "Driveway Main Entrance Very Long Camera Label";
+        let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+        harness.hover_at(egui::pos2(600.0, 360.0));
+        harness.run();
+
+        // Open preset picker: default mode is Cards.
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+            .click();
+        harness.run();
+        let cards_btn = i18n::t(Key::PtzPresetViewCards);
+        let list_btn = i18n::t(Key::PtzPresetViewList);
+        let table_btn = i18n::t(Key::PtzPresetViewTable);
+        assert_eq!(
+            harness
+                .get_by_role_and_label(Role::Button, cards_btn)
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+
+        // Toggle to List view and verify persistence + List/ListItem AccessKit + Go button.
+        harness.state_mut().msgs.clear();
+        harness
+            .get_by_role_and_label(Role::Button, list_btn)
+            .click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::SetPresetViewMode(PresetViewMode::List)))
+        );
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness.state().state.to_config().ui.preset_view_mode,
+            PresetViewMode::List
+        );
+        assert_eq!(
+            harness
+                .get_by_role_and_label(Role::Button, list_btn)
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+        let _ = harness.get_by_role_and_label(Role::List, i18n::ptz_preset());
+        let first_item = harness.get_by_role_and_label(Role::ListItem, clean_first);
+        assert!(
+            !first_item
+                .accesskit_node()
+                .label()
+                .unwrap_or_default()
+                .contains('\u{200B}'),
+            "invisible characters must be stripped from preset names"
+        );
+        let go_porch = i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetGo), "Porch");
+        let go_rect = harness
+            .get_by_role_and_label(Role::Button, &go_porch)
+            .rect();
+        assert!(
+            go_rect.width() >= 28.0 && go_rect.height() >= 28.0,
+            "Go button hit target too small: {go_rect:?}"
+        );
+
+        // Keyboard navigation in List: focus first item, ArrowDown -> Porch, Enter -> Goto(2).
+        first_item.focus();
+        harness.run();
+        harness.state_mut().msgs.clear();
+        harness.key_press(EguiKey::ArrowDown);
+        harness.run();
+        assert!(
+            !harness
+                .state()
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::Ptz(_, PtzCmd::Move(_)))),
+            "ArrowDown inside preset list must not pan camera"
+        );
+        assert!(
+            harness
+                .get_by_role_and_label(Role::ListItem, "Porch")
+                .is_focused()
+        );
+        harness.key_press(EguiKey::Enter);
+        harness.run();
+        assert!(
+            harness.state().msgs.iter().any(|m| matches!(
+                m,
+                Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+            )),
+            "Enter in List view must dispatch Goto(2) ({mode:?}/{accent:?})"
+        );
+        apply_msgs(&mut harness);
+        harness.run();
+
+        // Reopen picker and toggle to Table view: Grid semantics, 5 headers, Source + Schedule.
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+            .click();
+        harness.run();
+        harness.state_mut().msgs.clear();
+        harness
+            .get_by_role_and_label(Role::Button, table_btn)
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness.state().state.to_config().ui.preset_view_mode,
+            PresetViewMode::Table
+        );
+        let _ = harness.get_by_role_and_label(Role::Grid, i18n::ptz_preset());
+        for col in [
+            Key::PtzPresetColIndex,
+            Key::PtzPresetColName,
+            Key::PtzPresetColSource,
+            Key::PtzPresetColSchedule,
+            Key::PtzPresetColActions,
+        ] {
+            let _ = harness.get_by_role_and_label(Role::ColumnHeader, i18n::t(col));
+        }
+        let _ = harness.get_by_role_and_label(Role::GridCell, i18n::t(Key::PtzPresetSourceCamera));
+        let _ = harness.get_by_role_and_label(Role::GridCell, i18n::t(Key::PtzPresetSourceCloud));
+        let _ = harness.get_by_role_and_label(Role::GridCell, "07:00");
+
+        // Keyboard navigation in Table: focus first name cell, ArrowDown -> Porch, Enter -> Goto(2).
+        harness
+            .get_by_role_and_label(Role::GridCell, clean_first)
+            .focus();
+        harness.run();
+        harness.state_mut().msgs.clear();
+        harness.key_press(EguiKey::ArrowDown);
+        harness.run();
+        assert!(
+            harness
+                .get_by_role_and_label(Role::GridCell, "Porch")
+                .is_focused()
+        );
+        harness.key_press(EguiKey::Enter);
+        harness.run();
+        assert!(
+            harness.state().msgs.iter().any(|m| matches!(
+                m,
+                Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+            )),
+            "Enter in Table view must dispatch Goto(2) ({mode:?}/{accent:?})"
+        );
+    }
+}
+
+/// The preset schedule dialog shares the same persisted Cards / List / Table toggle and renders
+/// Table mode cleanly even inside a narrow schedule viewport.
+#[test]
+fn preset_schedule_picker_shares_view_mode_toggle_and_renders_table_narrow() {
+    use camdeck_config::model::PresetViewMode;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let mut mem = ScheduleEditorState::default();
+    mem.load(id.clone(), &state.preset_schedule_for(&id));
+    mem.add_row();
+    mem.rows[0].preset = 1;
+
+    struct NarrowSchedHs {
+        state: AppState,
+        device: DeviceId,
+        mem: ScheduleEditorState,
+    }
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(520.0, 560.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut NarrowSchedHs| {
+                let emitted = camdeck_app::ui::preset_schedule::show_body(
+                    ui,
+                    &hs.state,
+                    &hs.device,
+                    &mut hs.mem,
+                    Some((Weekday::Mon, 8 * 60)),
+                );
+                for m in emitted {
+                    let _ = update(&mut hs.state, m);
+                }
+            },
+            NarrowSchedHs {
+                state,
+                device: id,
+                mem,
+            },
+        );
+    harness.run_steps(2);
+
+    // Open the row's preset picker and switch to Table mode.
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PtzPresetViewTable))
+        .click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.settings.preset_view_mode,
+        PresetViewMode::Table
+    );
+    let _ = harness.get_by_role_and_label(Role::Grid, i18n::ptz_preset());
+    let _ = harness.get_by_role_and_label(Role::ColumnHeader, i18n::t(Key::PtzPresetColSource));
+
+    // Picking Porch in Table mode stores preset #2 on the schedule row.
+    harness
+        .get_by_role_and_label(Role::GridCell, "Porch")
+        .click();
+    harness.run();
+    assert_eq!(harness.state().mem.rows[0].preset, 2);
+}
+
 // =============================================================================================
 // Tile hover bar: one talk control, never under the PTZ pad (owner wave 6 item #2).
 // =============================================================================================
