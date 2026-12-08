@@ -456,6 +456,7 @@ pub fn show(
             &cam_name,
             tile_state,
             cam.pos,
+            cam.area_id.as_deref(),
             current_area_name,
             mem,
             &mut msgs,
@@ -1308,6 +1309,7 @@ fn show_camera_marker(
     cam_name: &str,
     tile_state: TileState,
     resolved_pos: MapPoint,
+    current_area_id: Option<&str>,
     area_name: Option<&str>,
     mem: &mut Map2dState,
     msgs: &mut Vec<Msg>,
@@ -1446,8 +1448,24 @@ fn show_camera_marker(
             } else {
                 KEY_STEP
             };
-            let next_pos = world_pos.translated(dx * step, dy * step);
-            let target_area = area_at_point(live_areas, next_pos).map(ToOwned::to_owned);
+            let candidate = world_pos.translated(dx * step, dy * step);
+            let hit_area = area_at_point(live_areas, candidate);
+            // An arrow move that would leave all areas stops at the current area's edge instead
+            // of silently unassigning the camera.
+            let target_area = match (current_area_id, hit_area) {
+                (_, Some(hit)) => Some(hit.to_owned()),
+                (Some(cur), None) => Some(cur.to_owned()),
+                (None, None) => None,
+            };
+            let next_pos = if let Some(ref tid) = target_area {
+                live_areas
+                    .iter()
+                    .find(|a| a.id == *tid)
+                    .map(|a| a.rect.clamp_point_inside(candidate))
+                    .unwrap_or(candidate)
+            } else {
+                candidate
+            };
             let target_name = target_area
                 .as_deref()
                 .and_then(|aid| area_names.get(aid).copied());

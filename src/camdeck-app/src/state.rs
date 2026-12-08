@@ -4556,13 +4556,24 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     area.cameras.retain(|c| !members.contains(c));
                 }
             }
+            let final_pos = if let Some(ref target_id) = area_id {
+                state
+                    .map_layout()
+                    .areas
+                    .into_iter()
+                    .find(|a| a.id == *target_id)
+                    .map(|a| a.rect.clamp_point_inside(clean_pos))
+                    .unwrap_or(clean_pos)
+            } else {
+                clean_pos
+            };
             for m in &members {
                 state.settings.map_cameras.remove(m.as_str());
             }
             state
                 .settings
                 .map_cameras
-                .insert(canonical.as_str().to_owned(), clean_pos);
+                .insert(canonical.as_str().to_owned(), final_pos);
             canonicalize_saved_areas(state);
             vec![Effect::SaveConfig]
         }
@@ -10181,5 +10192,33 @@ mod tests {
         let fx = update(&mut st, Msg::ResetMapLayout);
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert!(!st.has_custom_map_positions());
+
+        // MoveCameraOnMap clamps out-of-bounds coordinates strictly inside the target area.
+        let front_rect = st
+            .map_layout()
+            .areas
+            .into_iter()
+            .find(|ar| ar.id == "area:front")
+            .unwrap()
+            .rect;
+        update(
+            &mut st,
+            Msg::MoveCameraOnMap {
+                camera: b.clone(),
+                pos: MapPoint { x: 10.0, y: 10.0 },
+                area_id: Some("area:front".into()),
+            },
+        );
+        let clamped = st.settings.map_cameras[b.as_str()];
+        assert!(
+            front_rect.contains(clamped),
+            "camera moved into area:front must be clamped inside {:?}, got {:?}",
+            front_rect,
+            clamped
+        );
+        assert!(
+            clamped.y >= front_rect.y + camdeck_config::areas::MAP_AREA_HEADER_H - 1.0,
+            "clamped camera must sit below area header"
+        );
     }
 }
