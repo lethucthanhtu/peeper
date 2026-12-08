@@ -1,0 +1,196 @@
+# Sync service setup (owner guide)
+
+This guide is for the owner of the Peeper release. After it, you have a Supabase project with
+Google sign-in, a release build that signs in, and a checklist that proves it works.
+
+Users do none of this. They click **Sign in with Google** in a build that has the service switched
+on. The design and its reasons are in
+[ADR-0051](adr/0051-account-and-e2e-sync.md); the request contract is in
+[sync-backend.md](sync-backend.md).
+
+Never put a real project URL or key in a file in this repo. This guide uses placeholders:
+`<project-ref>` is the short id of your Supabase project, and `<anon-key>` is its public API key.
+
+## What you need
+
+- A Supabase account (the Free plan is enough).
+- A Google account that owns a Google Cloud project (a new one is fine).
+- Admin rights on the GitHub repository, to set repository variables.
+- The Supabase CLI, or the SQL editor in the Supabase dashboard, to apply the schema.
+
+## 1. Create the Supabase project
+
+1. In the Supabase dashboard, click **New project**. Pick an organisation, a name, a strong
+   database password and the region closest to most of your users.
+2. Wait until the project is ready. Open **Project Settings > General** and note the **Project
+   ID**. This is your `<project-ref>`. Your project URL is `https://<project-ref>.supabase.co`.
+3. Open **Project Settings > API Keys** and note the public **anon** key (shown as the publishable
+   key in newer projects). This is your `<anon-key>`. Do not copy the `service_role` or secret
+   key anywhere: Peeper never uses it.
+
+The anon key is public by design. It only names the project, and Row Level Security protects the
+data. It is still kept out of the repo and passed in at build time (step 5).
+
+## 2. Apply the schema
+
+The schema is `supabase/migrations/20261208000000_sync_init.sql`. Use one of these:
+
+- **Supabase CLI.** From the repo root, run `supabase link --project-ref <project-ref>` and then
+  `supabase db push`.
+- **SQL editor.** Open **SQL Editor > New query**, paste the whole file and click **Run**.
+
+You should see no error. Open **Table Editor**: the tables `devices`, `wrapped_keyrings`,
+`recovery`, `account_epoch`, `approval_requests` and `records` are there, each marked with Row
+Level Security. If a run stops with an error, fix the cause and run the file again on an empty
+project; the file is meant to be applied once.
+
+## 3. Set up Google sign-in
+
+Peeper signs in with Google only. You make a Google client, then give its id and secret to
+Supabase.
+
+### 3.1 The Google consent screen
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), select or create a project.
+2. Open **APIs & Services > OAuth consent screen** (shown as **Google Auth Platform** in newer
+   consoles). Choose user type **External**.
+3. Fill in the app name (for example "Peeper"), a support e-mail and a developer contact e-mail.
+4. Under scopes, add only `openid`, `.../auth/userinfo.email` and `.../auth/userinfo.profile`.
+   Peeper needs nothing more.
+5. While the app is in **Testing**, only the test users you list can sign in. Add yourself and
+   anyone who tries the build. To open sign-in to everyone, publish the app; because these scopes
+   are not sensitive, Google does not ask for a review.
+
+### 3.2 The Google OAuth client
+
+1. Open **APIs & Services > Credentials > Create credentials > OAuth client ID**.
+2. Choose the type **Web application**. Name it "Peeper Supabase".
+3. Under **Authorised redirect URIs**, add exactly:
+
+   ```text
+   https://<project-ref>.supabase.co/auth/v1/callback
+   ```
+
+   Do not add any `127.0.0.1` address here. Google talks to Supabase, and Supabase talks to the
+   app.
+4. Click **Create** and copy the **Client ID** and **Client secret**.
+
+### 3.3 Turn Google on in Supabase
+
+1. In the Supabase dashboard, open **Authentication > Sign In / Providers** and select
+   **Google**.
+2. Turn it on, paste the **Client ID** and **Client secret**, and click **Save**.
+3. On the same page, make sure the **Email** provider and every other provider are off, and that
+   new sign-ups are allowed (Google sign-in creates the account on first use).
+
+## 4. Allow the loopback redirect
+
+The desktop app waits for Google's answer on a local address with a random port
+(`http://127.0.0.1:<port>/auth/callback`). Supabase only redirects to addresses on its allow-list.
+
+1. Open **Authentication > URL Configuration**.
+2. Under **Redirect URLs**, add:
+
+   ```text
+   http://127.0.0.1:*/**
+   ```
+
+3. Leave **Site URL** as it is. Peeper does not use it.
+
+Supabase matches these entries as glob patterns. Confirm in the live check (below) that the
+wildcard port is accepted. If sign-in stops with a "redirect URL not allowed" message, replace the
+entry with a narrower one that your Supabase version accepts, such as
+`http://127.0.0.1:*/auth/callback`, and check again. Do not widen it to a host you do not control.
+
+Android and iOS sign-in is not built yet. When it is, you add their redirect schemes here too.
+
+## 5. Give the release build its two values
+
+A build has sync only if it was compiled with both `PEEPER_SYNC_URL` and `PEEPER_SYNC_ANON_KEY`.
+An empty value counts as unset.
+
+The release workflow (`.github/workflows/release.yml`) reads them from GitHub Actions **repository
+variables** and passes them to the Windows build. If a variable does not exist, the build gets an
+empty value and ships without sync.
+
+1. In the GitHub repository, open **Settings > Secrets and variables > Actions > Variables**.
+2. Click **New repository variable** and add:
+
+   | Name | Value |
+   |------|-------|
+   | `PEEPER_SYNC_URL` | `https://<project-ref>.supabase.co` |
+   | `PEEPER_SYNC_ANON_KEY` | `<anon-key>` |
+
+3. Use **Variables**, not **Secrets**. The anon key is public, and a variable keeps the value
+   visible to you in the workflow settings. A secret would be masked in logs without making the
+   shipped binary any safer.
+
+The URL must start with `https://`. The next tagged release is compiled with sync on.
+
+## 6. Set up a development build
+
+A debug build, and only a debug build, also reads the two names from the environment when it
+starts, and they override the compiled values. A release build ignores the environment.
+
+```powershell
+$env:PEEPER_SYNC_URL = "https://<project-ref>.supabase.co"
+$env:PEEPER_SYNC_ANON_KEY = "<anon-key>"
+. scripts\env.ps1
+& "$env:CARGO_TARGET_DIR\debug\peeper.exe"
+```
+
+Use your own values in your own shell. Do not save them in a script or file that you commit. To
+compile the values into a local release build instead, set the same two variables before you run
+`scripts\package.ps1`. More on the developer side is in
+[development.md](development.md#sync-service-optional).
+
+## 7. Live check
+
+Run this after step 5 or 6 on a real PC with a Google test user. Every line should pass.
+
+- [ ] **Settings > Accounts & bridges > Peeper account** shows **Sign in with Google**, not
+      "Sign-in is not available in this version".
+- [ ] Clicking it opens the default browser on a Google page, and the address bar shows a
+      `https://<project-ref>.supabase.co/auth/v1/authorize` or Google address.
+- [ ] After you choose the account, the browser shows the "you can close this tab" page, with no
+      "redirect URL not allowed" error. This proves the loopback allow-list (step 4).
+- [ ] Peeper shows **Signed in as** your e-mail address.
+- [ ] On the first device, Peeper shows **Your recovery code** once. After **I saved it**, the group
+      says "Connected. Keys are set up; cameras and settings don't sync yet."
+- [ ] In the Supabase **Table Editor**, `devices`, `wrapped_keyrings` and `account_epoch` each have
+      one row for your user, and `recovery` has one row. `records` is empty: record sync is not
+      built yet.
+- [ ] **Sync now** ends in the "keys only" state, with no error.
+- [ ] Close and start Peeper again. It shows **Signed in as** your e-mail address without asking
+      you to sign in.
+- [ ] Click **Sign out**. The button changes back to **Sign in with Google**. In Windows
+      **Credential Manager > Windows Credentials**, the entry `camdeck-sync/auth/session` is gone.
+- [ ] Click **Sign in with Google**, then **Cancel sign-in**. Peeper returns to signed out. If you
+      finish the Google page afterwards, the browser cannot reach Peeper and shows a connection
+      error; that is correct.
+- [ ] Sign in with a second Google account that is not a test user (while the app is in Testing).
+      Google refuses it.
+- [ ] Row Level Security: in the Supabase SQL editor, run `select count(*) from public.devices;`
+      as the `anon` role (**Role** selector, or `set role anon;`). It must fail with a permission
+      error, not return rows.
+
+## Troubleshooting
+
+| What you see | Cause and fix |
+|--------------|---------------|
+| Settings says "Sign-in is not available in this version". | The build has no URL or key, or the URL is not `https`. Check the two repository variables, then build again. A release build ignores environment variables. |
+| The browser shows "redirect URL not allowed" or goes to the Site URL. | The loopback is not on the allow-list. See step 4. |
+| Google shows "Error 400: redirect_uri_mismatch". | The Google client's redirect URI is not exactly `https://<project-ref>.supabase.co/auth/v1/callback`. See step 3.2. |
+| Google shows "Access blocked: app has not completed verification" or "403: access_denied". | The consent screen is in Testing and your account is not a test user. Add it, or publish the app. |
+| Peeper says "no connection". | A Free project that has been idle for about a week is paused. Open the dashboard and restore it. |
+| Peeper signs you out at the next start. | The refresh token was refused, for example because you revoked access in your Google account or removed the user in Supabase. Sign in again. |
+
+## Keeping the project healthy
+
+- A Free project pauses after about a week without activity. Restoring it from the dashboard
+  keeps the data. A keep-alive request or the paid plan avoids the pause; both are your choice.
+- The schema is changed only through new files in `supabase/migrations/`. Never edit a deployed
+  file; add a new one.
+- If you think the anon key was misused, replace it in **Project Settings > API Keys** (the
+  dashboard decides which rotation options your project has), update the repository variable and
+  release again. Builds with the old key stop signing in.

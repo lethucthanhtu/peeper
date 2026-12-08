@@ -133,6 +133,8 @@ jobs:
     env:
       CAMDECK_TOOLS: ${{ github.workspace }}\tools
       CAMDECK_WIX: ${{ github.workspace }}\.wix
+      PEEPER_SYNC_URL: ${{ vars.PEEPER_SYNC_URL || '' }}
+      PEEPER_SYNC_ANON_KEY: ${{ vars.PEEPER_SYNC_ANON_KEY || '' }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
