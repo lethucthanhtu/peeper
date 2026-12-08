@@ -3,6 +3,10 @@
 //! Each file carries `version`. Load runs the chain `migrate_v1_to_v2`, … up to [`CURRENT`]
 //! (arch §6.1). A missing `version` means [`CURRENT`].
 
+/// Current on-disk schema version for `config.toml` and `layout.toml`.
+///
+/// Keep migration steps below strictly additive and ordered (`v1 -> v2`, then future
+/// `v2 -> v3`, e.g. for sync) so later lanes can append their own step without rewriting v1 -> v2.
 pub const CURRENT: u32 = 2;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -26,11 +30,11 @@ pub fn version_of(value: &toml::Table) -> Result<u32, MigrateError> {
     }
 }
 
-/// Migrates a v1 config or layout table to v2 (ADR-0060 addendum: 2D area sketch map layout).
+/// Step v1 -> v2 (ADR-0060 addendum: 2D area sketch map layout).
 ///
-/// All v1 keys (`camera`, `areas`, `ui`, `pages`, etc.) are preserved losslessly; the new v2
-/// `areas[*].map_rect` and `map_cameras` fields are optional and default to deterministic
-/// auto-layout until the user drags or resizes an item on the map.
+/// Minimal version bump only: all v1 keys (`camera`, `areas`, `ui`, `pages`, etc.) remain valid
+/// unchanged, while the optional v2 `areas[*].map_rect` and `map_cameras` fields default to
+/// deterministic auto-layout when absent.
 fn migrate_v1_to_v2(mut value: toml::Table) -> toml::Table {
     value.insert("version".into(), toml::Value::Integer(2));
     value
@@ -41,6 +45,7 @@ pub fn migrate(mut value: toml::Table) -> Result<toml::Table, MigrateError> {
     if version > CURRENT {
         return Err(MigrateError::Newer(version));
     }
+    // Sequential migration chain: add future steps (e.g. `if version <= 2 { ... }`) below.
     if version <= 1 {
         value = migrate_v1_to_v2(value);
     }

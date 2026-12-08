@@ -103,11 +103,12 @@ Unassigned canonical cameras (with linked LAN + cloud twins collapsed so signals
 1. **Saved legacy group (`SuggestionReason::LegacyGroup`)**: ≥2 unassigned cameras sharing a non-empty legacy `[[camera]] group` label (case-insensitive).
 2. **Camera name prefix (`SuggestionReason::CameraName`)**: ADR-0060 longest shared valid place-word prefix (e.g. `"Garden 1"` + `"Garden 2"` → `"Garden"`), with Vietnamese diacritic support and generic camera/vendor words stripped.
 3. **Same private local network (`SuggestionReason::LocalNetwork`)**: ≥2 remaining unassigned cameras sharing the same private/link-local LAN subnet (RFC 1918 / link-local IPv4 `/24`, ULA / link-local IPv6 `/64`; excluding loopback, public IPs, hostnames, and RFC 5737 test ranges). The raw subnet/IP is used only as an opaque bucket key and is **never shown in UI or logs**; the suggested name is `"Local network"` (disambiguated as `"Local network 2"`, … if needed).
-4. **Same cloud account / home (`SuggestionReason::SharedAccount`)**: ≥2 remaining unassigned cameras on the same configured bridge/account. Email addresses and raw account IDs are **never shown in suggested names**; the suggested name uses a friendly provider label (e.g. `"EZVIZ home"`).
+4. **Same cloud account / home (`SuggestionReason::SharedAccount`)**: ≥2 remaining unassigned cameras on the same configured bridge account. When a bridge has one account, the suggested name uses a friendly provider label (e.g. `"EZVIZ home"`). When a bridge has **multiple accounts**, cameras are matched per account via local `credential_refs` / `username` and grouped separately under neutral numbered labels (e.g. `"EZVIZ account 1"`, `"EZVIZ account 2"`) so cameras from different accounts are never merged; cameras whose owning account cannot be determined unambiguously are skipped. Email addresses and raw account IDs are **never shown in suggested names**.
 
 ### 2. Config schema v2 and 2D sketch map persistence (`camdeck-config`)
 
-- **Schema version bump (`migrate::CURRENT = 2`)**: `migrate::migrate` runs `migrate_v1_to_v2` on `version = 1` config and layout files, updating `version` to `2` while preserving every existing v1 field (`[[camera]]`, `[[areas]]`, `pages`, etc.) losslessly with zero unknown-key warnings. Files with `version > 2` continue to open read-only.
+- **Schema version bump (`migrate::CURRENT = 2`)**: `migrate::migrate` runs the minimal, sequential `migrate_v1_to_v2` step on `version = 1` config and layout files, updating `version` to `2` while preserving every existing v1 field (`[[camera]]`, `[[areas]]`, `pages`, etc.) losslessly with zero unknown-key warnings (and leaving the chain clean for future `v2 -> v3` steps such as sync).
+  - **Downgrade / older-version behaviour**: if an older Peeper build (supporting only schema v1) opens a v2 `config.toml` or `layout.toml`, it follows the existing `MigrateError::Newer` contract from `store.rs`: it detects `version = 2 > 1`, parses known fields best-effort so cameras and existing settings still load, logs a warning, and opens the file **read-only** (`SaveError::ReadOnly`), refusing to overwrite or corrupt it. Likewise, this build opens `version > 2` files read-only.
 - **Persisted 2D map coordinates** (in resolution-independent logical world units `1000 × 650`):
   - `Area.map_rect: Option<MapRect>` (`{ x, y, w, h }`, omitted when absent) stores an area's custom position and size.
   - `Config.map_cameras: BTreeMap<String, MapPoint>` (`device_id -> { x, y }`, omitted when empty, deserialized via `lenient_map_cameras` logging only numeric entry indices) stores custom camera marker positions.
@@ -116,7 +117,7 @@ Unassigned canonical cameras (with linked LAN + cloud twins collapsed so signals
 - **Twin and mutation invariants**:
   - Moving an area (`Msg::MoveArea`) shifts saved member camera markers by the same delta and clamps them inside the area.
   - Resizing an area (`Msg::ResizeArea`) clamps saved member camera markers inside the new bounds.
-  - Dragging or arrow-moving a camera (`Msg::MoveCameraOnMap`) atomically updates both its saved `MapPoint` and its area membership (`Some(area_id)` when dropped inside an area, `None` when dropped outside all areas).
+  - Dragging a camera (`Msg::MoveCameraOnMap`) atomically updates both its saved `MapPoint` (clamped strictly inside its target area when assigned) and its area membership (`Some(area_id)` when dropped inside an area, `None` when dropped outside all areas). Keyboard arrow moves inside an area stop cleanly at the area edge and never silently unassign the camera.
   - Removing a camera (`Msg::RemoveCamera`) hands its saved `map_cameras` entry to any surviving linked twin.
   - Reassigning a camera via Settings/sidebar or deleting its area clears its stale `map_cameras` entry so it auto-places cleanly in its new region or the unassigned band.
 
@@ -126,10 +127,11 @@ Unassigned canonical cameras (with linked LAN + cloud twins collapsed so signals
 - **Visual design & accessibility**: Follows `docs/design/ui-dna.md` and `DESIGN.md` with palette tokens only (three-surface elevation `bg_panel` canvas → `bg_card` area regions → `bg_raised` camera markers; `accent_soft` + 2 px `accent` highlight for drop targets and focus; Not-Colour-Alone camera status indicators; zero idle repaints). Supports Dark, Light, and all 8 accent presets.
 - **Pointer and full keyboard parity**:
   - Click a camera marker (or press `Enter` / `Space` when focused) to close the map, place the camera if unplaced, and open it in focus view (`Msg::OpenCameraFromMap`).
-  - Drag a camera marker to move it within or across areas, or use `Arrow` keys (`Shift+Arrow` fine step, `Ctrl+Arrow` coarse jump across areas).
-  - Drag an area header to move the area, drag the bottom-right corner handle to resize it, or focus the area and use `Arrow` keys to move and `Shift+Arrow` to resize (or focus the resize handle and use `Arrow` keys).
-  - Rename an area inline via its **Edit** button, double-clicking the area header, or pressing `F2` while focused (`Enter` saves, `Esc` cancels without closing the map).
-  - Every region, resize handle, and camera marker exposes AccessKit `Role::Button`, unique names, keyboard usage descriptions, and a polite live status region announcing moves, resizes, and renames.
+  - Drag a camera marker to move it within or across areas, or focus it and use `Arrow` keys (`Shift+Arrow` fine step, `Ctrl+Arrow` coarse jump across areas; arrow moves lock focus so arrows never jump focus away, and stop at the current area edge instead of silently unassigning).
+  - Drag an area header to move the area, drag the bottom-right corner handle to resize it, or focus the area and use `Arrow` keys to move and `Shift+Arrow` to resize (or focus the `Role::Splitter` resize handle and use `Arrow` keys).
+  - Rename an area inline via its **Edit** button, double-clicking the area header, or pressing `Enter`, `Space`, or `F2` while focused (`Enter` saves, `Esc` cancels without closing the map; validation errors appear in an assertive live label strip below the canvas where markers cannot cover it).
+  - Pressing `Esc` while idle closes the map and returns keyboard focus to the sidebar **Area map** button.
+  - Every area header (`Role::Button`), resize handle (`Role::Splitter` with keyboard/drag description), and camera marker (`Role::Button`) exposes unique AccessKit names and descriptions, paired with an always-mounted polite `Role::Status` live region that re-announces repeated identical moves and clears after announcement.
 
 ### Future options (out of scope here)
 

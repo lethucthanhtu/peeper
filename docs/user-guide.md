@@ -983,12 +983,16 @@ Open the 2D sketch map from the **Area map** button at the top of the sidebar ar
   bar to move the area (its cameras move with it), drag the bottom-right corner handle to resize
   the area, and click the pencil icon (or double-click the title) to rename an area inline.
 - **Arrange with the keyboard:** Focus a camera marker and press the `Arrow` keys (`Shift+Arrow`
-  for small steps, `Ctrl+Arrow` for larger jumps across areas) to move it, or `Enter` to open it.
-  Focus an area region and use `Arrow` keys to move it, `Shift+Arrow` to resize it, or `F2` to
-  rename it inline (`Enter` saves, `Esc` cancels without closing the map).
+  for small steps, `Ctrl+Arrow` for larger jumps across areas) to move it (arrow moves stop at the
+  area edge and never silently unassign a camera), or `Enter` to open it. Focus an area region and
+  use `Arrow` keys to move it, `Shift+Arrow` to resize it, or `Enter`, `Space`, or `F2` to rename it
+  inline (`Enter` saves, `Esc` cancels without closing the map).
 - **Persistence and reset:** Area sizes and camera positions are saved automatically in
-  `config.toml`. Click **Auto-arrange** to return all areas and cameras to the automatic layout.
-  Click **Back to grid** (or the **Grid** rail button, or press `Esc`) to return to the camera grid.
+  `config.toml` (schema v2; if you ever open a v2 config with an older Peeper build, that older
+  build loads your cameras best-effort and opens the file read-only without overwriting it). Click
+  **Auto-arrange** to return all areas and cameras to the automatic layout. Click **Back to grid**
+  (or the **Grid** rail button, or press `Esc`, which returns focus to **Area map** in the sidebar)
+  to return to the camera grid.
 
 ### Sharper zoom
 
