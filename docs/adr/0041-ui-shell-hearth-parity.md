@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-04
 - Builds on: ADR-0033 (Hearth redesign), ADR-0034 (Eco mode)
+- Superseded in part by: ADR-0058 (rail and list)
 
 ## Context
 
@@ -37,6 +38,8 @@ the mockup" for the rest.
    not a Tab stop. The list has a "Your home" title, a `Ctrl K` key cap in the search and a
    full-width **Add camera** button under a line at the bottom, as in the mockup's `.sf` footer.
    That button is the mockup's cream secondary button (`.btn.sec`), not the accent.
+   *(Update: ADR-0058 adds provider buttons to the rail, a provider filter above the list and a
+   Card view for the camera rows. The 0.5.14 bridge rows under the cameras are gone.)*
 4. **Camera groups.** Each camera has an optional `group` in `config.toml` (an empty value is
    not written). The list shows ungrouped cameras first, then one header per group in name
    order, in capitals with the count right after the name, as in the mockup's "TRONG NHÀ 4". A

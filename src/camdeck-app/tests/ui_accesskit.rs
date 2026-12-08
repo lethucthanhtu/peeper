@@ -18,7 +18,7 @@ use camdeck_app::ui::modal::{self, ModalSpec, PopupManager};
 use camdeck_app::ui::settings::{SettingsSection, SettingsState};
 use camdeck_app::ui::theme::{self, ThemeMode};
 use camdeck_app::ui::{DialogContext, TileSource};
-use camdeck_config::model::{CameraConfig, Config, Layout, Weekday};
+use camdeck_config::model::{AccentPref, CameraConfig, Config, Layout, Weekday};
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::caps::Capabilities;
@@ -46,6 +46,7 @@ impl Drop for RestoreGlobals {
     fn drop(&mut self) {
         i18n::set_lang(Lang::Vi);
         theme::set_mode(ThemeMode::Dark);
+        theme::set_accent(AccentPref::default());
     }
 }
 
@@ -71,10 +72,15 @@ fn a_test_holds_the_globals_lock_until_it_has_restored_them() {
         GLOBALS.try_lock(),
         Err(std::sync::TryLockError::WouldBlock)
     ));
+    theme::set_accent(AccentPref::Rose);
     drop(restore);
-    // Released, and the language is back to the default before anyone else can take it.
-    let _held = GLOBALS.try_lock().expect("released on drop");
+    // Released, and the globals are back to the defaults before anyone else can take it. Wait
+    // for the lock rather than `try_lock`: a test already waiting on it may take it first, and
+    // it restores the same defaults when it lets go.
+    let _held = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(i18n::current(), Lang::Vi);
+    assert_eq!(theme::current_mode(), ThemeMode::Dark);
+    assert_eq!(theme::current_accent(), AccentPref::default());
 }
 
 /// A folder path that the settings accept: absolute and on a drive that is neither C: nor
@@ -641,6 +647,217 @@ fn preset_schedule_row_controls_work_via_accesskit() {
     assert_eq!(harness.state().mem.rows.len(), 1);
 }
 
+/// A schedule dialog on `state`'s camera `id`, with one row that stores preset `stored`.
+struct SchedHs {
+    state: AppState,
+    device: DeviceId,
+    mem: ScheduleEditorState,
+}
+
+fn schedule_picker_harness(
+    state: AppState,
+    id: &DeviceId,
+    stored: u16,
+) -> Harness<'static, SchedHs> {
+    let mut mem = ScheduleEditorState::default();
+    mem.load(id.clone(), &state.preset_schedule_for(id));
+    mem.add_row();
+    mem.rows[0].preset = stored;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(880.0, 600.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut SchedHs| {
+                let _ = camdeck_app::ui::preset_schedule::show_body(
+                    ui,
+                    &hs.state,
+                    &hs.device,
+                    &mut hs.mem,
+                    Some((Weekday::Mon, 8 * 60)),
+                );
+            },
+            SchedHs {
+                state,
+                device: id.clone(),
+                mem,
+            },
+        );
+    harness.run_steps(2);
+    harness
+}
+
+fn picker_value(harness: &Harness<'_, SchedHs>) -> Option<String> {
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .accesskit_node()
+        .value()
+}
+
+#[test]
+fn preset_schedule_picks_a_preset_by_name_and_stores_its_id() {
+    let _restore = setup_english_dark();
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        theme::set_mode(mode);
+        let home = tempfile::tempdir().expect("tempdir");
+        let (state, id) = state_with_camera(home.path());
+        let mut harness = schedule_picker_harness(state, &id, 1);
+        harness.check_accessibility();
+        assert_eq!(picker_value(&harness).as_deref(), Some("#1 Driveway"));
+
+        // Open the picker and pick "Porch" by its name: the row stores Porch's id, 2.
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+            .click();
+        harness.run_steps(3);
+        harness.check_accessibility();
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, "Driveway")
+                .is_some(),
+            "every preset is offered by name ({mode:?})"
+        );
+        harness.get_by_role_and_label(Role::Button, "Porch").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().mem.rows[0].preset, 2, "{mode:?}");
+        assert_eq!(picker_value(&harness).as_deref(), Some("#2 Porch"));
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, "Porch")
+                .is_none(),
+            "picking closes the popup ({mode:?})"
+        );
+    }
+}
+
+#[test]
+fn preset_schedule_picker_works_from_the_keyboard() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let mut harness = schedule_picker_harness(state, &id, 1);
+
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .focus();
+    harness.run_steps(2);
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(3);
+    let picker = harness.get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset));
+    assert_eq!(picker.accesskit_node().data().is_expanded(), Some(true));
+    // Opening puts focus on the stored preset; Tab moves to the next card, Enter picks it.
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Driveway")
+            .is_focused(),
+        "focus lands on the stored preset (focused={:?})",
+        harness.ctx.memory(|m| m.focused())
+    );
+    harness.key_press(EguiKey::Tab);
+    harness.run_steps(2);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Porch")
+            .is_focused()
+    );
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(3);
+    assert_eq!(harness.state().mem.rows[0].preset, 2);
+    let picker = harness.get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset));
+    assert!(
+        picker.is_focused(),
+        "focus returns to the picker after a pick"
+    );
+    assert_eq!(picker.accesskit_node().data().is_expanded(), Some(false));
+}
+
+#[test]
+fn preset_schedule_flags_a_preset_the_camera_no_longer_has() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let mut harness = schedule_picker_harness(state, &id, 7);
+    harness.check_accessibility();
+
+    let missing = format!("#7 {}", i18n::t(Key::PresetScheduleMissingPreset));
+    assert_eq!(picker_value(&harness).as_deref(), Some(missing.as_str()));
+    let hint = i18n::t(Key::PresetScheduleMissingPresetHint);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some(hint)
+    );
+    assert_eq!(
+        harness.get_by_label(hint).accesskit_node().live(),
+        Live::Polite
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleRunNow))
+            .accesskit_node()
+            .is_disabled(),
+        "Run now cannot go to a missing preset"
+    );
+    // The stored id is kept until the user picks another one.
+    assert_eq!(harness.state().mem.rows[0].preset, 7);
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .click();
+    harness.run_steps(3);
+    harness
+        .get_by_role_and_label(Role::Button, "Driveway")
+        .click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().mem.rows[0].preset, 1);
+    assert!(harness.query_by_label(hint).is_none());
+}
+
+#[test]
+fn preset_schedule_names_an_unnamed_preset_by_its_number() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (mut state, id) = state_with_camera(home.path());
+    // Listed first, but it is preset 3: the fallback names the number, not the list position.
+    let _ = update(
+        &mut state,
+        Msg::PresetsLoaded(
+            id.clone(),
+            vec![
+                Preset {
+                    id: PresetId::new("3"),
+                    name: String::new(),
+                    position: None,
+                },
+                Preset {
+                    id: PresetId::new("1"),
+                    name: "Driveway".into(),
+                    position: None,
+                },
+            ],
+        ),
+    );
+    let mut harness = schedule_picker_harness(state, &id, 3);
+    let unnamed = i18n::ptz_preset_numbered(3);
+    assert_eq!(picker_value(&harness), Some(format!("#3 {unnamed}")));
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .click();
+    harness.run_steps(3);
+    harness.check_accessibility();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &unnamed)
+            .is_some()
+    );
+    harness
+        .get_by_role_and_label(Role::Button, "Driveway")
+        .click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().mem.rows[0].preset, 1);
+}
+
 #[test]
 fn preset_schedule_weekday_buttons_size_spacing_keyboard_and_accesskit() {
     use camdeck_app::ui::theme::{size, space};
@@ -970,7 +1187,7 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
     assert!(time_input.is_focused(), "Add schedule must focus Time");
 
     // Wide single-line row controls sit strictly left-to-right matching Tab order:
-    // Toggle < Time < Monday < Sunday < Run now < Remove.
+    // Toggle < Time < Preset < Monday < Sunday < Run now < Remove.
     let toggle_x = harness
         .get_by_role_and_label(Role::Switch, i18n::t(Key::PresetScheduleRowEnabled))
         .rect()
@@ -978,6 +1195,11 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
         .x;
     let time_x = harness
         .get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime))
+        .rect()
+        .center()
+        .x;
+    let preset_x = harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
         .rect()
         .center()
         .x;
@@ -1002,9 +1224,14 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
         .center()
         .x;
     assert!(
-        toggle_x < time_x && time_x < mon_x && mon_x < sun_x && sun_x < run_x && run_x < remove_x,
+        toggle_x < time_x
+            && time_x < preset_x
+            && preset_x < mon_x
+            && mon_x < sun_x
+            && sun_x < run_x
+            && run_x < remove_x,
         "row controls must be strictly left-to-right: {:?}",
-        [toggle_x, time_x, mon_x, sun_x, run_x, remove_x]
+        [toggle_x, time_x, preset_x, mon_x, sun_x, run_x, remove_x]
     );
 
     // Invalid time emits a Live::Polite validation label, and pressing Enter keeps focus on the
@@ -4065,6 +4292,7 @@ fn every_separator_in_the_tile_more_menu_has_the_same_width() {
     use camdeck_app::ui::theme::size;
     use camdeck_core::caps::NightVisionMode;
 
+    let _restore = setup_english_dark();
     let home = tempfile::tempdir().expect("tempdir");
     let (state, id) = state_with_camera(home.path());
     let more = MoreMenu {
@@ -4372,7 +4600,6 @@ fn playback_failed_card_orders_secondary_before_primary() {
 fn preset_thumbnail_picker_inline_rename_and_actions_work_via_accesskit() {
     use camdeck_app::state::ThumbPixels;
     use camdeck_app::ui::theme::{self, ThemeMode};
-    use camdeck_config::model::AccentPref;
 
     let _restore = setup_english_dark();
     for (mode, accent) in [
@@ -4589,4 +4816,379 @@ fn the_focus_view_shows_one_talk_control_that_nothing_covers() {
         overlaps.is_empty(),
         "the talk control is covered by {overlaps:?}"
     );
+}
+
+/// Whether the rail button whose name starts with `prefix` is announced as toggled on.
+fn rail_toggled(harness: &Harness<'_, WindowHs>, prefix: &str) -> bool {
+    let nodes: Vec<_> = harness
+        .query_all_by_role(Role::Button)
+        .filter(|n| {
+            n.accesskit_node()
+                .label()
+                .is_some_and(|l| l.starts_with(prefix))
+        })
+        .collect();
+    assert_eq!(nodes.len(), 1, "one rail button named {prefix}…");
+    nodes[0].accesskit_node().toggled() == Some(Toggled::True)
+}
+
+#[test]
+fn a_rail_provider_is_a_named_toggle_that_filters_the_camera_list() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+    let lan = i18n::t(Key::SideLanName);
+    let all = i18n::t(Key::SideAllCameras);
+    let _ = harness.get_by_role_and_label(Role::Button, all);
+    assert!(!rail_toggled(&harness, &format!("{lan}, ")));
+    assert!(
+        harness
+            .query_by_label(&i18n::side_filter_showing(lan))
+            .is_none()
+    );
+
+    harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .is_some_and(|l| l.starts_with(&format!("{lan}, ")))
+        })
+        .expect("the LAN provider in the rail")
+        .click();
+    harness.run();
+    assert!(
+        rail_toggled(&harness, &format!("{lan}, ")),
+        "the filtered provider is on"
+    );
+    let _ = harness.get_by_label(&i18n::side_filter_showing(lan));
+
+    harness.get_by_role_and_label(Role::Button, all).click();
+    harness.run();
+    assert!(
+        !rail_toggled(&harness, &format!("{lan}, ")),
+        "All cameras clears it"
+    );
+    assert!(
+        harness
+            .query_by_label(&i18n::side_filter_showing(lan))
+            .is_none()
+    );
+}
+
+#[test]
+fn the_list_header_view_toggles_are_named_and_persist_the_mode() {
+    use camdeck_config::model::ListMode;
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+    let list = i18n::t(Key::ListViewList);
+    let cards = i18n::t(Key::ListViewCards);
+    let toggled = |h: &Harness<'_, WindowHs>, name: &str| {
+        h.get_by_role_and_label(Role::Button, name)
+            .accesskit_node()
+            .toggled()
+            == Some(Toggled::True)
+    };
+    assert!(toggled(&harness, list) && !toggled(&harness, cards));
+
+    harness.get_by_role_and_label(Role::Button, cards).click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::SetListMode(ListMode::Cards)))
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+    assert_eq!(harness.state().state.settings.list_mode, ListMode::Cards);
+    assert_eq!(
+        harness.state().state.to_config().ui.list_mode,
+        ListMode::Cards
+    );
+    assert!(toggled(&harness, cards) && !toggled(&harness, list));
+    // Card view keeps the camera as a named list item.
+    assert!(harness.query_all_by_role(Role::ListItem).any(|n| {
+        n.accesskit_node()
+            .label()
+            .is_some_and(|l| l.starts_with("Front Gate"))
+    }));
+}
+
+// =============================================================================================
+// Settings > Areas (ADR-0060): create, rename, delete, assign, reorder, suggestions, twins.
+// =============================================================================================
+
+fn areas_dialog(env: &Env, state: AppState) -> Harness<'_, ShortcutsHs> {
+    let mut popups = PopupManager::default();
+    popups.set_embed_fallback(true);
+    let mut mem = SettingsState::default();
+    mem.section = SettingsSection::Areas;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 860.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut ShortcutsHs| {
+                if !hs.open {
+                    return;
+                }
+                let dialogs = env.dialogs();
+                let spec = ModalSpec::new(
+                    egui::Id::unique(("camdeck.dialog", "settings")),
+                    "settings",
+                    "Settings",
+                )
+                .widths(540.0, 940.0)
+                .default_size(720.0, 820.0)
+                .min_size(540.0, 400.0)
+                .resizable(true)
+                .body_padding(false)
+                .show_footer(false);
+                let ShortcutsHs {
+                    state,
+                    mem,
+                    popups,
+                    open,
+                } = hs;
+                let out = modal::show_window(
+                    ui.ctx(),
+                    popups,
+                    spec,
+                    mem,
+                    |ui, mem| camdeck_app::ui::settings::show_body(ui, state, &dialogs, mem),
+                    |_ui, _mem, msgs| msgs,
+                );
+                for msg in out.value.unwrap_or_default() {
+                    let _ = update(state, msg);
+                }
+                if out.closed {
+                    *open = false;
+                }
+            },
+            ShortcutsHs {
+                state,
+                mem,
+                popups,
+                open: true,
+            },
+        );
+    harness.run();
+    harness
+}
+
+fn state_for_areas(data_dir: &DataDir) -> AppState {
+    let mut cfg = Config::default();
+    let g1 = DeviceId::lan("garden-1");
+    let g1_cloud = DeviceId::bridge("ezviz", "SERGARDEN1");
+    let g2 = DeviceId::lan("garden-2");
+    let porch = DeviceId::lan("porch-1");
+    for (id, name, provider) in [
+        (&g1, "Garden 1", ProviderId::lan()),
+        (&g1_cloud, "Garden 1", ProviderId::new("ezviz")),
+        (&g2, "Garden 2", ProviderId::lan()),
+        (&porch, "Porch", ProviderId::lan()),
+    ] {
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            name,
+            provider,
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+    }
+    let mut state = AppState::new(data_dir, &cfg, Layout::default());
+    // Link Garden 1 LAN + cloud twin via serial so they count as one canonical camera.
+    let mut book = camdeck_app::names::NameBook::default();
+    book.insert(
+        g1,
+        camdeck_app::names::VendorInfo {
+            name: None,
+            model: Some("CS-H8c".into()),
+            serial: Some("CS-H8c-R100-SERGARDEN1".into()),
+        },
+    );
+    book.insert(
+        g1_cloud,
+        camdeck_app::names::VendorInfo {
+            name: None,
+            model: Some("CS-H8c".into()),
+            serial: Some("SERGARDEN1".into()),
+        },
+    );
+    let _ = update(&mut state, Msg::NamesUpdated(book));
+    state
+}
+
+#[test]
+fn areas_page_crud_suggestions_twins_and_escape_work_via_accesskit() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = state_for_areas(&env.data_dir);
+    let mut harness = areas_dialog(&env, state);
+
+    // Areas tab is present and selected.
+    let tab = harness.get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAreas));
+    assert_eq!(tab.accesskit_node().toggled(), Some(Toggled::True));
+
+    // Linked twin pair collapses to one camera (3 canonical cameras, not 4).
+    assert_eq!(harness.state().state.canonical_cameras().len(), 3);
+
+    // Suggestion "Garden" appears with unique accessible button names; accept it.
+    harness
+        .get_by_role_and_label(Role::Button, "Accept suggestion: Garden")
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.areas().len(), 1);
+    assert_eq!(harness.state().state.area_groups()[0].name, "Garden");
+    assert_eq!(harness.state().state.area_groups()[0].cameras.len(), 2);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Accept suggestion: Garden")
+            .is_none(),
+        "accepted suggestion must disappear"
+    );
+
+    // Reorder Garden 2 above Garden 1 via its accessible button.
+    harness
+        .get_by_role_and_label(Role::Button, "Move Garden 2 up in Garden")
+        .click();
+    harness.run();
+    let garden_cams = &harness.state().state.area_groups()[0].cameras;
+    assert_eq!(garden_cams[0], DeviceId::lan("garden-2"));
+    assert_eq!(garden_cams[1], DeviceId::lan("garden-1"));
+
+    // Create a new area "Front" via the labelled TextInput and Create button.
+    let new_input = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel));
+    new_input.focus();
+    new_input.set_text_value_accesskit("Front");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AreasCreate))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.areas().len(), 2);
+    assert_eq!(harness.state().state.areas()[1].name, "Front");
+
+    // Open inline assign tray for Front, assign Porch, then Esc closes the tray without closing Settings.
+    harness
+        .get_by_role_and_label(Role::Button, "Assign cameras: Front")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Add Porch to Front")
+        .click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.area_groups()[1].cameras,
+        vec![DeviceId::lan("porch-1")]
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(
+        harness.state().open,
+        "Esc closes the assign tray without closing Settings"
+    );
+    assert!(harness.state().mem.areas.assigning.is_none());
+
+    // Inline rename: Esc cancels without closing Settings; saving renames the area.
+    harness
+        .get_by_role_and_label(Role::Button, "Rename area: Front")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Front")
+            .is_some()
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(
+        harness.state().open,
+        "Esc cancels inline rename without closing Settings"
+    );
+    assert!(harness.state().mem.areas.renaming.is_none());
+
+    harness
+        .get_by_role_and_label(Role::Button, "Rename area: Front")
+        .click();
+    harness.run();
+    let ren_input = harness.get_by_role_and_label(Role::TextInput, "Rename area: Front");
+    ren_input.focus();
+    ren_input.set_text_value_accesskit("Courtyard");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Save))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.areas()[1].name, "Courtyard");
+
+    // Inline delete confirmation: polite live prompt, Cancel focused first, Esc cancels without closing Settings.
+    harness
+        .get_by_role_and_label(Role::Button, "Delete area: Courtyard")
+        .click();
+    harness.run();
+    let ask = i18n::areas_delete_ask("Courtyard");
+    let prompt = harness.get_by_label(&ask);
+    assert_eq!(prompt.accesskit_node().live(), Live::Polite);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+            .is_focused(),
+        "Cancel must hold focus first on destructive delete confirm"
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(
+        harness.state().open,
+        "Esc cancels delete confirm without closing Settings"
+    );
+    assert_eq!(harness.state().state.areas().len(), 2);
+
+    // Reopen delete confirm and confirm deletion.
+    harness
+        .get_by_role_and_label(Role::Button, "Delete area: Courtyard")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AreasDeleteConfirm))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.areas().len(), 1);
+    assert_eq!(
+        harness.state().state.unassigned_cameras(),
+        vec![DeviceId::lan("porch-1")]
+    );
+}
+
+#[test]
+fn areas_page_ignore_suggestion_and_renders_in_light_dark_and_rose_accent() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for (mode, accent) in [
+        (ThemeMode::Dark, camdeck_config::model::AccentPref::Blue),
+        (ThemeMode::Light, camdeck_config::model::AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let state = state_for_areas(&env.data_dir);
+        let mut harness = areas_dialog(&env, state);
+        harness
+            .get_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+            .click();
+        harness.run();
+        assert!(harness.state().state.areas().is_empty());
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+                .is_none(),
+            "ignored suggestion must stay dismissed in this session ({mode:?}, {accent:?})"
+        );
+    }
 }

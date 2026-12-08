@@ -280,6 +280,7 @@ fn the_other_sections_fit_the_narrowest_dialog() {
     for sec in [
         SettingsSection::Appearance,
         SettingsSection::Accounts,
+        SettingsSection::Areas,
         SettingsSection::Storage,
         SettingsSection::Notifications,
         SettingsSection::Gamepad,
@@ -435,6 +436,57 @@ fn the_shortcuts_page_fits_while_capturing_and_while_asking() {
                     for d in defects(&f, width) {
                         all.push(format!("[{tag}] {d}"));
                     }
+                }
+            }
+        }
+    }
+    assert!(all.is_empty(), "{} defects:\n{}", all.len(), all.join("\n"));
+}
+
+#[test]
+fn the_areas_section_fits_with_areas_suggestions_and_inline_states() {
+    use camdeck_config::areas::Area;
+    use camdeck_config::model::{CameraConfig, Config, Layout};
+    use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+
+    let _restore = RestoreLang;
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = DataDir::resolve(Some(home.path().join("data").into()), home.path());
+    let mut cfg = Config::default();
+    for (id, name) in [
+        ("lan:g1", "Garden 1"),
+        ("lan:g2", "Garden 2"),
+        ("lan:p1", "Front Porch"),
+        ("lan:p2", "Backyard Gate"),
+    ] {
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::new(id),
+            name,
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+    }
+    cfg.areas.push(Area {
+        id: "area:1".into(),
+        name: "Sân trước".into(),
+        cameras: vec![DeviceId::new("lan:p1")],
+    });
+    let state = AppState::new(&data_dir, &cfg, Layout::default());
+    let s = Setup {
+        state,
+        status: Status::Off,
+        backend: None,
+        _home: home,
+    };
+    let mut all = Vec::new();
+    for lang in [Lang::Vi, Lang::En] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            for width in [MIN_W, DEFAULT_W] {
+                let f = render(&s, SettingsSection::Areas, width, lang, mode);
+                assert!(!f.texts.is_empty(), "nothing painted");
+                for d in defects(&f, width) {
+                    all.push(format!("[{lang:?} {mode:?} {width}] {d}"));
                 }
             }
         }

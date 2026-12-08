@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- PTZ preset labels now prefer names returned by the camera or bridge; locally saved labels are fallbacks for unnamed presets. EZVIZ cloud preset list, rename, goto and remove are implemented behind the opt-in `CAMDECK_EZVIZ_CLOUD_PRESETS=1` switch, off by default and awaiting a live check; the H8c returns no preset names over ONVIF and no ISAPI preset list.
+
+### Changed
+- The preset schedule picks presets by name: each row's **Preset** button shows `#N Name` and opens the same grid of preset cards and preview pictures as the tile's **Presets** panel, instead of a number field. The row still stores the preset number. Unnamed presets read **Position N**, and a linked camera lists the presets of the camera that moves. The picker works from the keyboard and with screen readers.
+
+### Fixed
+- A schedule row whose preset was deleted on the camera now reads **#N Missing preset** with a hint, and **Run now** is off for it, instead of showing only the bare number.
+- A UI test could fail at random when tests ran in parallel, because two tests changed the shared language, theme and accent without holding the same lock.
+
+### Added
+- Providers in the rail, like the accounts in Beeper. The 64 px rail now has one button per camera source: **LAN / ONVIF** first (when you have LAN cameras), then every enabled bridge. Each button shows a status badge (a dot, ring, "!" or dash, so the status never relies on colour alone), an unread-alarm count, and a tooltip with the name, status and camera count. Click a provider to show only its cameras; click it again, or click the new **All cameras** rail button, to show everything. If the rail runs out of room, a **+N** button holds the rest.
+- Right-click a rail provider (or press Shift+F10 or the context-menu key) for **Reconnect**, **Open settings** and **Sign out**. Sign out asks you to confirm first and shows only for a bridge with a signed-in account.
+- Card view for the camera list. Two buttons in the list header switch between **List view** and **Card view**. A card shows a 16:9 preview, a source chip, a status dot, the name and the state. The preview is the newest frame of a camera that is already playing, else a still Peeper already has (the latest alarm thumbnail, then the latest preset thumbnail), else a camera icon. Card view never opens a stream. The choice is saved in `config.toml` as `[ui] list_mode = "list"` or `"cards"`.
+- ADR-0058 records both changes.
+
+### Changed
+- The connected bridges no longer appear as rows below the cameras in the sidebar (added in 0.5.14). They live in the rail now. The sidebar footer still has **Accounts & bridges** and **Add camera**.
+- While a provider filter is on, the camera list shows "Showing <name>" with a **Show all** link. The filter is not saved, and it clears by itself if its provider goes away.
+- In Card view, the list checks for newer preview pictures every 3 seconds while the cards are on screen. This is the only timer in the sidebar. List view still repaints only when something changes. At most 64 preview pictures are kept in memory.
+
+### Added
+- Camera areas (**Settings > Areas**, ADR-0060): group cameras by physical place (such as Garden or Front yard) with an ordered camera list per area. Each camera belongs to at most one area, and linked LAN and cloud twin cameras count as one canonical camera. Saved in `config.toml` under `[[areas]]` with backwards-compatible loading for existing configs.
+- Name-based area suggestions: **Settings > Areas** suggests areas when two or more unassigned cameras share leading name words (for example `Garden 1` and `Garden 2` → `Garden`, with full Vietnamese diacritic support and no network scan or image comparison). Each suggestion can be accepted in one click or ignored for the session.
 
 ### Security
 - Cloud sign-out clears saved account credentials and listed camera verification codes even when the remote logout fails; removing a camera clears its saved verification code.

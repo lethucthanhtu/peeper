@@ -8,11 +8,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use camdeck_config::areas::{
+    Area, AreaSuggestion, CameraNameInput, clean_area_name, sanitize_areas, suggest_areas,
+};
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
-    DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, NotificationConfig, PopupRect,
-    PresetArea, ScheduleTime, ShortcutsConfig, ThemePref, UpdatesConfig,
+    DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, ListMode, NotificationConfig,
+    PopupRect, PresetArea, ScheduleTime, ShortcutsConfig, ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
@@ -243,6 +246,17 @@ pub struct PlaybackState {
     pub open_gen: u64,
 }
 
+/// Read-only projection of one camera area for the UI and camera list (ADR-0060).
+///
+/// Linked twin cameras are collapsed to one canonical `DeviceId` (LAN preferred over cloud
+/// bridge), and each physical camera appears in at most one area.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AreaSummary {
+    pub id: String,
+    pub name: String,
+    pub cameras: Vec<DeviceId>,
+}
+
 /// Settings that are saved to `config.toml`, plus the default snapshot folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsView {
@@ -256,6 +270,8 @@ pub struct SettingsView {
     pub close_to_tray: bool,
     /// Launch Peeper minimised to the tray when Windows start-up runs it.
     pub start_minimized: bool,
+    /// Camera sidebar display mode: rows or cards with a preview (ADR-0058).
+    pub list_mode: ListMode,
     pub decode: DecodeMode,
     /// Mute the talking tile's live audio while talk is on (half duplex, ADR-0054).
     pub mute_live_while_talking: bool,
@@ -298,6 +314,8 @@ pub struct SettingsView {
     pub live_quality: BTreeMap<String, LiveQuality>,
     /// Per-camera scheduled PTZ presets: `device_id -> schedule`.
     pub preset_schedules: BTreeMap<String, CameraPresetSchedule>,
+    /// User-defined camera areas (ADR-0060). Each physical camera belongs to at most one area.
+    pub areas: Vec<Area>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
     /// `DataDir::detect_gpu_marker()`: the GPU crash marker of the detection worker.
@@ -575,6 +593,8 @@ pub enum Msg {
     SetLanguage(LanguagePref),
     SetTheme(ThemePref),
     SetAccent(AccentPref),
+    /// Camera sidebar display mode, from the two toggles in the list header (ADR-0058).
+    SetListMode(ListMode),
     SetSystemTitleBar(bool),
     SetPopupsOnTop(bool),
     SetCloseToTray(bool),
@@ -801,6 +821,35 @@ pub enum Msg {
         u64,
         Result<DetectionArea, camdeck_core::error::Error>,
     ),
+    /// Creates a new camera area (ADR-0060). Blank or duplicate names are ignored.
+    CreateArea {
+        name: String,
+    },
+    /// Renames an existing camera area. Blank or duplicate names are ignored.
+    RenameArea {
+        id: String,
+        name: String,
+    },
+    /// Deletes a camera area; its cameras stay in Peeper as unassigned.
+    DeleteArea {
+        id: String,
+    },
+    /// Assigns a camera (and its linked twins) to `Some(area_id)`, or unassigns it (`None`).
+    AssignCameraToArea {
+        camera: DeviceId,
+        area_id: Option<String>,
+    },
+    /// Moves a camera up (`delta < 0`) or down (`delta > 0`) within its area's camera order.
+    ReorderCameraInArea {
+        area_id: String,
+        camera: DeviceId,
+        delta: isize,
+    },
+    /// Accepts a name-based area suggestion: creates the area and assigns its canonical cameras.
+    AcceptAreaSuggestion {
+        name: String,
+        cameras: Vec<DeviceId>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1155,6 +1204,7 @@ impl AppState {
                 popups_on_top: config.ui.popups_on_top,
                 close_to_tray: config.ui.close_to_tray,
                 start_minimized: config.ui.start_minimized,
+                list_mode: config.ui.list_mode,
                 decode: config.media.decode,
                 mute_live_while_talking: config.media.mute_live_while_talking,
                 snapshot_dir: config.snapshots.dir.clone(),
@@ -1178,6 +1228,7 @@ impl AppState {
                 preset_area_sync: config.preset_area_sync.clone(),
                 live_quality: config.live_quality.clone(),
                 preset_schedules: config.preset_schedules.clone(),
+                areas: sanitize_areas(config.areas.clone()),
                 snapshots_default: dir.snapshots_default(),
                 detect_gpu_marker: dir.detect_gpu_marker(),
             },
@@ -1257,6 +1308,7 @@ impl AppState {
         c.ui.language = self.settings.language;
         c.ui.theme = self.settings.theme;
         c.ui.accent = self.settings.accent;
+        c.ui.list_mode = self.settings.list_mode;
         c.ui.system_title_bar = self.settings.system_title_bar;
         c.ui.popups_on_top = self.settings.popups_on_top;
         c.ui.close_to_tray = self.settings.close_to_tray;
@@ -1282,6 +1334,7 @@ impl AppState {
         c.preset_area_sync = self.settings.preset_area_sync.clone();
         c.live_quality = self.settings.live_quality.clone();
         c.preset_schedules = self.settings.preset_schedules.clone();
+        c.areas = self.settings.areas.clone();
         c
     }
 
@@ -1436,6 +1489,126 @@ impl AppState {
             .schedule_canonical(&members)
             .unwrap_or_else(|| id.clone());
         (canonical, members)
+    }
+
+    /// The canonical device id for a physical camera group when grouping into areas (ADR-0060):
+    /// prefers a LAN (non-bridge) camera over its cloud bridge twin, then earliest list order.
+    pub fn area_canonical(&self, members: &[DeviceId]) -> Option<DeviceId> {
+        members
+            .iter()
+            .enumerate()
+            .max_by_key(|(idx, id)| (!id.is_bridge(), std::cmp::Reverse(*idx)))
+            .map(|(_, id)| id.clone())
+    }
+
+    /// The physical camera group holding `id` (just `id` when it has no linked twin) and its
+    /// canonical device id for areas.
+    pub fn area_group(&self, id: &DeviceId) -> (DeviceId, Vec<DeviceId>) {
+        let members = self
+            .physical_camera_groups()
+            .into_iter()
+            .find(|g| g.contains(id))
+            .unwrap_or_else(|| vec![id.clone()]);
+        let canonical = self.area_canonical(&members).unwrap_or_else(|| id.clone());
+        (canonical, members)
+    }
+
+    /// One canonical `DeviceId` per physical camera currently configured, in list order.
+    /// Linked twin cameras (e.g. LAN + cloud bridge sharing a hardware serial) appear once.
+    pub fn canonical_cameras(&self) -> Vec<DeviceId> {
+        self.physical_camera_groups()
+            .into_iter()
+            .filter_map(|g| self.area_canonical(&g))
+            .collect()
+    }
+
+    /// Read-only slice of persisted camera areas in saved order (ADR-0060).
+    pub fn areas(&self) -> &[Area] {
+        &self.settings.areas
+    }
+
+    /// Whether an area name is already in use (case-insensitively), optionally excluding one
+    /// area id (for inline rename validation).
+    pub fn area_name_taken(&self, raw_name: &str, ignore_id: Option<&str>) -> bool {
+        let Some(clean) = clean_area_name(raw_name) else {
+            return false;
+        };
+        let lower = clean.to_lowercase();
+        self.settings
+            .areas
+            .iter()
+            .any(|a| ignore_id != Some(a.id.as_str()) && a.name.to_lowercase() == lower)
+    }
+
+    /// The area that owns `id` (or any of its linked twins), if any.
+    /// First area in saved order wins when twins were previously stored separately.
+    pub fn area_of(&self, id: &DeviceId) -> Option<&Area> {
+        let (_, members) = self.area_group(id);
+        self.settings
+            .areas
+            .iter()
+            .find(|a| a.cameras.iter().any(|c| members.contains(c)))
+    }
+
+    /// Read-only list of areas with their currently configured canonical cameras in order
+    /// (ADR-0060). Linked twins count as one camera, and every physical camera appears in at
+    /// most one area.
+    pub fn area_groups(&self) -> Vec<AreaSummary> {
+        let groups = self.physical_camera_groups();
+        let mut member_to_canonical: HashMap<DeviceId, DeviceId> = HashMap::new();
+        for g in &groups {
+            if let Some(canon) = self.area_canonical(g) {
+                for m in g {
+                    member_to_canonical.insert(m.clone(), canon.clone());
+                }
+            }
+        }
+        let mut claimed: HashSet<DeviceId> = HashSet::new();
+        self.settings
+            .areas
+            .iter()
+            .map(|area| {
+                let mut cameras = Vec::new();
+                for id in &area.cameras {
+                    if let Some(canon) = member_to_canonical.get(id)
+                        && claimed.insert(canon.clone())
+                    {
+                        cameras.push(canon.clone());
+                    }
+                }
+                AreaSummary {
+                    id: area.id.clone(),
+                    name: area.name.clone(),
+                    cameras,
+                }
+            })
+            .collect()
+    }
+
+    /// Currently configured canonical cameras not assigned to any area, in list order.
+    pub fn unassigned_cameras(&self) -> Vec<DeviceId> {
+        let assigned: HashSet<DeviceId> = self
+            .area_groups()
+            .into_iter()
+            .flat_map(|g| g.cameras)
+            .collect();
+        self.canonical_cameras()
+            .into_iter()
+            .filter(|id| !assigned.contains(id))
+            .collect()
+    }
+
+    /// Pure camera-name area suggestions for currently unassigned canonical cameras.
+    pub fn area_suggestions(&self) -> Vec<AreaSuggestion> {
+        let unassigned = self.unassigned_cameras();
+        let inputs: Vec<CameraNameInput> = unassigned
+            .into_iter()
+            .map(|id| {
+                let name = self.display_name(&id);
+                CameraNameInput { id, name }
+            })
+            .collect();
+        suggest_areas(&inputs, &self.settings.areas)
     }
 
     /// The schedule of one physical camera group. The canonical device's saved schedule comes
@@ -2102,6 +2275,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.cameras.retain(|c| c.id != id);
             state.groups.remove(&id);
+            for area in &mut state.settings.areas {
+                area.cameras.retain(|d| d != &id);
+            }
             for slot in state.layout.pages.iter_mut().flatten() {
                 if slot.as_ref() == Some(&id) {
                     *slot = None;
@@ -2630,6 +2806,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SetAccent(accent) => {
             state.settings.accent = accent;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetListMode(mode) => {
+            if state.settings.list_mode == mode {
+                return Vec::new();
+            }
+            state.settings.list_mode = mode;
             vec![Effect::SaveConfig]
         }
         Msg::SetSystemTitleBar(use_system) => {
@@ -3800,6 +3983,210 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             });
             Vec::new()
         }
+        Msg::CreateArea { name } => {
+            let Some(clean) = clean_area_name(&name) else {
+                return Vec::new();
+            };
+            if state.area_name_taken(&clean, None) {
+                return Vec::new();
+            }
+            canonicalize_saved_areas(state);
+            state.settings.areas.push(Area {
+                id: format!("area:{}", uuid::Uuid::new_v4()),
+                name: clean,
+                cameras: Vec::new(),
+            });
+            vec![Effect::SaveConfig]
+        }
+        Msg::RenameArea { id, name } => {
+            let Some(clean) = clean_area_name(&name) else {
+                return Vec::new();
+            };
+            if state.area_name_taken(&clean, Some(&id)) {
+                return Vec::new();
+            }
+            let Some(area) = state.settings.areas.iter_mut().find(|a| a.id == id) else {
+                return Vec::new();
+            };
+            if area.name == clean {
+                return Vec::new();
+            }
+            area.name = clean;
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+        Msg::DeleteArea { id } => {
+            let before = state.settings.areas.len();
+            state.settings.areas.retain(|a| a.id != id);
+            if state.settings.areas.len() == before {
+                return Vec::new();
+            }
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+        Msg::AssignCameraToArea { camera, area_id } => {
+            if state.camera(&camera).is_none() {
+                return Vec::new();
+            }
+            if let Some(ref target_id) = area_id
+                && !state.settings.areas.iter().any(|a| a.id == *target_id)
+            {
+                return Vec::new();
+            }
+            let (canonical, members) = state.area_group(&camera);
+            if let Some(target_id) = area_id {
+                let already_in_target = state
+                    .settings
+                    .areas
+                    .iter()
+                    .find(|a| a.id == target_id)
+                    .is_some_and(|a| a.cameras.iter().any(|c| members.contains(c)));
+                if already_in_target {
+                    for area in &mut state.settings.areas {
+                        if area.id == target_id {
+                            let mut kept = false;
+                            let mut next = Vec::with_capacity(area.cameras.len());
+                            for c in area.cameras.drain(..) {
+                                if members.contains(&c) {
+                                    if !kept {
+                                        next.push(canonical.clone());
+                                        kept = true;
+                                    }
+                                } else {
+                                    next.push(c);
+                                }
+                            }
+                            area.cameras = next;
+                        } else {
+                            area.cameras.retain(|c| !members.contains(c));
+                        }
+                    }
+                } else {
+                    for area in &mut state.settings.areas {
+                        area.cameras.retain(|c| !members.contains(c));
+                    }
+                    if let Some(target) =
+                        state.settings.areas.iter_mut().find(|a| a.id == target_id)
+                    {
+                        target.cameras.push(canonical);
+                    }
+                }
+            } else {
+                let mut removed = false;
+                for area in &mut state.settings.areas {
+                    let before = area.cameras.len();
+                    area.cameras.retain(|c| !members.contains(c));
+                    if area.cameras.len() != before {
+                        removed = true;
+                    }
+                }
+                if !removed {
+                    return Vec::new();
+                }
+            }
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+        Msg::ReorderCameraInArea {
+            area_id,
+            camera,
+            delta,
+        } => {
+            if delta == 0 {
+                return Vec::new();
+            }
+            canonicalize_saved_areas(state);
+            let (canonical, _) = state.area_group(&camera);
+            let configured: HashSet<DeviceId> =
+                state.cameras.iter().map(|c| c.id.clone()).collect();
+            let Some(area) = state.settings.areas.iter_mut().find(|a| a.id == area_id) else {
+                return Vec::new();
+            };
+            let visible_positions: Vec<usize> = area
+                .cameras
+                .iter()
+                .enumerate()
+                .filter(|(_, id)| configured.contains(*id))
+                .map(|(i, _)| i)
+                .collect();
+            let Some(vis_idx) = visible_positions
+                .iter()
+                .position(|&i| area.cameras[i] == canonical)
+            else {
+                return Vec::new();
+            };
+            let target_vis = if delta < 0 {
+                vis_idx.checked_sub(delta.unsigned_abs())
+            } else {
+                vis_idx
+                    .checked_add(delta.unsigned_abs())
+                    .filter(|&t| t < visible_positions.len())
+            };
+            let Some(target_vis) = target_vis else {
+                return Vec::new();
+            };
+            area.cameras
+                .swap(visible_positions[vis_idx], visible_positions[target_vis]);
+            vec![Effect::SaveConfig]
+        }
+        Msg::AcceptAreaSuggestion { name, cameras } => {
+            let Some(clean) = clean_area_name(&name) else {
+                return Vec::new();
+            };
+            if state.area_name_taken(&clean, None) {
+                return Vec::new();
+            }
+            let mut resolved = Vec::new();
+            let mut to_remove: HashSet<DeviceId> = HashSet::new();
+            let mut seen_canon: HashSet<DeviceId> = HashSet::new();
+            for cam in cameras {
+                if state.camera(&cam).is_none() {
+                    continue;
+                }
+                let (canonical, members) = state.area_group(&cam);
+                if seen_canon.insert(canonical.clone()) {
+                    resolved.push(canonical);
+                    to_remove.extend(members);
+                }
+            }
+            for area in &mut state.settings.areas {
+                area.cameras.retain(|c| !to_remove.contains(c));
+            }
+            state.settings.areas.push(Area {
+                id: format!("area:{}", uuid::Uuid::new_v4()),
+                name: clean,
+                cameras: resolved,
+            });
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+    }
+}
+
+/// Collapses linked-twin entries in persisted areas onto each physical camera's canonical
+/// `DeviceId` and enforces that every camera appears in at most one area. Device ids not
+/// currently present in `state.cameras` (for example a cloud camera whose bridge has not yet
+/// connected) are kept untouched so assignments survive offline bridges.
+fn canonicalize_saved_areas(state: &mut AppState) {
+    let groups = state.physical_camera_groups();
+    let mut member_to_canonical: HashMap<DeviceId, DeviceId> = HashMap::new();
+    for g in &groups {
+        if let Some(canon) = state.area_canonical(g) {
+            for m in g {
+                member_to_canonical.insert(m.clone(), canon.clone());
+            }
+        }
+    }
+    let mut seen: HashSet<DeviceId> = HashSet::new();
+    for area in &mut state.settings.areas {
+        let mut next = Vec::with_capacity(area.cameras.len());
+        for id in area.cameras.drain(..) {
+            let resolved = member_to_canonical.get(&id).cloned().unwrap_or(id);
+            if seen.insert(resolved.clone()) {
+                next.push(resolved);
+            }
+        }
+        area.cameras = next;
     }
 }
 
@@ -8068,6 +8455,21 @@ mod tests {
     }
 
     #[test]
+    fn list_mode_defaults_to_list_saves_once_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert_eq!(st.settings.list_mode, ListMode::List);
+        // Picking the mode already on screen saves nothing.
+        assert!(update(&mut st, Msg::SetListMode(ListMode::List)).is_empty());
+        let fx = update(&mut st, Msg::SetListMode(ListMode::Cards));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.settings.list_mode, ListMode::Cards);
+        assert_eq!(st.to_config().ui.list_mode, ListMode::Cards);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let back = AppState::new(&dir, &st.to_config(), Layout::default());
+        assert_eq!(back.settings.list_mode, ListMode::Cards);
+    }
+
+    #[test]
     fn accent_setting_defaults_to_blue_saves_and_roundtrips() {
         let mut st = state_with(&DeviceId::lan("a"));
         assert_eq!(st.settings.accent, AccentPref::Blue);
@@ -8736,5 +9138,226 @@ mod tests {
         };
         assert!(update(&mut st, Msg::RememberPopupRect("settings".into(), bad)).is_empty());
         assert!(update(&mut st, Msg::RememberPopupRect(String::new(), rect)).is_empty());
+    }
+
+    fn area_cam(id: &DeviceId, name: &str) -> CameraConfig {
+        let provider = if id.is_bridge() {
+            ProviderId::new("ezviz")
+        } else {
+            ProviderId::lan()
+        };
+        CameraConfig::new(
+            id.clone(),
+            name,
+            provider,
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        )
+    }
+
+    #[test]
+    fn areas_crud_assignment_reordering_and_config_roundtrip() {
+        let a = DeviceId::lan("cam-a");
+        let b = DeviceId::lan("cam-b");
+        let c = DeviceId::lan("cam-c");
+        let cfg = Config {
+            camera: vec![
+                area_cam(&a, "Garden 1"),
+                area_cam(&b, "Garden 2"),
+                area_cam(&c, "Front Gate"),
+            ],
+            ..Config::default()
+        };
+        let dir = DataDir::resolve(
+            Some("E:\\test-camdeck".into()),
+            Path::new("E:\\test-camdeck"),
+        );
+        let mut st = AppState::new(&dir, &cfg, Layout::default());
+
+        assert!(st.areas().is_empty());
+        assert_eq!(
+            st.unassigned_cameras(),
+            vec![a.clone(), b.clone(), c.clone()]
+        );
+
+        // Suggestions propose Garden from Garden 1 + Garden 2.
+        let sugg = st.area_suggestions();
+        assert_eq!(sugg.len(), 1);
+        assert_eq!(sugg[0].name, "Garden");
+        assert_eq!(sugg[0].cameras, vec![a.clone(), b.clone()]);
+
+        // Accept suggestion creates the area and assigns both cameras in order.
+        let fx = update(
+            &mut st,
+            Msg::AcceptAreaSuggestion {
+                name: sugg[0].name.clone(),
+                cameras: sugg[0].cameras.clone(),
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.areas().len(), 1);
+        let garden_id = st.areas()[0].id.clone();
+        assert_eq!(st.area_groups()[0].cameras, vec![a.clone(), b.clone()]);
+        assert_eq!(st.unassigned_cameras(), vec![c.clone()]);
+        assert!(st.area_suggestions().is_empty());
+
+        // Duplicate name (case-insensitive) and blank name are ignored.
+        assert!(
+            update(
+                &mut st,
+                Msg::CreateArea {
+                    name: "garden".into()
+                }
+            )
+            .is_empty()
+        );
+        assert!(update(&mut st, Msg::CreateArea { name: "   ".into() }).is_empty());
+
+        // Create second area and move cam-b from Garden to Front (enforces at most one area).
+        let fx = update(
+            &mut st,
+            Msg::CreateArea {
+                name: "Front".into(),
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        let front_id = st.areas()[1].id.clone();
+
+        let fx = update(
+            &mut st,
+            Msg::AssignCameraToArea {
+                camera: b.clone(),
+                area_id: Some(front_id.clone()),
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(
+            st.area_of(&a).map(|ar| ar.id.as_str()),
+            Some(garden_id.as_str())
+        );
+        assert_eq!(
+            st.area_of(&b).map(|ar| ar.id.as_str()),
+            Some(front_id.as_str())
+        );
+
+        // Assign cam-c to Front, then reorder cam-c above cam-b.
+        update(
+            &mut st,
+            Msg::AssignCameraToArea {
+                camera: c.clone(),
+                area_id: Some(front_id.clone()),
+            },
+        );
+        assert_eq!(st.area_groups()[1].cameras, vec![b.clone(), c.clone()]);
+        let fx = update(
+            &mut st,
+            Msg::ReorderCameraInArea {
+                area_id: front_id.clone(),
+                camera: c.clone(),
+                delta: -1,
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.area_groups()[1].cameras, vec![c.clone(), b.clone()]);
+
+        // Rename Front -> Porch; round-trip through Config.
+        let fx = update(
+            &mut st,
+            Msg::RenameArea {
+                id: front_id.clone(),
+                name: "Porch".into(),
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        let saved = st.to_config();
+        let reloaded = AppState::new(&dir, &saved, Layout::default());
+        assert_eq!(reloaded.areas().len(), 2);
+        assert_eq!(reloaded.areas()[1].name, "Porch");
+        assert_eq!(reloaded.areas()[1].cameras, vec![c.clone(), b.clone()]);
+
+        // Delete Porch makes its cameras unassigned again.
+        let fx = update(&mut st, Msg::DeleteArea { id: front_id });
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.areas().len(), 1);
+        assert_eq!(st.unassigned_cameras(), vec![b, c]);
+    }
+
+    #[test]
+    fn areas_treat_linked_twin_cameras_as_one_canonical_camera() {
+        let lan = DeviceId::lan("lan-garden");
+        let cloud = DeviceId::bridge("ezviz", "SERIAL9999");
+        let other = DeviceId::lan("lan-garden-2");
+        // Pre-existing config stored the cloud twin id in an area before serials linked them.
+        let cfg = Config {
+            camera: vec![
+                area_cam(&lan, "Garden 1"),
+                area_cam(&cloud, "Garden 1"),
+                area_cam(&other, "Garden 2"),
+            ],
+            areas: vec![Area {
+                id: "area:1".into(),
+                name: "Garden".into(),
+                cameras: vec![cloud.clone()],
+            }],
+            ..Config::default()
+        };
+        let dir = DataDir::resolve(
+            Some("E:\\test-camdeck".into()),
+            Path::new("E:\\test-camdeck"),
+        );
+        let mut st = AppState::new(&dir, &cfg, Layout::default());
+
+        // Link LAN and cloud twins via unambiguous hardware serial.
+        let mut book = crate::names::NameBook::default();
+        book.insert(
+            lan.clone(),
+            crate::names::VendorInfo {
+                name: None,
+                model: Some("CS-H8c".into()),
+                serial: Some("CS-H8c-R100-SERIAL9999".into()),
+            },
+        );
+        book.insert(
+            cloud.clone(),
+            crate::names::VendorInfo {
+                name: None,
+                model: Some("CS-H8c".into()),
+                serial: Some("SERIAL9999".into()),
+            },
+        );
+        update(&mut st, Msg::NamesUpdated(book));
+
+        // Canonical camera list collapses the twin pair to the LAN camera.
+        assert_eq!(st.canonical_cameras(), vec![lan.clone(), other.clone()]);
+        // Both twins resolve to the same area, and area_groups counts them as 1 camera (LAN).
+        assert_eq!(st.area_of(&lan).map(|a| a.name.as_str()), Some("Garden"));
+        assert_eq!(st.area_of(&cloud).map(|a| a.name.as_str()), Some("Garden"));
+        let groups = st.area_groups();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].cameras, vec![lan.clone()]);
+        assert_eq!(st.unassigned_cameras(), vec![other.clone()]);
+
+        // Assigning the cloud twin to a new area moves the physical camera and canonicalizes to LAN.
+        update(
+            &mut st,
+            Msg::CreateArea {
+                name: "Yard".into(),
+            },
+        );
+        let yard_id = st.areas()[1].id.clone();
+        update(
+            &mut st,
+            Msg::AssignCameraToArea {
+                camera: cloud.clone(),
+                area_id: Some(yard_id.clone()),
+            },
+        );
+        assert!(st.area_groups()[0].cameras.is_empty());
+        assert_eq!(st.area_groups()[1].cameras, vec![lan.clone()]);
+        assert_eq!(st.areas()[1].cameras, vec![lan.clone()]);
+
+        // Removing a camera cleans it from its area.
+        update(&mut st, Msg::RemoveCamera(lan));
+        assert!(st.areas()[1].cameras.is_empty());
     }
 }

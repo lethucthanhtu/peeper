@@ -71,6 +71,9 @@ components:
   settings-group: { radius: 16, fill: "bg-card", padding: "16 6", row-min-height: 30, gap: 12 }
   toggle: { width: 40, height: 22, knob: 16, inset: 3, motion: "120ms" }
   dialog: { header: 52, footer: 58, max-height: "85%", radius: 16 }
+  rail-provider: { button: 44, mark: 26, mark-radius: 6, radius: 10, active-fill: "accent-soft", active-bar: "3x22 accent", badge-ring: 6, alert-pill: "danger-fill" }
+  view-toggle: { size: 26, glyph: 16, gap: 2, radius: 10, active-fill: "accent-soft" }
+  camera-card: { preview: "16:9", caption: 40, radius: 6, selected: "accent-soft + 1.5 accent stroke", preview-fill: "bg-tile", chip-fill: "scrim-soft" }
 ---
 
 # Peeper design system
@@ -88,6 +91,9 @@ both themes, chrome only on hover), **calm** (muted neutrals, one accent, no cap
 exclamation marks), and **Beeper-like** (soft 16 px cards and popups, pill chips).
 
 **The Idle Rule.** If nothing changes, nothing repaints. The only motion is a 0.12 s fade.
+The one exception is the camera list in Card view. While the cards are on screen it asks for one
+repaint every 3 s, so a newer alarm or preset picture can show up. It starts no stream and has
+no animation. List view and a folded sidebar stay idle.
 
 ## Colors
 
@@ -112,7 +118,7 @@ and shows the full text in a tooltip.
 ## Layout
 
 Spacing uses a 2/4/6/8/10/12/14/16/20/24 scale. The toolbar is 44 high, the sidebar 232 wide
-and the settings navigation 216 wide. Tiles are 6 px apart. Dialogs have a 52 px header, a
+and the settings navigation 216 wide. The rail is 64 wide with 44 px buttons. Tiles are 6 px apart. Dialogs have a 52 px header, a
 scrolling body and a 58 px sticky footer, and are capped at 85% of the viewport height.
 
 ## Elevation & Depth
@@ -145,6 +151,21 @@ outer radius minus the inset.
     still zoom. The focus view's hover bar leaves out the speaker and preset schedule pins, which
     its tool bar already has.
   - Focus and selection rings are drawn inside the tile.
+- **Rail provider button:** one 44 px button per camera source (LAN / ONVIF, then each enabled
+  bridge), under **All cameras**. A 26 px mark on a `bg-hover` square holds a video icon or the
+  bridge's first letter. A status badge sits on the mark's bottom-right corner on a 6 px rail
+  ring. Its colour and shape both say the status: dot (connected), ring (connecting), "!" disc
+  (error, not installed) or dash disc (signed out, disabled, not playing). An unread-alarm count
+  pill (`danger-fill`) sits at the top right. The active filter shows an `accent-soft` fill and a
+  3x22 `accent` bar on the left edge. Click filters the camera list; right-click opens Reconnect,
+  Open settings and Sign out (which asks first).
+- **View toggles and camera card:** two 26 px icon buttons in the list header switch between List
+  and Card view. A card is as wide as the list and `width * 9 / 16 + 40` high, with a 6 px
+  radius. It has a 16:9 preview on the dark `bg-tile` in both themes, a source chip on the
+  preview's top left (`scrim-soft`, light text), then a status dot, the name and the state word.
+  A selected card has an `accent-soft` fill and a 1.5 px `accent` outline; hover uses `bg-hover`.
+  The preview is a playing tile's newest frame, else a still Peeper already holds, else a camera
+  icon. It never opens a stream.
 - **Menu:** container with radius 16 and padding 10 (radius minus the 6 px row radius). Actions
   are full-width 32 px rows (`menu::action`: 16 px glyph 8 px in + label + hover fill), split by
   separators with 8 px around them, never shaped like text inputs. Headings, switches and
