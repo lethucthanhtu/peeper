@@ -20,7 +20,7 @@ the same commit.
 | LLVM (libclang) | 23.1.6 | `E:\Applications\LLVM\bin` | <https://github.com/llvm/llvm-project/releases> | `bindgen` for the FFmpeg bindings | `scripts\env.ps1` path |
 | Git for Windows (with Git Credential Manager 2.6.1) | 2.51.2 | `E:\Applications\Git` | <https://git-scm.com/download/win> | Version control | none |
 | PowerShell 7 | 7.6.10 | `C:\Program Files\PowerShell\7` (pre-existing, not installed for Peeper) | <https://github.com/PowerShell/PowerShell/releases> | Runs `scripts\*.ps1` | none |
-| FFmpeg (LGPL shared build, BtbN) | n9.0.2 (autobuild 2026-11-22) | `<repo>\tools\ffmpeg` | <https://github.com/BtbN/FFmpeg-Builds/releases> | Decode, remux, bundled DLLs | `scripts\fetch-tools.ps1` (SHA-256) |
+| FFmpeg (LGPL shared build, BtbN) | n9.0.2 (month-end autobuild 2026-10-31) | `<repo>\tools\ffmpeg` | <https://github.com/BtbN/FFmpeg-Builds/releases> | Decode, remux, bundled DLLs | `scripts\fetch-tools.ps1` (SHA-256) |
 | MediaMTX | 1.21.4 | `<repo>\tools\mediamtx` | <https://github.com/bluenviron/mediamtx/releases> | Local RTSP server for tests | `scripts\fetch-tools.ps1` (SHA-256) |
 | YOLOX-nano model | 0.1.1rc0 | `<repo>\tools\models` | <https://github.com/Megvii-BaseDetection/YOLOX/releases> | Object detection model shipped in the MSI | `scripts\fetch-tools.ps1` (SHA-256) |
 | WiX Toolset | 6.0.2 | `E:\Applications\WiX\6.0.2` | <https://www.nuget.org/packages/wix> and the two `wixtoolset.*.wixext` packages | Builds the MSI | `scripts\fetch-wix.ps1` (SHA-256) |

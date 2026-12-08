@@ -7,10 +7,11 @@ param([string]$OutDir)
 
 $ErrorActionPreference = 'Stop'
 
-# BtbN autobuild tags expire after a while. When this one is gone, pick the newest
+# BtbN deletes daily autobuilds after about two weeks but keeps month-end builds much longer.
+# Pin a month-end autobuild (last day of a month). When it is gone, pick the newest month-end
 # n9.0.x win64-lgpl-shared build, update the URL and hash, and check the DLL names below.
-$FfmpegUrl = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-22-12-36/ffmpeg-n9.0.2-61-gd59078794d-win64-lgpl-shared-9.0.zip'
-$FfmpegSha256 = '54f91e995868b0ebe28673ab93bab7299ccd15ef07135ca69446b5972f32d8d1'
+$FfmpegUrl = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-win64-lgpl-shared-9.0.zip'
+$FfmpegSha256 = 'e907b01fa4783913151237e37df2a10fa97d99a1598a021bf59d4ae62ffed4c0'
 $MediamtxUrl = 'https://github.com/bluenviron/mediamtx/releases/download/v1.21.4/mediamtx_v1.21.4_windows_amd64.zip'
 $MediamtxSha256 = '835645b2700ffce4d2b6cb04bfa0aadce95335da6dfc0d7c2114e6da585734f8'
 # YOLOX-nano ONNX export from the YOLOX 0.1.1rc0 release (Apache-2.0).

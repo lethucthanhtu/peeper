@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Release build: the pinned FFmpeg download moved to a month-end BtbN build (2026-10-31, n9.0.2), because daily builds are deleted after about two weeks and the 0.5.15 MSI job failed with a 404.
+- Security CI: refreshed `fuzz/Cargo.lock` so the fuzz build passes with `--locked` after the version bump.
+
 ## [0.5.15] - 2026-12-08
 
 ### Added

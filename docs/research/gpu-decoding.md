@@ -22,7 +22,7 @@
 | RTSP is `retina` 0.4.22, Annex B access units, no FFmpeg demux | `Cargo.toml:58`, ADR-0004, `docs/spikes/s1-results.md:191` |
 | UI is eframe 0.37 with the **glow** renderer only | `Cargo.toml:50-51` ("No `persistence`, no `wgpu`; glow comes from `eframe::glow`") |
 | `windows` 0.62.2 provides D3D11/DXGI | `Cargo.toml:59`, `src/camdeck-media/Cargo.toml` (`[target.'cfg(windows)'.dependencies]`) |
-| FFmpeg is a pinned download, not vcpkg: BtbN `autobuild-2026-11-22-12-36`, `ffmpeg-n9.0.2-61-gd59078794d-win64-lgpl-shared-9.0.zip`, SHA-256 checked | `scripts/fetch-tools.ps1:12-13` |
+| FFmpeg is a pinned download, not vcpkg: BtbN `autobuild-2026-10-31-12-59` (month-end build, kept longer), `ffmpeg-n9.0.2-39-g7adfbe40dc-win64-lgpl-shared-9.0.zip`, SHA-256 checked | `scripts/fetch-tools.ps1:13-14` |
 | Build wiring: `FFMPEG_DIR = $CAMDECK_TOOLS\ffmpeg`; `CAMDECK_DECODE = cpu` is set in every dev and test shell | `scripts/env.ps1:48`, `scripts/env.ps1:52`; `wt-build.ps1` dot-sources `env.ps1` |
 
 Read-only inspection of that build on disk (`tools/ffmpeg`: `ffmpeg.exe -hwaccels`, `-decoders`, `-h decoder=...`, `-buildconf`, and `include/`):
