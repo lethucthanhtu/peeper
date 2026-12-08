@@ -314,7 +314,9 @@ fn signed_in(
 /// The key part of the group: whatever the keys need from the user right now.
 fn keys(ui: &mut egui::Ui, sync: &SyncFlow, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
     match &sync.keys {
-        KeyPhase::ShowRecovery(code) => recovery_card(ui, code, form, msgs),
+        KeyPhase::ShowRecovery { code, replaced } => {
+            recovery_card(ui, code, *replaced, form, msgs);
+        }
         KeyPhase::AwaitingApproval { code, confirmed } => {
             approval_card(ui, sync, form, code.as_deref(), *confirmed, msgs);
         }
@@ -384,14 +386,25 @@ fn describe(ui: &egui::Ui, resp: &egui::Response, words: &str) {
     });
 }
 
-/// The recovery code, shown this once. Sync waits until the user says it is saved.
-fn recovery_card(ui: &mut egui::Ui, code: &RecoveryText, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
+/// The recovery code, shown this once. Sync waits until the user says it is saved. A code that
+/// replaces an older one says the old one no longer works.
+fn recovery_card(
+    ui: &mut egui::Ui,
+    code: &RecoveryText,
+    replaced: bool,
+    form: &mut SyncForm,
+    msgs: &mut Vec<Msg>,
+) {
     theme::settings_divider(ui);
     ui.add_space(space::SM);
     let title = heading(ui, i18n::t(Key::SyncRecoveryTitle));
     polite(ui, &title);
     ui.add_space(space::XS);
     hint(ui, i18n::t(Key::SyncRecoveryHint));
+    if replaced {
+        ui.add_space(space::XS);
+        hint(ui, i18n::t(Key::SyncRecoveryReplaced));
+    }
     ui.add_space(space::SM);
     code_text(ui, code.reveal(), code.reveal());
     ui.add_space(space::SM);

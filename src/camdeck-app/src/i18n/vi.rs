@@ -1228,6 +1228,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncRecoveryCopy => "Sao chép",
         Key::SyncRecoveryCopyFailed => "Không sao chép mã an toàn được. Hãy ghi mã ra giấy.",
         Key::SyncRecoverySaved => "Tôi đã lưu",
+        Key::SyncRecoveryReplaced => {
+            "Mã khôi phục cũ không còn dùng được. Hãy hủy bản giấy và xóa mọi bản đã lưu của mã cũ."
+        }
         Key::SyncApprovalTitle => "Duyệt máy này trên thiết bị khác",
         Key::SyncApprovalHint => {
             "Trên thiết bị đã đăng nhập, mở Cài đặt > Tài khoản & cầu nối rồi duyệt yêu cầu có mã này."
@@ -1239,7 +1242,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncCodesMatch => "Mã khớp",
         Key::SyncCodesMatchHint => {
-            "Kiểm tra thiết bị kia hiện đúng mã này, rồi bấm Mã khớp. Nếu mã khác nhau, đừng bấm."
+            "Kiểm tra thiết bị kia hiện đúng mã này, rồi bấm Mã khớp. Nếu thiết bị kia không hiện mã nào hoặc hiện mã khác, đừng bấm nút này."
         }
         Key::SyncCodesConfirmed => {
             "Đã xác nhận mã. Duyệt máy này trên thiết bị kia, rồi bấm Kiểm tra lại."

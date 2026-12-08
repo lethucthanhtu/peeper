@@ -1260,6 +1260,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncRecoveryCopy => "Copy",
         Key::SyncRecoveryCopyFailed => "Could not copy the code safely. Write it down instead.",
         Key::SyncRecoverySaved => "I saved it",
+        Key::SyncRecoveryReplaced => {
+            "Your old recovery code no longer works. Destroy the paper copy and delete any saved copy of it."
+        }
         Key::SyncApprovalTitle => "Approve this PC on another device",
         Key::SyncApprovalHint => {
             "On a device that is already signed in, open Settings > Accounts & bridges and approve the request that shows this code."
@@ -1271,7 +1274,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncCodesMatch => "Codes match",
         Key::SyncCodesMatchHint => {
-            "Check that your other device shows exactly this code, then press Codes match. If the codes differ, do not press it."
+            "Check that your other device shows exactly this code, then press Codes match. If your other device shows no code or a different one, do not press this."
         }
         Key::SyncCodesConfirmed => {
             "Codes confirmed. Approve this PC on your other device, then press Check again."

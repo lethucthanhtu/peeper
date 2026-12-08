@@ -393,8 +393,13 @@ pub enum KeyPhase {
     #[default]
     Unknown,
     Ready,
-    /// A new recovery code, shown once until the user confirms they saved it.
-    ShowRecovery(RecoveryText),
+    /// A new recovery code, shown once until the user confirms they saved it. `replaced` is
+    /// true when it replaces an older code (device removal or a new code), which then no longer
+    /// works.
+    ShowRecovery {
+        code: RecoveryText,
+        replaced: bool,
+    },
     /// Waiting for another device to approve this one.
     AwaitingApproval {
         code: Option<String>,
@@ -531,7 +536,10 @@ impl SyncFlow {
                 self.account.clone()
             }
             Ok(KeyOutcome::NewRecovery(code)) => {
-                self.keys = KeyPhase::ShowRecovery(code);
+                self.keys = KeyPhase::ShowRecovery {
+                    code,
+                    replaced: false,
+                };
                 self.status = SyncStatus::NeedsKey;
                 None
             }
@@ -550,7 +558,7 @@ impl SyncFlow {
     /// "I saved it": the recovery code is hidden for good. Returns the account to sync when the
     /// first sync was waiting on it.
     pub fn recovery_saved(&mut self) -> Option<Account> {
-        if !matches!(self.keys, KeyPhase::ShowRecovery(_)) {
+        if !matches!(self.keys, KeyPhase::ShowRecovery { .. }) {
             return None;
         }
         self.keys = KeyPhase::Ready;
@@ -625,7 +633,10 @@ impl SyncFlow {
                 self.account.clone()
             }
             Ok(KeyDone::NewRecovery(code)) => {
-                self.keys = KeyPhase::ShowRecovery(code);
+                self.keys = KeyPhase::ShowRecovery {
+                    code,
+                    replaced: true,
+                };
                 None
             }
             Ok(KeyDone::PairingConfirmed) => {
@@ -871,7 +882,13 @@ mod tests {
     #[test]
     fn a_recovery_code_never_shows_in_debug_output() {
         let code = RecoveryText::new("ABCD-EFGH-JKMN-PQRS-TVWX-YZ23".into());
-        let shown = format!("{code:?} {:?}", KeyPhase::ShowRecovery(code.clone()));
+        let shown = format!(
+            "{code:?} {:?}",
+            KeyPhase::ShowRecovery {
+                code: code.clone(),
+                replaced: true
+            }
+        );
         assert!(!shown.contains("ABCD"), "{shown}");
         assert_eq!(code.reveal(), "ABCD-EFGH-JKMN-PQRS-TVWX-YZ23");
     }
@@ -893,7 +910,13 @@ mod tests {
             f.keys_ready(Ok(KeyOutcome::NewRecovery(code.clone()))),
             None
         );
-        assert_eq!(f.keys, KeyPhase::ShowRecovery(code));
+        assert_eq!(
+            f.keys,
+            KeyPhase::ShowRecovery {
+                code,
+                replaced: false
+            }
+        );
         assert_eq!(f.status, SyncStatus::NeedsKey);
         assert_eq!(f.indicator(), (Tone::Warn, SyncStatusText::NeedsKey));
         assert_eq!(f.begin_sync(), None, "no sync until the code is saved");
@@ -968,7 +991,13 @@ mod tests {
         assert!(f.begin_key_action());
         let code = RecoveryText::new("NEW".into());
         assert_eq!(f.key_done(Ok(KeyDone::NewRecovery(code.clone()))), None);
-        assert_eq!(f.keys, KeyPhase::ShowRecovery(code));
+        assert_eq!(
+            f.keys,
+            KeyPhase::ShowRecovery {
+                code,
+                replaced: true
+            }
+        );
         assert!(matches!(f.status, SyncStatus::UpToDate(_)));
         assert_eq!(f.recovery_saved(), None, "nothing was waiting on it");
         assert_eq!(f.keys, KeyPhase::Ready);

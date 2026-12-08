@@ -5823,6 +5823,12 @@ fn the_recovery_code_is_shown_once_and_saving_it_starts_the_first_sync() {
     let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoveryCopy));
     assert!(
         harness
+            .query_by_label(i18n::t(Key::SyncRecoveryReplaced))
+            .is_none(),
+        "a first code replaces nothing"
+    );
+    assert!(
+        harness
             .query_by_role_and_label(Role::Button, i18n::t(Key::SyncNow))
             .is_none(),
         "no sync before the code is saved"
@@ -5843,6 +5849,25 @@ fn the_recovery_code_is_shown_once_and_saving_it_starts_the_first_sync() {
         harness.query_by_label(code).is_none(),
         "the code is gone for good"
     );
+}
+
+#[test]
+fn a_replacement_recovery_code_says_the_old_one_no_longer_works() {
+    use camdeck_app::sync_flow::{KeyOutcome, KeyPhase, RecoveryText};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let code = "ABCD-EFGH-JKMN-PQRS-TVWX-YZ23";
+    let mut state = keys_state(home.path(), KeyOutcome::Ready);
+    state.sync.keys = KeyPhase::ShowRecovery {
+        code: RecoveryText::new(code.into()),
+        replaced: true,
+    };
+    let harness = sync_harness(state, home.path(), &rt);
+
+    let _ = harness.get_by_label(code);
+    let _ = harness.get_by_label(i18n::t(Key::SyncRecoveryReplaced));
 }
 
 #[test]

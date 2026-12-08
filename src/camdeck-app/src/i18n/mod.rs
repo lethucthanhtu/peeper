@@ -1183,6 +1183,7 @@ define_keys! {
     SyncRecoveryCopy,
     SyncRecoveryCopyFailed,
     SyncRecoverySaved,
+    SyncRecoveryReplaced,
     SyncApprovalTitle,
     SyncApprovalHint,
     SyncApprovalCode,
