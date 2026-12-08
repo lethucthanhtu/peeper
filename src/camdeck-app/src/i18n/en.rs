@@ -1007,6 +1007,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::GroupPick => "Pick an existing group",
         Key::GroupNote => "Leave it empty to remove the group.",
         Key::ListSetGroup => "Set group…",
+        Key::ListMoveToArea => "Move to area",
+        Key::ListRemoveFromArea => "Remove from area",
         Key::ListGroupA11y => "Group {name}, {n} cameras, {state}",
         Key::ListGroupA11yOne => "Group {name}, 1 camera, {state}",
         Key::ListGroupOpen => "expanded",

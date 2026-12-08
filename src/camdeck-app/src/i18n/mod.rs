@@ -966,6 +966,8 @@ define_keys! {
     GroupPick,
     GroupNote,
     ListSetGroup,
+    ListMoveToArea,
+    ListRemoveFromArea,
     ListGroupA11y,
     ListGroupA11yOne,
     ListGroupOpen,

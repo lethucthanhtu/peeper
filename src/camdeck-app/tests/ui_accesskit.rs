@@ -5192,3 +5192,225 @@ fn areas_page_ignore_suggestion_and_renders_in_light_dark_and_rose_accent() {
         );
     }
 }
+
+#[test]
+fn areas_page_restores_focus_after_accepting_suggestion_removing_and_assigning() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = state_for_areas(&env.data_dir);
+    let mut harness = areas_dialog(&env, state);
+
+    // 1. Accepting the only suggestion moves focus to the newly created area's Assign button.
+    harness
+        .get_by_role_and_label(Role::Button, "Accept suggestion: Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Assign cameras: Garden")
+            .is_focused(),
+        "focus must move to the new area's Assign button after accepting the last suggestion"
+    );
+
+    // 2. Removing the first camera moves focus to the next remaining camera's Remove button.
+    harness
+        .get_by_role_and_label(Role::Button, "Remove Garden 1 from Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Remove Garden 2 from Garden")
+            .is_focused(),
+        "focus must move to the next camera's Remove button"
+    );
+
+    // 3. Removing the last camera moves focus to the area's Assign button.
+    harness
+        .get_by_role_and_label(Role::Button, "Remove Garden 2 from Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Assign cameras: Garden")
+            .is_focused(),
+        "focus must move to Assign cameras after removing the last camera"
+    );
+
+    // 4. In the assign tray, adding a camera moves focus to the next candidate; adding the last
+    //    candidate moves focus to the tray's Done button.
+    harness
+        .get_by_role_and_label(Role::Button, "Assign cameras: Garden")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Add Garden 1 to Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Add Garden 2 to Garden")
+            .is_focused(),
+        "focus must move to the next candidate in the assign tray"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, "Add Garden 2 to Garden")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Add Porch to Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::AreasAssignDone))
+            .is_focused(),
+        "focus must move to Done after assigning the last remaining camera"
+    );
+}
+
+#[test]
+fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
+    use camdeck_config::areas::Area;
+    use camdeck_config::model::ListMode;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for mode in [ListMode::List, ListMode::Cards] {
+        let mut state = state_for_areas(&env.data_dir);
+        state.settings.list_mode = mode;
+        state.settings.areas = vec![
+            Area {
+                id: "area:garden".into(),
+                name: "Garden".into(),
+                cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+            },
+            Area {
+                id: "area:front".into(),
+                name: "Front".into(),
+                cameras: vec![],
+            },
+        ];
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Area header for Garden shows with count 2 and is open; Front (0 cameras) is omitted.
+        let garden_open = i18n::list_group_a11y("Garden", 2, true);
+        let garden_hdr = harness.get_by_role_and_label(Role::Button, &garden_open);
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &i18n::list_group_a11y("Front", 0, true))
+                .is_none(),
+            "empty area should not show a header in {mode:?}"
+        );
+
+        // Folding Garden hides its cameras while keeping Porch (unassigned) visible.
+        garden_hdr.click();
+        harness.run();
+        assert!(
+            harness.state().ui.list.collapsed.contains("area:garden"),
+            "collapse state must be keyed by area.id in {mode:?}"
+        );
+        let garden_closed = i18n::list_group_a11y("Garden", 2, false);
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &garden_closed)
+                .is_some(),
+            "folded header must appear in {mode:?}"
+        );
+        assert!(
+            harness.query_all_by_role(Role::ListItem).any(|n| n
+                .accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Porch, ")),
+            "unassigned Porch stays visible in {mode:?}"
+        );
+        assert!(
+            !harness.query_all_by_role(Role::ListItem).any(|n| n
+                .accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Garden 1, ")),
+            "folded Garden cameras must be hidden in {mode:?}"
+        );
+
+        // Renaming Garden preserves its collapsed state because fold state uses area.id.
+        let _ = update(
+            &mut harness.state_mut().state,
+            Msg::RenameArea {
+                id: "area:garden".into(),
+                name: "Backyard".into(),
+            },
+        );
+        harness.run();
+        let renamed_closed = i18n::list_group_a11y("Backyard", 2, false);
+        harness
+            .get_by_role_and_label(Role::Button, &renamed_closed)
+            .click();
+        harness.run();
+
+        // Right-click Porch -> "Move to area" -> Front moves Porch into Front.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible")
+            .click_secondary();
+        harness.run();
+        let front_item = harness.get_by_role_and_label(Role::MenuItemCheckBox, "Front");
+        assert_eq!(front_item.accesskit_node().toggled(), Some(Toggled::False));
+        front_item.click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .map(|a| a.id.as_str()),
+            Some("area:front"),
+            "Move to area must assign Porch to Front in {mode:?}"
+        );
+
+        // Right-click Porch again -> Front is checked, and Remove from area unassigns it.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible under Front")
+            .click_secondary();
+        harness.run();
+        let front_checked = harness.get_by_role_and_label(Role::MenuItemCheckBox, "Front");
+        assert_eq!(
+            front_checked.accesskit_node().toggled(),
+            Some(Toggled::True)
+        );
+        harness
+            .get_by_role_and_label(Role::MenuItem, i18n::t(Key::ListRemoveFromArea))
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .is_none(),
+            "Remove from area must unassign Porch in {mode:?}"
+        );
+    }
+}
