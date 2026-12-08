@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Explicit **Local mode** (no account, no sync). It is the default and has every feature; the client sends no request to the sync service. **Settings > Accounts & bridges > Peeper account** and the title-bar status now say "Local mode", and **Sign in with Google** is an optional action. A new switch, **Turn off cloud sync completely** (`sync.cloud_off`, off by default, offered only while signed out), hides sign-in, never calls the backend and skips the session restore at start.
+- **Sign out** now asks for confirmation and has a box, **Also forget sync data on this device**, off by default, that deletes the saved device id, keys and pairing entries from this PC.
+
 ### Changed
+- The "Sign-in is not available in this version" text in Settings is replaced by "Local mode" with a short hint (`docs/user-guide.md` has a new Local mode section).
 - The sync backend (ADR-0051) now lives in its own `peeper` schema (private helpers in `peeper_private`) instead of `public`, so Peeper can share a Supabase project with another app. The sync client sends the PostgREST profile headers (`Accept-Profile: peeper` on reads, `Content-Profile: peeper` on writes and RPC calls); the sign-in calls carry none. `docs/sync-setup.md` now has a section for shared projects (exposed schemas, providers, redirect allow-list) and warns that Supabase can link a Google sign-in to an existing account with the same verified e-mail, which would make the Peeper token valid for the other app too.
 - The sync backend now caps each account at 32 devices, 32 MiB of stored ciphertext (records, device wraps and the recovery wrap together), 1 MiB of record envelopes per call and 64 MiB per hour. `put_records` checks its input and the projected quota before it writes anything. Anonymous Supabase users are refused. `docs/sync-setup.md` warns that open Google sign-up makes any Google account a user of a shared project.
 

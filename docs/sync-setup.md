@@ -158,7 +158,7 @@ compile the values into a local release build instead, set the same two variable
 Run this after step 5 or 6 on a real PC with a Google test user. Every line should pass.
 
 - [ ] **Settings > Accounts & bridges > Peeper account** shows **Sign in with Google**, not
-      "Sign-in is not available in this version".
+      only "Local mode" with no sign-in button.
 - [ ] Clicking it opens the default browser on a Google page, and the address bar shows a
       `https://<project-ref>.supabase.co/auth/v1/authorize` or Google address.
 - [ ] After you choose the account, the browser shows the "you can close this tab" page, with no
@@ -241,7 +241,7 @@ account and token is the one thing the schemas do not separate. The reasoning is
 
 | What you see | Cause and fix |
 |--------------|---------------|
-| Settings says "Sign-in is not available in this version". | The build has no URL or key, or the URL is not `https`. Check the two repository variables, then build again. A release build ignores environment variables. |
+| Settings says "Local mode" and shows no sign-in button. | The build has no URL or key, or the URL is not `https`, or **Turn off cloud sync completely** is on. Check the two repository variables, then build again. A release build ignores environment variables. |
 | The browser shows "redirect URL not allowed" or goes to the Site URL. | The loopback is not on the allow-list. See step 4. |
 | Google shows "Error 400: redirect_uri_mismatch". | The Google client's redirect URI is not exactly `https://<project-ref>.supabase.co/auth/v1/callback`. See step 3.2. |
 | Google shows "Access blocked: app has not completed verification" or "403: access_denied". | The consent screen is in Testing and your account is not a test user. Add it, or publish the app. |

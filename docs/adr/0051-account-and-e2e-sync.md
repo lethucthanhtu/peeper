@@ -652,6 +652,27 @@ scheme or an app link on Android, and `ASWebAuthenticationSession` with a custom
 "Auth" above). Each redirect must be added to the Supabase redirect allow-list. This is not part
 of this lane.
 
+### Local mode is the default (2026-12-09)
+
+Peeper is a local app first. With no account it runs in **Local mode**: every feature works and the
+client sends no request to the backend. Signing in is an option, never a gate, and the mobile
+apps have no account at all.
+
+- **Setting.** `sync.cloud_off` (config, default `false`, not written when `false`; the schema
+  version stays 2, and an older build ignores the key). When it is on, the sign-in is hidden, the
+  session is not restored at start, and `SyncStart`, `SyncSignIn` and `SyncRestored` do nothing.
+  The guard sits in both `state::update` and `composition::apply`, so no effect reaches the
+  service even if a message slips through. A mock-backend test proves that no request is made,
+  even when a session is stored.
+- **Only while signed out.** Turning it on while signed in or busy is refused: the user signs out
+  first, so a live session is never left behind. Turning it off saves the config and asks for a
+  restore, which picks up a stored session.
+- **Sign-out.** Sign-out asks for confirmation. A box, off by default, also calls
+  `SyncKeys::forget_all_local`, which deletes the device id, the keyring, the device key and the
+  pairing entries on this PC. Without the box the keys stay, so signing in again needs no new
+  device approval. A pending pairing request from another device (`sync/pair-resp/<hash>`) cannot
+  be listed, so its nonce can remain after a forget.
+
 ### Next lane: record push/pull
 
 This lane makes the camera list and settings follow the account. It needs **no schema change**:
