@@ -32,7 +32,8 @@ pub struct ListState {
     pub query: String,
     /// Set by Ctrl+K: the search box takes the focus on the next frame.
     pub focus_search: bool,
-    /// Set when Escape closes the 2D area map: returns focus to the sidebar "Area map" button.
+    /// Set when the 2D area map closes while the sidebar list is visible: returns focus to the
+    /// sidebar "Area map" button.
     pub focus_area_map: bool,
     /// The sections folded shut, keyed by `area.id` when areas exist (ADR-0060) or by lower-case
     /// group name when falling back to legacy camera groups. Kept for the session only.
@@ -236,6 +237,7 @@ pub fn rail(
     bridges: &[SideBridge],
     sidebar_open: &mut bool,
     filter: &mut Option<SideKey>,
+    focus_sidebar_toggle: &mut bool,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let open = state.dialogs.open.as_ref();
@@ -250,6 +252,9 @@ pub fn rail(
             0,
             true,
         );
+        if std::mem::take(focus_sidebar_toggle) {
+            toggle.request_focus();
+        }
         if toggle.clicked() {
             *sidebar_open = !*sidebar_open;
         }
@@ -1734,7 +1739,7 @@ pub(crate) mod tests {
         move |ui| {
             let mut open = true;
             let msgs = in_rect(ui, rail_rect(), |ui| {
-                rail(ui, st, &NoTiles, &[], &mut open, &mut None)
+                rail(ui, st, &NoTiles, &[], &mut open, &mut None, &mut false)
             });
             got.borrow_mut().extend(msgs);
         }
@@ -1748,7 +1753,7 @@ pub(crate) mod tests {
         move |ui| {
             let mut flag = open.get();
             in_rect(ui, rail_rect(), |ui| {
-                rail(ui, st, &NoTiles, &[], &mut flag, &mut None)
+                rail(ui, st, &NoTiles, &[], &mut flag, &mut None, &mut false)
             });
             open.set(flag);
         }
@@ -3507,7 +3512,7 @@ pub(crate) mod tests {
             let mut flag = open.get();
             let mut f = filter.borrow_mut();
             let msgs = in_rect(ui, rail_rect(), |ui| {
-                rail(ui, st, &NoTiles, bridges, &mut flag, &mut f)
+                rail(ui, st, &NoTiles, bridges, &mut flag, &mut f, &mut false)
             });
             open.set(flag);
             got.borrow_mut().extend(msgs);
@@ -3888,7 +3893,7 @@ pub(crate) mod tests {
             let mut flag = open.get();
             let mut f = filter.borrow_mut();
             in_rect(ui, rect, |ui| {
-                rail(ui, &st, &NoTiles, &rows, &mut flag, &mut f)
+                rail(ui, &st, &NoTiles, &rows, &mut flag, &mut f, &mut false)
             });
             open.set(flag);
         };

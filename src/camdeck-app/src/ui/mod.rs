@@ -207,6 +207,9 @@ impl DialogsState {
 /// Typed UI view-model state owned by [`crate::app::CamDeckApp`].
 pub struct UiState {
     pub sidebar_open: bool,
+    /// Set when the 2D area map closes while the sidebar list is hidden (or has no areas):
+    /// returns focus to the visible sidebar toggle button in the rail.
+    pub focus_sidebar_toggle: bool,
     /// The camera list's search box.
     pub list: shell::ListState,
     empty_row_width: f32,
@@ -231,6 +234,7 @@ impl Default for UiState {
     fn default() -> Self {
         UiState {
             sidebar_open: true,
+            focus_sidebar_toggle: false,
             list: shell::ListState::default(),
             empty_row_width: 0.0,
             last_system_title_bar: None,
@@ -457,8 +461,11 @@ pub fn draw(
                     &side,
                     &mut ui_state.sidebar_open,
                     &mut ui_state.list.filter,
+                    &mut ui_state.focus_sidebar_toggle,
                 ));
             });
+    } else {
+        ui_state.focus_sidebar_toggle = false;
     }
 
     if chrome.list {
@@ -491,6 +498,9 @@ pub fn draw(
                     &live,
                 ));
             });
+    } else {
+        // Never keep a stale focus request while the sidebar list is hidden.
+        ui_state.list.focus_area_map = false;
     }
 
     let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
@@ -574,8 +584,14 @@ pub fn draw(
                     ui_state.dialogs.settings.section = settings::SettingsSection::Areas;
                     msgs.push(Msg::OpenSettings);
                 }
-                if ui_state.map2d.take_focus_sidebar_map() {
-                    ui_state.list.focus_area_map = true;
+                if ui_state.map2d.take_return_focus_on_close() {
+                    if chrome.list && ui_state.sidebar_open && !state.areas().is_empty() {
+                        ui_state.list.focus_area_map = true;
+                        ui_state.focus_sidebar_toggle = false;
+                    } else {
+                        ui_state.list.focus_area_map = false;
+                        ui_state.focus_sidebar_toggle = chrome.rail;
+                    }
                     ctx.request_repaint();
                 }
                 return;
@@ -2609,6 +2625,7 @@ mod tests {
                         &[],
                         &mut ui_state.sidebar_open,
                         &mut ui_state.list.filter,
+                        &mut ui_state.focus_sidebar_toggle,
                     ));
                 });
         }

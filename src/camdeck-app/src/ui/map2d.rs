@@ -67,7 +67,7 @@ pub struct Map2dState {
     focus_target: Option<MapFocus>,
     next_focus: Option<MapFocus>,
     open_area_settings: bool,
-    focus_sidebar_map: bool,
+    return_focus_on_close: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -130,10 +130,10 @@ impl Map2dState {
         std::mem::take(&mut self.open_area_settings)
     }
 
-    /// Returns and clears whether Escape closed the map and focus should return to the sidebar
-    /// "Area map" button.
-    pub fn take_focus_sidebar_map(&mut self) -> bool {
-        std::mem::take(&mut self.focus_sidebar_map)
+    /// Returns and clears whether closing the map requested returning keyboard focus to the
+    /// sidebar "Area map" button (when visible) or the fallback sidebar toggle button.
+    pub fn take_return_focus_on_close(&mut self) -> bool {
+        std::mem::take(&mut self.return_focus_on_close)
     }
 
     fn announce(&mut self, msg: String) {
@@ -320,7 +320,7 @@ pub fn show(
         } else if mem.creating_area.take().is_some() {
             mem.focus_target = Some(MapFocus::NewAreaButton);
         } else {
-            mem.focus_sidebar_map = true;
+            mem.return_focus_on_close = true;
             msgs.push(Msg::CloseMap);
             mem.focus_target = None;
             return msgs;
