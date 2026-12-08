@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.18] - 2026-12-08
+
 ### Added
 
 - 2D area sketch map (ADR-0060 addendum): reachable from the **Area map** button at the top of the sidebar areas section and from **Settings > Areas > Open 2D map**. Shows areas as labelled rounded regions with cameras auto-placed deterministically inside their area and unassigned cameras in a bottom strip. Drag cameras between areas or positions, drag or resize areas, rename areas inline (`Edit`, double-click, or `F2`), click or press `Enter` on a camera to open it, or click **Auto-arrange** to reset saved positions. Full keyboard path (`Arrow` keys to move, `Shift+Arrows` to resize areas, `Enter` to open, `F2` to rename, `Esc` to cancel/close), AccessKit labels and polite live announcements, dark/light/accent support, and zero idle repaints.
