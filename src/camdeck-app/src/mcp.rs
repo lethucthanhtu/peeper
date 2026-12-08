@@ -975,6 +975,7 @@ mod tests {
             TileView {
                 state: StateKind::Live,
                 path: None,
+                decoder: None,
                 hint: None,
                 stream: camdeck_core::caps::StreamId::Main,
                 retry: None,
@@ -1622,6 +1623,7 @@ mod tests {
             TileView {
                 state: StateKind::Paused,
                 path: None,
+                decoder: None,
                 hint: None,
                 stream: camdeck_core::caps::StreamId::Main,
                 retry: None,

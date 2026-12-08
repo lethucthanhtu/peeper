@@ -379,6 +379,7 @@ pub fn ffmpeg_missing_view() -> TileView {
     TileView {
         state: StateKind::Closed,
         path: None,
+        decoder: None,
         hint: Some(Hint::FfmpegMissing),
         stream: StreamId::Main,
         retry: None,
@@ -1156,6 +1157,7 @@ mod tests {
         let (tx, rx) = watch::channel(TileView {
             state: StateKind::Opening,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,
@@ -1203,6 +1205,7 @@ mod tests {
         let (tx, rx) = watch::channel(TileView {
             state: StateKind::Live,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,

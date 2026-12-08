@@ -117,7 +117,7 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
             return;
         };
     let decode = state.settings.decode;
-    let gpu = rt.ensure_gpu(decode);
+    let gpu = rt.ensure_gpu(decode, state.settings.decode_adapter.as_deref());
     // Every tile opens on the main stream; a chosen sub stream is tried in the background.
     let chosen = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
     rt.tiles.devices.insert(id.clone(), dev.clone());
@@ -512,6 +512,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         }
         Effect::StartTile(id) => start_tile(state, rt, id),
         Effect::StopTile(id) => rt.tiles.stop(&id),
+        Effect::ApplyDecoder => rt.restart_tiles(state),
         Effect::SwitchStream(id, stream) => {
             if let (Some(h), Some(o)) = (
                 rt.tiles.handles.get(&id),
@@ -1530,7 +1531,7 @@ fn open_playback(
     let (dev, target_id) = playback_device_of(&device, &rt.tiles, &rt.bridges)?;
     let (health, events) = provider_channels_for(rt, &target_id);
     let decode = state.settings.decode;
-    let gpu = rt.ensure_gpu(decode);
+    let gpu = rt.ensure_gpu(decode, state.settings.decode_adapter.as_deref());
     let opener: Arc<dyn SourceOpener> = Arc::new(PlaybackOpener {
         dev,
         from: unix_to_system_time(from_unix),

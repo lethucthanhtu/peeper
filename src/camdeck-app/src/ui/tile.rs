@@ -1676,6 +1676,7 @@ mod tests {
         TileView {
             state,
             path: Some(DecodePath::Hw),
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,

@@ -527,6 +527,7 @@ mod tests {
         TileView {
             state: kind,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,

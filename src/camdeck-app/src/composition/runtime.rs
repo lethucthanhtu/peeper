@@ -102,6 +102,8 @@ pub struct Runtime {
     pub tiles: Tiles,
     /// Created on the first tile start unless decoding is forced onto the CPU.
     pub gpu: Option<Arc<DeviceManager>>,
+    /// The adapter id `gpu` was created for (`None` = system default).
+    gpu_adapter: Option<String>,
     pub ffmpeg_ok: bool,
     pub env_cpu: bool,
     pub repaint: RepaintFn,
@@ -220,6 +222,7 @@ impl Runtime {
             bridges_root,
             tiles: Tiles::default(),
             gpu: None,
+            gpu_adapter: None,
             ffmpeg_ok: true,
             env_cpu: camdeck_media::path::env_forces_cpu(),
             repaint: Arc::new(|| {}),
@@ -451,16 +454,50 @@ impl Runtime {
         }
     }
 
-    pub(super) fn ensure_gpu(&mut self, decode: DecodeMode) -> Option<Arc<DeviceManager>> {
+    /// The shared GPU device for `decode` on `adapter` (a saved `GpuAdapter::id`; `None` is the
+    /// system default). Created on first use; recreated when the adapter changed; dropped when
+    /// the CPU path is forced, so CPU mode holds no GPU memory.
+    pub(super) fn ensure_gpu(
+        &mut self,
+        decode: DecodeMode,
+        adapter: Option<&str>,
+    ) -> Option<Arc<DeviceManager>> {
         if self.env_cpu || decode == DecodeMode::Cpu {
+            self.gpu = None;
+            self.gpu_adapter = None;
             return None;
         }
-        if self.gpu.is_none() {
+        if self.gpu.is_none() || self.gpu_adapter.as_deref() != adapter {
             // Called on the UI thread; DeviceManager::new needs a runtime context.
             let _enter = self.handle.enter();
-            self.gpu = Some(DeviceManager::new(Arc::new(D3d11Factory::new())));
+            let factory = D3d11Factory::new().with_adapter(adapter.map(str::to_owned));
+            self.gpu = Some(DeviceManager::new(Arc::new(factory)));
+            self.gpu_adapter = adapter.map(str::to_owned);
         }
         self.gpu.clone()
+    }
+
+    /// Applies a changed decode mode or adapter now: stops every running tile, then starts
+    /// them again so each opens on the new decoder (the device is recreated on a new adapter).
+    pub fn restart_tiles(&mut self, state: &AppState) {
+        let ids: Vec<camdeck_core::ids::DeviceId> = self.tiles.handles.keys().cloned().collect();
+        for id in &ids {
+            self.tiles.stop(id);
+        }
+        for id in ids {
+            start_tile(state, self, id);
+        }
+    }
+
+    /// Lists the hardware GPUs once, off the UI thread, and answers with
+    /// [`Msg::GpuAdaptersFound`]. Cheap: DXGI only, no device is created.
+    pub fn enumerate_gpus(&self) {
+        let n = self.notifier();
+        self.handle
+            .spawn_blocking(move || match camdeck_media::d3d::enumerate_adapters() {
+                Ok(list) => n.send(Msg::GpuAdaptersFound(list)),
+                Err(e) => tracing::warn!(error = %e, "listing GPUs failed"),
+            });
     }
 
     /// Stops every tile and bridge.
@@ -828,8 +865,54 @@ mod tests {
         );
         rt.env_cpu = false; // scripts/env.ps1 forces CPU for the suite
         assert!(tokio::runtime::Handle::try_current().is_err());
-        assert!(rt.ensure_gpu(DecodeMode::Auto).is_some());
-        assert!(rt.ensure_gpu(DecodeMode::Cpu).is_none());
+        let first = rt.ensure_gpu(DecodeMode::Auto, None).expect("auto");
+        let again = rt.ensure_gpu(DecodeMode::Gpu, None).expect("gpu mode");
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "same adapter: the device is kept"
+        );
+        assert!(rt.ensure_gpu(DecodeMode::Cpu, None).is_none());
+        assert!(rt.gpu.is_none(), "CPU mode drops the device");
+    }
+
+    /// A new adapter recreates the process-wide device; the same one keeps it.
+    #[test]
+    fn a_new_adapter_recreates_the_device() {
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = DataDir::resolve(Some(home.path().as_os_str().to_owned()), home.path());
+        let store: Arc<dyn SecretStore> =
+            Arc::new(camdeck_core::secret::InMemorySecretStore::new());
+        let lan = Arc::new(LanProvider::new(store.clone(), None));
+        let mut rt = Runtime::new(
+            tokio.handle().clone(),
+            Arc::new(ConfigStore::new(dir)),
+            store,
+            lan,
+            home.path().join("bridges"),
+        );
+        rt.env_cpu = false;
+        let default = rt.ensure_gpu(DecodeMode::Auto, None).expect("default");
+        let chosen = rt
+            .ensure_gpu(DecodeMode::Gpu, Some("10de-2484-146b1458-a1"))
+            .expect("chosen");
+        assert!(
+            !Arc::ptr_eq(&default, &chosen),
+            "adapter changed: new device"
+        );
+        let kept = rt
+            .ensure_gpu(DecodeMode::Auto, Some("10de-2484-146b1458-a1"))
+            .expect("kept");
+        assert!(Arc::ptr_eq(&chosen, &kept));
+        let back = rt.ensure_gpu(DecodeMode::Auto, None).expect("back");
+        assert!(
+            !Arc::ptr_eq(&kept, &back),
+            "back to the default: new device"
+        );
     }
 
     /// Bridges that ignore `shutdown` until their grace period runs out stop together.

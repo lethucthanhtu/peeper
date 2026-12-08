@@ -15,6 +15,7 @@ pub mod clip;
 pub mod cloud;
 pub mod composition;
 pub mod day_events;
+pub mod decode_status;
 pub mod detect;
 pub mod detection_area;
 pub mod eco;

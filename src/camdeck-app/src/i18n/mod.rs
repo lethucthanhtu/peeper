@@ -3912,6 +3912,7 @@ mod tests {
         let make = |state, hint| TileView {
             state,
             path: None,
+            decoder: None,
             hint: Some(hint),
             stream: camdeck_core::caps::StreamId::Main,
             retry: None,
@@ -3937,6 +3938,7 @@ mod tests {
         let make = |state, hint| TileView {
             state,
             path: None,
+            decoder: None,
             hint: Some(hint),
             stream: camdeck_core::caps::StreamId::Main,
             retry: None,

@@ -2150,6 +2150,7 @@ pub(crate) mod tests {
             Some(TileView {
                 state: StateKind::Opening,
                 path: None,
+                decoder: None,
                 hint: None,
                 stream: StreamId::Main,
                 retry: None,
@@ -2400,6 +2401,7 @@ pub(crate) mod tests {
         TileView {
             state: kind,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,
