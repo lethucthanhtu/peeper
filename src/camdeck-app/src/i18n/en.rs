@@ -855,9 +855,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrWrongPackage => {
             "The downloaded file is not a Peeper installer and was deleted."
         }
+        Key::UpdateErrMissingSignature => {
+            "This release has no signature, so it was not installed. Download it from the release page instead."
+        }
+        Key::UpdateErrBadSignature => {
+            "The installer's signature is not valid, so it was deleted and not installed."
+        }
+        Key::UpdateErrNoReleaseKey => {
+            "This build cannot check release signatures, so it does not install updates. Download the update from the release page."
+        }
+        Key::UpdateOpenReleasePage => "Open the release page",
         Key::UpdateTitle => "Update Peeper",
         Key::UpdateReady => "Peeper {version} is ready to install",
-        Key::UpdateVerified => "The installer is checked with SHA-256 before it runs.",
+        Key::UpdateVerified => "The installer's signature and SHA-256 are checked before it runs.",
         Key::UpdateInstallRestart => "Install and restart",
         Key::UpdateLater => "Later",
         Key::UpdateSkip => "Skip this version",

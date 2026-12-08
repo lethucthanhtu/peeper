@@ -1,9 +1,10 @@
 //! UI: the update dialog (ADR-0039, Hearth `screen=update`).
 //!
-//! Release notes first, then the SHA-256 notice, a progress bar while the installer downloads, and
+//! Release notes first, then the signature and SHA-256 notice, a progress bar while the installer downloads, and
 //! one primary action, "Install and restart", next to "Later" and a "Skip this version" link. A
 //! developer build gets a "Download" link to the release page instead. The state lives in
-//! [`AppState::update`]; this file only draws it and turns clicks into [`Msg`]s.
+//! [`AppState::update`]; this file only draws it and turns clicks into [`Msg`]s. An update refused
+//! for its signature (ADR-0057) offers a link to the release page instead of installing.
 
 use eframe::egui;
 
@@ -12,7 +13,7 @@ use super::{modal, theme};
 use crate::brand;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg, UpdateStatus};
-use crate::update::Release;
+use crate::update::{REPO, Release, UpdateError};
 
 const LOGO_SIZE: f32 = 44.0;
 const NOTES_MAX_HEIGHT: f32 = 220.0;
@@ -36,6 +37,19 @@ fn release(state: &AppState) -> Option<&Release> {
         | UpdateStatus::Downloading { release: r, .. } => Some(r),
         _ => None,
     }
+}
+
+/// Whether `e` refused the update for its signature, so the user is sent to the release page.
+fn needs_release_page(e: &UpdateError) -> bool {
+    matches!(
+        e,
+        UpdateError::MissingSignature | UpdateError::BadSignature | UpdateError::NoReleaseKey
+    )
+}
+
+/// The page of the latest release, for a failure that no longer knows its release.
+fn latest_release_page() -> String {
+    format!("https://github.com/{REPO}/releases/latest")
 }
 
 /// The release notes as bullet lines: Markdown list markers and headings are dropped.
@@ -73,6 +87,11 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
             _ => i18n::t(Key::UpdateUpToDate).to_owned(),
         };
         ui.label(text);
+        if let UpdateStatus::Failed(e) = &state.update
+            && needs_release_page(e)
+        {
+            ui.hyperlink_to(i18n::t(Key::UpdateOpenReleasePage), latest_release_page());
+        }
         return Vec::new();
     };
     let version = r.version.to_string();
@@ -151,6 +170,14 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
                     .font(theme::font(theme::text::CAPTION))
                     .color(p.danger),
             );
+            if needs_release_page(e) {
+                let page = if r.page_url.is_empty() {
+                    latest_release_page()
+                } else {
+                    r.page_url.clone()
+                };
+                ui.hyperlink_to(i18n::t(Key::UpdateOpenReleasePage), page);
+            }
         }
         _ => {}
     }
@@ -243,7 +270,7 @@ pub fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::update::{Asset, UpdateError, VerifiedMsi, Version};
+    use crate::update::{Asset, VerifiedMsi, Version};
 
     #[test]
     fn notes_become_bullet_lines() {
@@ -319,6 +346,9 @@ mod tests {
             UpdateStatus::Ready(rel(), msi),
             UpdateStatus::Installing,
             UpdateStatus::Failed(UpdateError::HashMismatch),
+            UpdateStatus::Failed(UpdateError::BadSignature),
+            UpdateStatus::Failed(UpdateError::MissingSignature),
+            UpdateStatus::Failed(UpdateError::NoReleaseKey),
         ] {
             assert!(render(status.clone()).is_empty());
             assert!(render_as(status, true).is_empty());
@@ -339,5 +369,58 @@ mod tests {
             install: true,
         };
         assert!(primary(&app_state(ready, false)).is_none());
+    }
+
+    fn dialog_harness(status: UpdateStatus) -> egui_kittest::Harness<'static, AppState> {
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(480.0, 400.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(
+                |ui, st: &mut AppState| {
+                    let mut mem = UpdateDialogState::default();
+                    show_body(ui, st, &mut mem);
+                },
+                app_state(status, false),
+            );
+        h.run();
+        h
+    }
+
+    #[test]
+    fn a_signature_failure_offers_the_release_page() {
+        use egui_kittest::kittest::Queryable;
+
+        let link = i18n::t(Key::UpdateOpenReleasePage);
+        for e in [
+            UpdateError::MissingSignature,
+            UpdateError::BadSignature,
+            UpdateError::NoReleaseKey,
+        ] {
+            let h = dialog_harness(UpdateStatus::Failed(e.clone()));
+            assert!(h.query_by_label(link).is_some(), "{e:?}");
+            assert!(
+                h.query_by_label(&i18n::update_failed(&e)).is_some(),
+                "{e:?}"
+            );
+        }
+        // Other failures do not send the user away.
+        let h = dialog_harness(UpdateStatus::Failed(UpdateError::Offline));
+        assert!(h.query_by_label(link).is_none());
+    }
+
+    #[test]
+    fn only_signature_failures_need_the_release_page() {
+        assert!(needs_release_page(&UpdateError::MissingSignature));
+        assert!(needs_release_page(&UpdateError::BadSignature));
+        assert!(needs_release_page(&UpdateError::NoReleaseKey));
+        assert!(!needs_release_page(&UpdateError::HashMismatch));
+        assert!(!needs_release_page(&UpdateError::Offline));
+        assert_eq!(
+            latest_release_page(),
+            "https://github.com/lethucthanhtu/peeper/releases/latest"
+        );
     }
 }

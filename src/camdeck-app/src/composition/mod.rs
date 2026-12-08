@@ -335,11 +335,13 @@ async fn run_scheduled_goto(
 
 /// Downloads `release` into `dir` with retries, sends [`Msg::UpdateProgress`] about every
 /// percent, and checks that the file is a Peeper MSI (ADR-0039). A wrong package is deleted.
+/// The MSI must carry a minisign signature by `key` (ADR-0057).
 fn download_update(
     http: &dyn crate::update::Http,
     msi_api: &dyn crate::update::install::MsiApi,
     release: &crate::update::Release,
     dir: &Path,
+    key: &minisign_verify::PublicKey,
     send: &dyn Fn(Msg),
     pause: &dyn Fn(std::time::Duration),
 ) -> Result<crate::update::VerifiedMsi, crate::update::UpdateError> {
@@ -351,7 +353,7 @@ fn download_update(
             send(Msg::UpdateProgress(done));
         }
     };
-    let msi = crate::update::download_with_retry(http, release, dir, &mut progress, pause)?;
+    let msi = crate::update::download_with_retry(http, release, dir, key, &mut progress, pause)?;
     if let Err(e) = crate::update::install::verify_package(msi_api, &msi.path) {
         let _ = std::fs::remove_file(&msi.path);
         return Err(e);
@@ -803,14 +805,19 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             let msi_api = rt.msi.clone();
             let dir = crate::update::updates_dir(rt.data_dir().root());
             rt.handle.spawn_blocking(move || {
-                n.send(Msg::UpdateDownloaded(download_update(
-                    &*http,
-                    &*msi_api,
-                    &release,
-                    &dir,
-                    &|m| n.send(m),
-                    &|d| std::thread::sleep(d),
-                )));
+                // No pinned release key means no install at all (fails closed, ADR-0057).
+                let result = crate::update::release_key::pinned().and_then(|key| {
+                    download_update(
+                        &*http,
+                        &*msi_api,
+                        &release,
+                        &dir,
+                        &key,
+                        &|m| n.send(m),
+                        &|d| std::thread::sleep(d),
+                    )
+                });
+                n.send(Msg::UpdateDownloaded(result));
             });
         }
         Effect::InstallUpdate(msi) => match start_install(rt, &msi) {
@@ -2140,12 +2147,22 @@ mod startup_update_tests {
         }
     }
 
-    fn served(r: &crate::update::Release, body: &[u8]) -> crate::update::fake::FakeHttp {
+    /// Serves the MSI, its `.sha256` and a `.minisig` made with the TEST-ONLY `key`.
+    fn served(
+        r: &crate::update::Release,
+        body: &[u8],
+        key: &crate::update::release_key::test_keys::TestKey,
+    ) -> crate::update::fake::FakeHttp {
         use sha2::Digest as _;
         let sha = hex::encode(sha2::Sha256::digest(body));
         crate::update::fake::FakeHttp::default()
             .on(&r.msi.url, 200, body)
             .on(&r.sha256.url, 200, sha.as_bytes())
+            .on(
+                &format!("{}.minisig", r.msi.url),
+                200,
+                key.sign(body, &r.msi.name).as_bytes(),
+            )
     }
 
     #[test]
@@ -2154,11 +2171,13 @@ mod startup_update_tests {
         let r = release(&body);
         let dir = tempfile::tempdir().unwrap();
         let sent = std::sync::Mutex::new(Vec::new());
+        let key = crate::update::release_key::test_keys::TestKey::new();
         let got = download_update(
-            &served(&r, &body),
+            &served(&r, &body, &key),
             &*peeper_msi(None),
             &r,
             dir.path(),
+            &key.public(),
             &|m| sent.lock().unwrap().push(m),
             &|_| {},
         )
@@ -2179,7 +2198,16 @@ mod startup_update_tests {
             name: "Other",
             registered: None,
         };
-        let got = download_update(&served(&r, &body), &other, &r, dir.path(), &|_| {}, &|_| {});
+        let key = crate::update::release_key::test_keys::TestKey::new();
+        let got = download_update(
+            &served(&r, &body, &key),
+            &other,
+            &r,
+            dir.path(),
+            &key.public(),
+            &|_| {},
+            &|_| {},
+        );
         assert_eq!(got, Err(crate::update::UpdateError::WrongPackage));
         assert!(!dir.path().join("Peeper-9.9.9-x64.msi").exists());
     }
