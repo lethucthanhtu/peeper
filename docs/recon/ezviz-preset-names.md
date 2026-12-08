@@ -89,7 +89,10 @@ remain unverified and were not called.
 Provider-reported names take precedence over locally cached rename labels. A local label is a
 fallback only when the provider supplies no name. An unsupported rename remains cached locally
 and is reported as local-only, but cannot override a non-empty provider name after refresh.
-With the cloud gate on, EZVIZ cloud cameras list cloud names and send renames to the cloud.
-A LAN tile of an EZVIZ camera does not yet borrow names from its cloud twin; ONVIF tokens and
-cloud indexes have not been shown to correspond.
+The cloud preset list is read by default as a read-only capability (`presetNames`, Q-13): a LAN
+tile of an EZVIZ camera fills its blank ONVIF names with the cloud name of the same index,
+taken from its linked cloud twin. The list is cached per camera for 10 minutes, also after an
+error, and is not read when every name is already set. Rename, goto, clear and the cloud tile's
+own preset list stay behind `CAMDECK_EZVIZ_CLOUD_PRESETS=1`. Token = index is assumed from the
+check above; that each index stores the same position is still an owner live check.
 See [ADR-0059](../adr/0059-ezviz-preset-names.md).

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- EZVIZ preset names (ADR-0059 addendum): a LAN EZVIZ camera that is also in an added EZVIZ account shows the preset names set in the EZVIZ app, in the **Presets** panel, the preset schedule picker and the MCP preset list. Peeper only reads the cloud preset list, caches it for 10 minutes (also after an error) and does not ask when every position already has a name. A name the camera reports still wins, and a name saved in Peeper is used when the EZVIZ app has none. Renaming, moving to and removing presets through the EZVIZ cloud stay switched off.
+
 ## [0.5.19] - 2026-12-08
 
 ### Added

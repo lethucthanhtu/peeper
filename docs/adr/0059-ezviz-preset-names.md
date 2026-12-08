@@ -24,9 +24,21 @@ EZVIZ Studio's installed binaries statically identify the legacy `api/device/pre
 
 Names configured by a provider appear ahead of stale local overrides, and a local override remains useful when a provider gives no name. On the default build, EZVIZ cameras behave as before: no cloud preset calls, local names only. Turning the gate on (after approval) gives EZVIZ cloud cameras their EZVIZ app names, renames that reach the EZVIZ app, and goto/remove. Only wiremock tests with a hand-written fixture back these calls today.
 
-Follow-up, not done: a LAN tile of an EZVIZ camera could borrow names from its cloud twin's list. That needs the cloud list verified first and evidence that ONVIF preset tokens match cloud preset indexes.
+Follow-up, done in the addendum below: a LAN tile of an EZVIZ camera borrows names from its cloud twin's list.
+
+## Addendum (2026-12-08): read-only cloud names for LAN tiles
+
+Q-13 allowed reading the EZVIZ cloud preset list. One live check (`docs/recon/ezviz-preset-names.md`) confirmed the reply envelope, that the regional account accepts the legacy path, and that one camera's cloud indexes 1-4 match its four ONVIF tokens.
+
+- The bridge reports a new read-only PTZ capability `presetNames` for every EZVIZ PTZ camera. It allows only `ptz.presets.list`; it is on by default. The `presets` capability and every write (rename, goto, clear) stay behind `CAMDECK_EZVIZ_CLOUD_PRESETS=1`. Names are cleaned of control and bidi characters and capped in length.
+- A LAN tile borrows names only when its camera is linked to a cloud twin by serial (the existing twin link) and its presets come from the camera itself. Each blank ONVIF name takes the non-blank cloud name with the same number (token = index). A name the camera reports still wins; a token missing from the cloud list stays blank, then falls back to the local name and **Position N** (the order above).
+- The cloud list is read when the preset list is fetched (probe, refresh, save, delete, rename), never per frame. It is cached per twin for 10 minutes; a failed read is cached too, logged at debug level with the error kind only, and the local names stay. The cloud is not asked when every name is already set.
+- The PTZ menu, preset schedule picker, detection area list and MCP `ptz_goto_preset` read the same preset list, so they all show the borrowed names.
+
+Still open: that each index stores the same position as the ONVIF token with that number (owner live check), and the gated writes.
 
 ## Verification required
 
 1. Done 2026-12-08: one approved LAN ONVIF `GetPresets` and one ISAPI GET against the H8c (no names over ONVIF; ISAPI 404).
-2. After Q-13 approval: with the gate on, one cloud preset list against the owner's account, recording only the sanitized reply shape; then separate approval for a rename and a goto (cloud write and PTZ move).
+2. Done 2026-12-08 under Q-13: one cloud preset list on two cameras, sanitized reply shape recorded. Still needs separate approval: a rename and a goto (cloud write and PTZ move).
+3. Owner live check: the preset names of an EZVIZ LAN tile match the EZVIZ app.
