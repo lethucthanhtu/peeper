@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.27] - 2026-12-09
+
 ### Added
 - Explicit **Local mode** (no account, no sync). It is the default and has every feature; the client sends no request to the sync service. **Settings > Accounts & bridges > Peeper account** and the title-bar status now say "Local mode", and **Sign in with Google** is an optional action. A new switch, **Turn off cloud sync completely** (`sync.cloud_off`, off by default, offered only while signed out), hides sign-in, never calls the backend and skips the session restore at start.
 - **Sign out** now asks for confirmation and has a box, **Also forget sync data on this device**, off by default, that deletes the saved device id, keys and pairing entries from this PC.
