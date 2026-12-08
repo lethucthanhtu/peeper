@@ -299,7 +299,13 @@ fn a_good_download_is_kept_under_its_name() {
         .flatten()
         .map(|e| e.file_name())
         .collect();
-    assert_eq!(names.len(), 3);
+    assert_eq!(names.len(), 4);
+    // The verified signature is kept for the helper, which checks it again.
+    let kept = fs::read_to_string(release_key::signature_path(&path)).unwrap();
+    assert_eq!(
+        release_key::verify_file(&pk(), &path, &kept, &r.msi.name),
+        Ok(())
+    );
     assert!(updates.join(helper::HELPER_EXE).is_file());
     assert!(updates.join(helper::REPORT_FILE).is_file());
     assert!(!updates.join("Peeper-0.0.1-x64.msi").exists());

@@ -20,9 +20,9 @@ Peeper updates itself from the GitHub Releases of `lethucthanhtu/peeper`. Today 
   size and SHA-256 match.
 - `verify_package` (`install.rs`) opens the MSI and accepts it only when `UpgradeCode` and
   `ProductName` match. Both values are public, in the repo's `installer/peeper.wxs`.
-- The detached helper (`helper.rs`) re-hashes the MSI against the same `.sha256` value, calls
-  `HelperOs::verify_signature`, then runs `msiexec`. `verify_signature` defaults to `Ok(())`, and
-  the Windows implementation does not override it (ADR-0039, "Future: signature").
+- The detached helper (`helper.rs`) re-hashed the MSI against the same `.sha256` value, called
+  `HelperOs::verify_signature`, then ran `msiexec`. `verify_signature` defaulted to `Ok(())`, and
+  the Windows implementation did not override it (ADR-0039, "Future: signature").
 
 The publish path today (`release.yml`, read on 2026-12-07):
 
@@ -86,13 +86,13 @@ of auto-update (they need a manual install of a build with a new key, see "Rotat
 
 ### B. Authenticode signature on the MSI, signer pinned
 
-Sign the MSI with a code-signing certificate. The helper's `verify_signature` calls
+Sign the MSI with a code-signing certificate. The helper calls
 `WinVerifyTrust` on the file, then reads the signer certificate from the verification state and
 compares it with a pinned identity before `msiexec`.
 
 Good: the signature is understood by Windows. Signed installers reduce SmartScreen friction (for a
-fresh certificate the reputation still has to build up). The hook already exists in
-`HelperOs::verify_signature`.
+fresh certificate the reputation still has to build up). The helper had a stub hook for it
+(`HelperOs::verify_signature`).
 Bad: a certificate costs money every year, and issuance and key storage rules are strict (the CA
 side requires hardware-protected keys for new code-signing certificates, which makes signing from
 a GitHub-hosted runner awkward). The check must pin more than "some trusted chain": any valid
@@ -158,11 +158,13 @@ of both changes are stated under "Key custody" and "Rotation and loss".
 - The pinned key is the constant `RELEASE_PUBLIC_KEY` in `update/release_key.rs`: the `RW...` line
   of the owner's `minisign.pub`. It is mirrored in the repository variable `MINISIGN_PUBLIC_KEY`,
   which `release.yml` uses to verify its own signatures. The two must be the same line.
-- The detached helper that runs `msiexec` still re-hashes the MSI against the `.sha256` and does not
-  verify the signature (`HelperOs::verify_signature` is still a stub). The staging folder is
-  writable by the user, so a program running as the same Windows user could swap the file after the
-  app checked it. That is the same-user threat that `SECURITY.md` puts out of scope; making the
-  helper check the signature too is a follow-up, listed in the threat model.
+- The app keeps the verified `.minisig` next to the staged MSI and passes its path to the detached
+  helper (`--sig`). The helper opens the MSI once, with share mode `FILE_SHARE_READ` only, so no
+  other process can write, rename or delete it while the handle is open. Over the bytes of that
+  handle it checks the SHA-256 against the `.sha256` value and the minisign signature against the
+  pinned key (`release_key::verify_reader`), runs `msiexec` only when both pass, and keeps the
+  handle open until `msiexec` exits. A swap in the user-writable staging folder after the app's
+  check is therefore caught or blocked; a failure reports "unverified" and nothing is installed.
 
 ### Failure behaviour (fails closed)
 
@@ -272,7 +274,6 @@ Bad:
 - Until the owner sets the key, a release cannot be published and no build installs updates.
 - Windows and SmartScreen still see an unsigned MSI. A minisign signature is not a publisher
   identity for the OS.
-- The helper does not repeat the signature check (follow-up).
 - One more format (`.minisig`) and one more asset in the release contract of ADR-0024.
 
 ## What would change this decision
@@ -314,10 +315,6 @@ These need the owner and cannot be done by an agent. The steps are in `docs/rele
   with no gain: signing the MSI bytes directly is simpler and verifiable on its own.
 - Authenticode only, now. It buys SmartScreen help but costs money and key-handling work up front,
   and a loose "any trusted chain" check would not pin the owner. Kept as a later option.
-- Verify in the helper as well. The staging folder is user-writable and the helper installs after
-  the app exits, so a same-user program could swap the file in between. That is a same-user
-  threat (out of scope in `SECURITY.md`), and the hook (`HelperOs::verify_signature`) is still
-  there, so it stays a follow-up rather than part of this change.
 - Two pinned keys (`current` and `next`) and offline signing of a draft release by the owner. Better
   custody and a spare key, but a manual step in every release. The owner chose automatic signing in
   CI with one key, accepting the weaker custody described above.

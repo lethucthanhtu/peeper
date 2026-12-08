@@ -13,7 +13,7 @@
 //! trust only the new key.
 
 use std::fs;
-use std::io::Read as _;
+use std::io::Read;
 use std::path::Path;
 
 use minisign_verify::{PublicKey, Signature};
@@ -56,6 +56,13 @@ pub fn names_file(trusted_comment: &str, file_name: &str) -> bool {
         .any(|word| word.strip_prefix("file:") == Some(file_name))
 }
 
+/// The `.minisig` kept next to the staged MSI at `msi`, for the update helper to check again.
+pub fn signature_path(msi: &Path) -> std::path::PathBuf {
+    let mut name = msi.as_os_str().to_owned();
+    name.push(".minisig");
+    name.into()
+}
+
 /// Checks the file at `path` against the `.minisig` text `sig_text` and `key`. The signature
 /// must be a prehashed (non-legacy) one, made by `key`, over these exact bytes, and its trusted
 /// comment must name `file_name`. Any failure is [`UpdateError::BadSignature`], except a file that
@@ -67,18 +74,35 @@ pub fn verify_file(
     file_name: &str,
 ) -> Result<(), UpdateError> {
     let sig = Signature::decode(sig_text).map_err(|_| UpdateError::BadSignature)?;
+    let mut file = fs::File::open(path).map_err(|e| UpdateError::Io(e.to_string()))?;
+    verify_reader(key, &mut file, &sig, file_name)
+}
+
+/// Decodes `.minisig` text; anything that is not one is [`UpdateError::BadSignature`].
+pub fn decode(sig_text: &str) -> Result<Signature, UpdateError> {
+    Signature::decode(sig_text).map_err(|_| UpdateError::BadSignature)
+}
+
+/// [`verify_file`] over the bytes `reader` yields. The reader is read to its end only when the
+/// signature's trusted comment names `file_name` and the key matches.
+pub fn verify_reader(
+    key: &PublicKey,
+    reader: &mut dyn Read,
+    sig: &Signature,
+    file_name: &str,
+) -> Result<(), UpdateError> {
     if !names_file(sig.trusted_comment(), file_name) {
         return Err(UpdateError::BadSignature);
     }
     // Legacy (non-prehashed) signatures and other keys are refused here.
     let mut verifier = key
-        .verify_stream(&sig)
+        .verify_stream(sig)
         .map_err(|_| UpdateError::BadSignature)?;
-    let io = |e: std::io::Error| UpdateError::Io(e.to_string());
-    let mut file = fs::File::open(path).map_err(io)?;
     let mut buf = vec![0u8; 64 * 1024];
     loop {
-        let n = file.read(&mut buf).map_err(io)?;
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| UpdateError::Io(e.to_string()))?;
         if n == 0 {
             break;
         }

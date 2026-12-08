@@ -381,6 +381,7 @@ fn start_install(
     let updates = crate::update::updates_dir(rt.data_dir().root());
     let plan = helper::Plan {
         msi: msi.path.clone(),
+        sig: crate::update::release_key::signature_path(&msi.path),
         folder,
         wait_pid: std::process::id(),
         log: rt.data_dir().logs().join(format!("update-{version}.log")),
@@ -2067,6 +2068,13 @@ mod startup_update_tests {
         assert_eq!(plans.len(), 1);
         let plan = &plans[0];
         assert_eq!(plan.msi, msi.path);
+        assert_eq!(
+            plan.sig,
+            msi.path.with_file_name(format!(
+                "{}.minisig",
+                msi.path.file_name().unwrap().to_string_lossy()
+            ))
+        );
         // The folder of the running exe wins over the registered one.
         assert_eq!(plan.folder, PathBuf::from(r"D:\Apps\Peeper"));
         assert_eq!(plan.wait_pid, std::process::id());

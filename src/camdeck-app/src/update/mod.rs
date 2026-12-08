@@ -389,8 +389,8 @@ pub struct VerifiedMsi {
 /// The download is resumable: bytes arrive in `<name>.part`, and a later call continues from
 /// where the last one stopped (an HTTP range request). A finished, still-valid MSI in `dir` is
 /// returned without a download. A size, hash or signature mismatch deletes the file; a network failure
-/// keeps the part for the next try. Files of other releases are removed, but never the helper
-/// copy or the install report.
+/// keeps the part for the next try. The verified `.minisig` is kept next to the MSI for the update
+/// helper. Files of other releases are removed, but never the helper copy or the install report.
 pub fn download(
     http: &dyn Http,
     release: &Release,
@@ -413,12 +413,14 @@ pub fn download(
 
     let done_name = release.msi.name.clone();
     let part_name = format!("{done_name}.part");
+    let sig_name = release_key::signature_name(&done_name);
     // The helper copy may still be running and the report is waiting for the next start.
     clear_dir_except(
         dir,
         &[
             &done_name,
             &part_name,
+            &sig_name,
             helper::HELPER_EXE,
             helper::REPORT_FILE,
         ],
@@ -432,6 +434,8 @@ pub fn download(
     };
     if msi.path.exists() && reverify(&msi).is_ok() {
         check_signature(key, &msi.path, &signature, &release.msi.name)?;
+        // The helper checks the signature again, over the bytes it then installs.
+        fs::write(dir.join(&sig_name), &signature).map_err(io)?;
         progress(msi.size);
         return Ok(msi);
     }
@@ -443,6 +447,7 @@ pub fn download(
         return Err(e);
     }
     check_signature(key, &part, &signature, &release.msi.name)?;
+    fs::write(dir.join(&sig_name), &signature).map_err(io)?;
     fs::rename(&part, &msi.path).map_err(io)?;
     Ok(msi)
 }

@@ -113,9 +113,9 @@ owner steps (buying a certificate, or creating a key and storing it as a CI secr
 adds no key and no secret:
 
 - **Authenticode.** Sign the MSI (and `peeper.exe`) in `release.yml` with a code-signing
-  certificate held as a CI secret. The helper already has the hook: `HelperOs::verify_signature`
-  runs after the re-hash and before `msiexec`, and returns `Ok` today. Once releases are signed
-  it can call `WinVerifyTrust` and check the signer; a failure reports "unverified".
+  certificate held as a CI secret. The helper would call `WinVerifyTrust` and check the signer
+  after its own checks and before `msiexec`; a failure reports "unverified". (ADR-0057 chose a
+  minisign signature instead; the helper now re-verifies that one over a locked handle.)
 - **Embedded ed25519 key.** CI signs the `.sha256` file with a private key kept as a CI secret,
   and the public key is compiled into Peeper, which checks the signature before trusting the
   hash. This needs no certificate but adds key rotation to the release process.
