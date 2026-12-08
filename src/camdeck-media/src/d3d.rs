@@ -55,8 +55,6 @@ fn internal(context: &str, e: &windows::core::Error) -> Error {
     Error::Internal(format!("{context}: {e}"))
 }
 
-/// Every hardware (non-software) adapter in DXGI enumeration order, with its stable id.
-/// Creates no device.
 /// Longest adapter name kept, in characters. Real names are well under this.
 const MAX_ADAPTER_NAME: usize = 128;
 
@@ -81,6 +79,8 @@ fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
+/// Every hardware (non-software) adapter in DXGI enumeration order, with its stable id.
+/// Creates no device.
 fn hardware_adapters() -> Result<Vec<(IDXGIAdapter1, GpuAdapter, AdapterInfo)>, Error> {
     // SAFETY: plain factory creation call with no pointer arguments.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }
