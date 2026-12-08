@@ -14,7 +14,7 @@ use eframe::egui::{self, Align, CornerRadius, Layout, Rect, Stroke, Vec2};
 
 use camdeck_config::model::PresetViewMode;
 use camdeck_core::caps::Capabilities;
-use camdeck_core::ids::{DeviceId, PresetId, ProviderId};
+use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::traits::{Preset, PtzVelocity};
 
 use super::grid::OverlayCtx;
@@ -826,11 +826,17 @@ pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
 
 /// Cleans an untrusted preset name from a camera, cloud bridge, or local config: strips control
 /// characters and invisible characters (`camdeck_bridge::text::is_invisible`), collapses runs of
-/// whitespace (including line/paragraph separators) to a single space, and trims ends.
+/// whitespace (including line/paragraph separators) to a single space, and trims ends. The result
+/// is capped at [`MAX_PRESET_NAME_CHARS`] characters (not bytes), so a hostile camera cannot
+/// make giant labels or tooltips.
 pub fn sanitize_preset_name(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
+    let mut out = String::with_capacity(raw.len().min(MAX_PRESET_NAME_CHARS * 4));
     let mut pending_space = false;
+    let mut count = 0usize;
     for c in raw.chars() {
+        if count >= MAX_PRESET_NAME_CHARS {
+            break;
+        }
         if c.is_control() || camdeck_bridge::text::is_invisible(c) {
             continue;
         }
@@ -841,13 +847,22 @@ pub fn sanitize_preset_name(raw: &str) -> String {
             continue;
         }
         if pending_space {
+            // No space as the last kept character.
+            if count + 1 >= MAX_PRESET_NAME_CHARS {
+                break;
+            }
             out.push(' ');
             pending_space = false;
+            count += 1;
         }
         out.push(c);
+        count += 1;
     }
     out
 }
+
+/// The longest preset name shown, in characters (the same cap EZVIZ cloud names use).
+pub const MAX_PRESET_NAME_CHARS: usize = 64;
 
 /// Resolves the display label of a preset: the provider name is canonical, with a local
 /// user-assigned name used only when the provider has no name. All untrusted text is stripped of
@@ -874,9 +889,10 @@ pub fn resolve_preset_name(
 /// Where a preset's visible name came from, shown in the Table view's Source column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresetSource {
-    /// Reported directly by the camera over LAN / ONVIF.
+    /// Reported by the camera itself (LAN / ONVIF) or by the bridge that drives it.
     Camera,
-    /// Reported by a cloud bridge or borrowed from a linked cloud twin (ADR-0059).
+    /// Read from a cloud account's preset list (EZVIZ cloud names) or borrowed from a linked
+    /// cloud twin (ADR-0059).
     Cloud,
     /// Saved locally in Peeper (`config.preset_names`) when the provider has no name.
     Local,
@@ -914,15 +930,10 @@ pub fn resolve_preset_source(
     if state.is_cloud_named_preset(device, &p.id) {
         return PresetSource::Cloud;
     }
+    // Only names known to come from a cloud account say "Cloud"; any other provider name
+    // (LAN or a bridge) is labelled as reported by the camera.
     if !sanitize_preset_name(&p.name).is_empty() {
-        let is_bridge = state
-            .camera(device)
-            .is_some_and(|c| c.provider != ProviderId::lan());
-        return if is_bridge {
-            PresetSource::Cloud
-        } else {
-            PresetSource::Camera
-        };
+        return PresetSource::Camera;
     }
     if user_names
         .and_then(|m| m.get(p.id.as_str()))
@@ -3993,10 +4004,31 @@ mod tests {
             resolve_preset_source(&st, &lan_id, &preset("4", ""), Some(&local)),
             PresetSource::Default
         );
+        // A bridge-reported name is not a cloud-account name unless it is in the cloud set.
         assert_eq!(
             resolve_preset_source(&st, &cloud_id, &preset("1", "ImouName"), None),
+            PresetSource::Camera
+        );
+        st.cloud_named_presets.insert(
+            cloud_id.clone(),
+            std::collections::HashSet::from([PresetId::new("5")]),
+        );
+        assert_eq!(
+            resolve_preset_source(&st, &cloud_id, &preset("5", "EzvizName"), None),
             PresetSource::Cloud
         );
+    }
+
+    #[test]
+    fn sanitize_preset_name_caps_length_in_chars() {
+        let long = "\u{1F600}".repeat(200);
+        let out = sanitize_preset_name(&long);
+        assert_eq!(out.chars().count(), MAX_PRESET_NAME_CHARS);
+        let words = "ab ".repeat(100);
+        let out = sanitize_preset_name(&words);
+        assert_eq!(out.chars().count(), MAX_PRESET_NAME_CHARS);
+        assert!(!out.ends_with(' '));
+        assert_eq!(sanitize_preset_name("Gate"), "Gate");
     }
 
     #[test]
