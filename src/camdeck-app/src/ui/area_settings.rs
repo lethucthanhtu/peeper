@@ -251,6 +251,39 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut AreaPanel) -> Vec<M
     );
     ui.add_space(space::MD);
 
+    // 0. 2D sketch map entry card (ADR-0060 addendum)
+    theme::settings_group(ui, |ui| {
+        row_with_actions(
+            ui,
+            136.0,
+            |ui| {
+                ui.label(
+                    RichText::new(i18n::t(Key::MapTitle))
+                        .font(theme::font_semibold(text::BODY))
+                        .color(pal.text),
+                );
+                ui.label(
+                    RichText::new(i18n::t(Key::AreasOpenMapHint))
+                        .font(theme::font(text::BODY_SM))
+                        .color(pal.text_muted),
+                );
+            },
+            |ui| {
+                if theme::add_button(
+                    ui,
+                    ButtonKind::Secondary,
+                    i18n::t(Key::AreasOpenMap),
+                    true,
+                )
+                .clicked()
+                {
+                    msgs.push(Msg::OpenMap);
+                }
+            },
+        );
+    });
+    ui.add_space(space::MD);
+
     // 1. Create area card
     create_area_card(ui, state, panel, &mut msgs);
 
@@ -425,6 +458,8 @@ fn suggestions_card(
                 .map(label_of)
                 .collect::<Vec<_>>()
                 .join(", ");
+            let reason = i18n::areas_suggestion_reason(s.reason);
+            let detail = format!("{reason} · {cam_list}");
             let ignore_a11y = i18n::areas_ignore_a11y(&s.name);
             let accept_a11y = i18n::areas_accept_a11y(&s.name);
             ui.push_id(("suggestion", &s.name), |ui| {
@@ -438,7 +473,7 @@ fn suggestions_card(
                                 .color(pal.text),
                         );
                         ui.label(
-                            RichText::new(&cam_list)
+                            RichText::new(&detail)
                                 .font(theme::font(text::BODY_SM))
                                 .color(pal.text_muted),
                         );

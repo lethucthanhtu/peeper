@@ -213,11 +213,13 @@ pub fn schedule_target(state: &AppState, selected: Option<&DeviceId>) -> Option<
         .cloned()
 }
 
-/// What the grid button does: leave playback, or leave a fullscreen tile. On the grid already it
-/// does nothing.
+/// What the grid button does: leave playback, leave the 2D area map, or leave a fullscreen tile.
+/// On the grid already it does nothing.
 pub fn grid_button_msg(state: &AppState) -> Option<Msg> {
     if state.playback.is_some() {
         Some(Msg::ClosePlayback)
+    } else if state.map_open {
+        Some(Msg::CloseMap)
     } else {
         state.fullscreen.map(Msg::ToggleFullscreen)
     }
@@ -254,7 +256,7 @@ pub fn rail(
             ui,
             Icon::Grid(9),
             i18n::rail_grid(),
-            state.playback.is_none(),
+            state.playback.is_none() && !state.map_open,
             0,
             true,
         );
@@ -627,6 +629,9 @@ pub fn list(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::XS;
+            if !state.areas().is_empty() && area_map_row(ui, state.map_open).clicked() {
+                msgs.push(Msg::ToggleMap);
+            }
             let ids: Vec<DeviceId> = cams.iter().map(|c| c.id.clone()).collect();
             let mut shown = 0;
             for entry in list_entries(state, &ids, &ls.query, &ls.collapsed) {
@@ -813,6 +818,46 @@ pub fn list(
         msgs.push(Msg::OpenAddCamera);
     }
     msgs
+}
+
+/// Compact button at the top of the sidebar areas section that opens/toggles the 2D sketch map
+/// (ADR-0060 addendum). Shown only when at least one area is defined.
+fn area_map_row(ui: &mut egui::Ui, active: bool) -> egui::Response {
+    let label = i18n::t(Key::SidebarAreaMap);
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), GROUP_H), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
+    if ui.is_rect_visible(rect) {
+        let pal = theme::palette();
+        let p = ui.painter();
+        let r = egui::CornerRadius::same(radius::MD);
+        if active {
+            p.rect_filled(rect, r, pal.accent_soft);
+        } else if resp.hovered() {
+            p.rect_filled(rect, r, pal.bg_hover);
+        }
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + space::MD + 6.0, rect.center().y),
+            egui::vec2(14.0, 14.0),
+        );
+        let fg = if active {
+            pal.accent
+        } else if resp.hovered() {
+            pal.text
+        } else {
+            pal.text_muted
+        };
+        icons::paint(p, icon_rect, Icon::Areas, fg);
+        p.text(
+            egui::pos2(icon_rect.right() + space::SM, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            theme::font_semibold(text::BODY_SM),
+            if active { pal.accent } else { pal.text },
+        );
+        theme::paint_focus_ring(ui, &resp, radius::MD);
+    }
+    resp
 }
 
 /// One of the two list/card switches in the list header: a 26 px icon button announced as a

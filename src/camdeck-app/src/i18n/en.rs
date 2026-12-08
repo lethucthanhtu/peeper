@@ -1180,7 +1180,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasNameEmpty => "Enter an area name.",
         Key::AreasSuggestionsTitle => "Suggested areas",
         Key::AreasSuggestionsHint => {
-            "Suggested from camera names. Accept to create the area, or ignore."
+            "Suggested from camera names, saved groups, local network, or account. Nothing is applied until you accept."
         }
         Key::AreasAccept => "Accept",
         Key::AreasIgnore => "Ignore",
@@ -1213,6 +1213,42 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasMoveUpA11y => "Move {camera} up in {area}",
         Key::AreasMoveDownA11y => "Move {camera} down in {area}",
         Key::AreasRemoveCamA11y => "Remove {camera} from {area}",
+        Key::AreasSuggestReasonGroup => "From saved group",
+        Key::AreasSuggestReasonName => "From camera names",
+        Key::AreasSuggestReasonNetwork => "Same local network",
+        Key::AreasSuggestReasonAccount => "Same account",
+        Key::AreasOpenMap => "Open 2D map",
+        Key::AreasOpenMapHint => {
+            "Arrange areas and cameras on a 2D sketch map. Click a camera to open it."
+        }
+        Key::MapTitle => "Area map",
+        Key::MapSummary => "{areas} · {cameras}",
+        Key::MapAreaCountOne => "1 area",
+        Key::MapAreaCountMany => "{n} areas",
+        Key::MapBackToGrid => "Back to grid",
+        Key::MapManageAreas => "Manage areas",
+        Key::MapAutoArrange => "Auto-arrange",
+        Key::MapAutoArrangeTip => "Reset saved positions to the automatic layout",
+        Key::MapNewArea => "New area",
+        Key::MapUnassignedBand => "Unassigned",
+        Key::MapEmptyCameras => "Add cameras to place them on the 2D sketch map.",
+        Key::MapFooterHelp => {
+            "Click a camera to open · Drag to move · Arrow keys move · Shift+Arrows resize area · F2 renames area"
+        }
+        Key::MapAreaA11y => "Area: {name}, {count}",
+        Key::MapAreaDesc => "Arrow keys move, Shift plus arrows resize, F2 renames.",
+        Key::MapResizeA11y => "Resize area: {name}",
+        Key::MapCameraInAreaA11y => "{camera}, {state}, in {area}",
+        Key::MapCameraUnassignedA11y => "{camera}, {state}, unassigned",
+        Key::MapCameraDesc => "Press Enter to open, arrow keys to move.",
+        Key::MapDropInArea => "Drop in {area}",
+        Key::MapDropUnassigned => "Drop outside areas (unassigned)",
+        Key::MapStatusMovedCamIn => "Moved {camera} to {area}",
+        Key::MapStatusMovedCamOut => "Moved {camera} to unassigned",
+        Key::MapStatusMovedArea => "Moved area {area}",
+        Key::MapStatusResizedArea => "Resized area {area}",
+        Key::MapStatusRenamedArea => "Renamed area to {area}",
+        Key::SidebarAreaMap => "Area map",
         Key::SyncAccount => "Peeper account",
         Key::SyncAccountHint => {
             "Sign in once and your cameras and settings come down by themselves."
