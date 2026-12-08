@@ -1025,8 +1025,9 @@ When an automatic check finds a newer version and **Download updates in the back
 Peeper downloads the installer into `<data folder>\updates` without asking. It does not do this
 in [Eco mode](#eco-mode) or on a metered connection (a phone hotspot or a data plan); then it
 shows a notice and you download it from the update dialog. An interrupted download carries on
-where it stopped. Before Peeper keeps the file it checks the SHA-256 published with the release
-and that the file is a Peeper installer; anything else is deleted.
+where it stopped. Before Peeper keeps the file it checks the SHA-256 published with the release,
+that the file is a Peeper installer, and its signature (see
+[The signature check](#the-signature-check)); anything else is deleted.
 
 When the download is ready, a notice, a dot on the **About** button and a Windows notification
 say **Peeper X.Y.Z is ready to install**. Click any of them to open the update dialog: it shows
@@ -1044,6 +1045,42 @@ choices.
 
 A developer build (one built from the source code) never installs updates by itself. Its update
 dialog says so and has a **Download** link to the release page instead.
+
+### The signature check
+
+Every Peeper release is signed by its maker with a minisign key. Peeper has the matching public
+key built in, and it installs an update only when the installer's signature (the `.minisig` file
+of the release) verifies with that key and names that exact installer. The SHA-256 is checked as
+well, but it only shows that the download is whole; the signature shows that the file comes from
+the maker of Peeper and not from someone who got into the download page.
+
+When the check fails, Peeper installs nothing, deletes the file and says why in the update
+dialog, with an **Open the release page** link:
+
+- **This release has no signature, so it was not installed.** The release has no `.minisig` file.
+- **The installer's signature is not valid, so it was deleted and not installed.** The signature
+  is damaged, was made with another key, is for another file, or the installer was changed.
+- **This build cannot check release signatures, so it does not install updates.** This copy of
+  Peeper has no release key built in (a build made before the key was set).
+
+**Open the release page** opens the release on GitHub in your browser, so you can download the
+installer yourself. Check it first, as below, before you run it. If the signature of an official
+release is reported as not valid, do not install it by hand either; report it as described in
+`SECURITY.md`.
+
+To check a download by hand, install [minisign](https://jedisct1.github.io/minisign/), put the
+installer and its `.minisig` file in one folder and run:
+
+```
+minisign -Vm Peeper-<version>-x64.msi -P <OWNER_PUBLIC_KEY>
+```
+
+`<OWNER_PUBLIC_KEY>` is the key (one line that starts with `RW`) printed in `SECURITY.md` in the
+Peeper repository. minisign must say `Signature and comment signature verified`, and the trusted
+comment it prints must contain `file:Peeper-<version>-x64.msi`, the name of your file. The
+`.sha256` file is not a proof of origin: it is on the same page as the installer.
+
+### Results of a manual check
 
 The results of a manual check:
 

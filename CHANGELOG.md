@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Updates are verified with a minisign signature before they are installed (SEC-04, ADR-0057). Peeper checks the installer against a public key built into the app, requires the signature to name that exact file, and refuses (and deletes) an installer whose signature is missing, malformed, from another key or for another file; the SHA-256 stays as a second check. The update dialog says why and links to the release page. Releases now ship a `<file>.minisig` next to every file, signed in CI with the owner's key, and `scripts/release.ps1` requires one. A build with no key set installs no updates. Check a download by hand with `minisign -Vm <file> -P <key>` (`SECURITY.md`, "Verify a release"). Live once the owner's key is in place.
+
 ## [0.5.15] - 2026-12-08
 
 ### Added
