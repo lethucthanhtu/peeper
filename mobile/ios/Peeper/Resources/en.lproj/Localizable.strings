@@ -70,6 +70,13 @@
 "camera.zoom.in" = "Zoom in";
 "camera.zoom.out" = "Zoom out";
 "camera.video.accessibility" = "Live video of %@";
+"camera.zoom.level" = "Zoom %@";
+"camera.zoom.hint" = "Pinch to zoom, drag to move, double-tap to reset. With VoiceOver, swipe up or down to zoom.";
+"camera.zoom.reset" = "Reset zoom";
+"camera.sharp.on" = "Sharp";
+"camera.sharp.off" = "Sharp off";
+"camera.sharp.on.a11y" = "Sharper zoom is on: the zoomed picture uses the highest-quality scaling. Tap to turn it off.";
+"camera.sharp.off.a11y" = "Sharper zoom is off. Tap to turn it on.";
 
 /* Why a stream ended (StreamEndKind.messageKey) */
 "stream.end.stopped" = "Stopped.";
@@ -138,6 +145,10 @@
 
 /* Settings */
 "settings.title" = "Settings";
+"settings.sharperZoom" = "Sharper zoom";
+"settings.sharperZoom.auto" = "Auto";
+"settings.sharperZoom.off" = "Off";
+"settings.sharperZoom.body" = "While you zoom in, the picture is drawn with the highest-quality scaling filter iOS offers.";
 "settings.accounts" = "Cloud accounts";
 "settings.accounts.empty" = "No account signed in.";
 "settings.accounts.row" = "%@ · %d cameras";

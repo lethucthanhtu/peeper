@@ -7,6 +7,17 @@ import UIKit
 final class VideoSurfaceUIView: UIView {
     private let videoLayer: AVSampleBufferDisplayLayer
 
+    /// Sharper zoom: when on, a magnified picture is drawn with the highest-quality filter Core
+    /// Animation offers for enlarging. Off is the plain bilinear default. There is no public hook
+    /// for a Lanczos or sharpening pass on this layer, so this is the best filtering iOS allows
+    /// without decoding the frames ourselves.
+    var sharperScaling = false {
+        didSet {
+            guard sharperScaling != oldValue else { return }
+            videoLayer.magnificationFilter = sharperScaling ? .trilinear : .linear
+        }
+    }
+
     init(layer videoLayer: AVSampleBufferDisplayLayer) {
         self.videoLayer = videoLayer
         super.init(frame: .zero)
@@ -32,14 +43,18 @@ final class VideoSurfaceUIView: UIView {
 struct VideoView: UIViewRepresentable {
     let layer: AVSampleBufferDisplayLayer
     let accessibilityLabel: String
+    /// True while the picture is zoomed and Sharper zoom is on.
+    var sharper = false
 
     func makeUIView(context: Context) -> VideoSurfaceUIView {
         let view = VideoSurfaceUIView(layer: layer)
         view.accessibilityLabel = accessibilityLabel
+        view.sharperScaling = sharper
         return view
     }
 
     func updateUIView(_ view: VideoSurfaceUIView, context: Context) {
         view.accessibilityLabel = accessibilityLabel
+        view.sharperScaling = sharper
     }
 }

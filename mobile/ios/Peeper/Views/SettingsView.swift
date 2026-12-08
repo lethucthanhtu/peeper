@@ -7,10 +7,20 @@ struct SettingsView: View {
     @EnvironmentObject private var store: EngineStore
     @State private var adding = false
     @State private var removing: CloudAccountInfo?
+    @AppStorage(SharperZoomMode.storageKey) private var sharperZoomRaw = SharperZoomMode.auto.rawValue
 
     var body: some View {
         NavigationStack {
             List {
+                Section(header: Text(L10n.text("settings.sharperZoom")),
+                        footer: Text(L10n.text("settings.sharperZoom.body"))) {
+                    Picker(L10n.text("settings.sharperZoom"), selection: $sharperZoomRaw) {
+                        ForEach(SharperZoomMode.allCases, id: \.rawValue) { mode in
+                            Text(L10n.text(mode.labelKey)).tag(mode.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Section(header: Text(L10n.text("settings.accounts"))) {
                     if store.accounts.isEmpty {
                         Text(L10n.text("settings.accounts.empty")).foregroundStyle(Hearth.textMuted)

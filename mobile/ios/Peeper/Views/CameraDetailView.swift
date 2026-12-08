@@ -3,12 +3,21 @@ import SwiftUI
 
 /// The camera screen: main-stream video, a state pill, an end message with Retry, snapshot and a
 /// PTZ pad (press and hold to move, release to stop; VoiceOver users get a single nudge action).
+/// The picture zooms with a pinch, pans with a drag and resets with a double tap; while zoomed a
+/// quiet chip shows (and flips) the Sharper zoom setting.
 struct CameraDetailView: View {
     let cameraId: String
     @EnvironmentObject private var store: EngineStore
     @StateObject private var session = LiveSession()
     @State private var snapshotAlert: PhotoSaver.Outcome?
     @State private var holding = false
+    @State private var zoom = ZoomState()
+    @State private var lastMagnification: Double = 1
+    @State private var lastDrag: CGSize = .zero
+    @State private var sharpActive = false
+    @AppStorage(SharperZoomMode.storageKey) private var sharperZoomRaw = SharperZoomMode.auto.rawValue
+
+    private var sharperZoom: SharperZoomMode { SharperZoomMode(storage: sharperZoomRaw) }
 
     private enum Move: CaseIterable {
         case up, down, left, right, zoomIn, zoomOut
@@ -52,13 +61,13 @@ struct CameraDetailView: View {
         VStack(spacing: 0) {
             if let row = store.camera(id: cameraId) {
                 ZStack(alignment: .bottom) {
-                    VideoView(layer: session.layer,
-                              accessibilityLabel: L10n.format("camera.video.accessibility", row.name))
+                    zoomableVideo(row)
                     if row.hasPtz { ptzPad }
                 }
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .background(Hearth.bgTile)
                 .overlay(alignment: .topLeading) { statePill(row).padding(12) }
+                .overlay(alignment: .topTrailing) { zoomBar.padding(8) }
                 if case .ended(let kind) = session.phase {
                     endBar(message: L10n.text(kind.messageKey))
                 } else if case .failed(let message) = session.phase {
@@ -94,6 +103,93 @@ struct CameraDetailView: View {
         .alert(snapshotAlert == .saved ? L10n.text("camera.snapshot.saved") : L10n.text("camera.snapshot.failed"),
                isPresented: Binding(get: { snapshotAlert != nil }, set: { if !$0 { snapshotAlert = nil } })) {
             Button(L10n.text("action.close")) { snapshotAlert = nil }
+        }
+    }
+
+    // MARK: Zoom
+
+    private func zoomableVideo(_ row: CameraRow) -> some View {
+        GeometryReader { geo in
+            VideoView(layer: session.layer,
+                      accessibilityLabel: L10n.format("camera.video.accessibility", row.name),
+                      sharper: sharpActive && sharperZoom == .auto)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .scaleEffect(zoom.scale)
+                .offset(x: zoom.panX * geo.size.width, y: zoom.panY * geo.size.height)
+                .contentShape(Rectangle())
+                .gesture(magnify)
+                .simultaneousGesture(pan(in: geo.size))
+                .onTapGesture(count: 2) { withAnimation(.easeOut(duration: 0.2)) { zoom = zoom.reset() } }
+                // VoiceOver cannot pinch: the element is adjustable instead (swipe up or down).
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L10n.format("camera.video.accessibility", row.name))
+                .accessibilityValue(zoom.isZoomed ? L10n.format("camera.zoom.level", SharperZoom.label(scale: zoom.scale)) : "")
+                .accessibilityHint(L10n.text("camera.zoom.hint"))
+                .accessibilityAddTraits(.isImage)
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: zoom = zoom.zoomed(by: 1.25)
+                    case .decrement: zoom = zoom.zoomed(by: 0.8)
+                    @unknown default: break
+                    }
+                }
+                .accessibilityAction(named: Text(L10n.text("camera.zoom.reset"))) { zoom = zoom.reset() }
+        }
+        .clipped()
+        .onChange(of: zoom.scale) { scale in
+            sharpActive = SharperZoom.sharpenActive(wasActive: sharpActive, scale: scale)
+        }
+    }
+
+    private var magnify: some Gesture {
+        MagnificationGesture()
+            .onChanged { value in
+                // `value` is cumulative since the pinch began, so apply only the change since last time.
+                let factor = Double(value) / lastMagnification
+                lastMagnification = Double(value)
+                zoom = zoom.zoomed(by: factor)
+            }
+            .onEnded { _ in lastMagnification = 1 }
+    }
+
+    private func pan(in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { value in
+                guard zoom.isZoomed, size.width > 0, size.height > 0 else { return }
+                // `translation` is cumulative since the drag began; keep a running base instead.
+                let dx = Double(value.translation.width - lastDrag.width) / Double(size.width)
+                let dy = Double(value.translation.height - lastDrag.height) / Double(size.height)
+                lastDrag = value.translation
+                zoom = zoom.panned(dx: dx, dy: dy)
+            }
+            .onEnded { _ in lastDrag = .zero }
+    }
+
+    /// The zoom level and the Sharper zoom chip, shown only while the picture is zoomed.
+    @ViewBuilder
+    private var zoomBar: some View {
+        if zoom.isZoomed {
+            HStack(spacing: 6) {
+                Text(SharperZoom.label(scale: zoom.scale))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .accessibilityLabel(L10n.format("camera.zoom.level", SharperZoom.label(scale: zoom.scale)))
+                if let chip = SharpChip.chip(mode: sharperZoom, zoom: zoom) {
+                    Button { sharperZoomRaw = chip.tapped.rawValue } label: {
+                        Text(L10n.text(chip.labelKey))
+                            .font(.caption)
+                            .foregroundStyle(chip == .on ? Color.white : Color.white.opacity(0.7))
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.text(chip.accessibilityKey))
+                }
+            }
         }
     }
 

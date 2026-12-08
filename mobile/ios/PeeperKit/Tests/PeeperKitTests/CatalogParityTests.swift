@@ -31,6 +31,8 @@ final class CatalogParityTests: XCTestCase {
         for kind in NoticeKind.allCases { keys.insert(kind.labelKey) }
         for filter in NoticeFilter.allCases { keys.insert(filter.labelKey) }
         for problem in LanForm.Problem.allCases { keys.insert(problem.messageKey) }
+        for chip in SharpChip.allCases { keys.insert(chip.labelKey); keys.insert(chip.accessibilityKey) }
+        for mode in SharperZoomMode.allCases { keys.insert(mode.labelKey) }
         return keys
     }
 

@@ -71,6 +71,13 @@
 "camera.zoom.in" = "Phóng to";
 "camera.zoom.out" = "Thu nhỏ";
 "camera.video.accessibility" = "Video trực tiếp của %@";
+"camera.zoom.level" = "Mức phóng %@";
+"camera.zoom.hint" = "Chụm hai ngón để phóng to, kéo để di chuyển, nhấn đúp để về mức gốc. Với VoiceOver, vuốt lên hoặc xuống để phóng to.";
+"camera.zoom.reset" = "Đặt lại mức phóng";
+"camera.sharp.on" = "Nét hơn";
+"camera.sharp.off" = "Nét hơn: tắt";
+"camera.sharp.on.a11y" = "Phóng to sắc nét đang bật: hình phóng to dùng bộ lọc co giãn chất lượng cao nhất. Nhấn để tắt.";
+"camera.sharp.off.a11y" = "Phóng to sắc nét đang tắt. Nhấn để bật.";
 
 /* Why a stream ended (StreamEndKind.messageKey) */
 "stream.end.stopped" = "Đã dừng.";
@@ -139,6 +146,10 @@
 
 /* Settings */
 "settings.title" = "Cài đặt";
+"settings.sharperZoom" = "Phóng to sắc nét";
+"settings.sharperZoom.auto" = "Tự động";
+"settings.sharperZoom.off" = "Tắt";
+"settings.sharperZoom.body" = "Khi phóng to, hình được vẽ bằng bộ lọc co giãn chất lượng cao nhất mà iOS có.";
 "settings.accounts" = "Tài khoản đám mây";
 "settings.accounts.empty" = "Chưa đăng nhập tài khoản nào.";
 "settings.accounts.row" = "%@ · %d camera";
