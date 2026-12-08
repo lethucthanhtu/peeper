@@ -1708,17 +1708,34 @@ impl AppState {
                             return None;
                         }
                         let provider = cam.provider.as_str();
-                        let acc_key = self
-                            .settings
-                            .bridges
-                            .get(provider)
-                            .and_then(|b| {
-                                (b.accounts.len() == 1).then(|| b.accounts[0].account_id.as_str())
-                            })
-                            .map(|acc_id| format!("{provider}:{acc_id}"))
-                            .unwrap_or_else(|| provider.to_owned());
-                        let label = bridge_display_label(provider);
-                        Some((Some(acc_key), Some(label)))
+                        let bridge = self.settings.bridges.get(provider)?;
+                        let prov_label = bridge_display_label(provider);
+                        match bridge.accounts.as_slice() {
+                            [] => None,
+                            [only] => Some((
+                                Some(format!("{provider}:{}", only.account_id)),
+                                Some(format!("{prov_label} home")),
+                            )),
+                            many => {
+                                let dev_ref =
+                                    format!("device-key/{}", cam.id.as_str().replace(':', "/"));
+                                let mut matches = many.iter().enumerate().filter(|(_, acc)| {
+                                    acc.credential_refs.iter().any(|r| r == &dev_ref)
+                                        || cam
+                                            .username
+                                            .as_deref()
+                                            .is_some_and(|u| u == acc.account_id)
+                                });
+                                let (idx, acc) = matches.next()?;
+                                if matches.next().is_some() {
+                                    return None;
+                                }
+                                Some((
+                                    Some(format!("{provider}:{}", acc.account_id)),
+                                    Some(format!("{prov_label} account {}", idx + 1)),
+                                ))
+                            }
+                        }
                     })
                     .unwrap_or((None, None));
                 CameraSignalInput {
@@ -10074,6 +10091,94 @@ mod tests {
         // Never leak raw IPs or email addresses in suggested names.
         for s in &sugg {
             assert!(!s.name.contains("192.168") && !s.name.contains("@"));
+        }
+    }
+
+    #[test]
+    fn multi_account_bridges_suggest_separate_neutral_account_groups() {
+        use camdeck_config::areas::SuggestionReason;
+        use camdeck_config::model::AccountMeta;
+
+        let dir = DataDir::resolve(
+            Some("E:\\test-camdeck".into()),
+            Path::new("E:\\test-camdeck"),
+        );
+        let mut cfg = Config::default();
+        for (ser, name) in [
+            ("SERA1", "Balcony"),
+            ("SERA2", "Roof"),
+            ("SERB1", "Garage"),
+            ("SERB2", "Patio"),
+            ("SERUNK1", "Lobby"),
+            ("SERUNK2", "Attic"),
+        ] {
+            cfg.camera.push(CameraConfig::new(
+                DeviceId::bridge("ezviz", ser),
+                name,
+                ProviderId::new("ezviz"),
+                PresetKey::new("generic"),
+                "",
+            ));
+        }
+        cfg.bridges.insert(
+            "ezviz".into(),
+            BridgeConfig {
+                enabled: true,
+                accounts: vec![
+                    AccountMeta {
+                        account_id: "acc-alpha".into(),
+                        display_name: Some("alice@example.test".into()),
+                        credential_refs: vec![
+                            "device-key/bridge/ezviz/SERA1".into(),
+                            "device-key/bridge/ezviz/SERA2".into(),
+                        ],
+                    },
+                    AccountMeta {
+                        account_id: "acc-beta".into(),
+                        display_name: Some("bob@example.test".into()),
+                        credential_refs: vec![
+                            "device-key/bridge/ezviz/SERB1".into(),
+                            "device-key/bridge/ezviz/SERB2".into(),
+                        ],
+                    },
+                ],
+            },
+        );
+
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        let sugg = st.area_suggestions();
+        assert_eq!(
+            sugg.len(),
+            2,
+            "must not merge multi-account cameras: {sugg:?}"
+        );
+        assert_eq!(sugg[0].name, "EZVIZ account 1");
+        assert_eq!(sugg[0].reason, SuggestionReason::SharedAccount);
+        assert_eq!(
+            sugg[0].cameras,
+            vec![
+                DeviceId::bridge("ezviz", "SERA1"),
+                DeviceId::bridge("ezviz", "SERA2"),
+            ]
+        );
+        assert_eq!(sugg[1].name, "EZVIZ account 2");
+        assert_eq!(sugg[1].reason, SuggestionReason::SharedAccount);
+        assert_eq!(
+            sugg[1].cameras,
+            vec![
+                DeviceId::bridge("ezviz", "SERB1"),
+                DeviceId::bridge("ezviz", "SERB2"),
+            ]
+        );
+        for s in &sugg {
+            assert!(
+                !s.name.contains('@')
+                    && !s.name.contains("alice")
+                    && !s.name.contains("bob")
+                    && !s.name.contains("acc-"),
+                "suggested name must stay neutral and secret-free: {}",
+                s.name
+            );
         }
     }
 

@@ -1034,7 +1034,14 @@ pub fn suggest_areas_from_signals(
                         .as_deref()
                         .and_then(clean_area_name)
                 })
-                .map(|lbl| format!("{lbl} home"))
+                .map(|lbl| {
+                    let lower = lbl.to_lowercase();
+                    if lower.contains("account") || lower.contains("home") {
+                        lbl
+                    } else {
+                        format!("{lbl} home")
+                    }
+                })
                 .unwrap_or_else(|| "Shared account".to_owned());
             let Some(name) = unique_suggested_name(&base, &mut taken_names) else {
                 continue;
