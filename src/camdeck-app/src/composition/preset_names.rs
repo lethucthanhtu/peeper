@@ -330,11 +330,7 @@ mod tests {
 
     #[test]
     fn borrow_names_tracked_marks_only_borrowed_ids() {
-        let lan = vec![
-            preset("1", "CameraName"),
-            preset("2", ""),
-            preset("3", ""),
-        ];
+        let lan = vec![preset("1", "CameraName"), preset("2", ""), preset("3", "")];
         let cloud = [
             preset("1", "CloudOne"),
             preset("2", "CloudTwo"),

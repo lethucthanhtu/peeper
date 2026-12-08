@@ -294,7 +294,9 @@ async fn fetch_named_presets(
     dev: Arc<TileDevice>,
     names: Option<NameSource>,
 ) -> Option<Vec<Preset>> {
-    fetch_named_presets_tracked(dev, names).await.map(|(l, _)| l)
+    fetch_named_presets_tracked(dev, names)
+        .await
+        .map(|(l, _)| l)
 }
 
 /// The presets of a tile's device; `None` without the presets capability or on error.

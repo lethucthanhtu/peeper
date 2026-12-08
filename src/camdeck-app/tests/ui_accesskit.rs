@@ -5092,7 +5092,10 @@ fn preset_view_modes_persist_render_list_and_table_and_keyboard_goto_works() {
         );
         let _ = update(
             &mut state,
-            Msg::PresetCloudNames(id.clone(), std::collections::HashSet::from([PresetId::new("2")])),
+            Msg::PresetCloudNames(
+                id.clone(),
+                std::collections::HashSet::from([PresetId::new("2")]),
+            ),
         );
         let _ = update(
             &mut state,

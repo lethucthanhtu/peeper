@@ -948,12 +948,9 @@ pub fn preset_schedule_summary(
     device: &DeviceId,
     p: &Preset,
 ) -> PresetScheduleSummary {
-    let parsed = p
-        .id
-        .as_str()
-        .parse::<u16>()
-        .ok()
-        .filter(|&n| crate::preset_schedule::preset_number_in_range(n) && n.to_string() == p.id.as_str());
+    let parsed = p.id.as_str().parse::<u16>().ok().filter(|&n| {
+        crate::preset_schedule::preset_number_in_range(n) && n.to_string() == p.id.as_str()
+    });
     let Some(num) = parsed else {
         return PresetScheduleSummary {
             short: "—".to_owned(),
@@ -1494,12 +1491,7 @@ fn lock_preset_arrows(ui: &egui::Ui, id: egui::Id, horizontal: bool) {
 
 /// Handles keyboard navigation (`ArrowUp`/`ArrowDown`, plus `ArrowLeft`/`ArrowRight` in 2-col
 /// Cards, plus `Home`/`End`) on a focused preset at `idx` of `count`.
-fn preset_nav_target(
-    ctx: &egui::Context,
-    idx: usize,
-    count: usize,
-    cols: usize,
-) -> Option<usize> {
+fn preset_nav_target(ctx: &egui::Context, idx: usize, count: usize, cols: usize) -> Option<usize> {
     if count <= 1 {
         return None;
     }
@@ -1743,152 +1735,155 @@ fn preset_list<'a>(
                         egui::vec2(width, PRESET_ROW_H),
                         Layout::left_to_right(Align::Center),
                         |ui| {
-                        ui.spacing_mut().item_spacing.x = gap;
-                        let main_w = (width - actions_w - gap).max(80.0);
-                        let (row_rect, row_resp) = ui
-                            .allocate_exact_size(egui::vec2(main_w, PRESET_ROW_H), egui::Sense::click());
-                        let should_focus =
-                            focus == Some(&p.id) || restore_focus.as_ref() == Some(&p.id);
-                        if should_focus {
-                            theme::focus_if(ui, &row_resp, true);
-                            if restore_focus.as_ref() == Some(&p.id) {
-                                *restore_focus = None;
-                            }
-                        }
-                        row_resp.widget_info(|| {
-                            egui::WidgetInfo::selected(
-                                egui::Role::ListItem,
-                                true,
-                                selected,
-                                &card.label,
-                            )
-                        });
-                        if ui.is_rect_visible(row_rect) {
-                            let fill = if selected {
-                                pal.accent_soft
-                            } else if row_resp.is_pointer_button_down_on() {
-                                pal.bg_active
-                            } else if row_resp.hovered() {
-                                pal.bg_hover
-                            } else {
-                                pal.bg_card
-                            };
-                            let stroke = if selected {
-                                Stroke::new(1.5, pal.accent)
-                            } else {
-                                Stroke::new(1.0, pal.border)
-                            };
-                            ui.painter().rect(
-                                row_rect,
-                                CornerRadius::same(radius::MD),
-                                fill,
-                                stroke,
-                                egui::StrokeKind::Inside,
+                            ui.spacing_mut().item_spacing.x = gap;
+                            let main_w = (width - actions_w - gap).max(80.0);
+                            let (row_rect, row_resp) = ui.allocate_exact_size(
+                                egui::vec2(main_w, PRESET_ROW_H),
+                                egui::Sense::click(),
                             );
-                            let mut x = row_rect.min.x + space::SM;
-                            if selected {
-                                let ck = Rect::from_center_size(
-                                    egui::pos2(x + 7.0, row_rect.center().y),
-                                    egui::vec2(14.0, 14.0),
+                            let should_focus =
+                                focus == Some(&p.id) || restore_focus.as_ref() == Some(&p.id);
+                            if should_focus {
+                                theme::focus_if(ui, &row_resp, true);
+                                if restore_focus.as_ref() == Some(&p.id) {
+                                    *restore_focus = None;
+                                }
+                            }
+                            row_resp.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::ListItem,
+                                    true,
+                                    selected,
+                                    &card.label,
+                                )
+                            });
+                            if ui.is_rect_visible(row_rect) {
+                                let fill = if selected {
+                                    pal.accent_soft
+                                } else if row_resp.is_pointer_button_down_on() {
+                                    pal.bg_active
+                                } else if row_resp.hovered() {
+                                    pal.bg_hover
+                                } else {
+                                    pal.bg_card
+                                };
+                                let stroke = if selected {
+                                    Stroke::new(1.5, pal.accent)
+                                } else {
+                                    Stroke::new(1.0, pal.border)
+                                };
+                                ui.painter().rect(
+                                    row_rect,
+                                    CornerRadius::same(radius::MD),
+                                    fill,
+                                    stroke,
+                                    egui::StrokeKind::Inside,
                                 );
-                                icons::paint(ui.painter(), ck, Icon::Check, pal.accent);
-                                x += 14.0 + space::XS;
+                                let mut x = row_rect.min.x + space::SM;
+                                if selected {
+                                    let ck = Rect::from_center_size(
+                                        egui::pos2(x + 7.0, row_rect.center().y),
+                                        egui::vec2(14.0, 14.0),
+                                    );
+                                    icons::paint(ui.painter(), ck, Icon::Check, pal.accent);
+                                    x += 14.0 + space::XS;
+                                }
+                                let idx_galley = ui.painter().layout_no_wrap(
+                                    format!("#{}", card.chip),
+                                    egui::FontId::monospace(text::MONO),
+                                    pal.text_muted,
+                                );
+                                ui.painter().galley(
+                                    egui::pos2(x, row_rect.center().y - 0.5 * idx_galley.size().y),
+                                    idx_galley.clone(),
+                                    pal.text_muted,
+                                );
+                                x += idx_galley.size().x + space::SM;
+                                let name_rect = Rect::from_min_max(
+                                    egui::pos2(x, row_rect.min.y),
+                                    egui::pos2((row_rect.max.x - space::SM).max(x), row_rect.max.y),
+                                );
+                                paint_truncated_text(
+                                    ui,
+                                    name_rect,
+                                    &card.label,
+                                    egui::FontId::proportional(text::BODY_SM),
+                                    pal.text,
+                                );
+                                theme::paint_focus_ring(ui, &row_resp, radius::MD);
                             }
-                            let idx_galley = ui.painter().layout_no_wrap(
-                                format!("#{}", card.chip),
-                                egui::FontId::monospace(text::MONO),
-                                pal.text_muted,
-                            );
-                            ui.painter().galley(
-                                egui::pos2(x, row_rect.center().y - 0.5 * idx_galley.size().y),
-                                idx_galley.clone(),
-                                pal.text_muted,
-                            );
-                            x += idx_galley.size().x + space::SM;
-                            let name_rect = Rect::from_min_max(
-                                egui::pos2(x, row_rect.min.y),
-                                egui::pos2((row_rect.max.x - space::SM).max(x), row_rect.max.y),
-                            );
-                            paint_truncated_text(
-                                ui,
-                                name_rect,
-                                &card.label,
-                                egui::FontId::proportional(text::BODY_SM),
-                                pal.text,
-                            );
-                            theme::paint_focus_ring(ui, &row_resp, radius::MD);
-                        }
-                        let row_resp = row_resp.on_hover_text(&card.label);
-                        if row_resp.has_focus() {
-                            lock_preset_arrows(ui, row_resp.id, false);
-                            if let Some(next) = preset_nav_target(ui.ctx(), idx, cards.len(), 1)
-                                && next != idx
-                            {
-                                *restore_focus = Some(nav_ids[next].clone());
-                                ui.ctx().request_repaint();
+                            let row_resp = row_resp.on_hover_text(&card.label);
+                            if row_resp.has_focus() {
+                                lock_preset_arrows(ui, row_resp.id, false);
+                                if let Some(next) = preset_nav_target(ui.ctx(), idx, cards.len(), 1)
+                                    && next != idx
+                                {
+                                    *restore_focus = Some(nav_ids[next].clone());
+                                    ui.ctx().request_repaint();
+                                }
                             }
-                        }
-                        if row_resp.clicked() {
-                            action = Some(PresetAction::Goto(p));
-                            ui.close();
-                        }
-
-                        // Explicit Go / Select action button.
-                        let go_tip = i18n::ptz_preset_action_for(go_verb, &card.label);
-                        if icons::button_sized(
-                            ui,
-                            Icon::ArrowRight,
-                            &go_tip,
-                            true,
-                            false,
-                            PRESET_ICON,
-                        )
-                        .clicked()
-                        {
-                            action = Some(PresetAction::Goto(p));
-                            ui.close();
-                        }
-
-                        if let Some(ed) = editing.as_deref_mut() {
-                            let rename_tip = i18n::ptz_preset_action_for(
-                                i18n::t(Key::PtzPresetRename),
-                                &card.label,
-                            );
-                            if icons::button_sized(
-                                ui,
-                                Icon::Edit,
-                                &rename_tip,
-                                true,
-                                false,
-                                PRESET_ICON,
-                            )
-                            .clicked()
-                            {
-                                *ed = Some(InlinePresetEdit {
-                                    preset: p.id.clone(),
-                                    buf: card.label.clone(),
-                                    focus_first: true,
-                                });
-                            }
-                            let delete_tip = i18n::ptz_preset_action_for(
-                                i18n::t(Key::PtzPresetDelete),
-                                &card.label,
-                            );
-                            if icons::button_sized(
-                                ui,
-                                Icon::Trash,
-                                &delete_tip,
-                                true,
-                                false,
-                                PRESET_ICON,
-                            )
-                            .clicked()
-                            {
-                                action = Some(PresetAction::Delete(p.id.clone()));
+                            if row_resp.clicked() {
+                                action = Some(PresetAction::Goto(p));
                                 ui.close();
                             }
-                        }
-                    });
+
+                            // Explicit Go / Select action button.
+                            let go_tip = i18n::ptz_preset_action_for(go_verb, &card.label);
+                            if icons::button_sized(
+                                ui,
+                                Icon::ArrowRight,
+                                &go_tip,
+                                true,
+                                false,
+                                PRESET_ICON,
+                            )
+                            .clicked()
+                            {
+                                action = Some(PresetAction::Goto(p));
+                                ui.close();
+                            }
+
+                            if let Some(ed) = editing.as_deref_mut() {
+                                let rename_tip = i18n::ptz_preset_action_for(
+                                    i18n::t(Key::PtzPresetRename),
+                                    &card.label,
+                                );
+                                if icons::button_sized(
+                                    ui,
+                                    Icon::Edit,
+                                    &rename_tip,
+                                    true,
+                                    false,
+                                    PRESET_ICON,
+                                )
+                                .clicked()
+                                {
+                                    *ed = Some(InlinePresetEdit {
+                                        preset: p.id.clone(),
+                                        buf: card.label.clone(),
+                                        focus_first: true,
+                                    });
+                                }
+                                let delete_tip = i18n::ptz_preset_action_for(
+                                    i18n::t(Key::PtzPresetDelete),
+                                    &card.label,
+                                );
+                                if icons::button_sized(
+                                    ui,
+                                    Icon::Trash,
+                                    &delete_tip,
+                                    true,
+                                    false,
+                                    PRESET_ICON,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(PresetAction::Delete(p.id.clone()));
+                                    ui.close();
+                                }
+                            }
+                        },
+                    );
                 });
             }
         },
@@ -1934,7 +1929,8 @@ fn preset_table<'a>(
     } else {
         PRESET_ICON
     };
-    let fixed_w = COL_IDX_W + COL_SOURCE_W + COL_SCHED_W + actions_w + 4.0 * col_gap + 2.0 * row_pad_x;
+    let fixed_w =
+        COL_IDX_W + COL_SOURCE_W + COL_SCHED_W + actions_w + 4.0 * col_gap + 2.0 * row_pad_x;
     let min_table_w = fixed_w + COL_NAME_MIN_W;
     let table_w = ui.available_width().max(min_table_w);
     let name_w = (table_w - fixed_w).max(COL_NAME_MIN_W);
@@ -1999,38 +1995,39 @@ fn preset_table<'a>(
                                         egui::vec2(table_w, HEADER_H),
                                         Layout::left_to_right(Align::Center),
                                         |ui| {
-                                        ui.spacing_mut().item_spacing.x = col_gap;
-                                        ui.add_space(row_pad_x - col_gap);
-                                        for (col_i, &(title, col_w)) in
-                                            header_cols.iter().enumerate()
-                                        {
-                                            let (cell_rect, resp) = ui.allocate_exact_size(
-                                                egui::vec2(col_w, HEADER_H),
-                                                egui::Sense::hover(),
-                                            );
-                                            resp.widget_info(|| {
-                                                egui::WidgetInfo::labeled(
-                                                    egui::Role::Label,
-                                                    true,
-                                                    title,
-                                                )
-                                            });
-                                            ui.ctx().accesskit_node_builder(resp.id, |node| {
-                                                node.set_role(AkRole::ColumnHeader);
-                                                node.set_label(title.to_owned());
-                                                node.set_column_index(col_i);
-                                            });
-                                            if ui.is_rect_visible(cell_rect) {
-                                                paint_truncated_text(
-                                                    ui,
-                                                    cell_rect,
-                                                    title,
-                                                    theme::font_semibold(text::CAPTION),
-                                                    pal.text_muted,
+                                            ui.spacing_mut().item_spacing.x = col_gap;
+                                            ui.add_space(row_pad_x - col_gap);
+                                            for (col_i, &(title, col_w)) in
+                                                header_cols.iter().enumerate()
+                                            {
+                                                let (cell_rect, resp) = ui.allocate_exact_size(
+                                                    egui::vec2(col_w, HEADER_H),
+                                                    egui::Sense::hover(),
                                                 );
+                                                resp.widget_info(|| {
+                                                    egui::WidgetInfo::labeled(
+                                                        egui::Role::Label,
+                                                        true,
+                                                        title,
+                                                    )
+                                                });
+                                                ui.ctx().accesskit_node_builder(resp.id, |node| {
+                                                    node.set_role(AkRole::ColumnHeader);
+                                                    node.set_label(title.to_owned());
+                                                    node.set_column_index(col_i);
+                                                });
+                                                if ui.is_rect_visible(cell_rect) {
+                                                    paint_truncated_text(
+                                                        ui,
+                                                        cell_rect,
+                                                        title,
+                                                        theme::font_semibold(text::CAPTION),
+                                                        pal.text_muted,
+                                                    );
+                                                }
                                             }
-                                        }
-                                    });
+                                        },
+                                    );
                                 },
                             );
 
@@ -2088,302 +2085,325 @@ fn preset_table<'a>(
                                             egui::vec2(table_w, PRESET_ROW_H),
                                             Layout::left_to_right(Align::Center),
                                             |ui| {
-                                            ui.spacing_mut().item_spacing.x = col_gap;
-                                            ui.add_space(row_pad_x - col_gap);
+                                                ui.spacing_mut().item_spacing.x = col_gap;
+                                                ui.add_space(row_pad_x - col_gap);
 
-                                            // Col 0: #/index
-                                            let (idx_rect, idx_resp) = ui.allocate_exact_size(
-                                                egui::vec2(COL_IDX_W, PRESET_ROW_H),
-                                                egui::Sense::hover(),
-                                            );
-                                            idx_resp.widget_info(|| {
-                                                egui::WidgetInfo::labeled(
-                                                    egui::Role::Label,
-                                                    true,
-                                                    &card.chip,
-                                                )
-                                            });
-                                            ui.ctx().accesskit_node_builder(idx_resp.id, |node| {
-                                                node.set_role(AkRole::GridCell);
-                                                node.set_label(card.chip.clone());
-                                                node.set_row_index(idx + 1);
-                                                node.set_column_index(0);
-                                            });
-                                            if ui.is_rect_visible(idx_rect) {
-                                                paint_truncated_text(
-                                                    ui,
-                                                    idx_rect,
-                                                    &card.chip,
-                                                    egui::FontId::monospace(text::MONO),
-                                                    pal.text_muted,
+                                                // Col 0: #/index
+                                                let (idx_rect, idx_resp) = ui.allocate_exact_size(
+                                                    egui::vec2(COL_IDX_W, PRESET_ROW_H),
+                                                    egui::Sense::hover(),
                                                 );
-                                            }
-
-                                            // Col 1: Name (primary interactive Goto/focus cell, or inline rename)
-                                            if let Some(ed) =
-                                                editing.as_deref_mut().filter(|_| is_editing)
-                                            {
-                                                ui.scope_builder(
-                                                    egui::UiBuilder::new()
-                                                        .id_salt("name_edit")
-                                                        .accessibility_role(AkRole::GridCell),
-                                                    |ui| {
-                                                        ui.set_width(name_w);
-                                                        if let Some(a) = inline_rename_controls(
-                                                            ui,
-                                                            p,
-                                                            &card.label,
-                                                            name_w,
-                                                            ed,
-                                                            restore_focus,
-                                                        ) {
-                                                            action = Some(a);
-                                                        }
-                                                    },
-                                                );
-                                            } else {
-                                                let (name_rect, name_resp) = ui.allocate_exact_size(
-                                                    egui::vec2(name_w, PRESET_ROW_H),
-                                                    egui::Sense::click(),
-                                                );
-                                                let should_focus = focus == Some(&p.id)
-                                                    || restore_focus.as_ref() == Some(&p.id);
-                                                if should_focus {
-                                                    theme::focus_if(ui, &name_resp, true);
-                                                    if restore_focus.as_ref() == Some(&p.id) {
-                                                        *restore_focus = None;
-                                                    }
-                                                }
-                                                name_resp.widget_info(|| {
-                                                    egui::WidgetInfo::selected(
-                                                        egui::Role::Button,
+                                                idx_resp.widget_info(|| {
+                                                    egui::WidgetInfo::labeled(
+                                                        egui::Role::Label,
                                                         true,
-                                                        selected,
-                                                        &card.label,
+                                                        &card.chip,
                                                     )
                                                 });
                                                 ui.ctx().accesskit_node_builder(
-                                                    name_resp.id,
+                                                    idx_resp.id,
                                                     |node| {
                                                         node.set_role(AkRole::GridCell);
-                                                        node.set_label(card.label.clone());
-                                                        node.set_selected(selected);
+                                                        node.set_label(card.chip.clone());
                                                         node.set_row_index(idx + 1);
-                                                        node.set_column_index(1);
+                                                        node.set_column_index(0);
                                                     },
                                                 );
-                                                if ui.is_rect_visible(name_rect) {
-                                                    if name_resp.hovered() && !selected {
-                                                        ui.painter().rect_filled(
-                                                            name_rect,
-                                                            CornerRadius::same(radius::MD),
-                                                            pal.bg_hover,
-                                                        );
-                                                    }
-                                                    let mut tx = name_rect.min.x + space::XS;
-                                                    if selected {
-                                                        let ck = Rect::from_center_size(
-                                                            egui::pos2(
-                                                                tx + 6.5,
-                                                                name_rect.center().y,
-                                                            ),
-                                                            egui::vec2(13.0, 13.0),
-                                                        );
-                                                        icons::paint(
-                                                            ui.painter(),
-                                                            ck,
-                                                            Icon::Check,
-                                                            pal.accent,
-                                                        );
-                                                        tx += 13.0 + space::XS;
-                                                    }
-                                                    let text_rect = Rect::from_min_max(
-                                                        egui::pos2(tx, name_rect.min.y),
-                                                        egui::pos2(
-                                                            (name_rect.max.x - space::XS).max(tx),
-                                                            name_rect.max.y,
-                                                        ),
-                                                    );
+                                                if ui.is_rect_visible(idx_rect) {
                                                     paint_truncated_text(
                                                         ui,
-                                                        text_rect,
-                                                        &card.label,
-                                                        egui::FontId::proportional(text::BODY_SM),
-                                                        pal.text,
-                                                    );
-                                                    theme::paint_focus_ring(
-                                                        ui,
-                                                        &name_resp,
-                                                        radius::MD,
+                                                        idx_rect,
+                                                        &card.chip,
+                                                        egui::FontId::monospace(text::MONO),
+                                                        pal.text_muted,
                                                     );
                                                 }
-                                                let name_resp =
-                                                    name_resp.on_hover_text(&card.label);
-                                                if name_resp.has_focus() {
-                                                    lock_preset_arrows(ui, name_resp.id, false);
-                                                    if let Some(next) = preset_nav_target(
-                                                        ui.ctx(),
-                                                        idx,
-                                                        cards.len(),
-                                                        1,
-                                                    ) && next != idx
-                                                    {
-                                                        *restore_focus = Some(nav_ids[next].clone());
-                                                        ui.ctx().request_repaint();
+
+                                                // Col 1: Name (primary interactive Goto/focus cell, or inline rename)
+                                                if let Some(ed) =
+                                                    editing.as_deref_mut().filter(|_| is_editing)
+                                                {
+                                                    ui.scope_builder(
+                                                        egui::UiBuilder::new()
+                                                            .id_salt("name_edit")
+                                                            .accessibility_role(AkRole::GridCell),
+                                                        |ui| {
+                                                            ui.set_width(name_w);
+                                                            if let Some(a) = inline_rename_controls(
+                                                                ui,
+                                                                p,
+                                                                &card.label,
+                                                                name_w,
+                                                                ed,
+                                                                restore_focus,
+                                                            ) {
+                                                                action = Some(a);
+                                                            }
+                                                        },
+                                                    );
+                                                } else {
+                                                    let (name_rect, name_resp) = ui
+                                                        .allocate_exact_size(
+                                                            egui::vec2(name_w, PRESET_ROW_H),
+                                                            egui::Sense::click(),
+                                                        );
+                                                    let should_focus = focus == Some(&p.id)
+                                                        || restore_focus.as_ref() == Some(&p.id);
+                                                    if should_focus {
+                                                        theme::focus_if(ui, &name_resp, true);
+                                                        if restore_focus.as_ref() == Some(&p.id) {
+                                                            *restore_focus = None;
+                                                        }
+                                                    }
+                                                    name_resp.widget_info(|| {
+                                                        egui::WidgetInfo::selected(
+                                                            egui::Role::Button,
+                                                            true,
+                                                            selected,
+                                                            &card.label,
+                                                        )
+                                                    });
+                                                    ui.ctx().accesskit_node_builder(
+                                                        name_resp.id,
+                                                        |node| {
+                                                            node.set_role(AkRole::GridCell);
+                                                            node.set_label(card.label.clone());
+                                                            node.set_selected(selected);
+                                                            node.set_row_index(idx + 1);
+                                                            node.set_column_index(1);
+                                                        },
+                                                    );
+                                                    if ui.is_rect_visible(name_rect) {
+                                                        if name_resp.hovered() && !selected {
+                                                            ui.painter().rect_filled(
+                                                                name_rect,
+                                                                CornerRadius::same(radius::MD),
+                                                                pal.bg_hover,
+                                                            );
+                                                        }
+                                                        let mut tx = name_rect.min.x + space::XS;
+                                                        if selected {
+                                                            let ck = Rect::from_center_size(
+                                                                egui::pos2(
+                                                                    tx + 6.5,
+                                                                    name_rect.center().y,
+                                                                ),
+                                                                egui::vec2(13.0, 13.0),
+                                                            );
+                                                            icons::paint(
+                                                                ui.painter(),
+                                                                ck,
+                                                                Icon::Check,
+                                                                pal.accent,
+                                                            );
+                                                            tx += 13.0 + space::XS;
+                                                        }
+                                                        let text_rect = Rect::from_min_max(
+                                                            egui::pos2(tx, name_rect.min.y),
+                                                            egui::pos2(
+                                                                (name_rect.max.x - space::XS)
+                                                                    .max(tx),
+                                                                name_rect.max.y,
+                                                            ),
+                                                        );
+                                                        paint_truncated_text(
+                                                            ui,
+                                                            text_rect,
+                                                            &card.label,
+                                                            egui::FontId::proportional(
+                                                                text::BODY_SM,
+                                                            ),
+                                                            pal.text,
+                                                        );
+                                                        theme::paint_focus_ring(
+                                                            ui,
+                                                            &name_resp,
+                                                            radius::MD,
+                                                        );
+                                                    }
+                                                    let name_resp =
+                                                        name_resp.on_hover_text(&card.label);
+                                                    if name_resp.has_focus() {
+                                                        lock_preset_arrows(ui, name_resp.id, false);
+                                                        if let Some(next) = preset_nav_target(
+                                                            ui.ctx(),
+                                                            idx,
+                                                            cards.len(),
+                                                            1,
+                                                        ) && next != idx
+                                                        {
+                                                            *restore_focus =
+                                                                Some(nav_ids[next].clone());
+                                                            ui.ctx().request_repaint();
+                                                        }
+                                                    }
+                                                    if name_resp.clicked() {
+                                                        action = Some(PresetAction::Goto(p));
+                                                        ui.close();
                                                     }
                                                 }
-                                                if name_resp.clicked() {
-                                                    action = Some(PresetAction::Goto(p));
-                                                    ui.close();
-                                                }
-                                            }
 
-                                            // Col 2: Source
-                                            let (src_rect, src_resp) = ui.allocate_exact_size(
-                                                egui::vec2(COL_SOURCE_W, PRESET_ROW_H),
-                                                egui::Sense::hover(),
-                                            );
-                                            let src_label = src_kind.label();
-                                            src_resp.widget_info(|| {
-                                                egui::WidgetInfo::labeled(
-                                                    egui::Role::Label,
-                                                    true,
-                                                    src_label,
-                                                )
-                                            });
-                                            ui.ctx().accesskit_node_builder(src_resp.id, |node| {
-                                                node.set_role(AkRole::GridCell);
-                                                node.set_label(src_label.to_owned());
-                                                node.set_row_index(idx + 1);
-                                                node.set_column_index(2);
-                                            });
-                                            if ui.is_rect_visible(src_rect) {
-                                                paint_truncated_text(
-                                                    ui,
-                                                    src_rect,
-                                                    src_label,
-                                                    egui::FontId::proportional(text::CAPTION),
-                                                    pal.text_muted,
+                                                // Col 2: Source
+                                                let (src_rect, src_resp) = ui.allocate_exact_size(
+                                                    egui::vec2(COL_SOURCE_W, PRESET_ROW_H),
+                                                    egui::Sense::hover(),
                                                 );
-                                            }
-                                            let _ = src_resp.on_hover_text(src_kind.tooltip());
-
-                                            // Col 3: Schedule
-                                            let (sch_rect, sch_resp) = ui.allocate_exact_size(
-                                                egui::vec2(COL_SCHED_W, PRESET_ROW_H),
-                                                egui::Sense::hover(),
-                                            );
-                                            let sch_a11y = if sched.tooltip.is_some() {
-                                                sched.short.clone()
-                                            } else {
-                                                i18n::t(Key::PtzPresetScheduleNone).to_owned()
-                                            };
-                                            sch_resp.widget_info(|| {
-                                                egui::WidgetInfo::labeled(
-                                                    egui::Role::Label,
-                                                    true,
-                                                    &sch_a11y,
-                                                )
-                                            });
-                                            ui.ctx().accesskit_node_builder(sch_resp.id, |node| {
-                                                node.set_role(AkRole::GridCell);
-                                                node.set_label(sch_a11y.clone());
-                                                node.set_row_index(idx + 1);
-                                                node.set_column_index(3);
-                                            });
-                                            if ui.is_rect_visible(sch_rect) {
-                                                paint_truncated_text(
-                                                    ui,
-                                                    sch_rect,
-                                                    &sched.short,
-                                                    egui::FontId::proportional(text::CAPTION),
-                                                    if sched.active {
-                                                        pal.text
-                                                    } else {
-                                                        pal.text_muted
+                                                let src_label = src_kind.label();
+                                                src_resp.widget_info(|| {
+                                                    egui::WidgetInfo::labeled(
+                                                        egui::Role::Label,
+                                                        true,
+                                                        src_label,
+                                                    )
+                                                });
+                                                ui.ctx().accesskit_node_builder(
+                                                    src_resp.id,
+                                                    |node| {
+                                                        node.set_role(AkRole::GridCell);
+                                                        node.set_label(src_label.to_owned());
+                                                        node.set_row_index(idx + 1);
+                                                        node.set_column_index(2);
                                                     },
                                                 );
-                                            }
-                                            let _ = sch_resp.on_hover_text(
-                                                sched
-                                                    .tooltip
-                                                    .as_deref()
-                                                    .unwrap_or(i18n::t(Key::PtzPresetScheduleNone)),
-                                            );
+                                                if ui.is_rect_visible(src_rect) {
+                                                    paint_truncated_text(
+                                                        ui,
+                                                        src_rect,
+                                                        src_label,
+                                                        egui::FontId::proportional(text::CAPTION),
+                                                        pal.text_muted,
+                                                    );
+                                                }
+                                                let _ = src_resp.on_hover_text(src_kind.tooltip());
 
-                                            // Col 4: Actions
-                                            ui.scope_builder(
-                                                egui::UiBuilder::new()
-                                                    .id_salt("actions")
-                                                    .accessibility_role(AkRole::GridCell),
-                                                |ui| {
-                                                    ui.set_width(actions_w);
-                                                    ui.horizontal(|ui| {
-                                                        ui.spacing_mut().item_spacing.x = btn_gap;
-                                                        let go_tip = i18n::ptz_preset_action_for(
-                                                            go_verb,
-                                                            &card.label,
-                                                        );
-                                                        if icons::button_sized(
-                                                            ui,
-                                                            Icon::ArrowRight,
-                                                            &go_tip,
-                                                            !is_editing,
-                                                            false,
-                                                            PRESET_ICON,
-                                                        )
-                                                        .clicked()
-                                                        {
-                                                            action = Some(PresetAction::Goto(p));
-                                                            ui.close();
-                                                        }
-                                                        if let Some(ed) = editing.as_deref_mut() {
-                                                            let rename_tip =
+                                                // Col 3: Schedule
+                                                let (sch_rect, sch_resp) = ui.allocate_exact_size(
+                                                    egui::vec2(COL_SCHED_W, PRESET_ROW_H),
+                                                    egui::Sense::hover(),
+                                                );
+                                                let sch_a11y = if sched.tooltip.is_some() {
+                                                    sched.short.clone()
+                                                } else {
+                                                    i18n::t(Key::PtzPresetScheduleNone).to_owned()
+                                                };
+                                                sch_resp.widget_info(|| {
+                                                    egui::WidgetInfo::labeled(
+                                                        egui::Role::Label,
+                                                        true,
+                                                        &sch_a11y,
+                                                    )
+                                                });
+                                                ui.ctx().accesskit_node_builder(
+                                                    sch_resp.id,
+                                                    |node| {
+                                                        node.set_role(AkRole::GridCell);
+                                                        node.set_label(sch_a11y.clone());
+                                                        node.set_row_index(idx + 1);
+                                                        node.set_column_index(3);
+                                                    },
+                                                );
+                                                if ui.is_rect_visible(sch_rect) {
+                                                    paint_truncated_text(
+                                                        ui,
+                                                        sch_rect,
+                                                        &sched.short,
+                                                        egui::FontId::proportional(text::CAPTION),
+                                                        if sched.active {
+                                                            pal.text
+                                                        } else {
+                                                            pal.text_muted
+                                                        },
+                                                    );
+                                                }
+                                                let _ = sch_resp.on_hover_text(
+                                                    sched.tooltip.as_deref().unwrap_or(i18n::t(
+                                                        Key::PtzPresetScheduleNone,
+                                                    )),
+                                                );
+
+                                                // Col 4: Actions
+                                                ui.scope_builder(
+                                                    egui::UiBuilder::new()
+                                                        .id_salt("actions")
+                                                        .accessibility_role(AkRole::GridCell),
+                                                    |ui| {
+                                                        ui.set_width(actions_w);
+                                                        ui.horizontal(|ui| {
+                                                            ui.spacing_mut().item_spacing.x =
+                                                                btn_gap;
+                                                            let go_tip =
                                                                 i18n::ptz_preset_action_for(
-                                                                    i18n::t(Key::PtzPresetRename),
+                                                                    go_verb,
                                                                     &card.label,
                                                                 );
                                                             if icons::button_sized(
                                                                 ui,
-                                                                Icon::Edit,
-                                                                &rename_tip,
+                                                                Icon::ArrowRight,
+                                                                &go_tip,
                                                                 !is_editing,
                                                                 false,
                                                                 PRESET_ICON,
                                                             )
                                                             .clicked()
                                                             {
-                                                                *ed = Some(InlinePresetEdit {
-                                                                    preset: p.id.clone(),
-                                                                    buf: card.label.clone(),
-                                                                    focus_first: true,
-                                                                });
-                                                            }
-                                                            let delete_tip =
-                                                                i18n::ptz_preset_action_for(
-                                                                    i18n::t(Key::PtzPresetDelete),
-                                                                    &card.label,
-                                                                );
-                                                            if icons::button_sized(
-                                                                ui,
-                                                                Icon::Trash,
-                                                                &delete_tip,
-                                                                !is_editing,
-                                                                false,
-                                                                PRESET_ICON,
-                                                            )
-                                                            .clicked()
-                                                            {
-                                                                action = Some(PresetAction::Delete(
-                                                                    p.id.clone(),
-                                                                ));
+                                                                action =
+                                                                    Some(PresetAction::Goto(p));
                                                                 ui.close();
                                                             }
-                                                        }
-                                                    });
-                                                },
-                                            );
-                                        });
+                                                            if let Some(ed) = editing.as_deref_mut()
+                                                            {
+                                                                let rename_tip =
+                                                                    i18n::ptz_preset_action_for(
+                                                                        i18n::t(
+                                                                            Key::PtzPresetRename,
+                                                                        ),
+                                                                        &card.label,
+                                                                    );
+                                                                if icons::button_sized(
+                                                                    ui,
+                                                                    Icon::Edit,
+                                                                    &rename_tip,
+                                                                    !is_editing,
+                                                                    false,
+                                                                    PRESET_ICON,
+                                                                )
+                                                                .clicked()
+                                                                {
+                                                                    *ed = Some(InlinePresetEdit {
+                                                                        preset: p.id.clone(),
+                                                                        buf: card.label.clone(),
+                                                                        focus_first: true,
+                                                                    });
+                                                                }
+                                                                let delete_tip =
+                                                                    i18n::ptz_preset_action_for(
+                                                                        i18n::t(
+                                                                            Key::PtzPresetDelete,
+                                                                        ),
+                                                                        &card.label,
+                                                                    );
+                                                                if icons::button_sized(
+                                                                    ui,
+                                                                    Icon::Trash,
+                                                                    &delete_tip,
+                                                                    !is_editing,
+                                                                    false,
+                                                                    PRESET_ICON,
+                                                                )
+                                                                .clicked()
+                                                                {
+                                                                    action =
+                                                                        Some(PresetAction::Delete(
+                                                                            p.id.clone(),
+                                                                        ));
+                                                                    ui.close();
+                                                                }
+                                                            }
+                                                        });
+                                                    },
+                                                );
+                                            },
+                                        );
                                     },
                                 );
                             }
@@ -3906,8 +3926,10 @@ mod tests {
             "",
         ));
         let mut st = AppState::new(&data, &cfg, Layout::default());
-        st.cloud_named_presets
-            .insert(lan_id.clone(), std::collections::HashSet::from([PresetId::new("2")]));
+        st.cloud_named_presets.insert(
+            lan_id.clone(),
+            std::collections::HashSet::from([PresetId::new("2")]),
+        );
 
         let mut local = BTreeMap::new();
         local.insert("3".to_owned(), "Saved locally".to_owned());
