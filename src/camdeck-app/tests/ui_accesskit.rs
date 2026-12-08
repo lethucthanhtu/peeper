@@ -5694,3 +5694,159 @@ fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
         );
     }
 }
+
+#[test]
+fn areas_page_ignoring_suggestions_restores_focus_across_remaining_and_last() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut cfg = Config::default();
+    for (id, name) in [
+        ("garden-1", "Garden 1"),
+        ("garden-2", "Garden 2"),
+        ("porch-1", "Porch 1"),
+        ("porch-2", "Porch 2"),
+    ] {
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::lan(id),
+            name,
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+    }
+    let state = AppState::new(&env.data_dir, &cfg, Layout::default());
+    let mut harness = areas_dialog(&env, state);
+
+    // Ignoring the first of two suggestions moves focus to the next remaining Ignore button.
+    harness
+        .get_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+            .is_none(),
+        "ignored Garden suggestion must disappear"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Ignore suggestion: Porch")
+            .is_focused(),
+        "focus must move to the next remaining suggestion's Ignore button"
+    );
+
+    // Ignoring the last remaining suggestion hides the card and moves focus to the New area input.
+    harness
+        .get_by_role_and_label(Role::Button, "Ignore suggestion: Porch")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Ignore suggestion: Porch")
+            .is_none(),
+        "ignored Porch suggestion must disappear"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel))
+            .is_focused(),
+        "focus must move to New area input after ignoring the last suggestion"
+    );
+    assert!(harness.state().state.areas().is_empty());
+}
+
+#[test]
+fn sidebar_shift_f10_opens_move_to_area_context_menu_in_list_and_card_modes() {
+    use camdeck_config::areas::Area;
+    use camdeck_config::model::ListMode;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for mode in [ListMode::List, ListMode::Cards] {
+        let mut state = state_for_areas(&env.data_dir);
+        state.settings.list_mode = mode;
+        state.settings.areas = vec![
+            Area {
+                id: "area:garden".into(),
+                name: "Garden".into(),
+                cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+            },
+            Area {
+                id: "area:front".into(),
+                name: "Front".into(),
+                cameras: vec![],
+            },
+        ];
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Focus Porch and press Shift+F10 to open the Move to area menu from the keyboard.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible")
+            .focus();
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, EguiKey::F10);
+        harness.run();
+
+        let front_item = harness.get_by_role_and_label(Role::MenuItemCheckBox, "Front");
+        assert_eq!(front_item.accesskit_node().toggled(), Some(Toggled::False));
+        front_item.click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .map(|a| a.id.as_str()),
+            Some("area:front"),
+            "Shift+F10 Move to area must assign Porch to Front in {mode:?}"
+        );
+
+        // Open Shift+F10 again on Porch: Front is checked and Remove from area unassigns it.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible under Front")
+            .focus();
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, EguiKey::F10);
+        harness.run();
+        assert_eq!(
+            harness
+                .get_by_role_and_label(Role::MenuItemCheckBox, "Front")
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+        harness
+            .get_by_role_and_label(Role::MenuItem, i18n::t(Key::ListRemoveFromArea))
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .is_none(),
+            "Shift+F10 Remove from area must unassign Porch in {mode:?}"
+        );
+    }
+}

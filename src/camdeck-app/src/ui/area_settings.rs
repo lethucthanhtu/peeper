@@ -202,13 +202,8 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut AreaPanel) -> Vec<M
         panel.focus_target = Some(target);
     }
 
-    // Esc cancels any inline edit, delete confirmation or open assign tray without closing the
-    // Settings dialog, and restores focus to the trigger control.
-    if panel.has_pending_inline() && take_escape(ui.ctx()) {
-        panel.cancel_inline();
-    }
-
-    // Drop stale inline state if the referenced area no longer exists.
+    // Drop stale inline state if the referenced area no longer exists before handling Esc,
+    // so Escape never restores focus to a deleted area.
     let area_exists = |id: &str| state.areas().iter().any(|a| a.id == id);
     if panel
         .renaming
@@ -230,6 +225,12 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut AreaPanel) -> Vec<M
         .is_some_and(|id| !area_exists(id))
     {
         panel.assigning = None;
+    }
+
+    // Esc cancels any inline edit, delete confirmation or open assign tray without closing the
+    // Settings dialog, and restores focus to the trigger control.
+    if panel.has_pending_inline() && take_escape(ui.ctx()) {
+        panel.cancel_inline();
     }
 
     // Disambiguated display labels for all canonical cameras (linked twins collapsed to one).
@@ -301,6 +302,9 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut AreaPanel) -> Vec<M
         ui.add_space(space::MD);
         unassigned_card(ui, &unassigned, &label_of);
     }
+
+    // Drop any unconsumed one-shot focus target so a missing control cannot steal focus later.
+    panel.focus_target = None;
 
     msgs
 }
@@ -794,7 +798,7 @@ fn rename_header(
         let cancel = theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::Cancel), true);
         if cancel.clicked() {
             keep = false;
-            panel.focus_target = Some(FocusTarget::Rename(summary.id.clone()));
+            panel.schedule_focus(ui.ctx(), FocusTarget::Rename(summary.id.clone()));
         }
         let save_kind = if can_save {
             ButtonKind::Primary
@@ -816,7 +820,7 @@ fn rename_header(
                         });
                     }
                     keep = false;
-                    panel.focus_target = Some(FocusTarget::Rename(summary.id.clone()));
+                    panel.schedule_focus(ui.ctx(), FocusTarget::Rename(summary.id.clone()));
                 }
                 Err(err) => {
                     ren.error = Some(err);
@@ -880,10 +884,10 @@ fn delete_confirm_row(
 
     if should_cancel {
         panel.confirm_delete = None;
-        panel.focus_target = Some(FocusTarget::Delete(summary.id.clone()));
+        panel.schedule_focus(ui.ctx(), FocusTarget::Delete(summary.id.clone()));
     } else if should_delete {
         panel.confirm_delete = None;
-        panel.focus_target = Some(FocusTarget::NewInput);
+        panel.schedule_focus(ui.ctx(), FocusTarget::NewInput);
         msgs.push(Msg::DeleteArea {
             id: summary.id.clone(),
         });
@@ -927,7 +931,7 @@ fn assign_tray(
             }
             if done_btn.clicked() {
                 panel.assigning = None;
-                panel.focus_target = Some(FocusTarget::Assign(summary.id.clone()));
+                panel.schedule_focus(ui.ctx(), FocusTarget::Assign(summary.id.clone()));
             }
         },
     );
@@ -1033,4 +1037,34 @@ fn unassigned_card(
             ui.add_space(space::S6);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use camdeck_config::model::{Config, Layout};
+    use camdeck_config::paths::DataDir;
+    use std::path::Path;
+
+    #[test]
+    fn unconsumed_focus_target_is_cleared_after_one_frame() {
+        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let state = AppState::new(&dir, &Config::default(), Layout::default());
+        let mut panel = AreaPanel::default();
+        panel.next_focus = Some(FocusTarget::AreaByNameAssign("Ghost".into()));
+
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let _ = show(ui, &state, &mut panel);
+            });
+        });
+        out.textures_delta.clear();
+
+        assert_eq!(
+            panel.focus_target, None,
+            "stale focus_target must not survive a frame without a matching widget"
+        );
+        assert_eq!(panel.next_focus, None);
+    }
 }
