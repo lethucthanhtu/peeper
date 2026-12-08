@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.15] - 2026-12-08
+
 ### Added
 - Bridge account metadata tracks associated device verification-code refs for sign-out when the bridge or its device list is unavailable; refs whose secret deletion fails remain indexed for retry. The security workflow compile-checks every fuzz target.
 - Providers in the rail, like the accounts in Beeper. The 64 px rail now has one button per camera source: **LAN / ONVIF** first (when you have LAN cameras), then every enabled bridge. Each button shows a status badge (a dot, ring, "!" or dash, so the status never relies on colour alone), an unread-alarm count, and a tooltip with the name, status and camera count. Click a provider to show only its cameras; click it again, or click the new **All cameras** rail button, to show everything. If the rail runs out of room, a **+N** button holds the rest.

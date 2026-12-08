@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-app"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "anyhow",
  "arboard",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "base64 0.23.1",
  "camdeck-core",
@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-ezviz"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -889,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-imou"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "base64 0.23.1",
  "camdeck-bridge",
@@ -911,7 +911,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-sdk"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "camdeck-bridge",
  "serde",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-testkit"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "camdeck-bridge",
  "clap",
@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-config"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "camdeck-core",
  "getrandom 0.4.3",
@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-core"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "fastrand",
  "secrecy",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-lan"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "base64 0.23.1",
  "camdeck-core",
@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-mcp-proto"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "hex",
  "serde",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-media"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "bytes",
  "camdeck-core",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-mobile"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "camdeck-bridge",
  "camdeck-bridge-ezviz",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-tests"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "camdeck-app",
  "camdeck-bridge",
@@ -3969,7 +3969,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "peeper-mcp"
-version = "0.5.14"
+version = "0.5.15"
 dependencies = [
  "bytes",
  "camdeck-mcp-proto",
