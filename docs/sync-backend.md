@@ -39,7 +39,8 @@ Row level security limits every row to `user_id = auth.uid()`.
 ## Functions (`POST /rest/v1/rpc/<name>`)
 
 Every write goes through one of these. They are `SECURITY DEFINER` with `search_path` pinned to
-an empty path, act only on `auth.uid()`, and refuse an anonymous caller. `authenticated` has no
+an empty path, act only on `auth.uid()`, and refuse a caller without a token as well as an
+anonymous Supabase user (`is_anonymous` in the JWT). `authenticated` has no
 `insert`, `update` or `delete` on `devices`, `wrapped_keyrings`, `recovery`, `account_epoch` or
 `approval_requests`.
 
@@ -78,9 +79,9 @@ Functions raise PostgREST's `PTxyz` codes, which become HTTP status `xyz`:
 | 409 | epoch moved, or a single-use field (`respond`, `reveal`) is already set, or `reveal` before `respond` | `DirError::Conflict` |
 | 400 | malformed argument (bad UUID, bad `\x` hex, too many items) | `DirError::Network` |
 | 404 | unknown device to remove, a wrap for a device that is not listed, or no live pairing request | `DirError::NotFound` |
-| 413 | `put_records` would take the account past its row or byte quota | `DirError::Network` |
+| 413 | a call over a size cap, a 33rd device, or a write that would take the account past its row or storage quota | `DirError::Network` |
 | 429 | an hourly write or read limit is used up (see Limits) | `DirError::Limited` |
-| 401 | missing or expired token | the client refreshes the session once and retries; then `Network` and the user signs in again |
+| 401 | missing or expired token, or an anonymous Supabase user | the client refreshes the session once and retries; then `Network` and the user signs in again |
 | 403 | refused by a grant or policy | `DirError::Network` |
 
 ### Limits
@@ -90,9 +91,17 @@ Functions raise PostgREST's `PTxyz` codes, which become HTTP status `xyz`:
   `respond_pairing` is refused.
 - `read_recovery` answers at most 20 times per account per rolling hour.
 - `commit` runs at most 60 times and `put_records` at most 600 times per account per rolling hour.
-- One account holds at most 10,000 record rows (live rows and tombstones) and 32 MiB of envelope
-  bytes. A write that would go past either is refused whole with 413; overwriting a row that is
-  already held still works at the cap.
+- One account holds at most 32 devices; an `add` past that is refused with 413.
+- One account holds at most 10,000 record rows (live rows and tombstones) and 32 MiB of stored
+  ciphertext: record envelopes, device wraps and the recovery wrap together. A write that would
+  grow the account past either is refused whole with 413; a write that does not grow it
+  (overwriting a held row, removing a device) still works at the cap.
+- One `put_records` call carries at most 1 MiB of envelopes (one envelope at most 256 KiB), and
+  an account may send at most 64 MiB of envelopes per rolling hour (429 past it; tombstones carry
+  no bytes).
+- Input is checked before the hourly limits, and the quota is computed from the incoming rows
+  before anything is written, so a refused call writes nothing. A refused call is not counted
+  against the hourly limits; the per-call caps bound what it can cost.
 - The limits are constants at the top of each function in the migration.
 
 ## Auth (Supabase Auth, `/auth/v1/...`)

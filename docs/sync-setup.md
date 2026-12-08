@@ -201,11 +201,14 @@ other app depends on the existing settings.
    be reachable through the API. Save.
 3. **Enable Google.** Open **Authentication > Sign In / Providers**, select **Google**, turn it on
    and paste the client ID and secret from Google Cloud (steps 3.1 and 3.2). Do not turn off a
-   provider that the other app uses (it uses GitHub). **Email** and **Anonymous sign-ins** may stay
+   provider that the other app uses. **Email** and **Anonymous sign-ins** may stay
    off only if nothing else in the project needs them; Peeper needs neither.
 4. **Add the loopback redirect.** Open **Authentication > URL Configuration > Redirect URLs** and
    add `http://127.0.0.1:*/auth/callback`. Keep every entry that is already there. Do not change
-   **Site URL** if the other app relies on it.
+   **Site URL** if the other app relies on it. The allow-list belongs to the whole project, so
+   after this step any app in the project can redirect to a loopback address. The other app
+   should use PKCE, so that an authorization code sent to a loopback address is useless without
+   its code verifier.
 5. **Set the repository variables.** Use the shared project's URL and anon key for `PEEPER_SYNC_URL`
    and `PEEPER_SYNC_ANON_KEY` (step 5). The anon key is the same one the other app uses.
 6. **Run the live check** (step 7). It reads the tables from the schema `peeper`.
@@ -218,12 +221,16 @@ e-mail address automatically. So if you sign in to Peeper with a Google account 
 same as your account in the other app, the sign-in can land on the same `auth.users` row, and the
 Peeper access and refresh tokens are then also valid for the other app's API.
 
-Pick one of these:
+Use a different e-mail address for each app: sign in to Peeper with a Google account whose e-mail
+differs from the other app's owner account.
 
-- Sign in to Peeper with a Google account whose e-mail differs from the other app's owner account.
-- Or make the other app check the sign-in provider in its own checks, for example
-  `app_metadata.provider` or the `amr` claim of the JWT, so a token from a Google sign-in is
-  refused there.
+### Warning: open sign-up makes any Google account a user
+
+With Google sign-in switched on and sign-up open, any Google account can sign in and becomes an
+`authenticated` user of the whole shared project, not only of Peeper. So the other app's Row Level
+Security policies must check the owner's uid or a claim, never `to authenticated using (true)`.
+If you want fewer strangers in the project, restrict sign-up with a `before-user-created` Auth
+hook or an allowlist.
 
 Row Level Security keeps the data apart: each app's tables are in their own schema, and a policy
 in one schema grants nothing in another. The anon key is public for both apps anyway. The shared

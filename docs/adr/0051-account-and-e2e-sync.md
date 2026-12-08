@@ -506,7 +506,9 @@ creates the Supabase project and the Google client by hand; the steps are in
   API). Peeper creates nothing in `public`. The client selects the schema with the PostgREST
   profile headers: `Accept-Profile: peeper` on `GET` and `HEAD`, and `Content-Profile: peeper` on
   `POST`, `PATCH`, `DELETE` and RPC calls to `/rest/v1/...`. The auth endpoints `/auth/v1/...`
-  take no profile header. A shared project adds the threat notes below; the steps are in
+  take no profile header. The client maps each request to a header through its `Method` enum
+  (`GET` to `Accept-Profile`, `POST` to `Content-Profile`), so that mapping must grow with the
+  enum when a new method such as `PATCH` or `DELETE` is added. A shared project adds the threat notes below; the steps are in
   `docs/sync-setup.md`.
 - **Sign-in:** Google only, through Supabase Auth, in the system browser with PKCE. Why Google
   only: it needs no passwords and no e-mail delivery (the built-in Supabase mail sender is meant
@@ -626,11 +628,20 @@ ADR-0061. Vietnamese strings exist too.
   verified e-mail address. If the owner of the other app signs in to Peeper with a Google account
   whose e-mail matches their account in the other app, the Google sign-in can land on the same
   `auth.users` row. The Peeper access and refresh tokens are then also valid for the other app's
-  API, because both apps trust the same project JWT secret. Mitigations: sign in to Peeper with a
-  Google account whose e-mail differs from the other app's owner account, or have the other app
-  also check the sign-in provider in its own checks (for example `app_metadata.provider` or the
-  `amr` claim of the JWT). Enabling Google and adding the loopback redirect must not remove the
-  providers and redirect entries that the other app uses.
+  API, because both apps trust the same project JWT secret. Mitigation: sign in to Peeper with a
+  Google account whose e-mail differs from the other app's owner account. Enabling Google and
+  adding the loopback redirect must not remove the providers and redirect entries that the other
+  app uses.
+- **Shared project: open sign-up and the loopback redirect.** With Google on and sign-up open, any
+  Google account becomes an `authenticated` user of the whole project. The other app's policies
+  must check the owner uid or a claim, never `to authenticated using (true)`; a
+  `before-user-created` Auth hook or an allowlist can restrict sign-up. The loopback redirect
+  `http://127.0.0.1:*/auth/callback` applies project-wide, so any app in the project can redirect
+  there; the other app should use PKCE.
+- **Server caps.** At most 32 devices per account. Wraps and the recovery wrap count toward the
+  account's 32 MiB storage quota. `put_records` takes at most 1 MiB of envelopes per call and
+  64 MiB per account per rolling hour, checked before anything is written. Anonymous Supabase
+  users are refused (401).
 - **Google never sees Peeper data, and Peeper never sees the Google password.** Peeper receives a
   Supabase session, not a Google token.
 

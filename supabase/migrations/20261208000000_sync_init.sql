@@ -18,7 +18,7 @@
 --   the epoch.
 -- * Errors use PostgREST's PTxyz codes so the HTTP status is xyz:
 --   PT404 not found, PT409 conflict, PT429 rate limited, PT401 not signed in, PT400 bad input,
---   PT413 the account's record quota is full.
+--   PT413 a size, device or storage quota would be exceeded (nothing is written).
 --
 -- The contract is the same as `camdeck_sync::memory::MemoryDirectory`; see docs/sync-backend.md.
 --
@@ -26,10 +26,14 @@
 -- touches only two schemas, `peeper` (tables, policies and the client-facing functions) and
 -- `peeper_private` (rate-limit log and helpers). It creates, alters, grants or revokes nothing in
 -- `public`, `auth`, `storage` or any other schema; it only reads `auth.users` (foreign keys) and
--- calls `auth.uid()`. After applying it, add `peeper` to "Exposed schemas" (Project Settings >
--- Data API) or PostgREST answers PGRST106 (HTTP 406); clients then select it with the
--- `Accept-Profile` / `Content-Profile: peeper` headers. The migration role must be allowed to
--- create schemas.
+-- calls `auth.uid()` and `auth.jwt()`. After applying it, add `peeper` to "Exposed schemas"
+-- (Project Settings > Data API) or PostgREST answers PGRST106 (HTTP 406); clients then select it
+-- with the `Accept-Profile` / `Content-Profile: peeper` headers. The migration role must be
+-- allowed to create schemas.
+--
+-- The project's disk and IO are shared too, so every write path is capped per account: 32
+-- devices, 10000 record rows, 32 MiB of stored ciphertext, 1 MiB of envelopes per put_records
+-- call and 64 MiB per hour, plus hourly call limits. Anonymous Supabase users are refused.
 
 -- ---------------------------------------------------------------------------------------------
 -- Private schema: rate-limit log and helpers. Not exposed through PostgREST.
@@ -42,40 +46,55 @@ revoke all on schema peeper_private from public, anon, authenticated;
 
 create table peeper_private.rate_events (
     user_id uuid not null references auth.users (id) on delete cascade,
-    kind text not null check (kind in ('pair', 'recovery', 'commit', 'records')),
+    kind text not null check (kind in ('pair', 'recovery', 'commit', 'records', 'record_bytes')),
+    -- How much of the hourly allowance the event used: 1 for a call, a byte count for a budget.
+    amount bigint not null default 1 check (amount > 0),
     at timestamptz not null default now()
 );
 create index rate_events_user_kind_at on peeper_private.rate_events (user_id, kind, at);
 alter table peeper_private.rate_events enable row level security;
 revoke all on table peeper_private.rate_events from public, anon, authenticated;
 
--- Records one event of `kind` for `uid` unless `max_per_hour` already happened in the last hour,
--- in which case it raises PT429. Old events of the user are pruned on the way.
-create function peeper_private.take_rate(uid uuid, kind text, max_per_hour integer)
+-- Records `amount` of `kind` for `uid` unless that would take the user past `max_per_hour` in the
+-- last hour, in which case it raises PT429. Old events of the user are pruned on the way.
+--
+-- The insert is part of the caller's transaction: when the calling RPC raises later, it is undone
+-- and the call is not counted. Callers therefore check their cheap preconditions (shape, sizes)
+-- before this, and cap what one call may cost, so a failing call is bounded without being counted.
+create function peeper_private.take_rate(
+    uid uuid, kind text, max_per_hour bigint, amount bigint default 1
+)
 returns void
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
-    used integer;
+    used bigint;
 begin
-    -- Serialise concurrent calls of the same user so the count cannot be raced past.
+    if amount is null or amount < 1 then
+        return;
+    end if;
+    -- Serialise concurrent calls of the same user so the count cannot be raced past. The lock is
+    -- held to the end of the caller's transaction.
     perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(uid::text || '/' || kind, 0));
     delete from peeper_private.rate_events e
         where e.user_id = uid and e.at < pg_catalog.now() - interval '1 hour';
-    select pg_catalog.count(*) into used
+    select coalesce(pg_catalog.sum(e.amount), 0) into used
         from peeper_private.rate_events e
         where e.user_id = uid and e.kind = take_rate.kind;
-    if used >= max_per_hour then
+    if used + amount > max_per_hour then
         raise exception 'rate limited' using errcode = 'PT429';
     end if;
-    insert into peeper_private.rate_events (user_id, kind) values (uid, take_rate.kind);
+    insert into peeper_private.rate_events (user_id, kind, amount)
+        values (uid, take_rate.kind, take_rate.amount);
 end;
 $$;
-revoke all on function peeper_private.take_rate(uuid, text, integer) from public, anon, authenticated;
+revoke all on function peeper_private.take_rate(uuid, text, bigint, bigint)
+    from public, anon, authenticated;
 
--- The signed-in user, or PT401.
+-- The signed-in user, or PT401. Anonymous Supabase users (anonymous sign-ins, if the project
+-- turns them on) are refused too: an account needs a real identity.
 create function peeper_private.require_uid()
 returns uuid
 language plpgsql
@@ -88,6 +107,9 @@ declare
 begin
     if uid is null then
         raise exception 'not signed in' using errcode = 'PT401';
+    end if;
+    if coalesce(auth.jwt() ->> 'is_anonymous', 'false') = 'true' then
+        raise exception 'anonymous users cannot sync' using errcode = 'PT401';
     end if;
     return uid;
 end;
@@ -210,6 +232,38 @@ create table peeper.records (
 );
 
 -- ---------------------------------------------------------------------------------------------
+-- Account storage quota. The project may be shared with other apps (same disk and IO), so one
+-- account holds at most 32 devices (see commit), 10000 record rows (see put_records) and
+-- max_account_bytes() of ciphertext: record envelopes, device wraps and the recovery wrap together.
+-- ---------------------------------------------------------------------------------------------
+
+create function peeper_private.max_account_bytes()
+returns bigint
+language sql
+immutable
+set search_path = ''
+as $$ select 32::bigint * 1024 * 1024 $$;
+revoke all on function peeper_private.max_account_bytes() from public, anon, authenticated;
+
+-- Bytes the account stores now, counted against max_account_bytes().
+create function peeper_private.account_bytes(uid uuid)
+returns bigint
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+    select (select coalesce(pg_catalog.sum(pg_catalog.octet_length(r.envelope)), 0)
+                from peeper.records r where r.user_id = uid)
+         + (select coalesce(pg_catalog.sum(pg_catalog.octet_length(w.wrapped)), 0)
+                from peeper.wrapped_keyrings w where w.user_id = uid)
+         + (select coalesce(pg_catalog.sum(pg_catalog.octet_length(v.recipient)
+                                           + pg_catalog.octet_length(v.wrapped)), 0)
+                from peeper.recovery v where v.user_id = uid)
+$$;
+revoke all on function peeper_private.account_bytes(uuid) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------------------------
 -- Row level security and grants. Supabase may hand out table privileges to anon and
 -- authenticated by default, so take it all back and grant SELECT only.
 -- ---------------------------------------------------------------------------------------------
@@ -268,7 +322,9 @@ create policy records_own on peeper.records
 --                   device is not listed after `remove` and `add`
 --   recovery        {"recipient","wrapped"} or null: replace the recovery recipient and wrap
 --
--- Returns the new epoch. All or nothing.
+-- Returns the new epoch. All or nothing. Limits: 60 calls per hour (PT429), at most 32 devices
+-- per account (PT413 on an `add` past it), and wraps plus the recovery wrap count toward the
+-- account storage quota (PT413 when a commit would grow the account past it).
 -- ---------------------------------------------------------------------------------------------
 
 create function peeper."commit"(
@@ -289,18 +345,22 @@ declare
     add_id uuid;
     wrap jsonb;
     wrap_id uuid;
+    bytes_before bigint;
+    bytes_after bigint;
     -- Directory writes per user per hour. Normal use is a handful (setup, approvals, removals,
     -- new recovery codes); the cap only stops a runaway or hostile client.
     max_commits_per_hour constant integer := 60;
+    -- Devices per account. A wrap needs a listed device, so this also caps the wraps.
+    max_devices constant integer := 32;
 begin
-    perform peeper_private.take_rate(uid, 'commit', max_commits_per_hour);
     if expected_epoch is null or expected_epoch < 0 then
         raise exception 'bad expected_epoch' using errcode = 'PT400';
     end if;
     if wraps is null then
         wraps := '[]'::jsonb;
     end if;
-    if pg_catalog.jsonb_typeof(wraps) <> 'array' or pg_catalog.jsonb_array_length(wraps) > 64 then
+    if pg_catalog.jsonb_typeof(wraps) <> 'array'
+        or pg_catalog.jsonb_array_length(wraps) > max_devices then
         raise exception 'bad wraps' using errcode = 'PT400';
     end if;
     if add is not null and pg_catalog.jsonb_typeof(add) = 'null' then
@@ -309,6 +369,9 @@ begin
     if recovery is not null and pg_catalog.jsonb_typeof(recovery) = 'null' then
         recovery := null;
     end if;
+    -- Counted only after the cheap checks above; a call refused later is not counted (see
+    -- take_rate), and every such call is bounded by the caps here.
+    perform peeper_private.take_rate(uid, 'commit', max_commits_per_hour);
 
     insert into peeper.account_epoch (user_id, epoch) values (uid, 0)
         on conflict (user_id) do nothing;
@@ -319,6 +382,7 @@ begin
     if current_epoch <> expected_epoch then
         raise exception 'epoch moved' using errcode = 'PT409';
     end if;
+    bytes_before := peeper_private.account_bytes(uid);
 
     if remove is not null then
         delete from peeper.devices d where d.user_id = uid and d.device_id = remove;
@@ -343,6 +407,10 @@ begin
                     peeper_private.json_bytea(add -> 'public_key', 'add.public_key'))
             on conflict (user_id, device_id) do update
                 set name = excluded.name, public_key = excluded.public_key;
+        if (select pg_catalog.count(*) from peeper.devices d where d.user_id = uid)
+            > max_devices then
+            raise exception 'too many devices' using errcode = 'PT413';
+        end if;
     end if;
 
     for wrap in select * from pg_catalog.jsonb_array_elements(wraps) loop
@@ -371,6 +439,13 @@ begin
                     peeper_private.json_bytea(recovery -> 'wrapped', 'recovery.wrapped'))
             on conflict (user_id) do update
                 set recipient = excluded.recipient, wrapped = excluded.wrapped;
+    end if;
+
+    -- Wraps and the recovery wrap count toward the account's storage quota. A commit that does
+    -- not grow the account (a removal, a re-wrap of the same size) is always taken.
+    bytes_after := peeper_private.account_bytes(uid);
+    if bytes_after > peeper_private.max_account_bytes() and bytes_after > bytes_before then
+        raise exception 'storage quota full' using errcode = 'PT413';
     end if;
 
     update peeper.account_epoch e
@@ -565,8 +640,14 @@ $$;
 -- stops a client (or a stolen session) from writing a row, a tombstone above all, that no
 -- honest device could ever overwrite.
 --
--- Calls are rate limited, and the account's rows and envelope bytes are capped (PT413 when a
--- call would go over; the whole call is undone). The caps are the constants below.
+-- Calls are checked in this order, so a refused call costs little and writes nothing:
+--   1. shape, hlc, sizes: at most 100 rows and 1 MiB of envelopes per call (PT400 / PT413);
+--   2. rates: 600 calls and 64 MiB of envelopes per account per rolling hour (PT429);
+--   3. quota: the rows and bytes the account would hold after the call, computed from the
+--      incoming rows before anything is written (PT413).
+-- A refused call is not counted against the hourly rates (its rate_events insert is undone with
+-- it), which is why steps 1 and 3 must not depend on it: every refused call is bounded by the
+-- per-call caps and touches no stored row. The caps are the constants below.
 -- ---------------------------------------------------------------------------------------------
 
 create function peeper.put_records(records jsonb)
@@ -580,28 +661,43 @@ declare
     rec jsonb;
     written integer := 0;
     n integer;
+    i integer;
     rec_deleted boolean;
     rec_envelope bytea;
     rec_hlc text;
+    ids uuid[] := '{}';
+    kinds text[] := '{}';
+    hlcs text[] := '{}';
+    deleteds boolean[] := '{}';
+    envelopes bytea[] := '{}';
+    call_bytes bigint := 0;
     rows_held bigint;
     bytes_held bigint;
+    rows_added bigint;
+    bytes_added bigint;
+    rows_after bigint;
+    bytes_after bigint;
     -- Calls per user per hour: a full first upload of 100-row batches fits many times over.
     max_calls_per_hour constant integer := 600;
-    -- Rows (live and tombstones) and envelope bytes one account may hold. Peeper syncs cameras
-    -- and settings, a few hundred rows of a few KiB each; this leaves ample room.
+    -- Envelope bytes in one call, and per user per hour (twice the account quota).
+    max_call_bytes constant bigint := 1024 * 1024;
+    max_bytes_per_hour constant bigint := 64 * 1024 * 1024;
+    -- Rows (live and tombstones) one account may hold. Peeper syncs cameras and settings, a few
+    -- hundred rows of a few KiB each; this leaves ample room. Bytes: the account quota.
     max_rows constant bigint := 10000;
-    max_bytes constant bigint := 32 * 1024 * 1024;
+    max_bytes constant bigint := peeper_private.max_account_bytes();
     -- How far ahead of the server clock an hlc may be, in milliseconds (24 hours).
     max_ahead_ms constant bigint := 24 * 60 * 60 * 1000;
 begin
-    perform peeper_private.take_rate(uid, 'records', max_calls_per_hour);
+    -- 1. Shape and sizes. No table is read or written until the whole call is known good.
     if records is null or pg_catalog.jsonb_typeof(records) <> 'array'
         or pg_catalog.jsonb_array_length(records) > 100 then
         raise exception 'bad records' using errcode = 'PT400';
     end if;
     for rec in select * from pg_catalog.jsonb_array_elements(records) loop
         if pg_catalog.jsonb_typeof(rec) <> 'object'
-            or rec ->> 'kind' is null or rec ->> 'hlc' is null then
+            or rec ->> 'kind' is null or rec ->> 'hlc' is null
+            or pg_catalog.char_length(rec ->> 'kind') not between 1 and 64 then
             raise exception 'bad record' using errcode = 'PT400';
         end if;
         rec_hlc := rec ->> 'hlc';
@@ -618,10 +714,55 @@ begin
             rec_envelope := null;
         else
             rec_envelope := peeper_private.json_bytea(rec -> 'envelope', 'record.envelope');
+            if pg_catalog.octet_length(rec_envelope) > 262144 then
+                raise exception 'record.envelope is too large' using errcode = 'PT413';
+            end if;
         end if;
+        call_bytes := call_bytes + coalesce(pg_catalog.octet_length(rec_envelope), 0);
+        if call_bytes > max_call_bytes then
+            raise exception 'too many envelope bytes in one call' using errcode = 'PT413';
+        end if;
+        ids := pg_catalog.array_append(ids,
+            peeper_private.json_uuid(rec -> 'record_id', 'record.record_id'));
+        kinds := pg_catalog.array_append(kinds, rec ->> 'kind');
+        hlcs := pg_catalog.array_append(hlcs, rec_hlc);
+        deleteds := pg_catalog.array_append(deleteds, rec_deleted);
+        envelopes := pg_catalog.array_append(envelopes, rec_envelope);
+    end loop;
+
+    -- 2. Rates. take_rate's advisory lock also serialises this user's put_records calls until
+    -- commit, so the quota check below cannot be raced by a second call.
+    perform peeper_private.take_rate(uid, 'records', max_calls_per_hour);
+    perform peeper_private.take_rate(uid, 'record_bytes', max_bytes_per_hour, call_bytes);
+
+    -- 3. Quota, projected from the incoming rows. Per record id only the newest incoming row can
+    -- end up stored, and only when it is newer than the stored one.
+    select pg_catalog.count(*) into rows_held from peeper.records r where r.user_id = uid;
+    bytes_held := peeper_private.account_bytes(uid);
+    with incoming as (
+        select distinct on (u.record_id) u.record_id, u.hlc, u.envelope
+            from pg_catalog.unnest(ids, hlcs, envelopes) as u (record_id, hlc, envelope)
+            order by u.record_id, u.hlc desc
+    )
+    select pg_catalog.count(*) filter (where e.record_id is null),
+           coalesce(pg_catalog.sum(coalesce(pg_catalog.octet_length(x.envelope), 0)
+                                   - coalesce(pg_catalog.octet_length(e.envelope), 0))
+                        filter (where e.record_id is null or x.hlc > e.hlc), 0)
+        into rows_added, bytes_added
+        from incoming x
+        left join peeper.records e on e.user_id = uid and e.record_id = x.record_id;
+    -- A call that does not grow the account is always taken, even at or over the cap.
+    if rows_added > 0 and rows_held + rows_added > max_rows then
+        raise exception 'record quota full' using errcode = 'PT413';
+    end if;
+    if bytes_added > 0 and bytes_held + bytes_added > max_bytes then
+        raise exception 'storage quota full' using errcode = 'PT413';
+    end if;
+
+    -- 4. Write.
+    for i in 1 .. pg_catalog.cardinality(ids) loop
         insert into peeper.records as r (user_id, record_id, kind, hlc, deleted, envelope)
-            values (uid, peeper_private.json_uuid(rec -> 'record_id', 'record.record_id'),
-                    rec ->> 'kind', rec_hlc, rec_deleted, rec_envelope)
+            values (uid, ids[i], kinds[i], hlcs[i], deleteds[i], envelopes[i])
             on conflict (user_id, record_id) do update
                 set kind = excluded.kind, hlc = excluded.hlc,
                     deleted = excluded.deleted, envelope = excluded.envelope
@@ -629,12 +770,14 @@ begin
         get diagnostics n = row_count;
         written := written + n;
     end loop;
-    select pg_catalog.count(*), coalesce(pg_catalog.sum(pg_catalog.octet_length(r.envelope)), 0)
-        into rows_held, bytes_held
-        from peeper.records r
-        where r.user_id = uid;
-    if rows_held > max_rows or bytes_held > max_bytes then
-        raise exception 'record quota full' using errcode = 'PT413';
+
+    -- 5. Backstop: the projection above is exact for well-formed calls; this only catches a gap
+    -- in it (for example two rows with the same id and hlc). It undoes the whole call.
+    select pg_catalog.count(*) into rows_after from peeper.records r where r.user_id = uid;
+    bytes_after := peeper_private.account_bytes(uid);
+    if (rows_after > max_rows and rows_after > rows_held)
+        or (bytes_after > max_bytes and bytes_after > bytes_held) then
+        raise exception 'quota full' using errcode = 'PT413';
     end if;
     return written;
 end;

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - The sync backend (ADR-0051) now lives in its own `peeper` schema (private helpers in `peeper_private`) instead of `public`, so Peeper can share a Supabase project with another app. The sync client sends the PostgREST profile headers (`Accept-Profile: peeper` on reads, `Content-Profile: peeper` on writes and RPC calls); the sign-in calls carry none. `docs/sync-setup.md` now has a section for shared projects (exposed schemas, providers, redirect allow-list) and warns that Supabase can link a Google sign-in to an existing account with the same verified e-mail, which would make the Peeper token valid for the other app too.
+- The sync backend now caps each account at 32 devices, 32 MiB of stored ciphertext (records, device wraps and the recovery wrap together), 1 MiB of record envelopes per call and 64 MiB per hour. `put_records` checks its input and the projected quota before it writes anything. Anonymous Supabase users are refused. `docs/sync-setup.md` warns that open Google sign-up makes any Google account a user of a shared project.
 
 ## [0.5.24] - 2026-12-08
 

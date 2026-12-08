@@ -3,7 +3,7 @@
 
 begin;
 
-select plan(84);
+select plan(96);
 
 -- Two users. Inserted as the owner; the tests then act as each user through the JWT claims.
 insert into auth.users (id, aud, role, email)
@@ -99,6 +99,17 @@ set local request.jwt.claims to '{"role":"anon"}';
 
 select throws_ok($$ select * from peeper.devices $$, '42501', null, 'anon cannot read devices');
 select throws_ok($$ select peeper."commit"(0) $$, '42501', null, 'anon cannot commit');
+
+reset role;
+
+-- An anonymous Supabase user (anonymous sign-in) has the authenticated role but no identity.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated","is_anonymous":true}';
+
+select throws_ok($$ select peeper.has_account_key() $$, 'PT401', null,
+    'an anonymous user cannot read the account');
+select throws_ok($$ select peeper.put_records('[]'::jsonb) $$, 'PT401', null,
+    'an anonymous user cannot write records');
 
 reset role;
 
@@ -444,6 +455,85 @@ select throws_ok(
            'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000009',
            'deleted', false, 'envelope', '\x01'))) $$,
     'PT413', null, 'a write past the byte cap is refused');
+
+-- Per-call caps, checked before anything is read or counted.
+select throws_ok(
+    format($$ select peeper.put_records(%L::jsonb) $$,
+        (select jsonb_agg(jsonb_build_object(
+             'record_id', gen_random_uuid(), 'kind', 'camera',
+             'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000009',
+             'deleted', false, 'envelope', '\x' || repeat('ab', 262144)))
+         from generate_series(1, 5))),
+    'PT413', null, 'more than 1 MiB of envelopes in one call is refused');
+select throws_ok(
+    format($$ select peeper.put_records(%L::jsonb) $$,
+        jsonb_build_array(jsonb_build_object(
+            'record_id', 'c0000000-0000-4000-8000-000000000003', 'kind', 'camera',
+            'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000009',
+            'deleted', false, 'envelope', '\x' || repeat('ab', 262145)))),
+    'PT413', null, 'an envelope over 256 KiB is refused');
+reset role;
+
+-- Devices and wraps (as B, who still holds 32 MiB of envelopes): at most 32 devices, and wraps
+-- count toward the storage quota. Devices are seeded as the owner.
+insert into peeper.devices (user_id, device_id, name, public_key)
+select '22222222-2222-4222-8222-222222222222', gen_random_uuid(), 'device ' || g,
+       decode(repeat('11', 32), 'hex')
+from generate_series(1, 32 - (select count(*) from peeper.devices
+                              where user_id = '22222222-2222-4222-8222-222222222222')) g;
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+select throws_ok(
+    $$ select peeper."commit"(
+           (select coalesce(max(epoch), 0) from peeper.account_epoch),
+           jsonb_build_object('device_id', 'd0000000-0000-4000-8000-000000000033', 'name', 'one more',
+                              'public_key', '\x' || repeat('22', 32))) $$,
+    'PT413', null, 'a 33rd device is refused');
+select throws_ok(
+    $$ select peeper."commit"(
+           (select coalesce(max(epoch), 0) from peeper.account_epoch), null, null,
+           (select jsonb_agg(jsonb_build_object('device_id', gen_random_uuid(), 'wrapped', '\x01'))
+            from generate_series(1, 33))) $$,
+    'PT400', null, 'more wraps than devices in one commit is refused');
+select throws_ok(
+    $$ select peeper."commit"(
+           (select coalesce(max(epoch), 0) from peeper.account_epoch), null, null,
+           jsonb_build_array(jsonb_build_object(
+               'device_id', (select d.device_id from peeper.devices d
+                             where not exists (select 1 from peeper.wrapped_keyrings w
+                                               where w.device_id = d.device_id)
+                             limit 1),
+               'wrapped', '\x' || repeat('ab', 64)))) $$,
+    'PT413', null, 'a wrap that grows the account past its storage quota is refused');
+select lives_ok(
+    $$ select peeper."commit"(
+           (select coalesce(max(epoch), 0) from peeper.account_epoch), null,
+           (select d.device_id from peeper.devices d
+            where not exists (select 1 from peeper.wrapped_keyrings w
+                              where w.device_id = d.device_id)
+            limit 1)) $$,
+    'a commit that shrinks a full account is taken');
+reset role;
+
+-- Hourly byte budget: 64 MiB of envelopes per account. Tombstones carry no bytes.
+insert into peeper_private.rate_events (user_id, kind, amount)
+values ('22222222-2222-4222-8222-222222222222', 'record_bytes', 64 * 1024 * 1024);
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+select throws_ok(
+    $$ select peeper.put_records(jsonb_build_array(jsonb_build_object(
+           'record_id', 'c0000000-0000-4000-8000-000000000004', 'kind', 'camera',
+           'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000009',
+           'deleted', false, 'envelope', '\x01'))) $$,
+    'PT429', null, 'envelope bytes past the hourly budget are limited');
+select is(
+    peeper.put_records(jsonb_build_array(jsonb_build_object(
+        'record_id', 'c0000000-0000-4000-8000-000000000005', 'kind', 'camera',
+        'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000009', 'deleted', true))),
+    1,
+    'a tombstone still goes through when the byte budget is used up');
 reset role;
 
 -- Write rates: 600 put_records calls and 60 commits per hour.
@@ -457,6 +547,11 @@ select throws_ok($$ select peeper.put_records('[]'::jsonb) $$, 'PT429', null,
     'put_records past its hourly limit is limited');
 select throws_ok($$ select peeper."commit"(0, null, null, '[]'::jsonb, null) $$, 'PT429', null,
     'commit past its hourly limit is limited');
+-- Input is checked before the rate, so a malformed call is refused as such, not as limited.
+select throws_ok($$ select peeper.put_records('{}'::jsonb) $$, 'PT400', null,
+    'malformed records are refused before the rate limit');
+select throws_ok($$ select peeper."commit"(-1) $$, 'PT400', null,
+    'a malformed commit is refused before the rate limit');
 reset role;
 
 select * from finish();
