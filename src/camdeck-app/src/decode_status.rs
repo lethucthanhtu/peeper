@@ -125,8 +125,7 @@ pub fn status_line_in(lang: Lang, s: &DecodeSummary) -> String {
     } else if s.cpu == 0 && s.gpu == 1 {
         named(tr(Key::DecodeNowGpuOne))
     } else if s.cpu == 0 {
-        named(tr(Key::DecodeNowGpuAll))
-            .replace("{n}", &s.gpu.to_string())
+        named(tr(Key::DecodeNowGpuAll)).replace("{n}", &s.gpu.to_string())
     } else {
         named(tr(Key::DecodeNowMixed))
             .replace("{gpu}", &s.gpu.to_string())
@@ -296,8 +295,14 @@ mod tests {
             gpu_adapter: None,
             ..summary(2, 2, None)
         };
-        assert_eq!(status_line_in(Lang::En, &unnamed), "Now: GPU on all 2 cameras");
-        assert_eq!(status_line_in(Lang::Vi, &unnamed), "Hiện tại: GPU cho cả 2 camera");
+        assert_eq!(
+            status_line_in(Lang::En, &unnamed),
+            "Now: GPU on all 2 cameras"
+        );
+        assert_eq!(
+            status_line_in(Lang::Vi, &unnamed),
+            "Hiện tại: GPU cho cả 2 camera"
+        );
     }
 
     #[test]
