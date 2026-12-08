@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest an improvement or new capability for Peeper.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Do not include camera passwords, verification codes, tokens, device serial
+        numbers or IP addresses. To report a security problem, use a private advisory instead (see SECURITY.md).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the workflow gap, limitation, or use case you are running into.
+      placeholder: Explain what you are trying to do and what gets in the way today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: Describe how you would like Peeper to behave.
+      placeholder: Describe the feature, interaction, or workflow you have in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+      description: Share any workarounds or other approaches you considered.
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context (optional)
+      description: Add any extra details, camera brands/protocols involved, or mockups. Do not include real secrets, device serial numbers, or personal IP addresses.
+    validations:
+      required: false

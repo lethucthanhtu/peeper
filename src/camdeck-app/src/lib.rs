@@ -23,6 +23,7 @@ pub mod gl_sharp;
 #[allow(unsafe_code)]
 pub mod gl_upload;
 pub mod i18n;
+pub mod links;
 pub mod logging;
 pub mod maintenance;
 pub mod mcp;

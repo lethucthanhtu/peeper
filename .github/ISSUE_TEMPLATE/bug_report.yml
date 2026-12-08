@@ -1,0 +1,82 @@
+name: Bug report
+description: Report a bug or unexpected behaviour in Peeper.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Before you submit
+
+        - **Do not post secrets or private network details.** Never include passwords, camera verification codes, encryption keys, session tokens, `appKey`/`appSecret` values, device serial numbers, or real IP addresses.
+        - **Found a security issue?** Please do not open a public issue. Report it privately using [GitHub Security Advisories](https://github.com/lethucthanhtu/peeper/security/advisories/new).
+
+  - type: textarea
+    id: version
+    attributes:
+      label: Version information
+      description: Open **About Peeper**, click **Copy version info**, and paste the result below.
+      placeholder: |
+        Peeper 0.5.20
+        OS: Windows (x86_64)
+        Build: release
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Give a clear, brief description of the bug.
+      placeholder: Describe what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps needed to reproduce the issue.
+      placeholder: |
+        1. Open Peeper
+        2. Go to ...
+        3. Click ...
+        4. Observe error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      description: Describe what should have happened instead.
+      placeholder: Describe the expected behaviour.
+    validations:
+      required: true
+
+  - type: input
+    id: camera
+    attributes:
+      label: Camera details (optional)
+      description: Brand, model, and connection type (for example, RTSP, ONVIF, EZVIZ, or Imou). Do not include device serial numbers or IP addresses.
+      placeholder: "e.g., EZVIZ H8c via EZVIZ cloud bridge, or generic ONVIF/RTSP camera"
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output (optional)
+      description: Paste any relevant lines from the log folder. Logs can contain camera names, host names, and IP addresses — review and redact them before pasting, as noted in [PRIVACY.md](https://github.com/lethucthanhtu/peeper/blob/main/PRIVACY.md).
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Privacy check
+      description: Confirm before submitting this public issue.
+      options:
+        - label: I confirm this report does not contain real passwords, verification codes, tokens, appKeys, device serial numbers, or personal IP addresses.
+          required: true
