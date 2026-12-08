@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.24] - 2026-12-08
+
 ### Added
 - Peeper account sign-in with Google (ADR-0051, Supabase). **Settings > Accounts & bridges > Peeper account** now has a **Sign in with Google** button in builds that have a sync service. Peeper opens your browser, finishes the sign-in on a one-shot `127.0.0.1` page (PKCE, with a state check) and never sees your Google password. The refresh token is kept only in Windows Credential Manager, and **Sign out** deletes it. This version sets up your encryption keys; cameras and settings do not sync yet, and **Sync now** says so. The release build gets the service from the GitHub repository variables `PEEPER_SYNC_URL` and `PEEPER_SYNC_ANON_KEY`; a build without them shows "Sign-in is not available in this version". Setup is in `docs/sync-setup.md`.
 
