@@ -306,7 +306,7 @@ pub struct PtzCaps {
     #[serde(default, rename = "tapToPoint", skip_serializing_if = "is_false")]
     pub tap_to_point: bool,
     /// `ptz.presets.list` answers with names, read-only: without `presets` the presets cannot
-    /// be gone to or changed (v1.3, ADR-0059).
+    /// be gone to or changed. Optional flag within v1.2; older hosts ignore it (ADR-0059).
     #[serde(default, rename = "presetNames", skip_serializing_if = "is_false")]
     pub preset_names: bool,
 }
@@ -1509,6 +1509,22 @@ mod tests {
                 talk: false
             })
         );
+    }
+
+    #[test]
+    fn preset_names_flag_round_trips_and_is_left_out_when_false() {
+        let d: DeviceCapabilities =
+            serde_json::from_str(r#"{"ptz":{"continuous":true,"presetNames":true}}"#).unwrap();
+        let ptz = d.ptz.clone().unwrap();
+        assert!(ptz.preset_names && !ptz.presets);
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["ptz"]["presetNames"], true);
+        // Absent means false, and false is not written, so a 1.2 receiver sees no change.
+        let off: DeviceCapabilities =
+            serde_json::from_str(r#"{"ptz":{"continuous":true,"presets":true}}"#).unwrap();
+        assert!(off.ptz.as_ref().is_some_and(|p| !p.preset_names));
+        let v = serde_json::to_value(&off).unwrap();
+        assert!(v["ptz"].get("presetNames").is_none());
     }
 
     #[test]

@@ -257,7 +257,7 @@ MUST ignore a flag it does not know, so a later MINOR can add more.
 | `audio.listen` / `audio.talk` | bool | as in 1.1 | — |
 | `events` | object | as in 1.1 | — |
 | `ptz.presets` / `ptz.tapToPoint` | bool | presets as in 1.0; `tapToPoint`: the camera can centre on a point of the picture | — |
-| `ptz.presetNames` | bool | 1.3, additive: `ptz.presets.list` answers with the camera's preset names, read-only. Without `presets` the core MUST NOT call goto, set, rename or remove (ADR-0059) | — |
+| `ptz.presetNames` | bool | additive optional flag within 1.2 (a host that does not know it ignores it, as above; no version bump): `ptz.presets.list` answers with the camera's preset names, read-only. Without `presets` the core MUST NOT call goto, set, rename or remove (ADR-0059) | — |
 | `playback.sd` / `playback.cloud` | bool | as in 1.0 | — |
 | `playback.sdCard` | bool, optional | additive (ADR-0049) | `true` card read, `false` no card, absent unknown |
 | `privacy` | bool | lens cover / privacy mode | `privacy` |

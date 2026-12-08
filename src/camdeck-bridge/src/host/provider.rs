@@ -2444,6 +2444,22 @@ mod tests {
     }
 
     #[test]
+    fn preset_names_flag_is_mapped_and_absent_stays_false() {
+        let w: WireDevice = serde_json::from_str(
+            r#"{"id":"x:C1","accountId":"a","name":"Cam","online":true,"capabilities":{"ptz":{"continuous":true,"presetNames":true}}}"#,
+        )
+        .unwrap();
+        let ptz = map_caps(&w).ptz.unwrap();
+        assert!(ptz.preset_names && !ptz.presets);
+        let w: WireDevice = serde_json::from_str(
+            r#"{"id":"x:C1","accountId":"a","name":"Cam","online":true,"capabilities":{"ptz":{"continuous":true,"presets":true}}}"#,
+        )
+        .unwrap();
+        let ptz = map_caps(&w).ptz.unwrap();
+        assert!(ptz.presets && !ptz.preset_names);
+    }
+
+    #[test]
     fn capability_v2_flags_are_mapped_and_absent_flags_stay_false() {
         let w: WireDevice = serde_json::from_str(
             r#"{"id":"x:C1","accountId":"a","name":"Cam","online":true,"capabilities":{"ptz":{"continuous":true,"tapToPoint":true},"siren":true,"tracking":true,"deviceSettings":{"statusLed":true},"clipExport":true}}"#,

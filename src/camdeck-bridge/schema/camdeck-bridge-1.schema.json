@@ -1549,7 +1549,7 @@
           "type": "boolean"
         },
         "presetNames": {
-          "description": "`ptz.presets.list` answers with names, read-only: without `presets` the presets cannot\nbe gone to or changed (v1.3, ADR-0059).",
+          "description": "`ptz.presets.list` answers with names, read-only: without `presets` the presets cannot\nbe gone to or changed. Optional flag within v1.2; older hosts ignore it (ADR-0059).",
           "type": "boolean"
         },
         "presets": {
