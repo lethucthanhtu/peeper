@@ -665,6 +665,7 @@ pub fn show_with(
             siren_on: state.quick.siren_on(&id),
             speaker: tile::Speaker::of(super::audio::speaker_button(state, &id, tiles.audio(&id))),
             zoom: zoom_val,
+            sharp: crate::gl_sharp::wants(state.settings.sharper_zoom, zoom_val),
             detection_area: state.area.overlay(&id),
             alarm,
             focused: ctx_tile.focused,

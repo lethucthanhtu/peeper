@@ -55,6 +55,8 @@ pub struct TileInput<'a> {
     pub speaker: Speaker,
     /// App-side digital zoom and pan crop.
     pub zoom: super::zoom::TileZoom,
+    /// Draw the picture with the sharpening pass instead of the bilinear mesh (ADR-0053).
+    pub sharp: bool,
     /// The detection area to draw over the picture, while its overlay is on.
     pub detection_area: Option<&'a camdeck_core::area::DetectionArea>,
     /// A detection alarm shows on this camera right now: the state chip says so.
@@ -665,6 +667,7 @@ pub fn picture_outline(tile: Rect, picture: Rect, r: f32) -> Vec<egui::Pos2> {
 }
 
 /// Paints `tex` (showing `uv` of the frame) over `picture`, clipped to `tile` rounded by `r`.
+/// With `sharp` (the texture size in texels) the same mesh goes through the sharpening pass.
 fn paint_picture(
     painter: &egui::Painter,
     tile: Rect,
@@ -672,6 +675,7 @@ fn paint_picture(
     r: f32,
     tex: egui::TextureId,
     uv: Rect,
+    sharp: Option<(u32, u32)>,
 ) {
     let outline = picture_outline(tile, picture, r);
     if outline.len() < 3 || picture.width() <= 0.0 || picture.height() <= 0.0 {
@@ -691,7 +695,10 @@ fn paint_picture(
         },
         &mut mesh,
     );
-    painter.add(egui::Shape::mesh(mesh));
+    match sharp {
+        Some(size) => painter.add(crate::gl_sharp::callback(mesh, size)),
+        None => painter.add(egui::Shape::mesh(mesh)),
+    };
 }
 
 /// What the header says about a tile, left to right.
@@ -1331,7 +1338,8 @@ pub fn show(
         if let Some((shown, uv)) =
             super::zoom::paint_mapping(input.zoom.uv_rect(), input.crop, fitted)
         {
-            paint_picture(&painter, rect, shown, radius::TILE as f32, tex, uv);
+            let sharp = (input.sharp && crate::gl_sharp::available()).then_some((w, h));
+            paint_picture(&painter, rect, shown, radius::TILE as f32, tex, uv, sharp);
         }
         if let Some(area) = input.detection_area {
             super::detection_area::paint_overlay(&painter, fitted, input.zoom, area);
@@ -1741,6 +1749,7 @@ mod tests {
             siren_on: false,
             speaker: Speaker::Off,
             zoom: crate::ui::zoom::TileZoom::default(),
+            sharp: false,
             detection_area: None,
             alarm: false,
             focused: false,
@@ -1794,6 +1803,7 @@ mod tests {
             siren_on: false,
             speaker: Speaker::Off,
             zoom: crate::ui::zoom::TileZoom::default(),
+            sharp: false,
             detection_area: None,
             alarm: false,
             focused: false,
@@ -1824,6 +1834,33 @@ mod tests {
             collect(&c.shape, &mut texts);
         }
         texts
+    }
+
+    #[test]
+    fn a_sharp_tile_draws_its_picture_through_the_paint_callback() {
+        // The same rounded picture: a paint callback when sharp, a plain textured mesh when not.
+        let kinds = |sharp: Option<(u32, u32)>| {
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let tile = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(320.0, 180.0));
+                let tex = egui::TextureId::User(7);
+                let uv = Rect::from_min_max(egui::pos2(0.25, 0.25), egui::pos2(0.75, 0.75));
+                paint_picture(ui.painter(), tile, tile, 8.0, tex, uv, sharp);
+            });
+            out.textures_delta.clear();
+            let mut callbacks = 0;
+            let mut meshes = 0;
+            for c in &out.shapes {
+                match &c.shape {
+                    egui::Shape::Callback(_) => callbacks += 1,
+                    egui::Shape::Mesh(m) if m.texture_id == egui::TextureId::User(7) => meshes += 1,
+                    _ => {}
+                }
+            }
+            (callbacks, meshes)
+        };
+        assert_eq!(kinds(Some((640, 360))), (1, 0));
+        assert_eq!(kinds(None), (0, 1));
     }
 
     #[test]
