@@ -5280,6 +5280,106 @@ fn preset_view_modes_persist_render_list_and_table_and_keyboard_goto_works() {
     }
 }
 
+/// Regression test for Cards mode keyboard navigation: arrow keys (Right/Left/Down/Up, Home/End)
+/// move focus between cards in the two-column grid without panning the camera, and Enter sends
+/// Goto to the focused preset via the fake PTZ tile.
+#[test]
+fn preset_cards_mode_keyboard_arrows_and_enter_goto_works() {
+    use camdeck_config::model::PresetViewMode;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, id) = one_up_state(env.data_dir.root());
+    assert_eq!(state.settings.preset_view_mode, PresetViewMode::Cards);
+    let _ = update(
+        &mut state,
+        Msg::PresetsLoaded(
+            id.clone(),
+            vec![
+                Preset {
+                    id: PresetId::new("1"),
+                    name: "Driveway".into(),
+                    position: None,
+                },
+                Preset {
+                    id: PresetId::new("2"),
+                    name: "Porch".into(),
+                    position: None,
+                },
+                Preset {
+                    id: PresetId::new("3"),
+                    name: "Backyard".into(),
+                    position: None,
+                },
+            ],
+        ),
+    );
+
+    let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+    harness.hover_at(egui::pos2(600.0, 360.0));
+    harness.run();
+
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+        .click();
+    harness.run();
+
+    // Two-column Cards layout: row 0 = [Driveway, Porch], row 1 = [Backyard].
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Driveway")
+            .is_focused(),
+        "opening Cards picker should focus the first card"
+    );
+
+    harness.state_mut().msgs.clear();
+    for (key, expected) in [
+        (EguiKey::ArrowRight, "Porch"),
+        (EguiKey::ArrowLeft, "Driveway"),
+        (EguiKey::ArrowDown, "Backyard"),
+        (EguiKey::ArrowUp, "Driveway"),
+        (EguiKey::End, "Backyard"),
+        (EguiKey::Home, "Driveway"),
+        (EguiKey::ArrowRight, "Porch"),
+    ] {
+        harness.key_press(key);
+        harness.run();
+        assert!(
+            harness
+                .get_by_role_and_label(Role::Button, expected)
+                .is_focused(),
+            "after {key:?}, expected focus on {expected}"
+        );
+    }
+    assert!(
+        !harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::Ptz(_, PtzCmd::Move(_)))),
+        "arrow navigation in Cards mode must not pan the PTZ camera: {:?}",
+        harness.state().msgs
+    );
+
+    // Pressing Enter dispatches Goto for Porch (#2) and closes the popup.
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    assert!(
+        harness.state().msgs.iter().any(|m| matches!(
+            m,
+            Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+        )),
+        "Enter on focused card must emit Goto(2): {:?}",
+        harness.state().msgs
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Porch")
+            .is_none(),
+        "preset picker should close after Enter"
+    );
+}
+
 /// The preset schedule dialog shares the same persisted Cards / List / Table toggle and renders
 /// Table mode cleanly even inside a narrow schedule viewport.
 #[test]
