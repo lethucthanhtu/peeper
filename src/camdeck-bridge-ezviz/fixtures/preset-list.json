@@ -1,0 +1,25 @@
+{
+  "resultCode": "0",
+  "presetList": [
+    {
+      "index": 3,
+      "channelNo": 1,
+      "deviceSerial": "FAKE00001",
+      "name": "Cổng trước",
+      "picUrl": "https://example.invalid/fake/preset-3.jpg"
+    },
+    {
+      "index": "1",
+      "channelNo": 1,
+      "deviceSerial": "FAKE00001",
+      "name": "Gate",
+      "picUrl": "https://example.invalid/fake/preset-1.jpg"
+    },
+    {
+      "index": 2,
+      "channelNo": 1,
+      "deviceSerial": "FAKE00001",
+      "picUrl": ""
+    }
+  ]
+}

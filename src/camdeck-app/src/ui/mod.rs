@@ -5,6 +5,7 @@
 
 pub mod about;
 pub mod add_camera;
+pub mod area_settings;
 pub mod audio;
 pub mod bridges;
 pub mod clip_export;
@@ -35,6 +36,7 @@ pub mod settings;
 pub mod shell;
 pub mod shortcut_settings;
 pub mod side_bridges;
+pub mod side_cards;
 pub mod snapshot;
 pub mod talk;
 pub mod theme;
@@ -432,6 +434,7 @@ pub fn draw(
     let info = ui_state.dialogs.bridges.infos(dialogs.bridges_root);
     let lookup = dialogs.bridge_states;
     let side = side_bridges::collect(state, tiles, &|id| lookup(id), &info);
+    shell::prune_filter(&mut ui_state.list.filter, &side);
     if chrome.rail {
         egui::Panel::left("camdeck.rail")
             .exact_size(size::RAIL_W)
@@ -449,6 +452,7 @@ pub fn draw(
                     tiles,
                     &side,
                     &mut ui_state.sidebar_open,
+                    &mut ui_state.list.filter,
                 ));
             });
     }
@@ -464,6 +468,14 @@ pub fn draw(
                     .inner_margin(egui::Margin::same(space::MD as i8)),
             )
             .show(ui, |ui| {
+                // Card mode shows a decoding tile's newest frame; it never opens a stream.
+                let textures = &ui_state.grid.textures;
+                let live = |id: &DeviceId| {
+                    textures.get(id).map(|t| {
+                        let (w, h) = t.size();
+                        (t.texture_id(), egui::vec2(w as f32, h as f32))
+                    })
+                };
                 msgs.extend(shell::list(
                     ui,
                     state,
@@ -472,6 +484,7 @@ pub fn draw(
                     &mut ui_state.grid.selected,
                     &mut ui_state.list,
                     &side,
+                    &live,
                 ));
             });
     }
@@ -2551,6 +2564,7 @@ mod tests {
                         &shell::tests::NoTiles,
                         &[],
                         &mut ui_state.sidebar_open,
+                        &mut ui_state.list.filter,
                     ));
                 });
         }
@@ -2572,6 +2586,7 @@ mod tests {
                         &mut ui_state.grid.selected,
                         &mut ui_state.list,
                         &[],
+                        &|_| None,
                     ));
                 });
         }
@@ -2680,14 +2695,19 @@ mod tests {
                 .collect();
             assert!(xs.windows(2).all(|w| w[0] < w[1]), "region {r}: {xs:?}");
         }
-        // Within the rail and the list it goes top to bottom.
+        // Within the rail and the list it goes top to bottom; the list header's two view
+        // toggles share a line and go left to right.
         for r in [1, 2] {
-            let ys: Vec<f32> = stops
+            let cs: Vec<egui::Pos2> = stops
                 .iter()
                 .filter(|s| region(s) == r)
-                .map(|s| s.center().y)
+                .map(|s| s.center())
                 .collect();
-            assert!(ys.windows(2).all(|w| w[0] < w[1]), "region {r}: {ys:?}");
+            assert!(
+                cs.windows(2)
+                    .all(|w| w[0].y < w[1].y || (w[0].y == w[1].y && w[0].x < w[1].x)),
+                "region {r}: {cs:?}"
+            );
         }
     }
 

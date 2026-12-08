@@ -931,7 +931,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleRemove => "Xóa lịch",
         Key::PresetScheduleInvalidTime => "Dùng định dạng 24 giờ HH:MM (vd. 07:00).",
         Key::PresetScheduleNoDays => "Chọn ít nhất một ngày.",
-        Key::PresetScheduleInvalidPreset => "Vị trí phải là số từ 1 đến 255.",
+        Key::PresetScheduleInvalidPreset => "Hãy chọn một vị trí trong danh sách.",
+        Key::PresetScheduleMissingPreset => "Vị trí đã bị xoá",
+        Key::PresetScheduleMissingPresetHint => {
+            "Camera không còn vị trí này. Hãy chọn vị trí khác."
+        }
         Key::PresetScheduleRowEnabled => "Chạy lịch này",
         Key::PresetScheduleFailed => "Chuyển vị trí #{preset} ({time}) thất bại: {error}",
         Key::PresetScheduleCameras => "Camera",
@@ -1010,7 +1014,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SideBridgeOpenSettings => "Mở cài đặt",
         Key::SideBridgesA11y => "{name}, {status}, {cameras}",
         Key::SideBridgesMore => "+{n}",
-        Key::SideBridgesMoreA11y => "Thêm {n} cầu nối: mở thanh bên",
+        Key::SideBridgesMoreA11y => "Thêm {n} cầu nối",
+        Key::SideBridgeAlerts => "{n} cảnh báo chưa đọc",
+        Key::SideBridgeAlertsOne => "1 cảnh báo chưa đọc",
+        Key::SideBridgeSignOutConfirm => "Có, đăng xuất khỏi {name}",
+        Key::SideAllCameras => "Tất cả camera",
+        Key::SideFilterShowing => "Đang xem {name}",
+        Key::SideFilterClear => "Xem tất cả",
+        Key::ListViewList => "Dạng danh sách",
+        Key::ListViewCards => "Dạng thẻ",
         Key::FsBack => "Về lưới",
         Key::FsExit => "Thu nhỏ (Esc)",
         Key::FsTalk => "Giữ để nói",
@@ -1130,5 +1142,50 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AboutBuiltWith => "Xây dựng với",
         Key::AboutFooterPrivacy => "© 2026 Peeper. Mọi hình ảnh ở lại trên máy của bạn.",
         Key::AboutLicenseShort => "Giấy phép",
+        Key::SettingsAreas => "Khu vực",
+        Key::AreasIntro => {
+            "Gom camera theo vị trí, ví dụ Sân vườn hay Cổng trước. Mỗi camera thuộc tối đa một khu vực, và camera LAN liên kết với đám mây được tính là một."
+        }
+        Key::AreasNewLabel => "Khu vực mới",
+        Key::AreasNewPlaceholder => "Ví dụ: Sân vườn, Cổng trước",
+        Key::AreasCreate => "Tạo",
+        Key::AreasCreateEmptyTip => "Hãy nhập tên khu vực trước",
+        Key::AreasNameDuplicate => "Đã có khu vực trùng tên này.",
+        Key::AreasNameEmpty => "Hãy nhập tên khu vực.",
+        Key::AreasSuggestionsTitle => "Khu vực gợi ý",
+        Key::AreasSuggestionsHint => "Gợi ý từ tên camera. Chấp nhận để tạo khu vực hoặc bỏ qua.",
+        Key::AreasAccept => "Chấp nhận",
+        Key::AreasIgnore => "Bỏ qua",
+        Key::AreasAcceptA11y => "Chấp nhận gợi ý: {name}",
+        Key::AreasIgnoreA11y => "Bỏ qua gợi ý: {name}",
+        Key::AreasListTitle => "Các khu vực của bạn",
+        Key::AreasEmpty => {
+            "Chưa có khu vực nào. Tạo khu vực ở trên hoặc chấp nhận gợi ý để gom camera."
+        }
+        Key::AreasNoCamerasYet => "Hãy thêm camera trước, rồi gom chúng vào các khu vực tại đây.",
+        Key::AreasAreaEmpty => "Chưa có camera nào trong khu vực này.",
+        Key::AreasCameraCountZero => "0 camera",
+        Key::AreasCameraCountOne => "1 camera",
+        Key::AreasCameraCountMany => "{n} camera",
+        Key::AreasAssignA11y => "Gán camera: {name}",
+        Key::AreasRenameA11y => "Đổi tên khu vực: {name}",
+        Key::AreasDeleteA11y => "Xóa khu vực: {name}",
+        Key::AreasDeleteAsk => {
+            "Xóa \"{name}\"? Các camera bên trong vẫn ở lại Peeper ở mục chưa gán."
+        }
+        Key::AreasDeleteConfirm => "Xóa",
+        Key::AreasAssignTitle => "Thêm camera vào {name}",
+        Key::AreasAssignDone => "Xong",
+        Key::AreasAssignAllIn => "Mọi camera đều đã nằm trong khu vực này.",
+        Key::AreasAssignAdd => "Thêm",
+        Key::AreasAssignMoveHere => "Chuyển",
+        Key::AreasAssignAddA11y => "Thêm {camera} vào {area}",
+        Key::AreasAssignMoveA11y => "Chuyển {camera} sang {area}",
+        Key::AreasInOther => "Đang ở {area}",
+        Key::AreasUnassignedLabel => "Chưa gán",
+        Key::AreasUnassignedTitle => "Camera chưa gán khu vực",
+        Key::AreasMoveUpA11y => "Đưa {camera} lên trong {area}",
+        Key::AreasMoveDownA11y => "Đưa {camera} xuống trong {area}",
+        Key::AreasRemoveCamA11y => "Gỡ {camera} khỏi {area}",
     }
 }

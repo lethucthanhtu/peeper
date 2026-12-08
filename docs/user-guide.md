@@ -184,30 +184,46 @@ stops the bridge but keeps the credentials.
 
 A crashing bridge never takes the app down. Other cameras keep playing.
 
-### Bridges in the sidebar
+### Providers in the rail
 
-Below the camera list, the sidebar shows one row for each place your cameras come from:
-**LAN / ONVIF** (when you have LAN cameras) and every enabled bridge, such as EZVIZ or Imou.
-Each row shows the brand mark, the name, the status in words and the number of cameras:
+The left rail shows one button for each place your cameras come from: **LAN / ONVIF** (when
+you have LAN cameras) and every enabled bridge, such as EZVIZ or Imou. The buttons sit under
+**All cameras**. Each button shows the brand mark (a video icon for LAN, the first letter for a
+bridge) with a small status badge at its bottom-right corner. A number badge at the top-right
+counts the unread alarms from that provider's cameras. Hover a button for its name, status and
+camera count.
 
-| Status | Meaning |
-|--------|---------|
-| **Connected** | The bridge is running, or at least one LAN camera is playing. |
-| **Connecting** | The bridge is starting or waiting to retry, or LAN cameras are connecting. |
-| **Error** | The bridge crashed or is incompatible, or no LAN camera can play. |
-| **Disabled after repeated errors** | The bridge kept failing, so Peeper stopped it. Turn it back on in **Accounts & bridges**. |
-| **Not installed** | The bridge is turned on but its files are missing. Install it from **Accounts & bridges**. |
-| **Signed out** | The bridge needs an account and none is saved. |
-| **Not playing** | Every LAN camera is closed or paused. |
+The badge pairs a colour with a shape, so you can read it without colour:
 
-- Click a row (or focus it with Tab and press Enter) to open **Settings > Accounts & bridges**
-  on that bridge's card.
-- Right-click a row, or press Shift+F10 while it has the focus, for **Reconnect** and
-  **Open settings**. Reconnect restarts the bridge; on LAN / ONVIF it retries only the
-  cameras that failed or went offline, not the ones you closed or paused.
-- When the sidebar is folded, each bridge shows as its mark with a status dot. Hover it for
-  the name, status and camera count. If there are more bridges than fit, a **+N** button
-  opens the sidebar to show them all.
+| Status | Badge | Meaning |
+|--------|-------|---------|
+| **Connected** | Dot | The bridge is running, or at least one LAN camera is playing. |
+| **Connecting** | Ring | The bridge is starting or waiting to retry, or LAN cameras are connecting. |
+| **Error** | Alert mark | The bridge crashed or is incompatible, or no LAN camera can play. |
+| **Disabled after repeated errors** | Dash | The bridge kept failing, so Peeper stopped it. Turn it back on in **Accounts & bridges**. |
+| **Not installed** | Alert mark | The bridge is turned on but its files are missing. Install it from **Accounts & bridges**. |
+| **Signed out** | Dash | The bridge needs an account and none is saved. |
+| **Not playing** | Dash | Every LAN camera is closed or paused. |
+
+- **Filter the camera list.** Click a provider (or focus it with Tab and press Enter) to show
+  only its cameras in the list. A bar on the button's left edge marks the active provider, and
+  the list says **Showing {name}** with a **Show all** link. If the sidebar is folded, the
+  click opens it. Click the provider again, click **Show all**, or click **All cameras** in the
+  rail to see every camera. The filter changes the list only: it does not change the grid.
+  Peeper does not save the filter, and it clears itself if the provider goes away.
+- **Right-click menu.** Right-click a provider, or press Shift+F10 (or the context-menu key)
+  while it has the focus, for:
+  - **Reconnect** restarts a bridge. On LAN / ONVIF it retries only the cameras that failed
+    or went offline, not the ones you closed or paused.
+  - **Open settings** opens **Settings > Accounts & bridges** on that bridge's card. For
+    LAN / ONVIF it opens the page.
+  - **Sign out** appears for a bridge with a signed-in account. It asks first: the menu turns
+    into **Yes, sign out of {name}** and **Cancel**, so one stray click does not drop your
+    account.
+- **Many providers.** If there are more providers than fit in the rail, the last button reads
+  **+N**. Click it to pick a hidden provider from a list with each status in words.
+
+The camera list no longer shows bridge rows under the cameras.
 
 ## Import from EZVIZ Studio
 
@@ -241,7 +257,10 @@ The main window shows your cameras as tiles.
 - **Camera list.** Click **Cameras** to show or hide the list (**Toggle camera list**).
   Drag a camera onto a tile, or use **Add** from the cloud list. The list is titled **Your
   home**; press `Ctrl+K` to open it and jump to its search. **Add camera** sits at the bottom
-  of the list as well as in the rail.
+  of the list as well as in the rail. To list only one brand, click its button in the rail
+  (see [Providers in the rail](#providers-in-the-rail)).
+- **List or cards.** Two buttons in the list header, **List view** and **Card view**, switch
+  how the list shows each camera. See [List and card view](#list-and-card-view).
 - **Camera groups.** Right-click a camera in the list (or press `Shift+F10` on it) and choose
   **Set group…** to put it in a group such as "Indoors". Type a name or pick an existing group;
   leave it empty to remove the group. The list shows cameras without a group first, then each
@@ -274,6 +293,43 @@ The main window shows your cameras as tiles.
 
 Peeper remembers the grid size, which camera sits on which tile, and the last position and size
 of each floating popup window. They are saved in `layout.toml`.
+
+### List and card view
+
+The camera list can show each camera in one of two ways. Use the two buttons in the list
+header, **List view** and **Card view**. Peeper saves your choice.
+
+- **List view** shows one short row per camera: a status dot and the name. Point at a row to
+  see whether the camera is a LAN or a cloud camera.
+- **Card view** shows a 16:9 picture for each camera, then its name, a status dot with the
+  state in words (the same words as in [Tile status](#tile-status)), and a chip on the picture
+  with the source (**LAN / ONVIF**, or the bridge name).
+
+Both views work the same way. Click a card or a row to select the camera, right-click it (or
+press `Shift+F10`) for **Set group…**, type in the search box, and fold or open groups. A
+camera that is in the grid has a brighter name. A selected card has an accent outline. The
+folded sidebar does not change.
+
+Where the card picture comes from:
+
+1. The live picture of the camera, when its tile is already playing in the grid.
+2. Otherwise a still that Peeper already has: the newest alarm picture, or else the newest
+   preset picture.
+3. Otherwise a camera icon on a dark background.
+
+A card never starts a camera stream, so Card view adds no network traffic and no video
+decoding. Peeper checks for a newer still picture every 3 seconds, and only for cards you
+can see. It keeps at most 64 card pictures in memory. A camera with no alarm or preset picture
+shows the camera icon until it plays in the grid.
+
+To set the view in the config file, use `list_mode` under `[ui]`:
+
+```toml
+[ui]
+list_mode = "cards"   # or "list" (the default)
+```
+
+Any other value is read as `"list"`.
 
 ### Tile status
 
@@ -322,7 +378,7 @@ Open **Presets** to see a two-column grid of saved positions, each with a previe
 
 - **Save position** stores where the camera points now (with an optional name) and captures a preview thumbnail from the live video.
 - Click a preset card to move the camera there. After the camera arrives and settles, Peeper refreshes that preset's preview thumbnail automatically from the live stream — no cloud calls are made.
-- Click the **Rename** (pencil) button on a card to edit its name inline (`Enter` or the check button saves; `Esc` or the cross button cancels editing without closing the preset picker). Imou cameras also get the new name in the Imou cloud, unless two positions share a name (the cloud cannot tell them apart, so Peeper refuses and says so). EZVIZ and ONVIF cameras do not take a name change: Peeper keeps the name on this PC only and shows a message saying so. ONVIF cameras do receive the name when you save a new position.
+- Click the **Rename** (pencil) button on a card to edit its name inline (`Enter` or the check button saves; `Esc` or the cross button cancels editing without closing the preset picker). Names supplied by the camera or bridge are shown first; a name saved only in Peeper is a fallback when the provider has no name. Imou cameras also get the new name in the Imou cloud, unless two positions share a name (the cloud cannot tell them apart, so Peeper refuses and says so). EZVIZ cameras show only names saved in Peeper: the EZVIZ H8c does not report its EZVIZ app names over the local network, and reading them from the EZVIZ cloud is still switched off while it is checked. ONVIF rename is unsupported because it could change the saved camera position. ONVIF cameras do receive the name when you save a new position.
 - Click **Delete position** (trash) to remove a preset along with its cached thumbnail.
 - For LAN cameras that report PTZ position, Peeper updates the active preset area when the camera is moved from another app. On those cameras, a large scene change that Peeper did not cause clears the area until the next position check recognizes a preset. Scene changes within 30 seconds of Peeper's own preset move are ignored, and on cameras whose position is not read the area is never cleared this way.
 
@@ -333,9 +389,18 @@ schedule** to move the camera automatically at chosen local times (for example, 
 preset `#1`, `17:00` to preset `#3`).
 
 - Turn **Enable schedule** on or off per camera without deleting your rows.
-- Click **Add schedule** to add a row, set a 24-hour local time (`HH:MM`), pick the 1-based
-  preset number, choose which days of the week it applies to (defaults to every day), and
-  toggle each row on or off.
+- Click **Add schedule** to add a row, set a 24-hour local time (`HH:MM`), pick the preset,
+  choose which days of the week it applies to (defaults to every day), and toggle each row on
+  or off.
+- The **Preset** button shows the preset's number and name (for example, `#3 Door`). Click it,
+  or focus it and press Enter, to open the same grid of preset cards, names and preview
+  pictures as the tile's **Presets** panel, then pick a card. A preset without a name shows as
+  **Position N**. The schedule stores the preset's number, so renaming a preset later does not
+  change which position runs. For a linked camera, the picker lists the presets of the camera
+  that moves.
+- If a row's preset was deleted on the camera, the button reads **#N Missing preset** with a
+  red outline and a hint, and **Run now** is off. The row keeps its number until you pick
+  another preset.
 - Schedules run only while Peeper is open. Peeper does not run missed moves retroactively at
   start-up or after sleep/resume (entries more than 3 minutes late are skipped).
 - If you move the camera yourself (arrows, zoom, a preset or a click-to-point), Peeper holds
@@ -343,7 +408,7 @@ preset `#1`, `17:00` to preset `#3`).
   normally. A move that comes due at the moment you move the camera is skipped, never run late.
   With no enabled row left to run, your choice stays until you edit the schedule or restart.
 - A preset number that the camera does not have (or that is outside 1 to 255) is not sent;
-  the editor flags it and Peeper reports a failed move in the Notification Center.
+  Peeper reports a failed move in the Notification Center.
 - If two enabled rows for the same camera share the same minute, the last row in the list
   wins. If a scheduled move fails (for example, the camera is offline), Peeper logs a warning
   and adds an entry to the Notification Center.
@@ -832,7 +897,7 @@ camera without a password plays when the password is left empty. How to build, i
 ## Settings
 
 Open **Settings** from the toolbar. The left sidebar lists the tabs in this order:
-**Appearance**, **Accounts & bridges**, **Storage**, **Notifications**, **Gamepad**,
+**Appearance**, **Accounts & bridges**, **Areas**, **Storage**, **Notifications**, **Gamepad**,
 **Shortcuts**, **Local detection**, **Start-up and updates**, **MCP**, **Advanced**. The
 selected tab shows grouped cards and toggles on the right.
 
@@ -844,6 +909,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
 | **Accounts & bridges** | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
+| **Areas** | **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard). Create, rename or delete areas, assign and reorder cameras, or accept/ignore suggestions built from camera names. Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
 | **Notifications** | See [Notifications](#notifications). | |
@@ -908,7 +974,7 @@ characters of its ID. For example, a LAN camera and a bridge camera both named G
 `Garden · LAN` and `Garden · ezviz`; two Garden cameras on the same bridge show as
 `Garden · …1234` and `Garden · …5678`. Cameras with a unique name show only the name. Peeper never
 shows a full serial, ID or IP address in these lists.
-This applies to **Notify for cameras** in **Settings > Notifications** and to the camera list in
+This applies to **Notify for cameras** in **Settings > Notifications**, **Settings > Areas**, and to the camera list in
 **Preset schedule**.
 
 ## About and updates

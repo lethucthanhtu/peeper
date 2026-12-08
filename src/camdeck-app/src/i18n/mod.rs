@@ -910,6 +910,8 @@ define_keys! {
     PresetScheduleInvalidTime,
     PresetScheduleNoDays,
     PresetScheduleInvalidPreset,
+    PresetScheduleMissingPreset,
+    PresetScheduleMissingPresetHint,
     PresetScheduleRowEnabled,
     PresetScheduleFailed,
     PresetScheduleCameras,
@@ -987,6 +989,14 @@ define_keys! {
     SideBridgesA11y,
     SideBridgesMore,
     SideBridgesMoreA11y,
+    SideBridgeAlerts,
+    SideBridgeAlertsOne,
+    SideBridgeSignOutConfirm,
+    SideAllCameras,
+    SideFilterShowing,
+    SideFilterClear,
+    ListViewList,
+    ListViewCards,
     FsBack,
     FsExit,
     FsTalk,
@@ -1100,6 +1110,46 @@ define_keys! {
     AboutBuiltWith,
     AboutFooterPrivacy,
     AboutLicenseShort,
+    // Settings > Areas (ADR-0060)
+    SettingsAreas,
+    AreasIntro,
+    AreasNewLabel,
+    AreasNewPlaceholder,
+    AreasCreate,
+    AreasCreateEmptyTip,
+    AreasNameDuplicate,
+    AreasNameEmpty,
+    AreasSuggestionsTitle,
+    AreasSuggestionsHint,
+    AreasAccept,
+    AreasIgnore,
+    AreasAcceptA11y,
+    AreasIgnoreA11y,
+    AreasListTitle,
+    AreasEmpty,
+    AreasNoCamerasYet,
+    AreasAreaEmpty,
+    AreasCameraCountZero,
+    AreasCameraCountOne,
+    AreasCameraCountMany,
+    AreasAssignA11y,
+    AreasRenameA11y,
+    AreasDeleteA11y,
+    AreasDeleteAsk,
+    AreasDeleteConfirm,
+    AreasAssignTitle,
+    AreasAssignDone,
+    AreasAssignAllIn,
+    AreasAssignAdd,
+    AreasAssignMoveHere,
+    AreasAssignAddA11y,
+    AreasAssignMoveA11y,
+    AreasInOther,
+    AreasUnassignedLabel,
+    AreasUnassignedTitle,
+    AreasMoveUpA11y,
+    AreasMoveDownA11y,
+    AreasRemoveCamA11y,
 }
 
 /// Looks up `key` in a specific language.
@@ -1121,6 +1171,101 @@ fn fmt1(lang: Lang, key: Key, k1: &str, v1: &str) -> String {
 
 fn fmt2(lang: Lang, key: Key, k1: &str, v1: &str, k2: &str, v2: &str) -> String {
     tr(lang, key).replace(k1, v1).replace(k2, v2)
+}
+
+pub fn areas_camera_count(n: usize) -> String {
+    match n {
+        0 => t(Key::AreasCameraCountZero).to_owned(),
+        1 => t(Key::AreasCameraCountOne).to_owned(),
+        _ => fmt1(current(), Key::AreasCameraCountMany, "{n}", &n.to_string()),
+    }
+}
+
+pub fn areas_accept_a11y(name: &str) -> String {
+    fmt1(current(), Key::AreasAcceptA11y, "{name}", name)
+}
+
+pub fn areas_ignore_a11y(name: &str) -> String {
+    fmt1(current(), Key::AreasIgnoreA11y, "{name}", name)
+}
+
+pub fn areas_assign_a11y(name: &str) -> String {
+    fmt1(current(), Key::AreasAssignA11y, "{name}", name)
+}
+
+pub fn areas_rename_a11y(name: &str) -> String {
+    fmt1(current(), Key::AreasRenameA11y, "{name}", name)
+}
+
+pub fn areas_delete_a11y(name: &str) -> String {
+    fmt1(current(), Key::AreasDeleteA11y, "{name}", name)
+}
+
+pub fn areas_delete_ask(name: &str) -> String {
+    fmt1(current(), Key::AreasDeleteAsk, "{name}", name)
+}
+
+pub fn areas_assign_title(name: &str) -> String {
+    fmt1(current(), Key::AreasAssignTitle, "{name}", name)
+}
+
+pub fn areas_assign_add_a11y(camera: &str, area: &str) -> String {
+    fmt2(
+        current(),
+        Key::AreasAssignAddA11y,
+        "{camera}",
+        camera,
+        "{area}",
+        area,
+    )
+}
+
+pub fn areas_assign_move_a11y(camera: &str, area: &str) -> String {
+    fmt2(
+        current(),
+        Key::AreasAssignMoveA11y,
+        "{camera}",
+        camera,
+        "{area}",
+        area,
+    )
+}
+
+pub fn areas_in_other(area: &str) -> String {
+    fmt1(current(), Key::AreasInOther, "{area}", area)
+}
+
+pub fn areas_move_up_a11y(camera: &str, area: &str) -> String {
+    fmt2(
+        current(),
+        Key::AreasMoveUpA11y,
+        "{camera}",
+        camera,
+        "{area}",
+        area,
+    )
+}
+
+pub fn areas_move_down_a11y(camera: &str, area: &str) -> String {
+    fmt2(
+        current(),
+        Key::AreasMoveDownA11y,
+        "{camera}",
+        camera,
+        "{area}",
+        area,
+    )
+}
+
+pub fn areas_remove_cam_a11y(camera: &str, area: &str) -> String {
+    fmt2(
+        current(),
+        Key::AreasRemoveCamA11y,
+        "{camera}",
+        camera,
+        "{area}",
+        area,
+    )
 }
 
 /// The text shown over a tile. Empty while the video plays.
@@ -1900,13 +2045,32 @@ pub fn side_bridges_more(n: usize) -> (String, String) {
     )
 }
 
-/// The screen reader name and tooltip of a bridge row in the sidebar: name, status, cameras.
-pub fn side_bridge_a11y(name: &str, status: &str, n: usize) -> String {
+/// The screen reader name and tooltip of a provider in the rail: name, status, cameras, and the
+/// unread alerts when there are any.
+pub fn side_bridge_a11y(name: &str, status: &str, n: usize, alerts: usize) -> String {
     let lang = current();
-    tr(lang, Key::SideBridgesA11y)
+    let base = tr(lang, Key::SideBridgesA11y)
         .replace("{name}", name)
         .replace("{status}", status)
-        .replace("{cameras}", &side_bridge_cameras_in(lang, n))
+        .replace("{cameras}", &side_bridge_cameras_in(lang, n));
+    match alerts {
+        0 => base,
+        1 => format!("{base}, {}", tr(lang, Key::SideBridgeAlertsOne)),
+        n => format!(
+            "{base}, {}",
+            fmt1(lang, Key::SideBridgeAlerts, "{n}", &n.to_string())
+        ),
+    }
+}
+
+/// The confirm row of a provider's Sign out: "Yes, sign out of EZVIZ".
+pub fn side_bridge_sign_out_confirm(name: &str) -> String {
+    fmt1(current(), Key::SideBridgeSignOutConfirm, "{name}", name)
+}
+
+/// The line over a filtered camera list: "Showing EZVIZ".
+pub fn side_filter_showing(name: &str) -> String {
+    fmt1(current(), Key::SideFilterShowing, "{name}", name)
 }
 
 /// "Attempt {n}", the reconnect attempt shown under a connecting or failed tile.
