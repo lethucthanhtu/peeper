@@ -2284,7 +2284,7 @@ fn autoplay_alarm(state: &mut AppState) -> Vec<Effect> {
     }
     let Some((from_unix, to_unix)) = pb
         .alarm_unix
-        .and_then(|t| crate::ui::playback::target_at_time(&pb.segments, t))
+        .and_then(|t| crate::ui::playback::event_target(&pb.segments, t))
     else {
         return Vec::new();
     };
@@ -9715,15 +9715,31 @@ mod tests {
         assert!(matches!(
             fx.last(),
             Some(Effect::PlaybackOpen {
-                from_unix: 1_700_001_200,
+                from_unix: 1_700_001_195,
                 to_unix: 1_700_002_000,
                 ..
             })
         ));
         assert_eq!(
             st.playback.as_ref().unwrap().playing,
-            Some((1_700_001_200, 1_700_002_000))
+            Some((1_700_001_195, 1_700_002_000))
         );
+    }
+
+    #[test]
+    fn an_event_plays_from_a_few_seconds_before_but_never_before_its_recording() {
+        use crate::ui::playback::event_target;
+        let segs = [(1_700_001_000, 1_700_002_000)];
+        assert_eq!(
+            event_target(&segs, 1_700_001_200),
+            Some((1_700_001_195, 1_700_002_000))
+        );
+        // Two seconds into the recording: the pre-roll stops at its start.
+        assert_eq!(
+            event_target(&segs, 1_700_001_002),
+            Some((1_700_001_000, 1_700_002_000))
+        );
+        assert_eq!(event_target(&segs, 1_700_090_000), None);
     }
 
     #[test]
