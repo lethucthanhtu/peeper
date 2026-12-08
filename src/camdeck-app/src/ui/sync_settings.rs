@@ -233,30 +233,12 @@ fn sign_in_form(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     ui.add_space(space::SM);
 }
 
-/// The colours of Google's sign-in button: (fill, border, text), from Google's branding rules for
-/// the light and the dark theme.
-pub fn google_colors(mode: theme::ThemeMode) -> (egui::Color32, egui::Color32, egui::Color32) {
-    use egui::Color32;
-    match mode {
-        theme::ThemeMode::Light => (
-            Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            Color32::from_rgb(0x74, 0x77, 0x75),
-            Color32::from_rgb(0x1F, 0x1F, 0x1F),
-        ),
-        theme::ThemeMode::Dark => (
-            Color32::from_rgb(0x13, 0x13, 0x14),
-            Color32::from_rgb(0x8E, 0x91, 0x8F),
-            Color32::from_rgb(0xE3, 0xE3, 0xE3),
-        ),
-    }
-}
-
 /// "Sign in with Google": Google's own button (white or near-black, a thin border, the four-colour
 /// G), painted here because no theme button may carry another brand's colours. A button to a
 /// screen reader, with the same focus ring as every other control.
 fn google_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
     let label = i18n::t(Key::SyncSignInGoogle);
-    let (fill, border, ink) = google_colors(theme::current_mode());
+    let (fill, border, ink) = theme::google_button_colors(theme::current_mode());
     let font = theme::font_semibold(text::BODY);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
     let logo = 18.0;
@@ -309,18 +291,13 @@ fn google_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
 fn paint_google_g(painter: &egui::Painter, rect: egui::Rect, enabled: bool) {
     use egui::Color32;
     use std::f32::consts::PI;
-    let c = |r, g, b| {
-        let col = Color32::from_rgb(r, g, b);
+    let [blue, green, yellow, red] = theme::GOOGLE_G.map(|col| {
         if enabled {
             col
         } else {
             col.gamma_multiply(0.5)
         }
-    };
-    let blue = c(0x42, 0x85, 0xF4);
-    let green = c(0x34, 0xA8, 0x53);
-    let yellow = c(0xFB, 0xBC, 0x05);
-    let red = c(0xEA, 0x43, 0x35);
+    });
     let center = rect.center();
     let stroke_w = rect.width() * 0.2;
     let r = rect.width() / 2.0 - stroke_w / 2.0;
@@ -908,19 +885,6 @@ mod tests {
         f.ask_remove("d2");
         assert!(!f.confirm_regenerate);
         assert!(f.focus_cancel, "Cancel gets the focus");
-    }
-
-    #[test]
-    fn the_google_button_follows_the_brand_colours_in_both_themes() {
-        use egui::Color32;
-        let (fill, border, ink) = google_colors(theme::ThemeMode::Light);
-        assert_eq!(fill, Color32::WHITE);
-        assert_eq!(border, Color32::from_rgb(0x74, 0x77, 0x75));
-        assert_eq!(ink, Color32::from_rgb(0x1F, 0x1F, 0x1F));
-        let (fill, border, ink) = google_colors(theme::ThemeMode::Dark);
-        assert_eq!(fill, Color32::from_rgb(0x13, 0x13, 0x14));
-        assert_eq!(border, Color32::from_rgb(0x8E, 0x91, 0x8F));
-        assert_eq!(ink, Color32::from_rgb(0xE3, 0xE3, 0xE3));
     }
 
     #[test]

@@ -2458,9 +2458,51 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     (hi + 0.05) / (lo + 0.05)
 }
 
+/// The colours of Google's "Sign in with Google" button: (fill, border, text), from Google's
+/// branding rules for the light and the dark theme. Only that button may use them.
+pub fn google_button_colors(mode: ThemeMode) -> (Color32, Color32, Color32) {
+    match mode {
+        ThemeMode::Light => (
+            Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            Color32::from_rgb(0x74, 0x77, 0x75),
+            Color32::from_rgb(0x1F, 0x1F, 0x1F),
+        ),
+        ThemeMode::Dark => (
+            Color32::from_rgb(0x13, 0x13, 0x14),
+            Color32::from_rgb(0x8E, 0x91, 0x8F),
+            Color32::from_rgb(0xE3, 0xE3, 0xE3),
+        ),
+    }
+}
+
+/// The four colours of Google's "G": blue, green, yellow, red.
+pub const GOOGLE_G: [Color32; 4] = [
+    Color32::from_rgb(0x42, 0x85, 0xF4),
+    Color32::from_rgb(0x34, 0xA8, 0x53),
+    Color32::from_rgb(0xFB, 0xBC, 0x05),
+    Color32::from_rgb(0xEA, 0x43, 0x35),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_google_button_follows_the_brand_colours_in_both_themes() {
+        let (fill, border, ink) = google_button_colors(ThemeMode::Light);
+        assert_eq!(fill, Color32::WHITE);
+        assert_eq!(border, Color32::from_rgb(0x74, 0x77, 0x75));
+        assert_eq!(ink, Color32::from_rgb(0x1F, 0x1F, 0x1F));
+        let (fill, border, ink) = google_button_colors(ThemeMode::Dark);
+        assert_eq!(fill, Color32::from_rgb(0x13, 0x13, 0x14));
+        assert_eq!(border, Color32::from_rgb(0x8E, 0x91, 0x8F));
+        assert_eq!(ink, Color32::from_rgb(0xE3, 0xE3, 0xE3));
+        // The text stays readable on the button.
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (fill, _, ink) = google_button_colors(mode);
+            assert!(contrast(ink, fill) >= 4.5);
+        }
+    }
 
     #[test]
     fn the_cream_icon_button_raises_on_the_panel_and_darkens_on_hover() {
