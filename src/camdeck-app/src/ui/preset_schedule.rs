@@ -1763,16 +1763,27 @@ mod tests {
     fn picker_cards_name_presets_by_their_stored_number() {
         let _restore = RestoreLang(i18n::current());
         i18n::set_lang(i18n::Lang::En);
-        let list = vec![preset("5", ""), preset("x", "Odd"), preset("2", "Porch")];
+        let list = vec![
+            preset("5", ""),
+            preset("x", "Odd"),
+            preset("2", "Porch"),
+            preset("7", ""),
+        ];
         let mut names = BTreeMap::new();
         names.insert("2".to_owned(), "Back door".to_owned());
+        names.insert("7".to_owned(), "Garage".to_owned());
         let cards = schedule_cards(Some(&list), Some(&names));
         let got: Vec<_> = cards
             .iter()
             .map(|c| (c.chip.as_str(), c.label.as_str()))
             .collect();
         // The first card is preset 5: the fallback names 5, not the list position 1.
-        assert_eq!(got, [("5", "Position 5"), ("2", "Back door")]);
+        // ADR-0059: the provider's name (Porch) wins over the local one; the local
+        // name (Garage) is only the fallback when the provider has none.
+        assert_eq!(
+            got,
+            [("5", "Position 5"), ("2", "Porch"), ("7", "Garage")]
+        );
         assert!(schedule_cards(None, None).is_empty());
     }
 
