@@ -89,7 +89,7 @@ const COMMON_HEADERS: [(&str, &str); 10] = [
     ("lang", "en"),
 ];
 
-/// Environment variable that turns the unverified cloud preset list and rename on.
+/// Environment variable that turns the unverified cloud preset list, rename, goto and clear on.
 pub const CLOUD_PRESETS_ENV: &str = "CAMDECK_EZVIZ_CLOUD_PRESETS";
 
 /// Whether the value of [`CLOUD_PRESETS_ENV`] switches the gate on: only `1` or `true`.
@@ -121,9 +121,9 @@ pub struct HttpApi {
     /// Host each account's login ended on, so `send_mfa_code` reaches the region
     /// found by a redirect. Keyed by lowercase account.
     login_hosts: Mutex<HashMap<String, String>>,
-    /// Opt-in gate for the unverified legacy cloud preset list and rename (`presets.rs`).
-    /// Off: both calls answer `NotSupported` without sending a request, and no camera reports
-    /// presets.
+    /// Opt-in gate for the unverified legacy cloud preset list, rename, goto and clear
+    /// (`presets.rs`). Off: every preset call answers `NotSupported` without sending a request,
+    /// and no camera reports presets.
     cloud_presets: bool,
 }
 
@@ -135,9 +135,9 @@ impl HttpApi {
         Ok(api.with_cloud_presets(cloud_presets_flag(flag.as_deref())))
     }
 
-    /// Turns the unverified legacy cloud preset list and rename on or off (default off).
-    /// On, a camera with PTZ reports `presets` so the host can list and rename them; moving
-    /// to, saving and removing a position stay unsupported either way.
+    /// Turns the unverified legacy cloud preset list, rename, goto and clear on or off
+    /// (default off). On, a camera with PTZ reports `presets` so the host can list, rename,
+    /// move to and remove them; saving a new position stays unsupported either way.
     #[must_use]
     pub fn with_cloud_presets(mut self, on: bool) -> Self {
         self.cloud_presets = on;
@@ -1054,6 +1054,8 @@ impl CloudApi for HttpApi {
         Box::pin(self.presets_impl(s, serial))
     }
 
+    /// Gated like [`CloudApi::presets`]: `api/device/preset/config` with `GOTO_PRESET`; the
+    /// reply shape awaits live verification (`docs/recon/ezviz-live-quality-light-presets.md` §3).
     fn goto_preset<'a>(
         &'a self,
         s: &'a Session,
@@ -1086,8 +1088,8 @@ impl CloudApi for HttpApi {
         Box::pin(self.rename_preset_impl(s, serial, index, name))
     }
 
-    /// Legacy `api/device/preset/*` response shapes await live verification
-    /// (`docs/recon/ezviz-live-quality-light-presets.md` §3).
+    /// Gated like [`CloudApi::presets`]: `api/device/preset/config` with `CLE_PRESET`; the
+    /// reply shape awaits live verification (`docs/recon/ezviz-live-quality-light-presets.md` §3).
     fn remove_preset<'a>(
         &'a self,
         s: &'a Session,

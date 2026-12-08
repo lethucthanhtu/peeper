@@ -13,7 +13,7 @@ EZVIZ Studio's installed binaries statically identify the legacy `api/device/pre
 ## Decision
 
 - Display a non-empty provider preset name before a cached local name.
-- Use the local name only when the provider name is blank. If a refresh fails, retain the last successfully loaded provider list, so its names remain visible; a local name remains fallback for provider entries without names.
+- Use the local name only when the provider name is blank. Names come from the provider list the app last received; this decision does not change how a failed list refresh is handled.
 - Keep the existing local rename cache and explanatory unsupported/failure message. A local-only rename is therefore not displayed over a non-empty provider name after refresh; this avoids presenting a divergent label as the camera's name.
 - LAN: the approved read-only live check (2026-12-08, `docs/recon/ezviz-preset-names.md`) found that the owner's H8c returns ONVIF presets with numeric tokens and no names, and does not serve the ISAPI preset resource (HTTP 404). There is no LAN source of EZVIZ app names, so no LAN-side name logic was added; ONVIF names are still shown for cameras that return them.
 - Cloud: the EZVIZ HTTP provider implements `api/device/preset/list` (names), `api/device/preset/update` (rename write-through) and `api/device/preset/config` (`GOTO_PRESET` to move to a listed preset, `CLE_PRESET` to remove one) as form POSTs with the fields recovered from Studio. All of it sits behind the opt-in gate `CAMDECK_EZVIZ_CLOUD_PRESETS=1`, off by default. With the gate off, no request is sent and every preset call returns `NotSupported`; with it on, PTZ cameras report the preset capability. Goto is included so a listed cloud preset is usable, not only visible.
