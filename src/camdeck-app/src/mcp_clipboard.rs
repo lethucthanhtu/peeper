@@ -9,9 +9,10 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use secrecy::{ExposeSecret as _, SecretString};
+use sha2::{Digest, Sha256};
 
 /// How long a copied token stays on the clipboard.
-pub const CLEAR_AFTER: Duration = Duration::from_secs(60);
+pub const CLEAR_AFTER: Duration = Duration::from_secs(30);
 
 /// The two things the clearing rule needs from a clipboard.
 pub trait Clipboard {
@@ -22,9 +23,9 @@ pub trait Clipboard {
 }
 
 /// Empties `clip` only while it still holds `copied`. True when it was emptied.
-pub fn clear_if_unchanged(clip: &mut dyn Clipboard, copied: &SecretString) -> bool {
+pub fn clear_if_unchanged(clip: &mut dyn Clipboard, copied_hash: &[u8; 32]) -> bool {
     match clip.text() {
-        Some(now) if now == copied.expose_secret() => clip.clear(),
+        Some(now) if Sha256::digest(now.as_bytes()).as_slice() == copied_hash => clip.clear(),
         _ => false,
     }
 }
@@ -64,7 +65,7 @@ pub fn put_secret(secret: &SecretString) -> bool {
 /// After `after`, clears the clipboard `open` returns if it still holds `copied`. Runs on its own
 /// thread, which holds the secret until then; `None` when no thread could be started.
 pub fn clear_later_with(
-    copied: SecretString,
+    copied_hash: [u8; 32],
     after: Duration,
     open: impl FnOnce() -> Option<Box<dyn Clipboard>> + Send + 'static,
 ) -> Option<JoinHandle<()>> {
@@ -73,7 +74,7 @@ pub fn clear_later_with(
         .spawn(move || {
             std::thread::sleep(after);
             if let Some(mut clip) = open() {
-                clear_if_unchanged(clip.as_mut(), &copied);
+                clear_if_unchanged(clip.as_mut(), &copied_hash);
             }
         })
         .ok()
@@ -81,7 +82,8 @@ pub fn clear_later_with(
 
 /// [`clear_later_with`] on the system clipboard, after [`CLEAR_AFTER`].
 pub fn clear_later(copied: SecretString) {
-    drop(clear_later_with(copied, CLEAR_AFTER, open_system));
+    let hash = Sha256::digest(copied.expose_secret().as_bytes()).into();
+    drop(clear_later_with(hash, CLEAR_AFTER, open_system));
 }
 
 #[cfg(test)]
@@ -130,28 +132,32 @@ mod tests {
     #[test]
     fn the_token_is_cleared_while_it_is_still_on_the_clipboard() {
         let mut clip = Fake::holding("pmcp_fake_token_for_tests");
-        assert!(clear_if_unchanged(&mut clip, &secret()));
+        let hash = Sha256::digest(secret().expose_secret().as_bytes()).into();
+        assert!(clear_if_unchanged(&mut clip, &hash));
         assert_eq!(clip.now(), None);
     }
 
     #[test]
     fn something_the_user_copied_since_is_left_alone() {
         let mut clip = Fake::holding("my own text");
-        assert!(!clear_if_unchanged(&mut clip, &secret()));
+        let hash = Sha256::digest(secret().expose_secret().as_bytes()).into();
+        assert!(!clear_if_unchanged(&mut clip, &hash));
         assert_eq!(clip.now().as_deref(), Some("my own text"));
     }
 
     #[test]
     fn a_clipboard_without_text_is_left_alone() {
         let mut clip = Fake::default();
-        assert!(!clear_if_unchanged(&mut clip, &secret()));
+        let hash = Sha256::digest(secret().expose_secret().as_bytes()).into();
+        assert!(!clear_if_unchanged(&mut clip, &hash));
     }
 
     #[test]
     fn a_failed_clear_is_reported_not_raised() {
         let mut clip = Fake::holding("pmcp_fake_token_for_tests");
         clip.clear_fails = true;
-        assert!(!clear_if_unchanged(&mut clip, &secret()));
+        let hash = Sha256::digest(secret().expose_secret().as_bytes()).into();
+        assert!(!clear_if_unchanged(&mut clip, &hash));
         assert!(clip.now().is_some());
     }
 
@@ -159,7 +165,8 @@ mod tests {
     fn the_timer_clears_a_clipboard_that_still_holds_the_token() {
         let clip = Fake::holding("pmcp_fake_token_for_tests");
         let shared = clip.clone();
-        let handle = clear_later_with(secret(), Duration::from_millis(10), move || {
+        let hash = Sha256::digest(secret().expose_secret().as_bytes()).into();
+        let handle = clear_later_with(hash, Duration::from_millis(10), move || {
             Some(Box::new(clip) as Box<dyn Clipboard>)
         })
         .expect("thread");
@@ -172,7 +179,8 @@ mod tests {
         let clip = Fake::holding("pmcp_fake_token_for_tests");
         let shared = clip.clone();
         *shared.text.lock().expect("lock") = Some("something else".to_owned());
-        let handle = clear_later_with(secret(), Duration::from_millis(10), move || {
+        let hash = Sha256::digest(secret().expose_secret().as_bytes()).into();
+        let handle = clear_later_with(hash, Duration::from_millis(10), move || {
             Some(Box::new(clip) as Box<dyn Clipboard>)
         })
         .expect("thread");
@@ -182,7 +190,8 @@ mod tests {
 
     #[test]
     fn an_unavailable_clipboard_ends_the_timer_quietly() {
-        let handle = clear_later_with(secret(), Duration::from_millis(1), || None).expect("thread");
+        let hash = Sha256::digest(secret().expose_secret().as_bytes()).into();
+        let handle = clear_later_with(hash, Duration::from_millis(1), || None).expect("thread");
         handle.join().expect("join");
     }
 }

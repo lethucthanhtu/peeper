@@ -606,6 +606,7 @@ define_keys! {
     McpDesktopMissing,
     McpDesktopOpenFailed,
     McpHttpCopyHint,
+    McpHttpCopyFailed,
     McpEcoStopped,
     SettingsDecode,
     SettingsDecodeAuto,

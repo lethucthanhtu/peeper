@@ -70,7 +70,7 @@ Severity follows the impact shown, not the worst case. "Fixed" means fixed in co
 | SEC-22 | Low | CWE-319 | ONVIF client | ONVIF digest auth runs over plain HTTP when the camera offers only HTTP. | Open: camera limit, documented |
 | SEC-23 | Low | CWE-940 | WS-Discovery | A discovery reply's service address is not tied to the reply's source address. | Open: design choice |
 | SEC-24 | Low | CWE-400 | `src/camdeck-bridge-ezviz/src/stream.rs` | The record-search helper wait had a deadline but buffered stdout without a bound. | Fixed: 60 s timeout, kill-on-drop and bounded output with regression test |
-| SEC-25 | Low | CWE-200 | `src/camdeck-app/src/ui/mcp_connect.rs` | The clipboard fallback for the MCP token is not excluded from clipboard history and is not cleared. | Open: owner decision pending (Q-14); clipboard history exposure remains |
+| SEC-25 | Low | CWE-200 | `src/camdeck-app/src/ui/mcp_connect.rs` | If the system clipboard cannot be opened, the MCP token falls back to egui clipboard handling, without history/cloud exclusions or conditional clearing. | Fixed: token copy fails closed rather than using egui's unprotected clipboard path; the Windows path excludes history/cloud sync and clears after 30 s only if unchanged |
 | SEC-26 | Low | CWE-283 | single-instance guard | Another local process can take the single-instance name first. | Open: same-user threat only |
 | SEC-27 | Info | CWE-316 | secret handling | Secrets in memory are not zeroized. | Open: design choice; comprehensive zeroization needs a broader secret-lifetime/API review |
 | SEC-28 | Info | CWE-532 | log redactor | The redactor masks only values registered with it. | Open: design choice; only known secret values can be reliably masked without corrupting ordinary log text |
@@ -84,7 +84,7 @@ Residual risk on SEC-03: the 16 MiB access-unit cap protects the decoder and rec
 
 ## Noted for follow-up
 
-Code-only Open items reviewed for this task: SEC-24 was fixed with a bounded read and regression test. SEC-25 remains open for owner decision Q-14 because removing the fallback changes the user-visible copy workflow. SEC-27 through SEC-31 remain open for the reasons recorded in their status cells; none is a narrowly scoped code-only fix.
+Code-only Open items reviewed for this task: SEC-24 was fixed with a bounded read and regression test. SEC-25 now fails closed when the protected clipboard path is unavailable; clipboard managers that read clipboard contents remain a residual same-user risk. SEC-27 through SEC-31 remain open for the reasons recorded in their status cells; none is a narrowly scoped code-only fix.
 
 The security workflow compile-checks every fuzz target; it does not claim to run a fuzz smoke test. Local `cargo check --locked --manifest-path fuzz/Cargo.toml` passed on the E: target after updating `fuzz/Cargo.lock`. A local executable smoke run could not be linked by this Windows MSVC environment (`LNK1561`, no entry point), so no runtime fuzz smoke is configured.
 

@@ -591,7 +591,12 @@ pub fn lookup(key: Key) -> &'static str {
             "Bản dựng này không có tiện ích Claude Desktop (peeper.mcpb) nằm cạnh peeper.exe."
         }
         Key::McpDesktopOpenFailed => "Không mở được tiện ích. Claude Desktop đã được cài chưa?",
-        Key::McpHttpCopyHint => "Mã bí mật phải được giữ kín. Chỉ dán vào ứng dụng AI của bạn.",
+        Key::McpHttpCopyHint => {
+            "Mã bí mật phải được giữ kín. Chỉ dán vào ứng dụng AI của bạn. Mã được sao chép sẽ không vào lịch sử hay đồng bộ đám mây, rồi bị xóa sau 30 giây nếu vẫn chưa thay đổi."
+        }
+        Key::McpHttpCopyFailed => {
+            "Không thể sao chép mã một cách an toàn. Hãy kiểm tra quyền truy cập clipboard rồi thử lại."
+        }
         Key::McpEcoStopped => {
             "Chế độ tiết kiệm (Eco) đã dừng luồng của camera này vì cửa sổ Peeper không được xem, nên không có ảnh. Hãy tắt chế độ Eco (set_eco_mode) hoặc mở lại cửa sổ rồi thử lại."
         }

@@ -597,7 +597,12 @@ pub fn lookup(key: Key) -> &'static str {
             "The Claude Desktop extension (peeper.mcpb) is not next to peeper.exe in this build."
         }
         Key::McpDesktopOpenFailed => "Could not open the extension. Is Claude Desktop installed?",
-        Key::McpHttpCopyHint => "The token is secret. Paste it only into your AI app.",
+        Key::McpHttpCopyHint => {
+            "The token is secret. Paste it only into your AI app. A copied token is excluded from clipboard history and cloud sync, then cleared after 30 seconds if unchanged."
+        }
+        Key::McpHttpCopyFailed => {
+            "The token could not be copied securely. Check clipboard access and try again."
+        }
         Key::McpEcoStopped => {
             "Eco mode has stopped this camera's stream because the Peeper window is not in view, so there is no picture. Turn Eco mode off (set_eco_mode) or bring the window back, then try again."
         }
