@@ -9,6 +9,7 @@
 //! (`config` with `GOTO_PRESET` / `CLE_PRESET`). Saving a new position stays `NotSupported`:
 //! `api/device/preset/set` returns no documented index. A picture URL in the reply is never kept or logged, nor is a serial.
 
+use camdeck_bridge::text::is_invisible;
 use reqwest::Method;
 use secrecy::ExposeSecret;
 use serde_json::Value;
@@ -199,18 +200,30 @@ fn parse_item(v: &Value) -> Option<CloudPreset> {
     Some(CloudPreset { index, name })
 }
 
-/// Makes a vendor name safe to show and log: control characters and bidi overrides are
-/// dropped, the ends trimmed, and the result capped at [`NAME_MAX_CHARS`] characters.
+/// Makes a vendor name safe to show and log, with the same character set the MCP replies use
+/// ([`camdeck_bridge::text::is_invisible`]): control characters other than whitespace and
+/// invisible, zero-width and bidi characters are dropped, every run of whitespace (newlines,
+/// tabs, line and paragraph separators included) becomes one space, the ends are trimmed, and
+/// the result is capped at [`NAME_MAX_CHARS`] characters.
 fn sanitize_name(raw: &str) -> String {
-    let clean: String = raw.chars().filter(|c| !is_unsafe_char(*c)).collect();
-    let capped: String = clean.trim().chars().take(NAME_MAX_CHARS).collect();
+    let mut out = String::new();
+    let mut pending_space = false;
+    for c in raw.chars() {
+        if c.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if c.is_control() || is_invisible(c) {
+            continue;
+        }
+        if pending_space {
+            out.push(' ');
+            pending_space = false;
+        }
+        out.push(c);
+    }
+    let capped: String = out.chars().take(NAME_MAX_CHARS).collect();
     capped.trim_end().to_string()
-}
-
-/// Control characters and the bidi embedding/override/isolate marks (they can reorder what
-/// a label appears to say).
-fn is_unsafe_char(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 #[cfg(test)]
@@ -281,7 +294,7 @@ mod tests {
     fn control_characters_are_stripped_from_names() {
         let body =
             json!({"data": [{"index": 1, "name": " Gate\u{1b}[31m\nnorth\u{7f}\u{202e}\t "}]});
-        assert_eq!(parse_presets(&body)[0].name, "Gate[31mnorth");
+        assert_eq!(parse_presets(&body)[0].name, "Gate[31m north");
     }
 
     #[test]
@@ -290,6 +303,57 @@ mod tests {
         let body = json!({"data": [{"index": 1, "name": long}]});
         let name = &parse_presets(&body)[0].name;
         assert_eq!(name.chars().count(), NAME_MAX_CHARS);
+    }
+
+    fn clean(raw: &str) -> String {
+        parse_presets(&json!({"data": [{"index": 1, "name": raw}]}))[0]
+            .name
+            .clone()
+    }
+
+    #[test]
+    fn zero_width_characters_are_stripped_from_names() {
+        assert_eq!(clean("Ga\u{200b}te\u{200c}\u{200d}"), "Gate");
+    }
+
+    #[test]
+    fn bidi_marks_are_stripped_from_names() {
+        assert_eq!(clean("\u{200e}Ga\u{200f}te\u{061c}"), "Gate");
+    }
+
+    #[test]
+    fn line_and_paragraph_separators_become_one_space() {
+        assert_eq!(clean("Gate\u{2028}\u{2029}north\u{2028}"), "Gate north");
+    }
+
+    #[test]
+    fn word_joiner_and_invisible_operators_are_stripped_from_names() {
+        assert_eq!(clean("Ga\u{2060}te\u{2062}\u{206a}\u{206f}"), "Gate");
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_stripped_from_names() {
+        assert_eq!(clean("\u{feff}Gate"), "Gate");
+    }
+
+    #[test]
+    fn soft_hyphens_are_stripped_from_names() {
+        assert_eq!(clean("Ga\u{ad}te"), "Gate");
+    }
+
+    #[test]
+    fn tag_characters_are_stripped_from_names() {
+        assert_eq!(clean("Gate\u{e0001}\u{e0069}\u{e0067}\u{e007f}"), "Gate");
+    }
+
+    #[test]
+    fn variation_selectors_are_stripped_from_names() {
+        assert_eq!(clean("Gate\u{fe0f}\u{fe00}\u{e0100}"), "Gate");
+    }
+
+    #[test]
+    fn inner_whitespace_runs_become_one_space() {
+        assert_eq!(clean("  Gate \u{3000}  north  "), "Gate north");
     }
 
     #[test]

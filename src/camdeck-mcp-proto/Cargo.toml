@@ -11,6 +11,7 @@ description = "Wire types between Peeper's MCP front end and its app side (ADR-0
 workspace = true
 
 [dependencies]
+camdeck-bridge.workspace = true
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

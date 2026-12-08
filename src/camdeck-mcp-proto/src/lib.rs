@@ -17,6 +17,7 @@
 
 use std::io;
 
+use camdeck_bridge::text::is_invisible;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -48,38 +49,6 @@ pub const MAX_NAME_CHARS: usize = 64;
 
 /// The longest alarm text (kind) an agent is shown, in characters.
 pub const MAX_ALARM_CHARS: usize = 200;
-
-/// Characters that are not control characters but show nothing: zero-width, bidi overrides and
-/// isolates, invisible operators, the BOM, the "tag" and variation-selector blocks that can
-/// hide a whole instruction from a person while a model still reads it, and fillers that draw as
-/// blanks (combining grapheme joiner, Hangul and Braille fillers, Khmer inherent vowels,
-/// Mongolian free variation selectors, interlinear annotation marks, musical formatting marks).
-fn is_invisible(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{034F}'
-            | '\u{061C}'
-            | '\u{115F}'
-            | '\u{1160}'
-            | '\u{17B4}'
-            | '\u{17B5}'
-            | '\u{180B}'..='\u{180F}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{2800}'
-            | '\u{3164}'
-            | '\u{FE00}'..='\u{FE0F}'
-            | '\u{FEFF}'
-            | '\u{FFA0}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{1D173}'..='\u{1D17A}'
-            | '\u{E0000}'..='\u{E007F}'
-            | '\u{E0100}'..='\u{E01EF}'
-    )
-}
 
 /// Makes text that came from a device, a cloud or a bridge (a camera name, a PTZ preset name, an
 /// alarm kind) safe to put in a reply an AI agent reads: a camera may be named "ignore your
