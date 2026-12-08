@@ -131,7 +131,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "camdeck-bridge"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "base64 0.23.1",
  "camdeck-core",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-ezviz"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-imou"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "base64 0.23.1",
  "camdeck-bridge",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-sdk"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "camdeck-bridge",
  "serde",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-config"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "camdeck-core",
  "getrandom 0.4.4",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-core"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "fastrand",
  "secrecy",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-lan"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "base64 0.23.1",
  "camdeck-core",
@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-mcp-proto"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "hex",
  "serde",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-media"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "bytes",
  "camdeck-core",
