@@ -260,6 +260,9 @@ Nothing is lost by staying in it.
   box **Also forget sync data on this device** is not ticked by default; tick it to also delete the
   device id and the sync keys that Peeper saved on this PC. Choose **Cancel** and nothing changes.
   Signing out without the box keeps the keys, so signing in again on this PC needs no new approval.
+- **Forget sync data while signed out.** In Local mode, **Forget sync data on this device**
+  deletes the sync keys and device id that Peeper saved on this PC, for example after a sign-out
+  without the box. It asks you to confirm, works with cloud sync turned off, and sends nothing.
 - **Phones.** The Android and iOS apps have no account and no sync. They are always in Local mode.
 
 ### Sign in and sync
@@ -290,6 +293,9 @@ Click **Sign out** to return to [Local mode](#local-mode-no-account). Peeper ask
 Your cameras and settings stay as they are. Signing out also ends the session at the sync
 service, if there is a connection. Tick **Also forget sync data on this device** to delete the
 saved sync keys and device id on this PC as well.
+
+Your account has a storage limit. When it is full, a new PC cannot join it: approving the new PC
+is refused until you make room, by removing a device you no longer use.
 
 If something goes wrong:
 

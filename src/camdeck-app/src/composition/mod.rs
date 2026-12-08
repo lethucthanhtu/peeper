@@ -465,11 +465,11 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             Effect::SyncSignOut { forget_data } => {
                 // Nothing to end on a server; only this PC's leftovers go.
                 if forget_data {
-                    let keys = rt.sync_keys.clone();
-                    rt.handle.spawn_blocking(move || keys.forget_all_local());
+                    apply_effect(Effect::SyncForgetLocal, state, rt, n);
                 }
                 return;
             }
+            // `SyncForgetLocal` sends nothing, so it runs as usual.
             other => return apply_effect(other, state, rt, n),
         }
     }
@@ -529,6 +529,10 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                     keys.forget_local();
                 }
             });
+        }
+        Effect::SyncForgetLocal => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || keys.forget_all_local());
         }
         Effect::SaveConfig => {
             save_config(state, rt, &n);
@@ -2175,6 +2179,35 @@ mod startup_update_tests {
         assert!(SYNC_ENTRIES.iter().all(|n| !held(&secrets, n)));
         assert_eq!(mock.logouts(), 1, "the existing best-effort logout");
         assert!(f.state.sync.account.is_none());
+    }
+
+    #[test]
+    fn forget_sync_data_works_signed_out_and_with_cloud_off_and_sends_nothing() {
+        for cloud_off in [false, true] {
+            let mut f = fixture();
+            let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+            let earlier = Arc::new(crate::cloud::mock::MockSupabase::new());
+            let secrets = store_of_a_signed_in_pc(&earlier);
+            real_sync_with(&mut f, mock.clone(), secrets.clone());
+            f.state.settings.cloud_off = cloud_off;
+            assert!(f.state.sync.account.is_none(), "signed out");
+            assert!(SYNC_ENTRIES.iter().any(|n| held(&secrets, n)));
+
+            dispatch(&mut f, Msg::SyncSignOut { forget_data: true });
+            camdeck_core::test_support::wait_until(
+                "forgotten",
+                Duration::from_secs(10),
+                Duration::from_millis(5),
+                || SYNC_ENTRIES.iter().all(|n| !held(&secrets, n)),
+            );
+            assert_eq!(
+                mock.log(),
+                Vec::<String>::new(),
+                "no request (cloud_off={cloud_off})"
+            );
+            assert_eq!(mock.refreshes(), 0);
+            assert_eq!(mock.logouts(), 0);
+        }
     }
 
     #[test]

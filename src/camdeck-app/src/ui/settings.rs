@@ -1882,7 +1882,9 @@ mod tests {
         let button = text_rect(&painted, i18n::t(Key::SyncSignInGoogle));
         let off = text_rect(&painted, i18n::t(Key::SyncCloudOffTitle));
         assert!(title.top() < button.top(), "sign-in sits under the state");
-        assert!(button.top() < off.top(), "the switch sits last");
+        assert!(button.top() < off.top(), "the switch sits under sign-in");
+        let forget = text_rect(&painted, i18n::t(Key::SyncForgetLocal));
+        assert!(off.top() < forget.top(), "forget sits last");
     }
 
     #[test]
@@ -1895,6 +1897,7 @@ mod tests {
         let painted = paint_section(&state, SettingsSection::Accounts);
         let _ = text_rect(&painted, i18n::t(Key::SyncLocalMode));
         let _ = text_rect(&painted, i18n::t(Key::SyncCloudOffTitle));
+        let _ = text_rect(&painted, i18n::t(Key::SyncForgetLocal));
         assert!(
             painted
                 .texts

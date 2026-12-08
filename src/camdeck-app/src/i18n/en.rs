@@ -1312,6 +1312,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncForgetDataHint => {
             "Removes this PC's sync keys. To connect it again you need approval from another device or your recovery code."
         }
+        Key::SyncForgetLocal => "Forget sync data on this device",
+        Key::SyncForgetLocalAsk => {
+            "Forget this PC's sync keys and device id? Your cameras and settings stay. Nothing is sent."
+        }
+        Key::SyncForgetLocalButton => "Forget",
         Key::SyncSignInGoogle => "Sign in with Google",
         Key::SyncSignInBrowserHint => "Opens your browser. Peeper never sees your Google password.",
         Key::SyncWaitingForBrowser => "Finish signing in in your browser, then come back here.",

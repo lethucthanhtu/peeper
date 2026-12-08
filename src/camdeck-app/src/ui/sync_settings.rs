@@ -40,6 +40,8 @@ pub struct SyncForm {
     confirm_sign_out: bool,
     /// "Also forget sync data on this device" is ticked in the sign-out question.
     forget_data: bool,
+    /// "Forget sync data on this device" (signed out) waits for an answer.
+    confirm_forget: bool,
     /// Focus Cancel on the next frame, when a confirmation has just opened.
     focus_cancel: bool,
     /// The recovery code could not be copied safely; the card says so.
@@ -53,6 +55,7 @@ impl std::fmt::Debug for SyncForm {
             .field("confirm_remove", &self.confirm_remove)
             .field("confirm_regenerate", &self.confirm_regenerate)
             .field("confirm_sign_out", &self.confirm_sign_out)
+            .field("confirm_forget", &self.confirm_forget)
             .field("copy_failed", &self.copy_failed)
             .finish()
     }
@@ -100,9 +103,17 @@ impl SyncForm {
         self.forget_data = false;
     }
 
+    /// Opens the signed-out "forget sync data" question.
+    fn ask_forget(&mut self) {
+        self.close_questions();
+        self.confirm_forget = true;
+        self.focus_cancel = true;
+    }
+
     fn close_questions(&mut self) {
         self.confirm_remove = None;
         self.confirm_regenerate = false;
+        self.confirm_forget = false;
         self.close_sign_out();
     }
 }
@@ -182,12 +193,13 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm) -> Vec<Msg
     let sync = &state.sync;
     theme::settings_group(ui, |ui| match &sync.account {
         Some(account) if sync.available => {
+            form.confirm_forget = false;
             theme::settings_row(ui, i18n::t(Key::SyncAccount), None, |ui| status(ui, state));
             signed_in(ui, state, form, &account.email, &mut msgs);
         }
         _ => {
             form.close_sign_out();
-            local_mode(ui, state, &mut msgs);
+            local_mode(ui, state, form, &mut msgs);
         }
     });
     msgs
@@ -196,7 +208,9 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm) -> Vec<Msg
 /// No account: "Local mode", the default and fully featured way to use Peeper. Sign-in is an
 /// optional extra where the build has a sync backend, and the switch below it turns cloud sync off
 /// for good. A build without a backend shows the text alone, with nothing to turn on or off.
-fn local_mode(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+/// "Forget sync data on this device" works here too, signed out or with cloud sync off: it only
+/// deletes what this PC keeps and sends nothing.
+fn local_mode(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
     let sync = &state.sync;
     let cloud_off = state.settings.cloud_off;
     // Local mode is a calm state, not a status: the dot only appears while something is going on
@@ -237,6 +251,46 @@ fn local_mode(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
             msgs.push(Msg::SetCloudOff(off));
         }
     });
+    forget_local(ui, form, msgs);
+}
+
+/// The signed-out "Forget sync data on this device": a button, then a question with Cancel first.
+fn forget_local(ui: &mut egui::Ui, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
+    let hint_words = i18n::t(Key::SyncForgetDataHint);
+    theme::settings_divider(ui);
+    theme::settings_row(ui, i18n::t(Key::SyncForgetLocal), Some(hint_words), |ui| {
+        // While the question is open it carries the only "Forget" button.
+        if !form.confirm_forget {
+            let resp = theme::icon_text_button(
+                ui,
+                theme::ButtonKind::Secondary,
+                None,
+                i18n::t(Key::SyncForgetLocalButton),
+                true,
+                true,
+            );
+            describe(ui, &resp, i18n::t(Key::SyncForgetLocal));
+            if resp.clicked() {
+                form.ask_forget();
+            }
+        }
+    });
+    if form.confirm_forget {
+        match confirm(
+            ui,
+            &mut form.focus_cancel,
+            i18n::t(Key::SyncForgetLocalAsk),
+            i18n::t(Key::SyncForgetLocalButton),
+            |_| {},
+        ) {
+            Some(true) => {
+                form.confirm_forget = false;
+                msgs.push(Msg::SyncSignOut { forget_data: true });
+            }
+            Some(false) => form.confirm_forget = false,
+            None => {}
+        }
+    }
 }
 
 fn field(ui: &mut egui::Ui, label: &str, buf: &mut String) -> egui::Response {
@@ -1018,6 +1072,17 @@ mod tests {
             !f.forget_data,
             "a new question does not remember the last tick"
         );
+    }
+
+    #[test]
+    fn the_forget_question_closes_the_others_and_starts_on_cancel() {
+        let mut f = SyncForm::default();
+        f.ask_regenerate();
+        f.ask_forget();
+        assert!(f.confirm_forget && f.focus_cancel);
+        assert!(!f.confirm_regenerate);
+        f.ask_sign_out();
+        assert!(!f.confirm_forget, "one question at a time");
     }
 
     #[test]

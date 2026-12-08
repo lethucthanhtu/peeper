@@ -607,7 +607,9 @@ pub enum Msg {
     /// once that device has shown it.
     SyncRefreshDevices,
     /// The user signed out. Local cameras and settings stay as they are. With `forget_data` this
-    /// PC's sync keys, device id and device secret are deleted too.
+    /// PC's sync keys, device id and device secret are deleted too. Without an account (signed
+    /// out, or cloud sync turned off) only `forget_data` does anything: the local cleanup, which
+    /// sends no request.
     SyncSignOut {
         forget_data: bool,
     },
@@ -973,6 +975,9 @@ pub enum Effect {
     SyncSignOut {
         forget_data: bool,
     },
+    /// Deletes this PC's sync keys, device id and device secret without an account. Sends no
+    /// request, so it also runs while cloud sync is turned off.
+    SyncForgetLocal,
     SaveConfig,
     SaveLayout,
     WriteImportDone(ImportDone),
@@ -3021,7 +3026,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SyncRefreshDevices => refresh_key_view(&state.sync),
         Msg::SyncSignOut { forget_data } => {
             if state.sync.account.is_none() {
-                return Vec::new();
+                return if forget_data {
+                    vec![Effect::SyncForgetLocal]
+                } else {
+                    Vec::new()
+                };
             }
             state.sync.sign_out();
             vec![Effect::SyncSignOut { forget_data }]
@@ -5205,7 +5214,14 @@ mod tests {
             update(&mut st, Msg::SyncSignOut { forget_data: false }).as_slice(),
             [Effect::SyncSignOut { forget_data: false }]
         ));
-        assert!(update(&mut st, Msg::SyncSignOut { forget_data: true }).is_empty());
+        assert!(update(&mut st, Msg::SyncSignOut { forget_data: false }).is_empty());
+        assert!(
+            matches!(
+                update(&mut st, Msg::SyncSignOut { forget_data: true }).as_slice(),
+                [Effect::SyncForgetLocal]
+            ),
+            "signed out, forget only cleans up this PC"
+        );
         update(&mut st, Msg::SyncFinished(Ok(SyncReport::KeysOnly)));
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SignedOut);
         assert!(update(&mut st, Msg::SyncNow).is_empty());

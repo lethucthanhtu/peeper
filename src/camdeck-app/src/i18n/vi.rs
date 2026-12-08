@@ -1294,6 +1294,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncForgetDataHint => {
             "Xoá khoá đồng bộ của máy này. Để kết nối lại, bạn cần thiết bị khác duyệt hoặc mã khôi phục."
         }
+        Key::SyncForgetLocal => "Xoá dữ liệu đồng bộ trên thiết bị này",
+        Key::SyncForgetLocalAsk => {
+            "Xoá khoá đồng bộ và mã thiết bị của máy này? Camera và cài đặt vẫn giữ nguyên. Không gửi gì đi."
+        }
+        Key::SyncForgetLocalButton => "Xoá",
         Key::SyncSignInGoogle => "Đăng nhập bằng Google",
         Key::SyncSignInBrowserHint => {
             "Mở trình duyệt của bạn. Peeper không bao giờ thấy mật khẩu Google của bạn."
