@@ -9789,6 +9789,26 @@ mod tests {
     }
 
     #[test]
+    fn the_lead_in_reaches_back_into_an_adjacent_or_overlapping_segment_only() {
+        use crate::ui::playback::event_target;
+        // Touching, 1 s apart and overlapping segments are one recording.
+        for (segs, end) in [
+            ([(1000, 2000), (2000, 3000)], 3000),
+            ([(1000, 2000), (2001, 3000)], 3000),
+            // Overlap: the first segment holding the event gives the end.
+            ([(1000, 2100), (2000, 3000)], 2100),
+        ] {
+            assert_eq!(event_target(&segs, 2002), Some((1997, end)), "{segs:?}");
+        }
+        // A gap larger than the tolerance stops the lead-in at the event's own segment.
+        let far = [(1000, 2000), (2100, 3000)];
+        assert_eq!(event_target(&far, 2102), Some((2100, 3000)));
+        // A chain of adjacent segments is one recording, but the lead-in is still 5 s.
+        let chain = [(1000, 1003), (1003, 1006), (1006, 1100)];
+        assert_eq!(event_target(&chain, 1007), Some((1002, 1100)));
+    }
+
+    #[test]
     fn an_alarm_arriving_after_the_list_plays_at_once() {
         let id = DeviceId::lan("a");
         let mut st = state_with(&id);
