@@ -305,6 +305,10 @@ pub struct PtzCaps {
     /// Tap a point of the picture to turn the camera towards it (v1.2).
     #[serde(default, rename = "tapToPoint", skip_serializing_if = "is_false")]
     pub tap_to_point: bool,
+    /// `ptz.presets.list` answers with names, read-only: without `presets` the presets cannot
+    /// be gone to or changed (v1.3, ADR-0059).
+    #[serde(default, rename = "presetNames", skip_serializing_if = "is_false")]
+    pub preset_names: bool,
 }
 
 /// Audio capabilities [reserved].

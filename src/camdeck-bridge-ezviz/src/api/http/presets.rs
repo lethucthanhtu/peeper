@@ -1,10 +1,11 @@
-//! Cloud presets (`api/device/preset/list`, `update` and `config`), behind the
-//! opt-in gate `HttpApi::with_cloud_presets` (`CAMDECK_EZVIZ_CLOUD_PRESETS=1`).
+//! Cloud presets (`api/device/preset/list`, `update` and `config`).
 //!
-//! UNVERIFIED. Both paths and their form fields come from static reverse engineering of
-//! EZVIZ Studio (`docs/recon/ezviz-live-quality-light-presets.md` section 3); no live account has
-//! answered them yet, so the reply envelope is read tolerantly and the gate is off by default.
-//! Names are read and written, and the camera can be sent to or cleared from a saved preset
+//! The list is read-only, verified against a live account (`docs/recon/ezviz-preset-names.md`)
+//! and always on. Rename, goto and clear write to the cloud or move the camera; their paths
+//! and form fields come from static reverse engineering of EZVIZ Studio
+//! (`docs/recon/ezviz-live-quality-light-presets.md` section 3), are UNVERIFIED and stay behind
+//! the opt-in gate `HttpApi::with_cloud_presets` (`CAMDECK_EZVIZ_CLOUD_PRESETS=1`), off by
+//! default. Names are read and written, and the camera can be sent to or cleared from a saved preset
 //! (`config` with `GOTO_PRESET` / `CLE_PRESET`). Saving a new position stays `NotSupported`:
 //! `api/device/preset/set` returns no documented index. A picture URL in the reply is never kept or logged, nor is a serial.
 
@@ -31,17 +32,13 @@ pub(crate) const NAME_MAX_CHARS: usize = 64;
 
 impl HttpApi {
     /// `POST /api/device/preset/list`, form `sessionId, channelNo, subSerial, clientType,
-    /// clientVersion`. The method is a guess: Studio's format strings are form bodies and every
-    /// other legacy `api/device/*` call of this client is a form POST (`queryStorageStatus`,
-    /// `sysOper`), so a form POST is used until a capture says otherwise.
+    /// clientVersion`. Read-only and not gated: a live check (2026-12-08) confirmed the form
+    /// POST and the `{"resultCode": "0", "data": [...]}` reply.
     pub(super) async fn presets_impl(
         &self,
         session: &Session,
         serial: &str,
     ) -> Result<Vec<CloudPreset>, ApiError> {
-        if !self.cloud_presets {
-            return Err(ApiError::NotSupported);
-        }
         check_serial(serial)?;
         let host = Self::session_host(session)?;
         let rb = self

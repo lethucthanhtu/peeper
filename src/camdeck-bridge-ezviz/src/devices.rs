@@ -49,6 +49,8 @@ pub fn to_wire(account_id: &str, d: &CloudDevice, sd_card: Option<bool>) -> Wire
                 continuous: true,
                 presets: d.presets,
                 tap_to_point: d.tap_to_point,
+                // The cloud list is read-only and on by default (ADR-0059, verified live).
+                preset_names: true,
                 ..PtzCaps::default()
             }),
             live: Some(DeviceLiveCaps {
@@ -358,6 +360,7 @@ mod tests {
         assert_eq!(w.wifi_signal, Some(64));
         let ptz = w.capabilities.ptz.expect("ptz caps");
         assert!(ptz.continuous && ptz.presets && ptz.tap_to_point);
+        assert!(ptz.preset_names, "the read-only name list is on by default");
         assert!(!w.capabilities.snapshot);
         let live = w.capabilities.live.expect("live caps");
         let names: Vec<&str> = live.streams.iter().map(|s| s.name.as_str()).collect();
@@ -431,6 +434,10 @@ mod tests {
         };
         let ptz = to_wire("a", &d, None).capabilities.ptz.unwrap();
         assert!(ptz.continuous && !ptz.presets);
+        assert!(
+            ptz.preset_names,
+            "names stay readable when writes are gated"
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -257,6 +257,7 @@ MUST ignore a flag it does not know, so a later MINOR can add more.
 | `audio.listen` / `audio.talk` | bool | as in 1.1 | — |
 | `events` | object | as in 1.1 | — |
 | `ptz.presets` / `ptz.tapToPoint` | bool | presets as in 1.0; `tapToPoint`: the camera can centre on a point of the picture | — |
+| `ptz.presetNames` | bool | 1.3, additive: `ptz.presets.list` answers with the camera's preset names, read-only. Without `presets` the core MUST NOT call goto, set, rename or remove (ADR-0059) | — |
 | `playback.sd` / `playback.cloud` | bool | as in 1.0 | — |
 | `playback.sdCard` | bool, optional | additive (ADR-0049) | `true` card read, `false` no card, absent unknown |
 | `privacy` | bool | lens cover / privacy mode | `privacy` |
@@ -419,7 +420,7 @@ can connect again and write a new codec config record first. Records: `[u32 len 
 | `ptz.move` | `{ deviceId, pan, tilt, zoom, timeoutMs }` → `null`. Velocities in `[-1,1]`. The bridge MUST stop the motion after `timeoutMs` (default 1000) without a new `ptz.move` ([bridge §2.6]). | [v1] |
 | `ptz.stop` | `{ deviceId }` → `null` | [v1] |
 | `ptz.point` | `{ deviceId, x, y }` → `null`. Normalized image coordinates in `[0, 1]` (`(0, 0)` top-left, `(1, 1)` bottom-right). Gated on `ptz.tapToPoint`. | [v1] (1.2) |
-| `ptz.presets.list` | `{ deviceId }` → `{ presets: [{ id, name }] }` | [v1] |
+| `ptz.presets.list` | `{ deviceId }` → `{ presets: [{ id, name }] }`. Allowed when the device has `ptz.presets` or `ptz.presetNames`. | [v1] |
 | `ptz.presets.goto` | `{ deviceId, presetId }` → `null` | [v1] |
 | `ptz.presets.set` | `{ deviceId, presetId?, name? }` → `{ presetId }`. Saves the current camera position as a preset. Optional: bridges that do not support it answer −32010. | [v1] (optional) |
 | `ptz.presets.remove` | `{ deviceId, presetId }` → `null`. Deletes a saved preset. Optional: bridges that do not support it answer −32010. | [v1] (optional) |
@@ -702,7 +703,7 @@ When EZVIZ asks for a second factor, `login.submit` returns a second `user_input
 
 **PTZ.** `ptz.move` follows §8 and keeps the safety rule: `timeoutMs` defaults to 1000 and is clamped to 100..=10000. The bridge sends the stop command itself when the timer ends. `ptz.stop` stops at once. The vector's dominant axis picks the direction, and its magnitude maps to EZVIZ speed 1..=10 (pyezvizapi's range). `ptz.point` sends `PUT /v3/iot-feature/action/{SERIAL}/Video_1/1/PTZManualCtrl/CtrlPTZ3DPosition` with `positionPoint: { x, y }` in `0.0..=1.0` for cameras that advertise `ptz.tapToPoint`.
 
-**Presets.** The bridge implements the preset methods, so `initialize` reports `presets: true`, but no public source documents a cloud preset endpoint. With the real cloud every device therefore reports `ptz.presets: false`, and the preset methods return `NOT_SUPPORTED`. Only `--fake` fixtures have presets.
+**Presets.** The bridge implements the preset methods, so `initialize` reports `presets: true`. With the real cloud every PTZ device reports `ptz.presetNames: true`: `ptz.presets.list` reads the names from the cloud's preset list, a read-only call checked live under Q-13 (`docs/recon/ezviz-preset-names.md`). Names are stripped of control and bidi characters and capped at 64 characters. Goto, set, rename and remove stay unverified, so devices report `ptz.presets: false` and those methods return `NOT_SUPPORTED` unless the developer env flag turns them on. `--fake` fixtures have full presets.
 
 **Audio.** The helper's PS stream carries G.711 or AAC audio next to the video. The bridge reports `audio: { listen: true, talk: false }` for every camera, because the EZVIZ device list has no audio flag. Audio records use the same PTS clock as video (§7.3). Talk is not offered: the H8c has no documented LAN backchannel (`docs/recon/ezviz-talk.md`).
 

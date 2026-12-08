@@ -125,7 +125,7 @@ fn capabilities() -> Value {
         "account": {"loginFlows": [LOGIN_FLOW], "multiAccount": true},
         "devices": {"list": true, "changeNotifications": true},
         "live": {"kinds": ["pipe"]},
-        "ptz": {"continuous": true, "presets": true, "tapToPoint": true},
+        "ptz": {"continuous": true, "presets": true, "presetNames": true, "tapToPoint": true},
         "snapshot": false,
         "audio": {"listen": true, "talk": false},
         // Cloud recordings are listed; a camera reports `cloud` only with a cloud plan.
@@ -247,7 +247,7 @@ async fn call(ctx: &Ezviz, method: &str, params: Value) -> Result<Value, RpcErro
         }
         m::PTZ_PRESETS_LIST => {
             let p: DeviceIdParams = parse(method, params)?;
-            let serial = preset_device(ctx, &p.device_id).await?;
+            let serial = preset_list_device(ctx, &p.device_id).await?;
             let presets = ctx
                 .accounts
                 .presets(&serial)
@@ -418,6 +418,16 @@ async fn control_device(
 async fn preset_device(ctx: &Ezviz, device_id: &str) -> Result<String, RpcError> {
     let (serial, caps) = ptz_device(ctx, device_id).await?;
     if caps.presets {
+        Ok(serial)
+    } else {
+        Err(not_supported("ptz presets"))
+    }
+}
+
+/// Like [`preset_device`], but a camera whose preset names are only readable passes too.
+async fn preset_list_device(ctx: &Ezviz, device_id: &str) -> Result<String, RpcError> {
+    let (serial, caps) = ptz_device(ctx, device_id).await?;
+    if caps.presets || caps.preset_names {
         Ok(serial)
     } else {
         Err(not_supported("ptz presets"))

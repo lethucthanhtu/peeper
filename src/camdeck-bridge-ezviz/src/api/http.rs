@@ -89,7 +89,8 @@ const COMMON_HEADERS: [(&str, &str); 10] = [
     ("lang", "en"),
 ];
 
-/// Environment variable that turns the unverified cloud preset list, rename, goto and clear on.
+/// Environment variable that turns the unverified cloud preset rename, goto and clear on (the
+/// read-only list is always on).
 pub const CLOUD_PRESETS_ENV: &str = "CAMDECK_EZVIZ_CLOUD_PRESETS";
 
 /// Whether the value of [`CLOUD_PRESETS_ENV`] switches the gate on: only `1` or `true`.
@@ -135,7 +136,7 @@ impl HttpApi {
         Ok(api.with_cloud_presets(cloud_presets_flag(flag.as_deref())))
     }
 
-    /// Turns the unverified legacy cloud preset list, rename, goto and clear on or off
+    /// Turns the unverified legacy cloud preset rename, goto and clear on or off
     /// (default off). On, a camera with PTZ reports `presets` so the host can list, rename,
     /// move to and remove them; saving a new position stays unsupported either way.
     #[must_use]
@@ -1045,7 +1046,7 @@ impl CloudApi for HttpApi {
         Box::pin(self.ptz_point_impl(s, serial, x, y))
     }
 
-    /// Gated (`with_cloud_presets`): `NotSupported` and no request while the gate is off.
+    /// Read-only and always on (verified live, `docs/recon/ezviz-preset-names.md`).
     fn presets<'a>(
         &'a self,
         s: &'a Session,

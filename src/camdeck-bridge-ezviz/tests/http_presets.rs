@@ -1,5 +1,5 @@
 //! Cloud preset list, rename, goto and clear (`api/device/preset/*`) of `HttpApi` against a wiremock server.
-//! The calls are opt-in: with the gate off they send nothing. Fake credentials, fake serials
+//! The list is always on; rename, goto and clear are opt-in and send nothing with the gate off. Fake credentials, fake serials
 //! and fake picture URLs only; nothing here contacts an EZVIZ host.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test code")]
@@ -95,27 +95,35 @@ fn preset(index: u32, name: &str) -> CloudPreset {
 }
 
 #[tokio::test]
-async fn gate_off_list_and_rename_are_not_supported_and_send_nothing() {
+async fn gate_off_rename_is_not_supported_and_sends_nothing_but_the_list_is_read() {
     let server = MockServer::start().await;
-    mount_json(&server, LIST, json!({"resultCode": "0"})).await;
+    mount_json(&server, LIST, serde_json::from_str(FIXTURE).unwrap()).await;
     mount_json(&server, UPDATE, json!({"resultCode": "0"})).await;
     let api = gated(&server, false);
 
-    let err = expect_err(api.presets(&session(), "FAKE00001").await);
-    assert!(matches!(err, ApiError::NotSupported));
     let err = expect_err(api.rename_preset(&session(), "FAKE00001", 1, "Gate").await);
     assert!(matches!(err, ApiError::NotSupported));
-
     assert!(server.received_requests().await.unwrap().is_empty());
+
+    // The read-only list is verified live and not gated.
+    assert!(
+        !api.presets(&session(), "FAKE00001")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let sent = server.received_requests().await.unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].url.path(), LIST);
 }
 
 #[tokio::test]
-async fn the_gate_is_off_unless_asked_for() {
+async fn the_write_gate_is_off_unless_asked_for() {
     install_crypto_provider();
     let server = MockServer::start().await;
     let api = HttpApi::with_base_url(&server.uri()).unwrap();
     assert!(!api.cloud_presets_enabled());
-    let err = expect_err(api.presets(&session(), "FAKE00001").await);
+    let err = expect_err(api.goto_preset(&session(), "FAKE00001", 1).await);
     assert!(matches!(err, ApiError::NotSupported));
     assert!(server.received_requests().await.unwrap().is_empty());
 }

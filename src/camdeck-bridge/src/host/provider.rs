@@ -1065,6 +1065,7 @@ fn map_caps(d: &WireDevice) -> Capabilities {
             absolute: p.absolute,
             relative: p.relative,
             tap_to_point: p.tap_to_point,
+            preset_names: p.preset_names,
         }),
         snapshot: c.snapshot.then_some(SnapshotCaps { device_side: true }),
         audio: c.audio.as_ref().map(|a| AudioCaps {
