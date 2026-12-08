@@ -624,7 +624,28 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecode => "Decoding",
         Key::SettingsDecodeAuto => "Auto",
         Key::SettingsDecodeCpu => "CPU",
-        Key::SettingsDecodeTooltip => "Auto prefers GPU; switch to CPU if video glitches.",
+        Key::SettingsDecodeTooltip => {
+            "Auto uses the GPU when it can, otherwise the CPU. GPU always tries the GPU. CPU never uses it."
+        }
+        Key::SettingsDecodeGpu => "GPU",
+        Key::SettingsDecodeAdapter => "Decoding GPU",
+        Key::SettingsDecodeAdapterDefault => "System default",
+        Key::SettingsDecodeAdapterMissing => "Chosen GPU not found, using {name}",
+        Key::DecodeNowGpuAll => "Now: GPU ({adapter}) on all {n} cameras",
+        Key::DecodeNowGpuOne => "Now: GPU ({adapter}) on 1 camera",
+        Key::DecodeNowMixed => {
+            "Now: GPU ({adapter}) on {gpu} of {total} cameras; {cpu} on CPU: {reason}"
+        }
+        Key::DecodeNowCpu => "Now: CPU ({reason})",
+        Key::DecodeNowNone => "Now: no camera is playing",
+        Key::DecodeReasonModeCpu => "Decoding is set to CPU",
+        Key::DecodeReasonEnvOverride => "forced by CAMDECK_DECODE",
+        Key::DecodeReasonNoHardwareGpu => "no hardware GPU found",
+        Key::DecodeReasonSoftwareAdapter => "the graphics adapter is software only",
+        Key::DecodeReasonUnsupported => "{what} not supported by this GPU",
+        Key::DecodeReasonOpenFailed => "the GPU decoder could not start",
+        Key::DecodeReasonNoFirstFrame => "the GPU decoder showed no picture",
+        Key::DecodeReasonDeviceLost => "the GPU stopped responding",
         Key::SettingsSharperZoom => "Sharper zoom",
         Key::SettingsSharperZoomAuto => "Auto",
         Key::SettingsSharperZoomOff => "Off",
