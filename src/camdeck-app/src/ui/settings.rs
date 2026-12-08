@@ -152,6 +152,8 @@ pub struct SettingsState {
     pick: PickSlot,
     /// The Claude Desktop extension and the program that opens it; tests swap in a fake.
     desktop: mcp_connect::DesktopInstall,
+    /// The sign-in form of the Peeper account group (ADR-0061).
+    pub sync: super::sync_settings::SyncForm,
     pub pad: super::pad_settings::PadPanel,
     pub shortcuts: super::shortcut_settings::ShortcutPanel,
     /// Whether local detection works, copied from the grid each frame.
@@ -535,7 +537,7 @@ pub fn show_body(
                                     msgs.extend(startup_section(ui, state));
                                 }
                                 SettingsSection::Accounts => {
-                                    accounts_section(ui, &mut msgs);
+                                    accounts_section(ui, state, &mut mem.sync, &mut msgs);
                                 }
                                 SettingsSection::Mcp => {
                                     mcp_section(ui, state, dialogs, &mem.desktop, &mut msgs);
@@ -1081,7 +1083,14 @@ fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
 
 /// The Accounts & bridges section: where the vendor accounts and bridges are managed. The manager
 /// itself is its own dialog because it runs logins and needs the live cloud state.
-fn accounts_section(ui: &mut egui::Ui, msgs: &mut Vec<Msg>) {
+fn accounts_section(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    form: &mut super::sync_settings::SyncForm,
+    msgs: &mut Vec<Msg>,
+) {
+    msgs.extend(super::sync_settings::show(ui, state, form));
+    ui.add_space(space::MD);
     theme::settings_group(ui, |ui| {
         theme::settings_row(
             ui,
@@ -1788,6 +1797,91 @@ mod tests {
         let painted = paint_section(&state, SettingsSection::Accounts);
         let _ = text_rect(&painted, i18n::t(Key::SettingsAdvancedBridges));
         let _ = text_rect(&painted, i18n::t(Key::SettingsAdvancedManage));
+    }
+
+    #[test]
+    fn the_accounts_section_says_sign_in_is_not_available_in_this_build() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (state, _home) = empty_state();
+        let painted = paint_section(&state, SettingsSection::Accounts);
+        let _ = text_rect(&painted, i18n::t(Key::SyncAccount));
+        let _ = text_rect(&painted, i18n::t(Key::SyncUnavailableHint));
+        assert!(
+            painted
+                .texts
+                .iter()
+                .all(|(t, _)| t != i18n::t(Key::SyncSignIn)),
+            "no sign-in form without a service"
+        );
+    }
+
+    #[test]
+    fn the_accounts_section_offers_the_sign_in_form_when_sync_is_available() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        state.sync.available = true;
+        let painted = paint_section(&state, SettingsSection::Accounts);
+        let email = text_rect(&painted, i18n::t(Key::SyncEmail));
+        let password = text_rect(&painted, i18n::t(Key::SyncPassword));
+        let button = text_rect(&painted, i18n::t(Key::SyncSignIn));
+        assert!(email.top() < password.top() && password.top() < button.top());
+    }
+
+    #[test]
+    fn a_signed_in_account_shows_what_came_down_and_sync_now() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        state.sync.available = true;
+        state.sync.restored(
+            true,
+            Some(crate::sync_flow::Account {
+                email: "a@b.c".into(),
+            }),
+        );
+        state.sync.preview = Some(crate::sync_flow::Preview {
+            cameras: 2,
+            accounts: 1,
+            preferences: 6,
+        });
+        state
+            .sync
+            .finished(Ok(crate::sync_flow::SyncReport::default()));
+        let painted = paint_section(&state, SettingsSection::Accounts);
+        let _ = text_rect(&painted, &i18n::sync_signed_in_as("a@b.c"));
+        let _ = text_rect(&painted, i18n::t(Key::SyncPreviewTitle));
+        let _ = text_rect(&painted, &i18n::sync_preview_counts(2, 1, 6));
+        let _ = text_rect(&painted, i18n::t(Key::SyncStatusUpToDate));
+        let _ = text_rect(&painted, i18n::t(Key::SyncNow));
+        let _ = text_rect(&painted, i18n::t(Key::SyncSignOut));
+    }
+
+    #[test]
+    fn a_failed_sync_shows_the_reason_and_try_again_in_place_of_sync_now() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        state.sync.restored(
+            true,
+            Some(crate::sync_flow::Account {
+                email: "a@b.c".into(),
+            }),
+        );
+        state
+            .sync
+            .finished(Err(crate::sync_flow::SyncError::Network));
+        let painted = paint_section(&state, SettingsSection::Accounts);
+        let _ = text_rect(&painted, i18n::t(Key::SyncErrorNetwork));
+        let _ = text_rect(&painted, i18n::t(Key::SyncRetry));
+        assert!(
+            painted
+                .texts
+                .iter()
+                .all(|(t, _)| t != i18n::t(Key::SyncNow)),
+            "Try again replaces Sync now"
+        );
     }
 
     #[test]

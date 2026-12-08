@@ -43,6 +43,7 @@ pub mod single_instance;
 #[allow(unsafe_code)]
 pub mod snap_layouts;
 pub mod state;
+pub mod sync_flow;
 pub mod talk;
 pub mod tray;
 pub mod ui;

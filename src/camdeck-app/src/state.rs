@@ -33,6 +33,7 @@ use crate::detection_area::{AreaMsg, AreaOut};
 use crate::maintenance::{MaintMsg, MaintOut};
 
 use crate::quick::{QuickMsg, QuickOut};
+use crate::sync_flow::{Account, Preview, SyncError, SyncFlow, SyncReport};
 use crate::update::{CheckOutcome, Release, UpdateError};
 
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
@@ -536,6 +537,27 @@ pub enum Msg {
     SetAutoUpdates(bool),
     /// Turn the background download of a found update on or off.
     SetAutoDownload(bool),
+    /// The app is up: asks the sync service for a signed-in account (ADR-0061).
+    SyncStart,
+    /// The service answered [`Msg::SyncStart`]: whether this build has sync, and the account a
+    /// previous run left signed in. A left-over account syncs at once.
+    SyncRestored {
+        available: bool,
+        account: Option<Account>,
+    },
+    /// The user submitted the sign-in form. The password is not kept in the state.
+    SyncSignIn {
+        email: String,
+        password: SecretString,
+    },
+    /// Sign-in finished: the account and what the first sync will bring down.
+    SyncSignedIn(Result<(Account, Preview), SyncError>),
+    /// "Sync now" or "Try again".
+    SyncNow,
+    /// A sync finished.
+    SyncFinished(Result<SyncReport, SyncError>),
+    /// The user signed out. Local cameras and settings stay as they are.
+    SyncSignOut,
     /// The user pressed "Check for updates".
     CheckForUpdates,
     /// The update ticker (at start and every 30 minutes) with the current unix time: runs the
@@ -813,6 +835,17 @@ pub enum PtzObservation {
 /// Work for the composition root. Not `PartialEq`: it can carry secrets.
 #[derive(Debug)]
 pub enum Effect {
+    /// Asks the sync service for a left-over session; answers with [`Msg::SyncRestored`].
+    SyncRestore,
+    /// Signs in, unlocks and previews; answers with [`Msg::SyncSignedIn`].
+    SyncSignIn {
+        email: String,
+        password: SecretString,
+    },
+    /// Syncs the account; answers with [`Msg::SyncFinished`].
+    SyncRun(Account),
+    /// Forgets the session.
+    SyncSignOut,
     SaveConfig,
     SaveLayout,
     WriteImportDone(ImportDone),
@@ -1062,6 +1095,8 @@ pub struct AppState {
     pub names: crate::names::NameBook,
     /// The update check shown in the About dialog.
     pub update: UpdateStatus,
+    /// Sign-in and sync (ADR-0061).
+    pub sync: SyncFlow,
     /// How many AI agents are connected through `peeper-mcp` right now (ADR-0038). The app sets it each frame.
     pub mcp_agents: usize,
     /// How the HTTP helper is doing, for the connect panel. The app sets it each frame.
@@ -1201,6 +1236,7 @@ impl AppState {
             notifications: NotificationCenter::default(),
             names: Default::default(),
             update: UpdateStatus::Idle,
+            sync: SyncFlow::default(),
             mcp_agents: 0,
             mcp_http_status: crate::mcp_http::HttpStatus::Off,
             mcp_http_epoch: 0,
@@ -2461,6 +2497,42 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.settings.updates.auto_download = on;
             vec![Effect::SaveConfig]
+        }
+        Msg::SyncStart => vec![Effect::SyncRestore],
+        Msg::SyncRestored { available, account } => state
+            .sync
+            .restored(available, account)
+            .map(|a| vec![Effect::SyncRun(a)])
+            .unwrap_or_default(),
+        Msg::SyncSignIn { email, password } => {
+            let email = email.trim().to_owned();
+            if state.sync.begin_sign_in(&email) {
+                vec![Effect::SyncSignIn { email, password }]
+            } else {
+                Vec::new()
+            }
+        }
+        // Signing in is followed by the first sync without another click.
+        Msg::SyncSignedIn(result) => state
+            .sync
+            .signed_in(result)
+            .map(|a| vec![Effect::SyncRun(a)])
+            .unwrap_or_default(),
+        Msg::SyncNow => state
+            .sync
+            .begin_sync()
+            .map(|a| vec![Effect::SyncRun(a)])
+            .unwrap_or_default(),
+        Msg::SyncFinished(result) => {
+            state.sync.finished(result);
+            Vec::new()
+        }
+        Msg::SyncSignOut => {
+            if state.sync.account.is_none() {
+                return Vec::new();
+            }
+            state.sync.sign_out();
+            vec![Effect::SyncSignOut]
         }
         Msg::CheckForUpdates => {
             if busy(&state.update) {
@@ -3959,6 +4031,137 @@ mod tests {
             "192.0.2.10",
         ));
         AppState::new(&dir, &cfg, Layout::default())
+    }
+
+    fn plain_state() -> AppState {
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        AppState::new(&dir, &Config::default(), Layout::default())
+    }
+
+    fn sync_account() -> Account {
+        Account {
+            email: "a@b.c".into(),
+        }
+    }
+
+    fn signed_in_state() -> AppState {
+        let mut st = plain_state();
+        update(
+            &mut st,
+            Msg::SyncRestored {
+                available: true,
+                account: Some(sync_account()),
+            },
+        );
+        st
+    }
+
+    #[test]
+    fn the_app_start_asks_the_service_and_a_left_over_account_syncs_at_once() {
+        let mut st = plain_state();
+        assert!(matches!(
+            update(&mut st, Msg::SyncStart).as_slice(),
+            [Effect::SyncRestore]
+        ));
+        let fx = update(
+            &mut st,
+            Msg::SyncRestored {
+                available: true,
+                account: Some(sync_account()),
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SyncRun(a)] if *a == sync_account()));
+        assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::Syncing);
+    }
+
+    #[test]
+    fn a_build_without_sync_does_nothing_on_start() {
+        let mut st = plain_state();
+        let fx = update(
+            &mut st,
+            Msg::SyncRestored {
+                available: false,
+                account: None,
+            },
+        );
+        assert!(fx.is_empty());
+        assert!(!st.sync.available);
+    }
+
+    #[test]
+    fn signing_in_syncs_without_another_click() {
+        let mut st = plain_state();
+        update(
+            &mut st,
+            Msg::SyncRestored {
+                available: true,
+                account: None,
+            },
+        );
+        let fx = update(
+            &mut st,
+            Msg::SyncSignIn {
+                email: " a@b.c ".into(),
+                password: SecretString::from("pw".to_owned()),
+            },
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SyncSignIn { email, .. }] if email == "a@b.c"
+        ));
+        assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SigningIn);
+        let preview = Preview {
+            cameras: 2,
+            accounts: 1,
+            preferences: 6,
+        };
+        let fx = update(&mut st, Msg::SyncSignedIn(Ok((sync_account(), preview))));
+        assert!(matches!(fx.as_slice(), [Effect::SyncRun(_)]));
+        assert_eq!(st.sync.preview, Some(preview));
+        let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
+        assert!(fx.is_empty());
+        assert!(matches!(
+            st.sync.status,
+            crate::sync_flow::SyncStatus::UpToDate(_)
+        ));
+    }
+
+    #[test]
+    fn a_second_sign_in_while_busy_or_signed_in_is_ignored() {
+        let mut st = signed_in_state();
+        let again = Msg::SyncSignIn {
+            email: "a@b.c".into(),
+            password: SecretString::from("pw".to_owned()),
+        };
+        assert!(update(&mut st, again).is_empty());
+    }
+
+    #[test]
+    fn a_failed_sync_is_retried_with_sync_now_and_never_twice_at_once() {
+        let mut st = signed_in_state();
+        update(&mut st, Msg::SyncFinished(Err(SyncError::Network)));
+        assert_eq!(
+            st.sync.status,
+            crate::sync_flow::SyncStatus::Failed(SyncError::Network)
+        );
+        assert!(matches!(
+            update(&mut st, Msg::SyncNow).as_slice(),
+            [Effect::SyncRun(_)]
+        ));
+        assert!(update(&mut st, Msg::SyncNow).is_empty(), "already syncing");
+    }
+
+    #[test]
+    fn signing_out_forgets_the_account_and_a_late_result_is_dropped() {
+        let mut st = signed_in_state();
+        assert!(matches!(
+            update(&mut st, Msg::SyncSignOut).as_slice(),
+            [Effect::SyncSignOut]
+        ));
+        assert!(update(&mut st, Msg::SyncSignOut).is_empty());
+        update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
+        assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SignedOut);
+        assert!(update(&mut st, Msg::SyncNow).is_empty());
     }
 
     fn schedule_at_07(id: &DeviceId, st: &mut AppState) {

@@ -1124,5 +1124,32 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AboutBuiltWith => "Xây dựng với",
         Key::AboutFooterPrivacy => "© 2026 Peeper. Mọi hình ảnh ở lại trên máy của bạn.",
         Key::AboutLicenseShort => "Giấy phép",
+        Key::SyncAccount => "Tài khoản Peeper",
+        Key::SyncAccountHint => "Đăng nhập một lần, camera và cài đặt của bạn tự động về máy.",
+        Key::SyncUnavailableHint => "Phiên bản này chưa có đăng nhập. Mọi thứ vẫn ở trên máy này.",
+        Key::SyncEmail => "E-mail",
+        Key::SyncPassword => "Mật khẩu",
+        Key::SyncSignIn => "Đăng nhập",
+        Key::SyncSignOut => "Đăng xuất",
+        Key::SyncNow => "Đồng bộ ngay",
+        Key::SyncRetry => "Thử lại",
+        Key::SyncStatusUnavailable => "Chưa có",
+        Key::SyncStatusSignedOut => "Chưa đăng nhập",
+        Key::SyncStatusSigningIn => "Đang đăng nhập…",
+        Key::SyncStatusSyncing => "Đang đồng bộ…",
+        Key::SyncStatusUpToDate => "Đã cập nhật",
+        Key::SyncStatusFailed => "Đồng bộ lỗi",
+        Key::SyncSignedInAs => "Đã đăng nhập: {email}",
+        Key::SyncErrorBadCredentials => "E-mail hoặc mật khẩu chưa đúng. Kiểm tra rồi thử lại.",
+        Key::SyncErrorNetwork => {
+            "Peeper không kết nối được dịch vụ đồng bộ. Kiểm tra mạng rồi thử lại."
+        }
+        Key::SyncErrorKey => "Không mở khoá được dữ liệu đồng bộ trên máy này.",
+        Key::SyncErrorUnavailable => "Phiên bản này chưa có đăng nhập.",
+        Key::SyncPreviewTitle => "Đã tải về khi bạn đăng nhập",
+        Key::SyncPreviewCounts => {
+            "Camera: {cameras} · Tài khoản đám mây: {accounts} · Cài đặt: {preferences}"
+        }
+        Key::SyncIndicatorTip => "Đồng bộ: {status}",
     }
 }
