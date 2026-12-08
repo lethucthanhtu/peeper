@@ -19,6 +19,8 @@ pub mod detection_area;
 pub mod eco;
 pub mod gamepad;
 #[allow(unsafe_code)]
+pub mod gl_sharp;
+#[allow(unsafe_code)]
 pub mod gl_upload;
 pub mod i18n;
 pub mod logging;
@@ -43,6 +45,7 @@ pub mod single_instance;
 #[allow(unsafe_code)]
 pub mod snap_layouts;
 pub mod state;
+pub mod sync_flow;
 pub mod talk;
 pub mod tray;
 pub mod ui;

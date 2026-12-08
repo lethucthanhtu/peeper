@@ -41,8 +41,11 @@ pub struct AreaPanel {
     pub assigning: Option<String>,
     /// Suggestion names (lowercased) ignored by the user in this Settings session.
     pub dismissed_suggestions: HashSet<String>,
-    /// One-shot focus restoration after an inline edit, confirmation, tray close or deletion.
+    /// One-shot focus restoration active on the current frame.
     focus_target: Option<FocusTarget>,
+    /// Focus target scheduled by an interaction in the current frame; promoted to `focus_target`
+    /// on the next frame so it never competes with the triggering pointer/key release.
+    next_focus: Option<FocusTarget>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,8 +72,14 @@ pub struct DeleteConfirm {
 enum FocusTarget {
     NewInput,
     Assign(String),
+    AreaByNameAssign(String),
     Rename(String),
     Delete(String),
+    SuggestionIgnore(String),
+    SuggestionAccept(String),
+    CameraRemove { area_id: String, camera: DeviceId },
+    AssignCandidate { area_id: String, camera: DeviceId },
+    AssignDone(String),
 }
 
 impl AreaPanel {
@@ -82,6 +91,12 @@ impl AreaPanel {
         self.confirm_delete = None;
         self.assigning = None;
         self.focus_target = None;
+        self.next_focus = None;
+    }
+
+    fn schedule_focus(&mut self, ctx: &egui::Context, target: FocusTarget) {
+        self.next_focus = Some(target);
+        ctx.request_repaint();
     }
 
     fn has_pending_inline(&self) -> bool {
@@ -182,6 +197,10 @@ fn validate_area_name(
 pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut AreaPanel) -> Vec<Msg> {
     let pal = theme::palette();
     let mut msgs = Vec::new();
+
+    if let Some(target) = panel.next_focus.take() {
+        panel.focus_target = Some(target);
+    }
 
     // Esc cancels any inline edit, delete confirmation or open assign tray without closing the
     // Settings dialog, and restores focus to the trigger control.
@@ -429,8 +448,26 @@ fn suggestions_card(
                             true,
                         );
                         set_a11y_label(ui, &ignore, &ignore_a11y);
+                        if panel.focus_target.as_ref()
+                            == Some(&FocusTarget::SuggestionIgnore(s.name.clone()))
+                        {
+                            panel.focus_target = None;
+                            ignore.request_focus();
+                        }
                         if ignore.clicked() {
                             panel.dismissed_suggestions.insert(s.name.to_lowercase());
+                            let next = suggestions
+                                .get(idx + 1)
+                                .or_else(|| idx.checked_sub(1).and_then(|p| suggestions.get(p)));
+                            panel.schedule_focus(
+                                ui.ctx(),
+                                match next {
+                                    Some(other) => {
+                                        FocusTarget::SuggestionIgnore(other.name.clone())
+                                    }
+                                    None => FocusTarget::NewInput,
+                                },
+                            );
                         }
                         let accept = theme::add_button(
                             ui,
@@ -439,7 +476,25 @@ fn suggestions_card(
                             true,
                         );
                         set_a11y_label(ui, &accept, &accept_a11y);
+                        if panel.focus_target.as_ref()
+                            == Some(&FocusTarget::SuggestionAccept(s.name.clone()))
+                        {
+                            panel.focus_target = None;
+                            accept.request_focus();
+                        }
                         if accept.clicked() {
+                            let next = suggestions
+                                .get(idx + 1)
+                                .or_else(|| idx.checked_sub(1).and_then(|p| suggestions.get(p)));
+                            panel.schedule_focus(
+                                ui.ctx(),
+                                match next {
+                                    Some(other) => {
+                                        FocusTarget::SuggestionAccept(other.name.clone())
+                                    }
+                                    None => FocusTarget::AreaByNameAssign(s.name.clone()),
+                                },
+                            );
                             msgs.push(Msg::AcceptAreaSuggestion {
                                 name: s.name.clone(),
                                 cameras: s.cameras.clone(),
@@ -508,6 +563,8 @@ fn area_card(
                         is_assigning,
                     );
                     if panel.focus_target.as_ref() == Some(&FocusTarget::Assign(summary.id.clone()))
+                        || panel.focus_target.as_ref()
+                            == Some(&FocusTarget::AreaByNameAssign(summary.name.clone()))
                     {
                         panel.focus_target = None;
                         assign_btn.request_focus();
@@ -629,16 +686,37 @@ fn area_card(
                                     delta: 1,
                                 });
                             }
-                            if icons::button_sized(
+                            let remove_btn = icons::button_sized(
                                 ui,
                                 Icon::Close,
                                 &remove_tip,
                                 true,
                                 false,
                                 size::BUTTON_H_SM,
-                            )
-                            .clicked()
+                            );
+                            if panel.focus_target.as_ref()
+                                == Some(&FocusTarget::CameraRemove {
+                                    area_id: summary.id.clone(),
+                                    camera: cam_id.clone(),
+                                })
                             {
+                                panel.focus_target = None;
+                                remove_btn.request_focus();
+                            }
+                            if remove_btn.clicked() {
+                                let next = summary.cameras.get(idx + 1).or_else(|| {
+                                    idx.checked_sub(1).and_then(|p| summary.cameras.get(p))
+                                });
+                                panel.schedule_focus(
+                                    ui.ctx(),
+                                    match next {
+                                        Some(other) => FocusTarget::CameraRemove {
+                                            area_id: summary.id.clone(),
+                                            camera: other.clone(),
+                                        },
+                                        None => FocusTarget::Assign(summary.id.clone()),
+                                    },
+                                );
                                 msgs.push(Msg::AssignCameraToArea {
                                     camera: cam_id.clone(),
                                     area_id: None,
@@ -841,9 +919,13 @@ fn assign_tray(
             );
         },
         |ui| {
-            if theme::add_button(ui, ButtonKind::Ghost, i18n::t(Key::AreasAssignDone), true)
-                .clicked()
-            {
+            let done_btn =
+                theme::add_button(ui, ButtonKind::Ghost, i18n::t(Key::AreasAssignDone), true);
+            if panel.focus_target.as_ref() == Some(&FocusTarget::AssignDone(summary.id.clone())) {
+                panel.focus_target = None;
+                done_btn.request_focus();
+            }
+            if done_btn.clicked() {
                 panel.assigning = None;
                 panel.focus_target = Some(FocusTarget::Assign(summary.id.clone()));
             }
@@ -860,7 +942,7 @@ fn assign_tray(
         return;
     }
 
-    for cam_id in candidates {
+    for (cand_idx, cam_id) in candidates.iter().enumerate() {
         let cam_name = label_of(cam_id);
         let current_area = state.area_of(cam_id);
         let subtitle = match current_area {
@@ -896,9 +978,31 @@ fn assign_tray(
                 |ui| {
                     let btn = theme::add_button(ui, ButtonKind::Secondary, btn_label, true);
                     set_a11y_label(ui, &btn, &a11y_label);
+                    if panel.focus_target.as_ref()
+                        == Some(&FocusTarget::AssignCandidate {
+                            area_id: summary.id.clone(),
+                            camera: (*cam_id).clone(),
+                        })
+                    {
+                        panel.focus_target = None;
+                        btn.request_focus();
+                    }
                     if btn.clicked() {
+                        let next = candidates
+                            .get(cand_idx + 1)
+                            .or_else(|| cand_idx.checked_sub(1).and_then(|p| candidates.get(p)));
+                        panel.schedule_focus(
+                            ui.ctx(),
+                            match next {
+                                Some(other) => FocusTarget::AssignCandidate {
+                                    area_id: summary.id.clone(),
+                                    camera: (*other).clone(),
+                                },
+                                None => FocusTarget::AssignDone(summary.id.clone()),
+                            },
+                        );
                         msgs.push(Msg::AssignCameraToArea {
-                            camera: cam_id.clone(),
+                            camera: (*cam_id).clone(),
                             area_id: Some(summary.id.clone()),
                         });
                     }

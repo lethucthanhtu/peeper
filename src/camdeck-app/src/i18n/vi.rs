@@ -599,6 +599,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecodeAuto => "Tự động",
         Key::SettingsDecodeCpu => "CPU",
         Key::SettingsDecodeTooltip => "Tự động ưu tiên GPU; chuyển CPU nếu gặp lỗi hiển thị.",
+        Key::SettingsSharperZoom => "Phóng to sắc nét",
+        Key::SettingsSharperZoomAuto => "Tự động",
+        Key::SettingsSharperZoomOff => "Tắt",
+        Key::SettingsSharperZoomTooltip => {
+            "Làm nét hình khi phóng to camera. Tắt dùng hình thường và ít CPU nhất."
+        }
         Key::SettingsMuteWhileTalking => "Tắt tiếng trực tiếp khi đàm thoại (giảm tiếng vọng)",
         Key::SettingsMuteWhileTalkingHint => {
             "Tắt: bạn nghe camera trong lúc nói. Bật nếu camera bị vọng lại tiếng của chính nó."
@@ -990,6 +996,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::GroupPick => "Chọn nhóm có sẵn",
         Key::GroupNote => "Để trống để bỏ nhóm.",
         Key::ListSetGroup => "Đặt nhóm…",
+        Key::ListMoveToArea => "Chuyển sang khu vực",
+        Key::ListRemoveFromArea => "Gỡ khỏi khu vực",
         Key::ListGroupA11yOne => "Nhóm {name}, 1 camera, {state}",
         Key::ListGroupA11y => "Nhóm {name}, {n} camera, {state}",
         Key::ListGroupOpen => "đang mở",
@@ -1181,5 +1189,32 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasMoveUpA11y => "Đưa {camera} lên trong {area}",
         Key::AreasMoveDownA11y => "Đưa {camera} xuống trong {area}",
         Key::AreasRemoveCamA11y => "Gỡ {camera} khỏi {area}",
+        Key::SyncAccount => "Tài khoản Peeper",
+        Key::SyncAccountHint => "Đăng nhập một lần, camera và cài đặt của bạn tự động về máy.",
+        Key::SyncUnavailableHint => "Phiên bản này chưa có đăng nhập. Mọi thứ vẫn ở trên máy này.",
+        Key::SyncEmail => "E-mail",
+        Key::SyncPassword => "Mật khẩu",
+        Key::SyncSignIn => "Đăng nhập",
+        Key::SyncSignOut => "Đăng xuất",
+        Key::SyncNow => "Đồng bộ ngay",
+        Key::SyncRetry => "Thử lại",
+        Key::SyncStatusUnavailable => "Chưa có",
+        Key::SyncStatusSignedOut => "Chưa đăng nhập",
+        Key::SyncStatusSigningIn => "Đang đăng nhập…",
+        Key::SyncStatusSyncing => "Đang đồng bộ…",
+        Key::SyncStatusUpToDate => "Đã cập nhật",
+        Key::SyncStatusFailed => "Đồng bộ lỗi",
+        Key::SyncSignedInAs => "Đã đăng nhập: {email}",
+        Key::SyncErrorBadCredentials => "E-mail hoặc mật khẩu chưa đúng. Kiểm tra rồi thử lại.",
+        Key::SyncErrorNetwork => {
+            "Peeper không kết nối được dịch vụ đồng bộ. Kiểm tra mạng rồi thử lại."
+        }
+        Key::SyncErrorKey => "Không mở khoá được dữ liệu đồng bộ trên máy này.",
+        Key::SyncErrorUnavailable => "Phiên bản này chưa có đăng nhập.",
+        Key::SyncPreviewTitle => "Đã tải về khi bạn đăng nhập",
+        Key::SyncPreviewCounts => {
+            "Camera: {cameras} · Tài khoản đám mây: {accounts} · Cài đặt: {preferences}"
+        }
+        Key::SyncIndicatorTip => "Đồng bộ: {status}",
     }
 }

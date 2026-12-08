@@ -13,6 +13,60 @@ pub struct TileSize {
     pub h: u32,
 }
 
+/// A normalized source rectangle, quantized to 16-bit coordinates.
+///
+/// The right and bottom edges are exclusive; `CropRect::FULL` shows the whole frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CropRect {
+    pub left: u16,
+    pub top: u16,
+    pub right: u16,
+    pub bottom: u16,
+}
+
+impl CropRect {
+    pub const FULL: Self = Self {
+        left: 0,
+        top: 0,
+        right: u16::MAX,
+        bottom: u16::MAX,
+    };
+
+    pub fn from_edges(left: f32, top: f32, right: f32, bottom: f32) -> Self {
+        let edge = |v: f32| {
+            if v.is_finite() {
+                (v.clamp(0.0, 1.0) * f32::from(u16::MAX)).round() as u16
+            } else {
+                0
+            }
+        };
+        let left = edge(left);
+        let top = edge(top);
+        let right = edge(right).max(left.saturating_add(1));
+        let bottom = edge(bottom).max(top.saturating_add(1));
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    pub fn edges(self) -> (f32, f32, f32, f32) {
+        let scale = f32::from(u16::MAX);
+        (
+            f32::from(self.left) / scale,
+            f32::from(self.top) / scale,
+            f32::from(self.right) / scale,
+            f32::from(self.bottom) / scale,
+        )
+    }
+
+    pub fn is_full(self) -> bool {
+        self == Self::FULL
+    }
+}
+
 /// A small pool of reusable pixel buffers. It keeps at most `capacity` idle buffers;
 /// extra buffers are freed on drop.
 #[derive(Clone)]
@@ -107,6 +161,8 @@ pub struct DecodedFrame {
     pub height: u32,
     /// Bytes per row.
     pub stride: u32,
+    /// The normalized source region represented by these pixels.
+    pub crop: CropRect,
     pub data: PooledBuf,
 }
 
@@ -141,6 +197,7 @@ mod tests {
             width: 2,
             height: 2,
             stride: 8,
+            crop: CropRect::FULL,
             data: pool.get(16),
         }
     }
@@ -174,5 +231,24 @@ mod tests {
         assert_eq!(b.len(), 16);
         b[15] = 7;
         assert_eq!(b[15], 7);
+    }
+
+    #[test]
+    fn crop_edges_are_clamped_quantized_and_non_empty() {
+        assert_eq!(CropRect::from_edges(0.0, 0.0, 1.0, 1.0), CropRect::FULL);
+        assert_eq!(
+            CropRect::from_edges(0.25, 0.125, 0.75, 0.875).edges(),
+            (
+                16384.0 / 65535.0,
+                8192.0 / 65535.0,
+                49151.0 / 65535.0,
+                57343.0 / 65535.0
+            )
+        );
+        let tiny = CropRect::from_edges(0.5, 0.5, 0.5, 0.5);
+        assert!(tiny.right > tiny.left);
+        assert!(tiny.bottom > tiny.top);
+        assert_eq!(CropRect::from_edges(-1.0, 0.0, 2.0, 1.0), CropRect::FULL);
+        assert_eq!(CropRect::from_edges(f32::NAN, 0.0, 1.0, 1.0).left, 0);
     }
 }

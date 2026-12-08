@@ -611,6 +611,10 @@ define_keys! {
     SettingsDecodeAuto,
     SettingsDecodeCpu,
     SettingsDecodeTooltip,
+    SettingsSharperZoom,
+    SettingsSharperZoomAuto,
+    SettingsSharperZoomOff,
+    SettingsSharperZoomTooltip,
     SettingsMuteWhileTalking,
     SettingsMuteWhileTalkingHint,
     SettingsLogLevel,
@@ -966,6 +970,8 @@ define_keys! {
     GroupPick,
     GroupNote,
     ListSetGroup,
+    ListMoveToArea,
+    ListRemoveFromArea,
     ListGroupA11y,
     ListGroupA11yOne,
     ListGroupOpen,
@@ -1146,6 +1152,29 @@ define_keys! {
     AreasMoveUpA11y,
     AreasMoveDownA11y,
     AreasRemoveCamA11y,
+    SyncAccount,
+    SyncAccountHint,
+    SyncUnavailableHint,
+    SyncEmail,
+    SyncPassword,
+    SyncSignIn,
+    SyncSignOut,
+    SyncNow,
+    SyncRetry,
+    SyncStatusUnavailable,
+    SyncStatusSignedOut,
+    SyncStatusSigningIn,
+    SyncStatusSyncing,
+    SyncStatusUpToDate,
+    SyncStatusFailed,
+    SyncSignedInAs,
+    SyncErrorBadCredentials,
+    SyncErrorNetwork,
+    SyncErrorKey,
+    SyncErrorUnavailable,
+    SyncPreviewTitle,
+    SyncPreviewCounts,
+    SyncIndicatorTip,
 }
 
 /// Looks up `key` in a specific language.
@@ -2635,6 +2664,21 @@ pub fn add_cam_manage_existing(n: usize) -> String {
 
 pub fn settings_current_version(version: &str) -> String {
     fmt1(current(), Key::SettingsCurrentVersion, "{version}", version)
+}
+
+pub fn sync_signed_in_as(email: &str) -> String {
+    fmt1(current(), Key::SyncSignedInAs, "{email}", email)
+}
+
+pub fn sync_preview_counts(cameras: usize, accounts: usize, preferences: usize) -> String {
+    tr(current(), Key::SyncPreviewCounts)
+        .replace("{cameras}", &cameras.to_string())
+        .replace("{accounts}", &accounts.to_string())
+        .replace("{preferences}", &preferences.to_string())
+}
+
+pub fn sync_indicator_tip(status: &str) -> String {
+    fmt1(current(), Key::SyncIndicatorTip, "{status}", status)
 }
 
 /// Short label displayed directly beneath each round accent swatch in Settings > Appearance.

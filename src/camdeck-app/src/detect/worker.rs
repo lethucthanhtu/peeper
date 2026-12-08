@@ -723,6 +723,7 @@ mod tests {
             width: 64,
             height: 32,
             stride: stride as u32,
+            crop: camdeck_core::frame::CropRect::FULL,
             data,
         }
     }
@@ -830,6 +831,7 @@ mod tests {
                 width: 64,
                 height: 32,
                 stride: stride as u32,
+                crop: camdeck_core::frame::CropRect::FULL,
                 data,
             })
         };
@@ -883,6 +885,7 @@ mod tests {
             width: 64,
             height: 32,
             stride: stride as u32,
+            crop: camdeck_core::frame::CropRect::FULL,
             data,
         }
     }
@@ -1160,6 +1163,7 @@ mod tests {
                 width: w as u32,
                 height: h as u32,
                 stride: stride as u32,
+                crop: camdeck_core::frame::CropRect::FULL,
                 data,
             }
         };

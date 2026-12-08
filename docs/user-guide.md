@@ -15,6 +15,7 @@ switch to English under [Settings](#settings).
 - [Getting started](#getting-started)
 - [Add a LAN camera](#add-a-lan-camera)
 - [Sign in to a cloud account](#sign-in-to-a-cloud-account)
+- [Peeper account and sync](#peeper-account-and-sync)
 - [Import from EZVIZ Studio](#import-from-ezviz-studio)
 - [The grid](#the-grid)
 - [Pan, tilt, zoom and presets](#pan-tilt-zoom-and-presets)
@@ -225,6 +226,34 @@ The badge pairs a colour with a shape, so you can read it without colour:
 
 The camera list no longer shows bridge rows under the cameras.
 
+## Peeper account and sync
+
+> **Preview.** This version has the screens and the flow, but no sync service is connected
+> yet. **Settings > Accounts & bridges > Peeper account** says "Sign-in is not available in
+> this version", and everything stays on this PC. The steps below describe how it will work
+> once a service is switched on.
+
+Signing in to your Peeper account is the only step. After it, your cameras and settings come
+down to this PC by themselves. There is no "sync" button to press and nothing to set up first.
+
+1. Open **Settings > Accounts & bridges**. In **Peeper account**, type your **E-mail** and
+   **Password** and click **Sign in** (or press Enter).
+2. The first sync starts at once. When it ends, the group lists what came down: how many
+   cameras, cloud accounts and settings.
+3. From then on Peeper syncs when it starts, with no click.
+
+The state shows as a coloured dot and a word: **Signing in…**, **Syncing…**, **Up to date** or
+**Sync failed**. A small dot next to the app name in the title bar shows the same while you are
+signed in; hover it to read the state.
+
+- **Sync now** is there for when you do not want to wait. You never need it.
+- If a sync fails, a notice says why (wrong e-mail or password, no connection, or the data
+  could not be unlocked on this PC) and **Try again** takes the place of **Sync now**.
+- **Sign out** forgets the account on this PC. Your cameras and settings stay as they are.
+
+The whole page works from the keyboard: Tab moves between the fields and buttons, and a screen
+reader reads the state when it changes.
+
 ## Import from EZVIZ Studio
 
 On first start, if Peeper finds an EZVIZ Studio profile it offers a one-time import. Later,
@@ -261,12 +290,14 @@ The main window shows your cameras as tiles.
   (see [Providers in the rail](#providers-in-the-rail)).
 - **List or cards.** Two buttons in the list header, **List view** and **Card view**, switch
   how the list shows each camera. See [List and card view](#list-and-card-view).
-- **Camera groups.** Right-click a camera in the list (or press `Shift+F10` on it) and choose
-  **Set group…** to put it in a group such as "Indoors". Type a name or pick an existing group;
-  leave it empty to remove the group. The list shows cameras without a group first, then each
-  group under a header with its count after the name. Point at a camera to see whether it is
-  a LAN or cloud camera. Click a header (or press `Enter` or `Space` on it) to
-  fold or open it. A search opens every group and shows only the matches.
+- **Camera areas and groups.** Once you create areas in **Settings > Areas**, the camera list
+  (in both **List view** and **Card view**) groups cameras by area: unassigned cameras appear first,
+  then each area in your chosen order with its camera count after the name. Click an area header
+  (or press `Enter` or `Space` on it) to fold or open it; renaming an area keeps its folded state,
+  and searching opens every matching area. Right-click a camera row or card (or press `Shift+F10`)
+  for **Move to area** (pick any area, or **Remove from area**). When you have not created any
+  areas yet, the older **Set group…** menu and per-camera groups keep working as before. Point at
+  a camera to see whether it is a LAN or cloud camera.
 - **Header buttons.** Right of the layout switch are three buttons:
   - the **Eco** leaf turns [Eco mode](#eco-mode) on or off (outlined when off, filled when on;
     `Ctrl+E` does the same);
@@ -306,7 +337,8 @@ header, **List view** and **Card view**. Peeper saves your choice.
   with the source (**LAN / ONVIF**, or the bridge name).
 
 Both views work the same way. Click a card or a row to select the camera, right-click it (or
-press `Shift+F10`) for **Set group…**, type in the search box, and fold or open groups. A
+press `Shift+F10`) for **Move to area** (or **Set group…** when no areas exist yet), type in the
+search box, and fold or open areas or groups. A
 camera that is in the grid has a brighter name. A selected card has an accent outline. The
 folded sidebar does not change.
 
@@ -908,7 +940,8 @@ selected tab shows grouped cards and toggles on the right.
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
-| **Accounts & bridges** | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
+| **Accounts & bridges** | **Peeper account** | Sign in once and your cameras and settings sync by themselves. Not available in this version. See [Peeper account and sync](#peeper-account-and-sync). |
+| | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard). Create, rename or delete areas, assign and reorder cameras, or accept/ignore suggestions built from camera names. Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
@@ -928,7 +961,27 @@ selected tab shows grouped cards and toggles on the right.
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
 | | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
+| | **Sharper zoom** | **Auto** (default) or **Off**. "Sharpens a zoomed-in camera. Off uses the plain picture and the least CPU." See [Sharper zoom](#sharper-zoom). |
 | | **Data folder** | Shows where Peeper keeps its data. |
+
+### Sharper zoom
+
+When you zoom into a camera picture (scroll or pinch on a tile) past about 1.25x, Peeper
+makes the zoomed picture sharper. With **Sharper zoom** on **Auto**:
+
+- Peeper decodes only the zoomed part of the camera picture at the tile size, so you see the
+  camera's own detail instead of an enlarged small picture. The sharper picture follows about
+  0.15 s after you stop zooming or panning.
+- The tile you work with (fullscreen, or the tile you last zoomed) uses a finer scaling
+  filter. If the PC falls behind, Peeper drops back to the plain filter for a few seconds.
+- A zoomed tile is drawn with a light sharpening filter.
+
+If **Local detection** is on for a camera, Peeper still decodes that camera's whole picture,
+because detection must see all of it. Only the sharpening filter applies to its zoomed tile.
+Recordings and snapshots always keep the whole picture.
+
+An unzoomed tile costs nothing extra. Choose **Off** to use the plain picture and the least
+CPU.
 
 A folder you enter or pick must be a full path such as `E:\Peeper`. Peeper rejects relative
 paths ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").

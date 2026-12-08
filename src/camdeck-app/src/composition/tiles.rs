@@ -690,6 +690,12 @@ impl TileSource for Tiles {
         }
     }
 
+    fn set_zoom_crop(&self, id: &DeviceId, crop: camdeck_core::frame::CropRect, sharp: bool) {
+        if let Some(h) = self.handles.get(id) {
+            h.set_crop(crop, sharp);
+        }
+    }
+
     /// The PTZ part is the cloud device's when the cloud stands in for the camera's PTZ,
     /// with the camera's presets when the cloud has none.
     fn capabilities(&self, id: &DeviceId) -> Option<Capabilities> {

@@ -38,7 +38,7 @@ use windows::Win32::Graphics::Dxgi::{IDXGIAdapter1, IDXGIDevice};
 use windows::core::{GUID, Interface};
 
 use super::decode_cpu::{Decoder, MAX_CONSECUTIVE_ERRORS, Recv, err_str};
-use super::{AccessUnit, Output, TileDecoder};
+use super::{AccessUnit, CropPx, Output, Scale, TileDecoder};
 use crate::d3d::is_software_adapter;
 use crate::path::{AdapterInfo, DecodePath, GpuProbe, Profile};
 
@@ -222,6 +222,17 @@ struct Vp {
     tile_tex: ID3D11Texture2D,
     output_view: ID3D11VideoProcessorOutputView,
     staging: ID3D11Texture2D,
+    /// The source rectangle last set on the processor.
+    src: CropPx,
+}
+
+fn rect(c: CropPx) -> RECT {
+    RECT {
+        left: c.x as i32,
+        top: c.y as i32,
+        right: (c.x + c.w) as i32,
+        bottom: (c.y + c.h) as i32,
+    }
 }
 
 pub(crate) struct HwDecoder {
@@ -371,14 +382,9 @@ impl HwDecoder {
             self.vctx
                 .VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
             // The pool texture can be padded beyond the visible size; only blit the picture.
-            let src = RECT {
-                left: 0,
-                top: 0,
-                right: w as i32,
-                bottom: h as i32,
-            };
+            let src = CropPx::full((w, h));
             self.vctx
-                .VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&src));
+                .VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&rect(src)));
             self.vp = Some(Vp {
                 key,
                 enumerator,
@@ -386,14 +392,17 @@ impl HwDecoder {
                 tile_tex,
                 output_view,
                 staging,
+                src,
             });
         }
         Ok(())
     }
 
-    /// Blits the current decoded D3D11 frame to the tile texture and reads it back into
-    /// `dst` (packed BGRA, stride `tile.w * 4`).
-    fn convert(&mut self, dst: &mut [u8], tile: TileSize) -> Result<(), String> {
+    /// Blits the `crop` of the current decoded D3D11 frame to the tile texture and reads it
+    /// back into `dst` (packed BGRA, stride `tile.w * 4`). The video processor's own scaler
+    /// runs either way; `sharp` has no effect here (ADR-0053).
+    fn convert(&mut self, dst: &mut [u8], scale: Scale) -> Result<(), String> {
+        let tile = scale.tile;
         let frame = self.dec.frame();
         // SAFETY: receive() returned Frame; for AV_PIX_FMT_D3D11, data[0] is the
         // ID3D11Texture2D and data[1] the array slice (FFmpeg pixdesc docs).
@@ -411,6 +420,20 @@ impl HwDecoder {
             return Err(format!("decoder returned pixel format {fmt}, not D3D11"));
         }
         self.vp_for(w, h, tile)?;
+        if let Some(vp) = self.vp.as_mut()
+            && vp.src != scale.crop
+        {
+            // SAFETY: live processor; the rectangle lies inside the picture (crop_px).
+            unsafe {
+                self.vctx.VideoProcessorSetStreamSourceRect(
+                    &vp.processor,
+                    0,
+                    true,
+                    Some(&rect(scale.crop)),
+                )
+            };
+            vp.src = scale.crop;
+        }
         let key = (tex_ptr as usize, slice);
         if !self.views.contains_key(&key) {
             if self.views.len() >= INPUT_VIEW_CACHE_MAX {
@@ -500,7 +523,7 @@ impl HwDecoder {
                 let sar = f.sample_aspect_ratio;
                 ((f.width as u32, f.height as u32), (sar.num, sar.den))
             };
-            out.deliver(src, sar, |dst, tile| self.convert(dst, tile))?;
+            out.deliver(src, sar, |dst, scale| self.convert(dst, scale))?;
         }
     }
 }

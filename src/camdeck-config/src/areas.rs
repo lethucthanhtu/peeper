@@ -29,15 +29,12 @@ pub fn clean_area_name(raw: &str) -> Option<String> {
     let mut out = String::new();
     let mut prev_space = true;
     for ch in raw.chars() {
-        if ch.is_control() {
-            continue;
-        }
         if ch.is_whitespace() {
             if !prev_space {
                 out.push(' ');
                 prev_space = true;
             }
-        } else {
+        } else if !ch.is_control() {
             out.push(ch);
             prev_space = false;
         }
@@ -368,6 +365,8 @@ mod tests {
             clean_area_name("  Garden \t  East \n "),
             Some("Garden East".into())
         );
+        assert_eq!(clean_area_name("Garden\tEast"), Some("Garden East".into()));
+        assert_eq!(clean_area_name("Garden\x00East"), Some("GardenEast".into()));
         assert_eq!(clean_area_name("Sân vườn"), Some("Sân vườn".into()));
         assert_eq!(clean_area_name("   \t\r\n  "), None);
         assert_eq!(clean_area_name(""), None);

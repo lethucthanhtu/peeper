@@ -282,6 +282,8 @@ impl CamDeckApp {
         crate::update::helper::clear_stale(&updates, crate::update::Version::current());
         self.rt.start_update_ticker();
         self.rt.start_preset_scheduler();
+        // Sync on start: a signed-in account syncs without a click (ADR-0061).
+        self.dispatch(vec![Msg::SyncStart]);
     }
 
     fn incoming(&mut self) -> Vec<Msg> {

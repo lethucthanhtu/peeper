@@ -18,7 +18,7 @@ use camdeck_app::ui::modal::{self, ModalSpec, PopupManager};
 use camdeck_app::ui::settings::{SettingsSection, SettingsState};
 use camdeck_app::ui::theme::{self, ThemeMode};
 use camdeck_app::ui::{DialogContext, TileSource};
-use camdeck_config::model::{AccentPref, CameraConfig, Config, Layout, Weekday};
+use camdeck_config::model::{AccentPref, CameraConfig, Config, Layout, SharperZoom, Weekday};
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::caps::Capabilities;
@@ -1598,6 +1598,92 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
 }
 
+#[test]
+fn sharper_zoom_setting_works_via_accesskit() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+
+    struct Hs {
+        state: AppState,
+        mem: SettingsState,
+    }
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(720.0, 560.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut Hs| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                for msg in msgs {
+                    let _ = update(&mut hs.state, msg);
+                }
+            },
+            Hs {
+                state,
+                mem: SettingsState::default(),
+            },
+        );
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .click();
+    harness.run();
+
+    // Auto is the default and is the checked segment.
+    assert_eq!(
+        harness.state().state.settings.sharper_zoom,
+        SharperZoom::Auto
+    );
+    let off = i18n::t(Key::SettingsSharperZoomOff);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::RadioButton, off)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::False)
+    );
+    harness
+        .get_by_role_and_label(Role::RadioButton, off)
+        .click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.settings.sharper_zoom,
+        SharperZoom::Off
+    );
+    assert_eq!(
+        harness.state().state.to_config().media.sharper_zoom,
+        SharperZoom::Off,
+        "the choice is saved"
+    );
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::RadioButton, off)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+}
+
 fn mcp_settings() -> SettingsState {
     let mut mem = SettingsState::default();
     mem.section = SettingsSection::Mcp;
@@ -3049,6 +3135,200 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
             .any(|m| matches!(m, Msg::OpenBridges)),
         "Manage opens the bridges dialog"
     );
+}
+
+// ---- w9-syncflow: sign in and sync ----
+
+struct SyncUi {
+    state: AppState,
+    mem: SettingsState,
+    /// The `Debug` text of every message the page sent (`Msg` is not `Clone`).
+    sent: Vec<String>,
+}
+
+/// The Accounts page of Settings. Messages the page sends are applied to the state, like the app
+/// does, and their names kept for the test to read.
+fn sync_harness(
+    state: AppState,
+    dir: &Path,
+    rt: &tokio::runtime::Runtime,
+) -> Harness<'static, SyncUi> {
+    let data_dir = test_data_dir(dir);
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let bridges_root = dir.join("bridges");
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let handle = rt.handle().clone();
+    let mut mem = SettingsState::default();
+    mem.section = SettingsSection::Accounts;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 900.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            move |ui, s: &mut SyncUi| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: &handle,
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs = camdeck_app::ui::settings::show_body(ui, &s.state, &dialogs, &mut s.mem);
+                for m in msgs {
+                    s.sent.push(format!("{m:?}"));
+                    let _ = update(&mut s.state, m);
+                }
+            },
+            SyncUi {
+                state,
+                mem,
+                sent: Vec::new(),
+            },
+        );
+    harness.run();
+    harness
+}
+
+fn sync_state(dir: &Path, available: bool) -> AppState {
+    let mut state = AppState::new(&test_data_dir(dir), &Config::default(), Layout::default());
+    state.sync.available = available;
+    state
+}
+
+#[test]
+fn the_sign_in_form_is_labelled_and_signing_in_syncs_by_itself() {
+    use camdeck_app::sync_flow::{Account, Preview, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut harness = sync_harness(sync_state(home.path(), true), home.path(), &rt);
+
+    let email = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::SyncEmail));
+    email.focus();
+    email.set_text_value_accesskit("a@b.c");
+    harness.run();
+    let password = harness.get_by_label(i18n::t(Key::SyncPassword));
+    password.focus();
+    password.set_text_value_accesskit("pw");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.starts_with("SyncSignIn") && m.contains("a@b.c") && !m.contains("pw")),
+        "Sign in sends the e-mail and never prints the password: {:?}",
+        harness.state().sent
+    );
+    assert_eq!(harness.state().state.sync.status, SyncStatus::SigningIn);
+
+    // The service answers: the account is set and the first sync starts without another click.
+    let fx = update(
+        &mut harness.state_mut().state,
+        Msg::SyncSignedIn(Ok((
+            Account {
+                email: "a@b.c".into(),
+            },
+            Preview {
+                cameras: 2,
+                accounts: 1,
+                preferences: 6,
+            },
+        ))),
+    );
+    assert_eq!(fx.len(), 1, "the first sync starts by itself");
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn))
+            .is_none(),
+        "the form is gone once signed in"
+    );
+    let _ = harness.get_by_label(&i18n::sync_preview_counts(2, 1, 6));
+}
+
+#[test]
+fn a_failed_sync_is_announced_and_try_again_is_reachable_by_keyboard() {
+    use camdeck_app::sync_flow::{Account, SyncError, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut state = sync_state(home.path(), true);
+    state.sync.restored(
+        true,
+        Some(Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    state.sync.finished(Err(SyncError::Network));
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let status = harness.get_by_label(i18n::t(Key::SyncStatusFailed));
+    assert_eq!(
+        status.accesskit_node().live(),
+        Live::Polite,
+        "the status is a live region"
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncErrorNetwork));
+
+    let retry = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRetry));
+    retry.focus();
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    assert!(
+        harness.state().sent.iter().any(|m| m == "SyncNow"),
+        "Enter on Try again asks for a new sync"
+    );
+    assert_eq!(harness.state().state.sync.status, SyncStatus::Syncing);
+}
+
+#[test]
+fn sign_out_returns_to_the_form_and_the_page_has_no_sign_in_without_a_service() {
+    use camdeck_app::sync_flow::{Account, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut state = sync_state(home.path(), true);
+    state.sync.restored(
+        true,
+        Some(Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.sync.status, SyncStatus::SignedOut);
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn));
+
+    let off = sync_harness(sync_state(home.path(), false), home.path(), &rt);
+    assert!(
+        off.query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn))
+            .is_none()
+    );
+    let _ = off.get_by_label(i18n::t(Key::SyncUnavailableHint));
 }
 
 // ---- w4-settings: copy button and regenerate confirm ----
@@ -5189,6 +5469,228 @@ fn areas_page_ignore_suggestion_and_renders_in_light_dark_and_rose_accent() {
                 .query_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
                 .is_none(),
             "ignored suggestion must stay dismissed in this session ({mode:?}, {accent:?})"
+        );
+    }
+}
+
+#[test]
+fn areas_page_restores_focus_after_accepting_suggestion_removing_and_assigning() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = state_for_areas(&env.data_dir);
+    let mut harness = areas_dialog(&env, state);
+
+    // 1. Accepting the only suggestion moves focus to the newly created area's Assign button.
+    harness
+        .get_by_role_and_label(Role::Button, "Accept suggestion: Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Assign cameras: Garden")
+            .is_focused(),
+        "focus must move to the new area's Assign button after accepting the last suggestion"
+    );
+
+    // 2. Removing the first camera moves focus to the next remaining camera's Remove button.
+    harness
+        .get_by_role_and_label(Role::Button, "Remove Garden 1 from Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Remove Garden 2 from Garden")
+            .is_focused(),
+        "focus must move to the next camera's Remove button"
+    );
+
+    // 3. Removing the last camera moves focus to the area's Assign button.
+    harness
+        .get_by_role_and_label(Role::Button, "Remove Garden 2 from Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Assign cameras: Garden")
+            .is_focused(),
+        "focus must move to Assign cameras after removing the last camera"
+    );
+
+    // 4. In the assign tray, adding a camera moves focus to the next candidate; adding the last
+    //    candidate moves focus to the tray's Done button.
+    harness
+        .get_by_role_and_label(Role::Button, "Assign cameras: Garden")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Add Garden 1 to Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Add Garden 2 to Garden")
+            .is_focused(),
+        "focus must move to the next candidate in the assign tray"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, "Add Garden 2 to Garden")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Add Porch to Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::AreasAssignDone))
+            .is_focused(),
+        "focus must move to Done after assigning the last remaining camera"
+    );
+}
+
+#[test]
+fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
+    use camdeck_config::areas::Area;
+    use camdeck_config::model::ListMode;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for mode in [ListMode::List, ListMode::Cards] {
+        let mut state = state_for_areas(&env.data_dir);
+        state.settings.list_mode = mode;
+        state.settings.areas = vec![
+            Area {
+                id: "area:garden".into(),
+                name: "Garden".into(),
+                cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+            },
+            Area {
+                id: "area:front".into(),
+                name: "Front".into(),
+                cameras: vec![],
+            },
+        ];
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Area header for Garden shows with count 2 and is open; Front (0 cameras) is omitted.
+        let garden_open = i18n::list_group_a11y("Garden", 2, true);
+        let garden_hdr = harness.get_by_role_and_label(Role::Button, &garden_open);
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &i18n::list_group_a11y("Front", 0, true))
+                .is_none(),
+            "empty area should not show a header in {mode:?}"
+        );
+
+        // Folding Garden hides its cameras while keeping Porch (unassigned) visible.
+        garden_hdr.click();
+        harness.run();
+        assert!(
+            harness.state().ui.list.collapsed.contains("area:garden"),
+            "collapse state must be keyed by area.id in {mode:?}"
+        );
+        let garden_closed = i18n::list_group_a11y("Garden", 2, false);
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &garden_closed)
+                .is_some(),
+            "folded header must appear in {mode:?}"
+        );
+        assert!(
+            harness.query_all_by_role(Role::ListItem).any(|n| n
+                .accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Porch, ")),
+            "unassigned Porch stays visible in {mode:?}"
+        );
+        assert!(
+            !harness.query_all_by_role(Role::ListItem).any(|n| n
+                .accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Garden 1, ")),
+            "folded Garden cameras must be hidden in {mode:?}"
+        );
+
+        // Renaming Garden preserves its collapsed state because fold state uses area.id.
+        let _ = update(
+            &mut harness.state_mut().state,
+            Msg::RenameArea {
+                id: "area:garden".into(),
+                name: "Backyard".into(),
+            },
+        );
+        harness.run();
+        let renamed_closed = i18n::list_group_a11y("Backyard", 2, false);
+        harness
+            .get_by_role_and_label(Role::Button, &renamed_closed)
+            .click();
+        harness.run();
+
+        // Right-click Porch -> "Move to area" -> Front moves Porch into Front.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible")
+            .click_secondary();
+        harness.run();
+        let front_item = harness.get_by_role_and_label(Role::MenuItemCheckBox, "Front");
+        assert_eq!(front_item.accesskit_node().toggled(), Some(Toggled::False));
+        front_item.click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .map(|a| a.id.as_str()),
+            Some("area:front"),
+            "Move to area must assign Porch to Front in {mode:?}"
+        );
+
+        // Right-click Porch again -> Front is checked, and Remove from area unassigns it.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible under Front")
+            .click_secondary();
+        harness.run();
+        let front_checked = harness.get_by_role_and_label(Role::MenuItemCheckBox, "Front");
+        assert_eq!(
+            front_checked.accesskit_node().toggled(),
+            Some(Toggled::True)
+        );
+        harness
+            .get_by_role_and_label(Role::MenuItem, i18n::t(Key::ListRemoveFromArea))
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .is_none(),
+            "Remove from area must unassign Porch in {mode:?}"
         );
     }
 }

@@ -361,7 +361,11 @@ pub trait SourceOpener: Send + Sync {
 // ---- Frame hand-off (§4.2) ----
 
 /// Tile-sized BGRA pixels, owned by a pooled buffer that returns to its pool on drop.
-pub struct DecodedFrame { pub seq: u64, pub width: u32, pub height: u32, pub stride: u32, pub data: PooledBuf }
+/// `crop` is the normalized part of the source these pixels show (`CropRect::FULL` unless
+/// the tile is digitally zoomed, ADR-0053); the app maps UVs from it.
+pub struct DecodedFrame { pub seq: u64, pub width: u32, pub height: u32, pub stride: u32, pub crop: CropRect, pub data: PooledBuf }
+/// Normalized source edges in 1/65535 units; `FULL` is the whole picture.
+pub struct CropRect { pub left: u16, pub top: u16, pub right: u16, pub bottom: u16 }
 /// Latest-wins single slot; the writer replaces an unshown frame.
 pub struct FrameSlot { /* Mutex<Option<DecodedFrame>> */ }
 impl FrameSlot { pub fn put(&self, f: DecodedFrame); pub fn take(&self) -> Option<DecodedFrame>; }
@@ -472,6 +476,15 @@ hw decoders share it through an `AVHWDeviceContext` that CamDeck owns ([stack "D
 7. **Upload and draw (app).** On repaint the app takes the frame, uploads it into the
    tile's GL texture (created once per tile size and registered with
    `egui_glow::Painter::register_native_texture`), and paints `egui::Image`.
+
+**Digital zoom crop (ADR-0053).** `TileHandle::set_crop(crop, sharp)` (forwarded to
+`PipelineHandle::set_crop`) makes step 4 scale only `crop` of the source to tile size: the
+D3D11 path sets the video processor source rect, the CPU path crops the frame and scales
+it with swscale, Lanczos when `sharp` and the decoder keeps up (`SharpGovernor`), else
+bilinear. Each `DecodedFrame` carries the crop it shows. The app sends a crop only while
+a tile is zoomed above 1.25x, debounced, with Sharper zoom on Auto and local detection
+off for that camera; detection must see the full frame, and a cropped frame is never
+given to it. Zoomed tiles draw through the `gl_sharp` paint callback (Lanczos2 + CAS).
 
 **CPU path (fallback).** Same steps 1, 2, 6 and 7. Step 3 uses FFmpeg software decode;
 steps 4–5 become one `swscale` call from the decoded frame straight into the pooled

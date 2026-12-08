@@ -196,6 +196,16 @@ pub fn action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     })
 }
 
+/// A selectable menu choice row (for example picking a camera area in "Move to area"). Shows a
+/// check mark when active and exposes its checked state for screen readers.
+pub fn choice_action(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool) -> egui::Response {
+    let enabled = ui.is_enabled();
+    let lead = if selected { Icon::Check } else { icon };
+    row(ui, lead, label, None, || {
+        egui::WidgetInfo::selected(egui::Role::MenuItemCheckBox, enabled, selected, label)
+    })
+}
+
 /// A menu row that pins an action to the hover bar: an [`action`] row with a trailing pin,
 /// filled while the action is pinned. Announced as a menu check box named `name` and checked
 /// while pinned, so a screen reader hears the same name before and after the click.

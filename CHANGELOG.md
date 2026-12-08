@@ -6,14 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- PTZ preset labels now prefer names returned by the camera or bridge; locally saved labels are fallbacks for unnamed presets. EZVIZ cloud preset list, rename, goto and remove are implemented behind the opt-in `CAMDECK_EZVIZ_CLOUD_PRESETS=1` switch, off by default and awaiting a live check; the H8c returns no preset names over ONVIF and no ISAPI preset list.
-
-### Changed
-- The preset schedule picks presets by name: each row's **Preset** button shows `#N Name` and opens the same grid of preset cards and preview pictures as the tile's **Presets** panel, instead of a number field. The row still stores the preset number. Unnamed presets read **Position N**, and a linked camera lists the presets of the camera that moves. The picker works from the keyboard and with screen readers.
-
-### Fixed
-- A schedule row whose preset was deleted on the camera now reads **#N Missing preset** with a hint, and **Run now** is off for it, instead of showing only the bare number.
-- A UI test could fail at random when tests ran in parallel, because two tests changed the shared language, theme and accent without holding the same lock.
 
 ### Added
 - Bridge account metadata tracks associated device verification-code refs for sign-out when the bridge or its device list is unavailable; the security workflow compiles every fuzz target and runs a short bridge-protocol smoke test.
@@ -21,15 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Right-click a rail provider (or press Shift+F10 or the context-menu key) for **Reconnect**, **Open settings** and **Sign out**. Sign out asks you to confirm first and shows only for a bridge with a signed-in account.
 - Card view for the camera list. Two buttons in the list header switch between **List view** and **Card view**. A card shows a 16:9 preview, a source chip, a status dot, the name and the state. The preview is the newest frame of a camera that is already playing, else a still Peeper already has (the latest alarm thumbnail, then the latest preset thumbnail), else a camera icon. Card view never opens a stream. The choice is saved in `config.toml` as `[ui] list_mode = "list"` or `"cards"`.
 - ADR-0058 records both changes.
+- Camera areas (**Settings > Areas**, ADR-0060): group cameras by physical place (such as Garden or Front yard) with an ordered camera list per area. Each camera belongs to at most one area, and linked LAN and cloud twin cameras count as one canonical camera. Saved in `config.toml` under `[[areas]]` with backwards-compatible loading for existing configs.
+- Sidebar area grouping (List view and Card view): once any area exists, the camera sidebar groups visible cameras by area (unassigned cameras first, then each area in saved order, respecting provider filters and search, with fold state keyed by area ID so renaming an area keeps it folded). Right-clicking a camera row or card (or pressing Shift+F10) opens **Move to area** and **Remove from area**. When no areas exist yet, legacy **Set group…** grouping stays active unchanged.
+- Name-based area suggestions: **Settings > Areas** suggests areas when two or more unassigned cameras share leading name words (for example `Garden 1` and `Garden 2` → `Garden`, with full Vietnamese diacritic support and no network scan or image comparison). Each suggestion can be accepted in one click or ignored for the session.
+- Sharper digital zoom (ADR-0053). Zooming into a tile past 1.25x now decodes only the zoomed part of the camera picture at tile size, so the camera's own detail shows instead of an enlarged small picture. The focused tile scales with Lanczos while the CPU keeps up, and zoomed tiles are drawn with a Lanczos plus CAS sharpening shader. **Settings > Advanced > Sharper zoom** (Auto by default, or Off) turns it off. Cameras with local detection keep decoding the whole picture and get only the sharpening shader. Unzoomed tiles, recordings and snapshots are unchanged.
+- Sign-in and sync flow (screens only; no sync service is connected, so Settings says sign-in is not available in this version and nothing leaves the PC). **Settings > Accounts & bridges > Peeper account** takes an e-mail and a password; after sign-in the first sync starts by itself, lists what came down, and syncs again on every start. **Sync now** is a quiet secondary button, **Try again** replaces it after a failure with the reason shown, and **Sign out** forgets the account. A small status dot next to the app name shows the state while signed in. The page works from the keyboard and announces the status to screen readers. Encryption and the sync protocol are unchanged and still pending (ADR-0051, ADR-0061).
 
 ### Changed
+- PTZ preset labels now prefer names returned by the camera or bridge; locally saved labels are fallbacks for unnamed presets. EZVIZ cloud preset list, rename, goto and remove are implemented behind the opt-in `CAMDECK_EZVIZ_CLOUD_PRESETS=1` switch, off by default and awaiting a live check; the H8c returns no preset names over ONVIF and no ISAPI preset list.
+- The preset schedule picks presets by name: each row's **Preset** button shows `#N Name` and opens the same grid of preset cards and preview pictures as the tile's **Presets** panel, instead of a number field. The row still stores the preset number. Unnamed presets read **Position N**, and a linked camera lists the presets of the camera that moves. The picker works from the keyboard and with screen readers.
 - The connected bridges no longer appear as rows below the cameras in the sidebar (added in 0.5.14). They live in the rail now. The sidebar footer still has **Accounts & bridges** and **Add camera**.
 - While a provider filter is on, the camera list shows "Showing <name>" with a **Show all** link. The filter is not saved, and it clears by itself if its provider goes away.
 - In Card view, the list checks for newer preview pictures every 3 seconds while the cards are on screen. This is the only timer in the sidebar. List view still repaints only when something changes. At most 64 preview pictures are kept in memory.
 
-### Added
-- Camera areas (**Settings > Areas**, ADR-0060): group cameras by physical place (such as Garden or Front yard) with an ordered camera list per area. Each camera belongs to at most one area, and linked LAN and cloud twin cameras count as one canonical camera. Saved in `config.toml` under `[[areas]]` with backwards-compatible loading for existing configs.
-- Name-based area suggestions: **Settings > Areas** suggests areas when two or more unassigned cameras share leading name words (for example `Garden 1` and `Garden 2` → `Garden`, with full Vietnamese diacritic support and no network scan or image comparison). Each suggestion can be accepted in one click or ignored for the session.
+### Fixed
+- A schedule row whose preset was deleted on the camera now reads **#N Missing preset** with a hint, and **Run now** is off for it, instead of showing only the bare number.
+- A UI test could fail at random when tests ran in parallel, because two tests changed the shared language, theme and accent without holding the same lock.
 
 ### Security
 - Cloud sign-out clears saved account credentials and listed camera verification codes even when the remote logout fails; removing a camera clears its saved verification code.
