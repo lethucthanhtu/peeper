@@ -158,6 +158,10 @@ fun SingleCameraScreen(
     }
 }
 
+/** One screen-reader zoom step, and one pan step as a fraction of the picture. */
+private const val ZOOM_STEP = 1.25f
+private const val PAN_STEP = 0.2f
+
 /**
  * The picture with its touch handling and the zoom overlay. One finger scrolls the page while
  * at 1x; two fingers pinch, and once zoomed one finger pans. A double tap resets.
@@ -174,6 +178,14 @@ private fun ZoomablePicture(
 ) {
     val current by rememberUpdatedState(zoom)
     val resetLabel = stringResource(R.string.zoom_reset_action)
+    val zoomInLabel = stringResource(R.string.zoom_in)
+    val zoomOutLabel = stringResource(R.string.zoom_out)
+    val panLabels = listOf(
+        stringResource(R.string.zoom_pan_left) to Offset(PAN_STEP, 0f),
+        stringResource(R.string.zoom_pan_right) to Offset(-PAN_STEP, 0f),
+        stringResource(R.string.zoom_pan_up) to Offset(0f, PAN_STEP),
+        stringResource(R.string.zoom_pan_down) to Offset(0f, -PAN_STEP),
+    )
     val hint = stringResource(R.string.zoom_picture_hint)
     val levelDesc = if (zoom.isZoomed) stringResource(R.string.zoom_level_desc, zoomLabel(zoom.scale)) else ""
     Box(modifier.clip(androidx.compose.ui.graphics.RectangleShape)) {
@@ -211,7 +223,18 @@ private fun ZoomablePicture(
                 .semantics {
                     contentDescription = hint
                     stateDescription = levelDesc
-                    customActions = listOf(CustomAccessibilityAction(resetLabel) { onZoom(current.reset()); true })
+                    // Every gesture has a screen-reader action too (WCAG 2.5.1). A pan moves the
+                    // view the way a finger drag does: "left" shows more of the left side.
+                    customActions = buildList {
+                        add(CustomAccessibilityAction(zoomInLabel) { onZoom(current.zoomBy(ZOOM_STEP, 0f, 0f)); true })
+                        if (zoom.isZoomed) {
+                            add(CustomAccessibilityAction(zoomOutLabel) { onZoom(current.zoomBy(1f / ZOOM_STEP, 0f, 0f)); true })
+                            panLabels.forEach { (label, d) ->
+                                add(CustomAccessibilityAction(label) { onZoom(current.panBy(d.x, d.y)); true })
+                            }
+                            add(CustomAccessibilityAction(resetLabel) { onZoom(current.reset()); true })
+                        }
+                    }
                 },
         ) {
             content(Modifier.fillMaxSize())

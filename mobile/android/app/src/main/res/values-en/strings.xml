@@ -139,6 +139,10 @@
     <string name="zoom_level_desc">Zoom %1$s</string>
     <string name="zoom_picture_hint">Pinch to zoom, drag to move, double-tap to reset.</string>
     <string name="zoom_reset_action">Reset zoom</string>
+    <string name="zoom_pan_left">Move view left</string>
+    <string name="zoom_pan_right">Move view right</string>
+    <string name="zoom_pan_up">Move view up</string>
+    <string name="zoom_pan_down">Move view down</string>
     <string name="settings_sharper_zoom">Sharper zoom</string>
     <string name="settings_sharper_zoom_auto">Auto</string>
     <string name="settings_sharper_zoom_off">Off</string>

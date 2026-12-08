@@ -130,7 +130,17 @@ struct CameraDetailView: View {
                     @unknown default: break
                     }
                 }
-                .accessibilityAction(named: Text(L10n.text("camera.zoom.reset"))) { zoom = zoom.reset() }
+                // Pan has VoiceOver actions too (WCAG 2.5.1). "Left" shows more of the left side,
+                // the same way a finger drag to the right does.
+                .accessibilityActions {
+                    if zoom.isZoomed {
+                        Button(L10n.text("camera.zoom.pan.left")) { zoom = zoom.panned(dx: 0.2, dy: 0) }
+                        Button(L10n.text("camera.zoom.pan.right")) { zoom = zoom.panned(dx: -0.2, dy: 0) }
+                        Button(L10n.text("camera.zoom.pan.up")) { zoom = zoom.panned(dx: 0, dy: 0.2) }
+                        Button(L10n.text("camera.zoom.pan.down")) { zoom = zoom.panned(dx: 0, dy: -0.2) }
+                        Button(L10n.text("camera.zoom.reset")) { zoom = zoom.reset() }
+                    }
+                }
         }
         .clipped()
     }

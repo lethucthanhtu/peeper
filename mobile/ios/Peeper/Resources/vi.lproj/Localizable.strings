@@ -74,6 +74,10 @@
 "camera.zoom.level" = "Mức phóng %@";
 "camera.zoom.hint" = "Chụm hai ngón để phóng to, kéo để di chuyển, nhấn đúp để về mức gốc. Với VoiceOver, vuốt lên hoặc xuống để phóng to.";
 "camera.zoom.reset" = "Đặt lại mức phóng";
+"camera.zoom.pan.left" = "Dịch khung nhìn sang trái";
+"camera.zoom.pan.right" = "Dịch khung nhìn sang phải";
+"camera.zoom.pan.up" = "Dịch khung nhìn lên";
+"camera.zoom.pan.down" = "Dịch khung nhìn xuống";
 
 /* Why a stream ended (StreamEndKind.messageKey) */
 "stream.end.stopped" = "Đã dừng.";
