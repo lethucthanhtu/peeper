@@ -105,6 +105,13 @@ fun remainingAfter(plan: List<DecoderChoice>, failed: String): List<DecoderChoic
 }
 
 /**
+ * [name] as a screen reader should say it: the dots, underscores and dashes of a codec name
+ * become spaces, so "c2.qti.avc.decoder" is read as words and not as one run of punctuation.
+ */
+fun spokenName(name: String): String =
+    name.split('.', '_', '-').filter { it.isNotEmpty() }.joinToString(" ")
+
+/**
  * The one decoder to tell the user about when several streams run: a warning first, then any
  * fallback, then the first. Null when nothing is playing.
  */

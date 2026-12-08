@@ -6,6 +6,7 @@ import app.peeper.mobile.core.video.DecoderMode
 import app.peeper.mobile.core.video.FallbackReason
 import app.peeper.mobile.core.video.planDecoders
 import app.peeper.mobile.core.video.remainingAfter
+import app.peeper.mobile.core.video.spokenName
 import app.peeper.mobile.core.video.summarize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -181,5 +182,13 @@ class DecoderChoiceTest {
         assertEquals(FallbackReason.HARDWARE_FAILED, rest.first().fallback)
         assertTrue(remainingAfter(plan, "c2.android.avc.decoder").isEmpty())
         assertTrue(remainingAfter(plan, "not.in.plan").isEmpty())
+    }
+
+    @Test
+    fun aCodecNameIsSpokenAsWords() {
+        assertEquals("c2 qti avc decoder", spokenName("c2.qti.avc.decoder"))
+        assertEquals("OMX google h264 decoder", spokenName("OMX.google.h264.decoder"))
+        assertEquals("c2 exynos hevc decoder", spokenName("c2.exynos_hevc-decoder"))
+        assertEquals("", spokenName(""))
     }
 }

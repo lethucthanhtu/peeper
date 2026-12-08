@@ -25,9 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -140,18 +143,26 @@ private fun DecoderSection(
         color = colors.text2,
         style = MaterialTheme.typography.bodyMedium,
     )
+    val group = stringResource(R.string.settings_decoding)
     Row(
-        modifier = Modifier.selectableGroup(),
+        modifier = Modifier.selectableGroup().semantics { contentDescription = group },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DecoderMode.entries.forEach { option ->
             val label = stringResource(option.labelRes())
             val description = stringResource(R.string.decoder_option_desc, label, stringResource(option.descriptionRes()))
+            val chosen = option == mode
             PeeperChip(
                 label = label,
-                selected = option == mode,
+                selected = chosen,
                 onClick = { onMode(option) },
-                modifier = Modifier.semantics { contentDescription = description },
+                // One of three, so a radio button rather than the chip's own checkbox role. This
+                // modifier is outside the chip's, so its role wins.
+                modifier = Modifier.semantics {
+                    contentDescription = description
+                    role = Role.RadioButton
+                    selected = chosen
+                },
             )
         }
     }
@@ -165,11 +176,19 @@ private fun DecoderSection(
         last != null -> stringResource(R.string.decoder_last, last.describe())
         else -> stringResource(R.string.decoder_none)
     }
+    val spoken = when {
+        now != null -> stringResource(R.string.decoder_now, now.describe(spoken = true))
+        last != null -> stringResource(R.string.decoder_last, last.describe(spoken = true))
+        else -> text
+    }
     Text(
         text,
         color = if (shown?.warn == true && shown.fallback != null) colors.warn else colors.text2,
         style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        modifier = Modifier.semantics {
+            contentDescription = spoken
+            liveRegion = LiveRegionMode.Polite
+        },
     )
 }
 
