@@ -802,8 +802,8 @@ thumbnail cards stay unchanged for existing users; unknown values fall back to `
 - **Tab order** matches the visual order. Create widgets left to right and top to bottom. Never
   reorder Tab with `focus` tricks.
   The rail goes: sidebar toggle, grid, add camera, All cameras, the providers (or **+N**),
-  settings, about. The sidebar then goes: List view, Card view, search, cameras, Accounts &
-  bridges, Add camera.
+  settings, about. The sidebar then goes: List view, Card view, search, Area map, cameras,
+  Accounts & bridges, Add camera.
 - **Keys:**
   - Esc closes the top popup, menu, toast or dialog. A pending answer inside the dialog (a key
     capture, a shortcut conflict, the reset-all question, the regenerate-token question) takes the Esc first and cancels
