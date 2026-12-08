@@ -1258,6 +1258,7 @@ pub fn lookup(key: Key) -> &'static str {
             "Write it down or keep it in a password manager. It is shown only this once. You need it to sync again if you lose all your devices."
         }
         Key::SyncRecoveryCopy => "Copy",
+        Key::SyncRecoveryCopyFailed => "Could not copy the code safely. Write it down instead.",
         Key::SyncRecoverySaved => "I saved it",
         Key::SyncApprovalTitle => "Approve this PC on another device",
         Key::SyncApprovalHint => {
@@ -1265,11 +1266,17 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncApprovalCode => "Code: {code}",
         Key::SyncApprovalCheck => "Check again",
+        Key::SyncApprovalWaiting => {
+            "Waiting for your other device to see this request. Open Settings > Accounts & bridges there, then press Check again here to get the code."
+        }
         Key::SyncRecoverTitle => "No other device? Use your recovery code",
         Key::SyncRecoverField => "Recovery code",
         Key::SyncRecoverButton => "Unlock",
         Key::SyncPendingTitle => "{name} wants to sync",
         Key::SyncPendingHint => "Approve only if that device shows the code {code}.",
+        Key::SyncPendingWaiting => {
+            "Waiting for that device to show its code. Press Check again there, then Check again here."
+        }
         Key::SyncApprove => "Approve",
         Key::SyncDeny => "Deny",
         Key::SyncDevicesTitle => "Devices that sync",

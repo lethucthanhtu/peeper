@@ -1226,6 +1226,7 @@ pub fn lookup(key: Key) -> &'static str {
             "Hãy ghi lại hoặc lưu vào trình quản lý mật khẩu. Mã chỉ hiện lần này. Bạn cần mã này để đồng bộ lại nếu mất hết thiết bị."
         }
         Key::SyncRecoveryCopy => "Sao chép",
+        Key::SyncRecoveryCopyFailed => "Không sao chép mã an toàn được. Hãy ghi mã ra giấy.",
         Key::SyncRecoverySaved => "Tôi đã lưu",
         Key::SyncApprovalTitle => "Duyệt máy này trên thiết bị khác",
         Key::SyncApprovalHint => {
@@ -1233,11 +1234,17 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncApprovalCode => "Mã: {code}",
         Key::SyncApprovalCheck => "Kiểm tra lại",
+        Key::SyncApprovalWaiting => {
+            "Đang chờ thiết bị kia thấy yêu cầu này. Mở Cài đặt > Tài khoản & cầu nối trên thiết bị đó, rồi bấm Kiểm tra lại ở đây để lấy mã."
+        }
         Key::SyncRecoverTitle => "Không còn thiết bị nào khác? Dùng mã khôi phục",
         Key::SyncRecoverField => "Mã khôi phục",
         Key::SyncRecoverButton => "Mở khoá",
         Key::SyncPendingTitle => "{name} muốn đồng bộ",
         Key::SyncPendingHint => "Chỉ duyệt khi thiết bị đó hiện mã {code}.",
+        Key::SyncPendingWaiting => {
+            "Đang chờ thiết bị đó hiện mã. Bấm Kiểm tra lại trên thiết bị đó, rồi bấm Kiểm tra lại ở đây."
+        }
         Key::SyncApprove => "Duyệt",
         Key::SyncDeny => "Từ chối",
         Key::SyncDevicesTitle => "Thiết bị đang đồng bộ",

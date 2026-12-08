@@ -592,6 +592,9 @@ pub enum Msg {
     SyncKeyDone(Result<KeyDone, SyncError>),
     /// The device list arrived.
     SyncKeyView(Result<KeyView, SyncError>),
+    /// "Check again" on a new device's request: fetch the device list again, so the code shows
+    /// once that device has shown it.
+    SyncRefreshDevices,
     /// The user signed out. Local cameras and settings stay as they are.
     SyncSignOut,
     /// The user pressed "Check for updates".
@@ -2790,6 +2793,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.sync.key_view_ready(result);
             Vec::new()
         }
+        Msg::SyncRefreshDevices => refresh_key_view(&state.sync),
         Msg::SyncSignOut => {
             if state.sync.account.is_none() {
                 return Vec::new();
@@ -4691,7 +4695,9 @@ mod tests {
 
     #[test]
     fn checking_for_approval_runs_the_key_step_again() {
-        let mut st = keys_waiting(KeyOutcome::AwaitingApproval { code: "A".into() });
+        let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+            code: Some("A".into()),
+        });
         assert!(matches!(
             update(&mut st, Msg::SyncCheckApproval).as_slice(),
             [Effect::SyncKeys(_)]
@@ -4700,7 +4706,9 @@ mod tests {
 
     #[test]
     fn a_recovery_code_unlocks_then_syncs_and_lists_the_devices() {
-        let mut st = keys_waiting(KeyOutcome::AwaitingApproval { code: "A".into() });
+        let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+            code: Some("A".into()),
+        });
         let fx = update(
             &mut st,
             Msg::SyncKeyAction(KeyAction::Recover(SecretString::from("x".to_owned()))),
@@ -4731,6 +4739,15 @@ mod tests {
         update(&mut st, Msg::SyncKeyAction(KeyAction::Remove("d1".into())));
         update(&mut st, Msg::SyncKeyDone(Err(SyncError::LastDevice)));
         assert_eq!(st.sync.key_error, Some(SyncError::LastDevice));
+    }
+
+    #[test]
+    fn check_again_on_a_request_refetches_the_device_list() {
+        let mut st = signed_in_state();
+        assert!(matches!(
+            update(&mut st, Msg::SyncRefreshDevices).as_slice(),
+            [Effect::SyncKeyView(a)] if *a == sync_account()
+        ));
     }
 
     #[test]

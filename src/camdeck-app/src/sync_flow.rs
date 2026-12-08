@@ -102,8 +102,9 @@ pub enum KeyOutcome {
     Ready,
     /// First device on the account: keys were made, and this recovery code must be shown once.
     NewRecovery(RecoveryText),
-    /// Another device holds the account key: approve this PC there, matching `code`.
-    AwaitingApproval { code: String },
+    /// Another device holds the account key: approve this PC there, matching `code`. The code
+    /// is `None` until the other device has answered the request (ADR-0051, pairing).
+    AwaitingApproval { code: Option<String> },
 }
 
 /// One device on the account, for the device list.
@@ -120,8 +121,9 @@ pub struct DeviceRow {
 pub struct PendingRow {
     pub id: String,
     pub name: String,
-    /// The code the new device shows; the user checks it matches before approving.
-    pub code: String,
+    /// The code the new device shows; the user checks it matches before approving. `None` until
+    /// the new device has shown it: approving needs the code.
+    pub code: Option<String>,
 }
 
 /// The devices on the account, as the Settings page lists them.
@@ -344,7 +346,7 @@ pub enum KeyPhase {
     ShowRecovery(RecoveryText),
     /// Waiting for another device to approve this one.
     AwaitingApproval {
-        code: String,
+        code: Option<String>,
     },
 }
 
@@ -823,7 +825,7 @@ mod tests {
     fn a_new_device_waits_for_approval_and_checks_again() {
         let mut f = preparing();
         let wait = KeyOutcome::AwaitingApproval {
-            code: "ABCD-EFGH".into(),
+            code: Some("ABCD-EFGH".into()),
         };
         assert_eq!(f.keys_ready(Ok(wait.clone())), None);
         assert_eq!(f.status, SyncStatus::NeedsKey);
@@ -838,7 +840,7 @@ mod tests {
         assert_eq!(
             f.keys,
             KeyPhase::AwaitingApproval {
-                code: "ABCD-EFGH".into()
+                code: Some("ABCD-EFGH".into())
             }
         );
         f.check_approval();
@@ -848,7 +850,7 @@ mod tests {
     #[test]
     fn a_recovery_code_unlocks_a_device_nobody_can_approve() {
         let mut f = preparing();
-        f.keys_ready(Ok(KeyOutcome::AwaitingApproval { code: "X".into() }));
+        f.keys_ready(Ok(KeyOutcome::AwaitingApproval { code: None }));
         assert!(f.begin_key_action());
         assert!(!f.begin_key_action(), "one key action at a time");
         assert_eq!(f.key_done(Err(SyncError::BadRecoveryCode)), None);

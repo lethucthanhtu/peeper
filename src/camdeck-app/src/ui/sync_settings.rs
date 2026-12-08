@@ -36,6 +36,8 @@ pub struct SyncForm {
     confirm_regenerate: bool,
     /// Focus Cancel on the next frame, when a confirmation has just opened.
     focus_cancel: bool,
+    /// The recovery code could not be copied safely; the card says so.
+    copy_failed: bool,
 }
 
 impl std::fmt::Debug for SyncForm {
@@ -46,6 +48,7 @@ impl std::fmt::Debug for SyncForm {
             .field("recovery", &"<redacted>")
             .field("confirm_remove", &self.confirm_remove)
             .field("confirm_regenerate", &self.confirm_regenerate)
+            .field("copy_failed", &self.copy_failed)
             .finish()
     }
 }
@@ -311,8 +314,10 @@ fn signed_in(
 /// The key part of the group: whatever the keys need from the user right now.
 fn keys(ui: &mut egui::Ui, sync: &SyncFlow, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
     match &sync.keys {
-        KeyPhase::ShowRecovery(code) => recovery_card(ui, code, msgs),
-        KeyPhase::AwaitingApproval { code } => approval_card(ui, sync, form, code, msgs),
+        KeyPhase::ShowRecovery(code) => recovery_card(ui, code, form, msgs),
+        KeyPhase::AwaitingApproval { code } => {
+            approval_card(ui, sync, form, code.as_deref(), msgs);
+        }
         KeyPhase::Ready => {
             if let Some(view) = &sync.key_view {
                 devices(ui, sync, view, form, msgs);
@@ -380,7 +385,7 @@ fn describe(ui: &egui::Ui, resp: &egui::Response, words: &str) {
 }
 
 /// The recovery code, shown this once. Sync waits until the user says it is saved.
-fn recovery_card(ui: &mut egui::Ui, code: &RecoveryText, msgs: &mut Vec<Msg>) {
+fn recovery_card(ui: &mut egui::Ui, code: &RecoveryText, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
     theme::settings_divider(ui);
     ui.add_space(space::SM);
     let title = heading(ui, i18n::t(Key::SyncRecoveryTitle));
@@ -402,7 +407,7 @@ fn recovery_card(ui: &mut egui::Ui, code: &RecoveryText, msgs: &mut Vec<Msg>) {
         )
         .clicked()
         {
-            copy_secret(ui.ctx(), code);
+            form.copy_failed = !copy_secret(code);
         }
         if theme::icon_text_button(
             ui,
@@ -414,20 +419,28 @@ fn recovery_card(ui: &mut egui::Ui, code: &RecoveryText, msgs: &mut Vec<Msg>) {
         )
         .clicked()
         {
+            form.copy_failed = false;
             msgs.push(Msg::SyncRecoverySaved);
         }
     });
+    if form.copy_failed {
+        ui.add_space(space::SM);
+        theme::error_alert(ui, i18n::t(Key::SyncRecoveryCopyFailed));
+    }
     ui.add_space(space::SM);
 }
 
-/// Copies the recovery code, kept out of the clipboard history and cleared again after a while
-/// when the system clipboard allows it.
-fn copy_secret(ctx: &egui::Context, code: &RecoveryText) {
+/// Copies the recovery code, kept out of the clipboard history and cleared again after a while.
+/// `false` when that is not possible: the code is then not copied at all, because a plain copy
+/// would sit in the clipboard history and in cloud clipboard sync.
+fn copy_secret(code: &RecoveryText) -> bool {
     let secret = SecretString::from(code.reveal().to_owned());
     if crate::mcp_clipboard::put_secret(&secret) {
         crate::mcp_clipboard::clear_later(secret);
+        true
     } else {
-        ctx.copy_text(code.reveal().to_owned());
+        tracing::warn!("recovery code not copied: the private clipboard is not available");
+        false
     }
 }
 
@@ -436,7 +449,7 @@ fn approval_card(
     ui: &mut egui::Ui,
     sync: &SyncFlow,
     form: &mut SyncForm,
-    code: &str,
+    code: Option<&str>,
     msgs: &mut Vec<Msg>,
 ) {
     theme::settings_divider(ui);
@@ -444,9 +457,15 @@ fn approval_card(
     let title = heading(ui, i18n::t(Key::SyncApprovalTitle));
     polite(ui, &title);
     ui.add_space(space::XS);
-    hint(ui, i18n::t(Key::SyncApprovalHint));
-    ui.add_space(space::SM);
-    code_text(ui, code, &i18n::sync_approval_code(code));
+    match code {
+        // The code exists only once the other device has answered the request.
+        Some(code) => {
+            hint(ui, i18n::t(Key::SyncApprovalHint));
+            ui.add_space(space::SM);
+            code_text(ui, code, &i18n::sync_approval_code(code));
+        }
+        None => hint(ui, i18n::t(Key::SyncApprovalWaiting)),
+    }
     ui.add_space(space::SM);
     if theme::icon_text_button(
         ui,
@@ -501,18 +520,34 @@ fn devices(
     for pending in &view.pending {
         theme::settings_divider(ui);
         let title = i18n::sync_pending_title(&pending.name);
-        let words = i18n::sync_pending_hint(&pending.code);
+        // Approving needs the code: until the new device shows it, there is nothing to match.
+        let words = match &pending.code {
+            Some(code) => i18n::sync_pending_hint(code),
+            None => i18n::t(Key::SyncPendingWaiting).to_owned(),
+        };
         theme::settings_row(ui, &title, Some(&words), |ui| {
             // Right to left: Approve sits rightmost and is placed first.
             let approve = theme::add_button(
                 ui,
                 theme::ButtonKind::Primary,
                 i18n::t(Key::SyncApprove),
-                idle,
+                idle && pending.code.is_some(),
             );
             describe(ui, &approve, &format!("{title}. {words}"));
             if approve.clicked() {
                 msgs.push(Msg::SyncKeyAction(KeyAction::Approve(pending.id.clone())));
+            }
+            if pending.code.is_none() {
+                let check = theme::add_button(
+                    ui,
+                    theme::ButtonKind::Secondary,
+                    i18n::t(Key::SyncApprovalCheck),
+                    idle,
+                );
+                describe(ui, &check, &title);
+                if check.clicked() {
+                    msgs.push(Msg::SyncRefreshDevices);
+                }
             }
             let deny = theme::add_button(
                 ui,

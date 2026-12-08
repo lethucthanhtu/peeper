@@ -17,7 +17,7 @@ use camdeck_core::secret::{MAX_SECRET_BYTES, SecretError, SecretStore, SecretStr
 use camdeck_sync::keys::{
     DeviceId, DirError, KeyDirectory, KeyError, KeyService, KeyState, LocalKeyStore,
 };
-use camdeck_sync::{KdfParams, RecoveryCode};
+use camdeck_sync::{CryptoError, KdfParams, RecoveryCode};
 use secrecy::ExposeSecret as _;
 use zeroize::Zeroizing;
 
@@ -48,9 +48,19 @@ impl SecretStoreKeys {
 }
 
 impl LocalKeyStore for SecretStoreKeys {
-    fn load(&self, name: &str) -> Option<Zeroizing<Vec<u8>>> {
-        let text = self.store.get(&Self::credential(name)).ok()?;
-        hex::decode(text.expose_secret()).ok().map(Zeroizing::new)
+    /// A missing entry is `Ok(None)`. A store that cannot be read, or an entry that is not ours,
+    /// is an error: the key service must not take it for "nothing here" and start over.
+    fn load(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeyError> {
+        match self.store.get(&Self::credential(name)) {
+            Ok(text) => hex::decode(text.expose_secret())
+                .map(|bytes| Some(Zeroizing::new(bytes)))
+                .map_err(|_| KeyError::Store),
+            Err(SecretError::NotFound) => Ok(None),
+            Err(e) => {
+                tracing::warn!("sync key store unreadable: {e}");
+                Err(KeyError::Store)
+            }
+        }
     }
 
     fn save(&self, name: &str, bytes: &[u8]) -> Result<(), KeyError> {
@@ -98,7 +108,7 @@ impl DirectoryKeys {
 
     /// This device's id: a random UUID made on first use and kept in the secret store.
     fn device_id(&self) -> Result<DeviceId, SyncError> {
-        if let Some(bytes) = self.store.load(DEVICE_ID_NAME)
+        if let Some(bytes) = self.store.load(DEVICE_ID_NAME).map_err(key_error)?
             && let Ok(id) = std::str::from_utf8(&bytes)
             && !id.is_empty()
         {
@@ -118,13 +128,48 @@ impl DirectoryKeys {
     }
 }
 
+/// Longest device name shown, in characters.
+pub const MAX_DEVICE_NAME_CHARS: usize = 64;
+
 /// The device name to show in the device list: the Windows computer name, else "PC".
 pub fn this_device_name() -> String {
     std::env::var("COMPUTERNAME")
         .ok()
-        .map(|n| n.trim().to_owned())
+        .map(|n| clean_device_name(&n))
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "PC".to_owned())
+}
+
+/// A device name as it may be shown: names come from the directory (any device on the account,
+/// or the server itself, can set them), so control and bidi-override characters are dropped,
+/// whitespace runs become one space, and the name is cut to [`MAX_DEVICE_NAME_CHARS`].
+pub fn clean_device_name(raw: &str) -> String {
+    let words: Vec<String> = raw
+        .chars()
+        .filter(|&c| !is_hidden_char(c))
+        .collect::<String>()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let short: String = words
+        .join(" ")
+        .chars()
+        .take(MAX_DEVICE_NAME_CHARS)
+        .collect();
+    short.trim_end().to_owned()
+}
+
+/// Control characters and the format characters that reorder or hide text.
+fn is_hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
 }
 
 fn key_error(e: KeyError) -> SyncError {
@@ -150,8 +195,13 @@ impl SyncKeys for DirectoryKeys {
             }
             KeyState::AwaitingApproval { code } => Ok(KeyOutcome::AwaitingApproval { code }),
             KeyState::Locked => {
-                let code = svc.request_approval().map_err(key_error)?;
-                Ok(KeyOutcome::AwaitingApproval { code })
+                svc.request_approval().map_err(key_error)?;
+                match svc.state().map_err(key_error)? {
+                    KeyState::AwaitingApproval { code } => {
+                        Ok(KeyOutcome::AwaitingApproval { code })
+                    }
+                    _ => Ok(KeyOutcome::AwaitingApproval { code: None }),
+                }
             }
         }
     }
@@ -164,7 +214,7 @@ impl SyncKeys for DirectoryKeys {
             .into_iter()
             .map(|r| PendingRow {
                 id: r.device.id.0,
-                name: r.device.name,
+                name: clean_device_name(&r.device.name),
                 code: r.code,
             })
             .collect();
@@ -176,7 +226,7 @@ impl SyncKeys for DirectoryKeys {
             .map(|d| DeviceRow {
                 this_device: d.id == me,
                 id: d.id.0,
-                name: d.name,
+                name: clean_device_name(&d.name),
             })
             .collect();
         devices.sort_by(|a, b| b.this_device.cmp(&a.this_device).then(a.name.cmp(&b.name)));
@@ -207,7 +257,9 @@ impl SyncKeys for DirectoryKeys {
                     .map_err(|_| SyncError::BadRecoveryCode)?;
                 match svc.recover(&code) {
                     Ok(()) => Ok(KeyDone::Recovered),
-                    Err(KeyError::Crypto(_)) => Err(SyncError::BadRecoveryCode),
+                    Err(KeyError::Crypto(CryptoError::BadRecoveryCode)) => {
+                        Err(SyncError::BadRecoveryCode)
+                    }
                     Err(e) => Err(key_error(e)),
                 }
             }
@@ -250,11 +302,30 @@ mod tests {
         }
     }
 
-    fn waiting(keys: &DirectoryKeys) -> String {
+    fn waiting(keys: &DirectoryKeys) -> Option<String> {
         match keys.prepare(&account()).unwrap() {
             KeyOutcome::AwaitingApproval { code } => code,
             other => panic!("expected to wait for approval, got {other:?}"),
         }
+    }
+
+    /// `b` asks, `a` sees the request (and answers it), `b` asks again and now shows the code.
+    fn code_on_both(a: &DirectoryKeys, b: &DirectoryKeys) -> (String, String) {
+        assert_eq!(
+            waiting(b),
+            None,
+            "no code before the old device has answered"
+        );
+        let view = a.view(&account()).unwrap();
+        assert_eq!(view.pending.len(), 1);
+        assert_eq!(
+            view.pending[0].code, None,
+            "the new device has not shown it yet"
+        );
+        let code = waiting(b).expect("the new device shows the code once answered");
+        let view = a.view(&account()).unwrap();
+        assert_eq!(view.pending[0].code.as_deref(), Some(code.as_str()));
+        (view.pending[0].id.clone(), code)
     }
 
     fn other_id(view: &KeyView) -> String {
@@ -282,16 +353,9 @@ mod tests {
         let dir = Arc::new(MemoryDirectory::new());
         let (a, _) = first(&dir);
         let b = device(&dir, "laptop");
-        let code = waiting(&b);
-        assert_eq!(waiting(&b), code, "asking again keeps the same code");
-        let view = a.view(&account()).unwrap();
-        assert_eq!(view.pending.len(), 1);
-        assert_eq!(view.pending[0].name, "laptop");
-        assert_eq!(
-            view.pending[0].code, code,
-            "both screens show the same code"
-        );
-        let id = view.pending[0].id.clone();
+        let (id, code) = code_on_both(&a, &b);
+        assert_eq!(waiting(&b), Some(code), "asking again keeps the same code");
+        assert_eq!(a.view(&account()).unwrap().pending[0].name, "laptop");
         assert_eq!(
             a.act(&account(), &KeyAction::Approve(id)),
             Ok(KeyDone::Approved)
@@ -369,8 +433,7 @@ mod tests {
         let dir = Arc::new(MemoryDirectory::new());
         let (a, _) = first(&dir);
         let b = device(&dir, "laptop");
-        waiting(&b);
-        let id = a.view(&account()).unwrap().pending[0].id.clone();
+        let (id, _) = code_on_both(&a, &b);
         a.act(&account(), &KeyAction::Approve(id)).unwrap();
         b.prepare(&account()).unwrap();
         let b_id = other_id(&a.view(&account()).unwrap());
@@ -409,10 +472,15 @@ mod tests {
         let store = Arc::new(MemoryKeyStore::new());
         let a = DirectoryKeys::new(dir.clone(), store.clone(), "desk".into(), KdfParams::FLOOR);
         a.prepare(&account()).unwrap();
-        let id = store.load(DEVICE_ID_NAME).unwrap();
+        let id = store.load(DEVICE_ID_NAME).unwrap().unwrap();
         a.forget_local();
-        assert!(store.load(camdeck_sync::keys::KEYRING_NAME).is_none());
-        assert_eq!(store.load(DEVICE_ID_NAME).unwrap(), id);
+        assert!(
+            store
+                .load(camdeck_sync::keys::KEYRING_NAME)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(store.load(DEVICE_ID_NAME).unwrap().unwrap(), id);
         assert_eq!(
             a.prepare(&account()),
             Ok(KeyOutcome::Ready),
@@ -424,9 +492,12 @@ mod tests {
     fn the_secret_store_adapter_round_trips_bytes_under_its_own_prefix() {
         let inner = Arc::new(InMemorySecretStore::new());
         let keys = SecretStoreKeys::new(inner.clone());
-        assert!(keys.load("sync/keyring").is_none());
+        assert!(keys.load("sync/keyring").unwrap().is_none());
         keys.save("sync/keyring", &[0, 1, 254, 255]).unwrap();
-        assert_eq!(&*keys.load("sync/keyring").unwrap(), &[0, 1, 254, 255]);
+        assert_eq!(
+            &*keys.load("sync/keyring").unwrap().unwrap(),
+            &[0, 1, 254, 255]
+        );
         assert!(
             inner
                 .get(&CredentialRef::new("camdeck-sync/sync/keyring"))
@@ -434,7 +505,7 @@ mod tests {
         );
         keys.delete("sync/keyring");
         keys.delete("sync/keyring");
-        assert!(keys.load("sync/keyring").is_none());
+        assert!(keys.load("sync/keyring").unwrap().is_none());
         assert_eq!(
             keys.save("big", &vec![7; MAX_SECRET_BYTES]),
             Err(KeyError::Store),
@@ -454,8 +525,85 @@ mod tests {
         assert_eq!(a.prepare(&account()), Ok(KeyOutcome::Ready));
     }
 
+    /// A secret store that cannot be read at all (locked, broken, access denied).
+    struct BrokenStore;
+
+    impl SecretStore for BrokenStore {
+        fn get(&self, _: &CredentialRef) -> Result<SecretString, SecretError> {
+            Err(SecretError::Unavailable("locked".into()))
+        }
+        fn set(&self, _: &CredentialRef, _: &SecretString) -> Result<(), SecretError> {
+            Err(SecretError::Unavailable("locked".into()))
+        }
+        fn delete(&self, _: &CredentialRef) -> Result<(), SecretError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_unreadable_store_is_an_error_and_never_starts_first_setup() {
+        let keys = SecretStoreKeys::new(Arc::new(BrokenStore));
+        assert_eq!(keys.load("sync/keyring"), Err(KeyError::Store));
+        let inner = Arc::new(InMemorySecretStore::new());
+        inner
+            .set(
+                &CredentialRef::new("camdeck-sync/sync/keyring"),
+                &SecretString::from("not hex".to_owned()),
+            )
+            .unwrap();
+        assert_eq!(
+            SecretStoreKeys::new(inner).load("sync/keyring"),
+            Err(KeyError::Store),
+            "an entry that is not ours is not \"nothing saved\""
+        );
+        let dir = Arc::new(MemoryDirectory::new());
+        let a = DirectoryKeys::new(
+            dir.clone(),
+            Arc::new(SecretStoreKeys::new(Arc::new(BrokenStore))),
+            "desk".into(),
+            KdfParams::FLOOR,
+        );
+        assert!(a.prepare(&account()).is_err());
+        let (b, _) = first(&dir);
+        assert_eq!(
+            b.view(&account()).unwrap().devices.len(),
+            1,
+            "the broken device created no account key of its own"
+        );
+    }
+
     #[test]
     fn the_device_name_is_never_empty() {
         assert!(!this_device_name().is_empty());
+    }
+
+    #[test]
+    fn device_names_lose_hidden_characters_and_are_capped() {
+        assert_eq!(clean_device_name("  desk \t PC\n"), "desk PC");
+        assert_eq!(
+            clean_device_name("evil\u{202E}gpj.exe\u{200B}\u{0007}"),
+            "evilgpj.exe"
+        );
+        assert_eq!(clean_device_name("\u{2066}\u{FEFF}\u{061C}"), "");
+        let long = "x".repeat(500);
+        assert_eq!(
+            clean_device_name(&long).chars().count(),
+            MAX_DEVICE_NAME_CHARS
+        );
+        let wide = "é".repeat(100);
+        assert_eq!(
+            clean_device_name(&wide).chars().count(),
+            MAX_DEVICE_NAME_CHARS,
+            "the cap counts characters, not bytes"
+        );
+    }
+
+    #[test]
+    fn names_from_the_directory_are_cleaned_before_they_are_shown() {
+        let dir = Arc::new(MemoryDirectory::new());
+        let (a, _) = first(&dir);
+        let b = device(&dir, "lap\u{202E}top\u{0000}");
+        waiting(&b);
+        assert_eq!(a.view(&account()).unwrap().pending[0].name, "laptop");
     }
 }

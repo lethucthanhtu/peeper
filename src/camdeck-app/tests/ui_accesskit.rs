@@ -5855,7 +5855,7 @@ fn a_new_pc_shows_its_approval_code_and_can_unlock_with_the_recovery_code() {
     let state = keys_state(
         home.path(),
         KeyOutcome::AwaitingApproval {
-            code: "ABCD-EFGH".into(),
+            code: Some("ABCD-EFGH".into()),
         },
     );
     let mut harness = sync_harness(state, home.path(), &rt);
@@ -5887,7 +5887,7 @@ fn a_new_pc_shows_its_approval_code_and_can_unlock_with_the_recovery_code() {
         .state
         .sync
         .keys_ready(Ok(KeyOutcome::AwaitingApproval {
-            code: "ABCD-EFGH".into(),
+            code: Some("ABCD-EFGH".into()),
         }));
     harness.run();
 
@@ -5928,7 +5928,7 @@ fn devices_state(dir: &Path) -> AppState {
         pending: vec![PendingRow {
             id: "d2".into(),
             name: "tablet".into(),
-            code: "ABCD-EFGH".into(),
+            code: Some("ABCD-EFGH".into()),
         }],
     }));
     state
@@ -5964,6 +5964,72 @@ fn a_waiting_device_is_approved_with_its_code_in_the_description() {
         harness.state().sent
     );
     let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncDeny));
+}
+
+#[test]
+fn a_new_pc_without_a_code_yet_says_it_waits_for_the_other_device() {
+    use camdeck_app::sync_flow::KeyOutcome;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let state = keys_state(home.path(), KeyOutcome::AwaitingApproval { code: None });
+    let harness = sync_harness(state, home.path(), &rt);
+
+    let _ = harness.get_by_label(i18n::t(Key::SyncApprovalWaiting));
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::SyncApprovalHint))
+            .is_none(),
+        "no code to match yet"
+    );
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprovalCheck));
+}
+
+#[test]
+fn a_request_without_a_code_cannot_be_approved_and_can_be_checked_again() {
+    use camdeck_app::sync_flow::PendingRow;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut state = devices_state(home.path());
+    let mut view = state.sync.key_view.clone().expect("a device list");
+    view.pending = vec![PendingRow {
+        id: "d2".into(),
+        name: "tablet".into(),
+        code: None,
+    }];
+    state.sync.key_view_ready(Ok(view));
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let approve = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprove));
+    assert!(
+        approve.accesskit_node().is_disabled(),
+        "nothing to match, nothing to approve"
+    );
+    let words = approve
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        words.contains(i18n::t(Key::SyncPendingWaiting)),
+        "the button says why: {words}"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprovalCheck))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncRefreshDevices"),
+        "{:?}",
+        harness.state().sent
+    );
 }
 
 /// The button labelled `label` whose description is `description`.
@@ -6095,7 +6161,7 @@ fn the_title_bar_says_when_the_keys_wait_for_the_user() {
     state.sync.available = true;
     state.sync.restored(true, Some(sync_account()));
     state.sync.keys_ready(Ok(KeyOutcome::AwaitingApproval {
-        code: "ABCD-EFGH".into(),
+        code: Some("ABCD-EFGH".into()),
     }));
     let mut harness = whole_window(&env, state);
     harness.run();
