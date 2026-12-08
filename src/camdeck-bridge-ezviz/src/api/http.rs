@@ -1056,11 +1056,11 @@ impl CloudApi for HttpApi {
 
     fn goto_preset<'a>(
         &'a self,
-        _s: &'a Session,
-        _serial: &'a str,
-        _index: u32,
+        s: &'a Session,
+        serial: &'a str,
+        index: u32,
     ) -> BoxFut<'a, Result<(), ApiError>> {
-        Box::pin(async { Err(ApiError::NotSupported) })
+        Box::pin(self.config_preset_impl(s, serial, index, presets::PresetOp::Goto))
     }
 
     /// Legacy `api/device/preset/*` response shapes await live verification
@@ -1090,11 +1090,11 @@ impl CloudApi for HttpApi {
     /// (`docs/recon/ezviz-live-quality-light-presets.md` §3).
     fn remove_preset<'a>(
         &'a self,
-        _s: &'a Session,
-        _serial: &'a str,
-        _index: u32,
+        s: &'a Session,
+        serial: &'a str,
+        index: u32,
     ) -> BoxFut<'a, Result<(), ApiError>> {
-        Box::pin(async { Err(ApiError::NotSupported) })
+        Box::pin(self.config_preset_impl(s, serial, index, presets::PresetOp::Clear))
     }
 
     fn alarms<'a>(

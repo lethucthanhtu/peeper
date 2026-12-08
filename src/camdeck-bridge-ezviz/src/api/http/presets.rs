@@ -1,11 +1,12 @@
-//! Cloud preset names (`api/device/preset/list` and `api/device/preset/update`), behind the
+//! Cloud presets (`api/device/preset/list`, `update` and `config`), behind the
 //! opt-in gate `HttpApi::with_cloud_presets` (`CAMDECK_EZVIZ_CLOUD_PRESETS=1`).
 //!
 //! UNVERIFIED. Both paths and their form fields come from static reverse engineering of
 //! EZVIZ Studio (`docs/recon/ezviz-live-quality-light-presets.md` section 3); no live account has
 //! answered them yet, so the reply envelope is read tolerantly and the gate is off by default.
-//! Only names are read and written here: moving to a preset and saving or removing a position
-//! stay `NotSupported`. A picture URL in the reply is never kept or logged, nor is a serial.
+//! Names are read and written, and the camera can be sent to or cleared from a saved preset
+//! (`config` with `GOTO_PRESET` / `CLE_PRESET`). Saving a new position stays `NotSupported`:
+//! `api/device/preset/set` returns no documented index. A picture URL in the reply is never kept or logged, nor is a serial.
 
 use reqwest::Method;
 use secrecy::ExposeSecret;
@@ -18,6 +19,7 @@ use crate::api::{ApiError, CloudPreset, Session};
 
 const LIST_PATH: &str = "/api/device/preset/list";
 const UPDATE_PATH: &str = "/api/device/preset/update";
+const CONFIG_PATH: &str = "/api/device/preset/config";
 /// Keys the preset array may sit under, at the top or one level down in `data`.
 const LIST_KEYS: [&str; 3] = ["presetList", "presets", "data"];
 /// The legacy v1 form carries `clientType` as a field; 3 is what the other calls send as a
@@ -95,6 +97,64 @@ impl HttpApi {
                 ("filePath", ""),
             ]);
         offline_aware(self.read_reply(rb, "preset rename").await).map(|_| ())
+    }
+
+    /// `POST /api/device/preset/config`, form `sessionId, channelNo, subSerial, index,
+    /// configPreset, clientType, clientVersion`; `op` is `GOTO_PRESET` or `CLE_PRESET`.
+    pub(super) async fn config_preset_impl(
+        &self,
+        session: &Session,
+        serial: &str,
+        index: u32,
+        op: PresetOp,
+    ) -> Result<(), ApiError> {
+        if !self.cloud_presets {
+            return Err(ApiError::NotSupported);
+        }
+        check_serial(serial)?;
+        let host = Self::session_host(session)?;
+        let index = index.to_string();
+        let rb = self
+            .builder(
+                Method::POST,
+                &host,
+                CONFIG_PATH,
+                &session.feature_code,
+                Some(&session.session_id),
+            )?
+            .form(&[
+                ("sessionId", session.session_id.expose_secret()),
+                ("channelNo", "1"),
+                ("subSerial", serial),
+                ("index", index.as_str()),
+                ("configPreset", op.wire()),
+                ("clientType", CLIENT_TYPE),
+                ("clientVersion", ""),
+            ]);
+        offline_aware(self.read_reply(rb, op.label()).await).map(|_| ())
+    }
+}
+
+/// The two `configPreset` operations of `api/device/preset/config`.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PresetOp {
+    Goto,
+    Clear,
+}
+
+impl PresetOp {
+    fn wire(self) -> &'static str {
+        match self {
+            PresetOp::Goto => "GOTO_PRESET",
+            PresetOp::Clear => "CLE_PRESET",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            PresetOp::Goto => "preset goto",
+            PresetOp::Clear => "preset clear",
+        }
     }
 }
 

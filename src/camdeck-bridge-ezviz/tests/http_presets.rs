@@ -1,4 +1,4 @@
-//! Cloud preset list and rename (`api/device/preset/*`) of `HttpApi` against a wiremock server.
+//! Cloud preset list, rename, goto and clear (`api/device/preset/*`) of `HttpApi` against a wiremock server.
 //! The calls are opt-in: with the gate off they send nothing. Fake credentials, fake serials
 //! and fake picture URLs only; nothing here contacts an EZVIZ host.
 
@@ -15,6 +15,7 @@ const FEATURE: &str = "fake-feature-code-0001";
 const SESSION_ID: &str = "FAKE-SESSION-ID-aaa";
 const LIST: &str = "/api/device/preset/list";
 const UPDATE: &str = "/api/device/preset/update";
+const CONFIG: &str = "/api/device/preset/config";
 const FIXTURE: &str = include_str!("../fixtures/preset-list.json");
 
 fn session() -> Session {
@@ -365,16 +366,57 @@ async fn rename_maps_failures_and_refuses_an_empty_name_before_the_network() {
 }
 
 #[tokio::test]
-async fn positions_stay_unsupported_even_with_the_gate_on() {
+async fn saving_a_new_position_stays_unsupported_even_with_the_gate_on() {
     let server = MockServer::start().await;
     let api = gated(&server, true);
-    let err = expect_err(api.goto_preset(&session(), "FAKE00001", 1).await);
-    assert!(matches!(err, ApiError::NotSupported));
     let err = expect_err(api.set_preset(&session(), "FAKE00001", Some("X")).await);
     assert!(matches!(err, ApiError::NotSupported));
-    let err = expect_err(api.remove_preset(&session(), "FAKE00001", 1).await);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn goto_and_clear_post_the_config_form() {
+    for (op, wire) in [("goto", "GOTO_PRESET"), ("clear", "CLE_PRESET")] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(CONFIG))
+            .and(header("sessionId", SESSION_ID))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"resultCode": "0"})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = gated(&server, true);
+        match op {
+            "goto" => api.goto_preset(&session(), "FAKE00001", 4).await.unwrap(),
+            _ => api.remove_preset(&session(), "FAKE00001", 4).await.unwrap(),
+        }
+        let sent = server.received_requests().await.unwrap();
+        assert_eq!(sent.len(), 1, "{op}");
+        let fields = form(&sent[0]);
+        assert_eq!(field(&fields, "configPreset"), wire);
+        assert_eq!(field(&fields, "index"), "4");
+        assert_eq!(field(&fields, "channelNo"), "1");
+        assert_eq!(field(&fields, "subSerial"), "FAKE00001");
+        assert_eq!(field(&fields, "sessionId"), SESSION_ID);
+        assert_eq!(field(&fields, "clientType"), "3");
+        assert_eq!(field(&fields, "clientVersion"), "");
+    }
+}
+
+#[tokio::test]
+async fn goto_and_clear_send_nothing_with_the_gate_off_and_map_offline() {
+    let server = MockServer::start().await;
+    let off = gated(&server, false);
+    let err = expect_err(off.goto_preset(&session(), "FAKE00001", 1).await);
+    assert!(matches!(err, ApiError::NotSupported));
+    let err = expect_err(off.remove_preset(&session(), "FAKE00001", 1).await);
     assert!(matches!(err, ApiError::NotSupported));
     assert!(server.received_requests().await.unwrap().is_empty());
+
+    mount_json(&server, CONFIG, json!({"resultCode": "2009"})).await;
+    let on = gated(&server, true);
+    let err = expect_err(on.goto_preset(&session(), "FAKE00001", 1).await);
+    assert!(matches!(err, ApiError::DeviceOffline), "{err:?}");
 }
 
 #[tokio::test]
