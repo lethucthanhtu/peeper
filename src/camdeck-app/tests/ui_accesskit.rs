@@ -6656,6 +6656,153 @@ fn map2d_area_header_accesskit_click_opens_inline_rename() {
     assert!(
         rename.is_focused(),
         "AccessKit Click default action on area header Role::Button must open and focus inline rename"
+    );
+}
+
+#[test]
+fn map2d_escape_with_collapsed_sidebar_focuses_toggle_and_does_not_steal_on_reopen() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Open the map from the sidebar, then collapse the sidebar while the map is open.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+        .click();
+    harness.run();
+    assert!(!harness.state().ui.sidebar_open);
+
+    // Move focus onto a canvas area so Escape is pressed from inside the map.
+    harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Garden", 1))
+        .focus();
+    harness.run();
+
+    // Press Escape: closes map, lands focus on the visible sidebar toggle, and does NOT leave a
+    // stale `focus_area_map` request behind.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        !harness.state().ui.list.focus_area_map,
+        "closing map with collapsed sidebar must not leave focus_area_map set"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+            .is_focused(),
+        "closing map with collapsed sidebar must land focus on the visible sidebar toggle"
+    );
+
+    // Reopen the sidebar: focus must stay on the toggle button and never be stolen by "Area map".
+    harness.key_press(EguiKey::Space);
+    harness.run();
+    assert!(harness.state().ui.sidebar_open);
+    assert!(
+        !harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "reopening the sidebar must not steal focus onto Area map"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+            .is_focused(),
+        "focus must remain on the sidebar toggle button after reopening the sidebar"
+    );
+}
+
+#[test]
+fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // 1. Sidebar open: clicking "Back to grid" returns focus to sidebar "Area map" button.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapBackToGrid))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "Back to grid with visible sidebar must return focus to sidebar Area map button"
+    );
+
+    // 2. Sidebar collapsed: clicking "Back to grid" returns focus to the visible sidebar toggle
+    //    and leaves no stale `focus_area_map` request.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+        .click();
+    harness.run();
+    assert!(!harness.state().ui.sidebar_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapBackToGrid))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(!harness.state().ui.list.focus_area_map);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+            .is_focused(),
+        "Back to grid with collapsed sidebar must return focus to sidebar toggle button"
+    );
+}
+
 // ---- w10-claude-sync: account keys (ADR-0051, decision A) ----
 
 fn sync_account() -> camdeck_app::sync_flow::Account {
@@ -7113,147 +7260,6 @@ fn removing_a_device_asks_first_with_cancel_focused() {
 }
 
 #[test]
-fn map2d_escape_with_collapsed_sidebar_focuses_toggle_and_does_not_steal_on_reopen() {
-    use camdeck_config::areas::Area;
-
-    let _restore = setup_english_dark();
-    let env = Env::new();
-    let mut state = state_for_areas(&env.data_dir);
-    state.settings.areas = vec![Area {
-        id: "area:garden".into(),
-        name: "Garden".into(),
-        cameras: vec![DeviceId::lan("garden-1")],
-        map_rect: None,
-    }];
-    let mut harness = whole_window(&env, state);
-    harness.run();
-
-    // Open the map from the sidebar, then collapse the sidebar while the map is open.
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
-        .click();
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert!(harness.state().state.map_open);
-
-    harness
-        .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
-        .click();
-    harness.run();
-    assert!(!harness.state().ui.sidebar_open);
-
-    // Move focus onto a canvas area so Escape is pressed from inside the map.
-    harness
-        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Garden", 1))
-        .focus();
-    harness.run();
-
-    // Press Escape: closes map, lands focus on the visible sidebar toggle, and does NOT leave a
-    // stale `focus_area_map` request behind.
-    harness.key_press(EguiKey::Escape);
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert!(!harness.state().state.map_open);
-    assert!(
-        !harness.state().ui.list.focus_area_map,
-        "closing map with collapsed sidebar must not leave focus_area_map set"
-    );
-    assert!(
-        harness
-            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
-            .is_focused(),
-        "closing map with collapsed sidebar must land focus on the visible sidebar toggle"
-    );
-
-    // Reopen the sidebar: focus must stay on the toggle button and never be stolen by "Area map".
-    harness.key_press(EguiKey::Space);
-    harness.run();
-    assert!(harness.state().ui.sidebar_open);
-    assert!(
-        !harness
-            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
-            .is_focused(),
-        "reopening the sidebar must not steal focus onto Area map"
-    );
-    assert!(
-        harness
-            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
-            .is_focused(),
-        "focus must remain on the sidebar toggle button after reopening the sidebar"
-    );
-}
-
-#[test]
-fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
-    use camdeck_config::areas::Area;
-
-    let _restore = setup_english_dark();
-    let env = Env::new();
-    let mut state = state_for_areas(&env.data_dir);
-    state.settings.areas = vec![Area {
-        id: "area:garden".into(),
-        name: "Garden".into(),
-        cameras: vec![DeviceId::lan("garden-1")],
-        map_rect: None,
-    }];
-    let mut harness = whole_window(&env, state);
-    harness.run();
-
-    // 1. Sidebar open: clicking "Back to grid" returns focus to sidebar "Area map" button.
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
-        .click();
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert!(harness.state().state.map_open);
-
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::MapBackToGrid))
-        .click();
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert!(!harness.state().state.map_open);
-    assert!(
-        harness
-            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
-            .is_focused(),
-        "Back to grid with visible sidebar must return focus to sidebar Area map button"
-    );
-
-    // 2. Sidebar collapsed: clicking "Back to grid" returns focus to the visible sidebar toggle
-    //    and leaves no stale `focus_area_map` request.
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
-        .click();
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert!(harness.state().state.map_open);
-
-    harness
-        .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
-        .click();
-    harness.run();
-    assert!(!harness.state().ui.sidebar_open);
-
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::MapBackToGrid))
-        .click();
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert!(!harness.state().state.map_open);
-    assert!(!harness.state().ui.list.focus_area_map);
-    assert!(
-        harness
-            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
-            .is_focused(),
-        "Back to grid with collapsed sidebar must return focus to sidebar toggle button"
-    );
 fn regenerating_the_recovery_code_asks_first_and_cancel_keeps_the_old_one() {
     let _restore = setup_english_dark();
     let home = tempfile::tempdir().expect("tempdir");
