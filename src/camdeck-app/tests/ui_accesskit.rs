@@ -4590,3 +4590,275 @@ fn the_focus_view_shows_one_talk_control_that_nothing_covers() {
         "the talk control is covered by {overlaps:?}"
     );
 }
+
+// =============================================================================================
+// Settings > Areas (ADR-0060): create, rename, delete, assign, reorder, suggestions, twins.
+// =============================================================================================
+
+fn areas_dialog(env: &Env, state: AppState) -> Harness<'_, ShortcutsHs> {
+    let mut popups = PopupManager::default();
+    popups.set_embed_fallback(true);
+    let mut mem = SettingsState::default();
+    mem.section = SettingsSection::Areas;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 860.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut ShortcutsHs| {
+                if !hs.open {
+                    return;
+                }
+                let dialogs = env.dialogs();
+                let spec = ModalSpec::new(
+                    egui::Id::unique(("camdeck.dialog", "settings")),
+                    "settings",
+                    "Settings",
+                )
+                .widths(540.0, 940.0)
+                .default_size(720.0, 820.0)
+                .min_size(540.0, 400.0)
+                .resizable(true)
+                .body_padding(false)
+                .show_footer(false);
+                let ShortcutsHs {
+                    state,
+                    mem,
+                    popups,
+                    open,
+                } = hs;
+                let out = modal::show_window(
+                    ui.ctx(),
+                    popups,
+                    spec,
+                    mem,
+                    |ui, mem| camdeck_app::ui::settings::show_body(ui, state, &dialogs, mem),
+                    |_ui, _mem, msgs| msgs,
+                );
+                for msg in out.value.unwrap_or_default() {
+                    let _ = update(state, msg);
+                }
+                if out.closed {
+                    *open = false;
+                }
+            },
+            ShortcutsHs {
+                state,
+                mem,
+                popups,
+                open: true,
+            },
+        );
+    harness.run();
+    harness
+}
+
+fn state_for_areas(data_dir: &DataDir) -> AppState {
+    let mut cfg = Config::default();
+    let g1 = DeviceId::lan("garden-1");
+    let g1_cloud = DeviceId::bridge("ezviz", "SERGARDEN1");
+    let g2 = DeviceId::lan("garden-2");
+    let porch = DeviceId::lan("porch-1");
+    for (id, name, provider) in [
+        (&g1, "Garden 1", ProviderId::lan()),
+        (&g1_cloud, "Garden 1", ProviderId::new("ezviz")),
+        (&g2, "Garden 2", ProviderId::lan()),
+        (&porch, "Porch", ProviderId::lan()),
+    ] {
+        cfg.camera.push(CameraConfig::new(
+            id.clone(),
+            name,
+            provider,
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+    }
+    let mut state = AppState::new(data_dir, &cfg, Layout::default());
+    // Link Garden 1 LAN + cloud twin via serial so they count as one canonical camera.
+    let mut book = camdeck_app::names::NameBook::default();
+    book.insert(
+        g1,
+        camdeck_app::names::VendorInfo {
+            name: None,
+            model: Some("CS-H8c".into()),
+            serial: Some("CS-H8c-R100-SERGARDEN1".into()),
+        },
+    );
+    book.insert(
+        g1_cloud,
+        camdeck_app::names::VendorInfo {
+            name: None,
+            model: Some("CS-H8c".into()),
+            serial: Some("SERGARDEN1".into()),
+        },
+    );
+    let _ = update(&mut state, Msg::NamesUpdated(book));
+    state
+}
+
+#[test]
+fn areas_page_crud_suggestions_twins_and_escape_work_via_accesskit() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = state_for_areas(&env.data_dir);
+    let mut harness = areas_dialog(&env, state);
+
+    // Areas tab is present and selected.
+    let tab = harness.get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAreas));
+    assert_eq!(tab.accesskit_node().toggled(), Some(Toggled::True));
+
+    // Linked twin pair collapses to one camera (3 canonical cameras, not 4).
+    assert_eq!(harness.state().state.canonical_cameras().len(), 3);
+
+    // Suggestion "Garden" appears with unique accessible button names; accept it.
+    harness
+        .get_by_role_and_label(Role::Button, "Accept suggestion: Garden")
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.areas().len(), 1);
+    assert_eq!(harness.state().state.area_groups()[0].name, "Garden");
+    assert_eq!(harness.state().state.area_groups()[0].cameras.len(), 2);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Accept suggestion: Garden")
+            .is_none(),
+        "accepted suggestion must disappear"
+    );
+
+    // Reorder Garden 2 above Garden 1 via its accessible button.
+    harness
+        .get_by_role_and_label(Role::Button, "Move Garden 2 up in Garden")
+        .click();
+    harness.run();
+    let garden_cams = &harness.state().state.area_groups()[0].cameras;
+    assert_eq!(garden_cams[0], DeviceId::lan("garden-2"));
+    assert_eq!(garden_cams[1], DeviceId::lan("garden-1"));
+
+    // Create a new area "Front" via the labelled TextInput and Create button.
+    let new_input = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel));
+    new_input.focus();
+    new_input.set_text_value_accesskit("Front");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AreasCreate))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.areas().len(), 2);
+    assert_eq!(harness.state().state.areas()[1].name, "Front");
+
+    // Open inline assign tray for Front, assign Porch, then Esc closes the tray without closing Settings.
+    harness
+        .get_by_role_and_label(Role::Button, "Assign cameras: Front")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "Add Porch to Front")
+        .click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.area_groups()[1].cameras,
+        vec![DeviceId::lan("porch-1")]
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(
+        harness.state().open,
+        "Esc closes the assign tray without closing Settings"
+    );
+    assert!(harness.state().mem.areas.assigning.is_none());
+
+    // Inline rename: Esc cancels without closing Settings; saving renames the area.
+    harness
+        .get_by_role_and_label(Role::Button, "Rename area: Front")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Front")
+            .is_some()
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(
+        harness.state().open,
+        "Esc cancels inline rename without closing Settings"
+    );
+    assert!(harness.state().mem.areas.renaming.is_none());
+
+    harness
+        .get_by_role_and_label(Role::Button, "Rename area: Front")
+        .click();
+    harness.run();
+    let ren_input = harness.get_by_role_and_label(Role::TextInput, "Rename area: Front");
+    ren_input.focus();
+    ren_input.set_text_value_accesskit("Courtyard");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Save))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.areas()[1].name, "Courtyard");
+
+    // Inline delete confirmation: polite live prompt, Cancel focused first, Esc cancels without closing Settings.
+    harness
+        .get_by_role_and_label(Role::Button, "Delete area: Courtyard")
+        .click();
+    harness.run();
+    let ask = i18n::areas_delete_ask("Courtyard");
+    let prompt = harness.get_by_label(&ask);
+    assert_eq!(prompt.accesskit_node().live(), Live::Polite);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+            .is_focused(),
+        "Cancel must hold focus first on destructive delete confirm"
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(
+        harness.state().open,
+        "Esc cancels delete confirm without closing Settings"
+    );
+    assert_eq!(harness.state().state.areas().len(), 2);
+
+    // Reopen delete confirm and confirm deletion.
+    harness
+        .get_by_role_and_label(Role::Button, "Delete area: Courtyard")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AreasDeleteConfirm))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.areas().len(), 1);
+    assert_eq!(
+        harness.state().state.unassigned_cameras(),
+        vec![DeviceId::lan("porch-1")]
+    );
+}
+
+#[test]
+fn areas_page_ignore_suggestion_and_renders_in_light_dark_and_rose_accent() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for (mode, accent) in [
+        (ThemeMode::Dark, camdeck_config::model::AccentPref::Blue),
+        (ThemeMode::Light, camdeck_config::model::AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let state = state_for_areas(&env.data_dir);
+        let mut harness = areas_dialog(&env, state);
+        harness
+            .get_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+            .click();
+        harness.run();
+        assert!(harness.state().state.areas().is_empty());
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+                .is_none(),
+            "ignored suggestion must stay dismissed in this session ({mode:?}, {accent:?})"
+        );
+    }
+}

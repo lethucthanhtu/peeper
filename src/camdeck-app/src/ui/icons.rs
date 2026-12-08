@@ -79,6 +79,8 @@ pub enum Icon {
     LineCross,
     /// A dashed area with a dot inside: region intrusion.
     Region,
+    /// Grouped camera areas / floor-plan layout (Settings > Areas).
+    Areas,
     /// Arcs from a sensor: PIR.
     Pir,
     /// Hatched lens: tampering or a covered lens.
@@ -615,6 +617,16 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
             line(&[(2.0, 7.0), (2.0, 9.0)]);
             line(&[(14.0, 7.0), (14.0, 9.0)]);
             painter.circle_filled(p(8.0, 8.0), 2.0 * s, fg);
+        }
+        Icon::Areas => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(2.0, 2.0), p(14.0, 14.0)),
+                1.5 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[(8.5, 2.0), (8.5, 14.0)]);
+            line(&[(2.0, 8.5), (8.5, 8.5)]);
         }
         Icon::Pir => {
             painter.circle_filled(p(3.0, 8.0), 1.5 * s, fg);

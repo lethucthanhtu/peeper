@@ -1148,5 +1148,50 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AboutBuiltWith => "Built with",
         Key::AboutFooterPrivacy => "© 2026 Peeper. Every picture stays on your computer.",
         Key::AboutLicenseShort => "Licences",
+        Key::SettingsAreas => "Areas",
+        Key::AreasIntro => {
+            "Group cameras by place, such as Garden or Front yard. Each camera belongs to at most one area, and linked LAN and cloud cameras count as one."
+        }
+        Key::AreasNewLabel => "New area",
+        Key::AreasNewPlaceholder => "e.g. Garden, Front yard",
+        Key::AreasCreate => "Create",
+        Key::AreasCreateEmptyTip => "Enter an area name first",
+        Key::AreasNameDuplicate => "An area with this name already exists.",
+        Key::AreasNameEmpty => "Enter an area name.",
+        Key::AreasSuggestionsTitle => "Suggested areas",
+        Key::AreasSuggestionsHint => {
+            "Suggested from camera names. Accept to create the area, or ignore."
+        }
+        Key::AreasAccept => "Accept",
+        Key::AreasIgnore => "Ignore",
+        Key::AreasAcceptA11y => "Accept suggestion: {name}",
+        Key::AreasIgnoreA11y => "Ignore suggestion: {name}",
+        Key::AreasListTitle => "Your areas",
+        Key::AreasEmpty => {
+            "No areas yet. Create one above or accept a suggestion to group your cameras."
+        }
+        Key::AreasNoCamerasYet => "Add cameras first, then group them into areas here.",
+        Key::AreasAreaEmpty => "No cameras in this area yet.",
+        Key::AreasCameraCountZero => "0 cameras",
+        Key::AreasCameraCountOne => "1 camera",
+        Key::AreasCameraCountMany => "{n} cameras",
+        Key::AreasAssignA11y => "Assign cameras: {name}",
+        Key::AreasRenameA11y => "Rename area: {name}",
+        Key::AreasDeleteA11y => "Delete area: {name}",
+        Key::AreasDeleteAsk => "Delete \"{name}\"? Its cameras will stay in Peeper as unassigned.",
+        Key::AreasDeleteConfirm => "Delete",
+        Key::AreasAssignTitle => "Add cameras to {name}",
+        Key::AreasAssignDone => "Done",
+        Key::AreasAssignAllIn => "All cameras are already in this area.",
+        Key::AreasAssignAdd => "Add",
+        Key::AreasAssignMoveHere => "Move",
+        Key::AreasAssignAddA11y => "Add {camera} to {area}",
+        Key::AreasAssignMoveA11y => "Move {camera} to {area}",
+        Key::AreasInOther => "In {area}",
+        Key::AreasUnassignedLabel => "Unassigned",
+        Key::AreasUnassignedTitle => "Unassigned cameras",
+        Key::AreasMoveUpA11y => "Move {camera} up in {area}",
+        Key::AreasMoveDownA11y => "Move {camera} down in {area}",
+        Key::AreasRemoveCamA11y => "Remove {camera} from {area}",
     }
 }
