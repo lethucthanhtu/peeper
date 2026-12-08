@@ -728,10 +728,10 @@ mod tests {
                     let (w, h) = unsafe { ((*f).width as u32, (*f).height as u32) };
                     // 2x zoom on the centre plus the 10% margin the UI asks for: 60% of the frame.
                     let crop = CropPx {
-                        x: w / 5 & !1,
-                        y: h / 5 & !1,
-                        w: w * 3 / 5 & !1,
-                        h: h * 3 / 5 & !1,
+                        x: (w / 5) & !1,
+                        y: (h / 5) & !1,
+                        w: (w * 3 / 5) & !1,
+                        h: (h * 3 / 5) & !1,
                     };
                     for (c, sharp, out) in [
                         (CropPx::full((w, h)), false, &mut t_full),

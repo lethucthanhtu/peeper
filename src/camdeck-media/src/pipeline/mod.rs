@@ -1085,7 +1085,10 @@ pub(crate) mod tests {
         // Odd edges snap to even pixels.
         let c = crop_px(CropRect::from_edges(0.1, 0.1, 0.3, 0.3), (101, 51));
         assert!(
-            c.x % 2 == 0 && c.y % 2 == 0 && c.w % 2 == 0 && c.h % 2 == 0,
+            c.x.is_multiple_of(2)
+                && c.y.is_multiple_of(2)
+                && c.w.is_multiple_of(2)
+                && c.h.is_multiple_of(2),
             "{c:?}"
         );
         // A sliver still covers 2×2 pixels inside the picture.
