@@ -5,6 +5,8 @@
 //! right-click menu turns it back on. When the sharpening shader could not be built the chip
 //! says so instead of claiming a sharper picture.
 
+use std::sync::Arc;
+
 use eframe::egui;
 
 use camdeck_config::model::SharperZoom;
@@ -20,7 +22,7 @@ const PAD: f32 = 7.0;
 const DOT: f32 = 6.0;
 
 /// What the chip shows on a zoomed tile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SharpChip {
     /// The shader sharpens the zoomed picture (and the decoder crops when it can).
     On,
@@ -81,12 +83,33 @@ impl SharpChip {
 
     /// Width of the chip with its text laid out by `painter`.
     pub fn width(self, painter: &egui::Painter) -> f32 {
-        let g = painter.layout_no_wrap(
-            self.label().to_owned(),
-            theme::font(text::CAPTION),
-            color::TEXT,
-        );
-        2.0 * PAD + DOT + space::XS + g.size().x
+        Self::width_of(&self.galley(painter))
+    }
+
+    fn width_of(galley: &egui::Galley) -> f32 {
+        2.0 * PAD + DOT + space::XS + galley.size().x
+    }
+
+    /// The laid-out label. The tile badges and the chip both need it on every frame of a
+    /// zoomed tile, so it is kept in the context's memory and laid out again (one `String`)
+    /// only when the language, the font or the display scale changed.
+    fn galley(self, painter: &egui::Painter) -> Arc<egui::Galley> {
+        let label = self.label();
+        let font = theme::font(text::CAPTION);
+        let ppp = painter.pixels_per_point();
+        let id = egui::Id::new(("camdeck.sharp_chip.galley", self));
+        let ctx = painter.ctx();
+        let cached = ctx.data(|d| d.get_temp::<Arc<egui::Galley>>(id));
+        if let Some(g) = cached.filter(|g| {
+            g.text() == label
+                && g.pixels_per_point == ppp
+                && g.job.sections.first().is_some_and(|s| s.format.font_id == font)
+        }) {
+            return g;
+        }
+        let g = painter.layout_no_wrap(label.to_owned(), font, color::TEXT);
+        ctx.data_mut(|d| d.insert_temp(id, g.clone()));
+        g
     }
 }
 
@@ -102,8 +125,8 @@ pub fn show(
 ) -> bool {
     let painter = ui.painter_at(clip);
     let label = chip.label();
-    let galley = painter.layout_no_wrap(label.to_owned(), theme::font(text::CAPTION), color::TEXT);
-    let w = 2.0 * PAD + DOT + space::XS + galley.size().x;
+    let galley = chip.galley(&painter);
+    let w = SharpChip::width_of(&galley);
     let rect = egui::Rect::from_min_size(egui::pos2(right - w, top), egui::vec2(w, HEIGHT));
     let tip = chip.tip();
     let resp = ui
@@ -171,6 +194,20 @@ mod tests {
             SharpChip::of(SharperZoom::Auto, true, false, true),
             Some(SharpChip::Unavailable)
         );
+    }
+
+    #[test]
+    fn the_label_is_laid_out_once_and_reused() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter().clone();
+            let a = SharpChip::On.galley(&painter);
+            let b = SharpChip::On.galley(&painter);
+            assert!(Arc::ptr_eq(&a, &b));
+            assert!(!Arc::ptr_eq(&a, &SharpChip::DecodeOnly.galley(&painter)));
+            assert_eq!(SharpChip::On.width(&painter), SharpChip::width_of(&a));
+        });
+        out.textures_delta.clear();
     }
 
     #[test]
