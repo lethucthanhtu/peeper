@@ -167,6 +167,7 @@ async fn run<S: PositionSource>(
     // between reads, or the observation is not confirmed by a second equal read yet.
     let mut last_position: Option<PtzPosition> = None;
     let mut hurry = false;
+    let mut fast_polls = 0_u32;
     loop {
         let generation = ctl.move_generation();
         let read = source.position().await;
@@ -206,6 +207,8 @@ async fn run<S: PositionSource>(
                 }
             }
         }
+        // A camera whose position keeps jittering must not be read every second for ever.
+        hurry = cap_hurry(hurry, &mut fast_polls);
         // A move of our own during the wait (or the read) restarts it at the fast cadence and
         // drops the streak: a position seen before the move says nothing about after it.
         loop {
@@ -225,6 +228,24 @@ async fn run<S: PositionSource>(
             }
         }
     }
+}
+
+/// Most reads in a row that may come at the fast period because of `hurry`, after which the
+/// normal period applies until a read asks for no hurry.
+const MAX_FAST_POLLS: u32 = 30;
+
+/// Counts consecutive hurried reads in `streak` and drops the hurry once the cap is reached.
+fn cap_hurry(hurry: bool, streak: &mut u32) -> bool {
+    if !hurry {
+        *streak = 0;
+        return false;
+    }
+    *streak += 1;
+    if *streak > MAX_FAST_POLLS {
+        *streak = 0;
+        return false;
+    }
+    true
 }
 
 /// Whether two reads of a camera differ by more than the reading noise on pan or tilt.
@@ -591,6 +612,21 @@ mod tests {
     }
 
     // ---- eligibility -------------------------------------------------------------------
+
+    #[test]
+    fn a_jittering_position_is_not_read_every_second_for_ever() {
+        let mut streak = 0;
+        let fast = (0..100).filter(|_| cap_hurry(true, &mut streak)).count();
+        assert_eq!(fast, 97, "30 fast reads, then one normal read, and so on");
+        let mut streak = 0;
+        assert!((0..30).all(|_| cap_hurry(true, &mut streak)));
+        assert!(
+            !cap_hurry(true, &mut streak),
+            "the 31st goes at the normal period"
+        );
+        assert!(!cap_hurry(false, &mut streak));
+        assert_eq!(streak, 0);
+    }
 
     #[test]
     fn eligibility_needs_a_live_tile_positioned_presets_and_an_area_or_schedule() {
