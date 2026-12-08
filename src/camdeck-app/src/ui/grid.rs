@@ -850,12 +850,9 @@ fn zoom_indicator(
         galley.size() + pad,
     );
     let tip = i18n::zoom_reset_tip();
+    let pill_id = ui.scope_id().with(("camdeck.tile.zoom", id));
     let resp = ui
-        .interact(
-            pill,
-            ui.scope_id().with(("camdeck.tile.zoom", id)),
-            egui::Sense::click(),
-        )
+        .interact(pill, pill_id, egui::Sense::click())
         .on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
@@ -891,8 +888,14 @@ fn zoom_indicator(
         let chip_id = ui.scope_id().with(("camdeck.tile.sharp", id));
         // A clear gap under the pill: the chip's 24 px click target reaches 2 px above it.
         let top = pill.max.y + space::SM;
-        if super::sharp_chip::show(ui, tile_rect, pill.max.x, top, chip_id, chip) {
+        let c = super::sharp_chip::show(ui, tile_rect, pill.max.x, top, chip_id, chip);
+        if c.clicked() {
             out.msg = Some(Msg::SetSharperZoom(SharperZoom::Off));
+            // The chip goes away with Off: keep a keyboard user's focus on the zoom pill
+            // instead of losing it.
+            if c.has_focus() {
+                ui.memory_mut(|m| m.request_focus(pill_id));
+            }
         }
     }
     out
@@ -1798,5 +1801,10 @@ mod zoom_pill_tests {
         h.key_press(egui::Key::Enter);
         h.run();
         assert_eq!(h.state().setting, SharperZoom::Off);
+        assert!(
+            h.get_by_role_and_label(Role::Button, i18n::zoom_reset_tip())
+                .is_focused(),
+            "the focus stays on the zoom pill once the chip is gone"
+        );
     }
 }

@@ -1,8 +1,8 @@
 //! UI: the "Sharp" chip of a zoomed tile.
 //!
 //! While a tile is zoomed in and Sharper zoom is Auto, a quiet chip under the zoom pill says the
-//! picture is being sharpened (ADR-0053). A click turns Sharper zoom off; the zoom pill's
-//! right-click menu turns it back on. When the sharpening shader could not be built the chip
+//! picture is being sharpened (ADR-0053). A click turns Sharper zoom off; Settings or the zoom
+//! pill's right-click menu turn it back on. When the sharpening shader could not be built the chip
 //! says so instead of claiming a sharper picture.
 
 use std::sync::Arc;
@@ -116,8 +116,8 @@ impl SharpChip {
 }
 
 /// Draws `chip` with its right edge at `right` and its top at `top`, inside `clip`; the
-/// click target reaches [`HIT_HEIGHT`], half of the extra above and half below. Returns
-/// true when it was clicked (or activated from the keyboard).
+/// click target reaches [`HIT_HEIGHT`], half of the extra above and half below. Returns the
+/// chip's response: clicked (or activated from the keyboard), and whether it has the focus.
 pub fn show(
     ui: &mut egui::Ui,
     clip: egui::Rect,
@@ -125,7 +125,7 @@ pub fn show(
     top: f32,
     id: egui::Id,
     chip: SharpChip,
-) -> bool {
+) -> egui::Response {
     let painter = ui.painter_at(clip);
     let label = chip.label();
     let galley = chip.galley(&painter);
@@ -165,7 +165,7 @@ pub fn show(
         galley,
         color::TEXT,
     );
-    resp.clicked()
+    resp
 }
 
 #[cfg(test)]
