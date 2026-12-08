@@ -150,8 +150,8 @@
     <string name="decoder_sw">Software (%1$s)</string>
     <string name="decoder_with_reason">%1$s · %2$s</string>
     <string name="decoder_why_no_hardware">this phone has no hardware decoder for this stream</string>
-    <string name="decoder_why_hardware_failed">the hardware decoder would not open</string>
+    <string name="decoder_why_hardware_failed">the hardware decoder would not open or failed while playing</string>
     <string name="decoder_why_no_software">this phone has no software decoder</string>
-    <string name="decoder_why_software_failed">the software decoder would not open</string>
+    <string name="decoder_why_software_failed">the software decoder would not open or failed while playing</string>
     <string name="camera_decoder">Decoding: %1$s</string>
 </resources>

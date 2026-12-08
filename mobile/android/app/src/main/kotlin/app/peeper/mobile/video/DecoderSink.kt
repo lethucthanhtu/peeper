@@ -14,6 +14,7 @@ import app.peeper.mobile.core.video.DecoderMode
 import app.peeper.mobile.core.video.EncodedAu
 import app.peeper.mobile.core.video.buildCsd
 import app.peeper.mobile.core.video.planDecoders
+import app.peeper.mobile.core.video.remainingAfter
 import app.peeper.mobile.engine.toUi
 import uniffi.camdeck_mobile.AccessUnit
 import uniffi.camdeck_mobile.StreamEnd
@@ -29,7 +30,9 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * Which decoder: the [DecoderMode] in [settings] is read at every [open]. The decoders are tried
  * in the order [planDecoders] gives, and the one that starts is reported to [settings] so the UI
- * can show it. A mode change takes effect at the next [open].
+ * can show it. If that decoder later fails on the stream, the rest of the plan is tried once per
+ * [open] (see [remainingAfter]); a second failure ends the stream. A mode change takes effect at
+ * the next [open].
  *
  * Threading: the engine calls the [VideoSink] returned by [open] on its own threads. Those
  * callbacks only hand data to a bounded [AuQueue] and never wait for the codec, so the engine
@@ -89,6 +92,12 @@ class DecoderSink(
 
         @Volatile private var cancelled = false
 
+        // Decoder thread only: the plan of the current codec, the entry running now, and whether
+        // this run already moved on once after a decoder failed on the stream.
+        private var plan: List<DecoderChoice> = emptyList()
+        private var choice: DecoderChoice? = null
+        private var retried = false
+
         val sink = object : VideoSink {
             override fun onFormat(format: VideoFormat) {
                 if (cancelled) return
@@ -124,6 +133,17 @@ class DecoderSink(
 
         private fun idleWait(ms: Long) {
             synchronized(lock) { if (!cancelled) lock.wait(ms) }
+        }
+
+        /** Plans the decoders for [format] (or tries only [candidates]) and starts the first that configures. */
+        private fun createDecoder(
+            format: VideoFormat,
+            surface: Surface,
+            candidates: List<DecoderChoice>? = null,
+        ): Pair<MediaCodec, DecoderChoice>? {
+            val mime = mimeOf(format.codec)
+            val tries = candidates ?: planDecoders(mode, installedDecoders, mime).also { plan = it }
+            return startFirst(format, mime, surface, tries)
         }
 
         override fun run() {
@@ -163,20 +183,39 @@ class DecoderSink(
 
                     if (codec == null || wantFormat !== codecFormat || wantSurface !== codecSurface) {
                         codec.releaseQuietly()
-                        val made = createDecoder(wantFormat, wantSurface, mode)
+                        codec = null
+                        val made = createDecoder(wantFormat, wantSurface)
                         if (made == null) {
                             settings.report(this, null)
                             if (!cancelled) onEnded(EndReason.UNSUPPORTED)
                             return
                         }
                         codec = made.first
+                        choice = made.second
                         settings.report(this, made.second)
                         codecFormat = wantFormat
                         codecSurface = wantSurface
                         needKey = true // a fresh codec can only start on a key frame
                     }
 
-                    val worked = pump(this, codec, needKey)
+                    val worked = try {
+                        pump(this, codec, needKey)
+                    } catch (e: MediaCodec.CodecException) {
+                        // The decoder opened but failed on the stream. Try the rest of the plan
+                        // once; a second failure in this run ends the stream (no retry loop).
+                        val failed = choice
+                        val rest = if (retried || failed == null) emptyList() else remainingAfter(plan, failed.name)
+                        if (rest.isEmpty()) throw e
+                        retried = true
+                        codec.releaseQuietly()
+                        codec = null
+                        val made = createDecoder(wantFormat, wantSurface, rest) ?: throw e
+                        codec = made.first
+                        choice = made.second
+                        settings.report(this, made.second)
+                        needKey = true
+                        continue
+                    }
                     needKey = worked.needKey
                     if (!worked.busy) idleWait(CODEC_WAIT_MS)
                 }
@@ -234,15 +273,23 @@ class DecoderSink(
         return PumpResult(true, needKey)
     }
 
-    /** Starts the first decoder of the plan that configures, or returns null when none does. */
-    private fun createDecoder(format: VideoFormat, surface: Surface, mode: DecoderMode): Pair<MediaCodec, DecoderChoice>? {
-        val codec = when (format.codec) {
-            VideoCodec.H264 -> Codec.H264
-            VideoCodec.H265 -> Codec.H265
-        }
-        val csd = buildCsd(codec, format.parameterSets) ?: return null
-        val mime = if (codec == Codec.H264) MediaFormat.MIMETYPE_VIDEO_AVC else MediaFormat.MIMETYPE_VIDEO_HEVC
-        for (choice in planDecoders(mode, installedDecoders, mime)) {
+    private fun codecOf(codec: VideoCodec): Codec = when (codec) {
+        VideoCodec.H264 -> Codec.H264
+        VideoCodec.H265 -> Codec.H265
+    }
+
+    private fun mimeOf(codec: VideoCodec): String =
+        if (codecOf(codec) == Codec.H264) MediaFormat.MIMETYPE_VIDEO_AVC else MediaFormat.MIMETYPE_VIDEO_HEVC
+
+    /** Starts the first of [tries] that configures, or returns null when none does. */
+    private fun startFirst(
+        format: VideoFormat,
+        mime: String,
+        surface: Surface,
+        tries: List<DecoderChoice>,
+    ): Pair<MediaCodec, DecoderChoice>? {
+        val csd = buildCsd(codecOf(format.codec), format.parameterSets) ?: return null
+        for (choice in tries) {
             // A new format per attempt: configure() reads the csd buffers.
             val media = MediaFormat.createVideoFormat(mime, format.width.toInt(), format.height.toInt()).apply {
                 setByteBuffer("csd-0", ByteBuffer.wrap(csd.csd0))
@@ -279,13 +326,13 @@ class DecoderSink(
     private companion object {
         /** Every non-encoder of the phone's regular codec list, in the phone's own preference order. */
         val installedDecoders: List<CodecDescriptor> by lazy {
-            val flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }.map { info ->
                 CodecDescriptor(
                     name = info.name,
                     mimeTypes = info.supportedTypes.toList(),
-                    hardwareAccelerated = if (flags) info.isHardwareAccelerated else null,
-                    softwareOnly = if (flags) info.isSoftwareOnly else null,
+                    hardwareAccelerated =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) info.isHardwareAccelerated else null,
+                    softwareOnly = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) info.isSoftwareOnly else null,
                 )
             }
         }

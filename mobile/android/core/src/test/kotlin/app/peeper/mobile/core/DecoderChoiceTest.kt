@@ -5,6 +5,7 @@ import app.peeper.mobile.core.video.DecoderChoice
 import app.peeper.mobile.core.video.DecoderMode
 import app.peeper.mobile.core.video.FallbackReason
 import app.peeper.mobile.core.video.planDecoders
+import app.peeper.mobile.core.video.remainingAfter
 import app.peeper.mobile.core.video.summarize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -170,5 +171,15 @@ class DecoderChoiceTest {
         assertEquals(plain, summarize(listOf(plain, plain)))
         assertEquals(quiet, summarize(listOf(plain, quiet)))
         assertEquals(warned, summarize(listOf(plain, quiet, warned)))
+    }
+
+    @Test
+    fun aDecoderThatFailsOnTheStreamLeavesTheRestOfThePlan() {
+        val plan = planDecoders(DecoderMode.HARDWARE, phone, avc)
+        val rest = remainingAfter(plan, "c2.qti.avc.decoder")
+        assertEquals(listOf("c2.android.avc.decoder"), rest.map { it.name })
+        assertEquals(FallbackReason.HARDWARE_FAILED, rest.first().fallback)
+        assertTrue(remainingAfter(plan, "c2.android.avc.decoder").isEmpty())
+        assertTrue(remainingAfter(plan, "not.in.plan").isEmpty())
     }
 }

@@ -58,6 +58,13 @@ data class DecoderChoice(
     val warn: Boolean,
 )
 
+/**
+ * Before Android 10 `MediaCodecInfo` has no hardware/software flags, so a decoder counts as
+ * software only by these AOSP name prefixes. Limit: a vendor's own software decoder with another
+ * name (for example `OMX.SEC.*.sw.dec` or `c2.vendor.*.sw`) is then taken as hardware, so on those
+ * phones Hardware may start a software decoder and Software may find none and fall back. The
+ * label still shows the real decoder name, so the user can tell.
+ */
 private val SOFTWARE_PREFIXES = listOf("c2.android.", "OMX.google.")
 
 private fun CodecDescriptor.isSoftware(): Boolean =
@@ -86,6 +93,15 @@ fun planDecoders(mode: DecoderMode, codecs: List<CodecDescriptor>, mime: String)
         hardware.map { DecoderChoice(it.name, hardware = true, fallback = null, warn = false) } +
             software.map { DecoderChoice(it.name, hardware = false, fallback = reason, warn = warn) }
     }
+}
+
+/**
+ * The entries of [plan] after the decoder named [failed]: what to try when that decoder opened
+ * but then failed on the stream. Empty when [failed] is the last entry or not in the plan.
+ */
+fun remainingAfter(plan: List<DecoderChoice>, failed: String): List<DecoderChoice> {
+    val at = plan.indexOfFirst { it.name == failed }
+    return if (at < 0) emptyList() else plan.drop(at + 1)
 }
 
 /**
