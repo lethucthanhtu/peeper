@@ -2,13 +2,16 @@
 //! down", and the seams the real service plugs into later.
 //!
 //! This module has no crypto and no network. [`SyncService`] is the seam for the account and the
-//! sync itself, [`KeyStep`] is the seam for unlocking the synced data on this PC (ADR-0051, still
-//! Proposed; the passphrase-or-device-key choice is pending Q-11). The production build ships
-//! [`DisabledSyncService`], which never leaves the PC; tests use [`FakeSyncService`].
+//! sync itself; [`SyncKeys`] is the seam for the end-to-end keys (ADR-0051, decision A: automatic
+//! keys, new devices approved from a signed-in one, a one-time recovery code). The production
+//! build ships [`DisabledSyncService`] and [`NoKeys`], which never leave the PC, until the backend
+//! exists; tests use `FakeSyncService` (test builds only).
 
+#[cfg(test)]
 use std::sync::Mutex;
 
 use camdeck_core::secret::SecretString;
+#[cfg(test)]
 use camdeck_core::sync::lock;
 use secrecy::ExposeSecret as _;
 
@@ -44,6 +47,10 @@ pub enum SyncError {
     Network,
     /// The synced data could not be unlocked on this PC.
     Key,
+    /// The recovery code is not the one this account was set up with.
+    BadRecoveryCode,
+    /// This is the last device on the account; removing it would lock the data out for good.
+    LastDevice,
 }
 
 /// The account and sync service. Calls block, so the app runs them off the UI thread.
@@ -59,22 +66,122 @@ pub trait SyncService: Send + Sync {
     fn sync(&self, account: &Account) -> Result<SyncReport, SyncError>;
 }
 
-/// The step that makes the synced data readable on this PC. Pending Q-11: the real step is either
-/// a passphrase (option A) or a key from another device (option B). Nothing here asks the user for
-/// anything or calls any crypto.
-pub trait KeyStep: Send + Sync {
-    fn unlock(&self, account: &Account) -> Result<(), SyncError>;
+/// A one-time recovery code, kept only until the user confirms they saved it. Its `Debug` never
+/// prints the code.
+#[derive(Clone)]
+pub struct RecoveryText(SecretString);
+
+impl RecoveryText {
+    pub fn new(code: String) -> RecoveryText {
+        RecoveryText(SecretString::from(code))
+    }
+    /// The code, for the one card that shows it.
+    pub fn reveal(&self) -> &str {
+        self.0.expose_secret()
+    }
 }
 
-/// The placeholder key step: it unlocks nothing and always lets the flow go on. Replace it when
-/// Q-11 is decided.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PassphraseKeyStep;
-
-impl KeyStep for PassphraseKeyStep {
-    fn unlock(&self, _account: &Account) -> Result<(), SyncError> {
-        Ok(())
+impl std::fmt::Debug for RecoveryText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RecoveryText(<redacted>)")
     }
+}
+
+impl PartialEq for RecoveryText {
+    fn eq(&self, other: &Self) -> bool {
+        self.reveal() == other.reveal()
+    }
+}
+
+impl Eq for RecoveryText {}
+
+/// What preparing the keys on this PC came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyOutcome {
+    /// The account key is on this PC; syncing can go on.
+    Ready,
+    /// First device on the account: keys were made, and this recovery code must be shown once.
+    NewRecovery(RecoveryText),
+    /// Another device holds the account key: approve this PC there, matching `code`.
+    AwaitingApproval { code: String },
+}
+
+/// One device on the account, for the device list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceRow {
+    pub id: String,
+    pub name: String,
+    /// This PC.
+    pub this_device: bool,
+}
+
+/// A new device waiting to be approved from this one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRow {
+    pub id: String,
+    pub name: String,
+    /// The code the new device shows; the user checks it matches before approving.
+    pub code: String,
+}
+
+/// The devices on the account, as the Settings page lists them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyView {
+    pub devices: Vec<DeviceRow>,
+    pub pending: Vec<PendingRow>,
+}
+
+/// Something the user does to the account keys.
+#[derive(Clone, Debug)]
+pub enum KeyAction {
+    Approve(String),
+    Deny(String),
+    Remove(String),
+    RegenerateRecovery,
+    /// Unlock this PC with the recovery code, when no other device is left to approve it.
+    Recover(SecretString),
+}
+
+/// What a finished [`KeyAction`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyDone {
+    Approved,
+    Denied,
+    Removed,
+    /// The recovery code unlocked this PC.
+    Recovered,
+    /// A new recovery code; the old one no longer works.
+    NewRecovery(RecoveryText),
+}
+
+/// The account keys (ADR-0051, decision A). Calls block, so the app runs them off the UI thread.
+/// No secret ever comes back except a fresh recovery code, which is shown once.
+pub trait SyncKeys: Send + Sync {
+    /// Makes the account key usable here: loads it, creates it on the first device, or asks to
+    /// be approved from another device. Runs by itself after sign-in and at start-up.
+    fn prepare(&self, account: &Account) -> Result<KeyOutcome, SyncError>;
+    /// The devices on the account and the approvals waiting for this one.
+    fn view(&self, account: &Account) -> Result<KeyView, SyncError>;
+    fn act(&self, account: &Account, action: &KeyAction) -> Result<KeyDone, SyncError>;
+    /// Forgets this PC's copy of the keys (sign-out). The account itself is untouched.
+    fn forget_local(&self);
+}
+
+/// The production keys: off, like [`DisabledSyncService`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoKeys;
+
+impl SyncKeys for NoKeys {
+    fn prepare(&self, _: &Account) -> Result<KeyOutcome, SyncError> {
+        Err(SyncError::Unavailable)
+    }
+    fn view(&self, _: &Account) -> Result<KeyView, SyncError> {
+        Err(SyncError::Unavailable)
+    }
+    fn act(&self, _: &Account, _: &KeyAction) -> Result<KeyDone, SyncError> {
+        Err(SyncError::Unavailable)
+    }
+    fn forget_local(&self) {}
 }
 
 /// The production service: off. It never reaches the network.
@@ -100,7 +207,9 @@ impl SyncService for DisabledSyncService {
     }
 }
 
-/// An in-memory service for tests: one account, scripted answers, a log of calls.
+/// An in-memory service for tests: one account, scripted answers, a log of calls. Test-only, so
+/// a release build cannot be wired to it by mistake.
+#[cfg(test)]
 pub struct FakeSyncService {
     email: String,
     password: String,
@@ -109,6 +218,7 @@ pub struct FakeSyncService {
     inner: Mutex<FakeInner>,
 }
 
+#[cfg(test)]
 #[derive(Default)]
 struct FakeInner {
     session: Option<Account>,
@@ -117,6 +227,7 @@ struct FakeInner {
     calls: Vec<&'static str>,
 }
 
+#[cfg(test)]
 impl FakeSyncService {
     pub fn new(email: &str, password: &str) -> FakeSyncService {
         FakeSyncService {
@@ -154,6 +265,7 @@ impl FakeSyncService {
     }
 }
 
+#[cfg(test)]
 impl SyncService for FakeSyncService {
     fn available(&self) -> bool {
         true
@@ -195,19 +307,14 @@ impl SyncService for FakeSyncService {
     }
 }
 
-/// The whole sign-in step the runtime runs off the UI thread: sign in, unlock, preview.
+/// The whole sign-in step the runtime runs off the UI thread: sign in, then preview. The keys
+/// come next, as their own step ([`SyncKeys::prepare`]).
 pub fn run_sign_in(
     service: &dyn SyncService,
-    key: &dyn KeyStep,
     email: &str,
     password: &SecretString,
 ) -> Result<(Account, Preview), SyncError> {
     let account = service.sign_in(email, password)?;
-    if let Err(e) = key.unlock(&account) {
-        // A half signed-in account would sync nothing readable; start clean.
-        service.sign_out();
-        return Err(e);
-    }
     let preview = service.preview(&account)?;
     Ok((account, preview))
 }
@@ -219,8 +326,26 @@ pub enum SyncStatus {
     SigningIn,
     Syncing,
     UpToDate(SyncReport),
+    /// Signed in, but the keys need the user: save the recovery code, or approve this PC from
+    /// another device.
+    NeedsKey,
     /// A sign-in or a sync failed.
     Failed(SyncError),
+}
+
+/// Where the account keys are on this PC.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum KeyPhase {
+    /// Not prepared yet this run.
+    #[default]
+    Unknown,
+    Ready,
+    /// A new recovery code, shown once until the user confirms they saved it.
+    ShowRecovery(RecoveryText),
+    /// Waiting for another device to approve this one.
+    AwaitingApproval {
+        code: String,
+    },
 }
 
 /// How the indicator reads at a glance.
@@ -241,6 +366,13 @@ pub struct SyncFlow {
     pub account: Option<Account>,
     /// What the first sign-in brought down, shown until sign-out.
     pub preview: Option<Preview>,
+    pub keys: KeyPhase,
+    /// The devices on the account, once fetched.
+    pub key_view: Option<KeyView>,
+    /// A key action (approve, remove, regenerate, recover) is running.
+    pub key_busy: bool,
+    /// Why the last key action failed, shown next to the device list.
+    pub key_error: Option<SyncError>,
 }
 
 impl Default for SyncFlow {
@@ -250,6 +382,10 @@ impl Default for SyncFlow {
             status: SyncStatus::SignedOut,
             account: None,
             preview: None,
+            keys: KeyPhase::Unknown,
+            key_view: None,
+            key_busy: false,
+            key_error: None,
         }
     }
 }
@@ -297,9 +433,17 @@ impl SyncFlow {
         }
     }
 
-    /// "Sync now" or "Try again". Returns the account to sync.
+    /// The account key is not usable yet, so the next step for an account returned by
+    /// [`restored`](Self::restored), [`signed_in`](Self::signed_in) or
+    /// [`begin_sync`](Self::begin_sync) is [`SyncKeys::prepare`], not the sync.
+    pub fn needs_keys(&self) -> bool {
+        self.keys != KeyPhase::Ready
+    }
+
+    /// "Sync now" or "Try again". Returns the account to sync. Not while the keys wait for the
+    /// user; that card has its own buttons.
     pub fn begin_sync(&mut self) -> Option<Account> {
-        if self.busy() {
+        if self.busy() || self.status == SyncStatus::NeedsKey {
             return None;
         }
         let account = self.account.clone()?;
@@ -318,10 +462,111 @@ impl SyncFlow {
         };
     }
 
+    /// The key step finished. Returns the account to sync when the keys are ready.
+    pub fn keys_ready(&mut self, result: Result<KeyOutcome, SyncError>) -> Option<Account> {
+        if self.account.is_none() || self.status != SyncStatus::Syncing {
+            return None;
+        }
+        match result {
+            Ok(KeyOutcome::Ready) => {
+                self.keys = KeyPhase::Ready;
+                self.account.clone()
+            }
+            Ok(KeyOutcome::NewRecovery(code)) => {
+                self.keys = KeyPhase::ShowRecovery(code);
+                self.status = SyncStatus::NeedsKey;
+                None
+            }
+            Ok(KeyOutcome::AwaitingApproval { code }) => {
+                self.keys = KeyPhase::AwaitingApproval { code };
+                self.status = SyncStatus::NeedsKey;
+                None
+            }
+            Err(e) => {
+                self.status = SyncStatus::Failed(e);
+                None
+            }
+        }
+    }
+
+    /// "I saved it": the recovery code is hidden for good. Returns the account to sync when the
+    /// first sync was waiting on it.
+    pub fn recovery_saved(&mut self) -> Option<Account> {
+        if !matches!(self.keys, KeyPhase::ShowRecovery(_)) {
+            return None;
+        }
+        self.keys = KeyPhase::Ready;
+        if self.status != SyncStatus::NeedsKey {
+            return None;
+        }
+        self.status = SyncStatus::Syncing;
+        self.account.clone()
+    }
+
+    /// "Check again" while waiting for approval. Returns the account whose keys to prepare.
+    pub fn check_approval(&mut self) -> Option<Account> {
+        if self.status != SyncStatus::NeedsKey
+            || !matches!(self.keys, KeyPhase::AwaitingApproval { .. })
+        {
+            return None;
+        }
+        self.status = SyncStatus::Syncing;
+        self.account.clone()
+    }
+
+    /// The device list arrived. A list that arrives after sign-out is dropped.
+    pub fn key_view_ready(&mut self, result: Result<KeyView, SyncError>) {
+        if self.account.is_none() {
+            return;
+        }
+        match result {
+            Ok(view) => self.key_view = Some(view),
+            Err(e) => self.key_error = Some(e),
+        }
+    }
+
+    /// The user started a key action. False when one is already running or nobody is signed in.
+    pub fn begin_key_action(&mut self) -> bool {
+        if self.key_busy || self.account.is_none() {
+            return false;
+        }
+        self.key_busy = true;
+        self.key_error = None;
+        true
+    }
+
+    /// A key action finished. Returns the account to sync when a recovery code unlocked this PC.
+    pub fn key_done(&mut self, result: Result<KeyDone, SyncError>) -> Option<Account> {
+        if !self.key_busy || self.account.is_none() {
+            return None;
+        }
+        self.key_busy = false;
+        match result {
+            Ok(KeyDone::Recovered) => {
+                self.keys = KeyPhase::Ready;
+                self.status = SyncStatus::Syncing;
+                self.account.clone()
+            }
+            Ok(KeyDone::NewRecovery(code)) => {
+                self.keys = KeyPhase::ShowRecovery(code);
+                None
+            }
+            Ok(KeyDone::Approved | KeyDone::Denied | KeyDone::Removed) => None,
+            Err(e) => {
+                self.key_error = Some(e);
+                None
+            }
+        }
+    }
+
     pub fn sign_out(&mut self) {
         self.account = None;
         self.preview = None;
         self.status = SyncStatus::SignedOut;
+        self.keys = KeyPhase::Unknown;
+        self.key_view = None;
+        self.key_busy = false;
+        self.key_error = None;
     }
 
     /// The tone and key of the one-line status, for the Settings chip and for a title-bar
@@ -335,6 +580,7 @@ impl SyncFlow {
             SyncStatus::SigningIn => (Tone::Warn, SyncStatusText::SigningIn),
             SyncStatus::Syncing => (Tone::Warn, SyncStatusText::Syncing),
             SyncStatus::UpToDate(_) => (Tone::Good, SyncStatusText::UpToDate),
+            SyncStatus::NeedsKey => (Tone::Warn, SyncStatusText::NeedsKey),
             SyncStatus::Failed(_) => (Tone::Bad, SyncStatusText::Failed),
         }
     }
@@ -348,6 +594,7 @@ pub enum SyncStatusText {
     SigningIn,
     Syncing,
     UpToDate,
+    NeedsKey,
     Failed,
 }
 
@@ -378,44 +625,20 @@ mod tests {
     }
 
     #[test]
-    fn the_placeholder_key_step_lets_the_flow_go_on() {
-        let account = Account {
-            email: "a@b.c".into(),
-        };
-        assert_eq!(PassphraseKeyStep.unlock(&account), Ok(()));
-    }
-
-    #[test]
-    fn a_sign_in_signs_in_unlocks_and_previews() {
+    fn a_sign_in_signs_in_and_previews() {
         let svc = FakeSyncService::new("a@b.c", "pw");
-        let (account, preview) =
-            run_sign_in(&svc, &PassphraseKeyStep, "a@b.c", &secret("pw")).unwrap();
+        let (account, preview) = run_sign_in(&svc, "a@b.c", &secret("pw")).unwrap();
         assert_eq!(account.email, "a@b.c");
         assert_eq!(preview, svc.preview_data);
         assert_eq!(svc.calls(), ["sign_in", "preview"]);
     }
 
     #[test]
-    fn a_wrong_password_stops_before_the_key_step() {
+    fn a_wrong_password_stops_before_the_preview() {
         let svc = FakeSyncService::new("a@b.c", "pw");
-        let r = run_sign_in(&svc, &PassphraseKeyStep, "a@b.c", &secret("nope"));
+        let r = run_sign_in(&svc, "a@b.c", &secret("nope"));
         assert_eq!(r, Err(SyncError::BadCredentials));
         assert_eq!(svc.calls(), ["sign_in"]);
-    }
-
-    #[test]
-    fn a_key_step_failure_signs_the_half_signed_in_account_out() {
-        struct Locked;
-        impl KeyStep for Locked {
-            fn unlock(&self, _: &Account) -> Result<(), SyncError> {
-                Err(SyncError::Key)
-            }
-        }
-        let svc = FakeSyncService::new("a@b.c", "pw");
-        let r = run_sign_in(&svc, &Locked, "a@b.c", &secret("pw"));
-        assert_eq!(r, Err(SyncError::Key));
-        assert_eq!(svc.calls(), ["sign_in", "sign_out"]);
-        assert!(svc.session().is_none());
     }
 
     #[test]
@@ -536,5 +759,145 @@ mod tests {
         svc.fail_next_sync(SyncError::Network);
         assert_eq!(svc.sync(&account), Err(SyncError::Network));
         assert_eq!(svc.sync(&account), Ok(svc.report));
+    }
+
+    fn account() -> Account {
+        Account {
+            email: "a@b.c".into(),
+        }
+    }
+
+    /// Signed in and waiting on the key step, as right after a sign-in or a start-up.
+    fn preparing() -> SyncFlow {
+        let mut f = SyncFlow::default();
+        f.restored(true, Some(account()));
+        f
+    }
+
+    #[test]
+    fn the_production_keys_are_off() {
+        assert_eq!(NoKeys.prepare(&account()), Err(SyncError::Unavailable));
+        assert_eq!(NoKeys.view(&account()), Err(SyncError::Unavailable));
+        assert_eq!(
+            NoKeys.act(&account(), &KeyAction::RegenerateRecovery),
+            Err(SyncError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn a_recovery_code_never_shows_in_debug_output() {
+        let code = RecoveryText::new("ABCD-EFGH-JKMN-PQRS-TVWX-YZ23".into());
+        let shown = format!("{code:?} {:?}", KeyPhase::ShowRecovery(code.clone()));
+        assert!(!shown.contains("ABCD"), "{shown}");
+        assert_eq!(code.reveal(), "ABCD-EFGH-JKMN-PQRS-TVWX-YZ23");
+    }
+
+    #[test]
+    fn the_keys_come_before_the_first_sync() {
+        let mut f = preparing();
+        assert!(f.needs_keys());
+        assert_eq!(f.keys_ready(Ok(KeyOutcome::Ready)), Some(account()));
+        assert!(!f.needs_keys());
+        assert_eq!(f.status, SyncStatus::Syncing, "the sync runs next");
+    }
+
+    #[test]
+    fn a_first_device_shows_its_recovery_code_and_syncs_once_it_is_saved() {
+        let mut f = preparing();
+        let code = RecoveryText::new("CODE".into());
+        assert_eq!(
+            f.keys_ready(Ok(KeyOutcome::NewRecovery(code.clone()))),
+            None
+        );
+        assert_eq!(f.keys, KeyPhase::ShowRecovery(code));
+        assert_eq!(f.status, SyncStatus::NeedsKey);
+        assert_eq!(f.indicator(), (Tone::Warn, SyncStatusText::NeedsKey));
+        assert_eq!(f.begin_sync(), None, "no sync until the code is saved");
+        assert_eq!(f.recovery_saved(), Some(account()));
+        assert_eq!(f.keys, KeyPhase::Ready, "the code is gone for good");
+        assert_eq!(f.status, SyncStatus::Syncing);
+        assert_eq!(f.recovery_saved(), None, "a second click does nothing");
+    }
+
+    #[test]
+    fn a_new_device_waits_for_approval_and_checks_again() {
+        let mut f = preparing();
+        let wait = KeyOutcome::AwaitingApproval {
+            code: "ABCD-EFGH".into(),
+        };
+        assert_eq!(f.keys_ready(Ok(wait.clone())), None);
+        assert_eq!(f.status, SyncStatus::NeedsKey);
+        assert_eq!(f.check_approval(), Some(account()));
+        assert!(
+            f.needs_keys(),
+            "checking again runs the key step, not the sync"
+        );
+        assert_eq!(f.check_approval(), None, "already checking");
+        // Not approved yet: still waiting, same code.
+        assert_eq!(f.keys_ready(Ok(wait)), None);
+        assert_eq!(
+            f.keys,
+            KeyPhase::AwaitingApproval {
+                code: "ABCD-EFGH".into()
+            }
+        );
+        f.check_approval();
+        assert_eq!(f.keys_ready(Ok(KeyOutcome::Ready)), Some(account()));
+    }
+
+    #[test]
+    fn a_recovery_code_unlocks_a_device_nobody_can_approve() {
+        let mut f = preparing();
+        f.keys_ready(Ok(KeyOutcome::AwaitingApproval { code: "X".into() }));
+        assert!(f.begin_key_action());
+        assert!(!f.begin_key_action(), "one key action at a time");
+        assert_eq!(f.key_done(Err(SyncError::BadRecoveryCode)), None);
+        assert_eq!(f.key_error, Some(SyncError::BadRecoveryCode));
+        assert_eq!(f.status, SyncStatus::NeedsKey, "still waiting");
+        assert!(f.begin_key_action());
+        assert_eq!(f.key_error, None, "a new try clears the old error");
+        assert_eq!(f.key_done(Ok(KeyDone::Recovered)), Some(account()));
+        assert_eq!(f.keys, KeyPhase::Ready);
+        assert_eq!(f.status, SyncStatus::Syncing);
+    }
+
+    #[test]
+    fn a_regenerated_recovery_code_is_shown_without_stopping_the_sync() {
+        let mut f = preparing();
+        f.keys_ready(Ok(KeyOutcome::Ready));
+        f.finished(Ok(SyncReport::default()));
+        assert!(f.begin_key_action());
+        let code = RecoveryText::new("NEW".into());
+        assert_eq!(f.key_done(Ok(KeyDone::NewRecovery(code.clone()))), None);
+        assert_eq!(f.keys, KeyPhase::ShowRecovery(code));
+        assert!(matches!(f.status, SyncStatus::UpToDate(_)));
+        assert_eq!(f.recovery_saved(), None, "nothing was waiting on it");
+        assert_eq!(f.keys, KeyPhase::Ready);
+    }
+
+    #[test]
+    fn a_failed_key_step_can_be_retried() {
+        let mut f = preparing();
+        assert_eq!(f.keys_ready(Err(SyncError::Network)), None);
+        assert_eq!(f.status, SyncStatus::Failed(SyncError::Network));
+        assert_eq!(f.begin_sync(), Some(account()));
+        assert!(f.needs_keys(), "the retry starts with the keys again");
+    }
+
+    #[test]
+    fn sign_out_forgets_the_keys_and_drops_late_answers() {
+        let mut f = preparing();
+        f.keys_ready(Ok(KeyOutcome::Ready));
+        f.key_view_ready(Ok(KeyView::default()));
+        f.begin_key_action();
+        f.sign_out();
+        assert_eq!(f.keys, KeyPhase::Unknown);
+        assert_eq!(f.key_view, None);
+        assert!(!f.key_busy);
+        assert_eq!(f.keys_ready(Ok(KeyOutcome::Ready)), None);
+        assert_eq!(f.key_done(Ok(KeyDone::Recovered)), None);
+        f.key_view_ready(Ok(KeyView::default()));
+        assert_eq!(f.key_view, None);
+        assert_eq!(f.status, SyncStatus::SignedOut);
     }
 }

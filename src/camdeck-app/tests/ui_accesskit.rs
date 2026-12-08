@@ -3148,6 +3148,11 @@ struct SyncUi {
 
 /// The Accounts page of Settings. Messages the page sends are applied to the state, like the app
 /// does, and their names kept for the test to read.
+/// The alert whose text is `words` (not the text run inside it).
+fn alert<'a, S>(harness: &'a Harness<'_, S>, words: &'a str) -> egui_kittest::Node<'a> {
+    harness.get_by(move |n| n.role() == Role::Alert && n.value().as_deref() == Some(words))
+}
+
 fn sync_harness(
     state: AppState,
     dir: &Path,
@@ -3329,6 +3334,81 @@ fn sign_out_returns_to_the_form_and_the_page_has_no_sign_in_without_a_service() 
             .is_none()
     );
     let _ = off.get_by_label(i18n::t(Key::SyncUnavailableHint));
+}
+
+#[test]
+fn a_failed_sign_in_is_an_assertive_alert() {
+    use camdeck_app::sync_flow::{SyncError, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut state = sync_state(home.path(), true);
+    state.sync.status = SyncStatus::Failed(SyncError::BadCredentials);
+    let harness = sync_harness(state, home.path(), &rt);
+
+    let error = alert(&harness, i18n::t(Key::SyncErrorBadCredentials));
+    let node = error.accesskit_node();
+    assert_eq!(node.role(), Role::Alert, "the error is an alert");
+    assert_eq!(
+        node.live(),
+        Live::Assertive,
+        "a screen reader hears the error as soon as it appears"
+    );
+}
+
+#[test]
+fn the_title_bar_sync_state_reads_from_an_icon_and_a_status_not_only_a_colour() {
+    use camdeck_app::sync_flow::{Account, SyncError, SyncReport};
+    use camdeck_app::ui::{sync_settings, theme::size};
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, _) = state_with_camera(env.data_dir.root());
+    state.sync.available = true;
+    state.sync.restored(
+        true,
+        Some(Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    state
+        .sync
+        .keys_ready(Ok(camdeck_app::sync_flow::KeyOutcome::Ready));
+    state.sync.finished(Ok(SyncReport {
+        pulled: 1,
+        pushed: 0,
+    }));
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let (_, words) = harness.state().state.sync.indicator();
+    let tip = i18n::sync_indicator_tip(sync_settings::status_text(words));
+    let node = harness.get_by_label(&tip);
+    assert_eq!(node.accesskit_node().role(), Role::Status);
+    assert_eq!(node.accesskit_node().live(), Live::Polite);
+    assert!(
+        node.rect().center().y < size::TOOLBAR_H,
+        "the indicator is in the title bar"
+    );
+
+    // A failure changes the words a screen reader hears, and the icon's shape (tested per tone in
+    // sync_settings), not only the colour.
+    harness.state_mut().state.sync.begin_sync();
+    harness
+        .state_mut()
+        .state
+        .sync
+        .finished(Err(SyncError::Network));
+    harness.run();
+    let (_, failed) = harness.state().state.sync.indicator();
+    assert_ne!(failed, words);
+    let _ = harness.get_by_label(&i18n::sync_indicator_tip(sync_settings::status_text(
+        failed,
+    )));
 }
 
 // ---- w4-settings: copy button and regenerate confirm ----
@@ -5693,4 +5773,336 @@ fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
             "Remove from area must unassign Porch in {mode:?}"
         );
     }
+}
+
+// ---- w10-claude-sync: account keys (ADR-0051, decision A) ----
+
+fn sync_account() -> camdeck_app::sync_flow::Account {
+    camdeck_app::sync_flow::Account {
+        email: "a@b.c".into(),
+    }
+}
+
+/// Signed in; the key step answered `outcome`.
+fn keys_state(dir: &Path, outcome: camdeck_app::sync_flow::KeyOutcome) -> AppState {
+    let mut state = sync_state(dir, true);
+    state.sync.restored(true, Some(sync_account()));
+    state.sync.keys_ready(Ok(outcome));
+    state
+}
+
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+fn new_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+}
+
+#[test]
+fn the_recovery_code_is_shown_once_and_saving_it_starts_the_first_sync() {
+    use camdeck_app::sync_flow::{KeyOutcome, KeyPhase, RecoveryText, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let code = "ABCD-EFGH-JKMN-PQRS-TVWX-YZ23";
+    let state = keys_state(
+        home.path(),
+        KeyOutcome::NewRecovery(RecoveryText::new(code.into())),
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let title = harness.get_by_label(i18n::t(Key::SyncRecoveryTitle));
+    assert_eq!(
+        title.accesskit_node().live(),
+        Live::Polite,
+        "a screen reader hears the card appear"
+    );
+    let _ = harness.get_by_label(code);
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoveryCopy));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncNow))
+            .is_none(),
+        "no sync before the code is saved"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoverySaved))
+        .click();
+    harness.run();
+    let sent = &harness.state().sent;
+    assert!(sent.iter().any(|m| m == "SyncRecoverySaved"), "{sent:?}");
+    assert!(
+        sent.iter().all(|m| !m.contains("ABCD")),
+        "the code is never printed"
+    );
+    assert_eq!(harness.state().state.sync.keys, KeyPhase::Ready);
+    assert_eq!(harness.state().state.sync.status, SyncStatus::Syncing);
+    assert!(
+        harness.query_by_label(code).is_none(),
+        "the code is gone for good"
+    );
+}
+
+#[test]
+fn a_new_pc_shows_its_approval_code_and_can_unlock_with_the_recovery_code() {
+    use camdeck_app::sync_flow::KeyOutcome;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let state = keys_state(
+        home.path(),
+        KeyOutcome::AwaitingApproval {
+            code: "ABCD-EFGH".into(),
+        },
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let title = harness.get_by_label(i18n::t(Key::SyncApprovalTitle));
+    assert_eq!(title.accesskit_node().live(), Live::Polite);
+    let code = harness.get_by_role_and_label(Role::Label, "ABCD-EFGH");
+    assert_eq!(
+        code.accesskit_node().label().as_deref(),
+        Some(i18n::sync_approval_code("ABCD-EFGH").as_str()),
+        "a screen reader says what the letters are for"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprovalCheck))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncCheckApproval"),
+        "{:?}",
+        harness.state().sent
+    );
+    // The answer: still waiting.
+    harness
+        .state_mut()
+        .state
+        .sync
+        .keys_ready(Ok(KeyOutcome::AwaitingApproval {
+            code: "ABCD-EFGH".into(),
+        }));
+    harness.run();
+
+    let field = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::SyncRecoverField));
+    field.focus();
+    field.set_text_value_accesskit("WXYZ-2345");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoverButton))
+        .click();
+    harness.run();
+    let sent = &harness.state().sent;
+    assert!(
+        sent.iter()
+            .any(|m| m.starts_with("SyncKeyAction(Recover") && !m.contains("WXYZ")),
+        "the code is sent but never printed: {sent:?}"
+    );
+    assert!(harness.state().state.sync.key_busy);
+}
+
+fn devices_state(dir: &Path) -> AppState {
+    use camdeck_app::sync_flow::{DeviceRow, KeyOutcome, KeyView, PendingRow, SyncReport};
+    let mut state = keys_state(dir, KeyOutcome::Ready);
+    state.sync.finished(Ok(SyncReport::default()));
+    state.sync.key_view_ready(Ok(KeyView {
+        devices: vec![
+            DeviceRow {
+                id: "d1".into(),
+                name: "desk".into(),
+                this_device: true,
+            },
+            DeviceRow {
+                id: "d3".into(),
+                name: "laptop".into(),
+                this_device: false,
+            },
+        ],
+        pending: vec![PendingRow {
+            id: "d2".into(),
+            name: "tablet".into(),
+            code: "ABCD-EFGH".into(),
+        }],
+    }));
+    state
+}
+
+#[test]
+fn a_waiting_device_is_approved_with_its_code_in_the_description() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut harness = sync_harness(devices_state(home.path()), home.path(), &rt);
+
+    let _ = harness.get_by_label(&i18n::sync_this_device("desk"));
+    let approve = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprove));
+    let words = approve
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        words.contains("tablet") && words.contains("ABCD-EFGH"),
+        "the button says who and which code: {words}"
+    );
+    approve.click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncKeyAction(Approve(\"d2\"))"),
+        "{:?}",
+        harness.state().sent
+    );
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncDeny));
+}
+
+/// The button labelled `label` whose description is `description`.
+fn button_described<'a>(
+    harness: &'a Harness<'_, SyncUi>,
+    label: &'a str,
+    description: &str,
+) -> egui_kittest::Node<'a> {
+    harness
+        .query_all_by_role_and_label(Role::Button, label)
+        .find(|n| n.accesskit_node().description().as_deref() == Some(description))
+        .unwrap_or_else(|| panic!("no {label} button described as {description}"))
+}
+
+#[test]
+fn removing_a_device_asks_first_with_cancel_focused() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut harness = sync_harness(devices_state(home.path()), home.path(), &rt);
+    let remove = i18n::t(Key::SyncRemoveDevice);
+    let ask = i18n::sync_remove_ask("laptop");
+
+    assert_eq!(
+        harness
+            .query_all_by_role_and_label(Role::Button, remove)
+            .count(),
+        1,
+        "this PC has no Remove button"
+    );
+    button_described(&harness, remove, "laptop").click();
+    harness.run();
+    harness.run();
+    let question = harness.get_by_label(&ask);
+    assert_eq!(question.accesskit_node().live(), Live::Polite);
+    assert!(
+        button_described(&harness, i18n::t(Key::Cancel), &ask).is_focused(),
+        "Cancel takes focus (ui-dna §3.7)"
+    );
+    assert!(
+        !harness.state().sent.iter().any(|m| m.contains("Remove")),
+        "nothing is removed before the confirm"
+    );
+    button_described(&harness, remove, &ask).click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncKeyAction(Remove(\"d3\"))"),
+        "{:?}",
+        harness.state().sent
+    );
+    assert!(
+        harness.query_by_label(&ask).is_none(),
+        "the question closes"
+    );
+}
+
+#[test]
+fn regenerating_the_recovery_code_asks_first_and_cancel_keeps_the_old_one() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut harness = sync_harness(devices_state(home.path()), home.path(), &rt);
+    let ask = i18n::t(Key::SyncRegenerateAsk);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncRegenerate))
+        .click();
+    harness.run();
+    harness.run();
+    assert!(button_described(&harness, i18n::t(Key::Cancel), ask).is_focused());
+    button_described(&harness, i18n::t(Key::Cancel), ask).click();
+    harness.run();
+    assert!(harness.query_by_label(ask).is_none());
+    assert!(
+        !harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.contains("Regenerate")),
+        "{:?}",
+        harness.state().sent
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncRegenerate))
+        .click();
+    harness.run();
+    button_described(&harness, i18n::t(Key::SyncRegenerateConfirm), ask).click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncKeyAction(RegenerateRecovery)"),
+        "{:?}",
+        harness.state().sent
+    );
+}
+
+#[test]
+fn a_failed_key_action_is_an_assertive_alert() {
+    use camdeck_app::sync_flow::SyncError;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut state = devices_state(home.path());
+    state.sync.key_error = Some(SyncError::LastDevice);
+    let harness = sync_harness(state, home.path(), &rt);
+
+    let error = alert(&harness, i18n::t(Key::SyncErrorLastDevice));
+    assert_eq!(error.accesskit_node().role(), Role::Alert);
+    assert_eq!(error.accesskit_node().live(), Live::Assertive);
+}
+
+#[test]
+fn the_title_bar_says_when_the_keys_wait_for_the_user() {
+    use camdeck_app::sync_flow::{KeyOutcome, SyncStatusText};
+    use camdeck_app::ui::sync_settings;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, _) = state_with_camera(env.data_dir.root());
+    state.sync.available = true;
+    state.sync.restored(true, Some(sync_account()));
+    state.sync.keys_ready(Ok(KeyOutcome::AwaitingApproval {
+        code: "ABCD-EFGH".into(),
+    }));
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let (_, words) = harness.state().state.sync.indicator();
+    assert_eq!(words, SyncStatusText::NeedsKey);
+    let tip = i18n::sync_indicator_tip(sync_settings::status_text(words));
+    let node = harness.get_by_label(&tip);
+    assert_eq!(node.accesskit_node().role(), Role::Status);
 }

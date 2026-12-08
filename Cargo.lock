@@ -850,6 +850,7 @@ dependencies = [
  "camdeck-lan",
  "camdeck-mcp-proto",
  "camdeck-media",
+ "camdeck-sync",
  "clap",
  "eframe",
  "egui_kittest",
@@ -878,6 +879,7 @@ dependencies = [
  "uuid",
  "windows",
  "wiremock",
+ "zeroize",
 ]
 
 [[package]]

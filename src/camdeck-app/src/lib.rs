@@ -46,6 +46,7 @@ pub mod single_instance;
 pub mod snap_layouts;
 pub mod state;
 pub mod sync_flow;
+pub mod sync_keys;
 pub mod talk;
 pub mod tray;
 pub mod ui;

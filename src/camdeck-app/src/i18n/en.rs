@@ -1246,5 +1246,46 @@ pub fn lookup(key: Key) -> &'static str {
             "Cameras: {cameras} · Cloud accounts: {accounts} · Settings: {preferences}"
         }
         Key::SyncIndicatorTip => "Sync: {status}",
+        Key::SyncStatusNeedsKey => "Needs your attention",
+        Key::SyncErrorBadRecoveryCode => {
+            "That recovery code does not match. Check it and try again."
+        }
+        Key::SyncErrorLastDevice => {
+            "This is the only device on your account, so it cannot be removed. Sign out instead."
+        }
+        Key::SyncRecoveryTitle => "Your recovery code",
+        Key::SyncRecoveryHint => {
+            "Write it down or keep it in a password manager. It is shown only this once. You need it to sync again if you lose all your devices."
+        }
+        Key::SyncRecoveryCopy => "Copy",
+        Key::SyncRecoverySaved => "I saved it",
+        Key::SyncApprovalTitle => "Approve this PC on another device",
+        Key::SyncApprovalHint => {
+            "On a device that is already signed in, open Settings > Accounts & bridges and approve the request that shows this code."
+        }
+        Key::SyncApprovalCode => "Code: {code}",
+        Key::SyncApprovalCheck => "Check again",
+        Key::SyncRecoverTitle => "No other device? Use your recovery code",
+        Key::SyncRecoverField => "Recovery code",
+        Key::SyncRecoverButton => "Unlock",
+        Key::SyncPendingTitle => "{name} wants to sync",
+        Key::SyncPendingHint => "Approve only if that device shows the code {code}.",
+        Key::SyncApprove => "Approve",
+        Key::SyncDeny => "Deny",
+        Key::SyncDevicesTitle => "Devices that sync",
+        Key::SyncDevicesHint => {
+            "Camera passwords and verification codes are not synced. Enter them again on each device."
+        }
+        Key::SyncThisDevice => "{name} (this PC)",
+        Key::SyncRemoveDevice => "Remove",
+        Key::SyncRemoveAsk => {
+            "Remove {name}? It stops syncing and has to be approved again to come back."
+        }
+        Key::SyncRegenerate => "New recovery code",
+        Key::SyncRegenerateHint => {
+            "Lost your recovery code? Make a new one. The old code stops working."
+        }
+        Key::SyncRegenerateAsk => "Make a new recovery code? The old one stops working.",
+        Key::SyncRegenerateConfirm => "Make a new code",
     }
 }

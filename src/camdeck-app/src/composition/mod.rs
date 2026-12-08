@@ -413,11 +413,28 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         }
         Effect::SyncSignIn { email, password } => {
             let service = rt.sync.clone();
-            let key = rt.sync_key.clone();
             rt.handle.spawn_blocking(move || {
                 n.send(Msg::SyncSignedIn(crate::sync_flow::run_sign_in(
-                    &*service, &*key, &email, &password,
+                    &*service, &email, &password,
                 )));
+            });
+        }
+        Effect::SyncKeys(account) => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::SyncKeysReady(keys.prepare(&account)));
+            });
+        }
+        Effect::SyncKeyView(account) => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::SyncKeyView(keys.view(&account)));
+            });
+        }
+        Effect::SyncKeyAction(account, action) => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::SyncKeyDone(keys.act(&account, &action)));
             });
         }
         Effect::SyncRun(account) => {
@@ -428,7 +445,11 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         }
         Effect::SyncSignOut => {
             let service = rt.sync.clone();
-            rt.handle.spawn_blocking(move || service.sign_out());
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || {
+                service.sign_out();
+                keys.forget_local();
+            });
         }
         Effect::SaveConfig => {
             save_config(state, rt, &n);
@@ -1927,6 +1948,27 @@ mod startup_update_tests {
             } => {}
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_default_runtime_has_no_sync_keys() {
+        let mut f = fixture();
+        let account = crate::sync_flow::Account {
+            email: "a@b.c".into(),
+        };
+        apply(Effect::SyncKeys(account.clone()), &f.state, &mut f.rt);
+        assert!(matches!(
+            next_msg(&f),
+            Msg::SyncKeysReady(Err(crate::sync_flow::SyncError::Unavailable))
+        ));
+        apply(Effect::SyncKeyView(account.clone()), &f.state, &mut f.rt);
+        assert!(matches!(next_msg(&f), Msg::SyncKeyView(Err(_))));
+        apply(
+            Effect::SyncKeyAction(account, crate::sync_flow::KeyAction::RegenerateRecovery),
+            &f.state,
+            &mut f.rt,
+        );
+        assert!(matches!(next_msg(&f), Msg::SyncKeyDone(Err(_))));
     }
 
     #[test]

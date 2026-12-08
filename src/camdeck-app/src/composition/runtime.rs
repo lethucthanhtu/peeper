@@ -130,8 +130,9 @@ pub struct Runtime {
     /// The account and sync service (ADR-0061). The default is the disabled stub: it never
     /// leaves the PC.
     pub sync: Arc<dyn crate::sync_flow::SyncService>,
-    /// Makes the synced data readable on this PC. A placeholder until Q-11 is decided.
-    pub sync_key: Arc<dyn crate::sync_flow::KeyStep>,
+    /// The account key on this PC: setup, device approval and recovery (ADR-0051). The default
+    /// is off, like [`Runtime::sync`].
+    pub sync_keys: Arc<dyn crate::sync_flow::SyncKeys>,
     msgs_tx: Sender<Msg>,
     msgs_rx: Receiver<Msg>,
     pub(super) logins: Arc<Mutex<HashMap<String, PendingLogin>>>,
@@ -233,7 +234,7 @@ impl Runtime {
             metered: Arc::new(|| false),
             quit: None,
             sync: Arc::new(crate::sync_flow::DisabledSyncService),
-            sync_key: Arc::new(crate::sync_flow::PassphraseKeyStep),
+            sync_keys: Arc::new(crate::sync_flow::NoKeys),
             msgs_tx,
             msgs_rx,
             logins: Arc::new(Mutex::new(HashMap::new())),
