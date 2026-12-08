@@ -1250,11 +1250,14 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapStatusRenamedArea => "Đã đổi tên khu vực thành {area}",
         Key::SidebarAreaMap => "Sơ đồ khu vực",
         Key::SyncAccount => "Tài khoản Peeper",
-        Key::SyncAccountHint => "Đăng nhập một lần, camera và cài đặt của bạn tự động về máy.",
+        Key::SyncAccountHint => "Đăng nhập bằng Google để kết nối máy này với tài khoản Peeper.",
         Key::SyncUnavailableHint => "Phiên bản này chưa có đăng nhập. Mọi thứ vẫn ở trên máy này.",
-        Key::SyncEmail => "E-mail",
-        Key::SyncPassword => "Mật khẩu",
-        Key::SyncSignIn => "Đăng nhập",
+        Key::SyncSignInGoogle => "Đăng nhập bằng Google",
+        Key::SyncSignInBrowserHint => {
+            "Mở trình duyệt của bạn. Peeper không bao giờ thấy mật khẩu Google của bạn."
+        }
+        Key::SyncWaitingForBrowser => "Hoàn tất đăng nhập trong trình duyệt rồi quay lại đây.",
+        Key::SyncCancelSignIn => "Huỷ đăng nhập",
         Key::SyncSignOut => "Đăng xuất",
         Key::SyncNow => "Đồng bộ ngay",
         Key::SyncRetry => "Thử lại",
@@ -1263,15 +1266,17 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncStatusSigningIn => "Đang đăng nhập…",
         Key::SyncStatusSyncing => "Đang đồng bộ…",
         Key::SyncStatusUpToDate => "Đã cập nhật",
+        Key::SyncStatusKeysOnly => "Đã kết nối. Khoá đã sẵn sàng; camera và cài đặt chưa đồng bộ.",
         Key::SyncStatusFailed => "Đồng bộ lỗi",
         Key::SyncSignedInAs => "Đã đăng nhập: {email}",
-        Key::SyncErrorBadCredentials => "E-mail hoặc mật khẩu chưa đúng. Kiểm tra rồi thử lại.",
+        Key::SyncErrorBadCredentials => "Đăng nhập bị từ chối hoặc đã hết hạn. Hãy đăng nhập lại.",
+        Key::SyncErrorCancelled => "Đã huỷ đăng nhập.",
         Key::SyncErrorNetwork => {
             "Peeper không kết nối được dịch vụ đồng bộ. Kiểm tra mạng rồi thử lại."
         }
         Key::SyncErrorKey => "Không mở khoá được dữ liệu đồng bộ trên máy này.",
         Key::SyncErrorUnavailable => "Phiên bản này chưa có đăng nhập.",
-        Key::SyncPreviewTitle => "Đã tải về khi bạn đăng nhập",
+        Key::SyncPreviewTitle => "Đang lưu trong tài khoản",
         Key::SyncPreviewCounts => {
             "Camera: {cameras} · Tài khoản đám mây: {accounts} · Cài đặt: {preferences}"
         }

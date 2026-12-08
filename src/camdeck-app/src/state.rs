@@ -571,11 +571,10 @@ pub enum Msg {
         available: bool,
         account: Option<Account>,
     },
-    /// The user submitted the sign-in form. The password is not kept in the state.
-    SyncSignIn {
-        email: String,
-        password: SecretString,
-    },
+    /// "Sign in with Google": opens the browser and waits for the user there.
+    SyncSignIn,
+    /// "Cancel" while the browser sign-in runs.
+    SyncCancelSignIn,
     /// Sign-in finished: the account and what the first sync will bring down.
     SyncSignedIn(Result<(Account, Preview), SyncError>),
     /// "Sync now" or "Try again".
@@ -942,11 +941,10 @@ pub enum PtzObservation {
 pub enum Effect {
     /// Asks the sync service for a left-over session; answers with [`Msg::SyncRestored`].
     SyncRestore,
-    /// Signs in and previews; answers with [`Msg::SyncSignedIn`].
-    SyncSignIn {
-        email: String,
-        password: SecretString,
-    },
+    /// Signs in through the browser and previews; answers with [`Msg::SyncSignedIn`].
+    SyncSignIn,
+    /// Stops the running browser sign-in, which then answers with `Cancelled`.
+    SyncCancelSignIn,
     /// Makes the account key usable on this PC; answers with [`Msg::SyncKeysReady`].
     SyncKeys(Account),
     /// Syncs the account; answers with [`Msg::SyncFinished`].
@@ -2904,10 +2902,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let next = state.sync.restored(available, account);
             sync_next(&state.sync, next)
         }
-        Msg::SyncSignIn { email, password } => {
-            let email = email.trim().to_owned();
-            if state.sync.begin_sign_in(&email) {
-                vec![Effect::SyncSignIn { email, password }]
+        Msg::SyncSignIn => {
+            if state.sync.begin_sign_in() {
+                vec![Effect::SyncSignIn]
+            } else {
+                Vec::new()
+            }
+        }
+        Msg::SyncCancelSignIn => {
+            if state.sync.status == crate::sync_flow::SyncStatus::SigningIn {
+                vec![Effect::SyncCancelSignIn]
             } else {
                 Vec::new()
             }
@@ -5011,18 +5015,18 @@ mod tests {
                 account: None,
             },
         );
-        let fx = update(
-            &mut st,
-            Msg::SyncSignIn {
-                email: " a@b.c ".into(),
-                password: SecretString::from("pw".to_owned()),
-            },
-        );
-        assert!(matches!(
-            fx.as_slice(),
-            [Effect::SyncSignIn { email, .. }] if email == "a@b.c"
-        ));
+        let fx = update(&mut st, Msg::SyncSignIn);
+        assert!(matches!(fx.as_slice(), [Effect::SyncSignIn]));
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SigningIn);
+        assert!(matches!(
+            update(&mut st, Msg::SyncCancelSignIn).as_slice(),
+            [Effect::SyncCancelSignIn]
+        ));
+        assert_eq!(
+            st.sync.status,
+            crate::sync_flow::SyncStatus::SigningIn,
+            "the running sign-in answers Cancelled by itself"
+        );
         let preview = Preview {
             cameras: 2,
             accounts: 1,
@@ -5036,7 +5040,7 @@ mod tests {
             fx.as_slice(),
             [Effect::SyncRun(_), Effect::SyncKeyView(_)]
         ));
-        let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
+        let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::KeysOnly)));
         assert!(
             matches!(fx.as_slice(), [Effect::SyncKeyView(_)]),
             "the device list is refreshed after each sync"
@@ -5050,11 +5054,11 @@ mod tests {
     #[test]
     fn a_second_sign_in_while_busy_or_signed_in_is_ignored() {
         let mut st = signed_in_state();
-        let again = Msg::SyncSignIn {
-            email: "a@b.c".into(),
-            password: SecretString::from("pw".to_owned()),
-        };
-        assert!(update(&mut st, again).is_empty());
+        assert!(update(&mut st, Msg::SyncSignIn).is_empty());
+        assert!(
+            update(&mut st, Msg::SyncCancelSignIn).is_empty(),
+            "nothing to cancel once signed in"
+        );
     }
 
     #[test]
@@ -5080,7 +5084,7 @@ mod tests {
             [Effect::SyncSignOut]
         ));
         assert!(update(&mut st, Msg::SyncSignOut).is_empty());
-        update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
+        update(&mut st, Msg::SyncFinished(Ok(SyncReport::KeysOnly)));
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SignedOut);
         assert!(update(&mut st, Msg::SyncNow).is_empty());
     }

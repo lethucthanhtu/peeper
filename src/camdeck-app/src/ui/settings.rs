@@ -1864,22 +1864,21 @@ mod tests {
             painted
                 .texts
                 .iter()
-                .all(|(t, _)| t != i18n::t(Key::SyncSignIn)),
+                .all(|(t, _)| t != i18n::t(Key::SyncSignInGoogle)),
             "no sign-in form without a service"
         );
     }
 
     #[test]
-    fn the_accounts_section_offers_the_sign_in_form_when_sync_is_available() {
+    fn the_accounts_section_offers_google_sign_in_when_sync_is_available() {
         let _restore = RestoreVi;
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let (mut state, _home) = empty_state();
         state.sync.available = true;
         let painted = paint_section(&state, SettingsSection::Accounts);
-        let email = text_rect(&painted, i18n::t(Key::SyncEmail));
-        let password = text_rect(&painted, i18n::t(Key::SyncPassword));
-        let button = text_rect(&painted, i18n::t(Key::SyncSignIn));
-        assert!(email.top() < password.top() && password.top() < button.top());
+        let button = text_rect(&painted, i18n::t(Key::SyncSignInGoogle));
+        let hint = text_rect(&painted, i18n::t(Key::SyncSignInBrowserHint));
+        assert!(button.top() < hint.top(), "the hint sits under the button");
     }
 
     #[test]
@@ -1901,7 +1900,10 @@ mod tests {
         });
         state
             .sync
-            .finished(Ok(crate::sync_flow::SyncReport::default()));
+            .finished(Ok(crate::sync_flow::SyncReport::Synced {
+                pulled: 0,
+                pushed: 0,
+            }));
         let painted = paint_section(&state, SettingsSection::Accounts);
         let _ = text_rect(&painted, &i18n::sync_signed_in_as("a@b.c"));
         let _ = text_rect(&painted, i18n::t(Key::SyncPreviewTitle));
