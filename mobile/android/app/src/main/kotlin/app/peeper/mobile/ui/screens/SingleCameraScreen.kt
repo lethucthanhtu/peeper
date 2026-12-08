@@ -176,42 +176,46 @@ private fun ZoomablePicture(
     val resetLabel = stringResource(R.string.zoom_reset_action)
     val hint = stringResource(R.string.zoom_picture_hint)
     val levelDesc = if (zoom.isZoomed) stringResource(R.string.zoom_level_desc, zoomLabel(zoom.scale)) else ""
-    Box(
-        modifier
-            .clip(androidx.compose.ui.graphics.RectangleShape)
-            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onZoom(current.reset()) }) }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val fingers = event.changes.count { it.pressed }
-                        if (fingers >= 2 || current.isZoomed) {
-                            val w = size.width.toFloat().coerceAtLeast(1f)
-                            val h = size.height.toFloat().coerceAtLeast(1f)
-                            val factor = event.calculateZoom()
-                            val pan = event.calculatePan()
-                            val centroid = event.calculateCentroid()
-                            if (factor != 1f || pan != Offset.Zero) {
-                                var next = current
-                                if (factor != 1f && centroid.isSpecified) {
-                                    next = next.zoomBy(factor, (centroid.x - w / 2f) / w, (centroid.y - h / 2f) / h)
+    Box(modifier.clip(androidx.compose.ui.graphics.RectangleShape)) {
+        // The gestures and the screen-reader node sit on a leaf that wraps only the picture, so
+        // the zoom pill and the chip stay their own focus stops and the picture always has a name.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onZoom(current.reset()) }) }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val fingers = event.changes.count { it.pressed }
+                            if (fingers >= 2 || current.isZoomed) {
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                val factor = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val centroid = event.calculateCentroid()
+                                if (factor != 1f || pan != Offset.Zero) {
+                                    var next = current
+                                    if (factor != 1f && centroid.isSpecified) {
+                                        next = next.zoomBy(factor, (centroid.x - w / 2f) / w, (centroid.y - h / 2f) / h)
+                                    }
+                                    next = next.panBy(pan.x / w, pan.y / h)
+                                    onZoom(next)
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
                                 }
-                                next = next.panBy(pan.x / w, pan.y / h)
-                                onZoom(next)
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
-                        }
-                    } while (event.changes.any { it.pressed && !it.changedToUp() })
+                        } while (event.changes.any { it.pressed && !it.changedToUp() })
+                    }
                 }
-            }
-            .semantics {
-                stateDescription = levelDesc
-                customActions = listOf(CustomAccessibilityAction(resetLabel) { onZoom(current.reset()); true })
-                if (!zoom.isZoomed) contentDescription = hint
-            },
-    ) {
-        content(Modifier.fillMaxSize())
+                .semantics {
+                    contentDescription = hint
+                    stateDescription = levelDesc
+                    customActions = listOf(CustomAccessibilityAction(resetLabel) { onZoom(current.reset()); true })
+                },
+        ) {
+            content(Modifier.fillMaxSize())
+        }
         if (zoom.isZoomed) {
             Row(
                 Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 4.dp),
