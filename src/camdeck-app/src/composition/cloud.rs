@@ -11,6 +11,7 @@ use camdeck_core::sync::lock;
 use camdeck_core::traits::{Device, Provider, ProviderEvent, ProviderHealth};
 use tokio::sync::broadcast;
 
+use super::preset_names::PresetNameCache;
 use super::{CloudCandidate, PlaybackCandidate};
 use crate::i18n;
 
@@ -23,6 +24,7 @@ type DevicesByBridge = BTreeMap<String, Vec<Arc<dyn Device>>>;
 pub struct CloudDevices {
     by_bridge: Arc<Mutex<DevicesByBridge>>,
     version: Arc<AtomicU64>,
+    preset_names: PresetNameCache,
 }
 
 impl CloudDevices {
@@ -57,6 +59,11 @@ impl CloudDevices {
             .cloned()
     }
 
+    /// The preset names read from the cloud, shared by every tile.
+    pub(super) fn preset_names(&self) -> PresetNameCache {
+        self.preset_names.clone()
+    }
+
     pub(super) fn candidates(&self) -> Vec<CloudCandidate> {
         self.all()
             .into_iter()
@@ -67,6 +74,7 @@ impl CloudDevices {
                     serial: d.info().serial,
                     ptz: ptz.is_some(),
                     tap_to_point: ptz.is_some_and(|p| p.tap_to_point),
+                    preset_names: ptz.is_some_and(|p| p.preset_names || p.presets),
                 }
             })
             .collect()

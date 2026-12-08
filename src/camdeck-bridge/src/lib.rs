@@ -4,3 +4,4 @@
 #[cfg(feature = "host")]
 pub mod host;
 pub mod proto;
+pub mod text;

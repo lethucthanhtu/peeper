@@ -95,6 +95,7 @@ pub fn to_wire_with_sd_card(
         Some(PtzCaps {
             continuous: true,
             presets: true,
+            preset_names: false,
             tap_to_point: false,
             absolute: false,
             relative: false,

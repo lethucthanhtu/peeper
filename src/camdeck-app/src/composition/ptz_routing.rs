@@ -24,6 +24,8 @@ pub struct CloudCandidate {
     pub serial: Option<String>,
     pub ptz: bool,
     pub tap_to_point: bool,
+    /// The cloud can list the device's presets, at least their names.
+    pub preset_names: bool,
 }
 
 /// Shortest serial that may match as the tail of a longer one.
@@ -185,6 +187,20 @@ pub fn match_cloud_tap_to_point_by_serial(
     )
 }
 
+/// The unambiguous cloud device that lists preset names whose serial matches `serial`.
+pub fn match_cloud_preset_names_by_serial(
+    serial: &str,
+    cloud: &[CloudCandidate],
+) -> Option<DeviceId> {
+    unambiguous_serial_match(
+        serial,
+        cloud
+            .iter()
+            .filter(|c| c.preset_names)
+            .filter_map(|c| c.serial.as_deref().map(|s| (s, c.id.clone()))),
+    )
+}
+
 /// Where the PTZ of a LAN tile goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PtzRoute {
@@ -310,6 +326,7 @@ mod tests {
             serial: serial.map(Into::into),
             ptz,
             tap_to_point: ptz,
+            preset_names: false,
         }
     }
 
@@ -512,12 +529,14 @@ mod tests {
             serial: Some("ZZ0000009".into()),
             ptz: true,
             tap_to_point: false,
+            preset_names: false,
         };
         let ezviz = CloudCandidate {
             id: DeviceId::bridge("ezviz", "B"),
             serial: Some("ZZ0000009".into()),
             ptz: true,
             tap_to_point: true,
+            preset_names: false,
         };
         assert_eq!(
             match_cloud_tap_to_point_by_serial("ZZ0000009", std::slice::from_ref(&imou)),
@@ -529,6 +548,31 @@ mod tests {
                 &[imou, ezviz],
             ),
             Some(DeviceId::bridge("ezviz", "B"))
+        );
+    }
+
+    #[test]
+    fn match_cloud_preset_names_requires_flag_and_a_serial_match() {
+        let names = CloudCandidate {
+            preset_names: true,
+            ..candidate("B", Some("ZZ0000009"), true)
+        };
+        let without = candidate("A", Some("ZZ0000009"), true);
+        assert_eq!(
+            match_cloud_preset_names_by_serial("ZZ0000009", std::slice::from_ref(&without)),
+            None
+        );
+        assert_eq!(
+            match_cloud_preset_names_by_serial(
+                "CS-H8c-R100-1K3WKFL20000101AAAAZZ0000009",
+                &[without, names.clone()],
+            ),
+            Some(DeviceId::bridge("ezviz", "B"))
+        );
+        assert_eq!(
+            match_cloud_preset_names_by_serial("ZZ0000008", std::slice::from_ref(&names)),
+            None,
+            "another camera's names are never borrowed"
         );
     }
 

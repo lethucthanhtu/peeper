@@ -1039,6 +1039,7 @@ dependencies = [
 name = "camdeck-mcp-proto"
 version = "0.5.21"
 dependencies = [
+ "camdeck-bridge",
  "hex",
  "serde",
  "serde_json",
