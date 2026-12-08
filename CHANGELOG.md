@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Camera areas (**Settings > Areas**, ADR-0060): group cameras by physical place (such as Garden or Front yard) with an ordered camera list per area. Each camera belongs to at most one area, and linked LAN and cloud twin cameras count as one canonical camera. Saved in `config.toml` under `[[areas]]` with backwards-compatible loading for existing configs.
+- Name-based area suggestions: **Settings > Areas** suggests areas when two or more unassigned cameras share leading name words (for example `Garden 1` and `Garden 2` → `Garden`, with full Vietnamese diacritic support and no network scan or image comparison). Each suggestion can be accepted in one click or ignored for the session.
+
 ## [0.5.14] - 2026-12-07
 
 ### Added
