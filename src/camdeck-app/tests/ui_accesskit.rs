@@ -5050,6 +5050,412 @@ fn preset_thumbnail_picker_inline_rename_and_actions_work_via_accesskit() {
     }
 }
 
+/// PTZ preset positions view modes (Cards / List / Table): segmented mode toggle persists in
+/// config, List and Table render with full AccessKit semantics (List/ListItem and
+/// Grid/Row/ColumnHeader/GridCell), cloud/camera source and schedule columns show accurately,
+/// untrusted names strip invisible chars, and ArrowDown + Enter dispatches Goto on a fake PTZ.
+#[test]
+fn preset_view_modes_persist_render_list_and_table_and_keyboard_goto_works() {
+    use camdeck_config::model::{
+        CameraPresetSchedule, PresetScheduleEntry, PresetViewMode, ScheduleTime, Weekday,
+    };
+
+    let _restore = setup_english_dark();
+    for (mode, accent) in [
+        (ThemeMode::Dark, AccentPref::Blue),
+        (ThemeMode::Light, AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let env = Env::new();
+        let (mut state, id) = one_up_state(env.data_dir.root());
+        // Include an untrusted preset name with invisible/bidi chars + a cloud-borrowed name +
+        // a scheduled preset so Table columns are exercised end to end.
+        let _ = update(
+            &mut state,
+            Msg::PresetsLoaded(
+                id.clone(),
+                vec![
+                    Preset {
+                        id: PresetId::new("1"),
+                        name: "Driveway\u{200B}\u{202E} Main Entrance Very Long Camera Label"
+                            .into(),
+                        position: None,
+                    },
+                    Preset {
+                        id: PresetId::new("2"),
+                        name: "Porch".into(),
+                        position: None,
+                    },
+                ],
+            ),
+        );
+        let _ = update(
+            &mut state,
+            Msg::PresetCloudNames(
+                id.clone(),
+                std::collections::HashSet::from([PresetId::new("2")]),
+            ),
+        );
+        let _ = update(
+            &mut state,
+            Msg::SavePresetSchedule {
+                device: id.clone(),
+                schedule: CameraPresetSchedule {
+                    enabled: true,
+                    entries: vec![PresetScheduleEntry {
+                        time: ScheduleTime::new(7, 0).expect("time"),
+                        days: vec![Weekday::Mon, Weekday::Wed],
+                        preset: 2,
+                        enabled: true,
+                    }],
+                },
+            },
+        );
+
+        let clean_first = "Driveway Main Entrance Very Long Camera Label";
+        let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+        harness.hover_at(egui::pos2(600.0, 360.0));
+        harness.run();
+
+        // Open preset picker: default mode is Cards.
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+            .click();
+        harness.run();
+        let cards_btn = i18n::t(Key::PtzPresetViewCards);
+        let list_btn = i18n::t(Key::PtzPresetViewList);
+        let table_btn = i18n::t(Key::PtzPresetViewTable);
+        assert_eq!(
+            harness
+                .get_by_role_and_label(Role::Button, cards_btn)
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+
+        // Toggle to List view and verify persistence + List/ListItem AccessKit + Go button.
+        harness.state_mut().msgs.clear();
+        harness
+            .get_by_role_and_label(Role::Button, list_btn)
+            .click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::SetPresetViewMode(PresetViewMode::List)))
+        );
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness.state().state.to_config().ui.preset_view_mode,
+            PresetViewMode::List
+        );
+        assert_eq!(
+            harness
+                .get_by_role_and_label(Role::Button, list_btn)
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+        let _ = harness.get_by_role_and_label(Role::List, i18n::ptz_preset());
+        let first_item = harness.get_by_role_and_label(Role::ListItem, clean_first);
+        assert!(
+            !first_item
+                .accesskit_node()
+                .label()
+                .unwrap_or_default()
+                .contains('\u{200B}'),
+            "invisible characters must be stripped from preset names"
+        );
+        let go_porch = i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetGo), "Porch");
+        let go_rect = harness
+            .get_by_role_and_label(Role::Button, &go_porch)
+            .rect();
+        assert!(
+            go_rect.width() >= 28.0 && go_rect.height() >= 28.0,
+            "Go button hit target too small: {go_rect:?}"
+        );
+
+        // Keyboard navigation in List: focus first item, ArrowDown -> Porch, Enter -> Goto(2).
+        first_item.focus();
+        harness.run();
+        harness.state_mut().msgs.clear();
+        harness.key_press(EguiKey::ArrowDown);
+        harness.run();
+        assert!(
+            !harness
+                .state()
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::Ptz(_, PtzCmd::Move(_)))),
+            "ArrowDown inside preset list must not pan camera"
+        );
+        assert!(
+            harness
+                .get_by_role_and_label(Role::ListItem, "Porch")
+                .is_focused()
+        );
+        harness.key_press(EguiKey::Enter);
+        harness.run();
+        assert!(
+            harness.state().msgs.iter().any(|m| matches!(
+                m,
+                Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+            )),
+            "Enter in List view must dispatch Goto(2) ({mode:?}/{accent:?})"
+        );
+        apply_msgs(&mut harness);
+        harness.run();
+
+        // Reopen picker and toggle to Table view: Grid semantics, 5 headers, Source + Schedule.
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+            .click();
+        harness.run();
+        harness.state_mut().msgs.clear();
+        harness
+            .get_by_role_and_label(Role::Button, table_btn)
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness.state().state.to_config().ui.preset_view_mode,
+            PresetViewMode::Table
+        );
+        let _ = harness.get_by_role_and_label(Role::Grid, i18n::ptz_preset());
+        for col in [
+            Key::PtzPresetColIndex,
+            Key::PtzPresetColName,
+            Key::PtzPresetColSource,
+            Key::PtzPresetColSchedule,
+            Key::PtzPresetColActions,
+        ] {
+            let _ = harness.get_by_role_and_label(Role::ColumnHeader, i18n::t(col));
+        }
+        let _ = harness.get_by_role_and_label(Role::GridCell, i18n::t(Key::PtzPresetSourceCamera));
+        let _ = harness.get_by_role_and_label(Role::GridCell, i18n::t(Key::PtzPresetSourceCloud));
+        let _ = harness.get_by_role_and_label(Role::GridCell, "07:00");
+
+        // Keyboard navigation in Table: Name cell is a GridCell containing an actionable Button
+        // with Click action; focus first Button, ArrowDown -> Porch, Enter -> Goto(2).
+        let first_table_btn = harness.get_by_role_and_label(Role::Button, clean_first);
+        assert!(
+            first_table_btn
+                .accesskit_node()
+                .data()
+                .supports_action(egui::accesskit::Action::Click),
+            "table row go-to control must expose Click action"
+        );
+        assert_eq!(
+            first_table_btn.parent().map(|p| p.accesskit_node().role()),
+            Some(Role::GridCell),
+            "table row go-to Button must be inside a GridCell"
+        );
+        first_table_btn.focus();
+        harness.run();
+        harness.state_mut().msgs.clear();
+        harness.key_press(EguiKey::ArrowDown);
+        harness.run();
+        let porch_btn = harness.get_by_role_and_label(Role::Button, "Porch");
+        assert!(porch_btn.is_focused());
+        assert!(
+            porch_btn
+                .accesskit_node()
+                .data()
+                .supports_action(egui::accesskit::Action::Click)
+        );
+        harness.key_press(EguiKey::Enter);
+        harness.run();
+        assert!(
+            harness.state().msgs.iter().any(|m| matches!(
+                m,
+                Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+            )),
+            "Enter in Table view must dispatch Goto(2) ({mode:?}/{accent:?})"
+        );
+    }
+}
+
+/// Regression test for Cards mode keyboard navigation: arrow keys (Right/Left/Down/Up, Home/End)
+/// move focus between cards in the two-column grid without panning the camera, and Enter sends
+/// Goto to the focused preset via the fake PTZ tile.
+#[test]
+fn preset_cards_mode_keyboard_arrows_and_enter_goto_works() {
+    use camdeck_config::model::PresetViewMode;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, id) = one_up_state(env.data_dir.root());
+    assert_eq!(state.settings.preset_view_mode, PresetViewMode::Cards);
+    let _ = update(
+        &mut state,
+        Msg::PresetsLoaded(
+            id.clone(),
+            vec![
+                Preset {
+                    id: PresetId::new("1"),
+                    name: "Driveway".into(),
+                    position: None,
+                },
+                Preset {
+                    id: PresetId::new("2"),
+                    name: "Porch".into(),
+                    position: None,
+                },
+                Preset {
+                    id: PresetId::new("3"),
+                    name: "Backyard".into(),
+                    position: None,
+                },
+            ],
+        ),
+    );
+
+    let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+    harness.hover_at(egui::pos2(600.0, 360.0));
+    harness.run();
+
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+        .click();
+    harness.run();
+
+    // Two-column Cards layout: row 0 = [Driveway, Porch], row 1 = [Backyard].
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Driveway")
+            .is_focused(),
+        "opening Cards picker should focus the first card"
+    );
+
+    harness.state_mut().msgs.clear();
+    for (key, expected) in [
+        (EguiKey::ArrowRight, "Porch"),
+        (EguiKey::ArrowLeft, "Driveway"),
+        (EguiKey::ArrowDown, "Backyard"),
+        (EguiKey::ArrowUp, "Driveway"),
+        (EguiKey::End, "Backyard"),
+        (EguiKey::Home, "Driveway"),
+        (EguiKey::ArrowRight, "Porch"),
+    ] {
+        harness.key_press(key);
+        harness.run();
+        assert!(
+            harness
+                .get_by_role_and_label(Role::Button, expected)
+                .is_focused(),
+            "after {key:?}, expected focus on {expected}"
+        );
+    }
+    assert!(
+        !harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::Ptz(_, PtzCmd::Move(_)))),
+        "arrow navigation in Cards mode must not pan the PTZ camera: {:?}",
+        harness.state().msgs
+    );
+
+    // Pressing Enter dispatches Goto for Porch (#2) and closes the popup.
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    assert!(
+        harness.state().msgs.iter().any(|m| matches!(
+            m,
+            Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+        )),
+        "Enter on focused card must emit Goto(2): {:?}",
+        harness.state().msgs
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Porch")
+            .is_none(),
+        "preset picker should close after Enter"
+    );
+}
+
+/// The preset schedule dialog shares the same persisted Cards / List / Table toggle and renders
+/// Table mode cleanly even inside a narrow schedule viewport.
+#[test]
+fn preset_schedule_picker_shares_view_mode_toggle_and_renders_table_narrow() {
+    use camdeck_config::model::PresetViewMode;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let mut mem = ScheduleEditorState::default();
+    mem.load(id.clone(), &state.preset_schedule_for(&id));
+    mem.add_row();
+    mem.rows[0].preset = 1;
+
+    struct NarrowSchedHs {
+        state: AppState,
+        device: DeviceId,
+        mem: ScheduleEditorState,
+    }
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(520.0, 560.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut NarrowSchedHs| {
+                let emitted = camdeck_app::ui::preset_schedule::show_body(
+                    ui,
+                    &hs.state,
+                    &hs.device,
+                    &mut hs.mem,
+                    Some((Weekday::Mon, 8 * 60)),
+                );
+                for m in emitted {
+                    let _ = update(&mut hs.state, m);
+                }
+            },
+            NarrowSchedHs {
+                state,
+                device: id,
+                mem,
+            },
+        );
+    harness.run_steps(2);
+
+    // Open the row's preset picker and switch to Table mode.
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PtzPresetViewTable))
+        .click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.settings.preset_view_mode,
+        PresetViewMode::Table
+    );
+    let _ = harness.get_by_role_and_label(Role::Grid, i18n::ptz_preset());
+    let _ = harness.get_by_role_and_label(Role::ColumnHeader, i18n::t(Key::PtzPresetColSource));
+
+    // Picking Porch in Table mode (actionable Button inside GridCell) stores preset #2.
+    let porch_btn = harness.get_by_role_and_label(Role::Button, "Porch");
+    assert_eq!(
+        porch_btn.parent().map(|p| p.accesskit_node().role()),
+        Some(Role::GridCell)
+    );
+    assert!(
+        porch_btn
+            .accesskit_node()
+            .data()
+            .supports_action(egui::accesskit::Action::Click)
+    );
+    porch_btn.click();
+    harness.run();
+    assert_eq!(harness.state().mem.rows[0].preset, 2);
+}
+
 // =============================================================================================
 // Tile hover bar: one talk control, never under the PTZ pad (owner wave 6 item #2).
 // =============================================================================================
@@ -6801,6 +7207,130 @@ fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
             .is_focused(),
         "Back to grid with collapsed sidebar must return focus to sidebar toggle button"
     );
+}
+
+#[test]
+fn map2d_sidebar_button_visible_with_zero_areas_and_opens_empty_state() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    // 1. With cameras and zero areas: sidebar Area map button is visible, opens empty state with
+    //    explanation, Create area CTA, and ADR-0060 suggestions (never applied silently).
+    let state = state_for_areas(&env.data_dir);
+    assert!(state.areas().is_empty());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let map_btn = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap));
+    assert_eq!(map_btn.accesskit_node().toggled(), Some(Toggled::False));
+    map_btn.click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+    assert!(
+        harness.state().state.areas().is_empty(),
+        "opening the map must never apply area suggestions silently"
+    );
+
+    // Empty state explains areas and shows both Create area and ADR-0060 suggestion buttons.
+    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle));
+    let _ = harness.get_by_role_and_label(Role::Button, "Accept suggestion: Garden");
+    let _ = harness.get_by_role_and_label(Role::Button, "Ignore suggestion: Garden");
+
+    // Closing the map while zero areas exist still returns focus to the visible sidebar Area map.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "Escape from zero-area map must return focus to sidebar Area map button"
+    );
+
+    // Reopen and click Create area from the empty state card: opens & focuses the inline input,
+    // creating an area immediately leaves the empty state and renders the 2D canvas.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapEmptyCreateArea))
+        .click();
+    harness.run();
+    let input = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel));
+    assert!(
+        input.is_focused(),
+        "Create area button must focus the new-area input"
+    );
+    input.type_text("Backyard");
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert_eq!(harness.state().state.areas().len(), 1);
+    assert_eq!(harness.state().state.areas()[0].name, "Backyard");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle))
+            .is_none(),
+        "creating the first area must leave the empty state"
+    );
+    let _ = harness.get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Backyard", 0));
+}
+
+#[test]
+fn map2d_empty_state_with_zero_cameras_renders_in_dark_and_light_modes() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    for (mode, accent) in [
+        (ThemeMode::Dark, AccentPref::Blue),
+        (ThemeMode::Light, AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+        assert!(state.cameras.is_empty() && state.areas().is_empty());
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Sidebar Area map button is visible even with zero cameras and zero areas.
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert!(harness.state().state.map_open);
+
+        let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle));
+        let create_rect = harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::MapEmptyCreateArea))
+            .rect();
+        // Empty-state Add camera sits in the central pane right beside Create area (distinct from
+        // the rail/sidebar Add camera buttons).
+        let add_in_card = harness
+            .query_all_by_role_and_label(Role::Button, i18n::add_camera())
+            .find(|n| n.rect().min.x >= create_rect.max.x - 1.0)
+            .expect("empty-state Add camera button should sit beside Create area");
+        add_in_card.click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::OpenAddCamera)),
+            "clicking Add camera in empty map state must open Add camera ({mode:?}, {accent:?})"
+        );
+    }
 }
 
 // ---- w10-claude-sync: account keys (ADR-0051, decision A) ----

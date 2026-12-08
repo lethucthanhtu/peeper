@@ -568,6 +568,28 @@ impl<'de> Deserialize<'de> for ListMode {
     }
 }
 
+/// How PTZ preset pickers display saved positions: thumbnail cards (`"cards"`, the default,
+/// ADR-0056), compact rows (`"list"`), or a structured table (`"table"`). An unknown value or a
+/// value that is not a string falls back to `Cards` instead of failing the whole config.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PresetViewMode {
+    #[default]
+    Cards,
+    List,
+    Table,
+}
+
+impl<'de> Deserialize<'de> for PresetViewMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match toml::Value::deserialize(deserializer)? {
+            toml::Value::String(token) if token == "list" => Self::List,
+            toml::Value::String(token) if token == "table" => Self::Table,
+            _ => Self::Cards,
+        })
+    }
+}
+
 /// `[ui]` appearance preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -589,6 +611,8 @@ pub struct UiConfig {
     pub start_minimized: bool,
     /// How the camera sidebar shows its cameras: rows or cards with a preview (ADR-0058).
     pub list_mode: ListMode,
+    /// How PTZ preset pickers show saved positions: thumbnail cards, compact list, or table.
+    pub preset_view_mode: PresetViewMode,
 }
 
 fn default_rtsp_port() -> u16 {

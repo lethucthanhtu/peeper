@@ -184,6 +184,13 @@ outer radius minus the inset.
   Gamepad binding still swaps actions, so no button ever has two.
 - **Dialog:** one Primary, on the right in the sticky footer. Enter runs it and Esc closes the
   dialog.
+- **Preset picker views:** both the tile **Presets** popup and the **Preset schedule** row picker
+  share the 26 px `view-toggle` header pattern to switch between **Preset cards** (default),
+  **Preset list**, and **Preset table** (with horizontal scroll in narrow popups and AccessKit grid
+  semantics). See [ui-dna.md §3.11](docs/design/ui-dna.md#311-ptz-preset-picker-views-uiptzrs-uipreset_schedulers-adr-0056--adr-0059).
+- **2D area sketch map:** always reachable from the sidebar **Area map** button and **Settings >
+  Areas**, with a calm zero-area empty state before any areas exist. See
+  [ui-dna.md §3.10](docs/design/ui-dna.md#310-2d-area-sketch-map-uimap2drs-adr-0060-addendum).
 
 **The Focus Rule.** Every focusable widget shows a 2 px accent ring inside its own shape, and Tab
 order follows the visual order.

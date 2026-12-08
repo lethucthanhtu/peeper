@@ -7,9 +7,11 @@ use camdeck_core::error::Error;
 use camdeck_core::ids::DeviceId;
 use camdeck_lan::device::LanDevice;
 
+#[cfg(test)]
+use super::fetch_named_presets;
 use super::runtime::Notifier;
 use super::tiles::{TileDevice, preset_device_of, preset_names_of, ptz_device_of};
-use super::{CloudDevices, PTZ_TIMEOUT, fetch_named_presets};
+use super::{CloudDevices, PTZ_TIMEOUT, fetch_named_presets_tracked};
 use crate::i18n;
 use crate::state::{Msg, PtzCmd};
 
@@ -78,8 +80,11 @@ pub(super) async fn ptz(
     // The PTZ hint, and the presets if the cloud device has them, now come from the cloud.
     let names = preset_names_of(&fb.lan, &fb.tile, &fb.cloud);
     let dev = preset_device_of(&fb.lan, &fb.tile, &fb.cloud);
-    match fetch_named_presets(dev, names).await {
-        Some(list) => fb.n.send(Msg::PresetsLoaded(fb.id, list)),
+    match fetch_named_presets_tracked(dev, names).await {
+        Some((list, cloud_named)) => {
+            fb.n.send(Msg::PresetsLoaded(fb.id.clone(), list));
+            fb.n.send(Msg::PresetCloudNames(fb.id, cloud_named));
+        }
         None => (fb.n.repaint)(),
     }
 }

@@ -328,15 +328,16 @@ The main window shows your cameras as tiles.
   (see [Providers in the rail](#providers-in-the-rail)).
 - **List or cards.** Two buttons in the list header, **List view** and **Card view**, switch
   how the list shows each camera. See [List and card view](#list-and-card-view).
-- **Camera areas and 2D area map.** Once you create areas in **Settings > Areas**, the camera list
-  (in both **List view** and **Card view**) groups cameras by area: an **Area map** button at the
-  top of the areas section opens the [2D area sketch map](#2d-area-sketch-map), unassigned cameras
-  appear first, then each area in your chosen order with its camera count after the name. Click an
-  area header (or press `Enter` or `Space` on it) to fold or open it; renaming an area keeps its
-  folded state, and searching opens every matching area. Right-click a camera row or card (or press
-  `Shift+F10`) for **Move to area** (pick any area, or **Remove from area**). When you have not
-  created any areas yet, the older **Set group…** menu and per-camera groups keep working as
-  before. Point at a camera to see whether it is a LAN or cloud camera.
+- **Camera areas and 2D area map.** An **Area map** button sits at the top of the camera list at
+  all times (even before you create any areas) and opens the
+  [2D area sketch map](#2d-area-sketch-map). Once you create areas in **Settings > Areas** or on
+  the map, the camera list (in both **List view** and **Card view**) groups cameras by area:
+  unassigned cameras appear first, then each area in your chosen order with its camera count after
+  the name. Click an area header (or press `Enter` or `Space` on it) to fold or open it; renaming
+  an area keeps its folded state, and searching opens every matching area. Right-click a camera row
+  or card (or press `Shift+F10`) for **Move to area** (pick any area, or **Remove from area**).
+  When you have not created any areas yet, the older **Set group…** menu and per-camera groups keep
+  working as before. Point at a camera to see whether it is a LAN or cloud camera.
 - **Header buttons.** Right of the layout switch are three buttons:
   - the **Eco** leaf turns [Eco mode](#eco-mode) on or off (outlined when off, filled when on;
     `Ctrl+E` does the same);
@@ -445,10 +446,14 @@ available the tile says **PTZ unavailable**.
 
 ### Presets
 
-Open **Presets** to see a two-column grid of saved positions, each with a preview thumbnail and a name (**Position {n}**, or **No presets** when none are saved yet).
+Open **Presets** to view your camera's saved positions (**Position {n}**, or **No presets** when none are saved yet). Three view buttons in the picker header switch how positions are shown — **Preset cards** (default), **Preset list**, and **Preset table** — and Peeper remembers your choice across restarts (saved in `config.toml` as `[ui] preset_view_mode = "cards" | "list" | "table"`):
 
+- **Preset cards:** a two-column grid of saved positions, each with a preview thumbnail and name.
+- **Preset list:** compact single-line rows showing the position number, name (long names shorten with an ellipsis and show in full on hover), an explicit **Go to position** button, and **Rename** / **Delete position** buttons.
+- **Preset table:** five structured columns — **#**, **Name**, **Source** (**Camera**, **Cloud** for bridge or EZVIZ cloud-borrowed names, **Peeper** for local-only names, or **Default**), **Schedule** (active run times or **Paused** when scheduled), and **Actions** (**Go to position**, **Rename**, **Delete position**). Narrow popups scroll the table horizontally so every column stays readable.
+- **Keyboard:** use `Arrow` keys (`Home` / `End` jump to the first or last position) to move between positions without panning the camera, and press `Enter` to move the camera to the focused position.
 - **Save position** stores where the camera points now (with an optional name) and captures a preview thumbnail from the live video.
-- Click a preset card to move the camera there. After the camera arrives and settles, Peeper refreshes that preset's preview thumbnail automatically from the live stream — no cloud calls are made.
+- Click a preset card, row, name cell, or **Go to position** button to move the camera there. After the camera arrives and settles, Peeper refreshes that preset's preview thumbnail automatically from the live stream — no cloud calls are made.
 - Click the **Rename** (pencil) button on a card to edit its name inline (`Enter` or the check button saves; `Esc` or the cross button cancels editing without closing the preset picker). Names supplied by the camera or bridge are shown first; a name saved only in Peeper is a fallback when the provider has no name. Imou cameras also get the new name in the Imou cloud, unless two positions share a name (the cloud cannot tell them apart, so Peeper refuses and says so). EZVIZ cameras added on the local network show the names from the EZVIZ app when the same camera is also in an added EZVIZ account: the camera itself reports no names, so Peeper reads the list from the EZVIZ cloud (read only, at most every 10 minutes) and keeps a name saved in Peeper only for positions the EZVIZ app has not named. Renaming in Peeper does not change the name in the EZVIZ app. Names are matched by position number (the camera's number = the EZVIZ app's number); this was checked on one camera model only. If a name sits on the wrong position, rename the positions in the EZVIZ app: a name from the EZVIZ app is shown before a name saved in Peeper. ONVIF rename is unsupported because it could change the saved camera position. ONVIF cameras do receive the name when you save a new position.
 - Click **Delete position** (trash) to remove a preset along with its cached thumbnail.
 - For LAN cameras that report PTZ position, Peeper updates the active preset area when the camera is moved from another app. On those cameras, a large scene change that Peeper did not cause clears the area until the next position check recognizes a preset. Scene changes within 30 seconds of Peeper's own preset move are ignored, and on cameras whose position is not read the area is never cleared this way.
@@ -464,11 +469,11 @@ preset `#1`, `17:00` to preset `#3`).
   choose which days of the week it applies to (defaults to every day), and toggle each row on
   or off.
 - The **Preset** button shows the preset's number and name (for example, `#3 Door`). Click it,
-  or focus it and press Enter, to open the same grid of preset cards, names and preview
-  pictures as the tile's **Presets** panel, then pick a card. A preset without a name shows as
-  **Position N**. The schedule stores the preset's number, so renaming a preset later does not
-  change which position runs. For a linked camera, the picker lists the presets of the camera
-  that moves.
+  or focus it and press Enter, to open the same **Presets** picker (with the shared **Cards / List /
+  Table** view toggle) as the tile's **Presets** panel, then pick a position. A preset without a
+  name shows as **Position N**. The schedule stores the preset's number, so renaming a preset later
+  does not change which position runs. For a linked camera, the picker lists the presets of the
+  camera that moves.
 - If a row's preset was deleted on the camera, the button reads **#N Missing preset** with a
   red outline and a hint, and **Run now** is off. The row keeps its number until you pick
   another preset.
@@ -1005,9 +1010,13 @@ selected tab shows grouped cards and toggles on the right.
 
 ### 2D area sketch map
 
-Open the 2D sketch map from the **Area map** button at the top of the sidebar areas section, or from
-**Settings > Areas > Open 2D map**.
+Open the 2D sketch map at any time from the **Area map** button at the top of the camera sidebar
+(always visible, even before you create any areas), or from **Settings > Areas > Open 2D map**.
 
+- **Before you have areas:** When no areas exist yet, the map opens a getting-started screen that
+  explains areas and offers **Create area** (plus **Add camera** when no cameras exist yet). Any
+  local suggested areas appear above with **Accept** and **Ignore** buttons — nothing is applied
+  until you choose.
 - **Areas and cameras:** Each area appears as a labelled rounded region with its cameras placed
   automatically inside it. Unassigned cameras sit in a quiet **Unassigned** strip at the bottom.
 - **Suggestions:** When Peeper spots unassigned cameras that share a saved group, place words in

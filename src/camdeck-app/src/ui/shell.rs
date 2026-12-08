@@ -636,16 +636,12 @@ pub fn list(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::XS;
-            if !state.areas().is_empty() {
-                let map_btn = area_map_row(ui, state.map_open);
-                if std::mem::take(&mut ls.focus_area_map) {
-                    map_btn.request_focus();
-                }
-                if map_btn.clicked() {
-                    msgs.push(Msg::ToggleMap);
-                }
-            } else {
-                ls.focus_area_map = false;
+            let map_btn = area_map_row(ui, state.map_open);
+            if std::mem::take(&mut ls.focus_area_map) {
+                map_btn.request_focus();
+            }
+            if map_btn.clicked() {
+                msgs.push(Msg::ToggleMap);
             }
             let ids: Vec<DeviceId> = cams.iter().map(|c| c.id.clone()).collect();
             let mut shown = 0;
@@ -835,8 +831,8 @@ pub fn list(
     msgs
 }
 
-/// Compact button at the top of the sidebar areas section that opens/toggles the 2D sketch map
-/// (ADR-0060 addendum). Shown only when at least one area is defined.
+/// Compact button at the top of the sidebar list that opens/toggles the 2D sketch map
+/// (ADR-0060 addendum). Always visible so users can reach the map even before creating areas.
 fn area_map_row(ui: &mut egui::Ui, active: bool) -> egui::Response {
     let label = i18n::t(Key::SidebarAreaMap);
     let (rect, resp) =
@@ -2029,8 +2025,8 @@ pub(crate) mod tests {
         let stops = d.tab_walk(&mut run, 12);
         assert_eq!(
             stops.len(),
-            7,
-            "List view, Card view, search, two rows, import, add camera: {stops:?}"
+            8,
+            "List view, Card view, search, Area map, two rows, import, add camera: {stops:?}"
         );
         // The two view toggles sit side by side in the header; below them Tab goes down.
         assert_eq!(stops[0].center().y, stops[1].center().y);
@@ -2041,7 +2037,7 @@ pub(crate) mod tests {
                 .all(|w| w[0].center().y < w[1].center().y),
             "Tab goes down the list: {stops:?}"
         );
-        assert_eq!(stops[3].height(), ROW_H);
+        assert_eq!(stops[4].height(), ROW_H);
     }
 
     #[test]
@@ -2060,7 +2056,7 @@ pub(crate) mod tests {
         let add = *stops.last().expect("stops");
         assert_eq!(add.width(), stops[2].width(), "as wide as the search");
         assert!(add.bottom() <= list_rect().bottom(), "inside the list");
-        let msgs = enter_on(7, &mut run, &got);
+        let msgs = enter_on(8, &mut run, &got);
         assert!(matches!(msgs.as_slice(), [Msg::OpenAddCamera]), "{msgs:?}");
     }
 
@@ -2286,9 +2282,9 @@ pub(crate) mod tests {
         let d = Driver::default();
         d.settle(&mut run);
         let open = d.tab_walk(&mut run, 20).len();
-        // Stops: List view, Card view, search, Alpha, the "Ngoài trời" header, San, then the
-        // "Trong nhà" header.
-        let _ = enter_on(7, &mut run, &got);
+        // Stops: List view, Card view, search, Area map, Alpha, the "Ngoài trời" header, San, then
+        // the "Trong nhà" header.
+        let _ = enter_on(8, &mut run, &got);
         assert!(ls.borrow().collapsed.contains("trong nhà"), "folded");
         d.settle(&mut run);
         assert_eq!(
@@ -2296,7 +2292,7 @@ pub(crate) mod tests {
             open - 2,
             "its two rows are gone"
         );
-        let _ = enter_on(7, &mut run, &got);
+        let _ = enter_on(8, &mut run, &got);
         assert!(ls.borrow().collapsed.is_empty(), "opened again");
     }
 
@@ -2315,7 +2311,7 @@ pub(crate) mod tests {
             d.settle(&mut run);
             assert_eq!(
                 d.tab_walk(&mut run, 12).len(),
-                2 + 1 + rows + 2,
+                2 + 1 + 1 + rows + 2,
                 "query {query:?}"
             );
         }
@@ -2334,7 +2330,7 @@ pub(crate) mod tests {
         let d = Driver::default();
         d.settle(&mut run);
         let rows = d.tab_walk(&mut run, 12);
-        let row_b = rows[4];
+        let row_b = rows[5];
         got.borrow_mut().clear();
         d.click(row_b.center(), &mut run);
         assert_eq!(*sel.borrow(), Some(b));
@@ -2357,12 +2353,12 @@ pub(crate) mod tests {
         let mut run = list_run(&st, &sel, &ls, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        d.tab_to(5, &mut run);
+        d.tab_to(6, &mut run);
         d.key(egui::Key::Enter, &mut run);
         assert_eq!(
             *sel.borrow(),
             Some(b),
-            "the fifth stop is the second camera"
+            "the sixth stop is the second camera"
         );
         assert!(got.borrow().is_empty(), "same page: nothing to send");
     }
@@ -2381,7 +2377,7 @@ pub(crate) mod tests {
         let msgs = {
             let d = Driver::default();
             d.settle(&mut run);
-            d.tab_to(5, &mut run);
+            d.tab_to(6, &mut run);
             got.borrow_mut().clear();
             d.key(egui::Key::Enter, &mut run);
             std::mem::take(&mut *got.borrow_mut())
@@ -3989,8 +3985,8 @@ pub(crate) mod tests {
         let mut run = list_run_bridges(&st, &[], &ls, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        // List view, Card view, search, then the first card.
-        let card = d.tab_to(4, &mut run).expect("a card has the focus");
+        // List view, Card view, search, Area map, then the first card.
+        let card = d.tab_to(5, &mut run).expect("a card has the focus");
         assert!(
             card.height() > ROW_H,
             "a card is taller than a row: {card:?}"

@@ -225,8 +225,11 @@ async fn probe_lan(
     // A failed probe may still have set the PTZ-failed flag the route depends on.
     let _ = lan.probe().await;
     let names = preset_names_of(&lan, &dev, &cloud);
-    if let Some(list) = fetch_named_presets(preset_device_of(&lan, &dev, &cloud), names).await {
-        n.send(Msg::PresetsLoaded(id, list));
+    if let Some((list, cloud_named)) =
+        fetch_named_presets_tracked(preset_device_of(&lan, &dev, &cloud), names).await
+    {
+        n.send(Msg::PresetsLoaded(id.clone(), list));
+        n.send(Msg::PresetCloudNames(id, cloud_named));
         return;
     }
     // The tile reads capabilities and the PTZ hint each frame.
@@ -253,8 +256,18 @@ async fn rename_preset_remote(
     .await;
     match res {
         Ok(()) => {
-            let list = fetch_named_presets(dev, names).await;
-            n.send(Msg::PresetRenamed { device: id, list });
+            let fetched = fetch_named_presets_tracked(dev, names).await;
+            let (list, cloud_named) = match fetched {
+                Some((list, cloud_named)) => (Some(list), Some(cloud_named)),
+                None => (None, None),
+            };
+            n.send(Msg::PresetRenamed {
+                device: id.clone(),
+                list,
+            });
+            if let Some(cloud_named) = cloud_named {
+                n.send(Msg::PresetCloudNames(id, cloud_named));
+            }
         }
         Err(Error::NotSupported { .. }) => {
             n.banner(BannerKind::Info, i18n::ptz_preset_rename_local_only());
@@ -266,14 +279,27 @@ async fn rename_preset_remote(
     }
 }
 
-/// The presets of a tile's device with blank names filled from its cloud twin `names`;
-/// `None` without the presets capability or on error.
+/// The presets of a tile's device with blank names filled from its cloud twin `names`, plus
+/// the IDs whose names came from the cloud twin; `None` without the presets capability or on error.
+async fn fetch_named_presets_tracked(
+    dev: Arc<TileDevice>,
+    names: Option<NameSource>,
+) -> Option<(
+    Vec<Preset>,
+    std::collections::HashSet<camdeck_core::ids::PresetId>,
+)> {
+    let list = fetch_presets(dev).await?;
+    Some(preset_names::with_cloud_names_tracked(list, names.as_ref()).await)
+}
+
+#[cfg(test)]
 async fn fetch_named_presets(
     dev: Arc<TileDevice>,
     names: Option<NameSource>,
 ) -> Option<Vec<Preset>> {
-    let list = fetch_presets(dev).await?;
-    Some(preset_names::with_cloud_names(list, names.as_ref()).await)
+    fetch_named_presets_tracked(dev, names)
+        .await
+        .map(|(l, _)| l)
 }
 
 /// The presets of a tile's device; `None` without the presets capability or on error.
@@ -533,13 +559,22 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         .await;
                         match res {
                             Ok(preset) => {
-                                let list = fetch_named_presets(dev, names).await;
+                                let (list, cloud_named) =
+                                    match fetch_named_presets_tracked(dev, names).await {
+                                        Some((list, cloud_named)) => {
+                                            (Some(list), Some(cloud_named))
+                                        }
+                                        None => (None, None),
+                                    };
                                 n.send(Msg::PresetSaved {
-                                    device: id,
+                                    device: id.clone(),
                                     preset,
                                     name,
                                     list,
                                 });
+                                if let Some(cloud_named) = cloud_named {
+                                    n.send(Msg::PresetCloudNames(id, cloud_named));
+                                }
                             }
                             Err(e) => {
                                 ptz_fallback::warn_failed(
@@ -574,12 +609,21 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         .await;
                         match res {
                             Ok(()) => {
-                                let list = fetch_named_presets(dev, names).await;
+                                let (list, cloud_named) =
+                                    match fetch_named_presets_tracked(dev, names).await {
+                                        Some((list, cloud_named)) => {
+                                            (Some(list), Some(cloud_named))
+                                        }
+                                        None => (None, None),
+                                    };
                                 n.send(Msg::PresetDeleted {
-                                    device: id,
+                                    device: id.clone(),
                                     preset,
                                     list,
                                 });
+                                if let Some(cloud_named) = cloud_named {
+                                    n.send(Msg::PresetCloudNames(id, cloud_named));
+                                }
                             }
                             Err(e) => {
                                 ptz_fallback::warn_failed(
@@ -613,8 +657,10 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             if let Some(dev) = rt.tiles.preset_device(&id) {
                 let names = rt.tiles.preset_names(&id);
                 rt.handle.spawn(async move {
-                    if let Some(list) = fetch_named_presets(dev, names).await {
-                        n.send(Msg::PresetsLoaded(id, list));
+                    if let Some((list, cloud_named)) = fetch_named_presets_tracked(dev, names).await
+                    {
+                        n.send(Msg::PresetsLoaded(id.clone(), list));
+                        n.send(Msg::PresetCloudNames(id, cloud_named));
                     }
                 });
             }

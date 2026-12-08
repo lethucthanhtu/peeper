@@ -250,6 +250,26 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetRenameLocalOnly => {
             "This camera cannot store preset names, so the name is saved only in Peeper."
         }
+        Key::PtzPresetViewCards => "Preset cards",
+        Key::PtzPresetViewList => "Preset list",
+        Key::PtzPresetViewTable => "Preset table",
+        Key::PtzPresetGo => "Go to position",
+        Key::PtzPresetSelect => "Select position",
+        Key::PtzPresetColIndex => "#",
+        Key::PtzPresetColName => "Name",
+        Key::PtzPresetColSource => "Source",
+        Key::PtzPresetColSchedule => "Schedule",
+        Key::PtzPresetColActions => "Actions",
+        Key::PtzPresetSourceCamera => "Camera",
+        Key::PtzPresetSourceCloud => "Cloud",
+        Key::PtzPresetSourceLocal => "Peeper",
+        Key::PtzPresetSourceNone => "Default",
+        Key::PtzPresetSourceCameraTip => "Name reported by the camera",
+        Key::PtzPresetSourceCloudTip => "Name from the cloud account",
+        Key::PtzPresetSourceLocalTip => "Name saved locally in Peeper",
+        Key::PtzPresetSourceNoneTip => "No custom name; numbered by position",
+        Key::PtzPresetSchedulePaused => "Paused",
+        Key::PtzPresetScheduleNone => "None",
 
         // Window chrome
         Key::WindowMinimize => "Minimize",
@@ -1249,6 +1269,14 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapNewArea => "New area",
         Key::MapUnassignedBand => "Unassigned",
         Key::MapEmptyCameras => "Add cameras to place them on the 2D sketch map.",
+        Key::MapEmptyAreasTitle => "No areas yet",
+        Key::MapEmptyAreasDesc => {
+            "Areas group cameras by place — like Garden or Front door — so you can arrange them on this 2D sketch map and open any camera in one click."
+        }
+        Key::MapEmptyAreasSuggestHint => {
+            "Create an area below or accept a suggested area above. Nothing is applied until you choose."
+        }
+        Key::MapEmptyCreateArea => "Create area",
         Key::MapFooterHelp => {
             "Click a camera to open · Drag to move · Arrow keys move · Shift+Arrows resize area · F2 renames area"
         }

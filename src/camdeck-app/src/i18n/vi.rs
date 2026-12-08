@@ -246,6 +246,26 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetRenameLocalOnly => {
             "Camera này không lưu được tên vị trí, nên tên chỉ được lưu trong Peeper."
         }
+        Key::PtzPresetViewCards => "Thẻ vị trí",
+        Key::PtzPresetViewList => "Danh sách vị trí",
+        Key::PtzPresetViewTable => "Bảng vị trí",
+        Key::PtzPresetGo => "Đi tới vị trí",
+        Key::PtzPresetSelect => "Chọn vị trí",
+        Key::PtzPresetColIndex => "#",
+        Key::PtzPresetColName => "Tên",
+        Key::PtzPresetColSource => "Nguồn",
+        Key::PtzPresetColSchedule => "Lịch",
+        Key::PtzPresetColActions => "Thao tác",
+        Key::PtzPresetSourceCamera => "Camera",
+        Key::PtzPresetSourceCloud => "Đám mây",
+        Key::PtzPresetSourceLocal => "Peeper",
+        Key::PtzPresetSourceNone => "Mặc định",
+        Key::PtzPresetSourceCameraTip => "Tên do camera trả về",
+        Key::PtzPresetSourceCloudTip => "Tên lấy từ tài khoản đám mây",
+        Key::PtzPresetSourceLocalTip => "Tên lưu cục bộ trong Peeper",
+        Key::PtzPresetSourceNoneTip => "Chưa đặt tên; đánh số theo vị trí",
+        Key::PtzPresetSchedulePaused => "Tạm dừng",
+        Key::PtzPresetScheduleNone => "Không có",
 
         // Window chrome
         Key::WindowMinimize => "Thu nhỏ",
@@ -1227,6 +1247,14 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapNewArea => "Khu vực mới",
         Key::MapUnassignedBand => "Chưa gán khu vực",
         Key::MapEmptyCameras => "Hãy thêm camera để đặt lên sơ đồ 2D.",
+        Key::MapEmptyAreasTitle => "Chưa có khu vực nào",
+        Key::MapEmptyAreasDesc => {
+            "Khu vực nhóm camera theo vị trí — như Sân vườn hay Cổng trước — để bạn sắp xếp trên sơ đồ 2D này và mở xem chỉ với một nhấn."
+        }
+        Key::MapEmptyAreasSuggestHint => {
+            "Tạo khu vực mới bên dưới hoặc chấp nhận một gợi ý phía trên. Không có thay đổi nào được tự động áp dụng."
+        }
+        Key::MapEmptyCreateArea => "Tạo khu vực",
         Key::MapFooterHelp => {
             "Nhấn camera để mở · Kéo để di chuyển · Phím mũi tên để di chuyển · Shift+Mũi tên để đổi kích thước · F2 đổi tên khu vực"
         }
