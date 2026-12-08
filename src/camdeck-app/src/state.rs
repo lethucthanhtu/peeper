@@ -2313,10 +2313,27 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.camera(&id).is_none() {
                 return Vec::new();
             }
+            // If this camera has a surviving linked twin (for example removing a LAN camera whose
+            // cloud twin stays configured), hand the area membership to the surviving twin so the
+            // physical camera does not become unassigned.
+            let surviving_twins = state.linked_twins(&id);
+            let area_replacement = state.area_canonical(&surviving_twins);
             state.cameras.retain(|c| c.id != id);
             state.groups.remove(&id);
             for area in &mut state.settings.areas {
-                area.cameras.retain(|d| d != &id);
+                if let Some(ref rep) = area_replacement {
+                    if area.cameras.contains(rep) {
+                        area.cameras.retain(|d| d != &id);
+                    } else {
+                        for slot in &mut area.cameras {
+                            if slot == &id {
+                                *slot = rep.clone();
+                            }
+                        }
+                    }
+                } else {
+                    area.cameras.retain(|d| d != &id);
+                }
             }
             for slot in state.layout.pages.iter_mut().flatten() {
                 if slot.as_ref() == Some(&id) {
@@ -9584,8 +9601,15 @@ mod tests {
         assert_eq!(st.area_groups()[1].cameras, vec![lan.clone()]);
         assert_eq!(st.areas()[1].cameras, vec![lan.clone()]);
 
-        // Removing a camera cleans it from its area.
+        // Removing the LAN camera hands its area membership to its surviving linked cloud twin
+        // instead of leaving the physical camera unassigned.
         update(&mut st, Msg::RemoveCamera(lan));
+        assert_eq!(st.area_groups()[1].cameras, vec![cloud.clone()]);
+        assert_eq!(st.areas()[1].cameras, vec![cloud.clone()]);
+        assert_eq!(st.area_of(&cloud).map(|a| a.name.as_str()), Some("Yard"));
+
+        // Removing the last remaining twin clears it from the area.
+        update(&mut st, Msg::RemoveCamera(cloud));
         assert!(st.areas()[1].cameras.is_empty());
     }
 }

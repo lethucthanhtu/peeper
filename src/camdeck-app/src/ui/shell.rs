@@ -32,7 +32,8 @@ pub struct ListState {
     pub query: String,
     /// Set by Ctrl+K: the search box takes the focus on the next frame.
     pub focus_search: bool,
-    /// The groups folded shut, by lower-case name. Kept for the session only.
+    /// The sections folded shut, keyed by `area.id` when areas exist (ADR-0060) or by lower-case
+    /// group name when falling back to legacy camera groups. Kept for the session only.
     pub collapsed: HashSet<String>,
     /// The provider the rail filters the list to (ADR-0058). Kept for the session only.
     pub filter: Option<SideKey>,
@@ -57,8 +58,10 @@ pub const GROUP_H: f32 = 28.0;
 /// One line of the camera list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListEntry {
-    /// A group header: its name as spelt, the cameras it shows and whether it is open.
+    /// A section header: its collapse key (`area.id` for areas, lower-case name for legacy
+    /// groups), its name as spelt, the cameras it shows and whether it is open.
     Group {
+        key: String,
         name: String,
         count: usize,
         open: bool,
@@ -67,10 +70,17 @@ pub enum ListEntry {
     Camera(DeviceId),
 }
 
-/// The lines of the camera list (ADR-0041). Cameras without a group come first, under no header,
-/// then each group in name order under a foldable header with its count. While `query` is set,
-/// every group is open, a group shows only when one of its cameras matches, and its count is the
-/// number of matches. `cams` is the list order of the cameras that are not hidden.
+/// The lines of the camera list (ADR-0041, ADR-0060).
+///
+/// When at least one area is defined (`!state.areas().is_empty()`), cameras are grouped by area
+/// using `state.area_groups()` and `state.unassigned_cameras()`: unassigned visible cameras come
+/// first under no header, then each area in saved order with its visible cameras in saved order,
+/// collapsed state keyed by `area.id`.
+///
+/// When no areas exist, legacy camera groups (`state.group` / `state.group_names`) remain active
+/// unchanged. While `query` is set, every matching section opens automatically, shows its match
+/// count and omits sections with no matches. `cams` is the list order of visible cameras (already
+/// filtered by hidden twins and any active provider filter).
 pub fn list_entries(
     state: &AppState,
     cams: &[DeviceId],
@@ -78,24 +88,80 @@ pub fn list_entries(
     collapsed: &HashSet<String>,
 ) -> Vec<ListEntry> {
     let searching = !query.trim().is_empty();
-    let hit = |id: &&DeviceId| matches_query(&state.display_name(id), query);
+    let hit = |id: &DeviceId| matches_query(&state.display_name(id), query);
+
+    if !state.areas().is_empty() {
+        let visible: HashSet<&DeviceId> = cams.iter().collect();
+        let visible_for = |canon: &DeviceId| -> Option<DeviceId> {
+            if visible.contains(canon) {
+                return Some(canon.clone());
+            }
+            let (_, members) = state.area_group(canon);
+            members.into_iter().find(|m| visible.contains(m))
+        };
+
+        let mut placed: HashSet<DeviceId> = HashSet::new();
+        let mut area_sections: Vec<(String, String, Vec<DeviceId>)> = Vec::new();
+        for area in state.area_groups() {
+            let mut members = Vec::new();
+            for canon in &area.cameras {
+                if let Some(vis) = visible_for(canon)
+                    && placed.insert(vis.clone())
+                    && hit(&vis)
+                {
+                    members.push(vis);
+                }
+            }
+            if !members.is_empty() {
+                area_sections.push((area.id, area.name, members));
+            }
+        }
+
+        let unassigned_canon: HashSet<DeviceId> = state.unassigned_cameras().into_iter().collect();
+        let mut out: Vec<ListEntry> = cams
+            .iter()
+            .filter(|id| {
+                !placed.contains(*id)
+                    && (unassigned_canon.contains(*id) || state.area_of(id).is_none())
+            })
+            .filter(|id| hit(id))
+            .map(|id| ListEntry::Camera(id.clone()))
+            .collect();
+
+        for (key, name, members) in area_sections {
+            let open = searching || !collapsed.contains(&key);
+            out.push(ListEntry::Group {
+                key,
+                name,
+                count: members.len(),
+                open,
+            });
+            if open {
+                out.extend(members.into_iter().map(ListEntry::Camera));
+            }
+        }
+        return out;
+    }
+
     let mut out: Vec<ListEntry> = cams
         .iter()
         .filter(|id| state.group(id).is_none())
-        .filter(hit)
+        .filter(|id| hit(id))
         .map(|id| ListEntry::Camera(id.clone()))
         .collect();
     for name in state.group_names() {
         let members: Vec<&DeviceId> = cams
             .iter()
             .filter(|id| state.group(id) == Some(name.as_str()))
-            .filter(hit)
+            .filter(|id| hit(id))
             .collect();
         if members.is_empty() {
             continue;
         }
-        let open = searching || !collapsed.contains(&name.to_lowercase());
+        let key = name.to_lowercase();
+        let open = searching || !collapsed.contains(&key);
         out.push(ListEntry::Group {
+            key,
             name,
             count: members.len(),
             open,
@@ -565,12 +631,16 @@ pub fn list(
             let mut shown = 0;
             for entry in list_entries(state, &ids, &ls.query, &ls.collapsed) {
                 let id = match entry {
-                    ListEntry::Group { name, count, open } => {
-                        if group_header(ui, &name, count, open).clicked() {
-                            let low = name.to_lowercase();
-                            if !ls.collapsed.remove(&low) {
-                                ls.collapsed.insert(low);
-                            }
+                    ListEntry::Group {
+                        key,
+                        name,
+                        count,
+                        open,
+                    } => {
+                        if group_header(ui, &name, count, open).clicked()
+                            && !ls.collapsed.remove(&key)
+                        {
+                            ls.collapsed.insert(key);
                         }
                         continue;
                     }
@@ -629,23 +699,70 @@ pub fn list(
                         )
                     }
                 };
-                // Right click, or Shift+F10 on a focused row, offers "Set group".
+                // Right click, or Shift+F10 on a focused row/card: when areas exist offer "Move to
+                // area" directly; otherwise keep legacy "Set group…" (ADR-0060).
+                let ctx = ui.ctx();
+                let menu_id = egui::Popup::default_response_id(&row);
                 let keyboard_menu = row.has_focus()
                     && ui.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
-                if keyboard_menu {
-                    msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
-                }
-                super::menu::list(
-                    egui::Popup::context_menu(&row),
-                    ui.ctx(),
-                    ("camdeck.list.row", &cam.id),
-                    |ui| {
-                        if super::menu::action(ui, Icon::Edit, i18n::t(Key::ListSetGroup)).clicked()
-                        {
-                            msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
+                if !state.areas().is_empty() {
+                    if keyboard_menu {
+                        egui::Popup::open_id(ctx, menu_id);
+                    }
+                    let mut popup = egui::Popup::context_menu(&row);
+                    if egui::Popup::position_of_id(ctx, menu_id).is_none() {
+                        popup = popup.anchor(row.rect);
+                    }
+                    let current_area = state.area_of(&cam.id).map(|a| a.id.as_str());
+                    super::menu::list(popup, ctx, ("camdeck.list.row", &cam.id), |ui| {
+                        super::menu::inset(ui, |ui| {
+                            super::menu::heading(ui, i18n::t(Key::ListMoveToArea));
+                        });
+                        for area in state.areas() {
+                            let in_this = current_area == Some(area.id.as_str());
+                            if super::menu::choice_action(ui, Icon::Areas, &area.name, in_this)
+                                .clicked()
+                                && !in_this
+                            {
+                                msgs.push(Msg::AssignCameraToArea {
+                                    camera: cam.id.clone(),
+                                    area_id: Some(area.id.clone()),
+                                });
+                            }
                         }
-                    },
-                );
+                        if current_area.is_some() {
+                            super::menu::separator(ui);
+                            if super::menu::action(
+                                ui,
+                                Icon::Close,
+                                i18n::t(Key::ListRemoveFromArea),
+                            )
+                            .clicked()
+                            {
+                                msgs.push(Msg::AssignCameraToArea {
+                                    camera: cam.id.clone(),
+                                    area_id: None,
+                                });
+                            }
+                        }
+                    });
+                } else {
+                    if keyboard_menu {
+                        msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
+                    }
+                    super::menu::list(
+                        egui::Popup::context_menu(&row),
+                        ctx,
+                        ("camdeck.list.row", &cam.id),
+                        |ui| {
+                            if super::menu::action(ui, Icon::Edit, i18n::t(Key::ListSetGroup))
+                                .clicked()
+                            {
+                                msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
+                            }
+                        },
+                    );
+                }
                 if row.clicked() {
                     *selected = Some(cam.id.clone());
                     if let Some(pb) = &state.playback {
@@ -2057,6 +2174,7 @@ pub(crate) mod tests {
         let (st, [a, b, c, d]) = grouped_state();
         let cams = vec![a.clone(), b.clone(), c.clone(), d.clone()];
         let group = |name: &str, count, open| ListEntry::Group {
+            key: name.to_lowercase(),
             name: name.into(),
             count,
             open,
@@ -3831,5 +3949,96 @@ pub(crate) mod tests {
         let nodes = kit_nodes(&mut list_run_bridges(&st, &[], &ls, &got));
         let cards = nodes.iter().filter(|n| n.role() == Role::ListItem).count();
         assert_eq!(cards, 1);
+    }
+
+    #[test]
+    fn list_entries_groups_by_area_preserves_order_and_folds_by_area_id() {
+        use camdeck_config::areas::Area;
+
+        let a = DeviceId::lan("a");
+        let b = DeviceId::lan("b");
+        let c = DeviceId::lan("c");
+        let d = DeviceId::lan("d");
+        let mut st = state_with(
+            &[
+                (&a, "Porch"),
+                (&b, "Garden 1"),
+                (&c, "Garden 2"),
+                (&d, "Front Gate"),
+            ],
+            false,
+        );
+        // Legacy group is ignored once areas exist.
+        st.groups.insert(a.clone(), "Legacy".into());
+        st.settings.areas = vec![
+            Area {
+                id: "area:garden".into(),
+                name: "Garden".into(),
+                // Explicit area camera order differs from config order (c before b).
+                cameras: vec![c.clone(), b.clone()],
+            },
+            Area {
+                id: "area:front".into(),
+                name: "Front".into(),
+                cameras: vec![d.clone()],
+            },
+            Area {
+                id: "area:empty".into(),
+                name: "Empty".into(),
+                cameras: vec![],
+            },
+        ];
+        let cams = vec![a.clone(), b.clone(), c.clone(), d.clone()];
+        let area_hdr = |key: &str, name: &str, count, open| ListEntry::Group {
+            key: key.into(),
+            name: name.into(),
+            count,
+            open,
+        };
+
+        assert_eq!(
+            list_entries(&st, &cams, "", &HashSet::new()),
+            vec![
+                ListEntry::Camera(a.clone()),
+                area_hdr("area:garden", "Garden", 2, true),
+                ListEntry::Camera(c.clone()),
+                ListEntry::Camera(b.clone()),
+                area_hdr("area:front", "Front", 1, true),
+                ListEntry::Camera(d.clone()),
+            ]
+        );
+
+        // Collapse state is keyed by area.id and survives renaming the area.
+        let folded: HashSet<String> = ["area:garden".to_owned()].into();
+        st.settings.areas[0].name = "Backyard".into();
+        assert_eq!(
+            list_entries(&st, &cams, "", &folded),
+            vec![
+                ListEntry::Camera(a.clone()),
+                area_hdr("area:garden", "Backyard", 2, false),
+                area_hdr("area:front", "Front", 1, true),
+                ListEntry::Camera(d.clone()),
+            ]
+        );
+
+        // Search expands folded areas and shows only matching cameras and counts.
+        assert_eq!(
+            list_entries(&st, &cams, "garden 2", &folded),
+            vec![
+                area_hdr("area:garden", "Backyard", 1, true),
+                ListEntry::Camera(c.clone()),
+            ]
+        );
+
+        // Filtering visible cameras (for example via provider filter) omits areas with no visible
+        // cameras.
+        let only_front = vec![d.clone()];
+        assert_eq!(
+            list_entries(&st, &only_front, "", &HashSet::new()),
+            vec![
+                area_hdr("area:front", "Front", 1, true),
+                ListEntry::Camera(d),
+            ]
+        );
     }
 }
