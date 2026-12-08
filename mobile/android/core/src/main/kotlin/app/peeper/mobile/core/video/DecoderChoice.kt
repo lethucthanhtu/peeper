@@ -105,6 +105,18 @@ fun remainingAfter(plan: List<DecoderChoice>, failed: String): List<DecoderChoic
 }
 
 /**
+ * What to try after the running decoder [failed] on the stream: the rest of [plan], but only
+ * once per stream. Empty when this stream [alreadyRetried], when nothing was running, or when
+ * [failed] was the last choice; the stream then ends with an error instead of looping.
+ */
+fun retryAfterFailure(
+    plan: List<DecoderChoice>,
+    failed: DecoderChoice?,
+    alreadyRetried: Boolean,
+): List<DecoderChoice> =
+    if (alreadyRetried || failed == null) emptyList() else remainingAfter(plan, failed.name)
+
+/**
  * [name] as a screen reader should say it: the dots, underscores and dashes of a codec name
  * become spaces, so "c2.qti.avc.decoder" is read as words and not as one run of punctuation.
  */

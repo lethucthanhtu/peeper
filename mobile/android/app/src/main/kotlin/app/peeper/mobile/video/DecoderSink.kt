@@ -14,7 +14,7 @@ import app.peeper.mobile.core.video.DecoderMode
 import app.peeper.mobile.core.video.EncodedAu
 import app.peeper.mobile.core.video.buildCsd
 import app.peeper.mobile.core.video.planDecoders
-import app.peeper.mobile.core.video.remainingAfter
+import app.peeper.mobile.core.video.retryAfterFailure
 import app.peeper.mobile.engine.toUi
 import uniffi.camdeck_mobile.AccessUnit
 import uniffi.camdeck_mobile.StreamEnd
@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Which decoder: the [DecoderMode] in [settings] is read at every [open]. The decoders are tried
  * in the order [planDecoders] gives, and the one that starts is reported to [settings] so the UI
  * can show it. If that decoder later fails on the stream, the rest of the plan is tried once per
- * [open] (see [remainingAfter]); a second failure ends the stream. A mode change takes effect at
+ * [open] (see [retryAfterFailure]); a second failure ends the stream. A mode change takes effect at
  * the next [open].
  *
  * Threading: the engine calls the [VideoSink] returned by [open] on its own threads. Those
@@ -203,8 +203,7 @@ class DecoderSink(
                     } catch (e: MediaCodec.CodecException) {
                         // The decoder opened but failed on the stream. Try the rest of the plan
                         // once; a second failure in this run ends the stream (no retry loop).
-                        val failed = choice
-                        val rest = if (retried || failed == null) emptyList() else remainingAfter(plan, failed.name)
+                        val rest = retryAfterFailure(plan, choice, retried)
                         if (rest.isEmpty()) throw e
                         retried = true
                         codec.releaseQuietly()

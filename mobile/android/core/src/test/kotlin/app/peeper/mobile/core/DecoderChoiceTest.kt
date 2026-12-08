@@ -6,6 +6,7 @@ import app.peeper.mobile.core.video.DecoderMode
 import app.peeper.mobile.core.video.FallbackReason
 import app.peeper.mobile.core.video.planDecoders
 import app.peeper.mobile.core.video.remainingAfter
+import app.peeper.mobile.core.video.retryAfterFailure
 import app.peeper.mobile.core.video.spokenName
 import app.peeper.mobile.core.video.summarize
 import org.junit.Assert.assertEquals
@@ -182,6 +183,25 @@ class DecoderChoiceTest {
         assertEquals(FallbackReason.HARDWARE_FAILED, rest.first().fallback)
         assertTrue(remainingAfter(plan, "c2.android.avc.decoder").isEmpty())
         assertTrue(remainingAfter(plan, "not.in.plan").isEmpty())
+    }
+
+    @Test
+    fun aStreamMovesOnOnceAfterADecoderFailsMidStream() {
+        val plan = planDecoders(DecoderMode.AUTO, phone, avc)
+        val hardware = plan.first()
+        assertTrue(hardware.hardware)
+
+        // First failure: the rest of the plan, starting with the software decoder.
+        val rest = retryAfterFailure(plan, hardware, alreadyRetried = false)
+        assertEquals(listOf("c2.android.avc.decoder"), rest.map { it.name })
+
+        // The fallback fails too: no second retry, the stream ends.
+        assertTrue(retryAfterFailure(plan, rest.first(), alreadyRetried = true).isEmpty())
+        // Even a failure of the first entry is not retried twice in one stream.
+        assertTrue(retryAfterFailure(plan, hardware, alreadyRetried = true).isEmpty())
+        // Nothing was running, or the last choice failed: nothing left to try.
+        assertTrue(retryAfterFailure(plan, null, alreadyRetried = false).isEmpty())
+        assertTrue(retryAfterFailure(plan, plan.last(), alreadyRetried = false).isEmpty())
     }
 
     @Test
