@@ -32,7 +32,7 @@ use tokio::sync::watch;
 use super::alarms::watch_alarms;
 use super::cloud::watch_cloud;
 use super::tiles::Tiles;
-use super::{fetch_presets, start_tile};
+use super::{fetch_presets, start_tile, start_tile_keeping};
 use crate::autostart::{MemoryRunKey, RunKey};
 use crate::i18n;
 use crate::state::{AppState, Banner, BannerKind, Msg};
@@ -490,11 +490,7 @@ impl Runtime {
         );
         for id in ids {
             let secret = self.tiles.ephemeral.get(&id).cloned();
-            self.tiles.stop(&id);
-            if let Some(secret) = secret {
-                self.tiles.ephemeral.insert(id.clone(), secret);
-            }
-            start_tile(state, self, id);
+            start_tile_keeping(state, self, id, secret);
         }
     }
 

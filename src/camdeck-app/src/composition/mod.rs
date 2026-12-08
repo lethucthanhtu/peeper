@@ -16,7 +16,7 @@ use camdeck_core::caps::{Capabilities, StreamId};
 use camdeck_core::error::Error;
 use camdeck_core::frame::FrameSlot;
 use camdeck_core::ids::{AlarmId, DeviceId, ProviderKind};
-use camdeck_core::secret::SecretError;
+use camdeck_core::secret::{SecretError, SecretString};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
     Device, PlaybackSource, Preset, Provider, ProviderEvent, ProviderHealth, Snapshot, SourceOpener,
@@ -77,7 +77,21 @@ fn system_time_to_unix(t: SystemTime) -> i64 {
 }
 
 fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
+    start_tile_keeping(state, rt, id, None);
+}
+
+/// [`start_tile`], carrying `secret` (a password typed for this session) through the stop
+/// that clears the tile's session state, so a restart does not ask for it again.
+pub(super) fn start_tile_keeping(
+    state: &AppState,
+    rt: &mut Runtime,
+    id: DeviceId,
+    secret: Option<SecretString>,
+) {
     rt.tiles.stop(&id);
+    if let Some(secret) = secret {
+        rt.tiles.ephemeral.insert(id.clone(), secret);
+    }
     let Some(cam) = state.camera(&id) else {
         tracing::warn!("start requested for an unknown camera");
         return;
@@ -1955,6 +1969,49 @@ mod startup_update_tests {
             },
         );
         msg.unwrap()
+    }
+
+    /// A decoder change restarts the tile but keeps the password typed for this session
+    /// (QC blocker: `start_tile` stops the tile again, which cleared it). The camera is at a
+    /// documentation-only address, so nothing real is contacted.
+    #[test]
+    fn a_decoder_restart_keeps_the_session_password() {
+        let mut f = fixture();
+        let id = DeviceId::lan("cam-restart");
+        let cam = camdeck_config::model::CameraConfig::new(
+            id.clone(),
+            "Porch",
+            camdeck_core::ids::ProviderId::lan(),
+            camdeck_core::ids::PresetKey::new("generic"),
+            "192.0.2.10",
+        );
+        let cfg = Config {
+            camera: vec![cam],
+            ..Config::default()
+        };
+        let dir = DataDir::resolve(
+            Some(f._home.path().join("data2").into()),
+            Path::new("E:/unused"),
+        );
+        f.state = AppState::new(&dir, &cfg, Layout::default());
+        f.rt.ffmpeg_ok = true;
+        f.rt.sync_lan(&f.state);
+        f.rt.start_all(&f.state);
+        assert!(f.rt.tiles.handles.contains_key(&id), "the tile started");
+        f.rt.tiles
+            .ephemeral
+            .insert(id.clone(), SecretString::from("FAKE-PASS-1"));
+        let before = f.rt.tiles.handles.get(&id).cloned().unwrap();
+
+        f.rt.restart_tiles(&f.state);
+
+        let after = f.rt.tiles.handles.get(&id).cloned().expect("restarted");
+        assert!(!Arc::ptr_eq(&before, &after), "a new pipeline was opened");
+        assert!(
+            f.rt.tiles.ephemeral.contains_key(&id),
+            "the session password survived the restart"
+        );
+        f.rt.shutdown();
     }
 
     #[test]
