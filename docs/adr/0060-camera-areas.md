@@ -128,10 +128,10 @@ Unassigned canonical cameras (with linked LAN + cloud twins collapsed so signals
 - **Pointer and full keyboard parity**:
   - Click a camera marker (or press `Enter` / `Space` when focused) to close the map, place the camera if unplaced, and open it in focus view (`Msg::OpenCameraFromMap`).
   - Drag a camera marker to move it within or across areas, or focus it and use `Arrow` keys (`Shift+Arrow` fine step, `Ctrl+Arrow` coarse jump across areas; arrow moves lock focus so arrows never jump focus away, and stop at the current area edge instead of silently unassigning).
-  - Drag an area header to move the area, drag the bottom-right corner handle to resize it, or focus the area and use `Arrow` keys to move and `Shift+Arrow` to resize (or focus the `Role::Splitter` resize handle and use `Arrow` keys).
-  - Rename an area inline via its **Edit** button, double-clicking the area header, or pressing `Enter`, `Space`, or `F2` while focused (`Enter` saves, `Esc` cancels without closing the map; validation errors appear in an assertive live label strip below the canvas where markers cannot cover it).
-  - Pressing `Esc` while idle closes the map and returns keyboard focus to the sidebar **Area map** button.
-  - Every area header (`Role::Button`), resize handle (`Role::Splitter` with keyboard/drag description), and camera marker (`Role::Button`) exposes unique AccessKit names and descriptions, paired with an always-mounted polite `Role::Status` live region that re-announces repeated identical moves and clears after announcement.
+  - Drag an area header to move the area, drag the bottom-right corner handle to resize it, or focus the area and use `Arrow` keys to move and `Shift+Arrow` to resize (or focus the `Role::Button` resize handle and use `Arrow` keys, or `Enter`/`Space`/AccessKit `Click` to step-expand).
+  - Rename an area inline via its **Edit** button, double-clicking the area header, AccessKit `Click`, or pressing `Enter`, `Space`, or `F2` while focused (`Enter` saves, `Esc` cancels without closing the map; validation errors appear in an assertive live label strip below the canvas where markers cannot cover it).
+  - Pressing `Esc` while idle or clicking **Back to grid** closes the map and returns keyboard focus to the sidebar **Area map** button when the sidebar is open (or to the visible sidebar toggle button in the rail when collapsed, never leaving a stale focus flag behind).
+  - Every area header (`Role::Button`), resize handle (`Role::Button` with keyboard/drag description and `Enter`/`Space`/`Click` resize action, chosen over 1D `Role::Splitter` for reliable Windows UIA exposure of a 2D corner grip), and camera marker (`Role::Button`) exposes unique AccessKit names and descriptions, paired with an always-mounted polite `Role::Status` live region that re-announces repeated identical moves and clears after announcement.
 
 ### Future options (out of scope here)
 

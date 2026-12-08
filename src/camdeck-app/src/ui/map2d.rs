@@ -266,7 +266,7 @@ fn lock_arrows(ui: &egui::Ui, id: egui::Id) {
 }
 
 fn set_a11y(ui: &egui::Ui, resp: &egui::Response, role: Role, label: &str, desc: Option<&str>) {
-    if matches!(role, Role::Button | Role::Splitter) {
+    if role == Role::Button {
         resp.widget_info(|| egui::WidgetInfo::labeled(role, true, label));
     }
     ui.ctx().accesskit_node_builder(resp.id, |node| {
@@ -1145,7 +1145,15 @@ fn show_area_region(
         }
     }
 
-    // Bottom-right resize handle (pointer drag + keyboard arrows).
+    // Bottom-right resize handle (pointer drag + keyboard arrows + Enter/Space/AccessKit Click).
+    //
+    // Accessibility role choice: we expose this 2D corner grip as `Role::Button` rather than
+    // `Role::Splitter`. On Windows UIA (NVDA and Narrator), `Role::Button` reliably exposes name,
+    // description (`HelpText`), keyboard focus, and `InvokePattern`, whereas `Role::Splitter`
+    // models a 1D separator with a single orientation and range value that cannot accurately
+    // represent simultaneous width + height resizing. To honor `Role::Button` semantics, Enter,
+    // Space, and AccessKit `Action::Click` step-expand the area (wrapping cleanly to minimum size
+    // at the canvas boundary) while arrow keys resize each axis independently.
     let handle = Rect::from_min_size(
         Pos2::new(
             screen_rect.right() - RESIZE_HANDLE_SIZE,
@@ -1162,7 +1170,7 @@ fn show_area_region(
     set_a11y(
         ui,
         &resize_resp,
-        Role::Splitter,
+        Role::Button,
         &resize_label,
         Some(i18n::t(Key::MapResizeDesc)),
     );
@@ -1181,10 +1189,14 @@ fn show_area_region(
         [rb - Vec2::new(4.0, 0.0), rb - Vec2::new(0.0, 4.0)],
         Stroke::new(1.5, grip_color),
     );
+    let mut step_expand =
+        ui.input(|i| i.has_accesskit_action_request(resize_resp.id, Action::Click));
     if resize_resp.has_focus() {
         lock_arrows(ui, resize_resp.id);
         theme::paint_focus_ring(ui, &resize_resp, radius::MD);
-        if let Some((dx, dy, _, _)) = consume_arrow_delta(ui.ctx()) {
+        if consume_key(ui.ctx(), egui::Key::Enter) || consume_key(ui.ctx(), egui::Key::Space) {
+            step_expand = true;
+        } else if let Some((dx, dy, _, _)) = consume_arrow_delta(ui.ctx()) {
             let next = area
                 .rect
                 .resize(area.rect.w + dx * KEY_STEP, area.rect.h + dy * KEY_STEP);
@@ -1194,6 +1206,21 @@ fn show_area_region(
             });
             mem.announce(i18n::map_status_resized_area(name));
         }
+    }
+    if step_expand {
+        let grown = area
+            .rect
+            .resize(area.rect.w + KEY_STEP, area.rect.h + KEY_STEP);
+        let next = if (grown.w - area.rect.w).abs() < 0.5 && (grown.h - area.rect.h).abs() < 0.5 {
+            area.rect.resize(MAP_MIN_AREA_W, MAP_MIN_AREA_H)
+        } else {
+            grown
+        };
+        msgs.push(Msg::ResizeArea {
+            id: area.id.clone(),
+            rect: next,
+        });
+        mem.announce(i18n::map_status_resized_area(name));
     }
     if resize_resp.drag_started()
         && let Some(origin) = ui

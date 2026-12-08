@@ -708,17 +708,19 @@ A calm, central-pane 2D sketch map reachable from the sidebar areas section (**A
   group`, `Same local network`, `Same account`) alongside **Ignore** (Ghost) and **Accept**
   (Secondary). Never applied silently.
 - **Full keyboard & AccessKit parity:** Every area header (`Role::Button`, `"Area: {name}, {count}"`),
-  resize handle (`Role::Splitter`, `"Resize area: {name}"`, description `"Arrow keys or drag to
-  resize."`), and camera marker (`Role::Button`, `"{camera}, {state}, in {area}"` / `unassigned`)
-  draws the 2 px `accent` focus ring and locks arrow keys via `set_focus_lock_filter` while focused
-  so unmodified arrows move/resize instead of shifting focus away. Arrows move cameras/areas
-  (stopping at the area edge so arrow moves never silently unassign), `Shift+Arrows` resize areas,
-  `Enter`/`Space`/`F2` open inline rename on an area header, `Enter`/`Space` open a camera, and
-  `Esc` cancels drag → inline rename → new-area draft → closes the map and returns focus to the
-  sidebar **Area map** button. Inline-rename validation errors render as a real `Live::Assertive`
-  label strip below the canvas where markers cannot cover them, and an always-mounted polite
-  `Role::Status` live region in the footer re-announces repeated moves and clears after announcement.
-  Zero idle repaints.
+  resize handle (`Role::Button`, `"Resize area: {name}"`, description `"Arrow keys or drag to
+  resize; Enter or Space expands."`, chosen over 1D `Role::Splitter` for reliable Windows UIA
+  exposure of a 2D corner grip), and camera marker (`Role::Button`, `"{camera}, {state}, in {area}"` /
+  `unassigned`) draws the 2 px `accent` focus ring and locks arrow keys via `set_focus_lock_filter`
+  while focused so unmodified arrows move/resize instead of shifting focus away. Arrows move
+  cameras/areas (stopping at the area edge so arrow moves never silently unassign), `Shift+Arrows`
+  resize areas, `Enter`/`Space`/AccessKit `Click` expand via the resize handle or open inline rename
+  on an area header (`F2` also renames), `Enter`/`Space` open a camera, and `Esc` (cancelling drag →
+  inline rename → new-area draft first) or **Back to grid** closes the map and returns focus to the
+  sidebar **Area map** button when visible (or to the rail sidebar toggle when collapsed). Inline-rename
+  validation errors render as a real `Live::Assertive` label strip below the canvas where markers
+  cannot cover them, and an always-mounted polite `Role::Status` live region in the footer
+  re-announces repeated moves and clears after announcement. Zero idle repaints.
 
 | Do | Don't |
 |---|---|

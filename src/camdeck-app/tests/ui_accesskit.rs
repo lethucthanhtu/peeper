@@ -6430,18 +6430,40 @@ fn map2d_a11y_live_region_escape_focus_and_roles() {
         ""
     );
 
-    // 2. Resize handle is Role::Splitter (not Role::Button) with keyboard/drag description.
+    // 2. Resize handle is Role::Button (reliable 2D corner grip on Windows UIA) with clear
+    //    keyboard/drag description, and acts on AccessKit Click as well as Enter/Space/Arrows.
     let resize_label = i18n::map_resize_a11y("Garden");
+    {
+        let resize_btn = harness.get_by_role_and_label(Role::Button, &resize_label);
+        assert_eq!(
+            resize_btn.accesskit_node().description().as_deref(),
+            Some(i18n::t(Key::MapResizeDesc))
+        );
+    }
+    let rect_before = harness.state().state.map_layout().areas[0].rect;
+    harness
+        .get_by_role_and_label(Role::Button, &resize_label)
+        .click_accesskit();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let rect_after_click = harness.state().state.map_layout().areas[0].rect;
     assert!(
-        harness
-            .query_by_role_and_label(Role::Button, &resize_label)
-            .is_none(),
-        "resize handle must not use Role::Button"
+        rect_after_click.w != rect_before.w || rect_after_click.h != rect_before.h,
+        "AccessKit Click on resize handle Role::Button must resize the area: {rect_before:?} -> {rect_after_click:?}"
     );
-    let splitter = harness.get_by_role_and_label(Role::Splitter, &resize_label);
-    assert_eq!(
-        splitter.accesskit_node().description().as_deref(),
-        Some(i18n::t(Key::MapResizeDesc))
+    harness
+        .get_by_role_and_label(Role::Button, &resize_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let rect_after_enter = harness.state().state.map_layout().areas[0].rect;
+    assert!(
+        rect_after_enter.w != rect_after_click.w || rect_after_enter.h != rect_after_click.h,
+        "Enter on focused resize handle Role::Button must resize the area: {rect_after_click:?} -> {rect_after_enter:?}"
     );
 
     // 3. Repeated identical ArrowRight moves announce, clear, and re-announce distinctly.
