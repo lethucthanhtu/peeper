@@ -3,7 +3,7 @@
 
 begin;
 
-select plan(96);
+select plan(104);
 
 -- Two users. Inserted as the owner; the tests then act as each user through the JWT claims.
 insert into auth.users (id, aud, role, email)
@@ -110,6 +110,23 @@ select throws_ok($$ select peeper.has_account_key() $$, 'PT401', null,
     'an anonymous user cannot read the account');
 select throws_ok($$ select peeper.put_records('[]'::jsonb) $$, 'PT401', null,
     'an anonymous user cannot write records');
+select throws_ok($$ select peeper."commit"(0, null, null, '[]'::jsonb, null) $$, 'PT401', null,
+    'an anonymous user cannot commit');
+select throws_ok($$ select * from peeper.read_recovery() $$, 'PT401', null,
+    'an anonymous user cannot read the recovery wrap');
+select throws_ok(
+    $$ select peeper.request_approval('d0000000-0000-4000-8000-0000000000a1', 'anon',
+           '\x01'::bytea, '\x01'::bytea) $$,
+    'PT401', null, 'an anonymous user cannot request a pairing');
+select throws_ok(
+    $$ select peeper.respond_pairing('d0000000-0000-4000-8000-0000000000a1',
+           'd0000000-0000-4000-8000-0000000000a2', '\x01'::bytea, '\x01'::bytea) $$,
+    'PT401', null, 'an anonymous user cannot respond to a pairing');
+select throws_ok(
+    $$ select peeper.reveal_pairing('d0000000-0000-4000-8000-0000000000a1', '\x01'::bytea) $$,
+    'PT401', null, 'an anonymous user cannot reveal a pairing nonce');
+select throws_ok($$ select peeper.deny_pairing('d0000000-0000-4000-8000-0000000000a1') $$,
+    'PT401', null, 'an anonymous user cannot deny a pairing');
 
 reset role;
 
@@ -506,6 +523,15 @@ select throws_ok(
                              limit 1),
                'wrapped', '\x' || repeat('ab', 64)))) $$,
     'PT413', null, 'a wrap that grows the account past its storage quota is refused');
+select throws_ok(
+    $$ select peeper."commit"(
+           (select coalesce(max(epoch), 0) from peeper.account_epoch), null, null, '[]'::jsonb,
+           jsonb_build_object('recipient', '\x' || repeat('01', 32),
+                              'wrapped', '\x' || repeat('ab', 64))) $$,
+    'PT413', null, 'a recovery wrap alone that grows a full account is refused');
+-- B has never had a commit taken, so its epoch is still 0 after all the refusals above.
+select is((select coalesce(max(epoch), 0) from peeper.account_epoch), 0::bigint,
+    'a refused commit leaves the epoch unchanged');
 select lives_ok(
     $$ select peeper."commit"(
            (select coalesce(max(epoch), 0) from peeper.account_epoch), null,
