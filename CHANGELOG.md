@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Sharper digital zoom (ADR-0053). Zooming into a tile past 1.25x now decodes only the zoomed part of the camera picture at tile size, so the camera's own detail shows instead of an enlarged small picture. The focused tile scales with Lanczos while the CPU keeps up, and zoomed tiles are drawn with a Lanczos plus CAS sharpening shader. **Settings > Advanced > Sharper zoom** (Auto by default, or Off) turns it off. Cameras with local detection keep decoding the whole picture and get only the sharpening shader. Unzoomed tiles, recordings and snapshots are unchanged.
+
 ## [0.5.14] - 2026-12-07
 
 ### Added
