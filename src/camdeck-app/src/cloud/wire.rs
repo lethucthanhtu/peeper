@@ -21,7 +21,11 @@ pub fn pct_decode(s: &str) -> Option<String> {
     while i < bytes.len() {
         match bytes[i] {
             b'%' => {
+                // Exactly two hex digits: `from_str_radix` alone would take a sign (`%+5`).
                 let hex = bytes.get(i + 1..i + 3)?;
+                if !hex.iter().all(u8::is_ascii_hexdigit) {
+                    return None;
+                }
                 let hex = std::str::from_utf8(hex).ok()?;
                 out.push(u8::from_str_radix(hex, 16).ok()?);
                 i += 3;
@@ -93,6 +97,10 @@ mod tests {
         assert_eq!(pct_encode("aZ09-._~"), "aZ09-._~");
         assert_eq!(pct_decode("a+b%2"), None);
         assert_eq!(pct_decode("%ff"), None);
+        assert_eq!(pct_decode("%2f%2F").as_deref(), Some("//"));
+        for bad in ["%+5", "%-5", "%5", "%", "%g0", "% 5"] {
+            assert_eq!(pct_decode(bad), None, "{bad}");
+        }
     }
 
     #[test]

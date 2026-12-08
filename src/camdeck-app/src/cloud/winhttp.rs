@@ -24,7 +24,7 @@ use super::http::{ApiHttp, ApiRequest, ApiResponse, NetError};
 const AGENT: &str = concat!("Peeper/", env!("CARGO_PKG_VERSION"));
 const TIMEOUT_MS: i32 = 30_000;
 /// Largest answer read. It only stops a runaway body; normal answers are far smaller.
-const MAX_BODY: usize = 64 * 1024 * 1024;
+const MAX_BODY: usize = 8 * 1024 * 1024;
 
 fn wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

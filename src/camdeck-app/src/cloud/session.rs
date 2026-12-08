@@ -150,8 +150,10 @@ impl Sessions {
         match auth::refresh(self.http(), &t.refresh_token, self.now()) {
             Ok(fresh) => {
                 // A failed store write leaves the old token on disk; the next start then asks
-                // for a new sign-in, which is safe.
-                let _ = self.save(&fresh);
+                // for a new sign-in, which is safe. The error never holds the token.
+                if let Err(e) = self.save(&fresh) {
+                    tracing::warn!(error = %e, "could not store the renewed sync session");
+                }
                 let access = fresh.access_token.clone();
                 *cur = Some(fresh);
                 Ok(access)
