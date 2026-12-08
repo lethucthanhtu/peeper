@@ -1,7 +1,7 @@
 # ADR-0057: Pinned release signature for the in-app updater (minisign, Authenticode later)
 
-- Status: Proposed
-- Date: 2026-12-07
+- Status: Accepted
+- Date: 2026-12-08
 - Relates to: ADR-0024 (update check over WinHTTP), ADR-0039 (background update and install,
   section "Future: signature"), ADR-0012 (no TLS crate in `camdeck-app`), ADR-0007 (secrets), the
   release workflow `.github/workflows/release.yml` and `docs/release.md`
@@ -20,9 +20,9 @@ Peeper updates itself from the GitHub Releases of `lethucthanhtu/peeper`. Today 
   size and SHA-256 match.
 - `verify_package` (`install.rs`) opens the MSI and accepts it only when `UpgradeCode` and
   `ProductName` match. Both values are public, in the repo's `installer/peeper.wxs`.
-- The detached helper (`helper.rs`) re-hashes the MSI against the same `.sha256` value, calls
-  `HelperOs::verify_signature`, then runs `msiexec`. `verify_signature` defaults to `Ok(())`, and
-  the Windows implementation does not override it (ADR-0039, "Future: signature").
+- The detached helper (`helper.rs`) re-hashed the MSI against the same `.sha256` value, called
+  `HelperOs::verify_signature`, then ran `msiexec`. `verify_signature` defaulted to `Ok(())`, and
+  the Windows implementation did not override it (ADR-0039, "Future: signature").
 
 The publish path today (`release.yml`, read on 2026-12-07):
 
@@ -72,9 +72,9 @@ half is inside the binary the user already runs.
 
 ### A. minisign (ed25519) detached signature, public keys embedded
 
-CI or the owner signs each MSI with minisign and publishes `Peeper-<v>-x64.msi.minisig` next to
-it. The app embeds public keys and verifies the signature after the download and again in the
-helper, before `msiexec`.
+Each MSI is signed with minisign and `Peeper-<v>-x64.msi.minisig` is published next to it. The
+app embeds the owner's public key and verifies the signature after the download, before the file
+is kept for installation.
 
 Good: no certificate to buy, no CA. Verification is offline, a few hundred lines of pure Rust (the
 crate), no TLS crate and no OS dependency, so the same code could also serve a Linux or mobile
@@ -82,17 +82,17 @@ updater later. The private key can live entirely off GitHub. One format, easy to
 stock `minisign` tool.
 Bad: not Authenticode, so Windows and SmartScreen still see an unsigned MSI. Key custody and
 rotation become part of the release process. A lost key with no spare locks existing installs out
-of auto-update (handled by the second embedded key, below).
+of auto-update (they need a manual install of a build with a new key, see "Rotation and loss").
 
 ### B. Authenticode signature on the MSI, signer pinned
 
-Sign the MSI with a code-signing certificate. The helper's `verify_signature` calls
+Sign the MSI with a code-signing certificate. The helper calls
 `WinVerifyTrust` on the file, then reads the signer certificate from the verification state and
 compares it with a pinned identity before `msiexec`.
 
 Good: the signature is understood by Windows. Signed installers reduce SmartScreen friction (for a
-fresh certificate the reputation still has to build up). The hook already exists in
-`HelperOs::verify_signature`.
+fresh certificate the reputation still has to build up). The helper had a stub hook for it
+(`HelperOs::verify_signature`).
 Bad: a certificate costs money every year, and issuance and key storage rules are strict (the CA
 side requires hardware-protected keys for new code-signing certificates, which makes signing from
 a GitHub-hosted runner awkward). The check must pin more than "some trusted chain": any valid
@@ -110,214 +110,201 @@ not make a takeover harmless.
 
 ## Decision
 
-Adopt A as the near-term enforcement. Keep B as an optional later step for SmartScreen and
-Windows-native trust. A and B do not exclude each other: the minisign check stays as the
-authenticity check even after the MSI is also Authenticode-signed, because it pins a key only the
-owner holds and needs no CA. This ADR is a proposal: nobody generates keys, changes the workflow
-or publishes a release with a signature before the owner approves each step below.
+Adopt A. Accepted by the owner on 2026-12-08. Keep B as an optional later step for SmartScreen and
+Windows-native trust: the minisign check stays as the authenticity check even after the MSI is also
+Authenticode-signed, because it pins a key only the owner holds and needs no CA.
 
-### What is signed
+The proposal of 2026-12-07 was reduced to what is built, and two of its choices changed on
+purpose: CI signs (instead of the owner signing offline after the build), and one key is pinned
+(instead of `current` plus `next`). The sections below describe what is in the code. The trade-offs
+of both changes are stated under "Key custody" and "Rotation and loss".
 
-- The MSI file bytes. The signature file is the standard minisign file
-  `Peeper-<v>-x64.msi.minisig` (prehashed ed25519, the default of current minisign; the verifier
-  runs with legacy, non-prehashed signatures disallowed).
-- A trusted comment, itself covered by minisign's global signature, in one fixed format:
-  `peeper-release v1 file=Peeper-<v>-x64.msi version=<v>`.
-- The verifier parses the comment strictly and requires `file` to equal the asset name and
-  `version` to equal the release version from the tag. This binds the signature to one version.
-  Without it, an attacker with only GitHub access could take an old, genuinely signed MSI
-  (say 0.5.0), upload it as `Peeper-9.9.9-x64.msi` with a matching `.sha256`, and the signature
-  would still verify. The existing no-downgrade rule compares the tag, not the bytes, so it does
-  not stop that. A mismatch is refused.
-- The MSI `ProductVersion` is not read today. It could be compared with the trusted comment as an
-  extra check at implementation time (`msi.rs` already opens the database for the identity).
-- The existing `.sha256` stays. It gives the early, cheap integrity check and the resume check.
-  The signature adds authenticity. If the signed comment also carried the SHA-256, the two assets
-  would be tied together, but the signed bytes already do that, so it is left out.
+### Algorithm and verifier
+
+- minisign, Ed25519, prehashed signatures (the default of current minisign, so large files are
+  hashed, then signed). Legacy, non-prehashed signatures (`-l`) are refused.
+- The signature file is the standard `<asset name>.minisig`. The app checks it with the
+  `minisign-verify` crate (MIT, no dependencies, so no TLS crate and no `deny.toml` change) in
+  `src/camdeck-app/src/update/release_key.rs` (`verify_file`).
+- Anyone can check a download by hand with the stock `minisign` tool (`SECURITY.md`, "Verify a
+  release").
+
+### What is signed and how the name is bound
+
+- The MSI file bytes. CI also signs the APKs and the IPA with the same key, but the app checks
+  only the MSI.
+- The trusted comment of the signature is covered by minisign's global signature. CI writes it as
+  `timestamp:<unix time> file:<asset name> Peeper <version>`. The app requires one word of it to be
+  exactly `file:<MSI file name>`. This binds the signature to one file name. Without it an attacker
+  with only GitHub access could take an old, genuinely signed MSI, upload it as `Peeper-9.9.9-x64.msi`
+  with a matching `.sha256`, and the signature would verify. The no-downgrade rule compares the tag,
+  not the bytes, so it does not stop that. (The version in the comment is informational; the app
+  does not parse it. A replay under the same file name is not possible, because the name carries the
+  version and a release holds one MSI of that name.)
+- minisign writes the file name exactly as given to `-m` into `file:`. A manual signature must
+  therefore be made from the MSI's folder with the bare name: `cd <folder>; minisign -Sm
+  Peeper-<v>-x64.msi -t "... file:Peeper-<v>-x64.msi ..."`. `scripts/release.ps1` refuses a
+  signature whose trusted comment lacks `file:<name>`.
+- The `.sha256` stays as a second check (early, cheap, and used to resume a download). It is not an
+  authenticity check.
 
 ### Where it is verified
 
-- In `download` (`mod.rs`), after the hash check, with the MSI and its `.minisig` in the staging
-  folder. A failure deletes both and reports the new error (below). `check` requires the
-  `.minisig` asset with exactly the release-download URL, like the other two, and caps its size
-  (a few hundred bytes; 1 KiB).
-- In the helper through `HelperOs::verify_signature(&self, msi)`: the Windows implementation
-  reads `<msi>.minisig` from the same folder and verifies it against the embedded keys. This is
-  the check that counts, because the staging folder is user-writable and the helper runs after
-  the app exits. The version to compare against comes from the helper's plan (`plan.version`).
-  The helper is a copy of the installed `peeper.exe`, so the keys and the verifier come from the
-  binary the user already trusts, never from the download.
-- A failure in the helper reuses `InstallResult::Unverified` with a clearer error text.
+- In `download` (`update/mod.rs`). The app fetches `<msi>.minisig` first (at most 4 KiB, the exact
+  release-download URL of the MSI plus `.minisig`), so a release without one costs no MSI download.
+  It then downloads the MSI, checks size and SHA-256, verifies the signature against the pinned key
+  and only then renames the `.part` file to the final name. A finished MSI that is already in the
+  staging folder is verified again before it is offered.
+- The pinned key is the constant `RELEASE_PUBLIC_KEY` in `update/release_key.rs`: the `RW...` line
+  of the owner's `minisign.pub`. It is the only copy CI uses: the `gate` job of `release.yml` reads
+  it from the tagged commit, fails when it is empty or malformed, and `publish` verifies every
+  signature against the key installed copies trust (the key pinned by the previous `v*` tag when it
+  pins one, otherwise this one). There is no second copy in a repository variable to drift.
+- The app keeps the verified `.minisig` next to the staged MSI and passes its path to the detached
+  helper (`--sig`). The helper opens the MSI once, with share mode `FILE_SHARE_READ` only, so no
+  other process can write, rename or delete it while the handle is open. Over the bytes of that
+  handle it checks the SHA-256 against the `.sha256` value and the minisign signature against the
+  pinned key (`release_key::verify_reader`), runs `msiexec` only when both pass, and keeps the
+  handle open until `msiexec` exits. A swap in the user-writable staging folder after the app's
+  check is therefore caught or blocked; a failure reports "unverified" and nothing is installed.
 
-### Public keys: two embedded
+### Failure behaviour (fails closed)
 
-- The app embeds two minisign public keys as constants (new file `update/sign.rs`): `current` and
-  `next`. A signature is accepted if its key id matches one of them and it verifies. The repo
-  holds only public keys (no secret, AGENTS.md); a unit test parses both and checks they differ.
-- `next` is a key pair generated at the same time as `current`, whose private half is stored
-  separately and not used until a rotation. It exists so that losing or retiring `current` does
-  not strand installed copies.
+- A missing `.minisig` (HTTP 404), a signature that does not parse or is too large, a signature
+  made by another key, a changed MSI, a trusted comment that does not name the file, or no pinned
+  key: the update is not installed. The staged file is deleted. None of these is transient, so
+  none is retried.
+- There is no fallback to SHA-256 alone, in any case. A silent fallback would let an attacker delete
+  the `.minisig` asset.
+- The update dialog shows one message for each case and a link, "Open the release page", that opens
+  the release page for a manual download.
+- While `RELEASE_PUBLIC_KEY` is empty (it is empty until the owner puts the key in, marked
+  `TODO(owner-pubkey)`), the build has no key to check with, reports "This build cannot check release
+  signatures" and installs no update. This is intended: a build must not install anything it cannot
+  verify.
+- CI cannot publish an unsigned release. `release.yml` fails the `publish` job before anything is
+  created on GitHub when the secret `MINISIGN_SECRET_KEY` is missing or malformed, when the tagged
+  commit pins no valid `RELEASE_PUBLIC_KEY` (then `gate` already fails), and when a signature does
+  not verify against the key the app trusts.
+  `scripts/release.ps1` requires a `.minisig` for the MSI, fails without minisign on `PATH` or a
+  valid pinned key, verifies the signature with the key the app trusts (as `gate` picks it) and
+  uploads it as a third asset.
 
-### Key generation and private key storage
+### Key custody
 
-- Generate offline, on a machine that is not used for browsing, with the stock `minisign -G`,
-  setting a strong passphrase (minisign encrypts the secret key file with it). Do it twice for the
-  two keys. Record the public key lines and their key ids in the repo (public) and nothing else.
-- Keep each encrypted secret key file on offline, encrypted media, with at least two copies in
-  different places. Keep the passphrases in a password manager that is not on the same media. Keep
-  the `next` key's media separate from the `current` key's.
-- minisign keys are files, not hardware-backed. If the owner wants a hardware token, that points to
-  a different tool (for example SSH `sk-ed25519` signatures, or option B with a token), which would
-  change the file format and the verifier. This ADR does not take that on.
-- Signing is done by the owner on their own PC (below). That is the strongest placement, because
-  a takeover of GitHub, a leaked token or a malicious workflow change gives the attacker no signing
-  ability at all.
-- If the owner decides that CI must sign, the weaker accepted variant is: the encrypted key and its
-  passphrase as secrets of a dedicated GitHub Environment (for example `release-signing`) that
-  only the `publish` job uses, restricted to `v*` tags, with required reviewers. This protects
-  against an unattended run, but the secret exists on GitHub, so anyone who controls the repo
-  settings or the owner account can read or use it, and for a repo with one owner the "required
-  reviewer" is the owner who is also the attacker's target. It reduces the problem; it does not
-  remove it. It would need a second reviewer to mean anything.
+- Only the owner generates and holds the secret key, with `minisign -G -W` (no passphrase, so CI can
+  use it without a prompt). The `.key` file is kept offline, on encrypted media with a second copy
+  elsewhere, and its whole content is stored as the secret `MINISIGN_SECRET_KEY` of the GitHub
+  Environment `release`, which only `v*` tags may use and only the `publish` job names (not a
+  repository-wide secret).
+  Nobody else, no agent and no script of this repository ever sees it. The repository holds the
+  public key only.
+- `release.yml` uses the secret on the signing step of the `publish` job alone (the one job that
+  runs on `v*` tags and has write rights). It writes the key under `umask 077` to `$RUNNER_TEMP`,
+  never echoes it, and removes the file in a step that runs `always()`. minisign 0.12 is downloaded
+  from its official release by exact version and used only after its SHA-256 matches the pinned value.
+- This is the weaker variant that the proposal of 2026-12-07 described for CI signing, and the
+  limit has to be said plainly. The key exists as a GitHub secret and is unencrypted, so a person
+  who controls the repository settings or can change the workflow of a tag run can read or use it.
+  Signing in CI protects against a swapped release asset, a hijacked release page or a stolen
+  token that cannot change secrets or workflows. It does not protect against a full takeover of the
+  repository or the owner account, and it signs whatever the build produced, so a compromised build
+  would be signed. The offline copy is for recovery and rotation, not for day-to-day signing.
+  Hardening the GitHub side (2FA with a hardware key, `v*` tag protection, a required-reviewer
+  Environment for the secret) reduces this and is tracked as gap 2 of the threat model.
 
-### Release procedure (owner signs offline)
+### Rotation and loss
 
-The build stays in CI as it is, so the MSI is still built from the tagged commit with pinned
-tools. Signing moves to a short owner step before the release becomes visible.
+One key is pinned, with no spare. Rotation therefore has to be done while the old key still works.
 
-1. The tag is pushed. `windows` builds and smoke-tests the MSI and writes the `.sha256`.
-2. `publish` creates the release as a **draft** with all assets, and stops there: it does not call
-   `gh release edit --draft=false --latest` for a release that needs a signature. (The updater
-   ignores drafts, so nothing is offered yet.)
-3. The owner runs a release script on their PC (in the style of `scripts/release.ps1`) that
-   downloads the draft's MSI, checks it against the `.sha256` that CI wrote and the hash printed in
-   the CI log, signs it with the `current` key and the trusted comment above, verifies the result
-   with the same verifier code and the embedded keys, uploads `Peeper-<v>-x64.msi.minisig`, and
-   only then publishes the draft as latest.
-4. `scripts/release.ps1` (the all-local path) gets the same signing step before `gh release
-   create`.
+- Planned rotation: generate a new pair offline. Release N carries the new `RELEASE_PUBLIC_KEY` in
+  the app but is still signed by CI with the old key, so the secret `MINISIGN_SECRET_KEY` stays on
+  the old key until release N is published; CI checks release N against the key of release N-1.
+  Builds that trust only the old key accept release N, and from then on trust only the new key.
+  After that, replace the secret with the new key, retire the old key, and put the new `RW...` line
+  into `SECURITY.md`. Release N+1 is the first one signed with the new key.
+- Key compromised (or the secret leaked): revoke by speed. Generate a new pair, ship a build with the
+  new key as soon as possible and replace the secret and variable. Be honest about what this does
+  not do: installed copies still trust the old key until they take that update, and an attacker who
+  holds the old key and can publish can serve them a malicious update first. There is no kill
+  switch. Announce it in the release notes and in `SECURITY.md`.
+- Key lost, with no copy: nothing can sign an update that installed copies accept. A build that
+  carries a new key must be installed by hand from the release page. The owner publishes the new
+  `RW...` line in `SECURITY.md` and on a second channel, and users check the download with
+  `minisign -Vm <file> -P <new key>` before they run it. That build then updates normally.
+- Not covered: a freeze attack where an attacker withholds the newest release, so a user stays on an
+  old signed version.
 
-Limit to state plainly: the owner signs the bytes CI produced. A compromised CI build step would
-produce a malicious MSI that the owner then signs. Offline signing defeats a stolen token or a
-GitHub takeover, not a compromised build. The existing measures (pinned, SHA-checked tools, no
-caches, read-only build jobs, SHA-pinned actions) address the build side. Rebuilding on the owner's
-PC and comparing hashes would close more, but the build is not claimed to be reproducible, so it
-is not part of this decision.
+### First release with a verifier
 
-### Rotation and revocation
+Copies that exist today have no verifier and install by SHA-256, so the first release that carries
+it is delivered the old way, and that one step cannot be protected. Every release after it is
+checked. Two owner tasks follow from this and are listed in `docs/release.md`: put the real
+public key into `RELEASE_PUBLIC_KEY` before that first release is built (a build with an empty key
+installs nothing, itself included), and make sure the next release is signed and verified on the
+owner's PC with `minisign -Vm` before it is announced.
 
-- Rotation (planned, or after the `current` key is retired): a release N-1 already embeds
-  `{current, next}`. Release N is signed with `next`. Release N embeds `{next, new next}`, so the
-  old `current` is dropped. Clients on N-1 accept N (signed with an embedded key), then trust the
-  new set. A new `next` is generated offline before it is needed.
-- Always embed the next key one release ahead. A key that is first shipped in the same release
-  that needs it protects nobody.
-- Compromise of `current`: sign a release with `next` right away and ship a build that embeds
-  `{next, new next}` and no longer lists the compromised key. Clients that update from then on
-  reject anything signed with the old key. Say honestly what this does not do: a client that has
-  not updated yet still trusts the old key, and an attacker who holds both the old key and the
-  release can serve it a malicious update signed with it. Revocation is "stop trusting from the
-  next release on", not a kill switch. The mitigation is speed, plus a notice in the release notes
-  and the README, and manual download for anyone who is unsure.
-- Compromise of both keys, or loss of both: auto-update cannot recover. The fallback is a manual
-  install from the release page, verified by the public key fingerprint published in `docs/`
-  (and, ideally, on a second channel the owner controls), which then embeds new keys.
-- Not covered: a freeze or rollback attack where an attacker withholds the newest release. The
-  user stays on an old signed version. The existing no-downgrade check and the signed version
-  stop a rollback to an older MSI, not a delay.
+### What this changes in the repo
 
-### Failure behaviour
+- `src/camdeck-app/src/update/release_key.rs` and `update/mod.rs` (the check; commit `081fab3`),
+  `.github/workflows/release.yml` (commit `ecaa609`), `scripts/release.ps1` (commit `8534fcf`).
+- Docs: `SECURITY.md` ("Verify a release"), `docs/release.md` (owner setup),
+  `docs/security/threat-model.md`, `docs/reviews/security-audit-2026-12.md` (SEC-04),
+  `docs/user-guide.md`, `CHANGELOG.md`.
+- ADR-0039's section "Future: signature" is superseded by this ADR: the signed object is the MSI
+  itself, with a key held by the owner and pinned in the app, not the `.sha256` file.
 
-- The signature is checked on every update. A missing `.minisig` asset, a signature that does not
-  parse, a key that is not embedded, a failed verification, or a trusted comment that does not match
-  the file and version: the update is not installed.
-- No fallback to hash-only, once enforcement is on. This is a hard failure, not a warning. A silent
-  fallback would let an attacker simply delete the `.minisig` asset.
-- The user sees one clear message in About and the update dialog, in the existing message style:
-  the update could not be verified and was not installed, why in one phrase, and a link to the
-  release page for a manual download. The staged MSI and `.minisig` are deleted. It is not a
-  transient error (`UpdateError::is_transient` is false), so it is not retried. The details go to
-  the log. Candidate new variants: `UpdateError::SignatureMissing` and
-  `UpdateError::SignatureInvalid`.
-- Transition. Clients that exist today have no verifier and install by hash, so the first release
-  that carries it, call it T, is delivered the old way. That one step cannot be protected. T ships
-  the verifier with enforcement on from the start: T checks every release newer than itself, and
-  the first release that T will see, T+1, must be signed. Publishing T and T+1 with signatures is
-  therefore an owner task, and T+1 must be test-verified on the owner's PC with the real verifier
-  before it is published. T itself also gets a `.minisig` (it is harmless and lets anyone check it).
-  A lenient mode in T ("verify if present") was rejected: it would let an attacker publish T+1
-  unsigned to every client on T, and the only gain is a softer first release.
-- Escape hatch for a broken signing step: T+1 is not offered until its `.minisig` exists, because the
-  release stays a draft. Users on T keep their version until then.
+### Tests
 
-### CI and repo changes (all need the owner's approval; none is made by this ADR)
-
-- `release.yml`: `publish` keeps the MSI release as a draft for the owner to sign, as above. The
-  `Verify the assets` step counts files and expects exactly two files per `.sha256` (the
-  `n * 2` check); the `.minisig` has no `.sha256`, so that check must allow it. Under the offline
-  procedure the `.minisig` is added after the workflow, so only the draft/publish handling and
-  that count need a change. Under the CI-signing variant the workflow also gets a gated signing
-  step in the Environment named above.
-- A release script for signing (or a step in `scripts/release.ps1`), `docs/release.md` (procedure,
-  the key custody rules, the rotation steps) and a short public-key fingerprint note in the docs.
-- `Cargo.toml` for `camdeck-app` gets `minisign-verify` (pinned), checked with `cargo deny check`
-  and `scripts/check-deps.ps1`. No `deny.toml` change is expected (MIT, no dependencies).
-- Optional and separate: turn on GitHub immutable releases, tag protection for `v*`, and a second
-  reviewer for the publish job. These reduce who can publish; they do not replace the signature.
-- ADR-0039's section "Future: signature" should point here when this ADR is accepted. Its
-  second bullet (sign the `.sha256` with a CI secret) is replaced by signing the MSI with an
-  offline key.
-
-### Tests to add (`update/tests.rs`, `helper.rs`, `sign.rs`)
-
-All use throwaway test key pairs committed only as public keys plus ready-made `.minisig` fixtures
-of a few bytes. No real key, and no secret, enters the repo.
-
-- Valid: the MSI bytes, a matching `.minisig` and the right trusted comment verify with each of the
-  two embedded keys (the test swaps in test keys through a parameter, not the production
-  constants).
-- Wrong key: a signature made by a key that is not embedded is refused.
-- Tampered MSI: one flipped byte in the file is refused.
-- Version mismatch: a genuine signature whose trusted comment says another version (the replayed
-  old MSI case) or another file name is refused.
-- Missing signature: `check` returns the missing-asset error when there is no `.minisig`; the
-  helper refuses when `<msi>.minisig` is absent; no hash-only fallback exists.
-- Malformed signature file and an oversized one are refused.
-- `.minisig` asset URL that is not exactly the release-download URL is `Untrusted`, like the others.
-- Helper: an unsigned or invalid file returns `InstallResult::Unverified` and `msiexec` is not
-  started (the existing fake `HelperOs` already records that).
-- The two embedded production keys parse and differ.
+All tests use throwaway key pairs made in memory for one run. No real key and no secret enters the
+repository. They cover: a good signature; a signature by another key; a changed file; garbage,
+empty and oversized signatures; a trusted comment that names another file or none; the trusted
+comment parser; an empty or malformed pinned key; a missing signature asset (nothing is downloaded);
+no fallback to SHA-256; and the update dialog showing "Open the release page" for these cases and
+not for others. A test also checks that `RELEASE_PUBLIC_KEY` is either empty or a valid key.
 
 ## Consequences
 
 Good:
-- A takeover of the GitHub account, a stolen token or a changed workflow can no longer ship an
-  update that installs. The attacker would also need the offline key.
+- A swapped release asset, a hijacked release page or a stolen token without secret access can no
+  longer ship an update that installs. The attacker would also need the signing key.
 - No certificate to buy, no CA, and the check works offline.
 - `peeper.exe` stays free of TLS crates and gains one MIT crate with no dependencies.
-- The version-bound signature stops replay of an old signed MSI under a newer tag.
-- The helper hook that ADR-0039 prepared is used, and the pure verifier is easy to unit-test.
+- Releases are signed automatically; no manual step slows a release.
+- Anyone can verify a download with a stock tool and one public key line.
 
 Bad:
-- Every release that the updater should offer needs a manual owner signing step. A release is not
-  visible until the owner signs. Release speed and unattended releases suffer.
-- Key custody is a real duty: two keys, offline, backed up, with a passphrase. Losing both strands
-  every installed copy until a manual install.
-- The first release with a verifier (T) is still delivered by hash only.
+- The secret key is a GitHub secret and unencrypted. A takeover of the repository settings or of the
+  owner account defeats the protection (see "Key custody").
+- One key and no spare: a lost key means a manual install of a build with a new key.
+- The first release with a verifier is still delivered by SHA-256 only.
+- Until the owner sets the key, a release cannot be published and no build installs updates.
 - Windows and SmartScreen still see an unsigned MSI. A minisign signature is not a publisher
   identity for the OS.
-- A compromised CI build still gets signed by an unsuspecting owner (see the limit above).
 - One more format (`.minisig`) and one more asset in the release contract of ADR-0024.
 
 ## What would change this decision
 
 - The owner wants SmartScreen trust or a publisher name on the installer: add B, with minisign kept
   or dropped depending on how the pinned certificate is held.
-- Releases become frequent enough that a manual signing step hurts: move signing to a gated
-  Environment with a second reviewer, accepting the weaker custody.
-- A hardware token for ed25519 signing becomes practical for the owner: switch the key custody (not
+- Stronger custody is wanted: move signing back to the owner's PC (a draft release that the owner
+  signs and publishes) or to a gated Environment with a second reviewer, and pin a second key one
+  release ahead so that a loss or a revocation does not need a manual install.
+- A hardware token for Ed25519 signing becomes practical for the owner: change the key custody (not
   the verifier idea).
 - The build is made reproducible: rebuild and compare before signing, closing the compromised-CI gap.
+
+## Owner tasks
+
+These need the owner and cannot be done by an agent. The steps are in `docs/release.md`.
+
+1. Generate the key pair offline with `minisign -G -W`. Keep the `.key` file safe, with a second copy.
+2. Create the Environment `release`, restricted to `v*` tags.
+3. Add `MINISIGN_SECRET_KEY` (the content of the `.key` file) as a secret of that Environment.
+4. Put the `RW...` line of the `.pub` file into `RELEASE_PUBLIC_KEY` in `src/camdeck-app/src/update/release_key.rs`
+   (remove the `TODO(owner-pubkey)`), and replace `<OWNER_PUBLIC_KEY>` in `SECURITY.md`,
+   `docs/release.md` and `docs/user-guide.md`.
+5. Do this before the release that is meant to be the first verifier build.
 
 ## Alternatives rejected
 
@@ -335,30 +322,21 @@ Bad:
   with no gain: signing the MSI bytes directly is simpler and verifiable on its own.
 - Authenticode only, now. It buys SmartScreen help but costs money and key-handling work up front,
   and a loose "any trusted chain" check would not pin the owner. Kept as a later option.
-- Verify only in the app, not in the helper. The staging folder is user-writable and the helper
-  installs after the app exits, so the helper check is the one that closes the gap.
+- Two pinned keys (`current` and `next`) and offline signing of a draft release by the owner. Better
+  custody and a spare key, but a manual step in every release. The owner chose automatic signing in
+  CI with one key, accepting the weaker custody described above.
 - Lenient first release ("verify if present"). Rejected above.
 - Hash only, with the `.sha256` moved to another host. Any host the attacker controls through the
   same account is not independent, and an independent host is a new service to run.
 
-## Open owner questions
-
-1. Approve minisign (option A) as the update gate, with offline signing by the owner?
-2. Who holds the key media, and where are the two backups? Is a second person needed for the `next`
-   key?
-3. Accept that each release waits for the owner's signing step, or choose the weaker gated CI
-   signing with a second reviewer?
-4. Which release is T? The owner must sign T+1, so choose a moment when the owner is available.
-5. Is a code-signing certificate (option B) wanted later for SmartScreen, and with what budget?
-6. Where is the public key fingerprint published besides the repo (a second channel)?
 
 ## Sources
 
 - https://crates.io/crates/minisign-verify (version, licence, size and dependency list read on
   2026-12-07 through the crates.io API)
 - https://jedisct1.github.io/minisign/ (format, trusted comments, prehashed signatures)
-- https://github.com/jedisct1/rust-minisign-verify (API; confirm at implementation that `verify`
-  also checks the trusted-comment signature)
+- https://github.com/jedisct1/rust-minisign-verify (API; the app uses `verify_stream`, which checks
+  the signature and the trusted comment)
 - https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust
 - https://docs.sigstore.dev/ and https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations
 - https://cwe.mitre.org/data/definitions/494.html

@@ -1,9 +1,11 @@
-//! The Windows side of the update helper: waiting for processes, hashing and running the MSI
+//! The Windows side of the update helper: waiting for processes, locking and running the MSI
 //! with `msiexec`, starting the detached helper. Also the metered-connection check.
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::Read;
 use std::os::windows::ffi::OsStringExt as _;
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,6 +25,20 @@ use windows::Win32::System::Threading::{
 use windows::core::PWSTR;
 
 use super::helper::{HELPER_EXE, HelperOs, Plan, msiexec_path};
+use super::release_key::MAX_SIG_BYTES;
+
+/// `FILE_SHARE_READ`: others may read the file, but not write, rename or delete it.
+const FILE_SHARE_READ: u32 = 0x0000_0001;
+
+/// Opens `path` for reading with share mode [`FILE_SHARE_READ`] only. While the handle is open,
+/// opening the file for writing or deleting fails (also for the user who owns it), but
+/// `msiexec` can still read it.
+fn open_locked(path: &Path) -> std::io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+}
 
 /// The real [`HelperOs`].
 pub struct WinHelperOs;
@@ -188,10 +204,21 @@ impl HelperOs for WinHelperOs {
         }
     }
 
-    fn sha256_file(&self, path: &Path) -> Result<String, String> {
-        super::hash_file(path)
-            .map(|(_, hash)| hash)
-            .map_err(|e| format!("{e:?}"))
+    fn open_msi<'a>(&'a self, path: &Path) -> Result<Box<dyn Read + 'a>, String> {
+        open_locked(path)
+            .map(|f| Box::new(f) as Box<dyn Read>)
+            .map_err(|e| e.to_string())
+    }
+
+    fn read_signature(&self, path: &Path) -> Result<String, String> {
+        let mut text = String::new();
+        fs::File::open(path)
+            .and_then(|f| f.take(MAX_SIG_BYTES + 1).read_to_string(&mut text))
+            .map_err(|e| e.to_string())?;
+        if text.len() as u64 > MAX_SIG_BYTES {
+            return Err("the signature file is too large".into());
+        }
+        Ok(text)
     }
 
     fn run_msiexec(&self, cmdline: &str) -> Result<u32, String> {
@@ -251,6 +278,43 @@ mod tests {
     use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, WAIT_FAILED, WAIT_TIMEOUT};
 
     use super::*;
+
+    #[test]
+    fn a_locked_msi_cannot_be_changed_but_can_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let msi = dir.path().join("Peeper-9.9.9-x64.msi");
+        let moved = dir.path().join("moved.msi");
+        fs::write(&msi, b"installer").unwrap();
+        let mut locked = open_locked(&msi).unwrap();
+        assert!(fs::OpenOptions::new().write(true).open(&msi).is_err());
+        assert!(fs::remove_file(&msi).is_err());
+        assert!(fs::rename(&msi, &moved).is_err());
+        // Readers (msiexec) are still let in.
+        assert_eq!(fs::read(&msi).unwrap(), b"installer");
+        let mut bytes = Vec::new();
+        locked.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"installer");
+        drop(locked);
+        fs::remove_file(&msi).unwrap();
+    }
+
+    #[test]
+    fn a_signature_file_is_read_up_to_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let sig = dir.path().join("a.msi.minisig");
+        fs::write(&sig, "untrusted comment: x").unwrap();
+        assert_eq!(
+            WinHelperOs.read_signature(&sig).unwrap(),
+            "untrusted comment: x"
+        );
+        fs::write(&sig, vec![b'a'; MAX_SIG_BYTES as usize + 1]).unwrap();
+        assert!(WinHelperOs.read_signature(&sig).is_err());
+        assert!(
+            WinHelperOs
+                .read_signature(&dir.path().join("none"))
+                .is_err()
+        );
+    }
 
     #[test]
     fn only_a_sure_exit_counts_as_exited() {

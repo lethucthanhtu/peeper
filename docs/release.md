@@ -82,26 +82,31 @@ Peeper's **Check for updates** reads the latest release of `lethucthanhtu/peeper
 - the tag `v<version>` (`version` from `Cargo.toml`),
 - the asset `Peeper-<version>-x64.msi`,
 - the asset `Peeper-<version>-x64.msi.sha256` (`<sha256>  <msi name>`),
+- the asset `Peeper-<version>-x64.msi.minisig`, the minisign signature of the MSI (see
+  [Release signing key](#release-signing-key-one-time-owner-setup)),
 - to be neither a draft nor a prerelease (Peeper ignores both).
 
 Peeper downloads the MSI in the background and installs it silently with "Install and restart"
 ([ADR-0039](adr/0039-auto-update.md)). It refuses an MSI whose SHA-256 does not match the
-`.sha256` asset or whose UpgradeCode or product name is not Peeper's, so never change either.
+`.sha256` asset, whose minisign signature is missing or does not verify against the key pinned in
+the app ([ADR-0057](adr/0057-pinned-release-signature.md)), or whose UpgradeCode or product name
+is not Peeper's, so never change either. A release without a valid `.minisig` installs on nobody.
 
 A release made by GitHub Actions also carries the phone apps (see
-[Assets on a release](#assets-on-a-release)). Peeper only reads the two Windows assets above.
+[Assets on a release](#assets-on-a-release)). Peeper only reads the three Windows assets above.
 
-There are two ways to publish. Both produce the same two Windows assets and the same kind of
+There are two ways to publish. Both produce the same three Windows assets and the same kind of
 release; only GitHub Actions builds the phone apps.
 
 ### Assets on a release
 
 Every `v*` tag publishes these files on one release. Each file has a `<file>.sha256` next to it
-with the same bytes as the MSI's: `<64 lowercase hex>  <file name>`, LF, no BOM.
+with the same bytes as the MSI's: `<64 lowercase hex>  <file name>`, LF, no BOM. Each file also
+has a `<file>.minisig` next to it, its minisign signature (the `.sha256` files are not signed).
 
 | File | Platform | What it is |
 |------|----------|------------|
-| `Peeper-<version>-x64.msi` | Windows 10/11 x64 | The installer, smoke-tested on the runner. Not code-signed. |
+| `Peeper-<version>-x64.msi` | Windows 10/11 x64 | The installer, smoke-tested on the runner. Signed with minisign; not Authenticode-signed. |
 | `Peeper-<version>-android-debug.apk` | Android | Debug build, signed with the runner's throwaway debug key. Always there. |
 | `Peeper-<version>-android.apk` | Android | Release build signed with your own keystore. Only when the optional signed build ran (see below). |
 | `Peeper-<version>-ios-unsigned.ipa` | iOS | Unsigned. It must be re-signed by a sideload tool before it runs. |
@@ -136,6 +141,17 @@ Get-FileHash Peeper-0.5.6-android-debug.apk -Algorithm SHA256   # compare with t
 ```sh
 sha256sum --check Peeper-0.5.6-android-debug.apk.sha256
 ```
+
+The hash only shows that the download is complete: it sits on the same release as the file. To
+check who made the file, verify its signature with the owner's public key (the `RW...` line in
+[SECURITY.md](../SECURITY.md#verify-a-release)):
+
+```sh
+minisign -Vm Peeper-0.5.6-android-debug.apk -P <OWNER_PUBLIC_KEY>
+```
+
+The file and its `.minisig` must be in the same folder. The trusted comment minisign prints must
+contain `file:<the file name>`.
 
 #### Install the APK (sideload)
 
@@ -187,6 +203,69 @@ lists your devices' IDs, which must not go on a public release, and the release 
 uploads to App Store Connect. Run it by hand from the iOS workflow if you want a signed IPA for
 yourself ([mobile.md](mobile.md#ios-pick-how-you-want-to-distribute)).
 
+### Release signing key (one-time owner setup)
+
+Releases are signed with minisign ([ADR-0057](adr/0057-pinned-release-signature.md)). Only the
+owner makes and holds the secret key; no agent and no script of this repository ever sees it.
+Until these steps are done the release workflow stops before it publishes anything, and a build
+with no pinned key installs no update.
+
+1. Install [minisign](https://jedisct1.github.io/minisign/) and make the key pair **offline**, on a
+   machine you trust, with no password so CI can use it:
+
+   ```sh
+   minisign -G -W -p peeper-release.pub -s peeper-release.key
+   ```
+
+   Keep `peeper-release.key` safe: encrypted media and a second copy. If it is lost, installed
+   copies cannot update any more (see ADR-0057, "Rotation and loss"). Never commit it.
+2. Create the GitHub Environment `release`. Only the `publish` job of the release workflow names
+   it, so the secret key is visible to that job alone, not to every workflow of the repository:
+
+   ```sh
+   gh api -X PUT repos/lethucthanhtu/peeper/environments/release
+   ```
+
+   Then restrict it to tags: Settings, Environments, `release`, Deployment branches and tags,
+   "Selected branches and tags", add the tag rule `v*` (and no branch rule). A run from a branch
+   or any other tag cannot read the secret.
+3. Store the secret key as an **Environment secret** of `release`, from the folder that holds the
+   key file:
+
+   ```sh
+   gh secret set MINISIGN_SECRET_KEY --env release --repo lethucthanhtu/peeper < peeper-release.key
+   ```
+
+   Do not add it as a repository secret. If an older repository secret `MINISIGN_SECRET_KEY`
+   exists, delete it (`gh secret delete MINISIGN_SECRET_KEY --repo lethucthanhtu/peeper`).
+4. Put the second line of `peeper-release.pub` (the one that starts with `RW`, 56 characters) into
+   `RELEASE_PUBLIC_KEY` in `src/camdeck-app/src/update/release_key.rs` (and delete the
+   `TODO(owner-pubkey)`), then release a build with it. This is the only copy of the public key
+   the workflow uses: the `gate` job reads it from the tagged commit and fails when it is empty or
+   malformed, and `publish` verifies every signature it makes against it, so no release passes
+   with a key the app does not trust. Copies that exist today have no verifier and take that first
+   release by hash only; every release after it is checked. Put the same line in `SECURITY.md` and
+   `docs/user-guide.md` where `<OWNER_PUBLIC_KEY>` stands.
+5. Check the first signed release on your PC: `minisign -Vm <msi> -P <the RW... line>`.
+
+Signing by hand (for `scripts\release.ps1`, or a file the workflow did not sign): sign from the
+folder of the file, with the bare file name, so the trusted comment holds `file:<name>`:
+
+```powershell
+cd <folder of the MSI>
+minisign -Sm Peeper-<version>-x64.msi -s <path to peeper-release.key>
+```
+
+Do not pass a path with folders to `-m`; the app and `release.ps1` refuse a signature whose
+trusted comment does not name exactly the MSI's file name. Do not use `-l` (legacy signatures are
+refused).
+
+Rotation and loss: see ADR-0057. In short, a new key ships in an update that is still signed by
+the old key; then swap the Environment secret and `RELEASE_PUBLIC_KEY` together and retire the
+old key. If the key is lost or
+leaked, ship a build with a new key, publish the new public key in `SECURITY.md`, and tell users
+to install that build by hand from the release page and verify it first.
+
 ### From GitHub Actions (default)
 
 1. Bump `version` in `Cargo.toml`, add the release to `CHANGELOG.md`, and merge to `main`
@@ -213,7 +292,12 @@ yourself ([mobile.md](mobile.md#ios-pick-how-you-want-to-distribute)).
    - `ios` runs `ios.yml` the same way: the iOS crate check, the PeeperKit tests and the unsigned
      IPA.
    - `publish` (the only job with `contents: write`) needs all four. It names the files as in the
-     table above, writes the phone apps' `.sha256` files, checks every hash, then creates the
+     table above, writes the phone apps' `.sha256` files, checks every hash, signs every file
+     except the `.sha256` files with minisign (`<file>.minisig`, with the secret
+     `MINISIGN_SECRET_KEY` of the Environment `release`), verifies each signature against the
+     key compiled into the app (`RELEASE_PUBLIC_KEY`, read by `gate`; the run fails, and nothing
+     is published, if the secret or the key is missing or a signature does not verify), then
+     creates the
      release as a **draft** with every asset and the generated notes, and only then publishes it
      as latest (`gh release create --verify-tag --draft`, then `gh release edit --draft=false
      --latest`), with the built-in `GITHUB_TOKEN`. No personal token is involved.
@@ -229,8 +313,8 @@ ignores; a re-run of the workflow reuses that draft, replaces its assets and the
 If the release already exists and is published (for example made by `scripts\release.ps1`, which
 pushes the tag and so starts this workflow too), `publish` keeps every asset that is already
 there and only adds the missing ones (the phone apps).
-The MSI is not code-signed (see below), so the run only proves that the build and the smoke test
-pass on a clean runner.
+The MSI is not Authenticode-signed, so Windows and SmartScreen see an unsigned file; the minisign
+signature is what Peeper itself checks.
 
 ### From a developer machine
 
@@ -245,8 +329,14 @@ scripts\release.ps1 -NotesFile notes.md
 
 The script refuses to run when the working tree is dirty, when the tag already exists locally
 or on `origin`, when the MSI name does not match the `Cargo.toml` version, or when `gh` is
-not signed in. Then it writes the `.sha256` next to the MSI, creates and pushes the annotated
-tag, and runs `gh release create` with both files (release notes from `-NotesFile`, or
+not signed in, when `<msi>.minisig` is missing or does not name the MSI (sign it first, see
+[Release signing key](#release-signing-key-one-time-owner-setup); the script never sees the secret
+key), when minisign is not on `PATH`, when `RELEASE_PUBLIC_KEY` in
+`src/camdeck-app/src/update/release_key.rs` is empty or not a key, or when the signature does not
+verify. It verifies with the key Peeper trusts, chosen as the Release workflow does: the key the
+previous `v*` tag pins during a rotation, otherwise the one in `release_key.rs` (`-PublicKey`
+overrides). Then it writes the `.sha256` next to the
+MSI, creates and pushes the annotated tag, and runs `gh release create` with the three files (release notes from `-NotesFile`, or
 generated by GitHub). The release notes are what Peeper shows under "What's new", so write
 them for users. The pushed tag also starts the Release workflow, which adds the
 Android and iOS files to that release when its builds pass (it never replaces the MSI you
@@ -260,8 +350,9 @@ cannot shadow MSVC's). Without `usr\bin`, Git Credential Manager's `git credenti
 the push only and restores it afterwards. If you push a tag by hand from such a shell, add
 `<Git>\usr\bin` to `PATH` first.
 
-The MSI is not code-signed yet. The `.sha256` catches a damaged download; it does not prove
-who built the file. See the ADR.
+The MSI is not Authenticode-signed. The `.sha256` catches a damaged download; it does not prove
+who built the file. The `.minisig` does, for anyone who has the owner's public key. See
+[ADR-0057](adr/0057-pinned-release-signature.md).
 
 ## Install
 Double-click the MSI and follow Welcome, install folder, Install. The last page has a

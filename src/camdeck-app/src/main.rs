@@ -48,7 +48,8 @@ fn main() -> ExitCode {
     {
         return match update::helper::Plan::parse(&raw) {
             Some(plan) => {
-                update::helper::run(&plan, &update::WinHelperOs);
+                let key = update::release_key::pinned().ok();
+                update::helper::run(&plan, &update::WinHelperOs, key.as_ref());
                 ExitCode::SUCCESS
             }
             None => ExitCode::from(2),

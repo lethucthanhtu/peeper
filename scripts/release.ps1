@@ -1,19 +1,35 @@
 # Publishes a built Peeper MSI as a GitHub release (what "Check for updates" in Peeper reads).
 #   1. checks the tree is clean, `gh` is signed in and tag v<version> does not exist yet
 #      (locally or on origin),
-#   2. writes <msi>.sha256 next to the MSI, in `sha256sum` style: "<64 hex>  <file name>",
-#   3. creates the annotated tag v<version> on HEAD and pushes it,
-#   4. runs `gh release create v<version>` with the MSI and the .sha256 file.
+#   2. requires <msi>.minisig next to the MSI (SEC-04, ADR-0057: Peeper refuses an MSI without a valid
+#      minisign signature), checks that its trusted comment names this file and verifies it with
+#      minisign against the key Peeper pins,
+#   3. writes <msi>.sha256 next to the MSI, in `sha256sum` style: "<64 hex>  <file name>",
+#   4. creates the annotated tag v<version> on HEAD and pushes it,
+#   5. runs `gh release create v<version>` with the MSI, the .sha256 file and the .minisig file.
 # The version comes from [workspace.package] version in Cargo.toml and must match the MSI name
-# Peeper-<version>-x64.msi. The tag and the two asset names are the contract of ADR-0024; do not
-# rename them. The release is a normal one (not a draft, not a prerelease): Peeper ignores both.
+# Peeper-<version>-x64.msi. The tag and the three asset names are the contract of ADR-0024 and
+# ADR-0057; do not rename them. The release is a normal one (not a draft, not a prerelease): Peeper
+# ignores both.
+#
+# Signing is done by the owner, outside this script, which never touches the secret key. From the
+# folder that holds the MSI, under its final name and with the bare file name (no path):
+#   minisign -Sm Peeper-<version>-x64.msi
+# minisign puts the file name as given into the default trusted comment ("file:<name>"), and Peeper
+# binds the signature to that name, so a path or another name makes the script refuse the signature.
+# Use the default (prehashed) signature, not `-l`.
+# minisign must be on PATH: the signature is verified before anything is published, with the key
+# Peeper trusts (RELEASE_PUBLIC_KEY in src/camdeck-app/src/update/release_key.rs, or the key the
+# previous v* tag pins during a rotation, as release.yml does). -PublicKey (the "RW..." line of the
+# .pub file) overrides that choice. The script fails when minisign or a valid key is missing.
 #
 # -DryRun does every check, writes the .sha256 and prints the commands, but creates no tag and no
 # release. Build the MSI first with scripts\installer.ps1 and test it with scripts\installer-smoke.ps1.
-# Usage: scripts\release.ps1 [-Msi <path>] [-NotesFile <path>] [-DryRun]
+# Usage: scripts\release.ps1 [-Msi <path>] [-NotesFile <path>] [-PublicKey <RW...>] [-DryRun]
 param(
     [string]$Msi,
     [string]$NotesFile,
+    [string]$PublicKey,
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
@@ -60,6 +76,45 @@ if ($msiName -ne "Peeper-$version-x64.msi") {
 }
 if ($NotesFile -and -not (Test-Path -LiteralPath $NotesFile -PathType Leaf)) { throw "missing notes file $NotesFile" }
 
+# Peeper refuses an MSI without a valid minisign signature, so a release without one would be useless.
+# The owner signs with `minisign -Sm <msi>`; this script never sees the secret key.
+$sigPath = "$Msi.minisig"
+if (-not (Test-Path -LiteralPath $sigPath -PathType Leaf)) {
+    throw "missing $sigPath; Peeper refuses an unsigned MSI. Sign it first, from its folder: cd `"$(Split-Path -Parent $Msi)`"; minisign -Sm $msiName (default signature, no -l), then run this script again"
+}
+$trusted = @(Get-Content -LiteralPath $sigPath | Where-Object { $_ -like 'trusted comment:*' } | Select-Object -First 1)
+if ($trusted.Count -eq 0 -or (($trusted[0] -replace '^trusted comment:\s*', '') -split '\s+') -cnotcontains "file:$msiName") {
+    throw "$sigPath does not look like a minisign signature of $msiName (trusted comment lacks 'file:$msiName'); sign it from the MSI's folder with the bare name: cd `"$(Split-Path -Parent $Msi)`"; minisign -Sm $msiName"
+}
+# The signature must verify before anything is published; there is no unverified path. The key is the
+# one Peeper trusts, chosen as in release.yml: RELEASE_PUBLIC_KEY in release_key.rs at HEAD must be a
+# valid key, and while the newest earlier v* tag pins a valid key, that key signs (a rotation release
+# ships the new key but is still signed with the old one). -PublicKey overrides the choice.
+$keySrc = 'src/camdeck-app/src/update/release_key.rs'
+$keyPattern = '^RW[A-Za-z0-9+/]{54}$'
+function Get-PinnedKey([string[]]$Lines) {
+    $m = @($Lines | Select-String -Pattern '^pub const RELEASE_PUBLIC_KEY: &str = "([^"]*)";' -CaseSensitive)
+    if ($m.Count -ne 1) { return $null }
+    return $m[0].Matches[0].Groups[1].Value
+}
+$pinned = Get-PinnedKey (Get-Content -LiteralPath (Join-Path $repo $keySrc))
+if (-not $pinned -or $pinned -cnotmatch $keyPattern) {
+    throw "RELEASE_PUBLIC_KEY in $keySrc is empty or not a minisign public key; Peeper would refuse every update. Put the owner's public key there first (docs/release.md)"
+}
+if (-not $PublicKey) {
+    $PublicKey = $pinned
+    $prev = @(& git -C $repo tag --list 'v*' --merged HEAD --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
+    if ($prev.Count -eq 1) {
+        $old = Get-PinnedKey @(& git -C $repo show "$($prev[0]):$keySrc" 2>$null)
+        if ($old -and $old -cmatch $keyPattern) { $PublicKey = $old }
+    }
+    $global:LASTEXITCODE = 0
+}
+if ($PublicKey -cnotmatch $keyPattern) { throw 'the minisign public key is not valid; expected the "RW..." line (56 characters) of the .pub file' }
+$minisign = Get-Command minisign -ErrorAction SilentlyContinue
+if (-not $minisign) { throw 'minisign is not on PATH; install it (https://jedisct1.github.io/minisign/) so the signature is verified before anything is published' }
+Invoke-Native $minisign.Source @('-Vm', $Msi, '-P', $PublicKey)
+
 # A release must come from committed code.
 $dirty = @(& git -C $repo status --porcelain)
 if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
@@ -87,7 +142,7 @@ $shaPath = "$Msi.sha256"
 Write-Host "sha256 $hash  ->  $shaPath"
 
 $head = (& git -C $repo rev-parse --short HEAD)
-$createArgs = @('release', 'create', $tag, $Msi, $shaPath, '--repo', $slug, '--verify-tag',
+$createArgs = @('release', 'create', $tag, $Msi, $shaPath, $sigPath, '--repo', $slug, '--verify-tag',
     '--title', "Peeper $version", '--latest')
 if ($NotesFile) { $createArgs += @('--notes-file', $NotesFile) } else { $createArgs += '--generate-notes' }
 

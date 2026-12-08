@@ -1,10 +1,12 @@
 //! Check GitHub for a newer Peeper and install it (ADR-0024).
 //!
 //! The source is the GitHub Releases of [`REPO`]. A release has the tag `v<version>` and two
-//! assets: `Peeper-<version>-x64.msi` and `Peeper-<version>-x64.msi.sha256`. [`check`] reads
-//! `releases/latest`; [`download`] fetches both assets and keeps the MSI only when its size and
-//! SHA-256 match the `.sha256` asset. Nothing else is ever downloaded or run: every URL must be
-//! HTTPS on a GitHub host, and the asset URLs must be exactly the repo's release-download URLs.
+//! assets: `Peeper-<version>-x64.msi` and `Peeper-<version>-x64.msi.sha256`, plus the minisign
+//! signature `Peeper-<version>-x64.msi.minisig` (ADR-0057). [`check`] reads `releases/latest`;
+//! [`download`] fetches the MSI and keeps it only when its size and SHA-256 match the `.sha256`
+//! asset and its signature verifies with the pinned key ([`release_key`]). Nothing else is ever
+//! downloaded or run: every URL must be HTTPS on a GitHub host, and the asset URLs must be
+//! exactly the repo's release-download URLs.
 //!
 //! All network access goes through [`Http`]. The Windows implementation is [`WinHttpClient`]
 //! (WinHTTP, the TLS stack of the OS), so `peeper.exe` carries no TLS library of its own
@@ -16,6 +18,7 @@ mod helper_win;
 pub mod install;
 #[allow(unsafe_code)]
 mod msi;
+pub mod release_key;
 mod url;
 #[allow(unsafe_code)]
 mod winhttp;
@@ -27,6 +30,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use minisign_verify::PublicKey;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -199,6 +203,13 @@ pub enum UpdateError {
     HashMismatch,
     /// The MSI is not a Peeper package (another UpgradeCode or product name).
     WrongPackage,
+    /// The release has no `.minisig` for the MSI (HTTP 404).
+    MissingSignature,
+    /// The MSI's minisign signature is malformed, made by another key, not for these bytes, or
+    /// not for this file. The MSI is deleted.
+    BadSignature,
+    /// This build has no release public key to check signatures with, so it installs nothing.
+    NoReleaseKey,
     /// Saving the file or starting the installer failed.
     Io(String),
 }
@@ -211,6 +222,15 @@ impl UpdateError {
             UpdateError::Http(s) => *s >= 500,
             _ => false,
         }
+    }
+
+    /// Whether the update was refused for its signature (ADR-0057): retrying gets the same answer,
+    /// so the user is shown the reason and sent to the release page instead of a new offer.
+    pub fn is_signature_refusal(&self) -> bool {
+        matches!(
+            self,
+            UpdateError::MissingSignature | UpdateError::BadSignature | UpdateError::NoReleaseKey
+        )
     }
 }
 
@@ -369,17 +389,22 @@ pub struct VerifiedMsi {
 }
 
 /// Downloads the MSI of `release` into `dir` (the staging folder) and returns it once its size
-/// and SHA-256 match the release. `progress` gets the bytes on disk so far.
+/// and SHA-256 match the release and its minisign signature verifies with `key`. `progress` gets
+/// the bytes on disk so far.
+///
+/// The `.minisig` is fetched first, so a release without one costs no MSI download. It must be
+/// the MSI URL plus `.minisig`, which [`check`] already tied to the repo's release.
 ///
 /// The download is resumable: bytes arrive in `<name>.part`, and a later call continues from
 /// where the last one stopped (an HTTP range request). A finished, still-valid MSI in `dir` is
-/// returned without a download. A size or hash mismatch deletes the file; a network failure
-/// keeps the part for the next try. Files of other releases are removed, but never the helper
-/// copy or the install report.
+/// returned without a download. A size, hash or signature mismatch deletes the file; a network failure
+/// keeps the part for the next try. The verified `.minisig` is kept next to the MSI for the update
+/// helper. Files of other releases are removed, but never the helper copy or the install report.
 pub fn download(
     http: &dyn Http,
     release: &Release,
     dir: &Path,
+    key: &PublicKey,
     progress: &mut dyn FnMut(u64),
 ) -> Result<VerifiedMsi, UpdateError> {
     let io = |e: std::io::Error| UpdateError::Io(e.to_string());
@@ -393,15 +418,18 @@ pub fn download(
     }
     let expected = parse_sha256(&String::from_utf8_lossy(&sha_text), &release.msi.name)
         .ok_or(UpdateError::Malformed)?;
+    let signature = fetch_signature(http, release)?;
 
     let done_name = release.msi.name.clone();
     let part_name = format!("{done_name}.part");
+    let sig_name = release_key::signature_name(&done_name);
     // The helper copy may still be running and the report is waiting for the next start.
     clear_dir_except(
         dir,
         &[
             &done_name,
             &part_name,
+            &sig_name,
             helper::HELPER_EXE,
             helper::REPORT_FILE,
         ],
@@ -414,6 +442,9 @@ pub fn download(
         sha256: expected,
     };
     if msi.path.exists() && reverify(&msi).is_ok() {
+        check_signature(key, &msi.path, &signature, &release.msi.name)?;
+        // The helper checks the signature again, over the bytes it then installs.
+        fs::write(dir.join(&sig_name), &signature).map_err(io)?;
         progress(msi.size);
         return Ok(msi);
     }
@@ -424,8 +455,42 @@ pub fn download(
         }
         return Err(e);
     }
+    check_signature(key, &part, &signature, &release.msi.name)?;
+    fs::write(dir.join(&sig_name), &signature).map_err(io)?;
     fs::rename(&part, &msi.path).map_err(io)?;
     Ok(msi)
+}
+
+/// Fetches the `.minisig` of the release's MSI. 404 is [`UpdateError::MissingSignature`].
+fn fetch_signature(http: &dyn Http, release: &Release) -> Result<String, UpdateError> {
+    let url = release_key::signature_name(&release.msi.url);
+    let mut text = Vec::new();
+    let status = match http.get(&url, 0, release_key::MAX_SIG_BYTES, &mut |chunk| {
+        text.extend_from_slice(chunk);
+        Ok(())
+    }) {
+        Err(HttpError::TooLarge) => return Err(UpdateError::BadSignature),
+        other => other?,
+    };
+    match status {
+        200 => String::from_utf8(text).map_err(|_| UpdateError::BadSignature),
+        404 => Err(UpdateError::MissingSignature),
+        other => Err(UpdateError::Http(other)),
+    }
+}
+
+/// Verifies the file at `path`; a file that fails is deleted.
+fn check_signature(
+    key: &PublicKey,
+    path: &Path,
+    signature: &str,
+    file_name: &str,
+) -> Result<(), UpdateError> {
+    let result = release_key::verify_file(key, path, signature, file_name);
+    if matches!(result, Err(UpdateError::BadSignature)) {
+        let _ = fs::remove_file(path);
+    }
+    result
 }
 
 /// The waits between tries of [`download_with_retry`].
@@ -441,12 +506,13 @@ pub fn download_with_retry(
     http: &dyn Http,
     release: &Release,
     dir: &Path,
+    key: &PublicKey,
     progress: &mut dyn FnMut(u64),
     pause: &dyn Fn(Duration),
 ) -> Result<VerifiedMsi, UpdateError> {
     let mut delays = RETRY_DELAYS.iter();
     loop {
-        match download(http, release, dir, progress) {
+        match download(http, release, dir, key, progress) {
             Err(e) if e.is_transient() => match delays.next() {
                 Some(d) => {
                     tracing::info!(error = ?e, wait_s = d.as_secs(), "update download failed, retrying");

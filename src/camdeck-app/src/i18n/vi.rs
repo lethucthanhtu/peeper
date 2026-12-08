@@ -839,9 +839,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrHash => "Bộ cài tải về không khớp mã kiểm tra nên đã bị xóa.",
         Key::UpdateErrIo => "Không lưu hoặc không mở được bộ cài: {detail}",
         Key::UpdateErrWrongPackage => "Tệp tải về không phải bộ cài Peeper nên đã bị xóa.",
+        Key::UpdateErrMissingSignature => {
+            "Bản phát hành này không có chữ ký nên không được cài. Hãy tải về từ trang phát hành."
+        }
+        Key::UpdateErrBadSignature => {
+            "Chữ ký của bộ cài không hợp lệ nên bộ cài đã bị xóa và không được cài."
+        }
+        Key::UpdateErrNoReleaseKey => {
+            "Bản này không kiểm tra được chữ ký bản phát hành nên không tự cài cập nhật. Hãy tải bản cập nhật từ trang phát hành."
+        }
+        Key::UpdateOpenReleasePage => "Mở trang phát hành",
         Key::UpdateTitle => "Cập nhật Peeper",
         Key::UpdateReady => "Peeper {version} đã sẵn sàng để cài",
-        Key::UpdateVerified => "Gói cài đặt được kiểm tra SHA-256 trước khi chạy.",
+        Key::UpdateVerified => "Gói cài đặt được kiểm tra chữ ký và SHA-256 trước khi chạy.",
         Key::UpdateInstallRestart => "Cài đặt và khởi động lại",
         Key::UpdateLater => "Để sau",
         Key::UpdateSkip => "Bỏ qua phiên bản này",

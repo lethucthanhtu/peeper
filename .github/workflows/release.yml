@@ -6,18 +6,26 @@
 #            Peeper-<version>-android.apk             release APK signed with the owner's keystore
 #                                                     (only when mobile.yml's android-release ran)
 #            Peeper-<version>-ios-unsigned.ipa        unsigned IPA for AltStore, SideStore, Sideloadly
-#            and a "<sha256>  <file name>" .sha256 file next to each of them
+#            a "<sha256>  <file name>" .sha256 file next to each of them, and
+#            a "<file name>.minisig" minisign signature next to each of the artifacts above
+#            (SEC-04, ADR-0057: Peeper verifies the MSI against a public key pinned in the app,
+#            not against a .sha256 that comes from the same release)
 #   release: a normal release (not a draft, not a prerelease), marked latest
 # No store upload of any kind (mobile is sideload only, AGENTS.md). See docs/release.md.
 #
 # Jobs. Only publish holds a write token; every job that compiles code or runs build scripts is read-only.
-#   gate     contents: read    the tagged commit is on main and the tag matches Cargo.toml
+#   gate     contents: read    the tagged commit is on main, the tag matches Cargo.toml and the
+#                              app pins a release public key (update/release_key.rs)
 #   windows  contents: read    builds the MSI, runs the installer smoke test, writes the .sha256
 #   android  contents: read    mobile.yml (workflow_call, release: true): host tests, debug APK,
 #                              optional signed release APK (Environment android-release)
 #   ios      contents: read    ios.yml (workflow_call, release: true): PeeperKit tests, unsigned IPA
-#   publish  contents: write   needs all four; re-checks every hash, then creates the release as a
-#                              draft, uploads every asset and only then publishes it as latest
+#   publish  contents: write   Environment release; needs all four; re-checks every hash, signs
+#                              every artifact with minisign (pinned binary, Environment secret
+#                              MINISIGN_SECRET_KEY, no unsigned release: it fails first) and
+#                              verifies each signature against the public key compiled into the
+#                              app (from gate), then creates the release as a draft, uploads
+#                              every asset and only then publishes it as latest
 # If any build job fails, publish does not run and no release (and no partial latest release) exists.
 # No job in this run restores or saves a cache.
 name: Release
@@ -46,6 +54,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      pubkey: ${{ steps.pubkey.outputs.pubkey }}
     env:
       TAG: ${{ github.ref_name }}
     steps:
@@ -72,6 +81,47 @@ jobs:
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "version '$version' in Cargo.toml is not major.minor.patch" }
           if ($env:TAG -cne "v$version") { throw "tag '$($env:TAG)' does not match Cargo.toml version $version (expected v$version)" }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # The release is verified with a key the app trusts, read from RELEASE_PUBLIC_KEY in
+      # update/release_key.rs and from nothing else (no repository variable), so no release can pass
+      # with a key the app does not trust:
+      # - the tagged commit must pin a valid key, or the run fails here, before anything is built (a
+      #   build with no key would install no update at all);
+      # - the signatures must verify with the key that installed copies trust: the key pinned by the
+      #   newest earlier v* tag on this history when it pins one, otherwise the tagged commit's key.
+      #   During a rotation (ADR-0057) the release that ships the new key is still signed with the old
+      #   key, and that is the key checked here.
+      - name: Read the release public key pinned in the app
+        id: pubkey
+        run: |
+          set -euo pipefail
+          src=src/camdeck-app/src/update/release_key.rs
+          # pinned_key <file content on stdin>: prints the RELEASE_PUBLIC_KEY value, or nothing.
+          pinned_key() {
+            sed -nE 's/^pub const RELEASE_PUBLIC_KEY: &str = "([^"]*)";.*$/\1/p' | head -n 1
+          }
+          valid() { [[ "$1" =~ ^RW[A-Za-z0-9+/]{54}$ ]]; }
+          if [ "$(grep -cE '^pub const RELEASE_PUBLIC_KEY: &str = "[^"]*";' "$src" || true)" -ne 1 ]; then
+            echo "::error title=No release key::expected one 'pub const RELEASE_PUBLIC_KEY: &str = \"...\";' line in $src"
+            exit 1
+          fi
+          key="$(pinned_key < "$src")"
+          if ! valid "$key"; then
+            echo "::error title=No release key::RELEASE_PUBLIC_KEY in $src is empty or not a minisign public key (the 'RW...' line of the .pub file, 56 characters). Peeper would refuse every update, so nothing is released. Put the owner's public key there first (docs/release.md)."
+            exit 1
+          fi
+          prev="$(git tag --list 'v*' --merged "$GITHUB_SHA" --sort=-v:refname | grep -vxF "$TAG" | head -n 1 || true)"
+          trusted="$key"
+          if [ -n "$prev" ]; then
+            old="$( (git show "$prev:$src" 2>/dev/null || true) | pinned_key)"
+            if valid "$old"; then
+              trusted="$old"
+            fi
+          fi
+          if [ "$trusted" != "$key" ]; then
+            echo "::notice title=Key rotation::$TAG pins a new release key; its assets must still be signed with the key pinned by $prev."
+          fi
+          echo "pubkey=$trusted" >> "$GITHUB_OUTPUT"
 
   windows:
     name: build and smoke-test the MSI
@@ -174,9 +224,12 @@ jobs:
     with:
       release: true
 
+  # The Environment `release` holds MINISIGN_SECRET_KEY as an Environment secret and only admits
+  # v* tags, so no other job, branch or workflow can read the signing key (docs/release.md).
   publish:
     name: publish the GitHub release
     needs: [gate, windows, android, ios]
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -184,8 +237,14 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
       VERSION: ${{ needs.gate.outputs.version }}
+      RELEASE_PUBLIC_KEY: ${{ needs.gate.outputs.pubkey }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
+      # Official minisign release from github.com/jedisct1/minisign (its Linux tarball is signed by
+      # the author; the hash was computed from a download and the signature checked with the
+      # author's public key). Bump both together, never one.
+      MINISIGN_VERSION: '0.12'
+      MINISIGN_LINUX_SHA256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
     steps:
       # One folder per artifact: peeper-release-assets (windows), peeper-android-debug,
       # peeper-android-release (only when the signed build ran) and peeper-ios-unsigned.
@@ -224,25 +283,91 @@ jobs:
           add artifacts/peeper-ios-unsigned '*.ipa' "Peeper-${VERSION}-ios-unsigned.ipa"
           ls -l release-assets
 
+      # The runner image has no minisign. The binary comes from the official release, by exact version,
+      # and is only used after its SHA-256 matches the pinned value.
+      - name: Install minisign
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/minisign-dl"
+          mkdir -p "$dl" "$RUNNER_TEMP/bin"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --tlsv1.2 \
+            --output "$dl/minisign.tar.gz" \
+            "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-linux.tar.gz"
+          printf '%s  %s\n' "$MINISIGN_LINUX_SHA256" "$dl/minisign.tar.gz" | sha256sum --check --strict
+          tar -xzf "$dl/minisign.tar.gz" -C "$dl" minisign-linux/x86_64/minisign
+          install -m 755 "$dl/minisign-linux/x86_64/minisign" "$RUNNER_TEMP/bin/minisign"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/minisign" -v
+
+      # Signs every artifact (not the .sha256 files) with the secret key: "<asset name>.minisig" next to
+      # it, default (prehashed) signature, trusted comment "timestamp:<unix time> file:<asset name> Peeper
+      # <version>": the app reads the file:<asset name> token to bind a signature to its file name, so a
+      # signed older MSI cannot be replayed under a new name. MINISIGN_SECRET_KEY is the whole content of
+      # the .key file made with `minisign -G -W` (no password). It is on this step only, never echoed,
+      # and the file it is written to is removed by the next step. With no key the job fails here,
+      # before anything exists on GitHub: there is no unsigned release.
+      - name: Sign the assets with minisign
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MINISIGN_SECRET_KEY//[[:space:]]/}" ]; then
+            echo "::error title=Release not signed::the secret MINISIGN_SECRET_KEY is empty or missing. Releases must be signed (SEC-04, ADR-0057), so nothing was published. Store the content of the minisign .key file (made with minisign -G -W) as that secret of the Environment release (docs/release.md), then re-run this workflow."
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/minisign.key"
+          printf '%s\n' "$MINISIGN_SECRET_KEY" | tr -d '\r' > "$key"
+          if [ "$(head -n 1 "$key" | cut -c1-18)" != "untrusted comment:" ]; then
+            echo "::error title=Release not signed::MINISIGN_SECRET_KEY is not a minisign secret key file (expected the content of the .key file made with minisign -G -W)."
+            exit 1
+          fi
+          cd release-assets
+          for f in *; do
+            case "$f" in *.sha256) continue ;; esac
+            minisign -S -s "$key" -m "$f" -t "timestamp:$(date +%s) file:${f} Peeper ${VERSION}"
+            test -s "$f.minisig" || { echo "::error::minisign wrote no signature for $f"; exit 1; }
+          done
+          ls -l
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/minisign.key"
+
+      # RELEASE_PUBLIC_KEY is the key compiled into Peeper (read by gate from update/release_key.rs).
+      # Checking against it also catches a secret that belongs to another key: a release only passes
+      # when the app that installs it would accept its signature.
       - name: Verify the assets
         working-directory: release-assets
         run: |
           set -euo pipefail
+          if ! [[ "$RELEASE_PUBLIC_KEY" =~ ^RW[A-Za-z0-9+/]{54}$ ]]; then
+            echo "::error title=Release not signed::gate passed no valid release public key."
+            exit 1
+          fi
           for f in "Peeper-${VERSION}-x64.msi" "Peeper-${VERSION}-android-debug.apk" "Peeper-${VERSION}-ios-unsigned.ipa"; do
             test -s "$f" || { echo "::error::missing $f"; exit 1; }
           done
-          n=0
           for sum in *.sha256; do
             sha256sum --check --strict "$sum"
+          done
+          # Every artifact has exactly one .sha256 and one .minisig, and nothing else is in the folder.
+          n=0
+          for f in *; do
+            case "$f" in *.sha256 | *.minisig) continue ;; esac
+            test -s "$f.sha256" || { echo "::error::missing $f.sha256"; exit 1; }
+            test -s "$f.minisig" || { echo "::error::missing $f.minisig"; exit 1; }
+            minisign -Vm "$f" -P "$RELEASE_PUBLIC_KEY"
             n=$((n + 1))
           done
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq $((n * 2))
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq $((n * 3))
 
       # The release stays a draft until every asset is attached, so Peeper (which ignores drafts and
       # prereleases) never sees a release without its .sha256, and no half-filled release is ever
       # latest. --verify-tag refuses to create a tag. A re-run reuses a draft left by a failed run.
       # A release that is already published (for example by scripts/release.ps1) keeps its assets;
-      # only assets it does not have yet are added.
+      # only assets it does not have yet are added. A .minisig is never added next to an asset that was
+      # kept: it would be a signature of this run's file, not of the kept one.
       - name: Create the release
         run: |
           set -euo pipefail
@@ -261,6 +386,8 @@ jobs:
               name="$(basename "$f")"
               if grep -qxF "$name" <<< "$have"; then
                 echo "::notice title=Asset kept::$name is already on the published release; not replaced."
+              elif [ "${name%.minisig}" != "$name" ] && grep -qxF "${name%.minisig}" <<< "$have"; then
+                echo "::warning title=Signature skipped::${name%.minisig} is already on the published release without $name, and this run's signature belongs to a different file. Sign the kept file by hand and upload the signature."
               else
                 gh release upload "$TAG" "$f"
               fi

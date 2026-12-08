@@ -195,9 +195,37 @@ Out of scope:
   known limit of those protocols (see the threat model).
 - Reports from automated scanners with no shown impact.
 
-Known limit, already tracked: update installers are checked against a SHA-256 file from the same
-GitHub release, but their signature is not verified yet. Someone who can publish a release can
-ship code to every install. See gap 1 in the [threat model](docs/security/threat-model.md).
+Known limit: the update signature is only as safe as the release signing key. Someone who can read
+the GitHub secret that holds it, or who can change the release workflow, can sign code for every
+install. See [ADR-0057](docs/adr/0057-pinned-release-signature.md) and gap 2 in the
+[threat model](docs/security/threat-model.md).
+
+## Verify a release
+
+Once the maintainer's key is in place, every file on a release is signed with the owner's minisign
+key, and Peeper checks that signature itself before it installs an update. Until then the key
+below still reads `<OWNER_PUBLIC_KEY>`: releases carry no signature, and Peeper installs no update
+by itself (it sends you to the release page instead). To check a download by hand, install [minisign](https://jedisct1.github.io/minisign/),
+put the file and its `.minisig` file in one folder, and run:
+
+```
+minisign -Vm Peeper-<version>-x64.msi -P <OWNER_PUBLIC_KEY>
+```
+
+`<OWNER_PUBLIC_KEY>` is the owner's public key, one line that starts with `RW`:
+
+```
+<OWNER_PUBLIC_KEY>
+```
+
+Use the key from this file on the default branch, not a key copied from the release page. While
+it still reads `<OWNER_PUBLIC_KEY>`, there is no key to check against yet. When
+minisign says `Signature and comment signature verified`, it prints the trusted comment. It must
+contain `file:<name>` with the exact name of the file you downloaded, for example
+`file:Peeper-<version>-x64.msi`. If the name differs, do not run the file.
+
+The `.sha256` files only show that a download is complete and not damaged. They sit on the same
+release as the file, so they do not prove who made it. Only the signature does.
 
 ## Supported versions
 
@@ -214,5 +242,6 @@ latest release (Peeper checks for updates itself unless you turned that off).
 - [ADR-0007](docs/adr/0007-secret-storage-keyring.md) – secret storage.
 - [ADR-0012](docs/adr/0012-tls-in-ezviz-bridge.md) – TLS only in bridges.
 - [ADR-0055](docs/adr/0055-governance-gates.md) – automated security checks.
+- [ADR-0057](docs/adr/0057-pinned-release-signature.md) – signed releases (minisign).
 - [docs/security/threat-model.md](docs/security/threat-model.md) – threats and open gaps.
 - [PRIVACY.md](PRIVACY.md) – what Peeper stores and sends.

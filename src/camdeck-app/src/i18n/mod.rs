@@ -839,6 +839,10 @@ define_keys! {
     UpdateErrHash,
     UpdateErrIo,
     UpdateErrWrongPackage,
+    UpdateErrMissingSignature,
+    UpdateErrBadSignature,
+    UpdateErrNoReleaseKey,
+    UpdateOpenReleasePage,
     UpdateTitle,
     UpdateReady,
     UpdateVerified,
@@ -1971,6 +1975,9 @@ pub fn update_failed(e: &crate::update::UpdateError) -> String {
         E::SizeMismatch => t(Key::UpdateErrSize).to_owned(),
         E::HashMismatch => t(Key::UpdateErrHash).to_owned(),
         E::WrongPackage => t(Key::UpdateErrWrongPackage).to_owned(),
+        E::MissingSignature => t(Key::UpdateErrMissingSignature).to_owned(),
+        E::BadSignature => t(Key::UpdateErrBadSignature).to_owned(),
+        E::NoReleaseKey => t(Key::UpdateErrNoReleaseKey).to_owned(),
         E::Io(detail) => fmt1(current(), Key::UpdateErrIo, "{detail}", detail),
     };
     fmt1(current(), Key::UpdateFailed, "{reason}", &reason)
