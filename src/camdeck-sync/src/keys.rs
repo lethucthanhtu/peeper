@@ -961,13 +961,40 @@ impl<'a> KeyService<'a> {
         let next = bundle.rotated(epoch, rec_auth)?;
         let mut commit = self.rotation(&bundle, &next, &remaining, Some(&recipient))?;
         commit.remove = Some(id.clone());
-        self.dir.commit(epoch, commit)?;
+        self.commit_recovery(epoch, commit, &recipient)?;
         if *id == self.me {
             self.forget_local();
         } else {
-            self.save_bundle(&next, &bundle.account.public())?;
+            self.keep_local(&next, &bundle.account.public());
         }
         Ok(code)
+    }
+
+    /// Commit a rotation that replaces the recovery recipient. Once it landed the old code no
+    /// longer works, so a lost reply counts as success when the directory already holds our new
+    /// recipient (its key is fresh, so no one else can have put it there).
+    fn commit_recovery(
+        &self,
+        epoch: u64,
+        commit: Commit,
+        recipient: &RecoveryRecipient,
+    ) -> Result<(), KeyError> {
+        match self.dir.commit(epoch, commit) {
+            Ok(_) => Ok(()),
+            Err(DirError::Network) if matches!(self.dir.recovery(), Ok(Some((r, _))) if &r == recipient) => {
+                Ok(())
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Save the bundle after a recovery rotation landed. A failed save is not an error: the new
+    /// recovery code must still reach the user. The stale local copy is dropped and
+    /// [`KeyService::state`] restores the bundle from this device's wrap in the directory.
+    fn keep_local(&self, next: &Bundle, signer: &DevicePublic) {
+        if self.save_bundle(next, signer).is_err() {
+            self.forget_local();
+        }
     }
 
     /// A fresh recovery code and its recipient, with the next recipient id.
@@ -993,8 +1020,8 @@ impl<'a> KeyService<'a> {
         let next = bundle.rotated(epoch, rec_auth)?;
         let devices = self.dir.devices()?;
         let commit = self.rotation(&bundle, &next, &devices, Some(&recipient))?;
-        self.dir.commit(epoch, commit)?;
-        self.save_bundle(&next, &bundle.account.public())?;
+        self.commit_recovery(epoch, commit, &recipient)?;
+        self.keep_local(&next, &bundle.account.public());
         Ok(code)
     }
 
@@ -1868,6 +1895,65 @@ mod tests {
         assert_eq!(a.state().unwrap(), KeyState::Ready);
         // No recovery code was shown, so the user makes a new one.
         assert!(a.regenerate_recovery(KdfParams::FLOOR).is_ok());
+    }
+
+    #[test]
+    fn regenerate_still_returns_the_new_code_when_the_local_save_fails() {
+        // The commit already made the old code useless, so the new one must not be lost.
+        let (dir, store) = (MemoryDirectory::new(), MemoryKeyStore::new());
+        let a = svc(&dir, &store, "a");
+        setup_a(&a);
+        store.fail_name(KEYRING_NAME);
+        let code = a.regenerate_recovery(KdfParams::FLOOR).unwrap();
+        store.fail_name("");
+        assert_eq!(a.state().unwrap(), KeyState::Ready);
+        assert_eq!(bundle_of(&store).epoch, dir.epoch().unwrap());
+        let store_d = MemoryKeyStore::new();
+        svc(&dir, &store_d, "d").recover(&code).unwrap();
+    }
+
+    #[test]
+    fn remove_still_returns_the_new_code_when_the_local_save_fails() {
+        let (dir, store_a, store_b, _) = three();
+        let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
+        setup_a(&a);
+        pair(&a, &b);
+        store_a.fail_name(KEYRING_NAME);
+        let code = a.remove_device(&id("b"), KdfParams::FLOOR).unwrap();
+        store_a.fail_name("");
+        assert_eq!(a.state().unwrap(), KeyState::Ready);
+        assert_eq!(bundle_of(&store_a).epoch, dir.epoch().unwrap());
+        let store_d = MemoryKeyStore::new();
+        svc(&dir, &store_d, "d").recover(&code).unwrap();
+    }
+
+    #[test]
+    fn a_lost_commit_reply_still_returns_the_new_code() {
+        let (dir, store_a, store_b, _) = three();
+        let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
+        setup_a(&a);
+        pair(&a, &b);
+        dir.lose_next_commit_reply();
+        let code = a.regenerate_recovery(KdfParams::FLOOR).unwrap();
+        dir.lose_next_commit_reply();
+        let code2 = a.remove_device(&id("b"), KdfParams::FLOOR).unwrap();
+        assert_eq!(a.state().unwrap(), KeyState::Ready);
+        let store_d = MemoryKeyStore::new();
+        let d = svc(&dir, &store_d, "d");
+        assert!(d.recover(&code).is_err());
+        d.recover(&code2).unwrap();
+    }
+
+    #[test]
+    fn a_commit_that_did_not_land_still_fails() {
+        let (dir, store) = (MemoryDirectory::new(), MemoryKeyStore::new());
+        let a = svc(&dir, &store, "a");
+        setup_a(&a);
+        dir.bump_epoch_before_next_commit();
+        assert_eq!(
+            a.regenerate_recovery(KdfParams::FLOOR).err(),
+            Some(KeyError::Dir(DirError::Conflict))
+        );
     }
 
     #[test]

@@ -35,6 +35,7 @@ struct DirState {
     calls: usize,
     failing: bool,
     bump_next: bool,
+    lose_reply: bool,
 }
 
 impl DirState {
@@ -85,6 +86,11 @@ impl MemoryDirectory {
     /// Model another writer: the next `commit` finds the epoch already moved on.
     pub fn bump_epoch_before_next_commit(&self) {
         self.raw().bump_next = true;
+    }
+
+    /// Model a lost reply: the next successful `commit` is applied but answers `Network`.
+    pub fn lose_next_commit_reply(&self) {
+        self.raw().lose_reply = true;
     }
 
     /// Store a wrap without any check, to model a lying or replaying directory.
@@ -174,6 +180,9 @@ impl KeyDirectory for MemoryDirectory {
             s.recovery = Some(r);
         }
         s.epoch += 1;
+        if std::mem::take(&mut s.lose_reply) {
+            return Err(DirError::Network);
+        }
         Ok(s.epoch)
     }
 
