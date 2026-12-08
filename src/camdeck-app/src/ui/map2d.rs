@@ -334,9 +334,10 @@ pub fn show(
         return msgs;
     }
 
-    // 5. 2D Sketch Map Canvas (fills remaining central space above the 24 px footer)
+    // 5. 2D Sketch Map Canvas (fills remaining central space above the rename error slot + footer)
+    let rename_err_h = if mem.renaming.is_some() { 26.0 } else { 0.0 };
     let footer_h = 26.0;
-    let canvas_h = (ui.available_height() - footer_h - space::SM).max(220.0);
+    let canvas_h = (ui.available_height() - rename_err_h - footer_h - space::SM).max(220.0);
     let canvas_w = ui.available_width().max(260.0);
     let (canvas_rect, _canvas_resp) =
         ui.allocate_exact_size(Vec2::new(canvas_w, canvas_h), Sense::hover());
@@ -413,12 +414,16 @@ pub fn show(
         .map(|s| (s.id.as_str(), (s.name.as_str(), s.cameras.len())))
         .collect();
 
+    // Render areas and camera markers inside a detached child Ui bound to `canvas_rect` so
+    // positioned child widgets (inline rename, Edit icon) never rewind the parent `ui` cursor.
+    let mut canvas_ui = ui.new_child(egui::UiBuilder::new().max_rect(canvas_rect));
+
     // Render area regions (background, title bar, drag-to-move, inline rename, resize handle).
     for area in &live_areas {
         let (area_name, cam_count) = area_info.get(area.id.as_str()).copied().unwrap_or(("", 0));
         let is_drop_target = dragging_cam_target.as_deref() == Some(area.id.as_str());
         show_area_region(
-            ui,
+            &mut canvas_ui,
             state,
             xform,
             area,
@@ -443,7 +448,7 @@ pub fn show(
             .as_deref()
             .and_then(|aid| area_names.get(aid).copied());
         show_camera_marker(
-            ui,
+            &mut canvas_ui,
             xform,
             &live_areas,
             &area_names,
@@ -455,6 +460,37 @@ pub fn show(
             mem,
             &mut msgs,
         );
+    }
+
+    // 5b. Inline-rename validation error strip (real label + assertive live region, outside the
+    // canvas so camera markers can never cover it).
+    if let Some(ren) = &mem.renaming {
+        ui.add_space(space::XS);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S6;
+            if let Some(err) = ren.error {
+                icons::glyph(ui, Icon::Warning, 14.0, pal.danger);
+                let err_lbl = ui.label(
+                    RichText::new(name_error_text(err))
+                        .font(theme::font(text::BODY_SM))
+                        .color(pal.danger),
+                );
+                ui.ctx().accesskit_node_builder(err_lbl.id, |node| {
+                    node.set_live(Live::Assertive);
+                });
+            } else {
+                // Keep the assertive live region mounted while inline rename is open so screen
+                // readers announce the first validation error immediately when text appears.
+                let placeholder = ui.label(
+                    RichText::new("")
+                        .font(theme::font(text::BODY_SM))
+                        .color(pal.danger),
+                );
+                ui.ctx().accesskit_node_builder(placeholder.id, |node| {
+                    node.set_live(Live::Assertive);
+                });
+            }
+        });
     }
 
     // 6. Calm footer: keyboard guide + polite live status / drag hint.
@@ -1257,16 +1293,6 @@ fn show_inline_rename(
             }
         });
     });
-    if let Some(err) = ren.error {
-        let err_pos = Pos2::new(header_rect.left() + space::MD, header_rect.bottom() + 2.0);
-        ui.painter().text(
-            err_pos,
-            egui::Align2::LEFT_TOP,
-            name_error_text(err),
-            theme::font(text::CAPTION),
-            pal.danger,
-        );
-    }
     if keep {
         mem.renaming = Some(ren);
     }

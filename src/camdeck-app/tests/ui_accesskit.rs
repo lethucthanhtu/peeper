@@ -6257,3 +6257,80 @@ fn map2d_arrow_keys_keep_focus_locked_across_repeated_moves() {
         "marker must retain keyboard focus after second ArrowRight"
     );
 }
+
+#[test]
+fn map2d_inline_rename_error_uses_assertive_live_label_outside_canvas() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![
+        Area {
+            id: "area:garden".into(),
+            name: "Garden".into(),
+            cameras: vec![DeviceId::lan("garden-1")],
+            map_rect: None,
+        },
+        Area {
+            id: "area:front".into(),
+            name: "Front".into(),
+            cameras: vec![],
+            map_rect: None,
+        },
+    ];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Open inline rename on Front via F2 and submit duplicate name "Garden".
+    let front_label = i18n::map_area_a11y("Front", 0);
+    let g1_rect = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Garden 1, ")
+        })
+        .expect("Garden 1 visible")
+        .rect();
+    harness
+        .get_by_role_and_label(Role::Button, &front_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::F2);
+    harness.run();
+    let ren = harness.get_by_role_and_label(Role::TextInput, "Rename area: Front");
+    ren.focus();
+    ren.set_text_value_accesskit("Garden");
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+
+    let err = harness.get_by_label(i18n::t(Key::AreasNameDuplicate));
+    assert_eq!(
+        err.accesskit_node().live(),
+        Live::Assertive,
+        "inline rename validation error must be an assertive live region"
+    );
+    let g1_live = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Garden 1, ")
+        })
+        .expect("Garden 1 visible")
+        .rect();
+    assert!(
+        !err.rect().intersects(g1_live) && err.rect().top() > g1_live.bottom(),
+        "inline rename error {:?} must sit below canvas marker {:?} (before={:?})",
+        err.rect(),
+        g1_live,
+        g1_rect
+    );
+}
