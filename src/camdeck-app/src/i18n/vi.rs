@@ -1278,8 +1278,22 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapStatusRenamedArea => "Đã đổi tên khu vực thành {area}",
         Key::SidebarAreaMap => "Sơ đồ khu vực",
         Key::SyncAccount => "Tài khoản Peeper",
-        Key::SyncAccountHint => "Đăng nhập bằng Google để kết nối máy này với tài khoản Peeper.",
-        Key::SyncUnavailableHint => "Phiên bản này chưa có đăng nhập. Mọi thứ vẫn ở trên máy này.",
+        Key::SyncAccountHint => {
+            "Tuỳ chọn. Đăng nhập bằng Google để kết nối máy này với tài khoản Peeper."
+        }
+        Key::SyncLocalMode => "Chế độ trên máy",
+        Key::SyncLocalModeHint => "Dữ liệu của bạn ở lại trên thiết bị này. Không cần tài khoản.",
+        Key::SyncCloudOffTitle => "Tắt hoàn toàn đồng bộ đám mây",
+        Key::SyncCloudOffHint => {
+            "Ẩn đăng nhập và không bao giờ kết nối dịch vụ đồng bộ. Mọi thứ vẫn ở trên máy này."
+        }
+        Key::SyncSignOutAsk => {
+            "Đăng xuất tài khoản Peeper khỏi máy này? Camera, bố cục và cài đặt vẫn ở lại trên máy."
+        }
+        Key::SyncForgetData => "Đồng thời xoá dữ liệu đồng bộ trên thiết bị này",
+        Key::SyncForgetDataHint => {
+            "Xoá khoá đồng bộ của máy này. Để kết nối lại, bạn cần thiết bị khác duyệt hoặc mã khôi phục."
+        }
         Key::SyncSignInGoogle => "Đăng nhập bằng Google",
         Key::SyncSignInBrowserHint => {
             "Mở trình duyệt của bạn. Peeper không bao giờ thấy mật khẩu Google của bạn."
@@ -1289,8 +1303,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncSignOut => "Đăng xuất",
         Key::SyncNow => "Đồng bộ ngay",
         Key::SyncRetry => "Thử lại",
-        Key::SyncStatusUnavailable => "Chưa có",
-        Key::SyncStatusSignedOut => "Chưa đăng nhập",
+        Key::SyncStatusUnavailable => "Chế độ trên máy",
+        Key::SyncStatusSignedOut => "Chế độ trên máy",
         Key::SyncStatusSigningIn => "Đang đăng nhập…",
         Key::SyncStatusSyncing => "Đang đồng bộ…",
         Key::SyncStatusUpToDate => "Đã cập nhật",

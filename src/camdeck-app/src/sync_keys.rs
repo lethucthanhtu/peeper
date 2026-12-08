@@ -16,7 +16,7 @@ use std::sync::Arc;
 use camdeck_core::ids::CredentialRef;
 use camdeck_core::secret::{MAX_SECRET_BYTES, SecretError, SecretStore, SecretString};
 use camdeck_sync::keys::{
-    DeviceId, DirError, KeyDirectory, KeyError, KeyService, KeyState, LocalKeyStore,
+    self, DeviceId, DirError, KeyDirectory, KeyError, KeyService, KeyState, LocalKeyStore,
 };
 use camdeck_sync::{CryptoError, KdfParams, RecoveryCode};
 use secrecy::ExposeSecret as _;
@@ -281,6 +281,21 @@ impl SyncKeys for DirectoryKeys {
             svc.forget_local();
         }
     }
+
+    fn forget_all_local(&self) {
+        // Not through `service()`: that would make a device id just to delete it.
+        for name in [
+            DEVICE_ID_NAME,
+            keys::KEYRING_NAME,
+            keys::DEVICE_SECRET_NAME,
+            keys::ACCOUNT_PIN_NAME,
+            keys::PAIR_NONCE_NAME,
+            keys::PAIR_APPROVER_NAME,
+            keys::PAIR_CONFIRMED_NAME,
+        ] {
+            self.store.delete(name);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -344,6 +359,53 @@ mod tests {
             .find(|d| !d.this_device)
             .map(|d| d.id.clone())
             .unwrap()
+    }
+
+    #[test]
+    fn forget_all_local_deletes_every_sync_entry_without_touching_the_network() {
+        let dir = Arc::new(MemoryDirectory::new());
+        let secrets = Arc::new(InMemorySecretStore::new());
+        let dk = DirectoryKeys::new(
+            dir.clone(),
+            Arc::new(SecretStoreKeys::new(secrets.clone())),
+            "desk".into(),
+            KdfParams::FLOOR,
+        );
+        assert!(matches!(
+            dk.prepare(&account()),
+            Ok(KeyOutcome::NewRecovery(_))
+        ));
+        let names = [
+            DEVICE_ID_NAME,
+            keys::KEYRING_NAME,
+            keys::DEVICE_SECRET_NAME,
+            keys::ACCOUNT_PIN_NAME,
+        ];
+        let held = |name: &str| {
+            secrets
+                .get(&CredentialRef::new(format!("{REF_PREFIX}{name}")))
+                .is_ok()
+        };
+        assert!(names.iter().all(|n| held(n)), "the account left entries");
+
+        dk.forget_all_local();
+        assert!(
+            ![
+                DEVICE_ID_NAME,
+                keys::KEYRING_NAME,
+                keys::DEVICE_SECRET_NAME,
+                keys::ACCOUNT_PIN_NAME,
+                keys::PAIR_NONCE_NAME,
+                keys::PAIR_APPROVER_NAME,
+                keys::PAIR_CONFIRMED_NAME,
+            ]
+            .iter()
+            .any(|n| held(n)),
+            "everything under camdeck-sync/ is gone"
+        );
+        // Doing it again, with nothing left, is fine and creates nothing.
+        dk.forget_all_local();
+        assert!(!held(DEVICE_ID_NAME));
     }
 
     #[test]

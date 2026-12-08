@@ -1,9 +1,14 @@
 //! UI: the "Peeper account" group of Settings > Accounts & bridges (ADR-0061).
 //!
-//! Signed out it is one "Sign in with Google" button that opens the system browser; while the
-//! browser is open it says so and offers Cancel. Signed in it shows who, what the account holds, a
-//! quiet "Sync now" and, after a failure, the reason with Try again. Sync itself runs by itself after sign-in and on start. Every string goes
-//! through [`crate::i18n`]; the status is a polite live region so a screen reader hears it change.
+//! Without an account the group says "Local mode": the data stays on this device and no account is
+//! needed. Where the build has a sync backend, "Sign in with Google" is an optional, quiet action
+//! under that text; it opens the system browser, and while the browser is open the group says so and
+//! offers Cancel. "Turn off cloud sync completely" (signed out only) hides sign-in and keeps the
+//! client from ever calling the backend. Signed in it shows who, what the account holds, a quiet
+//! "Sync now" and, after a failure, the reason with Try again; "Sign out" asks first and can also
+//! forget the sync data on this PC. Sync itself runs by itself after sign-in and on start. Every
+//! string goes through [`crate::i18n`]; the status is a polite live region so a screen reader hears
+//! it change.
 //!
 //! The account keys (ADR-0051, decision A) need the user only at a few moments: the recovery code
 //! is shown once on the first device and must be confirmed as saved; a new device shows a code to
@@ -31,6 +36,10 @@ pub struct SyncForm {
     confirm_remove: Option<String>,
     /// "Make a new code" waits for an answer.
     confirm_regenerate: bool,
+    /// "Sign out" waits for an answer.
+    confirm_sign_out: bool,
+    /// "Also forget sync data on this device" is ticked in the sign-out question.
+    forget_data: bool,
     /// Focus Cancel on the next frame, when a confirmation has just opened.
     focus_cancel: bool,
     /// The recovery code could not be copied safely; the card says so.
@@ -43,6 +52,7 @@ impl std::fmt::Debug for SyncForm {
             .field("recovery", &"<redacted>")
             .field("confirm_remove", &self.confirm_remove)
             .field("confirm_regenerate", &self.confirm_regenerate)
+            .field("confirm_sign_out", &self.confirm_sign_out)
             .field("copy_failed", &self.copy_failed)
             .finish()
     }
@@ -66,15 +76,34 @@ impl SyncForm {
     }
 
     fn ask_remove(&mut self, id: &str) {
+        self.close_questions();
         self.confirm_remove = Some(id.to_owned());
-        self.confirm_regenerate = false;
         self.focus_cancel = true;
     }
 
     fn ask_regenerate(&mut self) {
+        self.close_questions();
         self.confirm_regenerate = true;
-        self.confirm_remove = None;
         self.focus_cancel = true;
+    }
+
+    /// Opens the sign-out question with the "forget" box unticked: forgetting is never the default.
+    fn ask_sign_out(&mut self) {
+        self.close_questions();
+        self.confirm_sign_out = true;
+        self.focus_cancel = true;
+    }
+
+    /// Closes the sign-out question and unticks its box.
+    fn close_sign_out(&mut self) {
+        self.confirm_sign_out = false;
+        self.forget_data = false;
+    }
+
+    fn close_questions(&mut self) {
+        self.confirm_remove = None;
+        self.confirm_regenerate = false;
+        self.close_sign_out();
     }
 }
 
@@ -151,28 +180,63 @@ fn status(ui: &mut egui::Ui, state: &AppState) {
 pub fn show(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let sync = &state.sync;
-    theme::settings_group(ui, |ui| {
-        if !sync.available {
-            theme::settings_row(
-                ui,
-                i18n::t(Key::SyncAccount),
-                Some(i18n::t(Key::SyncUnavailableHint)),
-                |ui| status(ui, state),
-            );
-            return;
+    theme::settings_group(ui, |ui| match &sync.account {
+        Some(account) if sync.available => {
+            theme::settings_row(ui, i18n::t(Key::SyncAccount), None, |ui| status(ui, state));
+            signed_in(ui, state, form, &account.email, &mut msgs);
         }
-        theme::settings_row(
-            ui,
-            i18n::t(Key::SyncAccount),
-            Some(i18n::t(Key::SyncAccountHint)),
-            |ui| status(ui, state),
-        );
-        match &sync.account {
-            None => sign_in_form(ui, state, &mut msgs),
-            Some(account) => signed_in(ui, state, form, &account.email, &mut msgs),
+        _ => {
+            form.close_sign_out();
+            local_mode(ui, state, &mut msgs);
         }
     });
     msgs
+}
+
+/// No account: "Local mode", the default and fully featured way to use Peeper. Sign-in is an
+/// optional extra where the build has a sync backend, and the switch below it turns cloud sync off
+/// for good. A build without a backend shows the text alone, with nothing to turn on or off.
+fn local_mode(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+    let sync = &state.sync;
+    let cloud_off = state.settings.cloud_off;
+    // Local mode is a calm state, not a status: the dot only appears while something is going on
+    // (the browser is open, a sign-in failed).
+    let quiet = cloud_off
+        || matches!(
+            sync.indicator().1,
+            SyncStatusText::Unavailable | SyncStatusText::SignedOut
+        );
+    theme::settings_row(
+        ui,
+        i18n::t(Key::SyncLocalMode),
+        Some(i18n::t(Key::SyncLocalModeHint)),
+        |ui| {
+            if !quiet {
+                status(ui, state);
+            }
+        },
+    );
+    if !sync.available {
+        return;
+    }
+    if !cloud_off {
+        sign_in_form(ui, state, msgs);
+    }
+    theme::settings_divider(ui);
+    // The switch waits while a sign-in is running; the state refuses it then too.
+    ui.add_enabled_ui(!sync.busy(), |ui| {
+        let mut off = cloud_off;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SyncCloudOffTitle),
+            Some(i18n::t(Key::SyncCloudOffHint)),
+            &mut off,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetCloudOff(off));
+        }
+    });
 }
 
 fn field(ui: &mut egui::Ui, label: &str, buf: &mut String) -> egui::Response {
@@ -221,6 +285,8 @@ fn sign_in_form(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
         theme::error_alert(ui, error_text(e));
         ui.add_space(space::SM);
     }
+    hint(ui, i18n::t(Key::SyncAccountHint));
+    ui.add_space(space::SM);
     if google_button(ui, !state.sync.busy()).clicked() {
         msgs.push(Msg::SyncSignIn);
     }
@@ -335,19 +401,38 @@ fn signed_in(
     let sync = &state.sync;
     theme::settings_divider(ui);
     theme::settings_row(ui, &i18n::sync_signed_in_as(email), None, |ui| {
-        if theme::icon_text_button(
-            ui,
-            theme::ButtonKind::Secondary,
-            None,
-            i18n::t(Key::SyncSignOut),
-            true,
-            true,
-        )
-        .clicked()
+        // While the question is open it carries the only "Sign out" button.
+        if !form.confirm_sign_out
+            && theme::icon_text_button(
+                ui,
+                theme::ButtonKind::Secondary,
+                None,
+                i18n::t(Key::SyncSignOut),
+                true,
+                true,
+            )
+            .clicked()
         {
-            msgs.push(Msg::SyncSignOut);
+            form.ask_sign_out();
         }
     });
+    if form.confirm_sign_out {
+        match confirm(
+            ui,
+            &mut form.focus_cancel,
+            i18n::t(Key::SyncSignOutAsk),
+            i18n::t(Key::SyncSignOut),
+            |ui| forget_box(ui, &mut form.forget_data),
+        ) {
+            Some(true) => {
+                let forget_data = form.forget_data;
+                form.close_sign_out();
+                msgs.push(Msg::SyncSignOut { forget_data });
+            }
+            Some(false) => form.close_sign_out(),
+            None => {}
+        }
+    }
     if let Some(preview) = sync.preview {
         theme::settings_divider(ui);
         theme::settings_row(
@@ -711,9 +796,10 @@ fn devices(
         if form.confirm_remove.as_deref() == Some(device.id.as_str()) {
             match confirm(
                 ui,
-                form,
+                &mut form.focus_cancel,
                 &i18n::sync_remove_ask(&device.name),
                 i18n::t(Key::SyncRemoveDevice),
+                |_| {},
             ) {
                 Some(true) => {
                     form.confirm_remove = None;
@@ -747,9 +833,10 @@ fn devices(
     if form.confirm_regenerate {
         match confirm(
             ui,
-            form,
+            &mut form.focus_cancel,
             i18n::t(Key::SyncRegenerateAsk),
             i18n::t(Key::SyncRegenerateConfirm),
+            |_| {},
         ) {
             Some(true) => {
                 form.confirm_regenerate = false;
@@ -805,8 +892,15 @@ fn device_notice(ui: &mut egui::Ui, notice: &DeviceNotice, msgs: &mut Vec<Msg>) 
 }
 
 /// An inline "are you sure" with Cancel first in Tab order and focused when it opens, so Enter is
-/// the safe answer (UI DNA §3.7). `Some(true)` confirms, `Some(false)` cancels.
-fn confirm(ui: &mut egui::Ui, form: &mut SyncForm, question: &str, yes: &str) -> Option<bool> {
+/// the safe answer (UI DNA §3.7). `extra` draws what belongs to the question between the words and
+/// the buttons. `Some(true)` confirms, `Some(false)` cancels.
+fn confirm(
+    ui: &mut egui::Ui,
+    focus_cancel: &mut bool,
+    question: &str,
+    yes: &str,
+    extra: impl FnOnce(&mut egui::Ui),
+) -> Option<bool> {
     let p = theme::palette();
     let mut answer = None;
     ui.add_space(space::SM);
@@ -820,12 +914,13 @@ fn confirm(ui: &mut egui::Ui, form: &mut SyncForm, question: &str, yes: &str) ->
     );
     polite(ui, &q);
     ui.add_space(space::SM);
+    extra(ui);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = space::SM;
         let cancel =
             theme::add_button(ui, theme::ButtonKind::Secondary, i18n::t(Key::Cancel), true);
         describe(ui, &cancel, question);
-        if std::mem::take(&mut form.focus_cancel) {
+        if std::mem::take(focus_cancel) {
             cancel.request_focus();
         }
         if cancel.clicked() {
@@ -839,6 +934,24 @@ fn confirm(ui: &mut egui::Ui, form: &mut SyncForm, question: &str, yes: &str) ->
     });
     ui.add_space(space::SM);
     answer
+}
+
+/// "Also forget sync data on this device": a checkbox (role and label for a screen reader) with
+/// the consequence in words under it. Unticked when the question opens.
+fn forget_box(ui: &mut egui::Ui, forget: &mut bool) {
+    let p = theme::palette();
+    let label = i18n::t(Key::SyncForgetData);
+    let hint_words = i18n::t(Key::SyncForgetDataHint);
+    let resp = ui.add(egui::Checkbox::new(
+        forget,
+        RichText::new(label)
+            .font(theme::font(text::BODY_SM))
+            .color(p.text),
+    ));
+    describe(ui, &resp, hint_words);
+    ui.add_space(space::XS);
+    hint(ui, hint_words);
+    ui.add_space(space::SM);
 }
 
 #[cfg(test)]
@@ -885,6 +998,26 @@ mod tests {
         f.ask_remove("d2");
         assert!(!f.confirm_regenerate);
         assert!(f.focus_cancel, "Cancel gets the focus");
+        f.ask_sign_out();
+        assert!(f.confirm_sign_out);
+        assert_eq!(f.confirm_remove, None);
+        f.ask_regenerate();
+        assert!(!f.confirm_sign_out);
+    }
+
+    #[test]
+    fn the_forget_box_starts_unticked_and_closing_the_question_unticks_it() {
+        let mut f = SyncForm::default();
+        f.ask_sign_out();
+        assert!(!f.forget_data, "forgetting is never the default");
+        f.forget_data = true;
+        f.close_sign_out();
+        assert!(!f.forget_data && !f.confirm_sign_out);
+        f.ask_sign_out();
+        assert!(
+            !f.forget_data,
+            "a new question does not remember the last tick"
+        );
     }
 
     #[test]
