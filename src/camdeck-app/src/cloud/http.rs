@@ -18,6 +18,11 @@ impl Method {
     }
 }
 
+/// The Postgres schema that holds Peeper's tables and RPCs (ADR-0051). Peeper may share a
+/// Supabase project with other apps, so every PostgREST call names this schema with a profile
+/// header instead of falling back to the project's default schema.
+pub const DB_SCHEMA: &str = "peeper";
+
 /// One request to the sync backend. `path_and_query` starts with `/`; the host comes from the
 /// config the client was built with, so a request cannot go anywhere else.
 #[derive(Clone)]
@@ -58,6 +63,27 @@ impl ApiRequest {
             headers: Vec::new(),
             body: Some(body),
         }
+    }
+
+    /// A PostgREST read of `path_and_query` (relative to `/rest/v1/`) in [`DB_SCHEMA`].
+    pub fn rest_get(path_and_query: &str) -> ApiRequest {
+        ApiRequest::get(format!("/rest/v1/{path_and_query}")).profile()
+    }
+
+    /// A call of the PostgREST RPC `name` in [`DB_SCHEMA`] with the JSON arguments `body`.
+    pub fn rpc(name: &str, body: String) -> ApiRequest {
+        ApiRequest::post(format!("/rest/v1/rpc/{name}"), body).profile()
+    }
+
+    /// Names [`DB_SCHEMA`] for PostgREST: `Accept-Profile` on reads, `Content-Profile` on
+    /// writes and RPC calls.
+    fn profile(mut self) -> ApiRequest {
+        let name = match self.method {
+            Method::Get => "Accept-Profile",
+            Method::Post => "Content-Profile",
+        };
+        self.headers.push((name, DB_SCHEMA.to_owned()));
+        self
     }
 
     pub fn bearer(mut self, token: &str) -> ApiRequest {
@@ -136,5 +162,28 @@ mod tests {
             body: "{\"access_token\":\"x-secret\"}".into(),
         };
         assert!(!format!("{res:?}").contains("secret"));
+    }
+
+    #[test]
+    fn postgrest_requests_name_the_peeper_schema_by_method() {
+        let get = ApiRequest::rest_get("devices?select=device_id");
+        assert_eq!(get.method, Method::Get);
+        assert_eq!(get.path_and_query, "/rest/v1/devices?select=device_id");
+        assert_eq!(get.header("Accept-Profile"), Some("peeper"));
+        assert_eq!(get.header("Content-Profile"), None);
+
+        let rpc = ApiRequest::rpc("commit", "{}".into()).bearer("t");
+        assert_eq!(rpc.method, Method::Post);
+        assert_eq!(rpc.path_and_query, "/rest/v1/rpc/commit");
+        assert_eq!(rpc.header("Content-Profile"), Some("peeper"));
+        assert_eq!(rpc.header("Accept-Profile"), None);
+        assert_eq!(DB_SCHEMA, "peeper");
+    }
+
+    #[test]
+    fn auth_requests_carry_no_profile_header() {
+        let auth = ApiRequest::post("/auth/v1/token?grant_type=refresh_token", "{}".into());
+        assert_eq!(auth.header("Accept-Profile"), None);
+        assert_eq!(auth.header("Content-Profile"), None);
     }
 }

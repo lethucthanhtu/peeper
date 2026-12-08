@@ -123,15 +123,12 @@ impl SupabaseDirectory {
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, DirError> {
-        let body = self.call(&ApiRequest::get(format!("/rest/v1/{path}")))?;
+        let body = self.call(&ApiRequest::rest_get(path))?;
         serde_json::from_str(&body).map_err(|_| DirError::Network)
     }
 
     fn rpc(&self, name: &str, args: Value) -> Result<String, DirError> {
-        self.call(&ApiRequest::post(
-            format!("/rest/v1/rpc/{name}"),
-            args.to_string(),
-        ))
+        self.call(&ApiRequest::rpc(name, args.to_string()))
     }
 
     /// The kinds of the account's live records, one entry per record. Only the kind is read:

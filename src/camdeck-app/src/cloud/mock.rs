@@ -12,7 +12,7 @@ use camdeck_sync::memory::MemoryDirectory;
 use camdeck_sync::recovery::RecoveryRecipient;
 use serde_json::{Value, json};
 
-use super::http::{ApiHttp, ApiRequest, ApiResponse, Method, NetError};
+use super::http::{ApiHttp, ApiRequest, ApiResponse, DB_SCHEMA, Method, NetError};
 use super::pkce::challenge_of;
 use super::wire::{bytea, from_bytea, from_bytea_n, parse_query, single};
 
@@ -58,6 +58,28 @@ fn done<T>(r: Result<T, DirError>, ok: impl FnOnce(T) -> Value) -> ApiResponse {
         Ok(v) => answer(200, ok(v)),
         Err(e) => answer(dir_status(e), json!({ "message": "error" })),
     }
+}
+
+/// PostgREST's answer to a request for a schema it does not serve. Without a profile header
+/// a real project would fall back to its default schema, where Peeper's tables do not exist.
+fn wrong_schema() -> ApiResponse {
+    answer(
+        406,
+        json!({ "code": "PGRST106", "message": "The schema must be one of the following: peeper" }),
+    )
+}
+
+/// Whether `req` names [`DB_SCHEMA`] with the profile header its method needs, and only that one.
+fn names_schema(req: &ApiRequest) -> bool {
+    let (wanted, other) = match req.method {
+        Method::Get => ("Accept-Profile", "Content-Profile"),
+        Method::Post => ("Content-Profile", "Accept-Profile"),
+    };
+    req.header(wanted) == Some(DB_SCHEMA) && req.header(other).is_none()
+}
+
+fn has_profile(req: &ApiRequest) -> bool {
+    req.header("Accept-Profile").is_some() || req.header("Content-Profile").is_some()
 }
 
 fn bad() -> ApiResponse {
@@ -393,11 +415,64 @@ impl ApiHttp for MockSupabase {
         }
         let path = req.path_and_query.as_str();
         if path.starts_with("/auth/v1/") {
+            // GoTrue is not PostgREST: a profile header there means a request was built wrong.
+            if has_profile(req) {
+                return Ok(bad());
+            }
             Ok(self.auth(path, req))
         } else if path.starts_with("/rest/v1/") {
+            if !names_schema(req) {
+                return Ok(wrong_schema());
+            }
             Ok(self.rest(req))
         } else {
             Ok(answer(404, json!({})))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signed_in(mock: &MockSupabase) -> String {
+        let code = mock.issue_code("v".repeat(43).as_str());
+        let body = json!({ "auth_code": code, "code_verifier": "v".repeat(43) }).to_string();
+        let res = mock
+            .send(&ApiRequest::post("/auth/v1/token?grant_type=pkce", body))
+            .unwrap();
+        assert_eq!(res.status, 200, "{}", res.body);
+        let v: Value = serde_json::from_str(&res.body).unwrap();
+        v["access_token"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn rest_requests_without_the_peeper_profile_are_refused() {
+        let mock = MockSupabase::new();
+        let token = signed_in(&mock);
+
+        let bare = ApiRequest::get("/rest/v1/account_epoch?select=epoch").bearer(&token);
+        assert_eq!(mock.send(&bare).unwrap().status, 406);
+        let mut wrong = ApiRequest::get("/rest/v1/account_epoch?select=epoch").bearer(&token);
+        wrong.headers.push(("Accept-Profile", "public".into()));
+        assert_eq!(mock.send(&wrong).unwrap().status, 406);
+        let mut swapped = ApiRequest::get("/rest/v1/account_epoch?select=epoch").bearer(&token);
+        swapped.headers.push(("Content-Profile", DB_SCHEMA.into()));
+        assert_eq!(mock.send(&swapped).unwrap().status, 406);
+        let rpc = ApiRequest::post("/rest/v1/rpc/has_account_key", "{}".into()).bearer(&token);
+        assert_eq!(mock.send(&rpc).unwrap().status, 406);
+
+        let good = ApiRequest::rest_get("account_epoch?select=epoch").bearer(&token);
+        assert_eq!(mock.send(&good).unwrap().status, 200);
+        let good = ApiRequest::rpc("has_account_key", "{}".into()).bearer(&token);
+        assert_eq!(mock.send(&good).unwrap().status, 200);
+    }
+
+    #[test]
+    fn auth_requests_with_a_profile_header_are_refused() {
+        let mock = MockSupabase::new();
+        let mut req = ApiRequest::post("/auth/v1/token?grant_type=refresh_token", "{}".into());
+        req.headers.push(("Content-Profile", DB_SCHEMA.into()));
+        assert_eq!(mock.send(&req).unwrap().status, 400);
     }
 }

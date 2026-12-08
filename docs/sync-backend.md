@@ -14,7 +14,11 @@ Every call goes to `https://<project-ref>.supabase.co` with:
 
 - `apikey: <anon key>` (public; it only identifies the project),
 - `Authorization: Bearer <access token>` (the signed-in user's JWT),
-- `Content-Type: application/json` and `Accept: application/json`.
+- `Content-Type: application/json` and `Accept: application/json`,
+- on `/rest/v1/...` only: `Accept-Profile: peeper` on reads and `Content-Profile: peeper` on RPC
+  calls. Every table and function lives in schema `peeper` (helpers in `peeper_private`, which is
+  not exposed), so the project may also serve other apps. The `/auth/v1/...` calls carry no
+  profile header.
 
 `bytea` values travel as PostgREST hex text: `"\\x0a1b..."` in JSON (a backslash, `x`, then lower
 case hex). Device ids are UUIDs in their lower case text form.
