@@ -1,0 +1,335 @@
+-- pgTAP tests for supabase/migrations/*_sync_init.sql. Run with `supabase test db`.
+-- Everything runs in one transaction and is rolled back.
+
+begin;
+
+select plan(65);
+
+-- Two users. Inserted as the owner; the tests then act as each user through the JWT claims.
+insert into auth.users (id, aud, role, email)
+values ('11111111-1111-4111-8111-111111111111', 'authenticated', 'authenticated', 'a@example.test'),
+       ('22222222-2222-4222-8222-222222222222', 'authenticated', 'authenticated', 'b@example.test');
+
+-- ---------------------------------------------------------------------------------------------
+-- Grants and RLS
+-- ---------------------------------------------------------------------------------------------
+
+select is(
+    (select count(*) from pg_catalog.pg_tables
+        where schemaname in ('public', 'sync_private') and not rowsecurity),
+    0::bigint,
+    'every table has row level security on');
+
+select is(
+    (select count(*) from information_schema.role_table_grants
+        where grantee = 'anon' and table_schema in ('public', 'sync_private')),
+    0::bigint,
+    'anon has no table grant');
+
+select is(
+    (select count(*) from information_schema.role_table_grants
+        where grantee = 'authenticated' and table_schema in ('public', 'sync_private')
+            and privilege_type <> 'SELECT'),
+    0::bigint,
+    'authenticated can only select');
+
+select ok(not has_table_privilege('authenticated', 'public.recovery', 'select'),
+    'authenticated cannot select recovery directly');
+
+select ok(not has_schema_privilege('authenticated', 'sync_private', 'usage'),
+    'authenticated cannot use the private schema');
+
+select is(
+    (select count(*) from pg_catalog.pg_proc p
+        join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+        where n.nspname in ('public', 'sync_private')
+            and has_function_privilege('anon', p.oid, 'execute')),
+    0::bigint,
+    'anon can execute no function');
+
+select is(
+    (select count(*) from pg_catalog.pg_proc p
+        join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'sync_private'
+            and has_function_privilege('authenticated', p.oid, 'execute')),
+    0::bigint,
+    'authenticated can execute no private helper');
+
+select is(
+    (select count(*) from pg_catalog.pg_proc p
+        join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+        where n.nspname in ('public', 'sync_private') and p.prosecdef
+            and not coalesce(p.proconfig @> array['search_path=""'], false)),
+    0::bigint,
+    'every security definer function pins an empty search_path');
+
+-- ---------------------------------------------------------------------------------------------
+-- Anonymous caller
+-- ---------------------------------------------------------------------------------------------
+
+set local role anon;
+set local request.jwt.claims to '{"role":"anon"}';
+
+select throws_ok($$ select * from public.devices $$, '42501', null, 'anon cannot read devices');
+select throws_ok($$ select public."commit"(0) $$, '42501', null, 'anon cannot commit');
+
+reset role;
+
+-- ---------------------------------------------------------------------------------------------
+-- User A: commit
+-- ---------------------------------------------------------------------------------------------
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}';
+
+select is(public.has_account_key(), false, 'a new account has no key');
+
+select is(
+    public."commit"(
+        0,
+        jsonb_build_object('device_id', 'a0000000-0000-4000-8000-000000000001', 'name', 'PC',
+                           'public_key', '\x' || repeat('01', 32)),
+        null,
+        jsonb_build_array(jsonb_build_object('device_id', 'a0000000-0000-4000-8000-000000000001',
+                                             'wrapped', '\x' || repeat('aa', 40))),
+        null),
+    1::bigint,
+    'first commit adds a device and its wrap and returns epoch 1');
+
+select throws_ok(
+    $$ select public."commit"(0, null, null, '[]'::jsonb, null) $$,
+    'PT409', null, 'a stale epoch is a conflict');
+
+select is((select epoch from public.account_epoch), 1::bigint, 'a conflict does not bump the epoch');
+select is((select count(*) from public.devices), 1::bigint, 'the device is listed');
+select is((select count(*) from public.wrapped_keyrings), 1::bigint, 'the wrap is listed');
+select is(public.has_account_key(), true, 'a wrap means the account has a key');
+
+select throws_ok(
+    $$ select public."commit"(1, null, 'a0000000-0000-4000-8000-0000000000ff', '[]'::jsonb, null) $$,
+    'PT404', null, 'removing an unknown device is not found');
+select is((select epoch from public.account_epoch), 1::bigint, 'a failed commit changes nothing');
+
+select throws_ok(
+    $$ select public."commit"(1, jsonb_build_object('device_id', 'not-a-uuid', 'name', 'X',
+                                                     'public_key', '\x00'), null, '[]'::jsonb, null) $$,
+    'PT400', null, 'a bad device id is refused');
+
+select throws_ok(
+    $$ select public."commit"(1, jsonb_build_object('device_id', 'a0000000-0000-4000-8000-000000000009',
+                                                     'name', 'X', 'public_key', 'zz'),
+                              null, '[]'::jsonb, null) $$,
+    'PT400', null, 'a bad public key encoding is refused');
+
+select is(
+    public."commit"(
+        1,
+        jsonb_build_object('device_id', 'a0000000-0000-4000-8000-000000000002', 'name', 'Laptop',
+                           'public_key', '\x' || repeat('02', 32)),
+        null,
+        jsonb_build_array(jsonb_build_object('device_id', 'a0000000-0000-4000-8000-000000000002',
+                                             'wrapped', '\x' || repeat('bb', 40))),
+        jsonb_build_object('recipient', '\x' || repeat('cc', 68), 'wrapped', '\x' || repeat('dd', 40))),
+    2::bigint,
+    'a second device with a recovery wrap');
+
+select throws_ok($$ insert into public.devices (user_id, device_id, name, public_key)
+                    values ('11111111-1111-4111-8111-111111111111',
+                            'a0000000-0000-4000-8000-000000000003', 'X', '\x00') $$,
+    '42501', null, 'direct insert is refused');
+select throws_ok($$ update public.account_epoch set epoch = 0 $$,
+    '42501', null, 'direct update is refused');
+select throws_ok($$ delete from public.wrapped_keyrings $$,
+    '42501', null, 'direct delete is refused');
+select throws_ok($$ select * from public.recovery $$,
+    '42501', null, 'direct recovery read is refused');
+
+select is((select count(*) from public.read_recovery()), 1::bigint, 'recovery reads through the function');
+select is((select recipient from public.read_recovery()), ('\x' || repeat('cc', 68))::bytea,
+    'recovery recipient round trips');
+
+select is(
+    public."commit"(2, null, 'a0000000-0000-4000-8000-000000000001', '[]'::jsonb, null),
+    3::bigint,
+    'removing a device bumps the epoch');
+select is((select count(*) from public.devices), 1::bigint, 'the removed device is gone');
+select is(
+    (select count(*) from public.wrapped_keyrings
+        where device_id = 'a0000000-0000-4000-8000-000000000001'),
+    0::bigint,
+    'the removed device''s wrap is gone');
+
+reset role;
+
+-- ---------------------------------------------------------------------------------------------
+-- User B sees nothing of A
+-- ---------------------------------------------------------------------------------------------
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+
+select is((select count(*) from public.devices), 0::bigint, 'B sees no device of A');
+select is((select count(*) from public.wrapped_keyrings), 0::bigint, 'B sees no wrap of A');
+select is((select count(*) from public.account_epoch), 0::bigint, 'B sees no epoch of A');
+select is(public.has_account_key(), false, 'B has no key');
+select is((select count(*) from public.read_recovery()), 0::bigint, 'B reads no recovery of A');
+select throws_ok(
+    $$ select public."commit"(2, null, null, '[]'::jsonb, null) $$,
+    'PT409', null, 'B cannot use A''s epoch');
+
+reset role;
+
+-- ---------------------------------------------------------------------------------------------
+-- Pairing (as A)
+-- ---------------------------------------------------------------------------------------------
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}';
+
+select lives_ok(
+    $$ select public.request_approval('a0000000-0000-4000-8000-000000000003', 'Phone',
+                                      ('\x' || repeat('03', 32))::bytea, ('\x' || repeat('33', 32))::bytea) $$,
+    'a new device asks for approval');
+select is((select count(*) from public.approval_requests), 1::bigint, 'the request is pending');
+
+select throws_ok(
+    $$ select public.reveal_pairing('a0000000-0000-4000-8000-000000000003', ('\x' || repeat('44', 16))::bytea) $$,
+    'PT409', null, 'a reveal before the answer is refused');
+
+select lives_ok(
+    $$ select public.respond_pairing('a0000000-0000-4000-8000-000000000003',
+                                     'a0000000-0000-4000-8000-000000000002',
+                                     ('\x' || repeat('02', 32))::bytea, ('\x' || repeat('55', 16))::bytea) $$,
+    'the approver answers');
+select throws_ok(
+    $$ select public.respond_pairing('a0000000-0000-4000-8000-000000000003',
+                                     'a0000000-0000-4000-8000-000000000002',
+                                     ('\x' || repeat('02', 32))::bytea, ('\x' || repeat('66', 16))::bytea) $$,
+    'PT409', null, 'the answer is set once');
+
+select lives_ok(
+    $$ select public.reveal_pairing('a0000000-0000-4000-8000-000000000003', ('\x' || repeat('44', 16))::bytea) $$,
+    'the new device reveals after the answer');
+select throws_ok(
+    $$ select public.reveal_pairing('a0000000-0000-4000-8000-000000000003', ('\x' || repeat('77', 16))::bytea) $$,
+    'PT409', null, 'the reveal is set once');
+select is((select revealed_nonce from public.approval_requests), ('\x' || repeat('44', 16))::bytea,
+    'the first reveal stays');
+
+select is(
+    public."commit"(
+        3,
+        jsonb_build_object('device_id', 'a0000000-0000-4000-8000-000000000003', 'name', 'Phone',
+                           'public_key', '\x' || repeat('03', 32)),
+        null, '[]'::jsonb, null),
+    4::bigint,
+    'adding the approved device');
+select is((select count(*) from public.approval_requests), 0::bigint, 'adding clears its request');
+
+select throws_ok(
+    $$ select public.respond_pairing('a0000000-0000-4000-8000-0000000000ee',
+                                     'a0000000-0000-4000-8000-000000000002',
+                                     ('\x' || repeat('02', 32))::bytea, ('\x' || repeat('55', 16))::bytea) $$,
+    'PT404', null, 'answering an unknown request is not found');
+select throws_ok(
+    $$ select public.deny_pairing('a0000000-0000-4000-8000-0000000000ee') $$,
+    'PT404', null, 'denying an unknown request is not found');
+
+select lives_ok(
+    $$ select public.request_approval('a0000000-0000-4000-8000-000000000004', 'Tablet',
+                                      ('\x' || repeat('04', 32))::bytea, ('\x' || repeat('34', 32))::bytea) $$,
+    'a second request');
+select lives_ok($$ select public.deny_pairing('a0000000-0000-4000-8000-000000000004') $$,
+    'a live request can be denied');
+select is((select count(*) from public.approval_requests), 0::bigint, 'the denied request is gone');
+
+select lives_ok(
+    $$ select public.request_approval('a0000000-0000-4000-8000-000000000005', 'Old',
+                                      ('\x' || repeat('05', 32))::bytea, ('\x' || repeat('35', 32))::bytea) $$,
+    'a request that will expire');
+
+reset role;
+update public.approval_requests set expires_at = now() - interval '1 second'
+    where device_id = 'a0000000-0000-4000-8000-000000000005';
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}';
+
+select is((select count(*) from public.approval_requests), 0::bigint, 'an expired request is not listed');
+select throws_ok(
+    $$ select public.respond_pairing('a0000000-0000-4000-8000-000000000005',
+                                     'a0000000-0000-4000-8000-000000000002',
+                                     ('\x' || repeat('02', 32))::bytea, ('\x' || repeat('55', 16))::bytea) $$,
+    'PT404', null, 'an expired request cannot be answered');
+select throws_ok(
+    $$ select public.deny_pairing('a0000000-0000-4000-8000-000000000005') $$,
+    'PT404', null, 'an expired request cannot be denied');
+
+-- Three requests so far this hour; seven more fit, the eleventh is limited.
+do $$
+begin
+    for i in 6..12 loop
+        perform public.request_approval(
+            ('a0000000-0000-4000-8000-0000000000' || lpad(i::text, 2, '0'))::uuid, 'D',
+            ('\x' || repeat('06', 32))::bytea, ('\x' || repeat('36', 32))::bytea);
+    end loop;
+end;
+$$;
+select throws_ok(
+    $$ select public.request_approval('a0000000-0000-4000-8000-000000000013', 'D',
+                                      ('\x' || repeat('06', 32))::bytea, ('\x' || repeat('36', 32))::bytea) $$,
+    'PT429', null, 'the eleventh pairing request in an hour is limited');
+
+-- Two recovery reads so far this hour; eighteen more fit, the twenty-first is limited.
+do $$
+begin
+    for i in 1..18 loop
+        perform * from public.read_recovery();
+    end loop;
+end;
+$$;
+select throws_ok($$ select * from public.read_recovery() $$, 'PT429', null,
+    'the twenty-first recovery read in an hour is limited');
+
+-- ---------------------------------------------------------------------------------------------
+-- Records (as A)
+-- ---------------------------------------------------------------------------------------------
+
+select is(
+    public.put_records(jsonb_build_array(jsonb_build_object(
+        'record_id', 'b0000000-0000-4000-8000-000000000001', 'kind', 'camera',
+        'hlc', '0000000000001-0000-a', 'deleted', false, 'envelope', '\x' || repeat('ee', 50)))),
+    1,
+    'a new record is written');
+select is(
+    public.put_records(jsonb_build_array(jsonb_build_object(
+        'record_id', 'b0000000-0000-4000-8000-000000000001', 'kind', 'camera',
+        'hlc', '0000000000000-0000-a', 'deleted', false, 'envelope', '\x' || repeat('ef', 50)))),
+    0,
+    'an older record is skipped');
+select is(
+    public.put_records(jsonb_build_array(jsonb_build_object(
+        'record_id', 'b0000000-0000-4000-8000-000000000001', 'kind', 'camera',
+        'hlc', '0000000000002-0000-a', 'deleted', true))),
+    1,
+    'a newer tombstone replaces it');
+select is((select deleted from public.records), true, 'the tombstone is stored');
+select throws_ok(
+    $$ select public.put_records(jsonb_build_array(jsonb_build_object(
+           'record_id', 'b0000000-0000-4000-8000-000000000002', 'kind', 'camera',
+           'hlc', '0000000000001-0000-a', 'deleted', false))) $$,
+    'PT400', null, 'a live record needs an envelope');
+select throws_ok($$ insert into public.records (user_id, record_id, kind, hlc)
+                    values ('11111111-1111-4111-8111-111111111111',
+                            'b0000000-0000-4000-8000-000000000003', 'camera', 'x') $$,
+    '42501', null, 'records are not written directly');
+
+reset role;
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+select is((select count(*) from public.records), 0::bigint, 'B sees no record of A');
+reset role;
+
+select * from finish();
+
+rollback;
