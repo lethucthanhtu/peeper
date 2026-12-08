@@ -367,6 +367,40 @@ mod tests {
     }
 
     #[test]
+    fn pairing_sas_resists_a_second_preimage_with_the_commitment_fixed() {
+        // The requester committed to its nonce, so the commitment pins that nonce: another nonce
+        // does not open it. A directory in the middle then picks its own key and nonce, and none
+        // of its tries gives the honest code, nor does a swapped requester key or nonce.
+        let (approver, requester) = (key().public(), key().public());
+        let (nonce, approver_nonce) = ([5; 16], [6; 16]);
+        let commit = pair_commit(&nonce);
+        assert_ne!(commit, pair_commit(&[7; 16]));
+        let honest = pairing_sas(&approver, &requester, &nonce, &approver_nonce);
+        for i in 0..512u16 {
+            let mut n = [0u8; 16];
+            n[..2].copy_from_slice(&i.to_le_bytes());
+            let evil = key().public();
+            assert_ne!(honest, pairing_sas(&evil, &requester, &nonce, &n));
+            assert_ne!(
+                honest,
+                pairing_sas(&evil, &requester, &nonce, &approver_nonce)
+            );
+            assert_ne!(
+                honest,
+                pairing_sas(&approver, &evil, &nonce, &approver_nonce)
+            );
+            assert_ne!(honest, pairing_sas(&approver, &requester, &nonce, &n));
+            let mut m = nonce;
+            m[15] ^= (i as u8) | 1;
+            assert_ne!(pair_commit(&m), commit);
+            assert_ne!(
+                honest,
+                pairing_sas(&approver, &requester, &m, &approver_nonce)
+            );
+        }
+    }
+
+    #[test]
     fn pairing_sas_known_vector() {
         let digest = Sha256::new()
             .chain_update(b"peeper-pair/v2")
