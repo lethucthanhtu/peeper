@@ -151,4 +151,5 @@
     <string name="settings_sharper_zoom_auto">Tự động</string>
     <string name="settings_sharper_zoom_off">Tắt</string>
     <string name="settings_sharper_zoom_body">Khi phóng to hơn 1,25 lần, hình được làm nét nhẹ. Cần Android 13 trở lên.</string>
+    <string name="settings_sharper_zoom_unavailable">Điện thoại này chạy Android cũ hơn 13, nên hình phóng to không được làm nét và không có nhãn Nét hơn.</string>
 </resources>

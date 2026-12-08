@@ -44,7 +44,8 @@ import app.peeper.mobile.ui.theme.PeeperTheme
 
 /**
  * Settings tab: the Sharper zoom choice, signed-in cloud accounts, version information and
- * open-source licences.
+ * open-source licences. [sharpAvailable] is false below Android 13, where nothing sharpens and
+ * the zoom chip never shows; the Sharper zoom section then says so.
  */
 @Composable
 fun SettingsScreen(
@@ -55,6 +56,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     sharperZoom: SharperZoomMode = SharperZoomMode.AUTO,
     onSharperZoomChange: (SharperZoomMode) -> Unit = {},
+    sharpAvailable: Boolean = true,
 ) {
     val colors = Hearth.colors
     var pendingRemoval by remember { mutableStateOf<AccountUi?>(null) }
@@ -68,6 +70,13 @@ fun SettingsScreen(
                 color = colors.text2,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (!sharpAvailable) {
+                Text(
+                    stringResource(R.string.settings_sharper_zoom_unavailable),
+                    color = colors.text2,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             Column(Modifier.selectableGroup()) {
                 ModeOption(stringResource(R.string.settings_sharper_zoom_auto), sharperZoom == SharperZoomMode.AUTO) {
                     onSharperZoomChange(SharperZoomMode.AUTO)

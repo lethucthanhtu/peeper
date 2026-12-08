@@ -165,6 +165,7 @@ fun PeeperRoot(repository: EngineRepository) {
                     onRemove = { account -> scope.launch { repository.removeAccount(account.id) } },
                     sharperZoom = settings.sharperZoom,
                     onSharperZoomChange = settings::updateSharperZoom,
+                    sharpAvailable = sharpPathAvailable(Build.VERSION.SDK_INT),
                 )
             }
             composable(Routes.CAMERA, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->

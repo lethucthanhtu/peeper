@@ -143,4 +143,5 @@
     <string name="settings_sharper_zoom_auto">Auto</string>
     <string name="settings_sharper_zoom_off">Off</string>
     <string name="settings_sharper_zoom_body">Above 1.25x the zoomed picture is lightly sharpened. Needs Android 13 or newer.</string>
+    <string name="settings_sharper_zoom_unavailable">This phone runs Android older than 13, so the zoomed picture is not sharpened and no Sharp chip shows.</string>
 </resources>
