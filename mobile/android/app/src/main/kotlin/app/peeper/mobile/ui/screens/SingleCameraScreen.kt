@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,9 +48,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +62,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.peeper.mobile.R
+import app.peeper.mobile.core.video.DecoderChoice
 import app.peeper.mobile.core.model.CameraUi
 import app.peeper.mobile.core.model.SharpChip
 import app.peeper.mobile.core.model.SharperZoomMode
@@ -72,6 +76,7 @@ import app.peeper.mobile.ui.FakeData
 import app.peeper.mobile.ui.components.BackButton
 import app.peeper.mobile.ui.components.ScreenHeader
 import app.peeper.mobile.ui.components.StateLabel
+import app.peeper.mobile.ui.describe
 import app.peeper.mobile.ui.icons.PeeperIcons
 import app.peeper.mobile.ui.rememberCatalog
 import app.peeper.mobile.ui.theme.Hearth
@@ -88,7 +93,7 @@ private const val NUDGE_MS = 400L
 /**
  * One camera: main stream, snapshot button and, when the camera has PTZ, a direction pad and
  * zoom buttons. [video] draws the live picture into the box it is given, at the zoom and with
- * the sharpening it is told to use.
+ * the sharpening it is told to use; [decoder], when a picture plays, is named under it.
  *
  * The picture zooms by pinch (1x to 8x), pans by drag while zoomed and resets on a double tap.
  * While zoomed, a small chip shows the zoom level and the "Sharper zoom" state ([sharperZoom]);
@@ -105,6 +110,7 @@ fun SingleCameraScreen(
     onPtzMove: (pan: Float, tilt: Float, zoom: Float) -> Unit,
     onPtzStop: () -> Unit,
     modifier: Modifier = Modifier,
+    decoder: DecoderChoice? = null,
     sharperZoom: SharperZoomMode = SharperZoomMode.AUTO,
     onSharperZoomChange: (SharperZoomMode) -> Unit = {},
     sharpAvailable: Boolean = false,
@@ -141,6 +147,22 @@ fun SingleCameraScreen(
                     modifier = Modifier.padding(16.dp),
                 )
             }
+        }
+
+        if (camera.hasLive && decoder != null) {
+            val spoken = stringResource(R.string.camera_decoder, decoder.describe(spoken = true))
+            Text(
+                stringResource(R.string.camera_decoder, decoder.describe()),
+                color = if (decoder.warn && decoder.fallback != null) colors.warn else colors.text2,
+                style = MaterialTheme.typography.bodySmall,
+                // Polite: a fallback mid-stream is announced without cutting off what is being read.
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .semantics {
+                        contentDescription = spoken
+                        liveRegion = LiveRegionMode.Polite
+                    },
+            )
         }
 
         FilledTonalButton(
@@ -376,6 +398,7 @@ private fun SingleCameraPreview() {
             snapshotBusy = false,
             onPtzMove = { _, _, _ -> },
             onPtzStop = {},
+            decoder = DecoderChoice("c2.qti.avc.decoder", hardware = true, fallback = null, warn = false),
             video = { m, _, _ -> Box(m.background(Hearth.colors.surface3)) },
         )
     }

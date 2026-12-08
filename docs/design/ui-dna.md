@@ -605,6 +605,19 @@ Semibold 600 `BODY` label.
   - Segments: 28 high, `BODY_SM`, Role::RadioButton.
   - Selected segment: `bg_panel` with a 1 px border and `text` colour. Hover: `bg_active`.
     Rest: `text_muted`.
+- Decoding rows (Settings > Advanced, `decoding_rows`):
+  - Row 1: label "Decoding" with its tooltip as the subtitle, and a three-segment
+    `segmented_control` `Auto | GPU | CPU` (named group "Decoding"). Same shape as Detection device.
+  - Row 2, the GPU picker: only with two or more hardware GPUs and never in CPU mode (the CPU never
+    touches a GPU). A 220 wide ComboBox named "Decoding GPU": "System default" first, then each GPU
+    by name, `#2` on identical names. When the saved GPU is gone, the row's subtitle says so
+    ("Chosen GPU not found, using {name}").
+  - Status line under the rows: `CAPTION`, `text_muted`, a polite live `Role::Status` so a screen
+    reader hears it change. It takes the `warning` colour only when the GPU was asked for and a
+    camera fell back, and the text names the reason, so colour is never the only cue. With one GPU
+    there is no picker, so a missing saved GPU is shown as its own warning line.
+  - Segmented cells are Tab stops (arrow keys: see the gap below). The F3 tile overlay shows the
+    same fact per tile: `HW <adapter>` or `CPU (<short reason>)`.
 
 | Do | Don't |
 |---|---|

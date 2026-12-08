@@ -142,6 +142,30 @@
     <string name="settings_engine_version">Lõi %1$s</string>
     <string name="settings_licences">Giấy phép</string>
     <string name="settings_licences_body">Peeper: MIT hoặc Apache-2.0.\nUniFFI: MPL-2.0.\nJNA: Apache-2.0.\nAndroidX, Jetpack Compose, Kotlin: Apache-2.0.</string>
+
+    <!-- Video decoding -->
+    <string name="settings_decoding">Giải mã video</string>
+    <string name="decoder_hint">Chọn bộ giải mã cho hình trực tiếp. Tự động dùng chip phần cứng của điện thoại khi có. Đổi lựa chọn sẽ khởi động lại hình đang xem.</string>
+    <string name="decoder_auto">Tự động</string>
+    <string name="decoder_hardware">Phần cứng</string>
+    <string name="decoder_software">Phần mềm</string>
+    <string name="decoder_auto_desc">Ưu tiên phần cứng, tự chuyển sang phần mềm nếu không được</string>
+    <string name="decoder_hardware_desc">Luôn thử phần cứng, chuyển sang phần mềm kèm lý do nếu không được</string>
+    <string name="decoder_software_desc">Chỉ dùng bộ giải mã phần mềm, tốn pin hơn</string>
+    <string name="decoder_option_desc">%1$s. %2$s</string>
+    <string name="decoder_now">Hiện tại: %1$s</string>
+    <string name="decoder_last">Lần phát gần nhất: %1$s</string>
+    <string name="decoder_none">Hiện tại: chưa có camera nào đang phát</string>
+    <string name="decoder_hw">Phần cứng (%1$s)</string>
+    <string name="decoder_sw">Phần mềm (%1$s)</string>
+    <string name="decoder_with_reason">%1$s · %2$s</string>
+    <string name="decoder_why_no_hardware">máy không có bộ giải mã phần cứng cho luồng này</string>
+    <string name="decoder_why_hardware_failed">bộ giải mã phần cứng không mở được hoặc bị lỗi khi phát</string>
+    <string name="decoder_why_no_software">máy không có bộ giải mã phần mềm</string>
+    <string name="decoder_why_software_failed">bộ giải mã phần mềm không mở được hoặc bị lỗi khi phát</string>
+    <string name="camera_decoder">Giải mã: %1$s</string>
+
+    <!-- Zoom -->
     <string name="sharp_chip_state_on">Bật</string>
     <string name="sharp_chip_state_off">Tắt</string>
     <string name="sharp_chip_turn_off">Tắt làm nét</string>

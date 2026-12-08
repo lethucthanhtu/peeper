@@ -29,7 +29,7 @@ use camdeck_core::caps::{
 use camdeck_core::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::secret::SecretString;
 use camdeck_core::traits::{AlarmEvent, Image, Preset, PtzVelocity};
-use camdeck_media::path::TileView;
+use camdeck_media::path::{GpuAdapter, TileView};
 use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
 
@@ -281,6 +281,8 @@ pub struct SettingsView {
     /// PTZ preset picker display mode: thumbnail cards, compact list, or table.
     pub preset_view_mode: PresetViewMode,
     pub decode: DecodeMode,
+    /// The GPU that decodes (`GpuAdapter::id`); `None` is the system default. Used by Auto and GPU.
+    pub decode_adapter: Option<String>,
     /// Mute the talking tile's live audio while talk is on (half duplex, ADR-0054).
     pub mute_live_while_talking: bool,
     /// Sharper digital zoom (ADR-0053).
@@ -677,6 +679,10 @@ pub enum Msg {
     /// Replace the HTTP token; the old one stops working at once.
     McpHttpRegenerate,
     SetDecodeMode(DecodeMode),
+    /// Settings > Advanced > Decoding > GPU: `None` is the system default adapter.
+    SetDecodeAdapter(Option<String>),
+    /// The hardware GPUs found by the one-off DXGI enumeration at startup.
+    GpuAdaptersFound(Vec<GpuAdapter>),
     /// Mute the talking tile's live audio while talk is on (ADR-0054).
     SetMuteLiveWhileTalking(bool),
     /// Settings > Advanced > Sharper zoom (ADR-0053).
@@ -984,6 +990,11 @@ pub enum Effect {
     SaveLayout,
     WriteImportDone(ImportDone),
     StartTile(DeviceId),
+    /// The decode mode or adapter changed: recreate the GPU device when the adapter changed and
+    /// reopen the running tiles so the choice takes effect now. A tile that is recording or
+    /// talking is skipped and keeps its old decoder until it stops or reopens; a session-typed
+    /// password survives the reopen.
+    ApplyDecoder,
     StopTile(DeviceId),
     /// Fetch the PTZ presets of a device that just went live.
     FetchPresets(DeviceId),
@@ -1210,6 +1221,9 @@ pub struct AppState {
     pub fullscreen: Option<usize>,
     pub banners: Vec<Banner>,
     pub tiles: HashMap<DeviceId, TileView>,
+    /// Hardware GPUs found at startup (empty until [`Msg::GpuAdaptersFound`] arrives, and on
+    /// machines without one). The Settings picker shows when there are two or more.
+    pub gpu_adapters: Vec<GpuAdapter>,
     pub dialogs: Dialogs,
     pub settings: SettingsView,
     /// Last stream sent per device, so `StreamChosen` switches only on change.
@@ -1330,6 +1344,7 @@ impl AppState {
             fullscreen: None,
             banners: Vec::new(),
             tiles: HashMap::new(),
+            gpu_adapters: Vec::new(),
             dialogs: Dialogs::default(),
             settings: SettingsView {
                 language: config.ui.language,
@@ -1342,6 +1357,7 @@ impl AppState {
                 list_mode: config.ui.list_mode,
                 preset_view_mode: config.ui.preset_view_mode,
                 decode: config.media.decode,
+                decode_adapter: config.media.decode_adapter.clone(),
                 mute_live_while_talking: config.media.mute_live_while_talking,
                 sharper_zoom: config.media.sharper_zoom,
                 snapshot_dir: config.snapshots.dir.clone(),
@@ -1462,6 +1478,7 @@ impl AppState {
         c.ui.close_to_tray = self.settings.close_to_tray;
         c.ui.start_minimized = self.settings.start_minimized;
         c.media.decode = self.settings.decode;
+        c.media.decode_adapter = self.settings.decode_adapter.clone();
         c.media.mute_live_while_talking = self.settings.mute_live_while_talking;
         c.media.sharper_zoom = self.settings.sharper_zoom;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
@@ -3568,8 +3585,28 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             fx
         }
         Msg::SetDecodeMode(mode) => {
+            if state.settings.decode == mode {
+                return Vec::new();
+            }
             state.settings.decode = mode;
-            vec![Effect::SaveConfig]
+            // The running tiles keep their decoder until reopened, so apply it now.
+            vec![Effect::SaveConfig, Effect::ApplyDecoder]
+        }
+        Msg::SetDecodeAdapter(adapter) => {
+            if state.settings.decode_adapter == adapter {
+                return Vec::new();
+            }
+            state.settings.decode_adapter = adapter;
+            let mut fx = vec![Effect::SaveConfig];
+            // In CPU mode the adapter is not used, so nothing needs to restart.
+            if state.settings.decode != DecodeMode::Cpu {
+                fx.push(Effect::ApplyDecoder);
+            }
+            fx
+        }
+        Msg::GpuAdaptersFound(adapters) => {
+            state.gpu_adapters = adapters;
+            Vec::new()
         }
         Msg::SetSharperZoom(mode) => {
             if state.settings.sharper_zoom == mode {
@@ -6680,6 +6717,7 @@ mod tests {
         let view = TileView {
             state,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,
@@ -6737,6 +6775,7 @@ mod tests {
         let view = TileView {
             state: StateKind::DeviceLost,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,
@@ -7772,6 +7811,7 @@ mod tests {
             TileView {
                 state: StateKind::Live,
                 path: None,
+                decoder: None,
                 hint: None,
                 stream: StreamId::Main,
                 retry: None,
@@ -7805,6 +7845,7 @@ mod tests {
             TileView {
                 state: StateKind::Live,
                 path: None,
+                decoder: None,
                 hint: None,
                 stream: StreamId::Main,
                 retry: None,
@@ -10908,6 +10949,85 @@ mod tests {
         assert!(
             clamped.y >= front_rect.y + camdeck_config::areas::MAP_AREA_HEADER_H - 1.0,
             "clamped camera must sit below area header"
+        );
+    }
+
+    fn adapter(id: &str) -> GpuAdapter {
+        GpuAdapter {
+            id: id.into(),
+            name: format!("GPU {id}"),
+            vendor_id: 0x10de,
+        }
+    }
+
+    #[test]
+    fn a_decode_mode_change_saves_and_reopens_the_tiles() {
+        let mut st = plain_state();
+        assert_eq!(st.settings.decode, DecodeMode::Auto);
+        let fx = update(&mut st, Msg::SetDecodeMode(DecodeMode::Gpu));
+        assert_eq!(st.settings.decode, DecodeMode::Gpu);
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::ApplyDecoder]
+        ));
+        assert!(
+            update(&mut st, Msg::SetDecodeMode(DecodeMode::Gpu)).is_empty(),
+            "same mode: nothing to do"
+        );
+    }
+
+    #[test]
+    fn a_decode_adapter_change_saves_and_reopens_the_tiles() {
+        let mut st = plain_state();
+        assert_eq!(st.settings.decode_adapter, None);
+        let id = "10de-2484-146b1458-a1".to_owned();
+        let fx = update(&mut st, Msg::SetDecodeAdapter(Some(id.clone())));
+        assert_eq!(st.settings.decode_adapter.as_deref(), Some(id.as_str()));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::ApplyDecoder]
+        ));
+        assert_eq!(st.to_config().media.decode_adapter, Some(id.clone()));
+        assert!(update(&mut st, Msg::SetDecodeAdapter(Some(id))).is_empty());
+        let fx = update(&mut st, Msg::SetDecodeAdapter(None));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::ApplyDecoder]
+        ));
+        assert_eq!(st.to_config().media.decode_adapter, None);
+    }
+
+    #[test]
+    fn in_cpu_mode_an_adapter_change_only_saves() {
+        let mut st = plain_state();
+        update(&mut st, Msg::SetDecodeMode(DecodeMode::Cpu));
+        let fx = update(
+            &mut st,
+            Msg::SetDecodeAdapter(Some("8086-9a49-00000000-01".into())),
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+    }
+
+    #[test]
+    fn found_gpus_land_in_the_state_and_the_saved_choice_loads() {
+        let mut st = plain_state();
+        assert!(st.gpu_adapters.is_empty());
+        let list = vec![
+            adapter("10de-2484-146b1458-a1"),
+            adapter("8086-9a49-00000000-01"),
+        ];
+        assert!(update(&mut st, Msg::GpuAdaptersFound(list.clone())).is_empty());
+        assert_eq!(st.gpu_adapters, list);
+
+        let mut cfg = Config::default();
+        cfg.media.decode = DecodeMode::Gpu;
+        cfg.media.decode_adapter = Some("8086-9a49-00000000-01".into());
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        assert_eq!(st.settings.decode, DecodeMode::Gpu);
+        assert_eq!(
+            st.settings.decode_adapter.as_deref(),
+            Some("8086-9a49-00000000-01")
         );
     }
 }

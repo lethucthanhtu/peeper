@@ -631,7 +631,28 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecode => "Giải mã",
         Key::SettingsDecodeAuto => "Tự động",
         Key::SettingsDecodeCpu => "CPU",
-        Key::SettingsDecodeTooltip => "Tự động ưu tiên GPU; chuyển CPU nếu gặp lỗi hiển thị.",
+        Key::SettingsDecodeTooltip => {
+            "Tự động dùng GPU nếu được, không thì dùng CPU. GPU luôn thử dùng GPU. CPU không dùng GPU."
+        }
+        Key::SettingsDecodeGpu => "GPU",
+        Key::SettingsDecodeAdapter => "GPU giải mã",
+        Key::SettingsDecodeAdapterDefault => "Mặc định của hệ thống",
+        Key::SettingsDecodeAdapterMissing => "Không tìm thấy GPU đã chọn, đang dùng {name}",
+        Key::DecodeNowGpuAll => "Hiện tại: GPU ({adapter}) cho cả {n} camera",
+        Key::DecodeNowGpuOne => "Hiện tại: GPU ({adapter}) cho 1 camera",
+        Key::DecodeNowMixed => {
+            "Hiện tại: GPU ({adapter}) cho {gpu}/{total} camera; {cpu} camera dùng CPU: {reason}"
+        }
+        Key::DecodeNowCpu => "Hiện tại: CPU ({reason})",
+        Key::DecodeNowNone => "Hiện tại: chưa có camera nào đang phát",
+        Key::DecodeReasonModeCpu => "Giải mã đang đặt là CPU",
+        Key::DecodeReasonEnvOverride => "bị ép bởi CAMDECK_DECODE",
+        Key::DecodeReasonNoHardwareGpu => "không tìm thấy GPU phần cứng",
+        Key::DecodeReasonSoftwareAdapter => "card đồ họa chỉ chạy bằng phần mềm",
+        Key::DecodeReasonUnsupported => "GPU này không hỗ trợ {what}",
+        Key::DecodeReasonOpenFailed => "bộ giải mã GPU không khởi động được",
+        Key::DecodeReasonNoFirstFrame => "bộ giải mã GPU không ra hình",
+        Key::DecodeReasonDeviceLost => "GPU ngừng phản hồi",
         Key::SettingsSharperZoom => "Phóng to sắc nét",
         Key::SettingsSharperZoomAuto => "Tự động",
         Key::SettingsSharperZoomOff => "Tắt",

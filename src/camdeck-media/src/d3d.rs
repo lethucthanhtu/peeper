@@ -40,7 +40,10 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::{GUID, Interface};
 
 use crate::device_manager::{DeviceFactory, GpuDevice};
-use crate::path::{AdapterInfo, GpuProbe, Profile, WARP_VENDOR_ID};
+use crate::path::{
+    AdapterInfo, DxgiIdentity, GpuAdapter, GpuProbe, Profile, WARP_VENDOR_ID, gpu_adapters,
+    resolve_adapter,
+};
 
 /// `true` for WARP / the Microsoft Basic Render Driver and anything flagged as a software
 /// adapter (`DXGI_ADAPTER_FLAG_SOFTWARE`).
@@ -52,12 +55,39 @@ fn internal(context: &str, e: &windows::core::Error) -> Error {
     Error::Internal(format!("{context}: {e}"))
 }
 
-/// First non-software adapter in DXGI enumeration order.
-fn pick_adapter() -> Result<(IDXGIAdapter1, AdapterInfo), Error> {
+/// Longest adapter name kept, in characters. Real names are well under this.
+const MAX_ADAPTER_NAME: usize = 128;
+
+/// The adapter name from a DXGI description, made safe to show: it comes from the driver,
+/// so it is untrusted. Stops at the first NUL, drops control characters (newlines, escapes,
+/// bidi controls), trims, and keeps at most [`MAX_ADAPTER_NAME`] characters.
+pub(crate) fn clean_adapter_name(raw: &[u16]) -> String {
+    let len = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
+    String::from_utf16_lossy(&raw[..len])
+        .chars()
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_ADAPTER_NAME)
+        .collect()
+}
+
+/// Unicode bidi embedding, override and isolate controls; they can reorder the text around
+/// the name. `char::is_control` does not cover them (they are format characters).
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Every hardware (non-software) adapter in DXGI enumeration order, with its stable id.
+/// Creates no device.
+fn hardware_adapters() -> Result<Vec<(IDXGIAdapter1, GpuAdapter, AdapterInfo)>, Error> {
     // SAFETY: plain factory creation call with no pointer arguments.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }
         .map_err(|e| internal("DXGI factory", &e))?;
 
+    let mut found = Vec::new();
+    let mut identities = Vec::new();
     for index in 0u32.. {
         // SAFETY: `factory` is a live COM interface; `index` is a plain value.
         let adapter = match unsafe { factory.EnumAdapters1(index) } {
@@ -71,19 +101,56 @@ fn pick_adapter() -> Result<(IDXGIAdapter1, AdapterInfo), Error> {
         if is_software_adapter(desc.Flags, desc.VendorId) {
             continue;
         }
-        let len = desc
-            .Description
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(desc.Description.len());
-        let info = AdapterInfo {
+        let name = clean_adapter_name(&desc.Description);
+        identities.push(DxgiIdentity {
             vendor_id: desc.VendorId,
-            software: false,
-            name: String::from_utf16_lossy(&desc.Description[..len]),
-        };
-        return Ok((adapter, info));
+            device_id: desc.DeviceId,
+            subsys_id: desc.SubSysId,
+            revision: desc.Revision,
+            name: name.clone(),
+        });
+        found.push((adapter, name, desc.VendorId));
     }
-    Err(Error::Internal("no hardware DXGI adapter".into()))
+    Ok(found
+        .into_iter()
+        .zip(gpu_adapters(&identities))
+        .map(|((adapter, name, vendor_id), listed)| {
+            let info = AdapterInfo {
+                vendor_id,
+                software: false,
+                name,
+            };
+            (adapter, listed, info)
+        })
+        .collect())
+}
+
+/// The hardware GPUs a user can pick (WARP and software adapters skipped), in DXGI order.
+/// Cheap: it reads adapter descriptions and creates no device. Call it off the UI thread.
+pub fn enumerate_adapters() -> Result<Vec<GpuAdapter>, Error> {
+    Ok(hardware_adapters()?
+        .into_iter()
+        .map(|(_, g, _)| g)
+        .collect())
+}
+
+/// The adapter with id `preferred`, or the first non-software adapter when `preferred` is
+/// `None` or not present any more. The flag is `true` when a saved choice was not found.
+fn pick_adapter(preferred: Option<&str>) -> Result<(IDXGIAdapter1, AdapterInfo, bool), Error> {
+    let mut all = hardware_adapters()?;
+    let listed: Vec<GpuAdapter> = all.iter().map(|(_, g, _)| g.clone()).collect();
+    let Some((index, missing)) = resolve_adapter(&listed, preferred) else {
+        return Err(Error::Internal("no hardware DXGI adapter".into()));
+    };
+    if missing {
+        tracing::warn!(
+            wanted = preferred.unwrap_or_default(),
+            using = %all[index].2.name,
+            "chosen GPU not found; using the default adapter"
+        );
+    }
+    let (adapter, _, info) = all.swap_remove(index);
+    Ok((adapter, info, missing))
 }
 
 /// `D3D11CreateDevice` on `adapter` with `flags`; returns the device and its immediate context.
@@ -203,6 +270,8 @@ pub struct D3d11Device {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     adapter: AdapterInfo,
+    /// The adapter id that was asked for was not found; this is the default adapter.
+    preferred_missing: bool,
     /// Report device removal once `fault_frames() >= n`.
     #[cfg(feature = "fault-injection")]
     fault_after: Option<u64>,
@@ -223,14 +292,16 @@ impl fmt::Debug for D3d11Device {
 }
 
 impl D3d11Device {
-    /// Creates the device on the first non-software adapter (video and BGRA support,
-    /// multithread protected).
-    pub fn create() -> Result<Arc<Self>, Error> {
-        Self::build().map(Arc::new)
+    /// Creates the device on the adapter with id `preferred` (see [`crate::path::adapter_id`]),
+    /// or on the first non-software adapter when `preferred` is `None` or no longer present
+    /// ([`GpuDevice::preferred_adapter_missing`] says so). Video and BGRA support,
+    /// multithread protected.
+    pub fn create(preferred: Option<&str>) -> Result<Arc<Self>, Error> {
+        Self::build(preferred).map(Arc::new)
     }
 
-    fn build() -> Result<Self, Error> {
-        let (adapter, info) = pick_adapter()?;
+    fn build(preferred: Option<&str>) -> Result<Self, Error> {
+        let (adapter, info, preferred_missing) = pick_adapter(preferred)?;
         // `IDXGIAdapter1` derefs to `IDXGIAdapter`.
         let adapter_base: &IDXGIAdapter = &adapter;
         let base = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -260,6 +331,7 @@ impl D3d11Device {
             device,
             context,
             adapter: info,
+            preferred_missing,
             #[cfg(feature = "fault-injection")]
             fault_after: None,
         })
@@ -294,12 +366,18 @@ impl GpuDevice for D3d11Device {
     fn d3d11_device(&self) -> Option<ID3D11Device> {
         Some(self.device.clone())
     }
+
+    fn preferred_adapter_missing(&self) -> bool {
+        self.preferred_missing
+    }
 }
 
 /// Creates [`D3d11Device`]s. Under `fault-injection` it reads `CAMDECK_FAULT` once in
 /// [`D3d11Factory::new`] and applies the threshold to the first device only.
 #[derive(Debug)]
 pub struct D3d11Factory {
+    /// The adapter id to create devices on; `None` is the system default.
+    adapter: Option<String>,
     #[cfg(feature = "fault-injection")]
     fault_after: Option<u64>,
     /// `true` until the first device has consumed the threshold.
@@ -310,6 +388,7 @@ pub struct D3d11Factory {
 impl D3d11Factory {
     pub fn new() -> Self {
         Self {
+            adapter: None,
             #[cfg(feature = "fault-injection")]
             fault_after: std::env::var("CAMDECK_FAULT")
                 .ok()
@@ -326,9 +405,20 @@ impl D3d11Factory {
     /// regardless of `CAMDECK_FAULT` (tests that cannot set environment variables).
     pub fn with_fault_after(n: u64) -> Self {
         Self {
+            adapter: None,
             fault_after: Some(n),
             fault_pending: std::sync::atomic::AtomicBool::new(true),
         }
+    }
+}
+
+impl D3d11Factory {
+    /// Creates devices on the adapter with this id (`None`: the system default). A missing id
+    /// falls back to the default adapter at creation time.
+    #[must_use]
+    pub fn with_adapter(mut self, adapter: Option<String>) -> Self {
+        self.adapter = adapter;
+        self
     }
 }
 
@@ -341,7 +431,7 @@ impl Default for D3d11Factory {
 impl DeviceFactory for D3d11Factory {
     #[cfg(not(feature = "fault-injection"))]
     fn create(&self) -> Result<Arc<dyn GpuDevice>, Error> {
-        let device: Arc<dyn GpuDevice> = D3d11Device::create()?;
+        let device: Arc<dyn GpuDevice> = D3d11Device::create(self.adapter.as_deref())?;
         Ok(device)
     }
 
@@ -351,7 +441,7 @@ impl DeviceFactory for D3d11Factory {
             && self
                 .fault_pending
                 .swap(false, std::sync::atomic::Ordering::SeqCst);
-        let mut device = match D3d11Device::build() {
+        let mut device = match D3d11Device::build(self.adapter.as_deref()) {
             Ok(d) => d,
             Err(e) => {
                 if take {
@@ -481,6 +571,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn adapter_name_is_cleaned() {
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let mut raw = wide("NVIDIA GeForce RTX 3060");
+        raw.extend([0, b'x' as u16]);
+        assert_eq!(clean_adapter_name(&raw), "NVIDIA GeForce RTX 3060");
+        assert_eq!(
+            clean_adapter_name(&wide(" Evil\nGPU\u{1b}[31m\u{202E}gpu\t ")),
+            "EvilGPU[31mgpu"
+        );
+        let long = wide(&"A".repeat(300));
+        assert_eq!(clean_adapter_name(&long).chars().count(), MAX_ADAPTER_NAME);
+        assert_eq!(clean_adapter_name(&[0; 4]), "");
+    }
+
+    #[test]
     fn software_adapter_detection() {
         let soft = DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32;
         assert!(is_software_adapter(soft, 0x10DE));
@@ -537,7 +642,7 @@ mod tests {
     #[test]
     #[ignore = "needs a real GPU"]
     fn real_gpu_smoke() {
-        let device = D3d11Device::create().expect("device");
+        let device = D3d11Device::create(None).expect("device");
         assert!(!device.adapter().is_software());
         assert!(!device.adapter().name.is_empty());
         assert!(device.removed_reason().is_none());

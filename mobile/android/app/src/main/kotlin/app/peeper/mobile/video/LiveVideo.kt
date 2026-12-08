@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.peeper.mobile.R
 import app.peeper.mobile.core.model.EndReason
 import app.peeper.mobile.core.model.FailureKind
@@ -42,7 +43,8 @@ import app.peeper.mobile.engine.EngineRepository
  *
  * The stream starts when the host resumes and stops when it pauses or leaves the composition,
  * so nothing keeps streaming in the background. [topCornerRadius] rounds the picture's top
- * corners (a SurfaceView is a separate layer and ignores Compose clipping). Tiles pass
+ * corners (a SurfaceView is a separate layer and ignores Compose clipping). [decoders] holds the
+ * decoder choice, and a change of it restarts the picture. Tiles pass
  * [showEnd] = false: their state label already says what is wrong.
  *
  * Tiles draw into a SurfaceView, the cheapest path. The single-camera screen passes
@@ -54,6 +56,7 @@ import app.peeper.mobile.engine.EngineRepository
 @Composable
 fun LiveVideo(
     repository: EngineRepository,
+    decoders: DecoderSettings,
     cameraId: String,
     mainStream: Boolean,
     modifier: Modifier = Modifier,
@@ -64,9 +67,11 @@ fun LiveVideo(
     sharpen: Boolean = false,
 ) {
     var end by remember { mutableStateOf<EndReason?>(null) }
-    val sink = remember { DecoderSink { reason -> end = reason } }
+    val sink = remember { DecoderSink(decoders) { reason -> end = reason } }
+    // A decoder change restarts the picture so it takes effect now.
+    val mode by decoders.mode.collectAsStateWithLifecycle()
 
-    LifecycleResumeEffect(cameraId, mainStream) {
+    LifecycleResumeEffect(cameraId, mainStream, mode) {
         end = null
         val engineSink = sink.open()
         val session = repository.openLive(cameraId, mainStream, engineSink) { kind -> sink.fail(kind.toEndReason()) }

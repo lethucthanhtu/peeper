@@ -37,6 +37,12 @@ pub trait GpuDevice: Send + Sync {
     fn d3d11_device(&self) -> Option<windows::Win32::Graphics::Direct3D11::ID3D11Device> {
         None
     }
+
+    /// The device was asked to use a specific adapter that is not present any more, so it
+    /// sits on the default one. `false` for fakes and when no adapter was chosen.
+    fn preferred_adapter_missing(&self) -> bool {
+        false
+    }
 }
 
 /// What the hardware path can use right now.

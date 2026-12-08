@@ -244,6 +244,7 @@ impl CamDeckApp {
                     tracing::error!("FFmpeg DLLs are missing next to peeper.exe");
                 }
                 self.rt.sync_lan(&self.state);
+                self.rt.enumerate_gpus();
                 self.rt.start_all(&self.state);
                 self.phase = Phase::TilesStarted;
             }

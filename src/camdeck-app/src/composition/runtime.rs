@@ -32,7 +32,7 @@ use tokio::sync::watch;
 use super::alarms::watch_alarms;
 use super::cloud::watch_cloud;
 use super::tiles::Tiles;
-use super::{fetch_presets, start_tile};
+use super::{fetch_presets, start_tile, start_tile_keeping};
 use crate::autostart::{MemoryRunKey, RunKey};
 use crate::i18n;
 use crate::state::{AppState, Banner, BannerKind, Msg};
@@ -102,6 +102,8 @@ pub struct Runtime {
     pub tiles: Tiles,
     /// Created on the first tile start unless decoding is forced onto the CPU.
     pub gpu: Option<Arc<DeviceManager>>,
+    /// The adapter id `gpu` was created for (`None` = system default).
+    gpu_adapter: Option<String>,
     pub ffmpeg_ok: bool,
     pub env_cpu: bool,
     pub repaint: RepaintFn,
@@ -220,6 +222,7 @@ impl Runtime {
             bridges_root,
             tiles: Tiles::default(),
             gpu: None,
+            gpu_adapter: None,
             ffmpeg_ok: true,
             env_cpu: camdeck_media::path::env_forces_cpu(),
             repaint: Arc::new(|| {}),
@@ -451,16 +454,59 @@ impl Runtime {
         }
     }
 
-    pub(super) fn ensure_gpu(&mut self, decode: DecodeMode) -> Option<Arc<DeviceManager>> {
+    /// The shared GPU device for `decode` on `adapter` (a saved `GpuAdapter::id`; `None` is the
+    /// system default). Created on first use; recreated when the adapter changed; dropped when
+    /// the CPU path is forced, so CPU mode holds no GPU memory.
+    pub(super) fn ensure_gpu(
+        &mut self,
+        decode: DecodeMode,
+        adapter: Option<&str>,
+    ) -> Option<Arc<DeviceManager>> {
         if self.env_cpu || decode == DecodeMode::Cpu {
+            self.gpu = None;
+            self.gpu_adapter = None;
             return None;
         }
-        if self.gpu.is_none() {
-            // Called on the UI thread; DeviceManager::new needs a runtime context.
+        if self.gpu.is_none() || self.gpu_adapter.as_deref() != adapter {
+            // Runs on the UI thread: DeviceManager::new calls D3D11CreateDevice synchronously
+            // (tens of ms). It stays here on purpose: it happens only on the first GPU tile and
+            // on an adapter change, and start_tile needs the device before it can spawn the
+            // runner. A failed create does not block: recovery runs as a task on the runtime.
             let _enter = self.handle.enter();
-            self.gpu = Some(DeviceManager::new(Arc::new(D3d11Factory::new())));
+            let factory = D3d11Factory::new().with_adapter(adapter.map(str::to_owned));
+            self.gpu = Some(DeviceManager::new(Arc::new(factory)));
+            self.gpu_adapter = adapter.map(str::to_owned);
         }
         self.gpu.clone()
+    }
+
+    /// Applies a changed decode mode or adapter now: stops the running tiles, then starts
+    /// them again so each opens on the new decoder (the device is recreated on a new adapter).
+    /// A tile that is recording or talking is not restarted: it keeps its runner, and with it
+    /// the old decoder and the old `DeviceManager`, until that tile stops or reopens. A
+    /// restart keeps the password typed for this session.
+    pub fn restart_tiles(&mut self, state: &AppState) {
+        let talking = self.tiles.talk.as_ref().map(|(id, _)| id.clone());
+        let ids = restartable_tiles(
+            self.tiles.handles.keys(),
+            &state.recordings,
+            talking.as_ref(),
+        );
+        for id in ids {
+            let secret = self.tiles.ephemeral.get(&id).cloned();
+            start_tile_keeping(state, self, id, secret);
+        }
+    }
+
+    /// Lists the hardware GPUs once, off the UI thread, and answers with
+    /// [`Msg::GpuAdaptersFound`]. Cheap: DXGI only, no device is created.
+    pub fn enumerate_gpus(&self) {
+        let n = self.notifier();
+        self.handle
+            .spawn_blocking(move || match camdeck_media::d3d::enumerate_adapters() {
+                Ok(list) => n.send(Msg::GpuAdaptersFound(list)),
+                Err(e) => tracing::warn!(error = %e, "listing GPUs failed"),
+            });
     }
 
     /// Stops every tile and bridge.
@@ -828,8 +874,54 @@ mod tests {
         );
         rt.env_cpu = false; // scripts/env.ps1 forces CPU for the suite
         assert!(tokio::runtime::Handle::try_current().is_err());
-        assert!(rt.ensure_gpu(DecodeMode::Auto).is_some());
-        assert!(rt.ensure_gpu(DecodeMode::Cpu).is_none());
+        let first = rt.ensure_gpu(DecodeMode::Auto, None).expect("auto");
+        let again = rt.ensure_gpu(DecodeMode::Gpu, None).expect("gpu mode");
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "same adapter: the device is kept"
+        );
+        assert!(rt.ensure_gpu(DecodeMode::Cpu, None).is_none());
+        assert!(rt.gpu.is_none(), "CPU mode drops the device");
+    }
+
+    /// A new adapter recreates the process-wide device; the same one keeps it.
+    #[test]
+    fn a_new_adapter_recreates_the_device() {
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let home = tempfile::tempdir().expect("tempdir");
+        let dir = DataDir::resolve(Some(home.path().as_os_str().to_owned()), home.path());
+        let store: Arc<dyn SecretStore> =
+            Arc::new(camdeck_core::secret::InMemorySecretStore::new());
+        let lan = Arc::new(LanProvider::new(store.clone(), None));
+        let mut rt = Runtime::new(
+            tokio.handle().clone(),
+            Arc::new(ConfigStore::new(dir)),
+            store,
+            lan,
+            home.path().join("bridges"),
+        );
+        rt.env_cpu = false;
+        let default = rt.ensure_gpu(DecodeMode::Auto, None).expect("default");
+        let chosen = rt
+            .ensure_gpu(DecodeMode::Gpu, Some("10de-2484-146b1458-a1"))
+            .expect("chosen");
+        assert!(
+            !Arc::ptr_eq(&default, &chosen),
+            "adapter changed: new device"
+        );
+        let kept = rt
+            .ensure_gpu(DecodeMode::Auto, Some("10de-2484-146b1458-a1"))
+            .expect("kept");
+        assert!(Arc::ptr_eq(&chosen, &kept));
+        let back = rt.ensure_gpu(DecodeMode::Auto, None).expect("back");
+        assert!(
+            !Arc::ptr_eq(&kept, &back),
+            "back to the default: new device"
+        );
     }
 
     /// Bridges that ignore `shutdown` until their grace period runs out stop together.
@@ -849,5 +941,52 @@ mod tests {
             SHUTDOWN_TIMEOUT,
             "bounded by one overall timeout"
         );
+    }
+}
+
+/// The running tiles a decoder change may restart now, in a stable order: not the ones that
+/// are recording (a restart would end the clip) and not the one that is talking.
+///
+/// `recording` is `AppState::recordings`. It covers every recording: the record button, the
+/// fullscreen button, the action dispatcher and MCP all send `Msg::ToggleRecord`, the only
+/// caller of `TileHandle::start_recording` is `Effect::StartRecording`, and its
+/// `RecordEvent::Started` inserts the id (`Saved`/`Failed` remove it). There is no separate
+/// alarm or clip recorder.
+fn restartable_tiles<'a>(
+    running: impl Iterator<Item = &'a camdeck_core::ids::DeviceId>,
+    recording: &HashMap<camdeck_core::ids::DeviceId, std::time::Instant>,
+    talking: Option<&camdeck_core::ids::DeviceId>,
+) -> Vec<camdeck_core::ids::DeviceId> {
+    let mut ids: Vec<_> = running
+        .filter(|id| !recording.contains_key(*id) && talking != Some(*id))
+        .cloned()
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+    use camdeck_core::ids::DeviceId;
+
+    fn id(s: &str) -> DeviceId {
+        DeviceId::from(s)
+    }
+
+    #[test]
+    fn a_decoder_change_skips_recording_and_talking_tiles() {
+        let running = [id("a"), id("b"), id("c"), id("d")];
+        let recording = HashMap::from([(id("b"), std::time::Instant::now())]);
+        let talking = id("c");
+        let ids = restartable_tiles(running.iter(), &recording, Some(&talking));
+        assert_eq!(ids, vec![id("a"), id("d")]);
+    }
+
+    #[test]
+    fn with_nothing_recording_every_tile_restarts() {
+        let running = [id("b"), id("a")];
+        let ids = restartable_tiles(running.iter(), &HashMap::new(), None);
+        assert_eq!(ids, vec![id("a"), id("b")]);
     }
 }

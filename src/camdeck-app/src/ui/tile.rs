@@ -9,7 +9,7 @@ use eframe::egui::{self, Color32, Rect, Stroke};
 use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::{DeviceId, ProviderId};
 use camdeck_core::secret::SecretString;
-use camdeck_media::path::{DecodePath, TileView};
+use camdeck_media::path::{CpuReason, DecodePath, DecoderInfo, TileView};
 use camdeck_media::session::{Hint, Reason, StateKind};
 
 use super::icons::{self, Icon};
@@ -564,17 +564,44 @@ pub fn submit_password(id: &DeviceId, buf: &mut String) -> Option<Msg> {
     (!typed.is_empty()).then(|| Msg::EphemeralSecret(id.clone(), SecretString::from(typed)))
 }
 
-/// The F3 overlay text: decode path, codec of the playing stream, and frame size.
+/// The decoder part of the F3 overlay: `HW <adapter>` or `CPU (<short reason>)`. Without the
+/// live decoder (a tile that has not decoded yet) it falls back to the bare path.
+fn decoder_text(view: Option<&TileView>) -> String {
+    match view.and_then(|v| v.decoder.as_ref()) {
+        // The name can be empty (a pipeline that never learned it): plain "HW", no trailing space.
+        Some(DecoderInfo::Gpu { adapter, .. }) if adapter.is_empty() => "HW".to_owned(),
+        Some(DecoderInfo::Gpu { adapter, .. }) => format!("HW {adapter}"),
+        Some(DecoderInfo::Cpu(reason)) => format!("CPU ({})", short_reason(reason)),
+        None => match view.and_then(|v| v.path) {
+            Some(DecodePath::Hw) => "HW".to_owned(),
+            Some(DecodePath::Cpu) => "CPU".to_owned(),
+            None => "-".to_owned(),
+        },
+    }
+}
+
+/// A few words for the overlay (English like the rest of it); Settings has the full sentence.
+fn short_reason(reason: &CpuReason) -> &'static str {
+    match reason {
+        CpuReason::ModeCpu => "set to CPU",
+        CpuReason::EnvOverride => "CAMDECK_DECODE",
+        CpuReason::NoHardwareGpu => "no GPU",
+        CpuReason::SoftwareAdapter => "software GPU",
+        CpuReason::Unsupported { .. } => "unsupported",
+        CpuReason::OpenFailed(_) => "open failed",
+        CpuReason::NoFirstFrame => "no frame",
+        CpuReason::DeviceLost => "device lost",
+    }
+}
+
+/// The F3 overlay text: the decoder (see [`decoder_text`]), codec of the playing stream, stream
+/// and frame size.
 pub fn debug_text(
     view: Option<&TileView>,
     caps: Option<&Capabilities>,
     size: Option<(u32, u32)>,
 ) -> String {
-    let path = match view.and_then(|v| v.path) {
-        Some(DecodePath::Hw) => "HW",
-        Some(DecodePath::Cpu) => "CPU",
-        None => "-",
-    };
+    let path = decoder_text(view);
     let codec = view
         .and_then(|v| {
             let live = caps?.live.as_ref()?;
@@ -1672,6 +1699,7 @@ fn centered_row_rect(avail: Rect, widths: &[f32], gap: f32, height: f32) -> Rect
 #[cfg(test)]
 mod tests {
     use camdeck_core::caps::{Codec, LiveCaps, StreamId, StreamInfo};
+    use camdeck_media::path::Profile;
     use secrecy::ExposeSecret;
     use std::time::Duration;
 
@@ -1681,6 +1709,7 @@ mod tests {
         TileView {
             state,
             path: Some(DecodePath::Hw),
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,
@@ -2638,6 +2667,55 @@ mod tests {
             "HW H265 Main 2560x1440"
         );
         assert_eq!(debug_text(None, None, None), "- - - -");
+    }
+
+    #[test]
+    fn debug_text_names_the_gpu_or_says_why_the_cpu_decodes() {
+        let on_gpu = TileView {
+            decoder: Some(DecoderInfo::Gpu {
+                adapter: "NVIDIA GeForce RTX 3060".into(),
+                adapter_fallback: false,
+            }),
+            ..view(StateKind::Live)
+        };
+        assert_eq!(
+            debug_text(Some(&on_gpu), None, Some((1920, 1080))),
+            "HW NVIDIA GeForce RTX 3060 - Main 1920x1080"
+        );
+        let unnamed = TileView {
+            decoder: Some(DecoderInfo::Gpu {
+                adapter: String::new(),
+                adapter_fallback: false,
+            }),
+            ..view(StateKind::Live)
+        };
+        assert_eq!(decoder_text(Some(&unnamed)), "HW");
+        let on_cpu = |reason| TileView {
+            decoder: Some(DecoderInfo::Cpu(reason)),
+            path: Some(DecodePath::Cpu),
+            ..view(StateKind::Live)
+        };
+        for (reason, short) in [
+            (CpuReason::ModeCpu, "set to CPU"),
+            (CpuReason::EnvOverride, "CAMDECK_DECODE"),
+            (CpuReason::NoHardwareGpu, "no GPU"),
+            (CpuReason::SoftwareAdapter, "software GPU"),
+            (
+                CpuReason::Unsupported {
+                    codec: Codec::H265,
+                    profile: Profile::HevcMain10,
+                },
+                "unsupported",
+            ),
+            (CpuReason::OpenFailed("0x80004005".into()), "open failed"),
+            (CpuReason::NoFirstFrame, "no frame"),
+            (CpuReason::DeviceLost, "device lost"),
+        ] {
+            assert_eq!(
+                debug_text(Some(&on_cpu(reason)), None, None),
+                format!("CPU ({short}) - Main -"),
+            );
+        }
     }
 
     fn hinted(state: StateKind, hint: Hint) -> TileView {

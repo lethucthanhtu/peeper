@@ -157,3 +157,7 @@
 "settings.licences" = "Licences";
 "settings.licences.body" = "Peeper: MIT or Apache-2.0.\nUniFFI: MPL-2.0.\nThe full list is in THIRD_PARTY_NOTICES.md in the source.";
 "settings.sideload" = "Sideloaded build: the signature expires after 7 days with a free Apple ID. Alerts only arrive while the app is open.";
+"settings.decoding" = "Video decoding";
+"settings.decoding.label" = "Decoding";
+"settings.decoding.value" = "Hardware (system, VideoToolbox)";
+"settings.decoding.footer" = "iPhone and iPad choose the decoder for H.264 and H.265 video themselves through VideoToolbox, so there is no software option here.";

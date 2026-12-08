@@ -1034,6 +1034,16 @@ app is open. EZVIZ cloud live video is not on the phone; use the camera's LAN ad
 video. A LAN camera that answers RTSP but not ONVIF plays when you enter its RTSP path, and a
 camera without a password plays when the password is left empty. How to build, install and re-sign them is in [mobile.md](mobile.md).
 
+The phone apps show how they decode video in **Settings**:
+
+- **Android** has a choice: **Auto**, **Hardware** or **Software**. **Auto** and **Hardware** use
+  the phone's video chip when it has one for the stream. **Software** uses a software decoder,
+  which works on every phone but uses more battery. If the decoder you chose cannot open, Peeper
+  plays with the other kind and says why. The line under the choice shows the decoder in use,
+  and changing the choice restarts the picture you are watching.
+- **iPhone and iPad** show the row read-only. iOS picks the decoder itself (VideoToolbox), so
+  there is nothing to choose.
+
 To zoom a camera on the phone, pinch the picture. Drag to move around and double-tap to zoom
 back out. On Android, while the picture is zoomed in, a **Sharp** chip shows that Peeper sharpens
 it; tap the chip to turn the extra sharpening off or on. The same choice is in **Settings > Sharper
@@ -1073,7 +1083,8 @@ selected tab shows grouped cards and toggles on the right.
 | | **Let AI agents control Peeper** | Off by default; needs the switch above. Lets an AI app change things in Peeper. |
 | | **Connect an AI app** | Ready-to-copy setup for Claude Code, Codex, Cursor, VS Code, Gemini CLI and Orca, and **Install in Claude Desktop**. For Orca, paste the setup with its `Authorization` header; the URL alone does not work. See [Peeper and AI agents](mcp.md). |
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
-| | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
+| | **Decoding** | **Auto** (default), **GPU** or **CPU**; see [Decoding](#decoding). Changing it restarts the live pictures. |
+| | **Decoding GPU** | Shown only when the PC has two or more graphics cards, and hidden in CPU mode. **System default** (default) or a card by name. See [Decoding](#decoding). |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
 | | **Sharper zoom** | **Auto** (default) or **Off**. "Sharpens a zoomed-in camera. Off uses the plain picture and the least CPU." See [Sharper zoom](#sharper-zoom). |
 | | **Data folder** | Shows where Peeper keeps its data. |
@@ -1163,6 +1174,35 @@ characters of its ID. For example, a LAN camera and a bridge camera both named G
 shows a full serial, ID or IP address in these lists.
 This applies to **Notify for cameras** in **Settings > Notifications**, **Settings > Areas**, and to the camera list in
 **Preset schedule**.
+
+### Decoding
+
+**Settings > Advanced > Decoding** chooses which part of the PC turns the camera stream into a
+picture.
+
+- **Auto** (default) uses the graphics card (GPU) when it can decode the stream, and the CPU
+  otherwise. It switches without a warning.
+- **GPU** always tries the graphics card. If the card cannot decode a stream (for example the
+  codec is not supported, or the driver fails), that camera plays on the CPU so you still see
+  video, and the status line says why in a warning colour. Peeper tries the card again the next
+  time the stream opens, for example after a reconnect.
+- **CPU** never uses the graphics card. Use it if video glitches or the colours are wrong.
+
+**Decoding GPU** appears only when the PC has two or more graphics cards, and it is hidden when
+**Decoding** is **CPU**. **System default** (the default) lets Peeper pick the first graphics
+card, as before. Pick a card by name to use it instead. The choice is kept across restarts. If
+that card is not there any more (for example you removed it), Peeper uses the default card and
+the line says "Chosen GPU not found".
+
+The line under the setting starts with "Now:" and shows what is really in use, for example
+"Now: GPU (NVIDIA GeForce RTX 3060) on all 4 cameras". When some cameras are on the CPU it says
+how many and why, for example "Now: GPU (...) on 3 of 4 cameras; 1 on CPU: H.265 Main 10 not
+supported by this GPU". Press `F3` over the grid to see the decoder of each tile in its debug
+overlay: the card name when it uses the GPU, or **CPU** and the reason.
+
+Changing **Decoding** or **Decoding GPU** restarts the live pictures so the change applies at
+once. A camera that is recording or talking keeps its decoder until its picture opens again,
+so the recording is not cut.
 
 ## About and updates
 
@@ -1305,7 +1345,9 @@ use the per-user MSI default or set `CAMDECK_HOME`.
 
 ### Video glitches or colours are wrong
 
-Open **Settings > Advanced** and switch **Decoding** to **CPU**.
+Open **Settings > Advanced** and switch **Decoding** to **CPU**. If you have more than one graphics
+card, you can first try another card with **Decoding GPU**. The line under **Decoding** says what
+Peeper is using now and, when a camera is on the CPU, why. See [Decoding](#decoding).
 
 ### "FFmpeg missing"
 

@@ -33,6 +33,7 @@ fn view(state: StateKind) -> TileView {
     TileView {
         state,
         path: None,
+        decoder: None,
         hint: None,
         stream: StreamId::Sub,
         retry: None,

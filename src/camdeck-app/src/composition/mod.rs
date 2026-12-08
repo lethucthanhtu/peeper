@@ -16,7 +16,7 @@ use camdeck_core::caps::{Capabilities, StreamId};
 use camdeck_core::error::Error;
 use camdeck_core::frame::FrameSlot;
 use camdeck_core::ids::{AlarmId, DeviceId, ProviderKind};
-use camdeck_core::secret::SecretError;
+use camdeck_core::secret::{SecretError, SecretString};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
     Device, PlaybackSource, Preset, Provider, ProviderEvent, ProviderHealth, Snapshot, SourceOpener,
@@ -77,14 +77,39 @@ fn system_time_to_unix(t: SystemTime) -> i64 {
 }
 
 fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
+    start_tile_keeping(state, rt, id, None);
+}
+
+/// [`start_tile`], carrying `secret` (a password typed for this session) through the stop
+/// that clears the tile's session state, so a restart does not ask for it again.
+///
+/// If the tile does not start (unknown camera, no FFmpeg, its device or bridge not loaded),
+/// the password is dropped: it belongs to a running tile, and nothing else would clear it.
+pub(super) fn start_tile_keeping(
+    state: &AppState,
+    rt: &mut Runtime,
+    id: DeviceId,
+    secret: Option<SecretString>,
+) {
     rt.tiles.stop(&id);
+    if let Some(secret) = secret {
+        rt.tiles.ephemeral.insert(id.clone(), secret);
+    }
+    if !spawn_tile(state, rt, id.clone()) {
+        rt.tiles.ephemeral.remove(&id);
+    }
+}
+
+/// Opens the pipeline of tile `id`, which [`start_tile_keeping`] has just stopped. False when
+/// the tile did not start.
+fn spawn_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) -> bool {
     let Some(cam) = state.camera(&id) else {
         tracing::warn!("start requested for an unknown camera");
-        return;
+        return false;
     };
     if !rt.ffmpeg_ok {
         rt.tiles.mark_ffmpeg_missing(id);
-        return;
+        return false;
     }
     let kind = cam.provider.kind();
     let mut lan_dev = None;
@@ -92,7 +117,7 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
         if kind == Some(ProviderKind::Lan) {
             let Some(d) = rt.lan.device(&id) else {
                 tracing::warn!("LAN camera is not loaded");
-                return;
+                return false;
             };
             lan_dev = Some(d.clone());
             let d: Arc<dyn Device> = d;
@@ -114,10 +139,10 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
             )
         } else {
             // The bridge is not running (yet); `start_bridge` starts its tiles.
-            return;
+            return false;
         };
     let decode = state.settings.decode;
-    let gpu = rt.ensure_gpu(decode);
+    let gpu = rt.ensure_gpu(decode, state.settings.decode_adapter.as_deref());
     // Every tile opens on the main stream; a chosen sub stream is tried in the background.
     let chosen = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
     rt.tiles.devices.insert(id.clone(), dev.clone());
@@ -144,7 +169,7 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
         }
     }
     let Some(opener) = rt.tiles.opener(&id, StreamId::Main) else {
-        return;
+        return false;
     };
     let upgrade = (chosen != StreamId::Main)
         .then(|| rt.tiles.opener(&id, chosen.clone()))
@@ -170,6 +195,7 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
     rt.tiles.watches.insert(id.clone(), handle.state());
     rt.tiles.slots.insert(id.clone(), slot);
     rt.tiles.handles.insert(id, Arc::new(handle));
+    true
 }
 
 /// `config.toml` from `state`, keeping the bridge accounts already on disk: bridges save
@@ -551,6 +577,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         }
         Effect::StartTile(id) => start_tile(state, rt, id),
         Effect::StopTile(id) => rt.tiles.stop(&id),
+        Effect::ApplyDecoder => rt.restart_tiles(state),
         Effect::SwitchStream(id, stream) => {
             if let (Some(h), Some(o)) = (
                 rt.tiles.handles.get(&id),
@@ -1602,7 +1629,7 @@ fn open_playback(
     let (dev, target_id) = playback_device_of(&device, &rt.tiles, &rt.bridges)?;
     let (health, events) = provider_channels_for(rt, &target_id);
     let decode = state.settings.decode;
-    let gpu = rt.ensure_gpu(decode);
+    let gpu = rt.ensure_gpu(decode, state.settings.decode_adapter.as_deref());
     let opener: Arc<dyn SourceOpener> = Arc::new(PlaybackOpener {
         dev,
         from: unix_to_system_time(from_unix),
@@ -2301,6 +2328,114 @@ mod startup_update_tests {
         // Let any background work finish, then look at what the backend saw.
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(mock.log(), Vec::<String>::new(), "local mode is silent");
+    }
+
+    /// A decoder change restarts the tile but keeps the password typed for this session
+    /// (QC blocker: `start_tile` stops the tile again, which cleared it). The camera is at a
+    /// documentation-only address, so nothing real is contacted.
+    #[test]
+    fn a_decoder_restart_keeps_the_session_password() {
+        use secrecy::ExposeSecret as _;
+        let mut f = fixture();
+        let id = DeviceId::lan("cam-restart");
+        let cam = camdeck_config::model::CameraConfig::new(
+            id.clone(),
+            "Porch",
+            camdeck_core::ids::ProviderId::lan(),
+            camdeck_core::ids::PresetKey::new("generic"),
+            "192.0.2.10",
+        );
+        let cfg = Config {
+            camera: vec![cam],
+            ..Config::default()
+        };
+        let dir = DataDir::resolve(
+            Some(f._home.path().join("data2").into()),
+            Path::new("E:/unused"),
+        );
+        f.state = AppState::new(&dir, &cfg, Layout::default());
+        f.rt.ffmpeg_ok = true;
+        f.rt.sync_lan(&f.state);
+        f.rt.start_all(&f.state);
+        assert!(f.rt.tiles.handles.contains_key(&id), "the tile started");
+        f.rt.tiles
+            .ephemeral
+            .insert(id.clone(), SecretString::from("FAKE-PASS-1"));
+        let before = f.rt.tiles.handles.get(&id).cloned().unwrap();
+
+        f.rt.restart_tiles(&f.state);
+
+        let after = f.rt.tiles.handles.get(&id).cloned().expect("restarted");
+        assert!(!Arc::ptr_eq(&before, &after), "a new pipeline was opened");
+        let kept =
+            f.rt.tiles
+                .ephemeral
+                .get(&id)
+                .expect("the password survived the restart");
+        assert_eq!(
+            kept.expose_secret(),
+            "FAKE-PASS-1",
+            "the same password was kept"
+        );
+
+        // A real stop after the restart still forgets it.
+        apply(Effect::StopTile(id.clone()), &f.state, &mut f.rt);
+        assert!(!f.rt.tiles.handles.contains_key(&id), "the tile stopped");
+        assert!(
+            !f.rt.tiles.ephemeral.contains_key(&id),
+            "stopping the tile deleted the session password"
+        );
+        f.rt.shutdown();
+    }
+
+    /// A tile that does not start does not keep the password handed to it: nothing would
+    /// clear it later, since the tile has no pipeline to stop.
+    #[test]
+    fn a_failed_start_drops_the_session_password() {
+        let mut f = fixture();
+        let unknown = DeviceId::lan("cam-gone");
+        start_tile_keeping(
+            &f.state,
+            &mut f.rt,
+            unknown.clone(),
+            Some(SecretString::from("FAKE-PASS-2")),
+        );
+        assert!(!f.rt.tiles.handles.contains_key(&unknown));
+        assert!(
+            !f.rt.tiles.ephemeral.contains_key(&unknown),
+            "an unknown camera keeps no password"
+        );
+
+        let id = DeviceId::lan("cam-no-ffmpeg");
+        let cam = camdeck_config::model::CameraConfig::new(
+            id.clone(),
+            "Gate",
+            camdeck_core::ids::ProviderId::lan(),
+            camdeck_core::ids::PresetKey::new("generic"),
+            "192.0.2.11",
+        );
+        let cfg = Config {
+            camera: vec![cam],
+            ..Config::default()
+        };
+        let dir = DataDir::resolve(
+            Some(f._home.path().join("data3").into()),
+            Path::new("E:/unused"),
+        );
+        f.state = AppState::new(&dir, &cfg, Layout::default());
+        f.rt.ffmpeg_ok = false;
+        start_tile_keeping(
+            &f.state,
+            &mut f.rt,
+            id.clone(),
+            Some(SecretString::from("FAKE-PASS-3")),
+        );
+        assert!(!f.rt.tiles.handles.contains_key(&id));
+        assert!(
+            !f.rt.tiles.ephemeral.contains_key(&id),
+            "a tile without FFmpeg keeps no password"
+        );
+        f.rt.shutdown();
     }
 
     #[test]

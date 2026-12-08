@@ -30,7 +30,10 @@ use self::decode_hw::{DeviceProbe, HwDecoder};
 use crate::audio::{AudioPacket, AudioTap};
 use crate::demux::{AccessUnit, ConnectError, QUEUE_DEPTH, RtspStream, Tap, sps_profile};
 use crate::device_manager::DeviceManager;
-use crate::path::{DecodePath, GpuProbe, HwFallbackLog, Profile, select_path};
+use crate::path::{
+    CpuReason, DecodePath, DecoderInfo, GpuProbe, HwFallbackLog, PathChoice, Profile, open_hw,
+    select_decode,
+};
 use crate::pipe_common::Timing;
 use crate::recorder::Recorder;
 
@@ -45,7 +48,8 @@ static HW_FALLBACK_LOG: LazyLock<HwFallbackLog> = LazyLock::new(HwFallbackLog::n
 pub enum PipelineEvent {
     /// The first decoded frame; `w`/`h` are the source dimensions.
     FirstFrame {
-        path: DecodePath,
+        /// What decodes the stream: the GPU adapter, or the CPU and why.
+        decoder: DecoderInfo,
         codec: Codec,
         w: u32,
         h: u32,
@@ -56,7 +60,7 @@ pub enum PipelineEvent {
     /// The stream ended (publisher gone, server closed, or no data for a while).
     Ended,
     /// Hardware decode failed to open or produce a frame; this stream now decodes on the CPU.
-    HwFallback,
+    HwFallback(CpuReason),
 }
 
 /// Demux counters.
@@ -616,6 +620,8 @@ struct DecoderThread {
     out: OutParts,
     dec: Option<Box<dyn TileDecoder>>,
     hw: Option<HwInfo>,
+    /// What the current decoder is, reported with the first frame.
+    info: Option<DecoderInfo>,
     /// (profile, w, h) the current decoder was opened for.
     opened_for: Option<(Profile, u32, u32)>,
     /// Waiting for `resume_decoder` (device loss or `stop_decoder`).
@@ -639,6 +645,7 @@ impl DecoderThread {
             out,
             dec: None,
             hw: None,
+            info: None,
             opened_for: None,
             stopped: false,
             first_sent: false,
@@ -755,8 +762,15 @@ impl DecoderThread {
             && let (Some(dec), Some((w, h))) = (self.dec.as_ref(), self.out.first_src)
         {
             self.first_sent = true;
+            let decoder = self.info.clone().unwrap_or(match dec.path() {
+                DecodePath::Hw => DecoderInfo::Gpu {
+                    adapter: String::new(),
+                    adapter_fallback: false,
+                },
+                DecodePath::Cpu => DecoderInfo::Cpu(CpuReason::NoHardwareGpu),
+            });
             let _ = self.cfg.events.try_send(PipelineEvent::FirstFrame {
-                path: dec.path(),
+                decoder,
                 codec: self.codec,
                 w,
                 h,
@@ -779,7 +793,7 @@ impl DecoderThread {
         }
         if !dec.produced_frame() {
             // Step 4 of path selection: the GPU could not decode this stream.
-            self.fall_back_to_cpu(&e);
+            self.fall_back_to_cpu(&e, CpuReason::NoFirstFrame);
             return match CpuDecoder::open(self.codec) {
                 Ok(cpu) => {
                     self.dec = Some(Box::new(cpu));
@@ -808,14 +822,21 @@ impl DecoderThread {
         self.fatal(MediaError::Decoder(e))
     }
 
-    fn fall_back_to_cpu(&mut self, why: &str) {
+    /// One fallback per stream open (no retry loop). GPU mode warns (once per adapter, codec
+    /// and profile); Auto falls back quietly.
+    fn fall_back_to_cpu(&mut self, why: &str, reason: CpuReason) {
         let (adapter, profile) = self
             .hw
             .take()
             .map_or((String::new(), Profile::Other), |h| (h.adapter, h.profile));
         tracing::debug!(error = why, "hardware decode failed; using the CPU path");
-        HW_FALLBACK_LOG.warn_once(&adapter, self.codec, profile);
-        let _ = self.cfg.events.try_send(PipelineEvent::HwFallback);
+        if reason.is_warning(self.cfg.decode_mode) {
+            HW_FALLBACK_LOG.warn_once(&adapter, self.codec, profile);
+        } else {
+            tracing::info!(%reason, adapter, "hardware decode failed; using the CPU path");
+        }
+        self.info = Some(DecoderInfo::Cpu(reason.clone()));
+        let _ = self.cfg.events.try_send(PipelineEvent::HwFallback(reason));
     }
 
     fn open(&mut self, au: &AccessUnit) -> Result<(), Error> {
@@ -828,9 +849,12 @@ impl DecoderThread {
             self.cfg.gpu.as_ref().and_then(|g| g.device())
         };
         let generation = device.as_ref().map_or(0, |(_, g)| *g);
+        let device_fallback = device
+            .as_ref()
+            .is_some_and(|(d, _)| d.preferred_adapter_missing());
         let d3d = device.and_then(|(d, _)| d.d3d11_device());
         let probe = DeviceProbe(d3d.clone());
-        let path = select_path(
+        let choice = select_decode(
             self.cfg.decode_mode,
             self.cfg.env_cpu,
             &probe,
@@ -839,23 +863,33 @@ impl DecoderThread {
             au.w,
             au.h,
         )?;
-        if path == DecodePath::Hw
-            && let Some(d3d) = d3d
-        {
+        let adapter = probe.adapter().map(|a| a.name).unwrap_or_default();
+        if choice == PathChoice::Hw {
             self.hw = Some(HwInfo {
-                adapter: probe.adapter().map(|a| a.name).unwrap_or_default(),
+                adapter: adapter.clone(),
                 profile,
                 generation,
             });
-            match HwDecoder::open(&d3d, self.codec) {
-                Ok(hw) => {
-                    self.dec = Some(Box::new(hw));
-                    return Ok(());
-                }
-                Err(e) => self.fall_back_to_cpu(&e),
+        }
+        let codec = self.codec;
+        let (info, hw) = open_hw(choice, &adapter, device_fallback, || {
+            let d3d = d3d.as_ref().ok_or_else(|| "no D3D11 device".to_owned())?;
+            HwDecoder::open(d3d, codec)
+        });
+        if let Some(hw) = hw {
+            self.info = Some(info);
+            self.dec = Some(Box::new(hw));
+            return Ok(());
+        }
+        match info {
+            DecoderInfo::Cpu(reason @ CpuReason::OpenFailed(_)) => {
+                self.fall_back_to_cpu(&reason.to_string(), reason);
+            }
+            other => {
+                self.hw = None;
+                self.info = Some(other);
             }
         }
-        self.hw = None;
         let cpu = CpuDecoder::open(self.codec).map_err(|e| Error::Media(MediaError::Decoder(e)))?;
         self.dec = Some(Box::new(cpu));
         Ok(())
