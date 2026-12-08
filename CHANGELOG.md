@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.16] - 2026-12-08
+
 ### Fixed
 
 - Release build: the pinned FFmpeg download moved to a month-end BtbN build (2026-10-31, n9.0.2), because daily builds are deleted after about two weeks and the 0.5.15 MSI job failed with a 404.
