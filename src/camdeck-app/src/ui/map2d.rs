@@ -232,6 +232,19 @@ fn consume_key(ctx: &egui::Context, key: egui::Key) -> bool {
     ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key))
 }
 
+fn lock_arrows(ui: &egui::Ui, id: egui::Id) {
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            },
+        );
+    });
+}
+
 fn set_a11y(ui: &egui::Ui, resp: &egui::Response, role: Role, label: &str, desc: Option<&str>) {
     if role == Role::Button {
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
@@ -966,6 +979,7 @@ fn show_area_region(
             });
         }
         if resp.has_focus() {
+            lock_arrows(ui, resp.id);
             if consume_key(ui.ctx(), egui::Key::F2) {
                 mem.creating_area = None;
                 mem.renaming = Some(InlineRename {
@@ -1088,6 +1102,7 @@ fn show_area_region(
         Stroke::new(1.5, grip_color),
     );
     if resize_resp.has_focus() {
+        lock_arrows(ui, resize_resp.id);
         theme::paint_focus_ring(ui, &resize_resp, radius::MD);
         if let Some((dx, dy, _, _)) = consume_arrow_delta(ui.ctx()) {
             let next = area
@@ -1396,6 +1411,7 @@ fn show_camera_marker(
 
     // Keyboard path when focused: Arrow keys move, Enter/Space opens camera.
     if resp.has_focus() {
+        lock_arrows(ui, resp.id);
         if let Some((dx, dy, shift, ctrl)) = consume_arrow_delta(ui.ctx()) {
             let step = if ctrl {
                 KEY_STEP_COARSE

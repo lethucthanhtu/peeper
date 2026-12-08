@@ -6183,3 +6183,77 @@ fn map2d_pointer_drag_camera_into_area_and_click_to_open() {
     assert!(!harness.state().state.map_open);
     assert!(harness.state().state.fullscreen.is_some());
 }
+
+#[test]
+fn map2d_arrow_keys_keep_focus_locked_across_repeated_moves() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+        map_rect: None,
+    }];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Focus Garden 1 ONCE and press ArrowRight twice without re-focusing.
+    let g1_id = DeviceId::lan("garden-1");
+    let x0 = harness
+        .state()
+        .state
+        .map_layout()
+        .cameras
+        .into_iter()
+        .find(|c| c.id == g1_id)
+        .unwrap()
+        .pos
+        .x;
+    let g1_label = harness
+        .query_all_by_role(Role::Button)
+        .find_map(|n| {
+            let lbl = n.accesskit_node().label()?.to_owned();
+            lbl.starts_with("Garden 1, ").then_some(lbl)
+        })
+        .expect("Garden 1 marker button visible");
+    harness
+        .get_by_role_and_label(Role::Button, &g1_label)
+        .focus();
+    harness.run();
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let x1 = harness.state().state.settings.map_cameras[g1_id.as_str()].x;
+    assert!(
+        x1 > x0,
+        "first ArrowRight must move marker right: {x0} -> {x1}"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, &g1_label)
+            .is_focused(),
+        "marker must retain keyboard focus after first ArrowRight"
+    );
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let x2 = harness.state().state.settings.map_cameras[g1_id.as_str()].x;
+    assert!(
+        x2 > x1,
+        "second ArrowRight without re-focusing must move marker right again: {x1} -> {x2}"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, &g1_label)
+            .is_focused(),
+        "marker must retain keyboard focus after second ArrowRight"
+    );
+}
