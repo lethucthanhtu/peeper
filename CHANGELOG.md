@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 2D area sketch map (ADR-0060 addendum): reachable from the **Area map** button at the top of the sidebar areas section and from **Settings > Areas > Open 2D map**. Shows areas as labelled rounded regions with cameras auto-placed deterministically inside their area and unassigned cameras in a bottom strip. Drag cameras between areas or positions, drag or resize areas, rename areas inline (`Edit`, double-click, or `F2`), click or press `Enter` on a camera to open it, or click **Auto-arrange** to reset saved positions. Full keyboard path (`Arrow` keys to move, `Shift+Arrows` to resize areas, `Enter` to open, `F2` to rename, `Esc` to cancel/close), AccessKit labels and polite live announcements, dark/light/accent support, and zero idle repaints.
+- Multi-signal local area suggestions (ADR-0060 addendum): extends area auto-grouping beyond camera names to also group unassigned cameras by saved legacy group, shared private local subnet (`Local network`, never exposing IP addresses), or shared cloud account (`<Provider> home`, never exposing emails or raw account IDs). Suggestions are computed locally with no cloud calls or image comparison, show why each group was suggested, and are never applied until you click **Accept**.
+- Config schema version 2 (`config.toml` and `layout.toml`): migrates v1 files losslessly to v2 and persists 2D area regions (`areas[*].map_rect`) and camera positions (`map_cameras`) with lenient loading for malformed entries.
+
+### Fixed
+
+- **Settings > Areas**: cleared unconsumed one-shot focus targets after each frame and pruned stale inline state before handling `Esc` so deleted or hidden controls can never steal focus later. Added kittest and AccessKit coverage for `Shift+F10` sidebar **Move to area** menus (List and Card views) and focus restoration when ignoring suggestions.
+
 ## [0.5.16] - 2026-12-08
 
 ### Fixed

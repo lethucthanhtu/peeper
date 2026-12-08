@@ -578,7 +578,7 @@ Semibold 600 `BODY` label.
     |---|---|---|
     | Appearance | `Sun` | Theme and accent colour |
     | Accounts & bridges | `Link` | One row: Bridges, with a Secondary "Manage" button that opens the bridges dialog |
-    | Areas | `Areas` | Create, rename and delete camera areas, assign/reorder cameras, accept or ignore name-based suggestions |
+    | Areas | `Areas` | Open the 2D area sketch map, create, rename and delete camera areas, assign/reorder cameras, accept or ignore local multi-signal suggestions |
     | Storage | `Disk` | Snapshot and recording folders |
     | Notifications | `Bell` | Notification kinds and cameras |
     | Gamepad | `Gamepad` | Pad bindings |
@@ -682,6 +682,44 @@ Semibold 600 `BODY` label.
 | Put actions in the sticky footer: secondary actions left, Primary right | Put action buttons inside the scrolling body |
 | Let the body scroll and keep the header and footer fixed | Let the dialog grow past 85% of the viewport |
 | Keep video live under the scrim | Pause streams while a dialog is open |
+
+### 3.10 2D area sketch map (`ui/map2d.rs`, ADR-0060 addendum)
+
+A calm, central-pane 2D sketch map reachable from the sidebar areas section (**Area map**) and
+**Settings > Areas** (**Open 2D map**). Live tiles hide while the map is open (same as Playback).
+
+- **Three-surface elevation (palette tokens only, zero literals):**
+  - Canvas: `bg_panel` fill, 1 px `border` hairline, radius `TILE` 12, with a subtle 50-unit dot
+    grid (`border` minor dots, `border_strong` at 35% alpha every 4 steps).
+  - Unassigned strip (shown only when auto-placed unassigned cameras exist): `bg_app` fill, 1 px
+    `border`, radius `CONTROL` 10, `CAPTION` `text_muted` heading.
+  - Area regions: `bg_card` fill, 1 px `border_strong`, radius `MODAL` 16, top header separated by
+    a 1 px `border` hairline with `BODY` semibold name, `CAPTION` camera count, and a 24 px
+    `Icon::Edit` rename button. Hovered: `bg_hover` + 1.5 px `border_strong`. Active drag, keyboard
+    focus, or camera drop target: `accent_soft` fill + 2 px `accent` stroke. Bottom-right corner
+    holds a 24×24 resize grip (`text_muted`, `accent` on hover/focus).
+  - Camera markers: 34 px tall rounded pills (width 104–176 px, radius `CONTROL` 10), `bg_raised`
+    fill + 1 px `border_strong` (`bg_hover` on hover, `accent_soft` + 2 px `accent` when focused or
+    dragged). Each marker pairs status shape + colour (`success` filled dot for live, `warning`
+    open ring for connecting/waking, `danger` filled dot for failed/alarm, `offline` open ring for
+    offline/paused) with `Icon::Camera` and a truncated `BODY_SM` semibold name plus full tooltip.
+- **Suggestions strip:** Shown above the canvas only when local suggestions exist; `bg_card` fill,
+  1 px `border`, radius `CONTROL` 10, naming the local signal (`From camera names`, `From saved
+  group`, `Same local network`, `Same account`) alongside **Ignore** (Ghost) and **Accept**
+  (Secondary). Never applied silently.
+- **Full keyboard & AccessKit parity:** Every area header (`"Area: {name}, {count}"`), resize
+  handle (`"Resize area: {name}"`), and camera marker (`"{camera}, {state}, in {area}"` /
+  `unassigned`) is `Role::Button` with the 2 px `accent` focus ring. Arrows move cameras/areas,
+  `Shift+Arrows` resize areas, `F2` opens inline rename, `Enter`/`Space` opens a camera, `Esc`
+  cancels drag → inline rename → new-area draft → closes the map. A `CAPTION` polite live region
+  in the footer announces drop targets, moves, resizes, and renames. Zero idle repaints.
+
+| Do | Don't |
+|---|---|
+| Layer canvas (`bg_panel`), areas (`bg_card`), and markers (`bg_raised`) with tokens | Hard-code map colours or shadows |
+| Pair marker status colour with shape and accessible state words | Show camera state by dot colour alone |
+| Keep every drag/resize/rename action reachable from the keyboard | Ship pointer-only canvas interactions |
+| Keep idle repaints at zero | Animate drop targets or pulsing camera dots |
 
 ## 4. Motion
 
