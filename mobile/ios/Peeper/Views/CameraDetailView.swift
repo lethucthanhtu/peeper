@@ -176,7 +176,7 @@ struct CameraDetailView: View {
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(.ultraThinMaterial, in: Capsule())
                     .accessibilityLabel(L10n.format("camera.zoom.level", SharperZoom.label(scale: zoom.scale)))
-                if let chip = SharpChip.chip(mode: sharperZoom, zoom: zoom) {
+                if let chip = SharpChip.chip(mode: sharperZoom, pastThreshold: sharpActive) {
                     Button { sharperZoomRaw = chip.tapped.rawValue } label: {
                         Text(L10n.text(chip.labelKey))
                             .font(.caption)

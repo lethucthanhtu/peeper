@@ -120,13 +120,14 @@ fun SingleCameraScreen(
         val pictureModifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
         if (camera.hasLive) {
             var zoom by remember(camera.id) { mutableStateOf(ZoomState()) }
-            var wasSharp by remember { mutableStateOf(false) }
-            val sharpen = sharpAvailable && sharperZoom == SharperZoomMode.AUTO && sharpenActive(wasSharp, zoom.scale)
-            SideEffect { wasSharp = sharpen }
+            var wasPast by remember { mutableStateOf(false) }
+            val pastThreshold = sharpenActive(wasPast, zoom.scale)
+            SideEffect { wasPast = pastThreshold }
+            val sharpen = sharpAvailable && sharperZoom == SharperZoomMode.AUTO && pastThreshold
             ZoomablePicture(
                 zoom = zoom,
                 onZoom = { zoom = it },
-                chip = sharpChip(sharperZoom, zoom, sharpAvailable),
+                chip = sharpChip(sharperZoom, pastThreshold, sharpAvailable),
                 catalog = catalog,
                 onChipTap = { onSharperZoomChange(it.tapped()) },
                 modifier = pictureModifier,

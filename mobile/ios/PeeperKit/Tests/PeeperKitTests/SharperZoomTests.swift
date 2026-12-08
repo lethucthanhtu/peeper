@@ -58,11 +58,12 @@ final class SharperZoomTests: XCTestCase {
         XCTAssertEqual(ZoomState(scale: 4, panX: 0.2, panY: 0.1).reset(), ZoomState())
     }
 
-    func testChipOnlyWhileZoomedAndFollowsTheMode() {
-        let zoomed = ZoomState(scale: 2)
-        XCTAssertNil(SharpChip.chip(mode: .auto, zoom: ZoomState()))
-        XCTAssertEqual(SharpChip.chip(mode: .auto, zoom: zoomed), .on)
-        XCTAssertEqual(SharpChip.chip(mode: .off, zoom: zoomed), .off)
+    func testChipOnlyPastTheThresholdAndFollowsTheMode() {
+        // 1.1x is zoomed but below the sharpening threshold: no chip.
+        XCTAssertNil(SharpChip.chip(mode: .auto, pastThreshold: SharperZoom.sharpenActive(wasActive: false, scale: 1.1)))
+        let past = SharperZoom.sharpenActive(wasActive: false, scale: 2)
+        XCTAssertEqual(SharpChip.chip(mode: .auto, pastThreshold: past), .on)
+        XCTAssertEqual(SharpChip.chip(mode: .off, pastThreshold: past), .off)
     }
 
     func testChipTapFlipsTheSetting() {

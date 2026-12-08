@@ -83,9 +83,13 @@ enum class SharpChip(val labelKey: StringKey) {
 
 fun SharpChip.label(catalog: StringCatalog): String = catalog.get(labelKey)
 
-/** The chip while the picture is zoomed and the sharp path exists; null otherwise. */
-fun sharpChip(mode: SharperZoomMode, zoom: ZoomState, available: Boolean): SharpChip? = when {
-    !available || !zoom.isZoomed -> null
+/**
+ * The chip while the zoom is past the sharpening threshold ([pastThreshold], from
+ * [sharpenActive]) and the sharp path exists; null otherwise. Below the threshold nothing is
+ * sharpened, so the chip stays hidden rather than claim a sharper picture.
+ */
+fun sharpChip(mode: SharperZoomMode, pastThreshold: Boolean, available: Boolean): SharpChip? = when {
+    !available || !pastThreshold -> null
     mode == SharperZoomMode.AUTO -> SharpChip.ON
     else -> SharpChip.OFF
 }

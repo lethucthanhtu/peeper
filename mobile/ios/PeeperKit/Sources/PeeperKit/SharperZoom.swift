@@ -101,9 +101,11 @@ public enum SharpChip: CaseIterable, Sendable {
     /// The setting the chip's tap moves to.
     public var tapped: SharperZoomMode { self == .on ? .off : .auto }
 
-    /// The chip while the picture is zoomed; nil otherwise.
-    public static func chip(mode: SharperZoomMode, zoom: ZoomState) -> SharpChip? {
-        guard zoom.isZoomed else { return nil }
+    /// The chip while the zoom is past the sharpening threshold (`pastThreshold`, from
+    /// `SharperZoom.sharpenActive`); nil otherwise. Below it nothing is sharpened, so the chip
+    /// stays hidden rather than claim a sharper picture.
+    public static func chip(mode: SharperZoomMode, pastThreshold: Bool) -> SharpChip? {
+        guard pastThreshold else { return nil }
         return mode == .auto ? .on : .off
     }
 }

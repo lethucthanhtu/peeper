@@ -89,12 +89,13 @@ class SharperZoomTest {
     }
 
     @Test
-    fun chipOnlyWhileZoomedAndAvailable() {
-        val zoomed = ZoomState(scale = 2f)
-        assertNull(sharpChip(SharperZoomMode.AUTO, ZoomState(), available = true))
-        assertNull(sharpChip(SharperZoomMode.AUTO, zoomed, available = false))
-        assertEquals(SharpChip.ON, sharpChip(SharperZoomMode.AUTO, zoomed, available = true))
-        assertEquals(SharpChip.OFF, sharpChip(SharperZoomMode.OFF, zoomed, available = true))
+    fun chipOnlyPastTheThresholdAndAvailable() {
+        // 1.1x is zoomed but below the sharpening threshold: no chip.
+        assertNull(sharpChip(SharperZoomMode.AUTO, sharpenActive(false, 1.1f), available = true))
+        val past = sharpenActive(false, 2f)
+        assertNull(sharpChip(SharperZoomMode.AUTO, past, available = false))
+        assertEquals(SharpChip.ON, sharpChip(SharperZoomMode.AUTO, past, available = true))
+        assertEquals(SharpChip.OFF, sharpChip(SharperZoomMode.OFF, past, available = true))
     }
 
     @Test
