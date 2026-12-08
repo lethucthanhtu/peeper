@@ -82,8 +82,8 @@ pub(super) async fn ptz(
     let dev = preset_device_of(&fb.lan, &fb.tile, &fb.cloud);
     match fetch_named_presets_tracked(dev, names).await {
         Some((list, cloud_named)) => {
-            fb.n.send(Msg::PresetCloudNames(fb.id.clone(), cloud_named));
-            fb.n.send(Msg::PresetsLoaded(fb.id, list));
+            fb.n.send(Msg::PresetsLoaded(fb.id.clone(), list));
+            fb.n.send(Msg::PresetCloudNames(fb.id, cloud_named));
         }
         None => (fb.n.repaint)(),
     }

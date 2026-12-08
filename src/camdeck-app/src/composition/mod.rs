@@ -228,8 +228,8 @@ async fn probe_lan(
     if let Some((list, cloud_named)) =
         fetch_named_presets_tracked(preset_device_of(&lan, &dev, &cloud), names).await
     {
-        n.send(Msg::PresetCloudNames(id.clone(), cloud_named));
-        n.send(Msg::PresetsLoaded(id, list));
+        n.send(Msg::PresetsLoaded(id.clone(), list));
+        n.send(Msg::PresetCloudNames(id, cloud_named));
         return;
     }
     // The tile reads capabilities and the PTZ hint each frame.
@@ -257,14 +257,17 @@ async fn rename_preset_remote(
     match res {
         Ok(()) => {
             let fetched = fetch_named_presets_tracked(dev, names).await;
-            let list = match fetched {
-                Some((list, cloud_named)) => {
-                    n.send(Msg::PresetCloudNames(id.clone(), cloud_named));
-                    Some(list)
-                }
-                None => None,
+            let (list, cloud_named) = match fetched {
+                Some((list, cloud_named)) => (Some(list), Some(cloud_named)),
+                None => (None, None),
             };
-            n.send(Msg::PresetRenamed { device: id, list });
+            n.send(Msg::PresetRenamed {
+                device: id.clone(),
+                list,
+            });
+            if let Some(cloud_named) = cloud_named {
+                n.send(Msg::PresetCloudNames(id, cloud_named));
+            }
         }
         Err(Error::NotSupported { .. }) => {
             n.banner(BannerKind::Info, i18n::ptz_preset_rename_local_only());
@@ -556,19 +559,22 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         .await;
                         match res {
                             Ok(preset) => {
-                                let list = match fetch_named_presets_tracked(dev, names).await {
-                                    Some((list, cloud_named)) => {
-                                        n.send(Msg::PresetCloudNames(id.clone(), cloud_named));
-                                        Some(list)
-                                    }
-                                    None => None,
-                                };
+                                let (list, cloud_named) =
+                                    match fetch_named_presets_tracked(dev, names).await {
+                                        Some((list, cloud_named)) => {
+                                            (Some(list), Some(cloud_named))
+                                        }
+                                        None => (None, None),
+                                    };
                                 n.send(Msg::PresetSaved {
-                                    device: id,
+                                    device: id.clone(),
                                     preset,
                                     name,
                                     list,
                                 });
+                                if let Some(cloud_named) = cloud_named {
+                                    n.send(Msg::PresetCloudNames(id, cloud_named));
+                                }
                             }
                             Err(e) => {
                                 ptz_fallback::warn_failed(
@@ -603,18 +609,21 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         .await;
                         match res {
                             Ok(()) => {
-                                let list = match fetch_named_presets_tracked(dev, names).await {
-                                    Some((list, cloud_named)) => {
-                                        n.send(Msg::PresetCloudNames(id.clone(), cloud_named));
-                                        Some(list)
-                                    }
-                                    None => None,
-                                };
+                                let (list, cloud_named) =
+                                    match fetch_named_presets_tracked(dev, names).await {
+                                        Some((list, cloud_named)) => {
+                                            (Some(list), Some(cloud_named))
+                                        }
+                                        None => (None, None),
+                                    };
                                 n.send(Msg::PresetDeleted {
-                                    device: id,
+                                    device: id.clone(),
                                     preset,
                                     list,
                                 });
+                                if let Some(cloud_named) = cloud_named {
+                                    n.send(Msg::PresetCloudNames(id, cloud_named));
+                                }
                             }
                             Err(e) => {
                                 ptz_fallback::warn_failed(
@@ -650,8 +659,8 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 rt.handle.spawn(async move {
                     if let Some((list, cloud_named)) = fetch_named_presets_tracked(dev, names).await
                     {
-                        n.send(Msg::PresetCloudNames(id.clone(), cloud_named));
-                        n.send(Msg::PresetsLoaded(id, list));
+                        n.send(Msg::PresetsLoaded(id.clone(), list));
+                        n.send(Msg::PresetCloudNames(id, cloud_named));
                     }
                 });
             }
