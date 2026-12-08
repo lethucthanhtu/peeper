@@ -1780,10 +1780,7 @@ mod tests {
         // The first card is preset 5: the fallback names 5, not the list position 1.
         // ADR-0059: the provider's name (Porch) wins over the local one; the local
         // name (Garage) is only the fallback when the provider has none.
-        assert_eq!(
-            got,
-            [("5", "Position 5"), ("2", "Porch"), ("7", "Garage")]
-        );
+        assert_eq!(got, [("5", "Position 5"), ("2", "Porch"), ("7", "Garage")]);
         assert!(schedule_cards(None, None).is_empty());
     }
 
