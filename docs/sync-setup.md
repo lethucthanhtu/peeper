@@ -82,6 +82,9 @@ Supabase.
 2. Turn it on, paste the **Client ID** and **Client secret**, and click **Save**.
 3. On the same page, make sure the **Email** provider and every other provider are off, and that
    new sign-ups are allowed (Google sign-in creates the account on first use).
+4. Open **Authentication > Sign In / Providers > Supabase Auth settings** (or **User Signups**)
+   and keep **Allow anonymous sign-ins** turned **off**. Peeper never signs in anonymously, and an
+   anonymous user would get a real `auth.uid()` that can write to the sync tables.
 
 ## 4. Allow the loopback redirect
 
@@ -92,15 +95,15 @@ The desktop app waits for Google's answer on a local address with a random port
 2. Under **Redirect URLs**, add:
 
    ```text
-   http://127.0.0.1:*/**
+   http://127.0.0.1:*/auth/callback
    ```
 
 3. Leave **Site URL** as it is. Peeper does not use it.
 
 Supabase matches these entries as glob patterns. Confirm in the live check (below) that the
-wildcard port is accepted. If sign-in stops with a "redirect URL not allowed" message, replace the
-entry with a narrower one that your Supabase version accepts, such as
-`http://127.0.0.1:*/auth/callback`, and check again. Do not widen it to a host you do not control.
+wildcard port is accepted. Only if sign-in stops with a "redirect URL not allowed" message,
+replace the entry with the wider fallback `http://127.0.0.1:*/**` and check again. Do not widen it
+to a host you do not control.
 
 Android and iOS sign-in is not built yet. When it is, you add their redirect schemes here too.
 

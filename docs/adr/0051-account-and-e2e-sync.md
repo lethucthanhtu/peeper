@@ -335,6 +335,10 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   It is never stored. **New recovery code** replaces the recipient and rotates the keyring and
   `A`, so the old code stops working and a stale recovery wrap the server kept only opens to old
   keys at an old epoch, which every device refuses as `Rollback`.
+  The code is strong enough against offline brute force by whoever holds the recovery wrap (the
+  server, or a thief of its database): 120 bits means about 2^119 guesses on average, and each
+  guess costs one Argon2id run with 64 MiB of memory. That is far beyond any realistic attacker,
+  so the code needs no extra secret or rate limit.
 - **Epoch and compare-and-swap.** Every directory write is one `commit(expected_epoch, …)`:
   add a device, remove one, the wraps and the recovery recipient, all or nothing. If another write
   came first the directory answers `Conflict` and nothing changes, so a failed removal leaves no
@@ -427,6 +431,19 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   keyring can still read records written before its removal. New records use the new key.
 - **No device left and no recovery code:** the synced data cannot be read. Local data on each
   PC is unaffected.
+- **A removed device, or a stolen refresh token, keeps write access** until its Supabase session
+  ends. `commit` and `put_records` check only `auth.uid()`, not which device calls. The damage is
+  bounded: after the rotation it cannot read new records, it cannot add a key without the pairing
+  code, its directory writes cannot get past the signature and superset checks every device runs,
+  and its record writes are capped by the rate limits (60 `commit` and 600 `put_records` calls an
+  hour), the per-user quotas (10 000 rows, 32 MiB of envelopes) and the `hlc` bound (at most
+  24 hours ahead of the server clock, so a tombstone cannot be stamped to win for years). It can
+  still delete or overwrite records within those limits, which the user sees as lost edits.
+  Next step: a device-signed proof on `commit` and `put_records` (the call carries a signature by
+  a listed device key over the request, and the server checks it against `devices`), and revoking
+  the removed device's session (tie each device row to its Supabase session id and sign that
+  session out on removal, or sign out every other session and have the remaining devices sign in
+  again).
 
 ### Backend work waiting on owner OK
 
@@ -503,8 +520,10 @@ creates the Supabase project and the Google client by hand; the steps are in
 3. It opens the system browser at
    `<url>/auth/v1/authorize?provider=google&redirect_to=http://127.0.0.1:<port>/auth/callback?state=<state>&code_challenge=<challenge>&code_challenge_method=s256`.
 4. Google signs the user in. Supabase sends the browser back to the loopback with `code=`.
-5. The listener accepts exactly one request. A missing or wrong `state` ends the flow with an
-   error. Other paths get 404. A request is capped at 8 KiB. The wait ends after 3 minutes or when
+5. The listener waits for one request with the right `state` (compared in fixed time). A
+   missing or wrong `state` gets 400 and the listener keeps waiting, so a stray request cannot end
+   the sign-in. Other paths get 404. A request is capped at 8 KiB, and each connection has
+   5 seconds in total, so a slow client cannot hold the listener past the overall deadline. The wait ends after 3 minutes or when
    the user presses **Cancel sign-in**. The browser tab gets a short "you can close this tab"
    page.
 6. The app exchanges the code at `POST /auth/v1/token?grant_type=pkce` with
@@ -569,14 +588,20 @@ ADR-0061. Vietnamese strings exist too.
   request. The `state` value must match, so another page or process cannot feed the app a code it
   did not ask for (anti-CSRF). PKCE makes a stolen code useless: the exchange needs the verifier,
   which never leaves the app. The Supabase redirect allow-list holds only the loopback pattern
-  (`http://127.0.0.1:*/**`), so Supabase will not send a code to any other host. The owner checks
+  `http://127.0.0.1:*/auth/callback` (the wider `http://127.0.0.1:*/**` only as a fallback if
+  that is refused), so Supabase will not send a code to any other host. Anonymous sign-ins stay
+  off. The owner checks
   in the live check that the wildcard port is accepted (`docs/sync-setup.md`).
 - **Row Level Security.** Every table lets a user `select` only their own rows
   (`user_id = auth.uid()`). `authenticated` has no `insert`, `update` or `delete` grant. Every
   write goes through a `SECURITY DEFINER` function with `search_path` pinned to an empty path that
-  acts only on `auth.uid()` and refuses an anonymous caller. The server sees only ciphertext,
-  public keys, wrapped bundles, pairing commitments and the plaintext `kind`, `hlc` and `deleted`
-  of a record. It is trusted for availability and the device list, never for confidentiality or
+  acts only on `auth.uid()` and refuses an anonymous caller. RLS is enabled but not forced: the
+  table owner (`postgres`) bypasses it, and only the `SECURITY DEFINER` functions run as owner,
+  each scoped to `auth.uid()`. Those functions also rate-limit writes, cap each user's rows and
+  envelope bytes, refuse an `hlc` that is malformed or more than 24 hours ahead, and accept a
+  wrap only for a listed device (a foreign key ties `wrapped_keyrings` to `devices`). The server
+  sees only ciphertext, public keys, wrapped bundles, pairing commitments and the plaintext
+  `kind`, `hlc` and `deleted` of a record. It is trusted for availability and the device list, never for confidentiality or
   integrity (the limits of the key model above still apply).
 - **The anon key is public.** Anyone can read it from the binary. It grants nothing without a
   user JWT, and the JWT grants only the user's own rows.
@@ -636,6 +661,8 @@ characters, within the 64 of the column, and it sorts in time order as plain tex
 "wall milliseconds + 16-bit counter + 8-hex device id" line in "Data model and conflicts". A device
 stamps the larger of its clock and the highest HLC it has seen, and raises the counter on a tie. A
 remote HLC more than 24 hours ahead of the local clock is not adopted, and its row is skipped.
+The server refuses the same in `put_records`: an `hlc` that does not match the format or is more
+than 24 hours ahead of the server clock fails the whole call.
 
 **Conflict rule.** Last writer wins per record by HLC. The server applies it in `put_records`: a
 row is written only if its `hlc` sorts after the stored one, and older or equal rows are skipped,
