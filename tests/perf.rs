@@ -21,6 +21,7 @@ use camdeck_config::model::{
 };
 use camdeck_config::paths::DataDir;
 use camdeck_config::store::ConfigStore;
+use camdeck_core::caps::DecodeMode;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetKey, ProviderId};
 use camdeck_core::secret::SecretStore;
 use secrecy::SecretString;
@@ -104,6 +105,8 @@ struct Scenario {
     eco: bool,
     /// Object detection on every camera, on this device; `None` leaves detection off.
     detect: Option<DetectDevice>,
+    /// `[media] decode`; `None` keeps the default.
+    decode: Option<DecodeMode>,
 }
 
 /// Saves a config with `n` LAN cameras (alternating `cam1`/`cam2`) and a layout that puts them
@@ -112,6 +115,9 @@ fn write_home(home: &std::path::Path, port: u16, n: usize, grid: Grid, scenario:
     let store = ConfigStore::new(DataDir::resolve(Some(home.into()), home));
     let mut config = Config::default();
     config.performance.eco = scenario.eco;
+    if let Some(decode) = scenario.decode {
+        config.media.decode = decode;
+    }
     let mut ids = Vec::with_capacity(n);
     for i in 0..n {
         let id = DeviceId::lan(&uuid(i));
@@ -313,7 +319,8 @@ fn perf_report_sixteen_tiles_informational() {
     print_report("PERF-INFO 16 tiles:", &r);
 }
 
-/// Memory of two 2K streams with Eco and object detection off or on (ADR-0034). Informational:
+/// Memory of two 2K streams with Eco and object detection off or on (ADR-0034), and with each
+/// decode mode (`decode-auto`, `decode-gpu`, `decode-cpu`). Informational:
 /// it prints one line per scenario and asserts nothing, so the numbers can be compared across
 /// builds. `PEEPER_MEM_MATRIX` picks a subset, for example `off,eco+objects` (default: all).
 #[test]
@@ -321,11 +328,16 @@ fn perf_report_sixteen_tiles_informational() {
 fn perf_memory_matrix_two_streams_informational() {
     let eco = Scenario {
         eco: true,
-        detect: None,
+        ..Scenario::default()
     };
     let objects = |eco: bool, device| Scenario {
         eco,
         detect: Some(device),
+        ..Scenario::default()
+    };
+    let decode = |mode| Scenario {
+        decode: Some(mode),
+        ..Scenario::default()
     };
     let all = [
         ("off", Scenario::default()),
@@ -333,6 +345,9 @@ fn perf_memory_matrix_two_streams_informational() {
         ("objects", objects(false, DetectDevice::Auto)),
         ("eco+objects", objects(true, DetectDevice::Auto)),
         ("eco+objects-cpu", objects(true, DetectDevice::Cpu)),
+        ("decode-auto", decode(DecodeMode::Auto)),
+        ("decode-gpu", decode(DecodeMode::Gpu)),
+        ("decode-cpu", decode(DecodeMode::Cpu)),
     ];
     let pick = std::env::var("PEEPER_MEM_MATRIX").ok();
     for (label, scenario) in all {
