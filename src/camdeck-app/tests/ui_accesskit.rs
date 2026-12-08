@@ -7342,3 +7342,508 @@ fn the_title_bar_says_when_the_keys_wait_for_the_user() {
     let node = harness.get_by_label(&tip);
     assert_eq!(node.accesskit_node().role(), Role::Status);
 }
+
+// ============================================================================
+// About dialog (Q-05): links, safe HTTPS opener, copy version info, keyboard,
+// light/dark + accent, and Vietnamese localization.
+// ============================================================================
+
+struct AboutHs {
+    state: AppState,
+    mem: camdeck_app::ui::about::AboutState,
+    popups: PopupManager,
+    open: bool,
+    msgs: Vec<Msg>,
+}
+
+fn about_body_harness(state: AppState) -> Harness<'static, AboutHs> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(440.0, 960.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut AboutHs| {
+                let emitted = camdeck_app::ui::about::show_body(ui, &hs.state, &mut hs.mem);
+                hs.msgs.extend(emitted);
+            },
+            AboutHs {
+                state,
+                mem: Default::default(),
+                popups: PopupManager::default(),
+                open: true,
+                msgs: Vec::new(),
+            },
+        );
+    harness.run();
+    harness
+}
+
+fn about_dialog_harness(state: AppState) -> Harness<'static, AboutHs> {
+    let mut popups = PopupManager::default();
+    popups.set_embed_fallback(true);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(520.0, 980.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut AboutHs| {
+                if !hs.open {
+                    return;
+                }
+                let spec = ModalSpec::new(
+                    egui::Id::unique(("camdeck.dialog", "about")),
+                    "about",
+                    i18n::t(Key::AboutTitle),
+                )
+                .widths(380.0, 460.0)
+                .default_size(440.0, 900.0)
+                .min_size(380.0, 420.0)
+                .resizable(true)
+                .show_footer(false);
+                let (emitted, closed) = camdeck_app::ui::about::show(
+                    ui.ctx(),
+                    &mut hs.popups,
+                    spec,
+                    &hs.state,
+                    &mut hs.mem,
+                );
+                hs.msgs.extend(emitted);
+                if closed {
+                    hs.open = false;
+                }
+            },
+            AboutHs {
+                state,
+                mem: Default::default(),
+                popups,
+                open: true,
+                msgs: Vec::new(),
+            },
+        );
+    harness.run();
+    harness
+}
+
+#[test]
+fn about_dialog_exposes_every_required_link_with_link_role_and_opens_safe_https_urls() {
+    use camdeck_app::links::{self, ProjectLink};
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = about_body_harness(state);
+
+    let expected_web_links = [
+        (Key::AboutRepository, ProjectLink::Repository),
+        (Key::AboutDocumentation, ProjectLink::Documentation),
+        (Key::AboutReleaseNotes, ProjectLink::Releases),
+        (Key::AboutReportBug, ProjectLink::ReportBug),
+        (Key::AboutRequestFeature, ProjectLink::RequestFeature),
+        (Key::AboutSecurityPolicy, ProjectLink::SecurityPolicy),
+        (Key::AboutPrivacy, ProjectLink::PrivacyPolicy),
+        (Key::AboutLicenseShort, ProjectLink::License),
+    ];
+
+    for (key, target) in expected_web_links {
+        let label = i18n::t(key);
+        let node = harness.get_by_role_and_label(Role::Link, label);
+        let rect = node.rect();
+        assert!(
+            rect.height() >= 28.0 && rect.width() >= 28.0,
+            "link {label:?} target size too small: {rect:?}"
+        );
+        node.click();
+        harness.step();
+        let opened: Vec<String> = harness
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            opened,
+            vec![target.url().to_owned()],
+            "clicking {label:?} should open {}",
+            target.url()
+        );
+        assert!(
+            links::is_safe_https_url(target.url()),
+            "URL constant must be valid https: {}",
+            target.url()
+        );
+        harness.run();
+    }
+
+    // Third-party licences opens the local notices file via Msg::OpenNotices.
+    let notices_label = i18n::t(Key::AboutNotices);
+    let notices_node = harness.get_by_role_and_label(Role::Link, notices_label);
+    let notices_rect = notices_node.rect();
+    assert!(
+        notices_rect.height() >= 28.0 && notices_rect.width() >= 28.0,
+        "notices link target size too small: {notices_rect:?}"
+    );
+    notices_node.click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::OpenNotices)),
+        "expected Msg::OpenNotices, got {:?}",
+        harness.state().msgs
+    );
+}
+
+#[test]
+fn about_copy_version_info_copies_sanitized_text_and_shows_copied_feedback() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = about_body_harness(state);
+
+    let copy_label = i18n::t(Key::AboutCopyVersionInfo);
+    let copy_btn = harness.get_by_role_and_label(Role::Button, copy_label);
+    let rect = copy_btn.rect();
+    assert!(
+        rect.height() >= 28.0 && rect.width() >= 28.0,
+        "copy button target size too small: {rect:?}"
+    );
+    copy_btn.click();
+    harness.step();
+    let copied: Vec<String> = harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copied.len(), 1, "expected one CopyText command: {copied:?}");
+    let text = &copied[0];
+    assert!(text.contains(camdeck_app::brand::APP_NAME), "{text}");
+    assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
+    assert!(text.contains("OS:"), "{text}");
+    assert!(text.contains("Build:"), "{text}");
+    assert!(
+        !text.contains('@')
+            && !text.contains('\\')
+            && !text.contains(":/")
+            && !text.contains("/Users/")
+            && !text.contains("/home/"),
+        "copied version info must not contain user paths or email: {text}"
+    );
+    if let Ok(profile) = std::env::var("USERPROFILE")
+        && !profile.is_empty()
+    {
+        assert!(
+            !text
+                .to_ascii_lowercase()
+                .contains(&profile.to_ascii_lowercase()),
+            "copied version info leaked USERPROFILE: {text}"
+        );
+    }
+
+    harness.run();
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SettingsMcpCopied));
+}
+
+#[test]
+fn about_check_for_updates_emits_message_and_disables_while_busy() {
+    use camdeck_app::state::UpdateStatus;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = about_body_harness(state);
+
+    let check_label = i18n::t(Key::UpdateCheck);
+    harness
+        .get_by_role_and_label(Role::Button, check_label)
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::CheckForUpdates)),
+        "expected Msg::CheckForUpdates, got {:?}",
+        harness.state().msgs
+    );
+
+    harness.state_mut().state.update = UpdateStatus::Checking;
+    harness.run();
+    let btn = harness.get_by_role_and_label(Role::Button, check_label);
+    assert!(
+        btn.accesskit_node().is_disabled(),
+        "Check for updates must be disabled while checking"
+    );
+}
+
+#[test]
+fn about_dialog_keyboard_tab_order_enter_activation_and_escape_close() {
+    use camdeck_app::links;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = about_dialog_harness(state);
+
+    // Tab forward until focus lands on Copy version info, then Check for updates, then Repository.
+    let copy_label = i18n::t(Key::AboutCopyVersionInfo);
+    let check_label = i18n::t(Key::UpdateCheck);
+    let repo_label = i18n::t(Key::AboutRepository);
+
+    let mut reached_copy = false;
+    let mut reached_check = false;
+    let mut reached_repo = false;
+    for _ in 0..16 {
+        harness.key_press(EguiKey::Tab);
+        harness.run();
+        if harness
+            .get_by_role_and_label(Role::Button, copy_label)
+            .is_focused()
+        {
+            reached_copy = true;
+        } else if reached_copy
+            && harness
+                .get_by_role_and_label(Role::Button, check_label)
+                .is_focused()
+        {
+            reached_check = true;
+        } else if reached_check
+            && harness
+                .get_by_role_and_label(Role::Link, repo_label)
+                .is_focused()
+        {
+            reached_repo = true;
+            break;
+        }
+    }
+    assert!(reached_copy, "Tab did not reach Copy version info");
+    assert!(
+        reached_check,
+        "Tab did not move from Copy version info to Check for updates"
+    );
+    assert!(
+        reached_repo,
+        "Tab did not move from Check for updates to Repository link"
+    );
+
+    // Pressing Enter on the focused Repository link opens the HTTPS repository URL.
+    // `key_press` runs both KeyDown (where egui triggers link activation) and KeyUp (which clears
+    // commands on the next frame), so dispatch KeyDown first to inspect the emitted OpenUrl.
+    harness.key_down(EguiKey::Enter);
+    harness.step();
+    let opened: Vec<String> = harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, vec![links::REPOSITORY.to_owned()]);
+    harness.key_up(EguiKey::Enter);
+    harness.run();
+
+    // Pressing Escape closes the About dialog.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(
+        !harness.state().open,
+        "Escape should close the About dialog"
+    );
+}
+
+#[test]
+fn about_dialog_renders_in_light_dark_rose_accent_and_vietnamese() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    for (lang, mode, accent) in [
+        (Lang::En, ThemeMode::Dark, AccentPref::default()),
+        (Lang::En, ThemeMode::Light, AccentPref::default()),
+        (Lang::En, ThemeMode::Light, AccentPref::Rose),
+        (Lang::Vi, ThemeMode::Dark, AccentPref::default()),
+    ] {
+        i18n::set_lang(lang);
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+        let harness = about_body_harness(state);
+
+        let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::AboutCopyVersionInfo));
+        let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::UpdateCheck));
+        for key in [
+            Key::AboutRepository,
+            Key::AboutDocumentation,
+            Key::AboutReleaseNotes,
+            Key::AboutReportBug,
+            Key::AboutRequestFeature,
+            Key::AboutSecurityPolicy,
+            Key::AboutPrivacy,
+            Key::AboutLicenseShort,
+            Key::AboutNotices,
+        ] {
+            let label = i18n::t(key);
+            let _ = harness.get_by_role_and_label(Role::Link, label);
+            assert!(!label.contains('@'), "link label contains @: {label}");
+        }
+    }
+}
+
+#[test]
+fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
+    use camdeck_app::state::UpdateStatus;
+    use camdeck_app::update::{Asset, Release, UpdateError, Version};
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    state.update = UpdateStatus::UpToDate;
+    let mut harness = about_body_harness(state);
+
+    // Decorative brand mark must not expose an unnamed Role::Image (WCAG 1.1.1).
+    let unnamed_images = harness
+        .query_all_by_role(Role::Image)
+        .filter(|n| n.accesskit_node().label().is_none_or(|l| l.is_empty()))
+        .count();
+    assert_eq!(unnamed_images, 0, "found unnamed Role::Image in About");
+
+    // Semantic heading structure (WCAG 1.3.1).
+    let _ = harness.get_by_role_and_label(Role::Heading, camdeck_app::brand::APP_NAME);
+    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::AboutSectionProject));
+    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::AboutSectionLegal));
+    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::AboutBuiltWith));
+
+    // UpToDate status chip is exposed as a polite status live region (WCAG 4.1.3).
+    let up_to_date = harness.get_by_role_and_label(Role::Status, i18n::t(Key::AboutUpToDateChip));
+    assert_eq!(up_to_date.accesskit_node().live(), Live::Polite);
+
+    // Built-with stack chips are exposed to AccessKit.
+    for tech in ["egui", "tract", "YOLOX-nano", "FFmpeg", "Rust"] {
+        let _ =
+            harness.get_by(move |n| n.role() == Role::Label && n.value().as_deref() == Some(tech));
+    }
+
+    // NoReleases uses a wrapping polite status region.
+    harness.state_mut().state.update = UpdateStatus::NoReleases;
+    harness.run();
+    let no_rel = harness.get_by_role_and_label(Role::Status, i18n::t(Key::UpdateNoReleases));
+    assert_eq!(no_rel.accesskit_node().live(), Live::Polite);
+
+    // Failed update uses an assertive Alert live region (WCAG 4.1.3).
+    harness.state_mut().state.update = UpdateStatus::Failed(UpdateError::Offline);
+    harness.run();
+    let fail_text = i18n::update_failed(&UpdateError::Offline);
+    let alert_node = alert(&harness, &fail_text);
+    assert_eq!(alert_node.accesskit_node().live(), Live::Assertive);
+
+    // Available update exposes a polite heading and a safe HTTPS Release page link.
+    let release_url = "https://github.com/lethucthanhtu/peeper/releases/tag/v0.6.0".to_owned();
+    harness.state_mut().state.update = UpdateStatus::Available(Release {
+        version: Version {
+            major: 0,
+            minor: 6,
+            patch: 0,
+        },
+        notes: "Release highlights.".into(),
+        page_url: release_url.clone(),
+        msi: Asset {
+            name: "Peeper-0.6.0-x64.msi".into(),
+            url: "https://github.com/lethucthanhtu/peeper/releases/download/v0.6.0/Peeper-0.6.0-x64.msi"
+                .into(),
+            size: 1024,
+        },
+        sha256: Asset {
+            name: "Peeper-0.6.0-x64.msi.sha256".into(),
+            url: "https://github.com/lethucthanhtu/peeper/releases/download/v0.6.0/Peeper-0.6.0-x64.msi.sha256"
+                .into(),
+            size: 64,
+        },
+    });
+    harness.run();
+    let rel_link = harness.get_by_role_and_label(Role::Link, i18n::t(Key::UpdateReleasePage));
+    rel_link.click();
+    harness.step();
+    let opened: Vec<String> = harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, vec![release_url]);
+}
+
+#[test]
+fn about_dialog_works_at_minimum_width_and_tabs_through_all_links() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(380.0, 960.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut AboutHs| {
+                let emitted = camdeck_app::ui::about::show_body(ui, &hs.state, &mut hs.mem);
+                hs.msgs.extend(emitted);
+            },
+            AboutHs {
+                state,
+                mem: Default::default(),
+                popups: PopupManager::default(),
+                open: true,
+                msgs: Vec::new(),
+            },
+        );
+    harness.run();
+
+    let expected_order = [
+        (Role::Button, i18n::t(Key::AboutCopyVersionInfo)),
+        (Role::Button, i18n::t(Key::UpdateCheck)),
+        (Role::Link, i18n::t(Key::AboutRepository)),
+        (Role::Link, i18n::t(Key::AboutDocumentation)),
+        (Role::Link, i18n::t(Key::AboutReleaseNotes)),
+        (Role::Link, i18n::t(Key::AboutReportBug)),
+        (Role::Link, i18n::t(Key::AboutRequestFeature)),
+        (Role::Link, i18n::t(Key::AboutSecurityPolicy)),
+        (Role::Link, i18n::t(Key::AboutPrivacy)),
+        (Role::Link, i18n::t(Key::AboutLicenseShort)),
+        (Role::Link, i18n::t(Key::AboutNotices)),
+    ];
+
+    let mut next_idx = 0usize;
+    for _ in 0..24 {
+        harness.key_press(EguiKey::Tab);
+        harness.run();
+        if let Some(&(role, label)) = expected_order.get(next_idx)
+            && harness.get_by_role_and_label(role, label).is_focused()
+        {
+            next_idx += 1;
+            if next_idx == expected_order.len() {
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        next_idx,
+        expected_order.len(),
+        "Tab order stopped before {:?}",
+        expected_order.get(next_idx)
+    );
+}
