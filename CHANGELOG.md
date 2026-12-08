@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.21] - 2026-12-08
+
 ### Added
 - **About Peeper** now includes a **Copy version info** button (copies app version, OS/architecture, and build profile with no personal data or file paths for bug reports) and standard open-source links (**Repository**, **Documentation**, **Release notes**, **Report a bug**, **Request a feature**, **Security policy**, **Privacy**, **Licence**, and **Third-party licences**), centralized in `links.rs` and opened through an HTTPS-only guard.
 - Added GitHub issue templates (`.github/ISSUE_TEMPLATE/bug_report.yml`, `feature_request.yml`, and `config.yml` contact links for private security advisories, documentation, privacy policy, and releases).

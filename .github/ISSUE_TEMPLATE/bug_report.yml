@@ -17,7 +17,7 @@ body:
       label: Version information
       description: Open **About Peeper**, click **Copy version info**, and paste the result below.
       placeholder: |
-        Peeper 0.5.20
+        Peeper 0.5.21
         OS: Windows (x86_64)
         Build: release
     validations:
