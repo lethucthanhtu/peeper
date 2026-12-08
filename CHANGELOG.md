@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Sign-in and sync flow (screens only; no sync service is connected, so Settings says sign-in is not available in this version and nothing leaves the PC). **Settings > Accounts & bridges > Peeper account** takes an e-mail and a password; after sign-in the first sync starts by itself, lists what came down, and syncs again on every start. **Sync now** is a quiet secondary button, **Try again** replaces it after a failure with the reason shown, and **Sign out** forgets the account. A small status dot next to the app name shows the state while signed in. The page works from the keyboard and announces the status to screen readers. Encryption and the sync protocol are unchanged and still pending (ADR-0051, ADR-0061).
+
 ## [0.5.14] - 2026-12-07
 
 ### Added

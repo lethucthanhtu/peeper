@@ -15,6 +15,7 @@ switch to English under [Settings](#settings).
 - [Getting started](#getting-started)
 - [Add a LAN camera](#add-a-lan-camera)
 - [Sign in to a cloud account](#sign-in-to-a-cloud-account)
+- [Peeper account and sync](#peeper-account-and-sync)
 - [Import from EZVIZ Studio](#import-from-ezviz-studio)
 - [The grid](#the-grid)
 - [Pan, tilt, zoom and presets](#pan-tilt-zoom-and-presets)
@@ -208,6 +209,34 @@ Each row shows the brand mark, the name, the status in words and the number of c
 - When the sidebar is folded, each bridge shows as its mark with a status dot. Hover it for
   the name, status and camera count. If there are more bridges than fit, a **+N** button
   opens the sidebar to show them all.
+
+## Peeper account and sync
+
+> **Preview.** This version has the screens and the flow, but no sync service is connected
+> yet. **Settings > Accounts & bridges > Peeper account** says "Sign-in is not available in
+> this version", and everything stays on this PC. The steps below describe how it will work
+> once a service is switched on.
+
+Signing in to your Peeper account is the only step. After it, your cameras and settings come
+down to this PC by themselves. There is no "sync" button to press and nothing to set up first.
+
+1. Open **Settings > Accounts & bridges**. In **Peeper account**, type your **E-mail** and
+   **Password** and click **Sign in** (or press Enter).
+2. The first sync starts at once. When it ends, the group lists what came down: how many
+   cameras, cloud accounts and settings.
+3. From then on Peeper syncs when it starts, with no click.
+
+The state shows as a coloured dot and a word: **Signing in…**, **Syncing…**, **Up to date** or
+**Sync failed**. A small dot next to the app name in the title bar shows the same while you are
+signed in; hover it to read the state.
+
+- **Sync now** is there for when you do not want to wait. You never need it.
+- If a sync fails, a notice says why (wrong e-mail or password, no connection, or the data
+  could not be unlocked on this PC) and **Try again** takes the place of **Sync now**.
+- **Sign out** forgets the account on this PC. Your cameras and settings stay as they are.
+
+The whole page works from the keyboard: Tab moves between the fields and buttons, and a screen
+reader reads the state when it changes.
 
 ## Import from EZVIZ Studio
 
@@ -843,7 +872,8 @@ selected tab shows grouped cards and toggles on the right.
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
-| **Accounts & bridges** | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
+| **Accounts & bridges** | **Peeper account** | Sign in once and your cameras and settings sync by themselves. Not available in this version. See [Peeper account and sync](#peeper-account-and-sync). |
+| | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
 | **Notifications** | See [Notifications](#notifications). | |
