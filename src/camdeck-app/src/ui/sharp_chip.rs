@@ -16,6 +16,8 @@ use crate::i18n;
 
 /// Height of the chip (the UI DNA chip height).
 pub const HEIGHT: f32 = 20.0;
+/// Height of the click target, centred on the chip: the 24 px minimum target (WCAG 2.5.8).
+const HIT_HEIGHT: f32 = 24.0;
 /// Inner padding left and right of the chip content.
 const PAD: f32 = 7.0;
 /// Diameter of the state dot.
@@ -113,7 +115,8 @@ impl SharpChip {
     }
 }
 
-/// Draws `chip` with its right edge at `right` and its top at `top`, inside `clip`. Returns
+/// Draws `chip` with its right edge at `right` and its top at `top`, inside `clip`; the
+/// click target reaches [`HIT_HEIGHT`], half of the extra above and half below. Returns
 /// true when it was clicked (or activated from the keyboard).
 pub fn show(
     ui: &mut egui::Ui,
@@ -128,9 +131,10 @@ pub fn show(
     let galley = chip.galley(&painter);
     let w = SharpChip::width_of(&galley);
     let rect = egui::Rect::from_min_size(egui::pos2(right - w, top), egui::vec2(w, HEIGHT));
+    let hit = rect.expand2(egui::vec2(0.0, (HIT_HEIGHT - HEIGHT) * 0.5));
     let tip = chip.tip();
     let resp = ui
-        .interact(rect, id, egui::Sense::click())
+        .interact(hit, id, egui::Sense::click())
         .on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));

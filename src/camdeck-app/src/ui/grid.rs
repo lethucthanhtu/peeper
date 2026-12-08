@@ -889,7 +889,8 @@ fn zoom_indicator(
     );
     if let Some(chip) = chip {
         let chip_id = ui.scope_id().with(("camdeck.tile.sharp", id));
-        let top = pill.max.y + space::XS;
+        // A clear gap under the pill: the chip's 24 px click target reaches 2 px above it.
+        let top = pill.max.y + space::SM;
         if super::sharp_chip::show(ui, tile_rect, pill.max.x, top, chip_id, chip) {
             out.msg = Some(Msg::SetSharperZoom(SharperZoom::Off));
         }
@@ -1728,6 +1729,7 @@ mod zoom_pill_tests {
             .rect();
         let r = chip.rect();
         assert!(r.min.y >= pill.max.y, "chip under the pill: {r:?} {pill:?}");
+        assert!(r.height() >= 24.0, "24 px click target: {r:?}");
         assert!(
             (r.max.x - pill.max.x).abs() < 0.5,
             "right-aligned: {r:?} {pill:?}"
