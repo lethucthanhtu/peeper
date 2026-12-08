@@ -287,6 +287,23 @@ pub async fn keep_seen_marker(path: PathBuf, period: std::time::Duration) {
     }
 }
 
+/// Prefix of the launch string of a per-event toast.
+const EVENT_LAUNCH_PREFIX: &str = "peeper:event:";
+
+/// The launch string of a per-event toast: names the camera and the alarm, so a click can open
+/// that event rather than just the camera.
+pub fn event_launch(device: &str, alarm: &str) -> String {
+    format!("{EVENT_LAUNCH_PREFIX}{device}|{alarm}")
+}
+
+/// The `(device, alarm)` a per-event launch string names. `None` for anything else (a bare
+/// camera id, an action, a malformed or empty part); the caller still checks both ids exist.
+pub fn parse_event_launch(launch: &str) -> Option<(&str, &str)> {
+    let (device, alarm) = launch.strip_prefix(EVENT_LAUNCH_PREFIX)?.split_once('|')?;
+    let sane = |s: &str| !s.is_empty() && !s.contains('|') && !s.chars().any(char::is_control);
+    (sane(device) && sane(alarm)).then_some((device, alarm))
+}
+
 /// Escapes special XML characters for safe inclusion in toast XML.
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -415,6 +432,23 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    #[test]
+    fn an_event_launch_round_trips_and_rejects_hostile_strings() {
+        let l = event_launch("cam-1", "al-9");
+        assert_eq!(parse_event_launch(&l), Some(("cam-1", "al-9")));
+        for bad in [
+            "cam-1",
+            "peeper:event:",
+            "peeper:event:cam-1",
+            "peeper:event:|al",
+            "peeper:event:cam|",
+            "peeper:event:a|b|c",
+            "peeper:event:a|b\u{0}",
+            "view.notifications",
+        ] {
+            assert_eq!(parse_event_launch(bad), None, "{bad:?}");
+        }
+    }
     #[test]
     fn test_toast_xml_structure() {
         let xml = toast_xml("Front Yard", "Motion detected", "just now", None);

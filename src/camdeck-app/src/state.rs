@@ -824,6 +824,8 @@ pub enum Msg {
     AlarmThumbTaken(DeviceId, AlarmId),
     NotificationClick(DeviceId, AlarmId),
     ToastActivated(DeviceId),
+    /// A per-event toast was clicked: restore the window and open that event.
+    ToastEventActivated(DeviceId, AlarmId),
     SetNotificationConfig(NotificationConfig),
     SetGamepadConfig(GamepadConfig),
     /// The keyboard shortcut overrides changed (Settings > Shortcuts).
@@ -1106,6 +1108,8 @@ pub enum Effect {
         time_label: String,
         picture_path: Option<PathBuf>,
         device_id: DeviceId,
+        /// The alarm the toast is about; a click opens that event. None for non-event toasts.
+        alarm_id: Option<AlarmId>,
     },
     /// Fetches an alarm's picture, decodes and saves it under the toast image cache, then
     /// shows the toast with that file as its image (or without one, if the fetch fails).
@@ -1137,6 +1141,9 @@ pub enum Effect {
     /// `i64` is the alarm's unix timestamp.
     OpenPlaybackAt(DeviceId, AlarmId, i64),
     FocusCamera(DeviceId),
+    /// Opens an event the way a click on its notification card does (playback at its time,
+    /// else its picture, else the camera). Resolved in composition, which knows capabilities.
+    OpenEvent(DeviceId, AlarmId),
 }
 
 /// Where the update check stands.
@@ -2426,6 +2433,7 @@ fn receive_alarm(
             time_label,
             picture_path: None,
             device_id: alarm.device_id,
+            alarm_id: Some(alarm.id),
         }]
     }
 }
@@ -4028,6 +4036,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 device_id: DeviceId::new(crate::actions::toast_launch(
                     crate::actions::ActionId::Notifications,
                 )),
+                alarm_id: None,
             }]
         }
         Msg::ToggleNotificationCenter => {
@@ -4134,6 +4143,19 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .filter(|a| a.device_id == dev_id && a.has_picture)
                 .position(|a| a.id == alarm_id);
             vec![Effect::FetchAlarmPicture(dev_id, alarm_id, index)]
+        }
+        Msg::ToastEventActivated(dev_id, alarm_id) => {
+            // Only an alarm we filed for that camera opens; a stale or forged id focuses the camera.
+            let known = state
+                .notifications
+                .alarms
+                .iter()
+                .any(|a| a.id == alarm_id && a.device_id == dev_id);
+            if known {
+                vec![Effect::ActivateWindow, Effect::OpenEvent(dev_id, alarm_id)]
+            } else {
+                vec![Effect::ActivateWindow, Effect::FocusCamera(dev_id)]
+            }
         }
         Msg::ToastActivated(dev_id) => {
             vec![Effect::ActivateWindow, Effect::FocusCamera(dev_id)]

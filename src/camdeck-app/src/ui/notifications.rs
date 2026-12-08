@@ -413,7 +413,7 @@ fn save_alarm_picture(
 
 /// What a click on an alarm card does: mark it read, then open its recording at the alarm time
 /// (which starts playing on its own), or the picture when the camera has no playback.
-fn open_alarm_msgs(state: &AppState, alarm: &AlarmView, has_playback: bool) -> Vec<Msg> {
+pub(crate) fn open_alarm_msgs(state: &AppState, alarm: &AlarmView, has_playback: bool) -> Vec<Msg> {
     if alarm.detail.is_some() {
         return vec![Msg::MarkAlarmRead(alarm.id.clone())];
     }
