@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+- PTZ preset labels now prefer names returned by the camera or bridge; locally saved labels are fallbacks for unnamed presets. EZVIZ cloud preset list, rename, goto and remove are implemented behind the opt-in `CAMDECK_EZVIZ_CLOUD_PRESETS=1` switch, off by default and awaiting a live check; the H8c returns no preset names over ONVIF and no ISAPI preset list.
 
 ### Changed
 - The preset schedule picks presets by name: each row's **Preset** button shows `#N Name` and opens the same grid of preset cards and preview pictures as the tile's **Presets** panel, instead of a number field. The row still stores the preset number. Unnamed presets read **Position N**, and a linked camera lists the presets of the camera that moves. The picker works from the keyboard and with screen readers.
