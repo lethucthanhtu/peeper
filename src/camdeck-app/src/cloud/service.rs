@@ -82,7 +82,7 @@ pub struct SupabaseSync {
 fn callback_error(e: CallbackError) -> SyncError {
     match e {
         CallbackError::Timeout | CallbackError::Cancelled => SyncError::Cancelled,
-        CallbackError::StateMismatch | CallbackError::Denied => SyncError::BadCredentials,
+        CallbackError::Denied => SyncError::BadCredentials,
         CallbackError::Io => SyncError::Network,
     }
 }
@@ -292,8 +292,11 @@ mod tests {
 
     #[test]
     fn a_forged_state_or_a_code_for_another_sign_in_is_refused() {
-        let s = setup(Act::WrongState);
-        assert_eq!(s.sync.sign_in().unwrap_err(), SyncError::BadCredentials);
+        // A forged state is answered 400 and ignored; the sign-in then only ends by timeout.
+        let mut s = setup(Act::WrongState);
+        s.sync = s.sync.with_timeout(Duration::from_millis(500));
+        assert_eq!(s.sync.sign_in().unwrap_err(), SyncError::Cancelled);
+        assert_eq!(s.sync.session(), None);
         let s = setup(Act::WrongCode);
         assert_eq!(s.sync.sign_in().unwrap_err(), SyncError::BadCredentials);
         assert_eq!(s.sync.session(), None);

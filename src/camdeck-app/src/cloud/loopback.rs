@@ -2,8 +2,10 @@
 //! the Google sign-in (RFC 8252, loopback redirect).
 //!
 //! It listens on a random port of the loopback interface only, accepts one answer that carries
-//! this sign-in's `state`, and then closes. A request with the wrong `state` ends the sign-in (it
-//! is not ours, or someone is guessing); requests for other paths get a 404 and are ignored.
+//! this sign-in's `state`, and then closes. A request without this sign-in's `state` (not ours, or
+//! someone guessing) gets a 400 and the wait goes on; requests for other paths get a 404. Every
+//! connection has a total deadline, and the wait's own deadline and cancel are checked while a
+//! connection is read, so a slow client cannot hold the sign-in open.
 
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -18,9 +20,11 @@ use super::wire::{parse_query, single};
 pub const CALLBACK_PATH: &str = "/auth/callback";
 /// Most bytes read from one browser request.
 const MAX_REQUEST: usize = 8 * 1024;
-/// How long one connection may take to send its request.
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
-/// How often the wait checks for cancel.
+/// How long one connection may take, in total, to send its request.
+const CONNECTION_LIMIT: Duration = Duration::from_secs(5);
+/// How long writing one answer may block.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How often the wait checks for cancel and its deadline.
 const POLL: Duration = Duration::from_millis(50);
 
 /// Why no code came back.
@@ -30,8 +34,6 @@ pub enum CallbackError {
     Timeout,
     /// The app cancelled the wait.
     Cancelled,
-    /// A callback came with another `state`.
-    StateMismatch,
     /// The provider sent an `error` (the user said no, or the sign-in failed there).
     Denied,
     /// The listener failed.
@@ -43,6 +45,19 @@ pub struct Loopback {
     listener: TcpListener,
     port: u16,
     state: String,
+    connection_limit: Duration,
+}
+
+/// When one connection must give up: its own limit, the wait's deadline, or cancel.
+struct Stop<'a> {
+    until: Instant,
+    cancel: &'a AtomicBool,
+}
+
+impl Stop<'_> {
+    fn reached(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst) || Instant::now() >= self.until
+    }
 }
 
 impl Loopback {
@@ -55,6 +70,7 @@ impl Loopback {
             listener,
             port,
             state,
+            connection_limit: CONNECTION_LIMIT,
         })
     }
 
@@ -87,7 +103,11 @@ impl Loopback {
             }
             match self.listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(done) = self.answer(stream) {
+                    let stop = Stop {
+                        until: deadline.min(Instant::now() + self.connection_limit),
+                        cancel,
+                    };
+                    if let Some(done) = self.answer(stream, &stop) {
                         return done;
                     }
                 }
@@ -99,21 +119,24 @@ impl Loopback {
     }
 
     /// Handles one connection. `None` means "not the callback, keep waiting".
-    fn answer(&self, mut stream: TcpStream) -> Option<Result<Zeroizing<String>, CallbackError>> {
-        let target = read_target(&mut stream)?;
+    fn answer(
+        &self,
+        mut stream: TcpStream,
+        stop: &Stop<'_>,
+    ) -> Option<Result<Zeroizing<String>, CallbackError>> {
+        let target = read_target(&mut stream, stop)?;
         let (path, query) = target.split_once('?').unwrap_or((&target, ""));
         if path != CALLBACK_PATH {
             reply(&mut stream, 404, "Not found", "Not found.");
             return None;
         }
-        let Some(params) = parse_query(query) else {
+        let ours = parse_query(query).filter(|params| {
+            single(params, "state").is_some_and(|s| same_bytes(s.as_bytes(), self.state.as_bytes()))
+        });
+        let Some(params) = ours else {
             reply(&mut stream, 400, "Bad Request", BAD_PAGE);
-            return Some(Err(CallbackError::StateMismatch));
+            return None;
         };
-        if single(&params, "state") != Some(self.state.as_str()) {
-            reply(&mut stream, 400, "Bad Request", BAD_PAGE);
-            return Some(Err(CallbackError::StateMismatch));
-        }
         if params.iter().any(|(n, _)| n == "error") {
             reply(&mut stream, 200, "OK", DENIED_PAGE);
             return Some(Err(CallbackError::Denied));
@@ -132,20 +155,51 @@ impl Loopback {
     }
 }
 
+/// Compares in time that depends only on the lengths, not on where the bytes differ.
+fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let diff = a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
+}
+
 const DONE_PAGE: &str =
     "You are signed in to Peeper. You can close this tab and go back to Peeper.";
 const DENIED_PAGE: &str =
     "The sign-in did not finish. You can close this tab and try again in Peeper.";
 const BAD_PAGE: &str = "This sign-in link is not valid. Start the sign-in again in Peeper.";
 
-/// The request target of a `GET`, or `None` for anything else (which gets no answer).
-fn read_target(stream: &mut TcpStream) -> Option<String> {
+/// The request target of a `GET`, or `None` for anything else, or when `stop` is reached before
+/// the request is in (no answer then).
+fn read_target(stream: &mut TcpStream, stop: &Stop<'_>) -> Option<String> {
     stream.set_nonblocking(false).ok()?;
-    stream.set_read_timeout(Some(READ_TIMEOUT)).ok()?;
+    stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok()?;
     let mut buf = Vec::with_capacity(1024);
     let mut chunk = [0u8; 1024];
     while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
-        let n = stream.read(&mut chunk).ok()?;
+        if stop.reached() {
+            return None;
+        }
+        // Short reads, so the deadline and cancel are seen even when bytes trickle in.
+        let left = stop.until.saturating_duration_since(Instant::now());
+        stream
+            .set_read_timeout(Some(left.clamp(Duration::from_millis(1), POLL)))
+            .ok()?;
+        let n = match stream.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => return None,
+        };
         if n == 0 {
             break;
         }
@@ -230,16 +284,87 @@ mod tests {
     }
 
     #[test]
-    fn a_wrong_or_repeated_state_is_refused_and_ends_the_sign_in() {
+    fn a_wrong_or_repeated_state_gets_a_400_and_the_wait_goes_on() {
+        let (port, _, _, h) = start("good", Duration::from_secs(10));
         for target in [
             "/auth/callback?state=evil&code=x",
+            "/auth/callback?state=goox&code=x",
+            "/auth/callback?state=goo&code=x",
             "/auth/callback?code=x",
             "/auth/callback?state=good&state=evil&code=x",
+            "/auth/callback?state=good&code=%zz",
         ] {
-            let (port, _, _, h) = start("good", Duration::from_secs(10));
-            assert!(get(port, target).starts_with("HTTP/1.1 400"));
-            assert_eq!(h.join().unwrap().unwrap_err(), CallbackError::StateMismatch);
+            let page = get(port, target);
+            assert!(page.starts_with("HTTP/1.1 400"), "{target}: {page}");
         }
+        // The real answer still gets through afterwards.
+        assert!(get(port, "/auth/callback?state=good&code=c1").starts_with("HTTP/1.1 200"));
+        assert_eq!(h.join().unwrap().unwrap().as_str(), "c1");
+    }
+
+    #[test]
+    fn the_state_compare_only_matches_equal_bytes() {
+        assert!(same_bytes(b"abc", b"abc"));
+        assert!(same_bytes(b"", b""));
+        assert!(!same_bytes(b"abc", b"abd"));
+        assert!(!same_bytes(b"abc", b"ab"));
+        assert!(!same_bytes(b"xbc", b"abc"));
+    }
+
+    /// A client that sends one byte every 100 ms and never ends its request.
+    fn drip(port: u16) -> std::thread::JoinHandle<()> {
+        let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..100 {
+                if s.write_all(b"G").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        })
+    }
+
+    #[test]
+    fn a_slow_client_cannot_hold_the_wait_past_its_deadline() {
+        let (port, _, _, h) = start("s", Duration::from_millis(600));
+        let started = Instant::now();
+        let _d = drip(port);
+        assert_eq!(h.join().unwrap().unwrap_err(), CallbackError::Timeout);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn cancel_is_seen_while_a_slow_client_is_read() {
+        let (port, _, cancel, h) = start("s", Duration::from_secs(60));
+        let _d = drip(port);
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        cancel.store(true, Ordering::SeqCst);
+        assert_eq!(h.join().unwrap().unwrap_err(), CallbackError::Cancelled);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_slow_client_is_dropped_after_the_connection_limit_and_the_wait_goes_on() {
+        let mut lb = Loopback::bind("s".into()).unwrap();
+        lb.connection_limit = Duration::from_millis(300);
+        let port = lb.port();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c = cancel.clone();
+        let h = std::thread::spawn(move || lb.wait(Duration::from_secs(30), &c));
+        let _d = drip(port);
+        std::thread::sleep(Duration::from_millis(100));
+        let page = get(port, "/auth/callback?state=s&code=late");
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+        assert_eq!(h.join().unwrap().unwrap().as_str(), "late");
     }
 
     #[test]
