@@ -186,7 +186,9 @@ of both changes are stated under "Key custody" and "Rotation and loss".
   created on GitHub when the secret `MINISIGN_SECRET_KEY` is missing or malformed, when the tagged
   commit pins no valid `RELEASE_PUBLIC_KEY` (then `gate` already fails), and when a signature does
   not verify against the key the app trusts.
-  `scripts/release.ps1` requires a valid `.minisig` for the MSI and uploads it as a third asset.
+  `scripts/release.ps1` requires a `.minisig` for the MSI, fails without minisign on `PATH` or a
+  valid pinned key, verifies the signature with the key the app trusts (as `gate` picks it) and
+  uploads it as a third asset.
 
 ### Key custody
 
