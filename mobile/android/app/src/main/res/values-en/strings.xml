@@ -134,8 +134,10 @@
     <string name="settings_engine_version">Engine %1$s</string>
     <string name="settings_licences">Licences</string>
     <string name="settings_licences_body">Peeper: MIT or Apache-2.0.\nUniFFI: MPL-2.0.\nJNA: Apache-2.0.\nAndroidX, Jetpack Compose, Kotlin: Apache-2.0.</string>
-    <string name="sharp_chip_on_desc">Sharper zoom is on: the zoomed picture is lightly sharpened. Tap to turn it off.</string>
-    <string name="sharp_chip_off_desc">Sharper zoom is off. Tap to turn it on.</string>
+    <string name="sharp_chip_state_on">On</string>
+    <string name="sharp_chip_state_off">Off</string>
+    <string name="sharp_chip_turn_off">Turn off sharpening</string>
+    <string name="sharp_chip_turn_on">Turn on sharpening</string>
     <string name="zoom_level_desc">Zoom %1$s</string>
     <string name="zoom_picture_hint">Pinch to zoom, drag to move, double-tap to reset.</string>
     <string name="zoom_reset_action">Reset zoom</string>

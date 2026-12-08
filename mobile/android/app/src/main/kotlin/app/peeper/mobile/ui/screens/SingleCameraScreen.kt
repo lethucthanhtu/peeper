@@ -250,14 +250,16 @@ private fun ZoomablePicture(
                     modifier = Modifier.semantics { contentDescription = levelDesc },
                 )
                 if (chip != null) {
-                    val desc = stringResource(
-                        if (chip == SharpChip.ON) R.string.sharp_chip_on_desc else R.string.sharp_chip_off_desc,
-                    )
+                    // The spoken name is the visible label (WCAG 2.5.3); on/off is the state and
+                    // the click label says what a double-tap does.
+                    val on = chip == SharpChip.ON
+                    val state = stringResource(if (on) R.string.sharp_chip_state_on else R.string.sharp_chip_state_off)
+                    val action = stringResource(if (on) R.string.sharp_chip_turn_off else R.string.sharp_chip_turn_on)
                     OverlayPill(
                         text = chip.label(catalog),
                         modifier = Modifier
-                            .clickable(role = Role.Button, onClickLabel = desc) { onChipTap(chip) }
-                            .semantics { contentDescription = desc },
+                            .clickable(role = Role.Button, onClickLabel = action) { onChipTap(chip) }
+                            .semantics { stateDescription = state },
                         quiet = chip == SharpChip.OFF,
                     )
                 }

@@ -142,8 +142,10 @@
     <string name="settings_engine_version">Lõi %1$s</string>
     <string name="settings_licences">Giấy phép</string>
     <string name="settings_licences_body">Peeper: MIT hoặc Apache-2.0.\nUniFFI: MPL-2.0.\nJNA: Apache-2.0.\nAndroidX, Jetpack Compose, Kotlin: Apache-2.0.</string>
-    <string name="sharp_chip_on_desc">Phóng to sắc nét đang bật: hình phóng to được làm nét nhẹ. Nhấn để tắt.</string>
-    <string name="sharp_chip_off_desc">Phóng to sắc nét đang tắt. Nhấn để bật.</string>
+    <string name="sharp_chip_state_on">Bật</string>
+    <string name="sharp_chip_state_off">Tắt</string>
+    <string name="sharp_chip_turn_off">Tắt làm nét</string>
+    <string name="sharp_chip_turn_on">Bật làm nét</string>
     <string name="zoom_level_desc">Mức phóng %1$s</string>
     <string name="zoom_picture_hint">Chụm hai ngón để phóng to, kéo để di chuyển, nhấn đúp để về mức gốc.</string>
     <string name="zoom_reset_action">Đặt lại mức phóng</string>
