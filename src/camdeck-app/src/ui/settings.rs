@@ -876,20 +876,20 @@ fn decode_adapter_row(
     let row = i18n::t(Key::SettingsDecodeAdapter);
     theme::settings_row(ui, row, missing_note, |ui| {
         let found = adapters.iter().position(|a| Some(a.id.as_str()) == saved);
-        let shown = match (saved, found) {
-            (None, _) => i18n::t(Key::SettingsDecodeAdapterDefault).to_owned(),
-            (Some(_), Some(i)) => labels[i].clone(),
-            // Gone: the default GPU decodes, so that is the one named.
-            (Some(_), None) => {
-                labels[resolve_adapter(adapters, None).map_or(0, |(i, _)| i)].clone()
-            }
+        // A saved GPU that is gone decodes on the system default, so "System default" is the
+        // shown and highlighted choice; the row's note says the chosen GPU was not found.
+        let on_default = found.is_none();
+        let shown = match found {
+            Some(i) => labels[i].clone(),
+            None => i18n::t(Key::SettingsDecodeAdapterDefault).to_owned(),
         };
         let combo = egui::ComboBox::from_id_salt("camdeck.settings.decode_adapter")
             .selected_text(shown.as_str())
             .width(220.0)
             .show_ui(ui, |ui| {
                 let default = i18n::t(Key::SettingsDecodeAdapterDefault);
-                if ui.selectable_label(saved.is_none(), default).clicked() && saved.is_some() {
+                // Clicking it while a missing GPU is saved clears that stale id.
+                if ui.selectable_label(on_default, default).clicked() && saved.is_some() {
                     msgs.push(Msg::SetDecodeAdapter(None));
                 }
                 for (adapter, label) in adapters.iter().zip(labels) {
@@ -899,10 +899,14 @@ fn decode_adapter_row(
                     }
                 }
             });
-        // Named like the row, with the choice as its value, for a screen reader.
+        // Named like the row, with the choice as its value and the "not found" note as its
+        // description, for a screen reader.
         ui.ctx().accesskit_node_builder(combo.response.id, |node| {
             node.set_label(row);
             node.set_value(shown.as_str());
+            if let Some(note) = missing_note {
+                node.set_description(note);
+            }
         });
     });
 }
@@ -2447,6 +2451,37 @@ mod tests {
         h.get_by_role_and_label(Role::ComboBox, i18n::t(Key::SettingsDecodeAdapter))
             .click();
         h.run();
+        h.get_by_label(i18n::t(Key::SettingsDecodeAdapterDefault))
+            .click();
+        h.run();
+        assert!(
+            matches!(h.state().msgs[..], [Msg::SetDecodeAdapter(None)]),
+            "{:?}",
+            h.state().msgs
+        );
+    }
+
+    #[test]
+    fn a_missing_saved_gpu_shows_system_default_and_describes_the_combo() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut h = decode_harness(|s| {
+            s.gpu_adapters = two_gpus();
+            s.settings.decode_adapter = Some("dead-beef-0-0".into());
+        });
+        let combo = h.get_by_role_and_label(Role::ComboBox, i18n::t(Key::SettingsDecodeAdapter));
+        let node = combo.accesskit_node();
+        assert_eq!(
+            node.value().as_deref(),
+            Some(i18n::t(Key::SettingsDecodeAdapterDefault))
+        );
+        assert_eq!(
+            node.description().as_deref(),
+            Some("Chosen GPU not found, using NVIDIA GeForce RTX 3060")
+        );
+        combo.click();
+        h.run();
+        // "System default" is the highlighted entry; picking it clears the stale id.
         h.get_by_label(i18n::t(Key::SettingsDecodeAdapterDefault))
             .click();
         h.run();
