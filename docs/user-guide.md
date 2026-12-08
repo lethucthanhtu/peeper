@@ -1000,9 +1000,10 @@ video. A LAN camera that answers RTSP but not ONVIF plays when you enter its RTS
 camera without a password plays when the password is left empty. How to build, install and re-sign them is in [mobile.md](mobile.md).
 
 To zoom a camera on the phone, pinch the picture. Drag to move around and double-tap to zoom
-back out. While the picture is zoomed in, a **Sharp** chip shows that Peeper sharpens it; tap the
-chip to turn the extra sharpening off or on. The same choice is in **Settings > Sharper zoom**.
-On Android the sharpening needs Android 13 or later; iOS uses smoother scaling only.
+back out. On Android, while the picture is zoomed in, a **Sharp** chip shows that Peeper sharpens
+it; tap the chip to turn the extra sharpening off or on. The same choice is in **Settings > Sharper
+zoom**. The sharpening needs Android 13 or later. iOS does not sharpen the zoomed picture, so it
+has no chip or setting.
 
 ## Settings
 
