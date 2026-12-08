@@ -5,7 +5,9 @@
 //! back to normalized full-frame coordinates in `0.0..=1.0`.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
+use camdeck_core::frame::CropRect;
 use camdeck_core::ids::DeviceId;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 
@@ -13,6 +15,9 @@ use eframe::egui::{self, Pos2, Rect, Vec2};
 pub const MIN_ZOOM: f32 = 1.0;
 /// Maximum digital zoom factor.
 pub const MAX_ZOOM: f32 = 8.0;
+const CROP_DEBOUNCE: Duration = Duration::from_millis(150);
+const CROP_ENABLE_ZOOM: f32 = 1.25;
+const CROP_DISABLE_ZOOM: f32 = 1.20;
 
 /// `w`×`h` fitted inside `rect`, centred, keeping the aspect ratio.
 pub fn fit(rect: Rect, w: u32, h: u32) -> Rect {
@@ -145,6 +150,87 @@ impl TileZoom {
     /// Compact indicator text (for example `"2.5×"`).
     pub fn label(self) -> String {
         format!("{:.1}\u{00D7}", self.scale.clamp(MIN_ZOOM, MAX_ZOOM))
+    }
+}
+
+/// Maps a full-source viewport into the UV space of a frame decoded from `crop`.
+pub fn texture_uv(view: Rect, crop: CropRect) -> Rect {
+    let (left, top, right, bottom) = crop.edges();
+    let size = egui::vec2(
+        (right - left).max(f32::EPSILON),
+        (bottom - top).max(f32::EPSILON),
+    );
+    let min = egui::pos2((view.min.x - left) / size.x, (view.min.y - top) / size.y);
+    let max = egui::pos2((view.max.x - left) / size.x, (view.max.y - top) / size.y);
+    Rect::from_min_max(
+        egui::pos2(min.x.clamp(0.0, 1.0), min.y.clamp(0.0, 1.0)),
+        egui::pos2(max.x.clamp(0.0, 1.0), max.y.clamp(0.0, 1.0)),
+    )
+}
+
+/// Debounces decoder crop updates while the user pans or zooms.
+#[derive(Clone, Debug)]
+pub struct CropDebouncer {
+    requested: CropRect,
+    applied: CropRect,
+    changed_at: Option<Instant>,
+}
+
+impl Default for CropDebouncer {
+    fn default() -> Self {
+        Self {
+            requested: CropRect::FULL,
+            applied: CropRect::FULL,
+            changed_at: None,
+        }
+    }
+}
+
+impl CropDebouncer {
+    /// Returns a crop to send to the decoder when it is time to update.
+    pub fn update(
+        &mut self,
+        zoom: TileZoom,
+        detection_enabled: bool,
+        now: Instant,
+    ) -> Option<CropRect> {
+        let eligible = !detection_enabled
+            && if self.applied.is_full() {
+                zoom.scale > CROP_ENABLE_ZOOM
+            } else {
+                zoom.scale > CROP_DISABLE_ZOOM
+            };
+        let next = if eligible {
+            let uv = zoom.uv_rect();
+            CropRect::from_edges(uv.min.x, uv.min.y, uv.max.x, uv.max.y)
+        } else {
+            CropRect::FULL
+        };
+
+        if next.is_full() {
+            self.requested = CropRect::FULL;
+            self.changed_at = None;
+            if !self.applied.is_full() {
+                self.applied = CropRect::FULL;
+                return Some(CropRect::FULL);
+            }
+            return None;
+        }
+        if next != self.requested {
+            self.requested = next;
+            self.changed_at = Some(now);
+        }
+        if self.applied != self.requested
+            && self
+                .changed_at
+                .is_some_and(|at| now.duration_since(at) >= CROP_DEBOUNCE)
+        {
+            self.applied = self.requested;
+            self.changed_at = None;
+            Some(self.applied)
+        } else {
+            None
+        }
     }
 }
 
@@ -313,6 +399,47 @@ mod tests {
         assert!(approx(back.x, vrect.center().x) && approx(back.y, vrect.center().y));
         // A point outside the zoomed UV crop returns None from video_to_screen.
         assert_eq!(video_to_screen(0.99, 0.01, vrect, z), None);
+    }
+
+    #[test]
+    fn texture_uv_maps_full_frame_view_into_the_stamped_crop() {
+        let source_view = Rect::from_min_max(egui::pos2(0.375, 0.375), egui::pos2(0.625, 0.625));
+        let crop = CropRect::from_edges(0.25, 0.25, 0.75, 0.75);
+        let local = texture_uv(source_view, crop);
+        assert!(approx(local.min.x, 0.25) && approx(local.min.y, 0.25));
+        assert!(approx(local.max.x, 0.75) && approx(local.max.y, 0.75));
+        assert_eq!(
+            texture_uv(TileZoom::default().uv_rect(), CropRect::FULL),
+            TileZoom::default().uv_rect()
+        );
+    }
+
+    #[test]
+    fn crop_debounce_waits_for_stability_and_detection_disables_crop() {
+        let start = Instant::now();
+        let mut debounce = CropDebouncer::default();
+        let zoom = TileZoom {
+            scale: 2.0,
+            center: egui::vec2(0.5, 0.5),
+        };
+        assert_eq!(debounce.update(zoom, false, start), None);
+        assert_eq!(
+            debounce.update(zoom, false, start + Duration::from_millis(149)),
+            None
+        );
+        assert!(
+            debounce
+                .update(zoom, false, start + Duration::from_millis(150))
+                .is_some()
+        );
+        assert_eq!(
+            debounce.update(zoom, true, start + Duration::from_millis(151)),
+            Some(CropRect::FULL)
+        );
+        assert_eq!(
+            debounce.update(zoom, true, start + Duration::from_secs(1)),
+            None
+        );
     }
 
     #[test]

@@ -1462,6 +1462,7 @@ mod tests {
             width: 64,
             height: 32,
             stride: stride as u32,
+            crop: camdeck_core::frame::CropRect::FULL,
             data,
         }
     }

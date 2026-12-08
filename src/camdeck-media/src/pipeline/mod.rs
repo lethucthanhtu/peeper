@@ -247,6 +247,7 @@ impl Output<'_> {
                 width: tile.w,
                 height: tile.h,
                 stride,
+                crop: camdeck_core::frame::CropRect::FULL,
                 data,
             });
             (self.repaint)();
