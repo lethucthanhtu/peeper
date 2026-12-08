@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.20] - 2026-12-08
+
 ### Security
 
 - The release signing key is in place (key id `910C6AE224B78FD9`, ADR-0057). From this version on,
