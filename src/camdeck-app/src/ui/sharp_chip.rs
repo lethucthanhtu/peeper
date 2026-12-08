@@ -105,7 +105,10 @@ impl SharpChip {
         if let Some(g) = cached.filter(|g| {
             g.text() == label
                 && g.pixels_per_point == ppp
-                && g.job.sections.first().is_some_and(|s| s.format.font_id == font)
+                && g.job
+                    .sections
+                    .first()
+                    .is_some_and(|s| s.format.font_id == font)
         }) {
             return g;
         }
