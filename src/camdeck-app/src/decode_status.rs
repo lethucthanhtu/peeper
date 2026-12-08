@@ -309,10 +309,7 @@ mod tests {
     #[test]
     fn the_status_line_says_when_no_camera_is_playing() {
         let s = DecodeSummary::default();
-        assert_eq!(
-            status_line_in(Lang::En, &s),
-            "Now: no camera is playing"
-        );
+        assert_eq!(status_line_in(Lang::En, &s), "Now: no camera is playing");
         assert_eq!(
             status_line_in(Lang::Vi, &s),
             "Hiện tại: chưa có camera nào đang phát"
@@ -339,19 +336,25 @@ mod tests {
             let mut unique = texts.clone();
             unique.sort();
             unique.dedup();
-            assert_eq!(unique.len(), reasons.len(), "{lang:?} texts collide: {texts:?}");
+            assert_eq!(
+                unique.len(),
+                reasons.len(),
+                "{lang:?} texts collide: {texts:?}"
+            );
             for t in &texts {
                 assert!(!t.contains('{'), "{lang:?}: placeholder left in {t:?}");
-                assert!(!t.contains("0x80004005"), "{lang:?}: raw error leaked: {t:?}");
+                assert!(
+                    !t.contains("0x80004005"),
+                    "{lang:?}: raw error leaked: {t:?}"
+                );
             }
         }
     }
 
     #[test]
     fn the_codec_and_profile_read_like_the_stream_labels() {
-        let label = |codec, profile| {
-            cpu_reason_in(Lang::En, &CpuReason::Unsupported { codec, profile })
-        };
+        let label =
+            |codec, profile| cpu_reason_in(Lang::En, &CpuReason::Unsupported { codec, profile });
         assert_eq!(
             label(Codec::H264, Profile::H264High),
             "H.264 High not supported by this GPU"
@@ -402,7 +405,10 @@ mod tests {
                 "NVIDIA GeForce RTX 3060 #2"
             ]
         );
-        assert_eq!(adapter_labels(&list[..2]), ["NVIDIA GeForce RTX 3060", "Intel(R) UHD Graphics"]);
+        assert_eq!(
+            adapter_labels(&list[..2]),
+            ["NVIDIA GeForce RTX 3060", "Intel(R) UHD Graphics"]
+        );
         assert!(adapter_labels(&[]).is_empty());
     }
 }

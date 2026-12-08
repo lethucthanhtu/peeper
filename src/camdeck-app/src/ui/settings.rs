@@ -17,12 +17,14 @@ use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
 use camdeck_config::model::{AccentPref, LanguagePref, SharperZoom, ThemePref};
 use camdeck_core::caps::{DecodeMode, EventKind};
+use camdeck_media::path::{GpuAdapter, resolve_adapter};
 
 use super::folder_picker::{self, FolderPicker, PickSlot};
 use super::icons::{self, Icon};
 use super::theme::{self, size, space, text};
 use super::{DialogContext, mcp_connect, modal};
 use crate::camera_label::camera_labels_for;
+use crate::decode_status;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 
@@ -794,17 +796,133 @@ fn dnd_range_controls(ui: &mut egui::Ui, dnd: &mut camdeck_config::model::DndSch
     changed
 }
 
-/// The Decoding row's segmented control (`Auto | CPU`).
+/// The Decoding row's segmented control (`Auto | GPU | CPU`), a radio group named like the row.
 fn decode_controls(ui: &mut egui::Ui, current: DecodeMode, msgs: &mut Vec<Msg>) {
     let opts = [
         (DecodeMode::Auto, None, i18n::t(Key::SettingsDecodeAuto)),
+        (DecodeMode::Gpu, None, i18n::t(Key::SettingsDecodeGpu)),
         (DecodeMode::Cpu, None, i18n::t(Key::SettingsDecodeCpu)),
     ];
-    if let Some(mode) =
-        theme::segmented_control(ui, "camdeck.settings.decode", Some(current), &opts)
-    {
+    if let Some(mode) = theme::segmented_control_named(
+        ui,
+        "camdeck.settings.decode",
+        i18n::t(Key::SettingsDecode),
+        Some(current),
+        &opts,
+    ) {
         msgs.push(Msg::SetDecodeMode(mode));
     }
+}
+
+/// The Decoding rows: the `Auto | GPU | CPU` choice, the GPU picker (only with two or more GPUs
+/// and not in CPU mode) and, under them, the live status line of what decodes now.
+fn decoding_rows(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+    let mode = state.settings.decode;
+    let saved = state.settings.decode_adapter.as_deref();
+    let adapters = &state.gpu_adapters;
+    let decode_w = theme::segmented_width(
+        ui,
+        &[
+            (None, i18n::t(Key::SettingsDecodeAuto)),
+            (None, i18n::t(Key::SettingsDecodeGpu)),
+            (None, i18n::t(Key::SettingsDecodeCpu)),
+        ],
+    );
+    theme::settings_row_fit(
+        ui,
+        i18n::t(Key::SettingsDecode),
+        Some(i18n::t(Key::SettingsDecodeTooltip)),
+        decode_w,
+        |ui, _rev| decode_controls(ui, mode, msgs),
+    );
+    let labels = decode_status::adapter_labels(adapters);
+    // The saved GPU is gone: decoding uses the default one, and the user is told so.
+    let missing_note = (mode != DecodeMode::Cpu
+        && decode_status::chosen_adapter_missing(adapters, saved))
+    .then(|| {
+        let default = resolve_adapter(adapters, None).map_or(0, |(i, _)| i);
+        decode_status::adapter_missing_in(i18n::current(), &labels[default])
+    });
+    let picker = adapters.len() >= 2 && mode != DecodeMode::Cpu;
+    if picker {
+        theme::settings_divider(ui);
+        decode_adapter_row(ui, adapters, &labels, saved, missing_note.as_deref(), msgs);
+    }
+    let infos = {
+        let mut tiles: Vec<_> = state
+            .tiles
+            .iter()
+            .filter_map(|(id, tile)| Some((id.as_str(), tile.decoder.as_ref()?)))
+            .collect();
+        tiles.sort_by_key(|(id, _)| *id);
+        tiles
+    };
+    let summary = decode_status::summarize(infos.iter().map(|(_, info)| *info), mode);
+    decode_status_line(ui, &decode_status::status_line(&summary), summary.warning);
+    if let Some(note) = missing_note.filter(|_| !picker) {
+        decode_status_line(ui, &note, true);
+    }
+}
+
+/// The GPU picker row: "System default" first, then every hardware GPU by name.
+fn decode_adapter_row(
+    ui: &mut egui::Ui,
+    adapters: &[GpuAdapter],
+    labels: &[String],
+    saved: Option<&str>,
+    missing_note: Option<&str>,
+    msgs: &mut Vec<Msg>,
+) {
+    let row = i18n::t(Key::SettingsDecodeAdapter);
+    theme::settings_row(ui, row, missing_note, |ui| {
+        let found = adapters.iter().position(|a| Some(a.id.as_str()) == saved);
+        let shown = match (saved, found) {
+            (None, _) => i18n::t(Key::SettingsDecodeAdapterDefault).to_owned(),
+            (Some(_), Some(i)) => labels[i].clone(),
+            // Gone: the default GPU decodes, so that is the one named.
+            (Some(_), None) => {
+                labels[resolve_adapter(adapters, None).map_or(0, |(i, _)| i)].clone()
+            }
+        };
+        let combo = egui::ComboBox::from_id_salt("camdeck.settings.decode_adapter")
+            .selected_text(shown.as_str())
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                let default = i18n::t(Key::SettingsDecodeAdapterDefault);
+                if ui.selectable_label(saved.is_none(), default).clicked() && saved.is_some() {
+                    msgs.push(Msg::SetDecodeAdapter(None));
+                }
+                for (adapter, label) in adapters.iter().zip(labels) {
+                    let picked = found.is_some() && saved == Some(adapter.id.as_str());
+                    if ui.selectable_label(picked, label).clicked() && !picked {
+                        msgs.push(Msg::SetDecodeAdapter(Some(adapter.id.clone())));
+                    }
+                }
+            });
+        // Named like the row, with the choice as its value, for a screen reader.
+        ui.ctx().accesskit_node_builder(combo.response.id, |node| {
+            node.set_label(row);
+            node.set_value(shown.as_str());
+        });
+    });
+}
+
+/// A small muted line under the Decoding rows. A warning (the GPU was asked for and a camera
+/// fell back) takes the warning colour; the text says it too. Announced politely when it changes.
+fn decode_status_line(ui: &mut egui::Ui, text: &str, warning: bool) {
+    let p = theme::palette();
+    let color = if warning { p.warning } else { p.text_muted };
+    let resp = ui.label(
+        RichText::new(text)
+            .font(theme::font(text::CAPTION))
+            .color(color),
+    );
+    ui.add_space(theme::SETTINGS_ROW_PAD);
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_role(egui::accesskit::Role::Status);
+        node.set_label(text.to_owned());
+        node.set_live(egui::accesskit::Live::Polite);
+    });
 }
 
 /// The Sharper zoom row's segmented control (`Auto | Off`, ADR-0053).
@@ -1231,22 +1349,7 @@ fn advanced_section(
             msgs.push(Msg::SetEco(eco));
         }
         theme::settings_divider(ui);
-        let decode_w = theme::segmented_width(
-            ui,
-            &[
-                (None, i18n::t(Key::SettingsDecodeAuto)),
-                (None, i18n::t(Key::SettingsDecodeCpu)),
-            ],
-        );
-        theme::settings_row_fit(
-            ui,
-            i18n::t(Key::SettingsDecode),
-            Some(i18n::t(Key::SettingsDecodeTooltip)),
-            decode_w,
-            |ui, _rev| {
-                decode_controls(ui, state.settings.decode, msgs);
-            },
-        );
+        decoding_rows(ui, state, msgs);
         theme::settings_divider(ui);
         let sharp_w = theme::segmented_width(
             ui,
@@ -1516,6 +1619,8 @@ mod tests {
     #[derive(Default)]
     struct Painted {
         texts: Vec<(String, egui::Rect)>,
+        /// The colour the first run of each text was laid out with (see `texts`).
+        text_colors: Vec<(String, egui::Color32)>,
         rects: Vec<(egui::Color32, egui::Rect)>,
         /// Filled circles as (fill, centre, radius).
         circles: Vec<(egui::Color32, egui::Pos2, f32)>,
@@ -1523,10 +1628,16 @@ mod tests {
 
     fn collect_painted(shape: &egui::Shape, out: &mut Painted) {
         match shape {
-            egui::Shape::Text(t) => out.texts.push((
-                t.galley.text().to_owned(),
-                t.galley.rect.translate(t.pos.to_vec2()),
-            )),
+            egui::Shape::Text(t) => {
+                out.texts.push((
+                    t.galley.text().to_owned(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                ));
+                if let Some(sec) = t.galley.job.sections.first() {
+                    out.text_colors
+                        .push((t.galley.text().to_owned(), sec.format.color));
+                }
+            }
             egui::Shape::Rect(r) => out.rects.push((r.fill, r.rect)),
             egui::Shape::Circle(c) => out.circles.push((c.fill, c.center, c.radius)),
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_painted(s, out)),
@@ -2052,6 +2163,7 @@ mod tests {
         let right = card_content_right(&painted);
         let label = text_rect(&painted, i18n::t(Key::SettingsDecode));
         let auto = text_rect(&painted, i18n::t(Key::SettingsDecodeAuto));
+        let gpu = text_rect(&painted, i18n::t(Key::SettingsDecodeGpu));
         let cpu = text_rect(&painted, i18n::t(Key::SettingsDecodeCpu));
         // Segmented control adds 3 px track margin + 11 px segment right padding around the label.
         assert!(
@@ -2060,13 +2172,310 @@ mod tests {
             right - cpu.right()
         );
         assert!(
-            auto.right() < cpu.left(),
-            "the radios read Auto then CPU, left to right"
+            auto.right() < gpu.left() && gpu.right() < cpu.left(),
+            "the radios read Auto, GPU, CPU from left to right"
         );
         assert!(
             auto.left() - label.right() > 60.0,
             "the radios hug the row label instead of the right edge"
         );
+    }
+
+    #[test]
+    fn the_decoding_status_line_sits_under_the_row_and_the_picker_is_absent_with_one_gpu() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (state, _home) = empty_state();
+        let painted = paint_section(&state, SettingsSection::Advanced);
+        let row = text_rect(&painted, i18n::t(Key::SettingsDecode));
+        let line = text_rect(&painted, i18n::t(Key::DecodeNowNone));
+        assert!(
+            line.top() > row.bottom(),
+            "the status line is below the row"
+        );
+        let next = text_rect(&painted, i18n::t(Key::SettingsSharperZoom));
+        assert!(line.bottom() < next.top(), "and above the next row");
+    }
+
+    fn two_gpus() -> Vec<GpuAdapter> {
+        vec![
+            GpuAdapter {
+                id: "10de-2484-146b1458-a1".into(),
+                name: "NVIDIA GeForce RTX 3060".into(),
+                vendor_id: 0x10de,
+            },
+            GpuAdapter {
+                id: "8086-9a49-0-0c".into(),
+                name: "Intel(R) UHD Graphics".into(),
+                vendor_id: 0x8086,
+            },
+        ]
+    }
+
+    #[test]
+    fn the_gpu_picker_shows_with_two_gpus_and_is_hidden_with_one_or_in_cpu_mode() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let picker = i18n::t(Key::SettingsDecodeAdapter);
+        let shows = |gpus: Vec<GpuAdapter>, mode: DecodeMode| {
+            let (mut state, _home) = empty_state();
+            state.gpu_adapters = gpus;
+            state.settings.decode = mode;
+            let painted = paint_section(&state, SettingsSection::Advanced);
+            painted.texts.iter().any(|(t, _)| t == picker)
+        };
+        assert!(!shows(Vec::new(), DecodeMode::Auto), "no GPU found");
+        assert!(
+            !shows(two_gpus()[..1].to_vec(), DecodeMode::Auto),
+            "one GPU"
+        );
+        assert!(shows(two_gpus(), DecodeMode::Auto), "two GPUs, Auto");
+        assert!(shows(two_gpus(), DecodeMode::Gpu), "two GPUs, GPU");
+        assert!(!shows(two_gpus(), DecodeMode::Cpu), "CPU never uses a GPU");
+    }
+
+    /// What one harness frame of the Decoding rows draws and the messages it returned.
+    struct DecodeHs {
+        state: AppState,
+        msgs: Vec<Msg>,
+        _home: tempfile::TempDir,
+    }
+
+    fn decode_harness(
+        mutate: impl FnOnce(&mut AppState),
+    ) -> egui_kittest::Harness<'static, DecodeHs> {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, home) = empty_state();
+        mutate(&mut state);
+        let hs = DecodeHs {
+            state,
+            msgs: Vec::new(),
+            _home: home,
+        };
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(640.0, 360.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(
+                |ui, hs: &mut DecodeHs| {
+                    let mut msgs = Vec::new();
+                    theme::settings_group(ui, |ui| decoding_rows(ui, &hs.state, &mut msgs));
+                    hs.msgs.extend(msgs);
+                },
+                hs,
+            );
+        h.run();
+        h
+    }
+
+    fn playing(state: &mut AppState, id: &str, info: camdeck_media::path::DecoderInfo) {
+        use camdeck_core::caps::StreamId;
+        use camdeck_media::path::TileView;
+        use camdeck_media::session::StateKind;
+        state.tiles.insert(
+            camdeck_core::ids::DeviceId::lan(id),
+            TileView {
+                state: StateKind::Live,
+                path: Some(info.path()),
+                decoder: Some(info),
+                hint: None,
+                stream: StreamId::Main,
+                retry: None,
+            },
+        );
+    }
+
+    fn gpu_on(name: &str) -> camdeck_media::path::DecoderInfo {
+        camdeck_media::path::DecoderInfo::Gpu {
+            adapter: name.into(),
+            adapter_fallback: false,
+        }
+    }
+
+    #[test]
+    fn clicking_the_gpu_segment_sends_set_decode_mode_gpu() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = decode_harness(|_| {});
+        h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "GPU")
+            .click();
+        h.run();
+        assert!(
+            matches!(h.state().msgs[..], [Msg::SetDecodeMode(DecodeMode::Gpu)]),
+            "{:?}",
+            h.state().msgs
+        );
+    }
+
+    #[test]
+    fn the_decoding_choice_is_a_named_radio_group_with_three_segments() {
+        use egui::accesskit::{Role, Toggled};
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let h = decode_harness(|s| s.settings.decode = DecodeMode::Gpu);
+        h.get_by_role_and_label(Role::RadioGroup, i18n::t(Key::SettingsDecode));
+        for label in ["Auto", "GPU", "CPU"] {
+            h.get_by_role_and_label(Role::RadioButton, label);
+        }
+        let on = h.get_by_role_and_label(Role::RadioButton, "GPU");
+        assert_eq!(on.accesskit_node().data().toggled(), Some(Toggled::True));
+        let off = h.get_by_role_and_label(Role::RadioButton, "CPU");
+        assert_eq!(off.accesskit_node().data().toggled(), Some(Toggled::False));
+    }
+
+    #[test]
+    fn the_segments_are_reached_with_tab_and_chosen_with_enter() {
+        use egui_kittest::kittest::Queryable;
+        let mut h = decode_harness(|_| {});
+        for _ in 0..3 {
+            h.key_press(egui::Key::Tab);
+            h.run();
+        }
+        // Auto, GPU, CPU in reading order: the third Tab lands on CPU.
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert!(
+            matches!(
+                h.state().msgs.last(),
+                Some(Msg::SetDecodeMode(DecodeMode::Cpu))
+            ),
+            "{:?}",
+            h.state().msgs
+        );
+        let _ = h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "CPU");
+    }
+
+    #[test]
+    fn the_status_line_is_a_polite_live_status_that_reads_the_summary() {
+        use egui::accesskit::{Live, Role};
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let h = decode_harness(|s| {
+            playing(s, "a", gpu_on("NVIDIA GeForce RTX 3060"));
+            playing(s, "b", gpu_on("NVIDIA GeForce RTX 3060"));
+        });
+        let line = h.get_by_role_and_label(
+            Role::Status,
+            "Now: GPU (NVIDIA GeForce RTX 3060) on all 2 cameras",
+        );
+        assert_eq!(line.accesskit_node().data().live(), Some(Live::Polite));
+    }
+
+    #[test]
+    fn the_status_line_text_follows_the_cameras_and_the_mode() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let unsupported =
+            camdeck_media::path::DecoderInfo::Cpu(camdeck_media::path::CpuReason::Unsupported {
+                codec: camdeck_core::caps::Codec::H265,
+                profile: camdeck_media::path::Profile::HevcMain10,
+            });
+        let h = decode_harness(|s| {
+            s.settings.decode = DecodeMode::Gpu;
+            playing(s, "a", gpu_on("NVIDIA GeForce RTX 3060"));
+            playing(s, "b", gpu_on("NVIDIA GeForce RTX 3060"));
+            playing(s, "c", unsupported);
+        });
+        h.get_by_role_and_label(
+            Role::Status,
+            "Now: GPU (NVIDIA GeForce RTX 3060) on 2 of 3 cameras; 1 on CPU: \
+             H.265 Main 10 not supported by this GPU",
+        );
+        let h = decode_harness(|s| {
+            s.settings.decode = DecodeMode::Cpu;
+            playing(
+                s,
+                "a",
+                camdeck_media::path::DecoderInfo::Cpu(camdeck_media::path::CpuReason::ModeCpu),
+            );
+        });
+        h.get_by_role_and_label(Role::Status, "Now: CPU (Decoding is set to CPU)");
+        let h = decode_harness(|_| {});
+        h.get_by_role_and_label(Role::Status, "Now: no camera is playing");
+    }
+
+    #[test]
+    fn a_fallback_under_gpu_mode_is_warning_coloured_and_an_auto_fallback_is_not() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let colour_of = |mode: DecodeMode| {
+            let (mut state, _home) = empty_state();
+            state.settings.decode = mode;
+            playing(&mut state, "a", gpu_on("NVIDIA GeForce RTX 3060"));
+            playing(
+                &mut state,
+                "b",
+                camdeck_media::path::DecoderInfo::Cpu(camdeck_media::path::CpuReason::NoFirstFrame),
+            );
+            let painted = paint_section(&state, SettingsSection::Advanced);
+            let line = painted
+                .text_colors
+                .iter()
+                .find(|(t, _)| t.starts_with("Now: GPU"))
+                .unwrap_or_else(|| panic!("no status line in {:?}", painted.texts));
+            line.1
+        };
+        let p = theme::palette();
+        assert_eq!(colour_of(DecodeMode::Gpu), p.warning);
+        assert_eq!(colour_of(DecodeMode::Auto), p.text_muted);
+    }
+
+    #[test]
+    fn the_gpu_picker_names_the_choice_and_sends_the_picked_adapter() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let mut h = decode_harness(|s| s.gpu_adapters = two_gpus());
+        let combo = h.get_by_role_and_label(Role::ComboBox, i18n::t(Key::SettingsDecodeAdapter));
+        combo.click();
+        h.run();
+        h.get_by_label("Intel(R) UHD Graphics").click();
+        h.run();
+        assert!(
+            matches!(&h.state().msgs[..], [Msg::SetDecodeAdapter(Some(id))] if id == "8086-9a49-0-0c"),
+            "{:?}",
+            h.state().msgs
+        );
+    }
+
+    #[test]
+    fn picking_system_default_clears_the_saved_adapter() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let mut h = decode_harness(|s| {
+            s.gpu_adapters = two_gpus();
+            s.settings.decode_adapter = Some("8086-9a49-0-0c".into());
+        });
+        h.get_by_role_and_label(Role::ComboBox, i18n::t(Key::SettingsDecodeAdapter))
+            .click();
+        h.run();
+        h.get_by_label(i18n::t(Key::SettingsDecodeAdapterDefault))
+            .click();
+        h.run();
+        assert!(
+            matches!(h.state().msgs[..], [Msg::SetDecodeAdapter(None)]),
+            "{:?}",
+            h.state().msgs
+        );
+    }
+
+    #[test]
+    fn a_missing_saved_gpu_is_said_in_the_picker_row_and_in_the_status_block_with_one_gpu() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let note = "Chosen GPU not found, using NVIDIA GeForce RTX 3060";
+        for gpus in [two_gpus(), two_gpus()[..1].to_vec()] {
+            let (mut state, _home) = empty_state();
+            state.gpu_adapters = gpus;
+            state.settings.decode_adapter = Some("dead-beef-0-0".into());
+            let painted = paint_section(&state, SettingsSection::Advanced);
+            text_rect(&painted, note);
+        }
+        // CPU mode never touches a GPU, so there is nothing to say about one.
+        let (mut state, _home) = empty_state();
+        state.gpu_adapters = two_gpus();
+        state.settings.decode = DecodeMode::Cpu;
+        state.settings.decode_adapter = Some("dead-beef-0-0".into());
+        let painted = paint_section(&state, SettingsSection::Advanced);
+        assert!(painted.texts.iter().all(|(t, _)| t != note));
     }
 
     #[test]
