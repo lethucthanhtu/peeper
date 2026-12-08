@@ -37,6 +37,7 @@ use super::{
 mod cloud;
 mod controls;
 mod maintenance;
+mod presets;
 
 const USER_AGENT: &str = "okhttp/3.12.1";
 
@@ -88,6 +89,14 @@ const COMMON_HEADERS: [(&str, &str); 10] = [
     ("lang", "en"),
 ];
 
+/// Environment variable that turns the unverified cloud preset list and rename on.
+pub const CLOUD_PRESETS_ENV: &str = "CAMDECK_EZVIZ_CLOUD_PRESETS";
+
+/// Whether the value of [`CLOUD_PRESETS_ENV`] switches the gate on: only `1` or `true`.
+pub fn cloud_presets_flag(value: Option<&str>) -> bool {
+    value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+}
+
 /// Installs the `ring` crypto provider for rustls. Idempotent: a provider that is
 /// already installed is kept.
 pub fn install_crypto_provider() {
@@ -112,12 +121,32 @@ pub struct HttpApi {
     /// Host each account's login ended on, so `send_mfa_code` reaches the region
     /// found by a redirect. Keyed by lowercase account.
     login_hosts: Mutex<HashMap<String, String>>,
+    /// Opt-in gate for the unverified legacy cloud preset list and rename (`presets.rs`).
+    /// Off: both calls answer `NotSupported` without sending a request, and no camera reports
+    /// presets.
+    cloud_presets: bool,
 }
 
 impl HttpApi {
-    /// Talks to the real EZVIZ hosts.
+    /// Talks to the real EZVIZ hosts. The cloud preset gate follows [`CLOUD_PRESETS_ENV`].
     pub fn new() -> Result<Self, ApiError> {
-        Self::build(Base::Cloud, REQUEST_TIMEOUT)
+        let api = Self::build(Base::Cloud, REQUEST_TIMEOUT)?;
+        let flag = std::env::var(CLOUD_PRESETS_ENV).ok();
+        Ok(api.with_cloud_presets(cloud_presets_flag(flag.as_deref())))
+    }
+
+    /// Turns the unverified legacy cloud preset list and rename on or off (default off).
+    /// On, a camera with PTZ reports `presets` so the host can list and rename them; moving
+    /// to, saving and removing a position stay unsupported either way.
+    #[must_use]
+    pub fn with_cloud_presets(mut self, on: bool) -> Self {
+        self.cloud_presets = on;
+        self
+    }
+
+    /// Whether the cloud preset gate is on.
+    pub fn cloud_presets_enabled(&self) -> bool {
+        self.cloud_presets
     }
 
     /// Sends every request to `base` (for example a wiremock server), keeping the
@@ -170,6 +199,7 @@ impl HttpApi {
             picture_client,
             base,
             login_hosts: Mutex::new(HashMap::new()),
+            cloud_presets: false,
         })
     }
 
@@ -546,8 +576,11 @@ impl HttpApi {
                     online: info.status == Some(1),
                     ptz,
                     tap_to_point: ptz,
-                    // Preset support is not read from the cloud in step 1.
-                    presets: false,
+                    // The cloud does not say whether a camera has presets, so with the gate on
+                    // every PTZ camera reports them (the rpc layer refuses `ptz.presets.*`
+                    // otherwise, which would make the gated list unreachable). A camera
+                    // without presets answers an empty list. Off, nothing is claimed.
+                    presets: self.cloud_presets && ptz,
                     local_ip,
                     controls: controls::from_page(
                         info.support_ext.as_ref(),
@@ -1012,12 +1045,13 @@ impl CloudApi for HttpApi {
         Box::pin(self.ptz_point_impl(s, serial, x, y))
     }
 
+    /// Gated (`with_cloud_presets`): `NotSupported` and no request while the gate is off.
     fn presets<'a>(
         &'a self,
-        _s: &'a Session,
-        _serial: &'a str,
+        s: &'a Session,
+        serial: &'a str,
     ) -> BoxFut<'a, Result<Vec<CloudPreset>, ApiError>> {
-        Box::pin(async { Err(ApiError::NotSupported) })
+        Box::pin(self.presets_impl(s, serial))
     }
 
     fn goto_preset<'a>(
@@ -1040,16 +1074,16 @@ impl CloudApi for HttpApi {
         Box::pin(async { Err(ApiError::NotSupported) })
     }
 
-    /// Legacy `api/device/preset/*` response shapes await live verification
-    /// (`docs/recon/ezviz-live-quality-light-presets.md` §3).
+    /// Gated like [`CloudApi::presets`]: the legacy `api/device/preset/update` reply shape
+    /// awaits live verification (`docs/recon/ezviz-live-quality-light-presets.md` §3).
     fn rename_preset<'a>(
         &'a self,
-        _s: &'a Session,
-        _serial: &'a str,
-        _index: u32,
-        _name: &'a str,
+        s: &'a Session,
+        serial: &'a str,
+        index: u32,
+        name: &'a str,
     ) -> BoxFut<'a, Result<(), ApiError>> {
-        Box::pin(async { Err(ApiError::NotSupported) })
+        Box::pin(self.rename_preset_impl(s, serial, index, name))
     }
 
     /// Legacy `api/device/preset/*` response shapes await live verification
