@@ -906,6 +906,8 @@ define_keys! {
     PresetScheduleInvalidTime,
     PresetScheduleNoDays,
     PresetScheduleInvalidPreset,
+    PresetScheduleMissingPreset,
+    PresetScheduleMissingPresetHint,
     PresetScheduleRowEnabled,
     PresetScheduleFailed,
     PresetScheduleCameras,

@@ -221,7 +221,7 @@ struct PointMarker {
 
 /// Active inline rename editor inside the preset picker popup.
 #[derive(Clone, Debug)]
-struct InlinePresetEdit {
+pub(crate) struct InlinePresetEdit {
     preset: PresetId,
     buf: String,
     focus_first: bool,
@@ -850,7 +850,7 @@ fn presets_title(
 }
 
 /// Preferred content width of the two-column preset thumbnail grid (2 × 170 + 8 gap).
-const PRESET_GRID_W: f32 = 348.0;
+pub(crate) const PRESET_GRID_W: f32 = 348.0;
 /// Minimum popup content width to show two columns side by side; narrower viewports use one.
 const PRESET_TWO_COL_MIN_W: f32 = 224.0;
 /// Side of a row button in the presets grid: the small-button hit target.
@@ -858,7 +858,8 @@ const PRESET_ICON: f32 = size::BUTTON_H_SM;
 /// Width of the closed presets trigger button over the video.
 const PRESETS_W: f32 = 150.0;
 
-enum PresetAction<'a> {
+/// What a click inside a preset picker asks for.
+pub(crate) enum PresetAction<'a> {
     Goto(&'a Preset),
     CommitRename { preset: PresetId, name: String },
     Delete(PresetId),
@@ -916,18 +917,51 @@ fn paint_thumb_focus_ring(ui: &egui::Ui, resp: &egui::Response, corner: u8) {
 /// Draws the closed dark-over-video trigger button for the preset picker.
 fn preset_trigger(ui: &mut egui::Ui, label: &str, open: bool) -> egui::Response {
     let dark = theme::dark();
-    let desired = egui::vec2(ui.available_width().min(PRESETS_W), size::BUTTON_H_SM);
-    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let style = TriggerStyle {
+        pal: dark,
+        rest: dark.scrim,
+        size: egui::vec2(ui.available_width().min(PRESETS_W), size::BUTTON_H_SM),
+        a11y_label: i18n::ptz_preset(),
+        invalid: false,
+    };
+    preset_trigger_styled(ui, &style, label, open)
+}
+
+/// How the closed button of a preset picker looks and reads.
+pub(crate) struct TriggerStyle<'a> {
+    /// Colours: the dark palette over video, the active theme inside a dialog.
+    pub pal: &'static theme::Palette,
+    /// Fill at rest (not hovered, not open).
+    pub rest: egui::Color32,
+    pub size: Vec2,
+    /// The accessible name and tooltip; the visible text becomes the AccessKit value.
+    pub a11y_label: &'a str,
+    /// The value names something the camera no longer has: danger border.
+    pub invalid: bool,
+}
+
+/// The closed button of a preset picker: `label` truncated with "…", a chevron, a combo box for
+/// AccessKit. Shared by the PTZ picker over video and the preset schedule dialog.
+pub(crate) fn preset_trigger_styled(
+    ui: &mut egui::Ui,
+    style: &TriggerStyle<'_>,
+    label: &str,
+    open: bool,
+) -> egui::Response {
+    let dark = style.pal;
+    let (rect, resp) = ui.allocate_exact_size(style.size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if resp.is_pointer_button_down_on() {
             dark.bg_active
         } else if open || resp.hovered() {
             dark.bg_hover
         } else {
-            dark.scrim
+            style.rest
         };
         let border = if open {
             Stroke::new(1.5, dark.accent)
+        } else if style.invalid {
+            Stroke::new(2.0, dark.danger)
         } else {
             Stroke::new(1.0, dark.border_strong)
         };
@@ -973,30 +1007,37 @@ fn preset_trigger(ui: &mut egui::Ui, label: &str, open: bool) -> egui::Response 
         );
         icons::paint(painter, chev, Icon::ChevronDown, dark.text_muted);
     }
-    let resp = resp.on_hover_text(i18n::ptz_preset());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, i18n::ptz_preset()));
+    let resp = resp.on_hover_text(style.a11y_label);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, style.a11y_label));
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_value(label);
+        node.set_expanded(open);
+    });
     theme::paint_focus_ring(ui, &resp, radius::MD);
     resp
 }
 
-/// Renders one preset card inside the two-column thumbnail grid.
+/// Renders one preset card inside the thumbnail grid. `chip` is the corner number. With
+/// `editing` the card also offers rename and delete; without it the card only picks.
 #[allow(clippy::too_many_arguments)]
 fn preset_card<'a>(
     ui: &mut egui::Ui,
     p: &'a Preset,
-    index: usize,
+    chip: &str,
     label: &str,
     selected: bool,
     card_w: f32,
     tex: Option<&egui::TextureHandle>,
-    editing: &mut Option<InlinePresetEdit>,
+    mut editing: Option<&mut Option<InlinePresetEdit>>,
     restore_focus: &mut Option<PresetId>,
     focus_card_initial: bool,
 ) -> Option<PresetAction<'a>> {
     let pal = theme::palette();
     let dark = theme::dark();
     let mut action = None;
-    let is_editing = editing.as_ref().is_some_and(|e| e.preset == p.id);
+    let is_editing = editing
+        .as_ref()
+        .is_some_and(|e| e.as_ref().is_some_and(|e| e.preset == p.id));
 
     let frame_fill = if selected {
         pal.accent_soft
@@ -1066,10 +1107,9 @@ fn preset_card<'a>(
                 }
 
                 // Top-left position chip (links visual card to preset number).
-                let num_text = (index + 1).to_string();
                 let chip_galley = ui.fonts_mut(|f| {
                     f.layout_no_wrap(
-                        num_text,
+                        chip.to_owned(),
                         egui::FontId::proportional(text::CAPTION),
                         theme::dark().white,
                     )
@@ -1121,7 +1161,7 @@ fn preset_card<'a>(
             }
 
             // Bottom row: either inline rename editor or name + Edit / Delete icon buttons.
-            if is_editing {
+            if let Some(editing) = editing.as_deref_mut().filter(|_| is_editing) {
                 let mut finish: Option<Option<String>> = None;
                 ui.horizontal(|ui| {
                     let gap = space::XS;
@@ -1172,7 +1212,7 @@ fn preset_card<'a>(
                     *editing = None;
                     *restore_focus = Some(p.id.clone());
                 }
-            } else {
+            } else if let Some(editing) = editing {
                 ui.horizontal(|ui| {
                     let gap = space::XXS;
                     ui.spacing_mut().item_spacing.x = gap;
@@ -1213,8 +1253,104 @@ fn preset_card<'a>(
                         ui.close();
                     }
                 });
+            } else {
+                // Pick-only card: the name takes the whole row.
+                ui.add_sized(
+                    egui::vec2(inner_w, PRESET_ICON),
+                    egui::Label::new(
+                        egui::RichText::new(label)
+                            .size(text::BODY_SM)
+                            .color(pal.text),
+                    )
+                    .truncate()
+                    .selectable(false)
+                    .sense(egui::Sense::hover()),
+                )
+                .on_hover_text(label);
             }
         });
+    action
+}
+
+/// One card of a preset grid: the preset, its visible name and its corner chip.
+pub(crate) struct GridCard<'a> {
+    pub preset: &'a Preset,
+    pub label: String,
+    pub chip: String,
+}
+
+/// The thumbnail grid inside a preset picker popup: two columns when the popup is wide enough,
+/// one otherwise, "No presets" when `cards` is empty. Thumbnails come from `source`'s cached
+/// previews. `focus` names the card that takes keyboard focus this frame (the popup just
+/// opened). With `editing` each card also offers rename and delete (the PTZ picker); without
+/// it the cards only pick (the preset schedule).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn preset_grid<'a>(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    source: &DeviceId,
+    cards: &[GridCard<'a>],
+    chosen: Option<&PresetId>,
+    focus: Option<&PresetId>,
+    thumbs: &mut PresetThumbCache,
+    mut editing: Option<&mut Option<InlinePresetEdit>>,
+    restore_focus: &mut Option<PresetId>,
+) -> Option<PresetAction<'a>> {
+    let pal = theme::palette();
+    let width = ui.available_width();
+    let cols = if width >= PRESET_TWO_COL_MIN_W { 2 } else { 1 };
+    let gap = space::SM;
+    let card_w = if cols == 2 {
+        ((width - gap) / 2.0).floor()
+    } else {
+        width
+    };
+    let mut action = None;
+    if cards.is_empty() {
+        menu::inset(ui, |ui| {
+            ui.label(
+                egui::RichText::new(i18n::ptz_no_presets())
+                    .size(text::BODY_SM)
+                    .color(pal.text_muted),
+            );
+        });
+        return None;
+    }
+    let ctx = ui.ctx().clone();
+    ui.spacing_mut().item_spacing.y = gap;
+    for chunk in cards.chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for card in chunk {
+                let p = card.preset;
+                let tex = if let Some((rev, px)) = state.preset_thumb(source, &p.id) {
+                    if thumbs.revision(source, &p.id) != Some(rev) {
+                        Some(thumbs.insert_pixels(source.clone(), p.id.clone(), rev, px, &ctx))
+                    } else {
+                        thumbs.get(source, &p.id)
+                    }
+                } else {
+                    None
+                };
+                ui.push_id(p.id.as_str(), |ui| {
+                    if let Some(a) = preset_card(
+                        ui,
+                        p,
+                        &card.chip,
+                        &card.label,
+                        chosen == Some(&p.id),
+                        card_w,
+                        tex.as_ref(),
+                        editing.as_deref_mut(),
+                        restore_focus,
+                        focus == Some(&p.id),
+                    ) {
+                        action = Some(a);
+                    }
+                });
+            }
+        });
+    }
     action
 }
 
@@ -1251,62 +1387,27 @@ fn presets<'a>(
     }
 
     let opened = menu::anchored_wide(&trigger, popup_id, PRESET_GRID_W, |ui| {
-        let pal = theme::palette();
-        let width = ui.available_width();
-        let cols = if width >= PRESET_TWO_COL_MIN_W { 2 } else { 1 };
-        let gap = space::SM;
-        let card_w = if cols == 2 {
-            ((width - gap) / 2.0).floor()
-        } else {
-            width
-        };
-
-        if list.is_empty() {
-            menu::inset(ui, |ui| {
-                ui.label(
-                    egui::RichText::new(i18n::ptz_no_presets())
-                        .size(text::BODY_SM)
-                        .color(pal.text_muted),
-                );
-            });
-        } else {
-            let ctx = ui.ctx().clone();
-            ui.spacing_mut().item_spacing.y = gap;
-            for (row_idx, chunk) in list.chunks(cols).enumerate() {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for (col_idx, p) in chunk.iter().enumerate() {
-                        let i = row_idx * cols + col_idx;
-                        let label = resolve_preset_name(i, p, user_names);
-                        let tex = if let Some((rev, px)) = state.preset_thumb(id, &p.id) {
-                            if thumbs.revision(id, &p.id) != Some(rev) {
-                                Some(thumbs.insert_pixels(id.clone(), p.id.clone(), rev, px, &ctx))
-                            } else {
-                                thumbs.get(id, &p.id)
-                            }
-                        } else {
-                            None
-                        };
-                        ui.push_id(p.id.as_str(), |ui| {
-                            if let Some(a) = preset_card(
-                                ui,
-                                p,
-                                i,
-                                &label,
-                                chosen == Some(&p.id),
-                                card_w,
-                                tex.as_ref(),
-                                editing,
-                                restore_focus,
-                                i == 0 && !was_open,
-                            ) {
-                                action = Some(a);
-                            }
-                        });
-                    }
-                });
-            }
-        }
+        let cards: Vec<GridCard<'a>> = list
+            .iter()
+            .enumerate()
+            .map(|(i, p)| GridCard {
+                preset: p,
+                label: resolve_preset_name(i, p, user_names),
+                chip: (i + 1).to_string(),
+            })
+            .collect();
+        let focus = (!was_open).then(|| list.first().map(|p| &p.id)).flatten();
+        action = preset_grid(
+            ui,
+            state,
+            id,
+            &cards,
+            chosen,
+            focus,
+            thumbs,
+            Some(editing),
+            restore_focus,
+        );
         menu::separator(ui);
         if menu::action(ui, Icon::Plus, i18n::t(Key::PtzPresetSave)).clicked() {
             action = Some(PresetAction::Save {

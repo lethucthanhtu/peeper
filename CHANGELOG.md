@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The preset schedule picks presets by name: each row's **Preset** button shows `#N Name` and opens the same grid of preset cards and preview pictures as the tile's **Presets** panel, instead of a number field. The row still stores the preset number. Unnamed presets read **Position N**, and a linked camera lists the presets of the camera that moves. The picker works from the keyboard and with screen readers.
+
+### Fixed
+- A schedule row whose preset was deleted on the camera now reads **#N Missing preset** with a hint, and **Run now** is off for it, instead of showing only the bare number.
+- A UI test could fail at random when tests ran in parallel, because two tests changed the shared language, theme and accent without holding the same lock.
+
 ## [0.5.14] - 2026-12-07
 
 ### Added

@@ -333,9 +333,18 @@ schedule** to move the camera automatically at chosen local times (for example, 
 preset `#1`, `17:00` to preset `#3`).
 
 - Turn **Enable schedule** on or off per camera without deleting your rows.
-- Click **Add schedule** to add a row, set a 24-hour local time (`HH:MM`), pick the 1-based
-  preset number, choose which days of the week it applies to (defaults to every day), and
-  toggle each row on or off.
+- Click **Add schedule** to add a row, set a 24-hour local time (`HH:MM`), pick the preset,
+  choose which days of the week it applies to (defaults to every day), and toggle each row on
+  or off.
+- The **Preset** button shows the preset's number and name (for example, `#3 Door`). Click it,
+  or focus it and press Enter, to open the same grid of preset cards, names and preview
+  pictures as the tile's **Presets** panel, then pick a card. A preset without a name shows as
+  **Position N**. The schedule stores the preset's number, so renaming a preset later does not
+  change which position runs. For a linked camera, the picker lists the presets of the camera
+  that moves.
+- If a row's preset was deleted on the camera, the button reads **#N Missing preset** with a
+  red outline and a hint, and **Run now** is off. The row keeps its number until you pick
+  another preset.
 - Schedules run only while Peeper is open. Peeper does not run missed moves retroactively at
   start-up or after sleep/resume (entries more than 3 minutes late are skipped).
 - If you move the camera yourself (arrows, zoom, a preset or a click-to-point), Peeper holds
@@ -343,7 +352,7 @@ preset `#1`, `17:00` to preset `#3`).
   normally. A move that comes due at the moment you move the camera is skipped, never run late.
   With no enabled row left to run, your choice stays until you edit the schedule or restart.
 - A preset number that the camera does not have (or that is outside 1 to 255) is not sent;
-  the editor flags it and Peeper reports a failed move in the Notification Center.
+  Peeper reports a failed move in the Notification Center.
 - If two enabled rows for the same camera share the same minute, the last row in the list
   wins. If a scheduled move fails (for example, the camera is offline), Peeper logs a warning
   and adds an entry to the Notification Center.
