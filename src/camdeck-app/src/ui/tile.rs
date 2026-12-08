@@ -1262,7 +1262,7 @@ fn show_badges(
     // The zoom pill and the "Sharp" chip under it keep the top-right column free of badges.
     let reserve = if input.zoom.is_zoomed() {
         input.sharp_chip.map_or(ZOOM_RESERVE, |c| {
-            ZOOM_RESERVE.max(c.width(&painter) + space::SM)
+            ZOOM_RESERVE.max(c.width(painter) + space::SM)
         })
     } else {
         0.0
