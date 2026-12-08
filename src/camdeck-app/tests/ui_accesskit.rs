@@ -18,7 +18,7 @@ use camdeck_app::ui::modal::{self, ModalSpec, PopupManager};
 use camdeck_app::ui::settings::{SettingsSection, SettingsState};
 use camdeck_app::ui::theme::{self, ThemeMode};
 use camdeck_app::ui::{DialogContext, TileSource};
-use camdeck_config::model::{CameraConfig, Config, Layout, Weekday};
+use camdeck_config::model::{AccentPref, CameraConfig, Config, Layout, Weekday};
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::caps::Capabilities;
@@ -46,6 +46,7 @@ impl Drop for RestoreGlobals {
     fn drop(&mut self) {
         i18n::set_lang(Lang::Vi);
         theme::set_mode(ThemeMode::Dark);
+        theme::set_accent(AccentPref::default());
     }
 }
 
@@ -71,10 +72,15 @@ fn a_test_holds_the_globals_lock_until_it_has_restored_them() {
         GLOBALS.try_lock(),
         Err(std::sync::TryLockError::WouldBlock)
     ));
+    theme::set_accent(AccentPref::Rose);
     drop(restore);
-    // Released, and the language is back to the default before anyone else can take it.
-    let _held = GLOBALS.try_lock().expect("released on drop");
+    // Released, and the globals are back to the defaults before anyone else can take it. Wait
+    // for the lock rather than `try_lock`: a test already waiting on it may take it first, and
+    // it restores the same defaults when it lets go.
+    let _held = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
     assert_eq!(i18n::current(), Lang::Vi);
+    assert_eq!(theme::current_mode(), ThemeMode::Dark);
+    assert_eq!(theme::current_accent(), AccentPref::default());
 }
 
 /// A folder path that the settings accept: absolute and on a drive that is neither C: nor
@@ -4065,6 +4071,7 @@ fn every_separator_in_the_tile_more_menu_has_the_same_width() {
     use camdeck_app::ui::theme::size;
     use camdeck_core::caps::NightVisionMode;
 
+    let _restore = setup_english_dark();
     let home = tempfile::tempdir().expect("tempdir");
     let (state, id) = state_with_camera(home.path());
     let more = MoreMenu {
@@ -4372,7 +4379,6 @@ fn playback_failed_card_orders_secondary_before_primary() {
 fn preset_thumbnail_picker_inline_rename_and_actions_work_via_accesskit() {
     use camdeck_app::state::ThumbPixels;
     use camdeck_app::ui::theme::{self, ThemeMode};
-    use camdeck_config::model::AccentPref;
 
     let _restore = setup_english_dark();
     for (mode, accent) in [
