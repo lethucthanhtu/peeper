@@ -18,14 +18,19 @@ use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::Preset;
 
 use super::icons::{self, Icon};
-use super::ptz::resolve_preset_name;
+use super::menu;
+use super::ptz::{
+    GridCard, PRESET_GRID_W, PresetAction, TriggerStyle, preset_grid, preset_trigger_styled,
+    resolve_preset_name,
+};
 use super::theme::{self, ButtonKind, DialogAction, Palette, radius, size, space, text};
 use crate::camera_label::{camera_label, camera_labels_for};
 use crate::i18n::{self, Key};
 use crate::preset_schedule::{
     DAY_MINUTES, EditorRow, FocusTarget, ScheduleEditorState, StripSegment, day_span, day_strip,
-    next_run, resolve_preset_id, shadowed_days,
+    next_run, preset_number_in_range, resolve_preset_id, shadowed_days,
 };
+use crate::preset_thumbs::PresetThumbCache;
 use crate::state::{AppState, Msg, PtzCmd};
 
 /// Weekday toggle buttons meet the UI DNA 28 x 28 minimum hit target with the standard 4 px gap.
@@ -46,13 +51,12 @@ const ROW_PAD_Y: f32 = space::XS;
 const ROW_H: f32 = CONTROL_H + 2.0 * ROW_PAD_Y;
 const ROW_GAP: f32 = space::XS;
 const TIME_W: f32 = 72.0;
-/// Width the preset field needs at least: the number and the start of its name.
-#[cfg(test)]
+/// Width the preset picker needs at least: the number and the start of its name.
 const PRESET_MIN_W: f32 = 120.0;
+/// Width the preset picker grows to when the row has room: long names still truncate.
+const PRESET_MAX_W: f32 = 240.0;
 const STRIP_H: f32 = 30.0;
 const TICK_H: f32 = 16.0;
-/// Upper bound of the preset field. Above the valid 255 so a bad number can be typed and flagged.
-const PRESET_INPUT_MAX: u16 = 999;
 /// Pane width from which the title and the master switch share a line.
 const WIDE_PANE_W: f32 = 520.0;
 /// Row width from which everything sits on one line: see [`single_line_min_w`].
@@ -136,8 +140,150 @@ fn preset_name(
 ) -> Option<String> {
     let list = presets?;
     let id = resolve_preset_id(list, number)?;
-    let (pos, preset) = list.iter().enumerate().find(|(_, p)| p.id == id)?;
-    Some(resolve_preset_name(pos, preset, names))
+    let preset = list.iter().find(|p| p.id == id)?;
+    Some(card_name(number, preset, names))
+}
+
+/// A preset's name in the schedule: the user's name, else the camera's, else "Position N" with
+/// the stored number N (not the list position), so the fallback names what the schedule stores.
+fn card_name(number: u16, preset: &Preset, names: Option<&BTreeMap<String, String>>) -> String {
+    resolve_preset_name(usize::from(number).saturating_sub(1), preset, names)
+}
+
+/// The number a schedule stores for `preset`: its id when that is the plain decimal 1..=255.
+/// Presets with other ids cannot be scheduled and are left out of the picker.
+fn schedulable_number(preset: &Preset) -> Option<u16> {
+    let n: u16 = preset.id.as_str().parse().ok()?;
+    (preset_number_in_range(n) && n.to_string() == preset.id.as_str()).then_some(n)
+}
+
+/// The picker's cards: every schedulable preset, chip = stored number, label = its name.
+fn schedule_cards<'a>(
+    presets: Option<&'a [Preset]>,
+    names: Option<&BTreeMap<String, String>>,
+) -> Vec<GridCard<'a>> {
+    presets
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| {
+            let n = schedulable_number(p)?;
+            Some(GridCard {
+                preset: p,
+                label: card_name(n, p, names),
+                chip: n.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The row points at a preset the loaded list no longer has (deleted on the camera). Unknown
+/// while the list is not loaded, so a slow camera never shows every row as missing.
+fn preset_is_missing(presets: Option<&[Preset]>, row: &EditorRow) -> bool {
+    row.preset_in_range()
+        && presets.is_some_and(|list| resolve_preset_id(list, row.preset).is_none())
+}
+
+/// The picker's closed text: "#3 Door", "#7 Missing preset", or "#7" while presets load.
+fn row_preset_title(
+    presets: Option<&[Preset]>,
+    names: Option<&BTreeMap<String, String>>,
+    row: &EditorRow,
+) -> String {
+    if preset_is_missing(presets, row) {
+        format!(
+            "#{} {}",
+            row.preset,
+            i18n::t(Key::PresetScheduleMissingPreset)
+        )
+    } else {
+        preset_title(presets, names, row.preset)
+    }
+}
+
+/// Where a row's presets come from: the group's preset owner, so linked twins share one list.
+#[derive(Clone, Copy)]
+struct RowPresets<'a> {
+    state: &'a AppState,
+    source: &'a DeviceId,
+    presets: Option<&'a [Preset]>,
+    names: Option<&'a BTreeMap<String, String>>,
+}
+
+/// The row's preset picker: a combo box showing "#N Name" that opens the shared thumbnail grid
+/// (ADR-0056). Picking a card stores its number; the id never changes shape on disk.
+fn preset_picker(
+    ui: &mut egui::Ui,
+    idx: usize,
+    row: &mut EditorRow,
+    src: RowPresets<'_>,
+    width: f32,
+    invalid: bool,
+) -> egui::Response {
+    let p = theme::palette();
+    let popup_id = ui.make_persistent_id(("preset_schedule_picker", idx));
+    let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let title = row_preset_title(src.presets, src.names, row);
+    let style = TriggerStyle {
+        pal: p,
+        rest: p.bg_input,
+        size: vec2(width, CONTROL_H),
+        a11y_label: i18n::t(Key::PresetSchedulePreset),
+        invalid,
+    };
+    let trigger = preset_trigger_styled(ui, &style, &title, was_open);
+    let hint = if !row.preset_in_range() {
+        Some(i18n::t(Key::PresetScheduleInvalidPreset))
+    } else if preset_is_missing(src.presets, row) {
+        Some(i18n::t(Key::PresetScheduleMissingPresetHint))
+    } else {
+        None
+    };
+    if let Some(hint) = hint {
+        ui.ctx().accesskit_node_builder(trigger.id, |node| {
+            node.set_description(hint);
+        });
+    }
+
+    let picked = menu::anchored_wide(&trigger, popup_id, PRESET_GRID_W, |ui| {
+        let cards = schedule_cards(src.presets, src.names);
+        let chosen = run_now_target(src.presets, row);
+        // On opening, keyboard focus lands on the stored preset, else the first card.
+        let focus = (!was_open)
+            .then(|| {
+                chosen
+                    .as_ref()
+                    .or_else(|| cards.first().map(|c| &c.preset.id))
+            })
+            .flatten()
+            .cloned();
+        let cache_id = ui.make_persistent_id("preset_schedule_thumbs");
+        let mut thumbs = ui
+            .data_mut(|d| d.remove_temp::<PresetThumbCache>(cache_id))
+            .unwrap_or_default();
+        let mut no_restore = None;
+        let action = preset_grid(
+            ui,
+            src.state,
+            src.source,
+            &cards,
+            chosen.as_ref(),
+            focus.as_ref(),
+            &mut thumbs,
+            None,
+            &mut no_restore,
+        );
+        ui.data_mut(|d| d.insert_temp(cache_id, thumbs));
+        match action {
+            Some(PresetAction::Goto(preset)) => schedulable_number(preset),
+            _ => None,
+        }
+    });
+    if let Some(Some(n)) = picked {
+        row.preset = n;
+        // Focus goes back to the closed picker so keyboard users keep their place.
+        trigger.request_focus();
+    }
+    trigger
 }
 
 /// "#3 Door", or "#3" when the camera has no such preset.
@@ -856,8 +1002,7 @@ fn schedule_row(
     blocked: Option<&'static str>,
     field_enter: &mut bool,
     shadowed: Option<[bool; 7]>,
-    presets: Option<&[Preset]>,
-    names: Option<&BTreeMap<String, String>>,
+    src: RowPresets<'_>,
 ) -> Option<RowAction> {
     let p = theme::palette();
     let mut action = None;
@@ -875,7 +1020,7 @@ fn schedule_row(
     let row_summary = format!(
         "{} \u{b7} {}",
         row.time_text.trim(),
-        preset_title(presets, names, row.preset)
+        row_preset_title(src.presets, src.names, row)
     );
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -894,9 +1039,8 @@ fn schedule_row(
                     // Lines are placed by hand below, and every control on the first line is 28 high.
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.spacing_mut().interact_size.y = CONTROL_H;
-                    // The theme's tall button padding would push the number field past 28.
+                    // The theme's tall button padding would push a control past 28.
                     ui.spacing_mut().button_padding.y = 3.0;
-                    let sub_fg = p.text_muted;
                     let time_ok = row.parsed_time().is_some();
                     let mut invalid_enter = false;
                     ui.horizontal(|ui| {
@@ -948,64 +1092,17 @@ fn schedule_row(
                         }
 
                         let preset_ok = row.preset_in_range();
-                        let target = run_now_target(presets, row);
-                        let name = preset_ok
-                            .then(|| preset_name(presets, names, row.preset))
-                            .flatten();
-
-                        // Wider than the valid range on purpose: an out-of-range number stays visible and
-                        // is flagged below instead of being clamped silently.
-                        let preset_label = i18n::t(Key::PresetSchedulePreset);
-                        let preset_resp = ui
-                            .add(
-                                egui::DragValue::new(&mut row.preset)
-                                    .range(0..=PRESET_INPUT_MAX)
-                                    .prefix("#"),
-                            )
-                            .on_hover_text(preset_label);
-                        ui.ctx().accesskit_node_builder(preset_resp.id, |node| {
-                            node.set_label(preset_label);
-                            if !preset_ok {
-                                node.set_description(i18n::t(Key::PresetScheduleInvalidPreset));
-                            } else if let Some(ref desc) = name {
-                                node.set_description(desc.as_str());
-                            }
-                        });
-                        if !preset_ok {
-                            flag_invalid(ui, &preset_resp);
-                            if preset_resp.has_focus() {
-                                ui.painter().rect_stroke(
-                                    preset_resp.rect.shrink(2.0),
-                                    CornerRadius::same(radius::CONTROL.saturating_sub(2)),
-                                    Stroke::new(2.0, p.accent),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-                        } else {
-                            theme::paint_focus_ring(ui, &preset_resp, radius::CONTROL);
-                        }
+                        let target = run_now_target(src.presets, row);
+                        let missing = preset_is_missing(src.presets, row);
 
                         // Trailing controls are laid out strictly left-to-right so keyboard Tab
                         // order matches visual order: [weekdays] -> Run now -> Remove.
                         let trailing = 2.0 * ICON_BTN
                             + space::SM
                             + if single { days_w() + space::SM } else { 0.0 };
-                        if let Some(name) = name {
-                            let max_w = (ui.available_width() - trailing - space::SM).max(0.0);
-                            if max_w > 16.0 {
-                                ui.scope(|ui| {
-                                    ui.set_max_width(max_w);
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&name).size(text::CAPTION).color(sub_fg),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&name);
-                                });
-                            }
-                        }
-
+                        let picker_w = (ui.available_width() - trailing - space::SM)
+                            .clamp(PRESET_MIN_W, PRESET_MAX_W);
+                        preset_picker(ui, idx, row, src, picker_w, !preset_ok || missing);
                         let slack = (ui.available_width() - trailing).max(0.0);
                         if slack > 0.0 {
                             ui.add_space(slack);
@@ -1016,7 +1113,7 @@ fn schedule_row(
                         let run_label = i18n::t(Key::PresetScheduleRunNow);
                         let disabled_reason = target
                             .is_none()
-                            .then(|| run_now_disabled_reason(presets, row))
+                            .then(|| run_now_disabled_reason(src.presets, row))
                             .flatten();
                         let run_tip = disabled_reason.as_deref().unwrap_or(run_label);
                         let run = icons::button_sized(
@@ -1072,6 +1169,10 @@ fn schedule_row(
                     let complaints = [
                         (!time_ok, Key::PresetScheduleInvalidTime),
                         (!row.preset_in_range(), Key::PresetScheduleInvalidPreset),
+                        (
+                            preset_is_missing(src.presets, row),
+                            Key::PresetScheduleMissingPresetHint,
+                        ),
                         (!row.has_any_day(), Key::PresetScheduleNoDays),
                     ];
                     for (show, key) in complaints {
@@ -1222,8 +1323,12 @@ fn editor_pane(
                             blocked,
                             field_enter,
                             shadowed.get(idx).copied().flatten(),
-                            presets,
-                            names,
+                            RowPresets {
+                                state,
+                                source: &run_now_device,
+                                presets,
+                                names,
+                            },
                         )
                     })
                     .inner;
@@ -1628,6 +1733,69 @@ mod tests {
         assert_eq!(preset_title(None, None, 7), "#7", "presets not loaded yet");
     }
 
+    fn row_with(preset: u16) -> EditorRow {
+        EditorRow {
+            time_text: "07:00".into(),
+            days: [true; 7],
+            preset,
+            enabled: true,
+        }
+    }
+
+    fn preset(id: &str, name: &str) -> Preset {
+        Preset {
+            id: PresetId::new(id),
+            name: name.into(),
+            position: None,
+        }
+    }
+
+    #[test]
+    fn only_plain_in_range_ids_can_be_scheduled() {
+        assert_eq!(schedulable_number(&preset("3", "")), Some(3));
+        assert_eq!(schedulable_number(&preset("255", "")), Some(255));
+        for id in ["03", "0", "256", "abc", "", "+3", " 3"] {
+            assert_eq!(schedulable_number(&preset(id, "")), None, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn picker_cards_name_presets_by_their_stored_number() {
+        let _restore = RestoreLang(i18n::current());
+        i18n::set_lang(i18n::Lang::En);
+        let list = vec![preset("5", ""), preset("x", "Odd"), preset("2", "Porch")];
+        let mut names = BTreeMap::new();
+        names.insert("2".to_owned(), "Back door".to_owned());
+        let cards = schedule_cards(Some(&list), Some(&names));
+        let got: Vec<_> = cards
+            .iter()
+            .map(|c| (c.chip.as_str(), c.label.as_str()))
+            .collect();
+        // The first card is preset 5: the fallback names 5, not the list position 1.
+        assert_eq!(got, [("5", "Position 5"), ("2", "Back door")]);
+        assert!(schedule_cards(None, None).is_empty());
+    }
+
+    #[test]
+    fn a_row_is_missing_only_when_the_loaded_list_lacks_its_preset() {
+        let _restore = RestoreLang(i18n::current());
+        i18n::set_lang(i18n::Lang::En);
+        let list = presets(); // ids 1 and 3
+        assert!(!preset_is_missing(Some(&list), &row_with(3)));
+        assert!(preset_is_missing(Some(&list), &row_with(7)));
+        assert!(!preset_is_missing(None, &row_with(7)), "not loaded yet");
+        assert!(
+            !preset_is_missing(Some(&list), &row_with(0)),
+            "invalid, not missing"
+        );
+        assert_eq!(
+            row_preset_title(Some(&list), None, &row_with(7)),
+            "#7 Missing preset"
+        );
+        assert_eq!(row_preset_title(None, None, &row_with(7)), "#7");
+        assert!(row_preset_title(Some(&list), None, &row_with(3)).starts_with("#3 "));
+    }
+
     #[test]
     fn the_next_run_line_names_when_and_where() {
         let _restore = RestoreLang(i18n::current());
@@ -1777,7 +1945,7 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(w + 40.0, 300.0))),
             ..Default::default()
         };
-        let _ = state;
+        let source = DeviceId::new("row-height");
         theme::run_headless(ctx, input, |ui| {
             let mut focus = None;
             let mut enter = false;
@@ -1791,8 +1959,12 @@ mod tests {
                     None,
                     &mut enter,
                     None,
-                    with_name.then_some(presets.as_slice()),
-                    with_name.then_some(&names),
+                    RowPresets {
+                        state,
+                        source: &source,
+                        presets: with_name.then_some(presets.as_slice()),
+                        names: with_name.then_some(&names),
+                    },
                 )
             });
             h = shown.response.rect.height();
@@ -2517,8 +2689,12 @@ mod tests {
                 first_invalid_reason(std::slice::from_ref(row)),
                 &mut enter,
                 None,
-                None,
-                None,
+                RowPresets {
+                    state: &state,
+                    source: &a,
+                    presets: None,
+                    names: None,
+                },
             );
         };
         // Warm up, then Tab three times (Toggle -> Time -> Preset) to focus the invalid DragValue.

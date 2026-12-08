@@ -943,7 +943,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleRemove => "Remove schedule",
         Key::PresetScheduleInvalidTime => "Use 24-hour HH:MM (e.g. 07:00).",
         Key::PresetScheduleNoDays => "Pick at least one day.",
-        Key::PresetScheduleInvalidPreset => "Preset must be a number from 1 to 255.",
+        Key::PresetScheduleInvalidPreset => "Pick a preset from the list.",
+        Key::PresetScheduleMissingPreset => "Missing preset",
+        Key::PresetScheduleMissingPresetHint => {
+            "This preset is no longer on the camera. Pick another one."
+        }
         Key::PresetScheduleRowEnabled => "Run this schedule",
         Key::PresetScheduleFailed => "Scheduled preset #{preset} ({time}) failed: {error}",
         Key::PresetScheduleCameras => "Cameras",

@@ -647,6 +647,217 @@ fn preset_schedule_row_controls_work_via_accesskit() {
     assert_eq!(harness.state().mem.rows.len(), 1);
 }
 
+/// A schedule dialog on `state`'s camera `id`, with one row that stores preset `stored`.
+struct SchedHs {
+    state: AppState,
+    device: DeviceId,
+    mem: ScheduleEditorState,
+}
+
+fn schedule_picker_harness(
+    state: AppState,
+    id: &DeviceId,
+    stored: u16,
+) -> Harness<'static, SchedHs> {
+    let mut mem = ScheduleEditorState::default();
+    mem.load(id.clone(), &state.preset_schedule_for(id));
+    mem.add_row();
+    mem.rows[0].preset = stored;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(880.0, 600.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut SchedHs| {
+                let _ = camdeck_app::ui::preset_schedule::show_body(
+                    ui,
+                    &hs.state,
+                    &hs.device,
+                    &mut hs.mem,
+                    Some((Weekday::Mon, 8 * 60)),
+                );
+            },
+            SchedHs {
+                state,
+                device: id.clone(),
+                mem,
+            },
+        );
+    harness.run_steps(2);
+    harness
+}
+
+fn picker_value(harness: &Harness<'_, SchedHs>) -> Option<String> {
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .accesskit_node()
+        .value()
+}
+
+#[test]
+fn preset_schedule_picks_a_preset_by_name_and_stores_its_id() {
+    let _restore = setup_english_dark();
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        theme::set_mode(mode);
+        let home = tempfile::tempdir().expect("tempdir");
+        let (state, id) = state_with_camera(home.path());
+        let mut harness = schedule_picker_harness(state, &id, 1);
+        harness.check_accessibility();
+        assert_eq!(picker_value(&harness).as_deref(), Some("#1 Driveway"));
+
+        // Open the picker and pick "Porch" by its name: the row stores Porch's id, 2.
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+            .click();
+        harness.run_steps(3);
+        harness.check_accessibility();
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, "Driveway")
+                .is_some(),
+            "every preset is offered by name ({mode:?})"
+        );
+        harness.get_by_role_and_label(Role::Button, "Porch").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().mem.rows[0].preset, 2, "{mode:?}");
+        assert_eq!(picker_value(&harness).as_deref(), Some("#2 Porch"));
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, "Porch")
+                .is_none(),
+            "picking closes the popup ({mode:?})"
+        );
+    }
+}
+
+#[test]
+fn preset_schedule_picker_works_from_the_keyboard() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let mut harness = schedule_picker_harness(state, &id, 1);
+
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .focus();
+    harness.run_steps(2);
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(3);
+    let picker = harness.get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset));
+    assert_eq!(picker.accesskit_node().data().is_expanded(), Some(true));
+    // Opening puts focus on the stored preset; Tab moves to the next card, Enter picks it.
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Driveway")
+            .is_focused(),
+        "focus lands on the stored preset (focused={:?})",
+        harness.ctx.memory(|m| m.focused())
+    );
+    harness.key_press(EguiKey::Tab);
+    harness.run_steps(2);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Porch")
+            .is_focused()
+    );
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(3);
+    assert_eq!(harness.state().mem.rows[0].preset, 2);
+    let picker = harness.get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset));
+    assert!(
+        picker.is_focused(),
+        "focus returns to the picker after a pick"
+    );
+    assert_eq!(picker.accesskit_node().data().is_expanded(), Some(false));
+}
+
+#[test]
+fn preset_schedule_flags_a_preset_the_camera_no_longer_has() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let mut harness = schedule_picker_harness(state, &id, 7);
+    harness.check_accessibility();
+
+    let missing = format!("#7 {}", i18n::t(Key::PresetScheduleMissingPreset));
+    assert_eq!(picker_value(&harness).as_deref(), Some(missing.as_str()));
+    let hint = i18n::t(Key::PresetScheduleMissingPresetHint);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some(hint)
+    );
+    assert_eq!(
+        harness.get_by_label(hint).accesskit_node().live(),
+        Live::Polite
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::PresetScheduleRunNow))
+            .accesskit_node()
+            .is_disabled(),
+        "Run now cannot go to a missing preset"
+    );
+    // The stored id is kept until the user picks another one.
+    assert_eq!(harness.state().mem.rows[0].preset, 7);
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .click();
+    harness.run_steps(3);
+    harness
+        .get_by_role_and_label(Role::Button, "Driveway")
+        .click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().mem.rows[0].preset, 1);
+    assert!(harness.query_by_label(hint).is_none());
+}
+
+#[test]
+fn preset_schedule_names_an_unnamed_preset_by_its_number() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (mut state, id) = state_with_camera(home.path());
+    // Listed first, but it is preset 3: the fallback names the number, not the list position.
+    let _ = update(
+        &mut state,
+        Msg::PresetsLoaded(
+            id.clone(),
+            vec![
+                Preset {
+                    id: PresetId::new("3"),
+                    name: String::new(),
+                    position: None,
+                },
+                Preset {
+                    id: PresetId::new("1"),
+                    name: "Driveway".into(),
+                    position: None,
+                },
+            ],
+        ),
+    );
+    let mut harness = schedule_picker_harness(state, &id, 3);
+    let unnamed = i18n::ptz_preset_numbered(3);
+    assert_eq!(picker_value(&harness), Some(format!("#3 {unnamed}")));
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .click();
+    harness.run_steps(3);
+    harness.check_accessibility();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &unnamed)
+            .is_some()
+    );
+    harness
+        .get_by_role_and_label(Role::Button, "Driveway")
+        .click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().mem.rows[0].preset, 1);
+}
+
 #[test]
 fn preset_schedule_weekday_buttons_size_spacing_keyboard_and_accesskit() {
     use camdeck_app::ui::theme::{size, space};
@@ -976,7 +1187,7 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
     assert!(time_input.is_focused(), "Add schedule must focus Time");
 
     // Wide single-line row controls sit strictly left-to-right matching Tab order:
-    // Toggle < Time < Monday < Sunday < Run now < Remove.
+    // Toggle < Time < Preset < Monday < Sunday < Run now < Remove.
     let toggle_x = harness
         .get_by_role_and_label(Role::Switch, i18n::t(Key::PresetScheduleRowEnabled))
         .rect()
@@ -984,6 +1195,11 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
         .x;
     let time_x = harness
         .get_by_role_and_label(Role::TextInput, i18n::t(Key::PresetScheduleTime))
+        .rect()
+        .center()
+        .x;
+    let preset_x = harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
         .rect()
         .center()
         .x;
@@ -1008,9 +1224,14 @@ fn preset_schedule_tab_order_accesskit_labels_live_errors_and_focus() {
         .center()
         .x;
     assert!(
-        toggle_x < time_x && time_x < mon_x && mon_x < sun_x && sun_x < run_x && run_x < remove_x,
+        toggle_x < time_x
+            && time_x < preset_x
+            && preset_x < mon_x
+            && mon_x < sun_x
+            && sun_x < run_x
+            && run_x < remove_x,
         "row controls must be strictly left-to-right: {:?}",
-        [toggle_x, time_x, mon_x, sun_x, run_x, remove_x]
+        [toggle_x, time_x, preset_x, mon_x, sun_x, run_x, remove_x]
     );
 
     // Invalid time emits a Live::Polite validation label, and pressing Enter keeps focus on the
