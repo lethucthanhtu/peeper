@@ -516,7 +516,7 @@ $$;
 
 -- ---------------------------------------------------------------------------------------------
 -- Records: encrypted envelopes. The server never reads them; `kind`, `hlc` and `deleted` are
--- plaintext so it can order and keep the newest. Reads are plain SELECTs (pull rows with
+-- plaintext so it can order and keep the newest. Reads are plain SELECT queries (pull rows with
 -- `hlc > last seen`); this is the only write path.
 --
 --   records  [{"record_id","kind","hlc","deleted","envelope"}], at most 100 per call
