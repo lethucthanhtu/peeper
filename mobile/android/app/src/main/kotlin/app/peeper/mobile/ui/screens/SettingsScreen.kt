@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -23,20 +24,31 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.peeper.mobile.R
 import app.peeper.mobile.core.model.AccountUi
+import app.peeper.mobile.core.video.DecoderChoice
+import app.peeper.mobile.core.video.DecoderMode
+import app.peeper.mobile.core.video.FallbackReason
 import app.peeper.mobile.ui.FakeData
+import app.peeper.mobile.ui.describe
+import app.peeper.mobile.ui.components.PeeperChip
 import app.peeper.mobile.ui.components.ScreenHeader
 import app.peeper.mobile.ui.components.hairline
 import app.peeper.mobile.ui.components.label
 import app.peeper.mobile.ui.theme.Hearth
 import app.peeper.mobile.ui.theme.PeeperTheme
 
-/** Settings tab: signed-in cloud accounts, version information and open-source licences. */
+/**
+ * Settings tab: the video decoder choice, signed-in cloud accounts, version information and
+ * open-source licences. [decoderNow] is what plays right now and [decoderLast] what played last.
+ */
 @Composable
 fun SettingsScreen(
     accounts: List<AccountUi>,
@@ -44,12 +56,20 @@ fun SettingsScreen(
     engineVersion: String,
     onRemove: (AccountUi) -> Unit,
     modifier: Modifier = Modifier,
+    decoderMode: DecoderMode = DecoderMode.AUTO,
+    decoderNow: DecoderChoice? = null,
+    decoderLast: DecoderChoice? = null,
+    onDecoderMode: (DecoderMode) -> Unit = {},
 ) {
     val colors = Hearth.colors
     var pendingRemoval by remember { mutableStateOf<AccountUi?>(null) }
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenHeader(title = stringResource(R.string.settings_title))
+
+        Section(stringResource(R.string.settings_decoding)) {
+            DecoderSection(decoderMode, decoderNow, decoderLast, onDecoderMode)
+        }
 
         Section(stringResource(R.string.settings_accounts)) {
             if (accounts.isEmpty()) {
@@ -108,6 +128,64 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun DecoderSection(
+    mode: DecoderMode,
+    now: DecoderChoice?,
+    last: DecoderChoice?,
+    onMode: (DecoderMode) -> Unit,
+) {
+    val colors = Hearth.colors
+    Text(
+        stringResource(R.string.decoder_hint),
+        color = colors.text2,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Row(
+        modifier = Modifier.selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DecoderMode.entries.forEach { option ->
+            val label = stringResource(option.labelRes())
+            val description = stringResource(R.string.decoder_option_desc, label, stringResource(option.descriptionRes()))
+            PeeperChip(
+                label = label,
+                selected = option == mode,
+                onClick = { onMode(option) },
+                modifier = Modifier.semantics { contentDescription = description },
+            )
+        }
+    }
+
+    // What decodes right now. The Settings tab has no picture of its own, so when nothing plays
+    // it names the decoder the last picture used. A warning colour only for a forced mode that
+    // had to fall back; an Auto fallback is plain information.
+    val shown = now ?: last
+    val text = when {
+        now != null -> stringResource(R.string.decoder_now, now.describe())
+        last != null -> stringResource(R.string.decoder_last, last.describe())
+        else -> stringResource(R.string.decoder_none)
+    }
+    Text(
+        text,
+        color = if (shown?.warn == true && shown.fallback != null) colors.warn else colors.text2,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+private fun DecoderMode.labelRes(): Int = when (this) {
+    DecoderMode.AUTO -> R.string.decoder_auto
+    DecoderMode.HARDWARE -> R.string.decoder_hardware
+    DecoderMode.SOFTWARE -> R.string.decoder_software
+}
+
+private fun DecoderMode.descriptionRes(): Int = when (this) {
+    DecoderMode.AUTO -> R.string.decoder_auto_desc
+    DecoderMode.HARDWARE -> R.string.decoder_hardware_desc
+    DecoderMode.SOFTWARE -> R.string.decoder_software_desc
+}
+
+@Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -149,7 +227,14 @@ private fun AccountRow(account: AccountUi, onRemove: () -> Unit) {
 @Composable
 private fun SettingsPreview() {
     PeeperTheme(dark = false) {
-        SettingsScreen(FakeData.accounts, "0.1.0", "0.3.0", onRemove = {})
+        SettingsScreen(
+            FakeData.accounts,
+            "0.1.0",
+            "0.3.0",
+            onRemove = {},
+            decoderMode = DecoderMode.HARDWARE,
+            decoderNow = DecoderChoice("c2.qti.avc.decoder", hardware = true, fallback = null, warn = false),
+        )
     }
 }
 
@@ -157,6 +242,18 @@ private fun SettingsPreview() {
 @Composable
 private fun SettingsDarkEmptyPreview() {
     PeeperTheme(dark = true) {
-        SettingsScreen(emptyList(), "0.1.0", "0.3.0", onRemove = {})
+        SettingsScreen(
+            emptyList(),
+            "0.1.0",
+            "0.3.0",
+            onRemove = {},
+            decoderMode = DecoderMode.HARDWARE,
+            decoderLast = DecoderChoice(
+                "c2.android.avc.decoder",
+                hardware = false,
+                fallback = FallbackReason.NO_HARDWARE,
+                warn = true,
+            ),
+        )
     }
 }

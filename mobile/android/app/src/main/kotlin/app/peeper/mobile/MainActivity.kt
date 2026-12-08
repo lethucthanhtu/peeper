@@ -11,10 +11,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val repository = (application as PeeperApp).repository
+        val app = application as PeeperApp
         setContent {
             PeeperTheme {
-                PeeperRoot(repository)
+                PeeperRoot(app.repository, app.decoders)
             }
         }
     }

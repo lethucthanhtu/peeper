@@ -64,6 +64,7 @@ import app.peeper.mobile.ui.screens.NotificationsScreen
 import app.peeper.mobile.ui.screens.SettingsScreen
 import app.peeper.mobile.ui.screens.SingleCameraScreen
 import app.peeper.mobile.ui.theme.Hearth
+import app.peeper.mobile.video.DecoderSettings
 import app.peeper.mobile.video.LiveVideo
 import kotlinx.coroutines.launch
 
@@ -87,7 +88,7 @@ private fun NavController.navigateTop(route: String) = navigate(route) {
 
 /** The whole app: bottom tabs, the camera and add-camera screens, and the foreground refresh. */
 @Composable
-fun PeeperRoot(repository: EngineRepository) {
+fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
     val nav = rememberNavController()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -101,6 +102,9 @@ fun PeeperRoot(repository: EngineRepository) {
     val notifications by repository.notifications.collectAsStateWithLifecycle()
     val accounts by repository.accounts.collectAsStateWithLifecycle()
     val engineVersion by repository.engineVersion.collectAsStateWithLifecycle()
+    val decoderMode by decoders.mode.collectAsStateWithLifecycle()
+    val decoderNow by decoders.active.collectAsStateWithLifecycle()
+    val decoderLast by decoders.lastUsed.collectAsStateWithLifecycle()
     val now by nowSeconds()
 
     var sourceFilter by rememberSaveable { mutableStateOf(SourceFilter.ALL) }
@@ -137,7 +141,7 @@ fun PeeperRoot(repository: EngineRepository) {
                     tileVideo = { camera ->
                         // Only tiles the grid has composed (the visible ones) ever open a stream.
                         if (camera.hasLive && camera.state.wantsStream()) {
-                            LiveVideo(repository, camera.id, false, Modifier.fillMaxSize(), TileRadius, showEnd = false)
+                            LiveVideo(repository, decoders, camera.id, false, Modifier.fillMaxSize(), TileRadius, showEnd = false)
                         }
                     },
                 )
@@ -158,6 +162,10 @@ fun PeeperRoot(repository: EngineRepository) {
                     accounts = accounts,
                     appVersion = remember { context.appVersionName() },
                     engineVersion = engineVersion,
+                    decoderMode = decoderMode,
+                    decoderNow = decoderNow,
+                    decoderLast = decoderLast,
+                    onDecoderMode = decoders::setMode,
                     onRemove = { account -> scope.launch { repository.removeAccount(account.id) } },
                 )
             }
@@ -165,6 +173,7 @@ fun PeeperRoot(repository: EngineRepository) {
                 val id = entry.arguments?.getString("id").orEmpty()
                 CameraRoute(
                     repository = repository,
+                    decoders = decoders,
                     cameraId = id,
                     camera = cameras.firstOrNull { it.id == id },
                     snackbar = snackbar,
@@ -193,6 +202,7 @@ fun PeeperRoot(repository: EngineRepository) {
 @Composable
 private fun CameraRoute(
     repository: EngineRepository,
+    decoders: DecoderSettings,
     cameraId: String,
     camera: CameraUi?,
     snackbar: SnackbarHostState,
@@ -201,6 +211,7 @@ private fun CameraRoute(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val catalog = rememberCatalog()
+    val decoder by decoders.active.collectAsStateWithLifecycle()
     var busy by remember { mutableStateOf(false) }
     // A photo waiting for the storage permission prompt on Android 9 and older.
     var pending by remember { mutableStateOf<ByteArray?>(null) }
@@ -230,6 +241,7 @@ private fun CameraRoute(
         camera = camera,
         catalog = catalog,
         onBack = onBack,
+        decoder = decoder,
         snapshotBusy = busy,
         onSnapshot = {
             if (busy) return@SingleCameraScreen
@@ -257,7 +269,7 @@ private fun CameraRoute(
         },
         onPtzMove = { pan, tilt, zoom -> repository.ptzMove(cameraId, pan, tilt, zoom) },
         onPtzStop = { repository.ptzStop(cameraId) },
-        video = { m -> LiveVideo(repository, cameraId, true, m) },
+        video = { m -> LiveVideo(repository, decoders, cameraId, true, m) },
     )
 }
 

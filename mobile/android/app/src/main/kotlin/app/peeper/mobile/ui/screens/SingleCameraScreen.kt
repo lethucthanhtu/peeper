@@ -41,12 +41,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.peeper.mobile.R
+import app.peeper.mobile.core.video.DecoderChoice
 import app.peeper.mobile.core.model.CameraUi
 import app.peeper.mobile.core.model.StringCatalog
 import app.peeper.mobile.ui.FakeData
 import app.peeper.mobile.ui.components.BackButton
 import app.peeper.mobile.ui.components.ScreenHeader
 import app.peeper.mobile.ui.components.StateLabel
+import app.peeper.mobile.ui.describe
 import app.peeper.mobile.ui.icons.PeeperIcons
 import app.peeper.mobile.ui.rememberCatalog
 import app.peeper.mobile.ui.theme.Hearth
@@ -62,7 +64,8 @@ private const val NUDGE_MS = 400L
 
 /**
  * One camera: main stream, snapshot button and, when the camera has PTZ, a direction pad and
- * zoom buttons. [video] draws the live picture into the box it is given.
+ * zoom buttons. [video] draws the live picture into the box it is given; [decoder], when a
+ * picture plays, is named under it.
  */
 @Composable
 fun SingleCameraScreen(
@@ -74,6 +77,7 @@ fun SingleCameraScreen(
     onPtzMove: (pan: Float, tilt: Float, zoom: Float) -> Unit,
     onPtzStop: () -> Unit,
     modifier: Modifier = Modifier,
+    decoder: DecoderChoice? = null,
     video: @Composable (Modifier) -> Unit = {},
 ) {
     val colors = Hearth.colors
@@ -95,6 +99,15 @@ fun SingleCameraScreen(
                     modifier = Modifier.padding(16.dp),
                 )
             }
+        }
+
+        if (camera.hasLive && decoder != null) {
+            Text(
+                stringResource(R.string.camera_decoder, decoder.describe()),
+                color = if (decoder.warn && decoder.fallback != null) colors.warn else colors.text2,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
 
         FilledTonalButton(
@@ -203,6 +216,7 @@ private fun SingleCameraPreview() {
             snapshotBusy = false,
             onPtzMove = { _, _, _ -> },
             onPtzStop = {},
+            decoder = DecoderChoice("c2.qti.avc.decoder", hardware = true, fallback = null, warn = false),
             video = { Box(it.background(Hearth.colors.surface3)) },
         )
     }

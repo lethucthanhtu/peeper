@@ -1,14 +1,19 @@
 package app.peeper.mobile.video
 
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import android.view.Surface
 import app.peeper.mobile.core.model.EndReason
 import app.peeper.mobile.core.video.AuQueue
 import app.peeper.mobile.core.video.Codec
+import app.peeper.mobile.core.video.CodecDescriptor
+import app.peeper.mobile.core.video.DecoderChoice
+import app.peeper.mobile.core.video.DecoderMode
 import app.peeper.mobile.core.video.EncodedAu
 import app.peeper.mobile.core.video.buildCsd
+import app.peeper.mobile.core.video.planDecoders
 import app.peeper.mobile.engine.toUi
 import uniffi.camdeck_mobile.AccessUnit
 import uniffi.camdeck_mobile.StreamEnd
@@ -19,8 +24,12 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Feeds the engine's Annex-B access units to a hardware decoder that renders straight to a
+ * Feeds the engine's Annex-B access units to a MediaCodec decoder that renders straight to a
  * [Surface]. One instance lives with one video view.
+ *
+ * Which decoder: the [DecoderMode] in [settings] is read at every [open]. The decoders are tried
+ * in the order [planDecoders] gives, and the one that starts is reported to [settings] so the UI
+ * can show it. A mode change takes effect at the next [open].
  *
  * Threading: the engine calls the [VideoSink] returned by [open] on its own threads. Those
  * callbacks only hand data to a bounded [AuQueue] and never wait for the codec, so the engine
@@ -32,7 +41,10 @@ import java.util.concurrent.atomic.AtomicReference
  * background; [close] releases the codec. Every [open] returns a fresh sink and calls from an
  * older one are ignored, so a stream that is still shutting down cannot disturb the next one.
  */
-class DecoderSink(private val onEnded: (EndReason) -> Unit) {
+class DecoderSink(
+    private val settings: DecoderSettings,
+    private val onEnded: (EndReason) -> Unit,
+) {
     private var current: Run? = null // guarded by this
 
     @Volatile private var surface: Surface? = null
@@ -69,6 +81,7 @@ class DecoderSink(private val onEnded: (EndReason) -> Unit) {
     }
 
     private inner class Run(private var previous: Run?) : Thread("peeper-decoder") {
+        private val mode = settings.mode.value
         val queue = AuQueue(QUEUE_CAPACITY)
         private val lock = Object()
         private val pendingFormat = AtomicReference<VideoFormat?>(null)
@@ -140,6 +153,7 @@ class DecoderSink(private val onEnded: (EndReason) -> Unit) {
                     if (wantFormat == null || wantSurface == null) {
                         // Nothing to decode with or render to: let go of the codec and wait.
                         codec.releaseQuietly()
+                        settings.report(this, null)
                         codec = null
                         codecFormat = null
                         codecSurface = null
@@ -149,11 +163,14 @@ class DecoderSink(private val onEnded: (EndReason) -> Unit) {
 
                     if (codec == null || wantFormat !== codecFormat || wantSurface !== codecSurface) {
                         codec.releaseQuietly()
-                        codec = createDecoder(wantFormat, wantSurface)
-                        if (codec == null) {
+                        val made = createDecoder(wantFormat, wantSurface, mode)
+                        if (made == null) {
+                            settings.report(this, null)
                             if (!cancelled) onEnded(EndReason.UNSUPPORTED)
                             return
                         }
+                        codec = made.first
+                        settings.report(this, made.second)
                         codecFormat = wantFormat
                         codecSurface = wantSurface
                         needKey = true // a fresh codec can only start on a key frame
@@ -169,6 +186,7 @@ class DecoderSink(private val onEnded: (EndReason) -> Unit) {
                 if (!cancelled) onEnded(EndReason.ERROR)
             } finally {
                 codec.releaseQuietly()
+                settings.report(this, null)
             }
         }
     }
@@ -216,30 +234,34 @@ class DecoderSink(private val onEnded: (EndReason) -> Unit) {
         return PumpResult(true, needKey)
     }
 
-    private fun createDecoder(format: VideoFormat, surface: Surface): MediaCodec? {
+    /** Starts the first decoder of the plan that configures, or returns null when none does. */
+    private fun createDecoder(format: VideoFormat, surface: Surface, mode: DecoderMode): Pair<MediaCodec, DecoderChoice>? {
         val codec = when (format.codec) {
             VideoCodec.H264 -> Codec.H264
             VideoCodec.H265 -> Codec.H265
         }
         val csd = buildCsd(codec, format.parameterSets) ?: return null
         val mime = if (codec == Codec.H264) MediaFormat.MIMETYPE_VIDEO_AVC else MediaFormat.MIMETYPE_VIDEO_HEVC
-        val media = MediaFormat.createVideoFormat(mime, format.width.toInt(), format.height.toInt()).apply {
-            setByteBuffer("csd-0", ByteBuffer.wrap(csd.csd0))
-            csd.csd1?.let { setByteBuffer("csd-1", ByteBuffer.wrap(it)) }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+        for (choice in planDecoders(mode, installedDecoders, mime)) {
+            // A new format per attempt: configure() reads the csd buffers.
+            val media = MediaFormat.createVideoFormat(mime, format.width.toInt(), format.height.toInt()).apply {
+                setByteBuffer("csd-0", ByteBuffer.wrap(csd.csd0))
+                csd.csd1?.let { setByteBuffer("csd-1", ByteBuffer.wrap(it)) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                }
+            }
+            var created: MediaCodec? = null
+            try {
+                created = MediaCodec.createByCodecName(choice.name)
+                created.configure(media, surface, null, 0)
+                created.start()
+                return created to choice
+            } catch (_: Exception) {
+                created.releaseQuietly()
             }
         }
-        var created: MediaCodec? = null
-        return try {
-            created = MediaCodec.createDecoderByType(mime)
-            created.configure(media, surface, null, 0)
-            created.start()
-            created
-        } catch (_: Exception) {
-            created.releaseQuietly()
-            null
-        }
+        return null
     }
 
     private fun MediaCodec?.releaseQuietly() {
@@ -255,6 +277,19 @@ class DecoderSink(private val onEnded: (EndReason) -> Unit) {
     }
 
     private companion object {
+        /** Every non-encoder of the phone's regular codec list, in the phone's own preference order. */
+        val installedDecoders: List<CodecDescriptor> by lazy {
+            val flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }.map { info ->
+                CodecDescriptor(
+                    name = info.name,
+                    mimeTypes = info.supportedTypes.toList(),
+                    hardwareAccelerated = if (flags) info.isHardwareAccelerated else null,
+                    softwareOnly = if (flags) info.isSoftwareOnly else null,
+                )
+            }
+        }
+
         /** Eight units is about a quarter of a second at 30 fps: enough to ride out a hiccup. */
         const val QUEUE_CAPACITY = 8
         const val IDLE_WAIT_MS = 100L
