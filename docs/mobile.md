@@ -290,6 +290,23 @@ TestFlight have accepted only builds made with the iOS 26 SDK (Xcode 26 or later
 There is no fastlane. The job uses `xcodebuild archive` and `xcodebuild -exportArchive` with a
 temporary keychain that is deleted at the end of the run.
 
+## Decoding
+
+Settings shows how video is decoded. See the
+[GPU decode spec](superpowers/specs/2026-12-08-gpu-decode-choice.md), decision 8.
+
+- **Android** has a choice: Settings > Video decoding > Auto, Hardware or Software. Auto and
+  Hardware use the phone's hardware decoder for the stream's codec when it has one. Software
+  uses a software-only decoder (`c2.android.*`, `OMX.google.*`). If the decoder you asked for
+  cannot open, Peeper uses the other kind so the picture keeps playing. Hardware and Software
+  then show a warning with the reason, and Auto says it quietly. The line under the choice
+  reads "Now: Hardware (decoder name)". It reads "Last played" when no camera is open, because
+  Settings has no picture of its own. Changing the choice restarts the picture you are
+  watching. The single-camera screen names the decoder under the picture.
+- **iOS** shows the decoder read-only: "Decoding: Hardware (system, VideoToolbox)". Peeper
+  draws video with `AVSampleBufferDisplayLayer`, and iOS picks the decoder itself. There is no
+  software option to offer, so there is no setting.
+
 ## Where Peeper keeps your data on a phone
 
 The engine keeps `config.toml` and logs in the app's private storage. Passwords, verification
@@ -319,6 +336,9 @@ Keychain, never to `config.toml` or a log. This is the same rule as on the deskt
 - The iOS app has not been built yet. No Mac was used to build or run it in wave 4, so the
   first run of `ios.yml` is the first real build. That includes the `macos-26` runner and the
   Xcode 26.6 path (the job fails with a clear message if the runner image has no such Xcode).
+- The decoder choice (Android) and the decoder row (iOS) are not built or run here. The Android
+  chooser has JVM unit tests in `core`; the `app` module needs the Rust `.so` and the uniffi
+  bindings, and the iOS change is unbuilt.
 - The signed jobs (`ios-signed`, `android-release`) were checked with `actionlint`, and the
   Android signing config with `gradlew signingReport`, but have not run with real keys.
 - Which JNA licence option the final Gradle dependencies use (ADR-0044 assumes Apache-2.0).
