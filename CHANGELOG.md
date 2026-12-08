@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.26] - 2026-12-08
+
 ### Fixed
 - Closing the **Accounts & bridges > Manage** window (and any other pop-up window) no longer minimises Peeper: focus now goes straight back to the main window.
 - Clicking a motion toast now opens that event (its recording at the event time, or its picture when the camera has no playback) instead of only switching to the camera. Toasts from before this version still just focus the camera.
