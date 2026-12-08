@@ -331,7 +331,13 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   and authentication key, and deletes the removed device's wrap and listing, in one commit. The
   app shows the new recovery code once, like **New recovery code**; the old code stops working,
   so the removed device, which knew the old recovery authentication key, cannot forge a recovery
-  wrap.
+  wrap. After a removal or **New recovery code** the card says the old code no longer works and
+  that the paper copy should be destroyed and any saved copy deleted.
+- **The new code is not lost.** Once the commit landed the old code is useless, so the new one is
+  shown even when saving the bundle on this PC fails (the stale local copy is dropped and the
+  next key check restores it from this device's wrap). A commit whose reply was lost counts as
+  landed when the directory already holds the new recovery recipient, whose key only this PC
+  knows.
   The last device cannot be removed; the user signs out instead.
 - **Sign-out** deletes this PC's keyring copy. The device key and id stay, so signing in again
   on a PC that is still listed unwraps its keyring again without a new approval. Removing the
@@ -368,8 +374,9 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   recovery code** (asks first).
 - **Devices changed.** Each device list after the first one is compared with the one before; a
   device that left or joined shows "Devices changed: X removed" (or added) above the list, with a
-  polite live region, until the user presses **Got it**. A removal the user did not make points to
-  the fork risk below.
+  polite live region, until the user presses **Got it**. It only shows changes the directory
+  reports, and the earlier list lives in memory for this run, so it does not detect a directory
+  that withholds a rotation (the fork risk below); it is a convenience, not a security control.
 - `SecretStoreKeys::load` tells "nothing saved" from "store failed"; a failure stops the key step
   and never starts a first setup. Copying the recovery code uses the clipboard helper that keeps
   it out of clipboard history; if that fails the app shows an error and does not fall back to a
@@ -390,11 +397,13 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   it holds, plus a key the removed device knows), and that device would follow the fork. The
   superset rule stops it from dropping or changing keys. Once a device has adopted the real
   rotation it refuses anything signed by the old `A`, also after signing out. Devices adopt on
-  every sync round, so the window is short, and the **Devices changed** notice shows a removal
-  the user did not make. Closing it fully would need a transparency log or an out-of-band check of
-  the epoch, which is out of scope for P1.
+  every sync round, so the window is short. The **Devices changed** notice does not help here:
+  the same server serves the device list, so a server that withholds the rotation also shows the
+  old list. Closing it fully would need a transparency log or an out-of-band check of the epoch,
+  which is out of scope for P1.
 - **The recovery authentication key** is known to every device until it is rotated. Removing a
-  device and **New recovery code** both rotate it.
+  device and **New recovery code** both rotate it, so a removed device learns nothing useful from
+  the old code; the user should still destroy the old paper copy.
 - **Lost pin.** A device whose secret store was wiped trusts the first approver or recovery again.
   A device signed out across two rotations needs a new approval.
 - **The recovery code is shown once.** If the app closes before **I saved it**, the code is
