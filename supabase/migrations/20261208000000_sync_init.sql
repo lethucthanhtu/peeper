@@ -5,7 +5,11 @@
 -- the confidentiality or integrity of keys.
 --
 -- Rules:
--- * Row level security is on for every table; a row belongs to `user_id = auth.uid()`.
+-- * Row level security is on for every table; a row belongs to `user_id = auth.uid()`. It is
+--   enabled, not forced: the table owner (the migration role, `postgres`) bypasses it, and that
+--   is on purpose. Clients never act as the owner; the only writes are the SECURITY DEFINER
+--   functions below, which run as the owner and scope every statement to `auth.uid()` themselves.
+--   Forcing RLS would only make those functions need write policies that clients must not get.
 -- * `authenticated` can only SELECT its own rows. Every write goes through a SECURITY DEFINER
 --   function below with an empty, pinned search_path that acts only on `auth.uid()`.
 -- * `anon` gets nothing here. Supabase Auth needs no grant from this schema.
@@ -13,7 +17,8 @@
 --   `account_epoch`, checks the expected epoch, applies everything in one transaction and bumps
 --   the epoch.
 -- * Errors use PostgREST's PTxyz codes so the HTTP status is xyz:
---   PT404 not found, PT409 conflict, PT429 rate limited, PT401 not signed in, PT400 bad input.
+--   PT404 not found, PT409 conflict, PT429 rate limited, PT401 not signed in, PT400 bad input,
+--   PT413 the account's record quota is full.
 --
 -- The contract is the same as `camdeck_sync::memory::MemoryDirectory`; see docs/sync-backend.md.
 
@@ -27,7 +32,7 @@ revoke all on schema sync_private from anon, authenticated;
 
 create table sync_private.rate_events (
     user_id uuid not null references auth.users (id) on delete cascade,
-    kind text not null check (kind in ('pair', 'recovery')),
+    kind text not null check (kind in ('pair', 'recovery', 'commit', 'records')),
     at timestamptz not null default now()
 );
 create index rate_events_user_kind_at on sync_private.rate_events (user_id, kind, at);
@@ -166,7 +171,10 @@ create table public.wrapped_keyrings (
     device_id uuid not null,
     -- The epoch is inside the wrap.
     wrapped bytea not null check (pg_catalog.octet_length(wrapped) between 1 and 65536),
-    primary key (user_id, device_id)
+    primary key (user_id, device_id),
+    -- A wrap belongs to a listed device and goes with it.
+    foreign key (user_id, device_id) references public.devices (user_id, device_id)
+        on delete cascade
 );
 
 create table public.recovery (
@@ -241,7 +249,8 @@ create policy records_own on public.records
 --                   clear its pairing request
 --   remove          device id or null: delete the device, its wrap and its pairing request;
 --                   PT404 when there is no such device
---   wraps           [{"device_id","wrapped"}]: each replaces that device's wrap
+--   wraps           [{"device_id","wrapped"}]: each replaces that device's wrap; PT404 when the
+--                   device is not listed after `remove` and `add`
 --   recovery        {"recipient","wrapped"} or null: replace the recovery recipient and wrap
 --
 -- Returns the new epoch. All or nothing.
@@ -265,7 +274,11 @@ declare
     add_id uuid;
     wrap jsonb;
     wrap_id uuid;
+    -- Directory writes per user per hour. Normal use is a handful (setup, approvals, removals,
+    -- new recovery codes); the cap only stops a runaway or hostile client.
+    max_commits_per_hour constant integer := 60;
 begin
+    perform sync_private.take_rate(uid, 'commit', max_commits_per_hour);
     if expected_epoch is null or expected_epoch < 0 then
         raise exception 'bad expected_epoch' using errcode = 'PT400';
     end if;
@@ -322,6 +335,12 @@ begin
             raise exception 'bad wraps' using errcode = 'PT400';
         end if;
         wrap_id := sync_private.json_uuid(wrap -> 'device_id', 'wraps.device_id');
+        -- Same rule as MemoryDirectory: a wrap needs a listed device (the foreign key would
+        -- also refuse it, but as a 409 the client would retry).
+        if not exists (select 1 from public.devices d
+                       where d.user_id = uid and d.device_id = wrap_id) then
+            raise exception 'no such device' using errcode = 'PT404';
+        end if;
         insert into public.wrapped_keyrings (user_id, device_id, wrapped)
             values (uid, wrap_id, sync_private.json_bytea(wrap -> 'wrapped', 'wraps.wrapped'))
             on conflict (user_id, device_id) do update set wrapped = excluded.wrapped;
@@ -524,6 +543,15 @@ $$;
 -- A row is written only when its hlc sorts after the stored one (last writer wins; the client
 -- makes hlc a fixed-width, lexicographically ordered string). Returns how many rows were
 -- written; older or equal rows are skipped, not errors.
+--
+-- The hlc must have the ADR-0051 form `<13-digit unix ms>-<6-digit counter>-<device uuid>`
+-- (lower-case hex) and its time may be at most 24 hours ahead of the server clock, the same
+-- bound clients use when they adopt a remote hlc. Otherwise PT400 and nothing is written. This
+-- stops a client (or a stolen session) from writing a row, a tombstone above all, that no
+-- honest device could ever overwrite.
+--
+-- Calls are rate limited, and the account's rows and envelope bytes are capped (PT413 when a
+-- call would go over; the whole call is undone). The caps are the constants below.
 -- ---------------------------------------------------------------------------------------------
 
 create function public.put_records(records jsonb)
@@ -539,7 +567,19 @@ declare
     n integer;
     rec_deleted boolean;
     rec_envelope bytea;
+    rec_hlc text;
+    rows_held bigint;
+    bytes_held bigint;
+    -- Calls per user per hour: a full first upload of 100-row batches fits many times over.
+    max_calls_per_hour constant integer := 600;
+    -- Rows (live and tombstones) and envelope bytes one account may hold. Peeper syncs cameras
+    -- and settings, a few hundred rows of a few KiB each; this leaves ample room.
+    max_rows constant bigint := 10000;
+    max_bytes constant bigint := 32 * 1024 * 1024;
+    -- How far ahead of the server clock an hlc may be, in milliseconds (24 hours).
+    max_ahead_ms constant bigint := 24 * 60 * 60 * 1000;
 begin
+    perform sync_private.take_rate(uid, 'records', max_calls_per_hour);
     if records is null or pg_catalog.jsonb_typeof(records) <> 'array'
         or pg_catalog.jsonb_array_length(records) > 100 then
         raise exception 'bad records' using errcode = 'PT400';
@@ -548,6 +588,14 @@ begin
         if pg_catalog.jsonb_typeof(rec) <> 'object'
             or rec ->> 'kind' is null or rec ->> 'hlc' is null then
             raise exception 'bad record' using errcode = 'PT400';
+        end if;
+        rec_hlc := rec ->> 'hlc';
+        if rec_hlc !~ '^[0-9]{13}-[0-9]{6}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+            raise exception 'bad record.hlc' using errcode = 'PT400';
+        end if;
+        if pg_catalog.left(rec_hlc, 13)::bigint
+            > (extract(epoch from pg_catalog.now()) * 1000)::bigint + max_ahead_ms then
+            raise exception 'record.hlc is too far ahead' using errcode = 'PT400';
         end if;
         rec_deleted := coalesce((rec ->> 'deleted')::boolean, false);
         if rec_deleted and (rec -> 'envelope' is null
@@ -558,7 +606,7 @@ begin
         end if;
         insert into public.records as r (user_id, record_id, kind, hlc, deleted, envelope)
             values (uid, sync_private.json_uuid(rec -> 'record_id', 'record.record_id'),
-                    rec ->> 'kind', rec ->> 'hlc', rec_deleted, rec_envelope)
+                    rec ->> 'kind', rec_hlc, rec_deleted, rec_envelope)
             on conflict (user_id, record_id) do update
                 set kind = excluded.kind, hlc = excluded.hlc,
                     deleted = excluded.deleted, envelope = excluded.envelope
@@ -566,6 +614,13 @@ begin
         get diagnostics n = row_count;
         written := written + n;
     end loop;
+    select pg_catalog.count(*), coalesce(pg_catalog.sum(pg_catalog.octet_length(r.envelope)), 0)
+        into rows_held, bytes_held
+        from public.records r
+        where r.user_id = uid;
+    if rows_held > max_rows or bytes_held > max_bytes then
+        raise exception 'record quota full' using errcode = 'PT413';
+    end if;
     return written;
 end;
 $$;

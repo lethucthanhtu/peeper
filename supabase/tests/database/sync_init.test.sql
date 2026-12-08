@@ -3,7 +3,7 @@
 
 begin;
 
-select plan(65);
+select plan(78);
 
 -- Two users. Inserted as the owner; the tests then act as each user through the JWT claims.
 insert into auth.users (id, aud, role, email)
@@ -120,6 +120,16 @@ select throws_ok(
                                                      'name', 'X', 'public_key', 'zz'),
                               null, '[]'::jsonb, null) $$,
     'PT400', null, 'a bad public key encoding is refused');
+
+select throws_ok(
+    $$ select public."commit"(1, null, null,
+                              jsonb_build_array(jsonb_build_object(
+                                  'device_id', 'a0000000-0000-4000-8000-0000000000fe',
+                                  'wrapped', '\x' || repeat('aa', 40))),
+                              null) $$,
+    'PT404', null, 'a wrap for a device that is not listed is refused');
+select is((select count(*) from public.wrapped_keyrings), 1::bigint,
+    'the refused wrap is not stored');
 
 select is(
     public."commit"(
@@ -291,43 +301,135 @@ select throws_ok($$ select * from public.read_recovery() $$, 'PT429', null,
     'the twenty-first recovery read in an hour is limited');
 
 -- ---------------------------------------------------------------------------------------------
--- Records (as A)
+-- Records (as A). An hlc is `<13-digit unix ms>-<6-digit counter>-<device uuid>`.
 -- ---------------------------------------------------------------------------------------------
 
 select is(
     public.put_records(jsonb_build_array(jsonb_build_object(
         'record_id', 'b0000000-0000-4000-8000-000000000001', 'kind', 'camera',
-        'hlc', '0000000000001-0000-a', 'deleted', false, 'envelope', '\x' || repeat('ee', 50)))),
+        'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000002',
+        'deleted', false, 'envelope', '\x' || repeat('ee', 50)))),
     1,
     'a new record is written');
 select is(
     public.put_records(jsonb_build_array(jsonb_build_object(
         'record_id', 'b0000000-0000-4000-8000-000000000001', 'kind', 'camera',
-        'hlc', '0000000000000-0000-a', 'deleted', false, 'envelope', '\x' || repeat('ef', 50)))),
+        'hlc', '1700000000000-000000-a0000000-0000-4000-8000-000000000002',
+        'deleted', false, 'envelope', '\x' || repeat('ef', 50)))),
     0,
     'an older record is skipped');
 select is(
     public.put_records(jsonb_build_array(jsonb_build_object(
         'record_id', 'b0000000-0000-4000-8000-000000000001', 'kind', 'camera',
-        'hlc', '0000000000002-0000-a', 'deleted', true))),
+        'hlc', '1700000000002-000000-a0000000-0000-4000-8000-000000000002', 'deleted', true))),
     1,
     'a newer tombstone replaces it');
 select is((select deleted from public.records), true, 'the tombstone is stored');
 select throws_ok(
     $$ select public.put_records(jsonb_build_array(jsonb_build_object(
            'record_id', 'b0000000-0000-4000-8000-000000000002', 'kind', 'camera',
-           'hlc', '0000000000001-0000-a', 'deleted', false))) $$,
+           'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000002',
+           'deleted', false))) $$,
     'PT400', null, 'a live record needs an envelope');
 select throws_ok($$ insert into public.records (user_id, record_id, kind, hlc)
                     values ('11111111-1111-4111-8111-111111111111',
                             'b0000000-0000-4000-8000-000000000003', 'camera', 'x') $$,
     '42501', null, 'records are not written directly');
 
+-- The hlc form is checked.
+select throws_ok(
+    $$ select public.put_records(jsonb_build_array(jsonb_build_object(
+           'record_id', 'b0000000-0000-4000-8000-000000000004', 'kind', 'camera',
+           'hlc', 'zzzzzzzzzzzzz', 'deleted', true))) $$,
+    'PT400', null, 'an hlc of the wrong form is refused');
+select throws_ok(
+    $$ select public.put_records(jsonb_build_array(jsonb_build_object(
+           'record_id', 'b0000000-0000-4000-8000-000000000004', 'kind', 'camera',
+           'hlc', '1700000000002-000000-A0000000-0000-4000-8000-000000000002', 'deleted', true))) $$,
+    'PT400', null, 'an hlc with upper-case hex is refused');
+
+-- At most 24 hours ahead of the server clock; a far-future tombstone cannot be planted.
+select throws_ok(
+    format($$ select public.put_records(jsonb_build_array(jsonb_build_object(
+                  'record_id', 'b0000000-0000-4000-8000-000000000001', 'kind', 'camera',
+                  'hlc', '%s-000000-a0000000-0000-4000-8000-000000000002', 'deleted', true))) $$,
+           lpad(((extract(epoch from now()) * 1000)::bigint + 25 * 3600 * 1000)::text, 13, '0')),
+    'PT400', null, 'a tombstone more than 24 hours ahead is refused');
+select is((select hlc from public.records where record_id = 'b0000000-0000-4000-8000-000000000001'),
+    '1700000000002-000000-a0000000-0000-4000-8000-000000000002',
+    'the refused tombstone changed nothing');
+select is(
+    public.put_records(jsonb_build_array(jsonb_build_object(
+        'record_id', 'b0000000-0000-4000-8000-000000000001', 'kind', 'camera',
+        'hlc', lpad(((extract(epoch from now()) * 1000)::bigint + 23 * 3600 * 1000)::text, 13, '0')
+               || '-000000-a0000000-0000-4000-8000-000000000002',
+        'deleted', false, 'envelope', '\x' || repeat('ee', 50)))),
+    1,
+    'an hlc 23 hours ahead is still taken');
+
 reset role;
 
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
 select is((select count(*) from public.records), 0::bigint, 'B sees no record of A');
+reset role;
+
+-- ---------------------------------------------------------------------------------------------
+-- Quotas and write rate limits (as B). Rows are seeded as the owner.
+-- ---------------------------------------------------------------------------------------------
+
+-- Row cap: 10000 rows held, one more is over.
+insert into public.records (user_id, record_id, kind, hlc, deleted)
+select '22222222-2222-4222-8222-222222222222', gen_random_uuid(), 'camera',
+       '1700000000000-000000-a0000000-0000-4000-8000-000000000009', true
+from generate_series(1, 10000);
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+select throws_ok(
+    $$ select public.put_records(jsonb_build_array(jsonb_build_object(
+           'record_id', 'c0000000-0000-4000-8000-000000000001', 'kind', 'camera',
+           'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000009', 'deleted', true))) $$,
+    'PT413', null, 'a write past the row cap is refused');
+select is((select count(*) from public.records), 10000::bigint, 'the refused write left nothing');
+-- Overwriting a held row does not grow the account, so it still works at the cap.
+select is(
+    public.put_records(jsonb_build_array(jsonb_build_object(
+        'record_id', (select record_id from public.records limit 1), 'kind', 'camera',
+        'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000009', 'deleted', true))),
+    1,
+    'an update at the row cap is taken');
+reset role;
+
+-- Byte cap: 128 envelopes of 256 KiB are exactly 32 MiB; one more byte is over.
+delete from public.records where user_id = '22222222-2222-4222-8222-222222222222';
+insert into public.records (user_id, record_id, kind, hlc, deleted, envelope)
+select '22222222-2222-4222-8222-222222222222', gen_random_uuid(), 'camera',
+       '1700000000000-000000-a0000000-0000-4000-8000-000000000009', false,
+       decode(repeat('ab', 262144), 'hex')
+from generate_series(1, 128);
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+select throws_ok(
+    $$ select public.put_records(jsonb_build_array(jsonb_build_object(
+           'record_id', 'c0000000-0000-4000-8000-000000000002', 'kind', 'camera',
+           'hlc', '1700000000001-000000-a0000000-0000-4000-8000-000000000009',
+           'deleted', false, 'envelope', '\x01'))) $$,
+    'PT413', null, 'a write past the byte cap is refused');
+reset role;
+
+-- Write rates: 600 put_records calls and 60 commits per hour.
+insert into sync_private.rate_events (user_id, kind)
+select '22222222-2222-4222-8222-222222222222', k
+from (values ('records', 600), ('commit', 60)) as caps (k, n), generate_series(1, caps.n);
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+select throws_ok($$ select public.put_records('[]'::jsonb) $$, 'PT429', null,
+    'put_records past its hourly limit is limited');
+select throws_ok($$ select public."commit"(0, null, null, '[]'::jsonb, null) $$, 'PT429', null,
+    'commit past its hourly limit is limited');
 reset role;
 
 select * from finish();

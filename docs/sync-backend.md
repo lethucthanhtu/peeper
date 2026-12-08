@@ -54,11 +54,16 @@ an empty path, act only on `auth.uid()`, and refuse an anonymous caller. `authen
 everything in one transaction or nothing: `remove` deletes the device, its wrap and its pairing
 request; `add` inserts or replaces the device and clears its pairing request; each wrap replaces
 that device's wrap; `recovery` replaces the recovery recipient and wrap. Then the epoch goes up by
-one.
+one. A wrap must be for a device that is listed once the commit applies (`wrapped_keyrings` has a
+foreign key to `devices`); a wrap for any other device is refused with 404.
 
 `put_records` writes a row only when its `hlc` sorts after the stored one (last writer wins;
 `hlc` is a fixed-width string that sorts in time order). Older or equal rows are skipped, not
 errors. A tombstone (`deleted: true`) may leave `envelope` out.
+
+`hlc` must be `<13-digit unix ms>-<6-digit counter>-<device uuid>` (lower-case hex), and its time
+may be at most 24 hours ahead of the server clock. Anything else is refused with 400, so nobody
+can plant a row or tombstone that honest devices could never overwrite.
 
 ### Errors
 
@@ -68,8 +73,9 @@ Functions raise PostgREST's `PTxyz` codes, which become HTTP status `xyz`:
 |---|---|---|
 | 409 | epoch moved, or a single-use field (`respond`, `reveal`) is already set, or `reveal` before `respond` | `DirError::Conflict` |
 | 400 | malformed argument (bad UUID, bad `\x` hex, too many items) | `DirError::Network` |
-| 404 | unknown device to remove, or no live pairing request | `DirError::NotFound` |
-| 429 | more than 10 pairing requests in an hour, or too many recovery reads | `DirError::Limited` |
+| 404 | unknown device to remove, a wrap for a device that is not listed, or no live pairing request | `DirError::NotFound` |
+| 413 | `put_records` would take the account past its row or byte quota | `DirError::Network` |
+| 429 | an hourly write or read limit is used up (see Limits) | `DirError::Limited` |
 | 401 | missing or expired token | the client refreshes the session once and retries; then `Network` and the user signs in again |
 | 403 | refused by a grant or policy | `DirError::Network` |
 
@@ -79,6 +85,11 @@ Functions raise PostgREST's `PTxyz` codes, which become HTTP status `xyz`:
 - `respond_pairing` and `reveal_pairing` set their fields once; `reveal_pairing` before
   `respond_pairing` is refused.
 - `read_recovery` answers at most 20 times per account per rolling hour.
+- `commit` runs at most 60 times and `put_records` at most 600 times per account per rolling hour.
+- One account holds at most 10,000 record rows (live rows and tombstones) and 32 MiB of envelope
+  bytes. A write that would go past either is refused whole with 413; overwriting a row that is
+  already held still works at the cap.
+- The limits are constants at the top of each function in the migration.
 
 ## Auth (Supabase Auth, `/auth/v1/...`)
 
