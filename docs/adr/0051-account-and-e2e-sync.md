@@ -499,6 +499,15 @@ creates the Supabase project and the Google client by hand; the steps are in
 - **Backend:** Supabase (Auth + Postgres + Row Level Security), Free plan. The schema is
   `supabase/migrations/20261208000000_sync_init.sql`. The request contract between it and the
   client is `docs/sync-backend.md`. Plain REST is enough, so no Supabase SDK is linked.
+- **Own project preferred, shared project allowed:** a Supabase project of its own for Peeper is
+  the preferred setup. A project that already serves another app may be shared when Peeper uses
+  only its own schemas and touches nothing else: every Peeper table and function lives in the
+  schema `peeper`, and its private helpers live in `peeper_private` (not exposed through the Data
+  API). Peeper creates nothing in `public`. The client selects the schema with the PostgREST
+  profile headers: `Accept-Profile: peeper` on `GET` and `HEAD`, and `Content-Profile: peeper` on
+  `POST`, `PATCH`, `DELETE` and RPC calls to `/rest/v1/...`. The auth endpoints `/auth/v1/...`
+  take no profile header. A shared project adds the threat notes below; the steps are in
+  `docs/sync-setup.md`.
 - **Sign-in:** Google only, through Supabase Auth, in the system browser with PKCE. Why Google
   only: it needs no passwords and no e-mail delivery (the built-in Supabase mail sender is meant
   for the project team only, so e-mail codes would need a paid SMTP service), the user already
@@ -594,7 +603,8 @@ ADR-0061. Vietnamese strings exist too.
   in the live check that the wildcard port is accepted (`docs/sync-setup.md`).
 - **Row Level Security.** Every table lets a user `select` only their own rows
   (`user_id = auth.uid()`). `authenticated` has no `insert`, `update` or `delete` grant. Every
-  write goes through a `SECURITY DEFINER` function with `search_path` pinned to an empty path that
+  write goes through a `SECURITY DEFINER` function (in `peeper`, using helpers in
+  `peeper_private`) with `search_path` pinned to an empty path that
   acts only on `auth.uid()` and refuses an anonymous caller. RLS is enabled but not forced: the
   table owner (`postgres`) bypasses it, and only the `SECURITY DEFINER` functions run as owner,
   each scoped to `auth.uid()`. Those functions also rate-limit writes, cap each user's rows and
@@ -604,7 +614,23 @@ ADR-0061. Vietnamese strings exist too.
   `kind`, `hlc` and `deleted` of a record. It is trusted for availability and the device list, never for confidentiality or
   integrity (the limits of the key model above still apply).
 - **The anon key is public.** Anyone can read it from the binary. It grants nothing without a
-  user JWT, and the JWT grants only the user's own rows.
+  user JWT, and the JWT grants only the user's own rows. In a shared project the anon key is
+  public for the other app too, so sharing it adds no secret to protect.
+- **Shared project: data is isolated per schema.** Peeper's tables sit in `peeper` with Row Level
+  Security, and the other app's tables sit in its own schemas. A user JWT reaches only the rows
+  that the policies of the schema in the request profile allow, so neither app's policies grant
+  access to the other's tables. Peeper adds only `peeper` to the exposed schemas of the Data API
+  and never `peeper_private`.
+- **Shared project: Supabase Auth is shared.** Users, providers and the redirect allow-list belong
+  to the project, not to an app. Supabase automatically links identities that have the same
+  verified e-mail address. If the owner of the other app signs in to Peeper with a Google account
+  whose e-mail matches their account in the other app, the Google sign-in can land on the same
+  `auth.users` row. The Peeper access and refresh tokens are then also valid for the other app's
+  API, because both apps trust the same project JWT secret. Mitigations: sign in to Peeper with a
+  Google account whose e-mail differs from the other app's owner account, or have the other app
+  also check the sign-in provider in its own checks (for example `app_metadata.provider` or the
+  `amr` claim of the JWT). Enabling Google and adding the loopback redirect must not remove the
+  providers and redirect entries that the other app uses.
 - **Google never sees Peeper data, and Peeper never sees the Google password.** Peeper receives a
   Supabase session, not a Google token.
 
