@@ -1,42 +1,77 @@
 //! Account key management: which device holds the keyring, how a new device gets it, and how the
 //! account is recovered. Pure logic over two seams, so it runs against in-memory doubles in tests.
 //!
-//! - [`KeyDirectory`] is the server side. It sees public keys, pairing requests and wrapped
-//!   (encrypted) keyrings, never a plain key. It is trusted for availability and for the device
-//!   list, not for confidentiality.
+//! - [`KeyDirectory`] is the server side. It sees public keys, pairing commitments and wrapped
+//!   (encrypted, sender-authenticated) bundles, never a plain key. It is trusted for availability
+//!   and for the device list, not for confidentiality or integrity of keys.
 //! - [`LocalKeyStore`] is this device's secret store (Credential Manager, Android Keystore, iOS
-//!   Keychain). It holds the device secret key and the account keyring.
+//!   Keychain). It holds the device secret key, the account bundle and a few public pins.
+//!
+//! # The bundle
+//!
+//! What devices share is a *bundle*: the generation epoch, the account signing key `A` (an X25519
+//! key that authenticates rotations), the recovery authentication key, and the [`Keyring`]. Each
+//! wrap carries the bundle in its payload and the epoch in its authenticated header; the epoch
+//! inside must equal the one in the header.
+//!
+//! # Epoch and compare-and-swap
+//!
+//! The directory keeps an account epoch. Every write is one [`KeyDirectory::commit`] that names
+//! the epoch the writer read; the directory refuses it with `Conflict` if another write came
+//! first, and otherwise applies all of it and bumps the epoch. A rotation makes a bundle whose
+//! epoch is the new directory epoch. A device adopts a wrapped bundle only if its epoch is newer
+//! than the one it holds, it is sent by the bundle's account key `A`, and its keyring keeps every
+//! key the device already has. So the directory can neither forge, replay nor shrink a keyring.
 //!
 //! # Flows
 //!
-//! - First device: [`KeyService::first_setup`] makes the keyring, wraps it for this device and for
+//! - First device: [`KeyService::first_setup`] makes the bundle, wraps it for this device and for
 //!   a fresh recovery code, and returns the code once.
-//! - New device: [`KeyService::request_approval`] posts its public key and returns a short pairing
-//!   code. The user compares it with the code [`KeyService::pending`] shows on an old device, then
-//!   calls [`KeyService::approve`], which wraps the keyring for the new device. The new device
-//!   picks the wrap up in [`KeyService::state`].
+//! - New device: [`KeyService::request_approval`] posts its public key and a commitment to a fresh
+//!   nonce. An old device's [`KeyService::pending`] answers with its own public key and nonce; the
+//!   new device then pins that answer and reveals its nonce. Both now show the same
+//!   [`pairing_sas`] code, which commits to both public keys and both nonces. After the user
+//!   compares them, [`KeyService::approve`] wraps the bundle for the new device, signed with the
+//!   approver's device key. The new device accepts it in [`KeyService::state`] only from the pinned
+//!   approver.
 //! - No old device left: [`KeyService::recover`] with the recovery code.
-//! - Removing a device: [`KeyService::remove_device`] rotates the keyring and re-wraps it for
-//!   every remaining device and the recovery recipient. The removed device keeps only old keys.
+//! - Removing a device: [`KeyService::remove_device`] rotates the keyring and the account key and
+//!   re-wraps for every remaining device and the recovery recipient in one commit. The removed
+//!   device keeps only old keys.
 //!
-//! Call [`KeyService::state`] on start and on every sync round: it also picks up a keyring that
+//! Call [`KeyService::state`] on start and on every sync round: it also picks up a bundle that
 //! another device rotated. [`KeyService::keyring`] is local and makes no network call.
 
 use zeroize::Zeroizing;
 
 use crate::device::{
-    DevicePublic, DeviceSecret, WrappedKeyring, pairing_code, unwrap_with, wrap_for,
+    DevicePublic, DeviceSecret, WrapAuth, WrapCheck, WrappedKeyring, open_from, pair_commit,
+    pairing_sas, seal_to,
 };
 use crate::error::CryptoError;
 use crate::keyring::Keyring;
 use crate::recovery::{
     KdfParams, RecoveryCode, RecoveryRecipient, recovery_secret, recovery_setup,
 };
+use crate::util::random_bytes;
 
 /// Name under which the device secret key is kept in the [`LocalKeyStore`].
 pub const DEVICE_SECRET_NAME: &str = "sync/device-key";
-/// Name under which the account keyring is kept in the [`LocalKeyStore`].
+/// Name under which the account bundle (epoch, account key, recovery auth key, keyring) is kept.
 pub const KEYRING_NAME: &str = "sync/keyring";
+/// Public pin of the newest bundle this device has held: its account key, its epoch and the key
+/// that signed the wrap it came in. Survives sign-out, so a rolled-back or forged wrap cannot be
+/// restored afterwards.
+pub const ACCOUNT_PIN_NAME: &str = "sync/account-pin";
+/// The new device's pairing nonce while it waits for approval.
+pub const PAIR_NONCE_NAME: &str = "sync/pair-nonce";
+/// The approver the new device pinned (public key and nonce) before revealing its nonce.
+pub const PAIR_APPROVER_NAME: &str = "sync/pair-approver";
+/// Prefix of the approver's nonce per pending device.
+const PAIR_RESPONSE_PREFIX: &str = "sync/pair-resp/";
+
+const BUNDLE_VERSION: u8 = 1;
+const BUNDLE_HEADER_LEN: usize = 1 + 8 + 32 + 32;
 
 /// Stable id of one device in the account (chosen by the app, for example a random UUID).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -47,19 +82,56 @@ pub struct DeviceId(pub String);
 pub struct DeviceInfo {
     /// Stable id.
     pub id: DeviceId,
-    /// Name the user gave it, shown in the device list.
+    /// Name the user gave it, shown in the device list. Untrusted: sanitize before showing.
     pub name: String,
     /// The device's X25519 public key.
     pub public: DevicePublic,
 }
 
-/// A device waiting for approval.
+/// An approving device's answer to a pairing request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairResponse {
+    /// The device that answered.
+    pub approver: DeviceId,
+    /// Its public key; the new device accepts the wrapped bundle only from this key.
+    pub public: DevicePublic,
+    /// Its fresh nonce.
+    pub nonce: [u8; 16],
+}
+
+/// A pairing request as the directory stores it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalRequest {
     /// The device that asked.
     pub device: DeviceInfo,
-    /// Its pairing code (`ABCD-EFGH`). [`KeyService::pending`] recomputes it from the public key.
-    pub code: String,
+    /// [`pair_commit`] of the new device's nonce.
+    pub commit: [u8; 32],
+    /// The approver's answer, set once.
+    pub response: Option<PairResponse>,
+    /// The new device's nonce, revealed once after the response.
+    pub reveal: Option<[u8; 16]>,
+}
+
+/// A pending device as [`KeyService::pending`] shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingApproval {
+    /// The device that asked.
+    pub device: DeviceInfo,
+    /// The code to compare with the new device, once both nonces are known.
+    pub code: Option<String>,
+}
+
+/// One atomic change to the directory. See [`KeyDirectory::commit`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Commit {
+    /// Register (or replace) a device and clear its pending request.
+    pub add: Option<DeviceInfo>,
+    /// Remove a device, its wrap and its pending request. Unknown is `NotFound`.
+    pub remove: Option<DeviceId>,
+    /// Wrapped bundles to store, replacing any previous wrap of that device.
+    pub wraps: Vec<(DeviceId, WrappedKeyring)>,
+    /// Replace the recovery recipient and its wrap.
+    pub recovery: Option<(RecoveryRecipient, WrappedKeyring)>,
 }
 
 /// Directory failures.
@@ -68,41 +140,55 @@ pub enum DirError {
     /// The directory could not be reached.
     #[error("key directory unreachable")]
     Network,
-    /// The device or request does not exist.
+    /// The device or request does not exist (or the request expired).
     #[error("not found in the key directory")]
     NotFound,
+    /// Another write came first (epoch moved), or a single-use field was already set.
+    #[error("the key directory changed; try again")]
+    Conflict,
+    /// Too many pairing requests; try later.
+    #[error("too many requests to the key directory")]
+    Limited,
 }
 
 /// The server side of key management.
+///
+/// Contract for a backend (see ADR-0051):
+/// - `commit` is all or nothing and compare-and-swap on the epoch.
+/// - A pairing request lives at most 10 minutes; expired requests are not listed and answer
+///   `NotFound`. `respond` and `reveal` are single use (`Conflict` when already set), and `reveal`
+///   before `respond` is `Conflict`. At most 10 requests per account per hour (`Limited`).
 pub trait KeyDirectory: Send + Sync {
+    /// The account epoch; 0 before the first commit.
+    fn epoch(&self) -> Result<u64, DirError>;
     /// All approved devices.
     fn devices(&self) -> Result<Vec<DeviceInfo>, DirError>;
-    /// Register an approved device (replaces one with the same id) and clear its pending request.
-    fn add_device(&self, d: DeviceInfo) -> Result<(), DirError>;
-    /// Remove a device, its wrapped keyring and its pending request.
-    fn remove_device(&self, id: &DeviceId) -> Result<(), DirError>;
-    /// Ask for approval.
-    fn request_approval(&self, d: DeviceInfo) -> Result<(), DirError>;
-    /// Devices waiting for approval.
-    fn pending(&self) -> Result<Vec<ApprovalRequest>, DirError>;
-    /// Drop a pending request.
-    fn deny(&self, id: &DeviceId) -> Result<(), DirError>;
-    /// Store the keyring wrapped for a device; replaces the previous one.
-    fn put_wrapped(&self, to: &DeviceId, w: WrappedKeyring) -> Result<(), DirError>;
-    /// The keyring wrapped for a device, if any.
+    /// The bundle wrapped for a device, if any.
     fn wrapped_for(&self, id: &DeviceId) -> Result<Option<WrappedKeyring>, DirError>;
-    /// The recovery recipient and the keyring wrapped for it, if any.
+    /// The recovery recipient and the bundle wrapped for it, if any.
     fn recovery(&self) -> Result<Option<(RecoveryRecipient, WrappedKeyring)>, DirError>;
-    /// Replace the recovery recipient. Replacing makes the previous recovery code useless.
-    fn set_recovery(&self, r: RecoveryRecipient, w: WrappedKeyring) -> Result<(), DirError>;
     /// True once any device or recovery wrap exists.
     fn has_account_key(&self) -> Result<bool, DirError>;
+    /// Apply `c` if the epoch is still `expected`, bump the epoch and return the new one;
+    /// otherwise `Conflict` and nothing changes.
+    fn commit(&self, expected: u64, c: Commit) -> Result<u64, DirError>;
+    /// Ask for approval with a commitment to a fresh nonce; replaces this device's request.
+    fn request_approval(&self, d: DeviceInfo, commit: [u8; 32]) -> Result<(), DirError>;
+    /// Live pairing requests.
+    fn pending(&self) -> Result<Vec<ApprovalRequest>, DirError>;
+    /// Store an approver's answer (single use).
+    fn respond(&self, id: &DeviceId, r: PairResponse) -> Result<(), DirError>;
+    /// Store the new device's revealed nonce (single use, after a response).
+    fn reveal(&self, id: &DeviceId, nonce: [u8; 16]) -> Result<(), DirError>;
+    /// Drop a pending request.
+    fn deny(&self, id: &DeviceId) -> Result<(), DirError>;
 }
 
 /// This device's secret store.
 pub trait LocalKeyStore: Send + Sync {
-    /// The bytes saved under `name`, if any.
-    fn load(&self, name: &str) -> Option<Zeroizing<Vec<u8>>>;
+    /// The bytes saved under `name`: `Ok(None)` if there are none, `Err` if the store failed (a
+    /// failure must never be read as "nothing saved").
+    fn load(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, KeyError>;
     /// Save bytes under `name`, replacing any previous value.
     fn save(&self, name: &str, bytes: &[u8]) -> Result<(), KeyError>;
     /// Delete `name`; a missing entry is not an error.
@@ -116,10 +202,10 @@ pub enum KeyState {
     Ready,
     /// The account has no key yet: run [`KeyService::first_setup`].
     NeedsSetup,
-    /// This device asked for approval and shows this code.
+    /// This device asked for approval.
     AwaitingApproval {
-        /// The pairing code to compare on the approving device.
-        code: String,
+        /// The code to compare on the approving device, once an old device answered.
+        code: Option<String>,
     },
     /// The account has a key but this device has none and has not asked: approve or recover.
     Locked,
@@ -146,6 +232,108 @@ pub enum KeyError {
     /// The account (or this device) already has a key.
     #[error("the account already has a key")]
     AlreadySetUp,
+    /// The pairing code cannot be shown yet (the new device has not revealed its nonce).
+    #[error("pairing is not ready")]
+    PairingNotReady,
+    /// The directory served an older key state than this device has seen.
+    #[error("the key directory went back in time")]
+    Rollback,
+}
+
+/// What every device of the account shares. Never leaves a device unwrapped.
+struct Bundle {
+    epoch: u64,
+    account: DeviceSecret,
+    rec_auth: Zeroizing<[u8; 32]>,
+    ring: Keyring,
+}
+
+impl Bundle {
+    fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let ring = self.ring.to_bytes();
+        let mut out = Zeroizing::new(Vec::with_capacity(BUNDLE_HEADER_LEN + ring.len()));
+        out.push(BUNDLE_VERSION);
+        out.extend_from_slice(&self.epoch.to_be_bytes());
+        out.extend_from_slice(&*self.account.to_bytes());
+        out.extend_from_slice(&*self.rec_auth);
+        out.extend_from_slice(&ring);
+        out
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Bundle, CryptoError> {
+        let Some(&version) = bytes.first() else {
+            return Err(CryptoError::BadFormat);
+        };
+        if version != BUNDLE_VERSION {
+            return Err(CryptoError::UnsupportedVersion(version));
+        }
+        if bytes.len() <= BUNDLE_HEADER_LEN {
+            return Err(CryptoError::BadFormat);
+        }
+        let mut epoch = [0u8; 8];
+        epoch.copy_from_slice(&bytes[1..9]);
+        let mut rec_auth = Zeroizing::new([0u8; 32]);
+        rec_auth.copy_from_slice(&bytes[41..73]);
+        Ok(Bundle {
+            epoch: u64::from_be_bytes(epoch),
+            account: DeviceSecret::from_bytes(&bytes[9..41])?,
+            rec_auth,
+            ring: Keyring::from_bytes(&bytes[BUNDLE_HEADER_LEN..])?,
+        })
+    }
+
+    /// The successor for a rotation committed at `dir_epoch`: new keyring key, new account key.
+    fn rotated(&self, dir_epoch: u64, rec_auth: Zeroizing<[u8; 32]>) -> Result<Bundle, KeyError> {
+        let mut ring = self.ring.clone();
+        ring.rotate()?;
+        Ok(Bundle {
+            epoch: dir_epoch.checked_add(1).ok_or(KeyError::Rollback)?,
+            account: DeviceSecret::generate()?,
+            rec_auth,
+            ring,
+        })
+    }
+}
+
+/// What a device remembers about the newest bundle it held.
+struct Pin {
+    account: DevicePublic,
+    epoch: u64,
+    signer: DevicePublic,
+}
+
+fn device_context(id: &DeviceId) -> Vec<u8> {
+    let mut c = b"device:".to_vec();
+    c.extend_from_slice(id.0.as_bytes());
+    c
+}
+
+fn recovery_context(r: &RecoveryRecipient) -> Vec<u8> {
+    let mut c = b"recovery:".to_vec();
+    c.extend_from_slice(&r.to_bytes());
+    c
+}
+
+fn response_name(id: &DeviceId) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(id.0.as_bytes());
+    let mut name = String::from(PAIR_RESPONSE_PREFIX);
+    for b in &digest[..8] {
+        name.push_str(&format!("{b:02x}"));
+    }
+    name
+}
+
+fn array<const N: usize>(bytes: &[u8]) -> Option<[u8; N]> {
+    bytes.try_into().ok()
+}
+
+/// Ignore `Conflict` (a single-use field another call already set).
+fn tolerate_conflict(r: Result<(), DirError>) -> Result<(), DirError> {
+    match r {
+        Err(DirError::Conflict) => Ok(()),
+        other => other,
+    }
 }
 
 /// Key management for one device.
@@ -173,7 +361,7 @@ impl<'a> KeyService<'a> {
     }
 
     fn existing_secret(&self) -> Result<Option<DeviceSecret>, KeyError> {
-        match self.store.load(DEVICE_SECRET_NAME) {
+        match self.store.load(DEVICE_SECRET_NAME)? {
             Some(bytes) => Ok(Some(DeviceSecret::from_bytes(&bytes)?)),
             None => Ok(None),
         }
@@ -196,200 +384,528 @@ impl<'a> KeyService<'a> {
         }
     }
 
-    fn local_keyring(&self) -> Result<Option<Keyring>, KeyError> {
-        match self.store.load(KEYRING_NAME) {
-            Some(bytes) => Ok(Some(Keyring::from_bytes(&bytes)?)),
+    fn bundle(&self) -> Result<Option<Bundle>, KeyError> {
+        match self.store.load(KEYRING_NAME)? {
+            Some(bytes) => Ok(Some(Bundle::from_bytes(&bytes)?)),
             None => Ok(None),
         }
     }
 
-    fn save_keyring(&self, ring: &Keyring) -> Result<(), KeyError> {
-        self.store.save(KEYRING_NAME, &ring.to_bytes())
-    }
-
-    /// Adopt a keyring another device rotated for us. Best effort: failures keep the local one,
-    /// and an older keyring (a rolled-back directory) is ignored.
-    fn refresh(&self, local: &Keyring) {
-        let Ok(Some(secret)) = self.existing_secret() else {
-            return;
-        };
-        let Ok(Some(wrapped)) = self.dir.wrapped_for(&self.me) else {
-            return;
-        };
-        let Ok(ring) = unwrap_with(&secret, &wrapped) else {
-            return;
-        };
-        if ring.current_id() > local.current_id() {
-            let _ = self.save_keyring(&ring);
+    /// Save the bundle, then pin its account key, its epoch and `signer`, the key that signed the
+    /// wrap waiting for this device (the pin only moves forward).
+    fn save_bundle(&self, bundle: &Bundle, signer: &DevicePublic) -> Result<(), KeyError> {
+        self.store.save(KEYRING_NAME, &bundle.to_bytes())?;
+        if self.pin()?.is_none_or(|p| p.epoch <= bundle.epoch) {
+            let mut pin = bundle.account.public().0.to_vec();
+            pin.extend_from_slice(&bundle.epoch.to_be_bytes());
+            pin.extend_from_slice(&signer.0);
+            self.store.save(ACCOUNT_PIN_NAME, &pin)?;
         }
+        Ok(())
     }
 
-    /// Where this device stands. Also adopts a keyring waiting for this device (approval or
-    /// rotation).
+    /// The pin, if this device ever held a bundle.
+    fn pin(&self) -> Result<Option<Pin>, KeyError> {
+        let Some(bytes) = self.store.load(ACCOUNT_PIN_NAME)? else {
+            return Ok(None);
+        };
+        let (Some(account), Some(epoch), Some(signer)) = (
+            bytes.get(..32).and_then(array::<32>),
+            bytes.get(32..40).and_then(array::<8>),
+            bytes.get(40..).and_then(array::<32>),
+        ) else {
+            return Err(CryptoError::BadFormat.into());
+        };
+        Ok(Some(Pin {
+            account: DevicePublic(account),
+            epoch: u64::from_be_bytes(epoch),
+            signer: DevicePublic(signer),
+        }))
+    }
+
+    /// Open a wrapped bundle and check that its inner epoch matches the authenticated header.
+    fn open_bundle(
+        &self,
+        secret: &DeviceSecret,
+        wrapped: &WrappedKeyring,
+        check: WrapCheck<'_>,
+        context: &[u8],
+    ) -> Result<Bundle, KeyError> {
+        let opened = open_from(secret, wrapped, check, context)?;
+        let bundle = Bundle::from_bytes(&opened.payload)?;
+        if bundle.epoch != opened.epoch {
+            return Err(CryptoError::BadFormat.into());
+        }
+        Ok(bundle)
+    }
+
+    fn seal_for(
+        &self,
+        public: &DevicePublic,
+        id: &DeviceId,
+        sender: &DeviceSecret,
+        bundle: &Bundle,
+    ) -> Result<WrappedKeyring, KeyError> {
+        Ok(seal_to(
+            public,
+            WrapAuth::Device(sender),
+            bundle.epoch,
+            &device_context(id),
+            &bundle.to_bytes(),
+        )?)
+    }
+
+    fn seal_for_recovery(
+        &self,
+        recipient: &RecoveryRecipient,
+        bundle: &Bundle,
+    ) -> Result<WrappedKeyring, KeyError> {
+        Ok(seal_to(
+            &recipient.public,
+            WrapAuth::Psk(&bundle.rec_auth),
+            bundle.epoch,
+            &recovery_context(recipient),
+            &bundle.to_bytes(),
+        )?)
+    }
+
+    /// Adopt a newer bundle another device rotated for us: it must come from the account key we
+    /// hold (or ourselves), be newer, and keep every key we have. Anything else keeps the local
+    /// bundle. Directory errors propagate.
+    fn refresh(&self, local: Bundle) -> Result<Bundle, KeyError> {
+        let Some(secret) = self.existing_secret()? else {
+            return Ok(local);
+        };
+        let Some(wrapped) = self.dir.wrapped_for(&self.me)? else {
+            return Ok(local);
+        };
+        let allowed = [local.account.public(), secret.public()];
+        let Ok(next) = self.open_bundle(
+            &secret,
+            &wrapped,
+            WrapCheck::Devices(&allowed),
+            &device_context(&self.me),
+        ) else {
+            return Ok(local);
+        };
+        if next.epoch <= local.epoch || !next.ring.retains(&local.ring) {
+            return Ok(local);
+        }
+        self.save_bundle(&next, &local.account.public())?;
+        Ok(next)
+    }
+
+    /// The directory epoch (read first, for the compare-and-swap) and the refreshed bundle.
+    fn current(&self) -> Result<(u64, Bundle), KeyError> {
+        let local = self.bundle()?.ok_or(KeyError::NotReady)?;
+        let epoch = self.dir.epoch()?;
+        let bundle = self.refresh(local)?;
+        if epoch < bundle.epoch {
+            return Err(KeyError::Rollback);
+        }
+        Ok((epoch, bundle))
+    }
+
+    /// Where this device stands. Also adopts a bundle waiting for this device (approval or
+    /// rotation) and moves pairing forward.
     pub fn state(&self) -> Result<KeyState, KeyError> {
-        if let Some(local) = self.local_keyring()? {
-            self.refresh(&local);
+        if let Some(local) = self.bundle()? {
+            // Best effort: a Ready device keeps working offline.
+            let _ = self.refresh(local);
             return Ok(KeyState::Ready);
         }
         let secret = self.existing_secret()?;
         if let Some(secret) = &secret
-            && let Some(wrapped) = self.dir.wrapped_for(&self.me)?
+            && self.restore(secret)?
         {
-            let ring = unwrap_with(secret, &wrapped)?;
-            self.dir.add_device(self.info(secret))?;
-            self.save_keyring(&ring)?;
             return Ok(KeyState::Ready);
         }
         if !self.dir.has_account_key()? {
             return Ok(KeyState::NeedsSetup);
         }
         if let Some(secret) = &secret
-            && self.dir.pending()?.iter().any(|r| r.device.id == self.me)
+            && let Some(code) = self.pairing(secret)?
         {
-            return Ok(KeyState::AwaitingApproval {
-                code: pairing_code(&secret.public()),
-            });
+            return Ok(KeyState::AwaitingApproval { code });
         }
         Ok(KeyState::Locked)
     }
 
+    /// Take the wrap waiting for this device, if one opens from a sender we trust: ourselves, the
+    /// approver we pinned while pairing, or the account key or wrap signer we held before signing
+    /// out (one rotation behind at most).
+    fn restore(&self, secret: &DeviceSecret) -> Result<bool, KeyError> {
+        let Some(wrapped) = self.dir.wrapped_for(&self.me)? else {
+            return Ok(false);
+        };
+        let pin = self.pin()?;
+        let mut allowed = vec![secret.public()];
+        if let Some((public, _)) = self.approver_pin()? {
+            allowed.push(public);
+        }
+        if let Some(p) = &pin {
+            allowed.push(p.account);
+            allowed.push(p.signer);
+        }
+        let Ok(opened) = open_from(
+            secret,
+            &wrapped,
+            WrapCheck::Devices(&allowed),
+            &device_context(&self.me),
+        ) else {
+            return Ok(false);
+        };
+        let Ok(bundle) = Bundle::from_bytes(&opened.payload) else {
+            return Ok(false);
+        };
+        if bundle.epoch != opened.epoch || pin.is_some_and(|p| bundle.epoch < p.epoch) {
+            return Ok(false);
+        }
+        let signer = opened.sender.ok_or(CryptoError::UntrustedSender)?;
+        self.save_bundle(&bundle, &signer)?;
+        self.store.delete(PAIR_NONCE_NAME);
+        self.store.delete(PAIR_APPROVER_NAME);
+        Ok(true)
+    }
+
+    fn approver_pin(&self) -> Result<Option<(DevicePublic, [u8; 16])>, KeyError> {
+        let Some(bytes) = self.store.load(PAIR_APPROVER_NAME)? else {
+            return Ok(None);
+        };
+        match (
+            bytes.get(..32).and_then(array::<32>),
+            bytes.get(32..).and_then(array::<16>),
+        ) {
+            (Some(public), Some(nonce)) => Ok(Some((DevicePublic(public), nonce))),
+            _ => Err(CryptoError::BadFormat.into()),
+        }
+    }
+
+    /// The new device's side of pairing. `None` if there is no live request of ours; `Some(code)`
+    /// otherwise, where the code is known once an approver answered. The approver is pinned before
+    /// the nonce is revealed, so the directory cannot swap it afterwards.
+    fn pairing(&self, secret: &DeviceSecret) -> Result<Option<Option<String>>, KeyError> {
+        let Some(nonce) = self.store.load(PAIR_NONCE_NAME)? else {
+            return Ok(None);
+        };
+        let nonce = array::<16>(&nonce).ok_or(CryptoError::BadFormat)?;
+        let Some(request) = self
+            .dir
+            .pending()?
+            .into_iter()
+            .find(|r| r.device.id == self.me && r.commit == pair_commit(&nonce))
+        else {
+            return Ok(None);
+        };
+        let approver = match self.approver_pin()? {
+            Some(pinned) => Some(pinned),
+            None => match &request.response {
+                Some(r) => {
+                    let mut pin = r.public.0.to_vec();
+                    pin.extend_from_slice(&r.nonce);
+                    self.store.save(PAIR_APPROVER_NAME, &pin)?;
+                    Some((r.public, r.nonce))
+                }
+                None => None,
+            },
+        };
+        let Some((public, approver_nonce)) = approver else {
+            return Ok(Some(None));
+        };
+        if request.reveal.is_none() {
+            tolerate_conflict(self.dir.reveal(&self.me, nonce))?;
+        }
+        Ok(Some(Some(pairing_sas(
+            &public,
+            &secret.public(),
+            &nonce,
+            &approver_nonce,
+        ))))
+    }
+
     /// Create the account key on the first device and return the recovery code, to be shown once.
     ///
-    /// Order is chosen so that a failure half way heals: all crypto first, then the directory
-    /// writes (device, own wrap, recovery), then the local save. If the recovery write or the
-    /// local save fails, [`KeyService::state`] still reaches `Ready` and
-    /// [`KeyService::regenerate_recovery`] issues a code.
+    /// All crypto first, then one commit (device, own wrap, recovery), then the local save. If the
+    /// local save fails, [`KeyService::state`] restores the bundle from the own wrap and
+    /// [`KeyService::regenerate_recovery`] issues a new code. A failing local store is an error,
+    /// never "nothing saved", so setup never runs over an existing key.
     pub fn first_setup(&self, params: KdfParams) -> Result<RecoveryCode, KeyError> {
-        if self.local_keyring()?.is_some() || self.dir.has_account_key()? {
+        if self.bundle()?.is_some() || self.dir.has_account_key()? {
             return Err(KeyError::AlreadySetUp);
         }
+        params.validate()?;
+        let epoch = self.dir.epoch()?;
         let secret = self.secret()?;
-        let ring = Keyring::generate()?;
         let code = RecoveryCode::generate()?;
-        let recipient = recovery_setup(&code, 1, params)?;
-        let own = wrap_for(&secret.public(), &ring)?;
-        let for_recovery = wrap_for(&recipient.public, &ring)?;
-        self.dir.add_device(self.info(&secret))?;
-        self.dir.put_wrapped(&self.me, own)?;
-        self.dir.set_recovery(recipient, for_recovery)?;
-        self.save_keyring(&ring)?;
+        let (recipient, rec_auth) = recovery_setup(&code, 1, params)?;
+        let bundle = Bundle {
+            epoch: epoch.checked_add(1).ok_or(KeyError::Rollback)?,
+            account: DeviceSecret::generate()?,
+            rec_auth,
+            ring: Keyring::generate()?,
+        };
+        let own = self.seal_for(&secret.public(), &self.me, &secret, &bundle)?;
+        let for_recovery = self.seal_for_recovery(&recipient, &bundle)?;
+        self.dir.commit(
+            epoch,
+            Commit {
+                add: Some(self.info(&secret)),
+                remove: None,
+                wraps: vec![(self.me.clone(), own)],
+                recovery: Some((recipient, for_recovery)),
+            },
+        )?;
+        self.save_bundle(&bundle, &secret.public())?;
         Ok(code)
     }
 
-    /// Ask an old device for the key. Returns the pairing code to show on this device.
-    pub fn request_approval(&self) -> Result<String, KeyError> {
-        if self.local_keyring()?.is_some() {
+    /// Ask an old device for the key: post this device's public key and a commitment to a fresh
+    /// nonce. The code to compare appears in [`KeyService::state`] once an old device answered.
+    pub fn request_approval(&self) -> Result<(), KeyError> {
+        if self.bundle()?.is_some() {
             return Err(KeyError::AlreadySetUp);
         }
         let secret = self.secret()?;
-        self.dir.request_approval(self.info(&secret))?;
-        Ok(pairing_code(&secret.public()))
+        let nonce = random_bytes::<16>()?;
+        self.store.save(PAIR_NONCE_NAME, &*nonce)?;
+        self.store.delete(PAIR_APPROVER_NAME);
+        self.dir
+            .request_approval(self.info(&secret), pair_commit(&nonce))?;
+        Ok(())
     }
 
-    /// Devices waiting for approval. The code of each is recomputed from its public key, so a
-    /// directory cannot show a code that differs from what the new device displays.
-    pub fn pending(&self) -> Result<Vec<ApprovalRequest>, KeyError> {
-        self.keyring()?;
-        Ok(self
-            .dir
-            .pending()?
-            .into_iter()
-            .map(|r| ApprovalRequest {
-                code: pairing_code(&r.device.public),
-                device: r.device,
-            })
-            .collect())
+    /// This approver's nonce for a request, created and answered once per commitment.
+    fn answer(
+        &self,
+        secret: &DeviceSecret,
+        request: &ApprovalRequest,
+    ) -> Result<Option<[u8; 16]>, KeyError> {
+        let name = response_name(&request.device.id);
+        let stored = self.store.load(&name)?;
+        let stored = stored.as_deref().and_then(|b| {
+            let commit = b.get(..32).and_then(array::<32>)?;
+            let nonce = b.get(32..).and_then(array::<16>)?;
+            (commit == request.commit).then_some(nonce)
+        });
+        if request.response.is_none() {
+            let nonce = match stored {
+                Some(nonce) => nonce,
+                None => {
+                    let nonce = *random_bytes::<16>()?;
+                    let mut entry = request.commit.to_vec();
+                    entry.extend_from_slice(&nonce);
+                    self.store.save(&name, &entry)?;
+                    nonce
+                }
+            };
+            tolerate_conflict(self.dir.respond(
+                &request.device.id,
+                PairResponse {
+                    approver: self.me.clone(),
+                    public: secret.public(),
+                    nonce,
+                },
+            ))?;
+            return Ok(None);
+        }
+        Ok(stored)
     }
 
-    /// Approve a pending device after the user confirmed its code: wrap the keyring for it and
-    /// add it.
+    /// The pairing code for a request this device answered, once the new device revealed a nonce
+    /// that matches its commitment.
+    fn code_for(
+        &self,
+        secret: &DeviceSecret,
+        request: &ApprovalRequest,
+    ) -> Result<Option<String>, KeyError> {
+        let Some(mine) = self.answer(secret, request)? else {
+            return Ok(None);
+        };
+        let ours = request.response.as_ref().is_some_and(|r| {
+            r.approver == self.me && r.public == secret.public() && r.nonce == mine
+        });
+        Ok(match request.reveal {
+            Some(nonce) if ours && pair_commit(&nonce) == request.commit => Some(pairing_sas(
+                &secret.public(),
+                &request.device.public,
+                &nonce,
+                &mine,
+            )),
+            _ => None,
+        })
+    }
+
+    /// Devices waiting for approval, answering new requests on the way. A code is shown only when
+    /// it binds this device's key and nonce, the new device's key and its revealed nonce.
+    pub fn pending(&self) -> Result<Vec<PendingApproval>, KeyError> {
+        self.bundle()?.ok_or(KeyError::NotReady)?;
+        let secret = self.existing_secret()?.ok_or(KeyError::NotReady)?;
+        let mut out = Vec::new();
+        for request in self.dir.pending()? {
+            let code = self.code_for(&secret, &request)?;
+            out.push(PendingApproval {
+                device: request.device,
+                code,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Approve a pending device after the user confirmed its code: wrap the bundle for it, signed
+    /// with this device's key, and add it in one commit. `PairingNotReady` if no code can be
+    /// shown for it yet.
     pub fn approve(&self, request: &DeviceId) -> Result<(), KeyError> {
-        let ring = self.keyring()?;
-        let device = self
+        let (epoch, bundle) = self.current()?;
+        let secret = self.existing_secret()?.ok_or(KeyError::NotReady)?;
+        let pending = self
             .dir
             .pending()?
             .into_iter()
-            .map(|r| r.device)
-            .find(|d| &d.id == request)
+            .find(|r| &r.device.id == request)
             .ok_or(DirError::NotFound)?;
-        let wrapped = wrap_for(&device.public, &ring)?;
-        self.dir.add_device(device)?;
-        self.dir.put_wrapped(request, wrapped)?;
+        if self.code_for(&secret, &pending)?.is_none() {
+            return Err(KeyError::PairingNotReady);
+        }
+        let wrapped = self.seal_for(&pending.device.public, request, &secret, &bundle)?;
+        self.dir.commit(
+            epoch,
+            Commit {
+                add: Some(pending.device),
+                remove: None,
+                wraps: vec![(request.clone(), wrapped)],
+                recovery: None,
+            },
+        )?;
+        self.store.delete(&response_name(request));
         Ok(())
     }
 
     /// Refuse a pending device.
     pub fn deny(&self, request: &DeviceId) -> Result<(), KeyError> {
-        self.keyring()?;
+        self.bundle()?.ok_or(KeyError::NotReady)?;
         self.dir.deny(request)?;
+        self.store.delete(&response_name(request));
         Ok(())
     }
 
-    /// Recover the account on this device with the recovery code. Does not rotate the key.
+    /// Recover the account on this device with the recovery code. Does not rotate the key. The
+    /// recovery wrap is authenticated by the code's key and carries its epoch; one older than what
+    /// this device has seen is `Rollback`.
     pub fn recover(&self, code: &RecoveryCode) -> Result<(), KeyError> {
         let (recipient, wrapped) = self.dir.recovery()?.ok_or(DirError::NotFound)?;
-        let secret = recovery_secret(code, &recipient)?;
-        let ring = unwrap_with(&secret, &wrapped)?;
+        let (rsecret, rec_auth) = recovery_secret(code, &recipient)?;
+        let bundle = self.open_bundle(
+            &rsecret,
+            &wrapped,
+            WrapCheck::Psk(&rec_auth),
+            &recovery_context(&recipient),
+        )?;
+        if *bundle.rec_auth != *rec_auth {
+            return Err(CryptoError::WrongKey.into());
+        }
+        if self.pin()?.is_some_and(|p| bundle.epoch < p.epoch) {
+            return Err(KeyError::Rollback);
+        }
+        let epoch = self.dir.epoch()?;
+        if epoch < bundle.epoch {
+            return Err(KeyError::Rollback);
+        }
         let own = self.secret()?;
-        let for_me = wrap_for(&own.public(), &ring)?;
-        self.dir.add_device(self.info(&own))?;
-        self.dir.put_wrapped(&self.me, for_me)?;
-        self.save_keyring(&ring)?;
+        let for_me = self.seal_for(&own.public(), &self.me, &own, &bundle)?;
+        self.dir.commit(
+            epoch,
+            Commit {
+                add: Some(self.info(&own)),
+                remove: None,
+                wraps: vec![(self.me.clone(), for_me)],
+                recovery: None,
+            },
+        )?;
+        self.save_bundle(&bundle, &own.public())?;
         Ok(())
     }
 
-    /// Remove a device and rotate the account key so it cannot read data sealed from now on. The
-    /// new keyring is wrapped for every remaining device and for the recovery recipient.
+    /// Wrap `next` for `devices` (signed by the current account key) and, if given, the recovery
+    /// recipient (authenticated by `next`'s recovery key).
+    fn rotation(
+        &self,
+        current: &Bundle,
+        next: &Bundle,
+        devices: &[DeviceInfo],
+        recovery: Option<&RecoveryRecipient>,
+    ) -> Result<Commit, KeyError> {
+        let mut wraps = Vec::with_capacity(devices.len());
+        for device in devices {
+            wraps.push((
+                device.id.clone(),
+                self.seal_for(&device.public, &device.id, &current.account, next)?,
+            ));
+        }
+        let recovery = match recovery {
+            Some(r) => Some((r.clone(), self.seal_for_recovery(r, next)?)),
+            None => None,
+        };
+        Ok(Commit {
+            add: None,
+            remove: None,
+            wraps,
+            recovery,
+        })
+    }
+
+    /// Remove a device and rotate the keyring and account key so it cannot read data sealed from
+    /// now on, in one commit: the device goes away and every remaining device and the recovery
+    /// recipient get the new bundle together, or nothing changes (`Conflict` means retry).
     /// Removing the only device is refused with `LastDevice`. Removing this device signs it out.
     pub fn remove_device(&self, id: &DeviceId) -> Result<(), KeyError> {
-        let mut next = self.keyring()?;
+        let (epoch, bundle) = self.current()?;
         let devices = self.dir.devices()?;
         if !devices.iter().any(|d| &d.id == id) {
             return Err(DirError::NotFound.into());
         }
-        let remaining: Vec<&DeviceInfo> = devices.iter().filter(|d| &d.id != id).collect();
+        let remaining: Vec<DeviceInfo> = devices.into_iter().filter(|d| &d.id != id).collect();
         if remaining.is_empty() {
             return Err(KeyError::LastDevice);
         }
-        next.rotate()?;
-        for device in remaining {
-            self.dir
-                .put_wrapped(&device.id, wrap_for(&device.public, &next)?)?;
-        }
-        if let Some((recipient, _)) = self.dir.recovery()? {
-            let wrapped = wrap_for(&recipient.public, &next)?;
-            self.dir.set_recovery(recipient, wrapped)?;
-        }
-        self.dir.remove_device(id)?;
+        let next = bundle.rotated(epoch, bundle.rec_auth.clone())?;
+        let recipient = self.dir.recovery()?.map(|(r, _)| r);
+        let mut commit = self.rotation(&bundle, &next, &remaining, recipient.as_ref())?;
+        commit.remove = Some(id.clone());
+        self.dir.commit(epoch, commit)?;
         if *id == self.me {
             self.forget_local();
         } else {
-            self.save_keyring(&next)?;
+            self.save_bundle(&next, &bundle.account.public())?;
         }
         Ok(())
     }
 
-    /// Make a new recovery code. It replaces the old recipient, so the old code stops working.
+    /// Make a new recovery code. It replaces the old recipient and rotates the keyring and the
+    /// account key, so the old code and a stale copy of its wrap give no current key.
     pub fn regenerate_recovery(&self, params: KdfParams) -> Result<RecoveryCode, KeyError> {
-        let ring = self.keyring()?;
+        let (epoch, bundle) = self.current()?;
+        params.validate()?;
         let id = match self.dir.recovery()? {
             Some((old, _)) => old.id.wrapping_add(1),
             None => 1,
         };
         let code = RecoveryCode::generate()?;
-        let recipient = recovery_setup(&code, id, params)?;
-        let wrapped = wrap_for(&recipient.public, &ring)?;
-        self.dir.set_recovery(recipient, wrapped)?;
+        let (recipient, rec_auth) = recovery_setup(&code, id, params)?;
+        let next = bundle.rotated(epoch, rec_auth)?;
+        let devices = self.dir.devices()?;
+        let commit = self.rotation(&bundle, &next, &devices, Some(&recipient))?;
+        self.dir.commit(epoch, commit)?;
+        self.save_bundle(&next, &bundle.account.public())?;
         Ok(code)
     }
 
     /// The account keyring from the local store. No network call; `NotReady` if there is none.
     pub fn keyring(&self) -> Result<Keyring, KeyError> {
-        self.local_keyring()?.ok_or(KeyError::NotReady)
+        Ok(self.bundle()?.ok_or(KeyError::NotReady)?.ring)
     }
 
-    /// Sign out: delete the local keyring and keep the device secret. If the directory still holds
-    /// a wrap for this device, the next [`KeyService::state`] restores it.
+    /// Sign out: delete the local bundle and keep the device secret and the account pin. If the
+    /// directory still holds a wrap for this device, the next [`KeyService::state`] restores it.
     pub fn forget_local(&self) {
         self.store.delete(KEYRING_NAME);
     }
@@ -411,18 +927,6 @@ mod tests {
         DeviceId(s.into())
     }
 
-    /// Account with device "a" set up; returns the recovery code.
-    fn setup_a(a: &KeyService) -> RecoveryCode {
-        a.first_setup(KdfParams::FLOOR).unwrap()
-    }
-
-    /// Approve device "b" from "a".
-    fn pair(a: &KeyService, b: &KeyService) {
-        b.request_approval().unwrap();
-        a.approve(&id("b")).unwrap();
-        assert_eq!(b.state().unwrap(), KeyState::Ready);
-    }
-
     fn three() -> (
         MemoryDirectory,
         MemoryKeyStore,
@@ -435,6 +939,57 @@ mod tests {
             MemoryKeyStore::new(),
             MemoryKeyStore::new(),
         )
+    }
+
+    /// Account with device "a" set up; returns the recovery code.
+    fn setup_a(a: &KeyService) -> RecoveryCode {
+        a.first_setup(KdfParams::FLOOR).unwrap()
+    }
+
+    fn code_on(a: &KeyService, of: &DeviceId) -> Option<String> {
+        a.pending()
+            .unwrap()
+            .into_iter()
+            .find(|p| &p.device.id == of)
+            .and_then(|p| p.code)
+    }
+
+    fn awaiting(b: &KeyService) -> Option<String> {
+        match b.state().unwrap() {
+            KeyState::AwaitingApproval { code } => code,
+            other => panic!("expected AwaitingApproval, got {other:?}"),
+        }
+    }
+
+    /// The full pairing dance: request, answer, pin and reveal, compare, approve.
+    fn pair(a: &KeyService, b: &KeyService) {
+        b.request_approval().unwrap();
+        assert_eq!(awaiting(b), None);
+        assert_eq!(code_on(a, &b.me), None);
+        let on_b = awaiting(b).unwrap();
+        assert_eq!(code_on(a, &b.me), Some(on_b));
+        a.approve(&b.me).unwrap();
+        assert_eq!(b.state().unwrap(), KeyState::Ready);
+    }
+
+    fn bundle_of(store: &MemoryKeyStore) -> Bundle {
+        Bundle::from_bytes(&store.load(KEYRING_NAME).unwrap().unwrap()).unwrap()
+    }
+
+    fn secret_of(store: &MemoryKeyStore) -> DeviceSecret {
+        DeviceSecret::from_bytes(&store.load(DEVICE_SECRET_NAME).unwrap().unwrap()).unwrap()
+    }
+
+    /// A wrap for device `to` as anyone holding `sender` could make it.
+    fn forge(sender: &DeviceSecret, to: &DevicePublic, to_id: &str, b: &Bundle) -> WrappedKeyring {
+        seal_to(
+            to,
+            WrapAuth::Device(sender),
+            b.epoch,
+            &device_context(&id(to_id)),
+            &b.to_bytes(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -460,8 +1015,10 @@ mod tests {
         assert_eq!(dir.devices().unwrap().len(), 1);
         assert!(dir.wrapped_for(&id("a")).unwrap().is_some());
         assert!(dir.recovery().unwrap().is_some());
-        assert!(store.load(KEYRING_NAME).is_some());
-        assert!(store.load(DEVICE_SECRET_NAME).is_some());
+        assert_eq!(dir.epoch().unwrap(), 1);
+        assert_eq!(bundle_of(&store).epoch, 1);
+        assert!(store.load(ACCOUNT_PIN_NAME).unwrap().is_some());
+        assert!(store.load(DEVICE_SECRET_NAME).unwrap().is_some());
         assert_eq!(a.keyring().unwrap().current_id(), KeyId(1));
     }
 
@@ -497,7 +1054,18 @@ mod tests {
         );
         assert!(!dir.has_account_key().unwrap());
         assert!(dir.devices().unwrap().is_empty());
-        assert!(store.load(KEYRING_NAME).is_none());
+        assert!(store.load(KEYRING_NAME).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_failing_store_load_never_starts_first_setup() {
+        let (dir, store) = (MemoryDirectory::new(), MemoryKeyStore::new());
+        let a = svc(&dir, &store, "a");
+        store.fail_load(true);
+        assert_eq!(a.state().err(), Some(KeyError::Store));
+        assert_eq!(a.first_setup(KdfParams::FLOOR).err(), Some(KeyError::Store));
+        assert!(!dir.has_account_key().unwrap());
+        assert_eq!(dir.epoch().unwrap(), 0);
     }
 
     #[test]
@@ -506,21 +1074,13 @@ mod tests {
         let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
         setup_a(&a);
         assert_eq!(b.state().unwrap(), KeyState::Locked);
-        let shown_on_b = b.request_approval().unwrap();
-        assert_eq!(
-            b.state().unwrap(),
-            KeyState::AwaitingApproval {
-                code: shown_on_b.clone()
-            }
-        );
-        let pending = a.pending().unwrap();
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].device.id, id("b"));
-        assert_eq!(pending[0].code, shown_on_b);
-        a.approve(&id("b")).unwrap();
+        pair(&a, &b);
         assert!(a.pending().unwrap().is_empty());
-        assert_eq!(b.state().unwrap(), KeyState::Ready);
         assert_eq!(dir.devices().unwrap().len(), 2);
+        // Pairing state is cleaned up on both sides.
+        assert!(store_b.load(PAIR_NONCE_NAME).unwrap().is_none());
+        assert!(store_b.load(PAIR_APPROVER_NAME).unwrap().is_none());
+        assert!(store_a.load(&response_name(&id("b"))).unwrap().is_none());
         let from_a = a.keyring().unwrap().seal(AAD, b"from a").unwrap();
         let from_b = b.keyring().unwrap().seal(AAD, b"from b").unwrap();
         assert_eq!(b.keyring().unwrap().open(AAD, &from_a).unwrap(), b"from a");
@@ -528,13 +1088,76 @@ mod tests {
     }
 
     #[test]
-    fn pending_recomputes_the_code_from_the_public_key() {
+    fn a_swapped_device_key_shows_a_different_code() {
+        // The directory replaces the new device's key with its own (it could grind any key it
+        // likes): the code commits to both keys and both nonces, so the user sees a mismatch.
         let (dir, store_a, store_b, _) = three();
         let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
         setup_a(&a);
-        let honest = b.request_approval().unwrap();
-        dir.forge_pending_code(&id("b"), "ZZZZ-ZZZZ");
-        assert_eq!(a.pending().unwrap()[0].code, honest);
+        b.request_approval().unwrap();
+        let attacker = DeviceSecret::generate().unwrap().public();
+        dir.tamper_pending(&id("b"), |r| r.device.public = attacker);
+        assert_eq!(code_on(&a, &id("b")), None);
+        let on_b = awaiting(&b).unwrap();
+        let on_a = code_on(&a, &id("b")).unwrap();
+        assert_ne!(on_a, on_b);
+    }
+
+    #[test]
+    fn the_approver_is_pinned_before_the_nonce_is_revealed() {
+        let (dir, store_a, store_b, _) = three();
+        let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
+        setup_a(&a);
+        b.request_approval().unwrap();
+        code_on(&a, &id("b"));
+        let on_b = awaiting(&b).unwrap();
+        // The directory now swaps the answer for its own key: b keeps the pinned approver.
+        let attacker = DeviceSecret::generate().unwrap();
+        dir.tamper_pending(&id("b"), |r| {
+            r.response = Some(PairResponse {
+                approver: id("x"),
+                public: attacker.public(),
+                nonce: [3; 16],
+            });
+        });
+        assert_eq!(awaiting(&b), Some(on_b));
+        // A wrap from the attacker's key is not accepted.
+        let fake = Bundle {
+            epoch: 1,
+            account: DeviceSecret::generate().unwrap(),
+            rec_auth: Zeroizing::new([0; 32]),
+            ring: Keyring::generate().unwrap(),
+        };
+        let b_pub = secret_of(&store_b).public();
+        dir.put_wrapped_raw(&id("b"), forge(&attacker, &b_pub, "b", &fake));
+        assert!(matches!(
+            b.state().unwrap(),
+            KeyState::AwaitingApproval { .. }
+        ));
+        assert_eq!(b.keyring().err(), Some(KeyError::NotReady));
+    }
+
+    #[test]
+    fn a_reveal_that_misses_the_commitment_shows_no_code() {
+        let (dir, store_a, store_b, _) = three();
+        let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
+        setup_a(&a);
+        b.request_approval().unwrap();
+        code_on(&a, &id("b"));
+        awaiting(&b).unwrap();
+        dir.tamper_pending(&id("b"), |r| r.reveal = Some([9; 16]));
+        assert_eq!(code_on(&a, &id("b")), None);
+        assert_eq!(a.approve(&id("b")).err(), Some(KeyError::PairingNotReady));
+    }
+
+    #[test]
+    fn approve_before_the_code_is_shown_is_not_ready() {
+        let (dir, store_a, store_b, _) = three();
+        let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
+        setup_a(&a);
+        b.request_approval().unwrap();
+        assert_eq!(a.approve(&id("b")).err(), Some(KeyError::PairingNotReady));
+        assert!(dir.wrapped_for(&id("b")).unwrap().is_none());
     }
 
     #[test]
@@ -568,10 +1191,32 @@ mod tests {
         assert_eq!(b.state().unwrap(), KeyState::Locked);
         assert!(dir.wrapped_for(&id("b")).unwrap().is_none());
         b.request_approval().unwrap();
-        assert!(matches!(
-            b.state().unwrap(),
-            KeyState::AwaitingApproval { .. }
-        ));
+        assert_eq!(awaiting(&b), None);
+    }
+
+    #[test]
+    fn an_expired_request_returns_the_device_to_locked() {
+        let (dir, store_a, store_b, _) = three();
+        let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
+        setup_a(&a);
+        b.request_approval().unwrap();
+        dir.advance_clock(crate::memory::PAIRING_TTL_SECS);
+        assert_eq!(b.state().unwrap(), KeyState::Locked);
+        assert!(a.pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn too_many_requests_are_limited() {
+        let (dir, store_a, store_b, _) = three();
+        let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
+        setup_a(&a);
+        for _ in 0..crate::memory::PAIRING_REQUESTS_PER_HOUR {
+            b.request_approval().unwrap();
+        }
+        assert_eq!(
+            b.request_approval().err(),
+            Some(KeyError::Dir(DirError::Limited))
+        );
     }
 
     #[test]
@@ -623,12 +1268,41 @@ mod tests {
         let old = setup_a(&a);
         let new = a.regenerate_recovery(KdfParams::FLOOR).unwrap();
         assert_eq!(dir.recovery().unwrap().unwrap().0.id, 2);
+        assert_eq!(a.keyring().unwrap().current_id(), KeyId(2));
         assert_eq!(
             c.recover(&old).err(),
             Some(KeyError::Crypto(CryptoError::BadRecoveryCode))
         );
         c.recover(&new).unwrap();
         assert_eq!(c.state().unwrap(), KeyState::Ready);
+        assert_eq!(c.keyring().unwrap().current_id(), KeyId(2));
+    }
+
+    #[test]
+    fn a_stale_recovery_blob_after_regenerate_is_useless() {
+        let (dir, store_a, store_c, _) = three();
+        let (a, c) = (svc(&dir, &store_a, "a"), svc(&dir, &store_c, "c"));
+        let old = setup_a(&a);
+        let (stale_r, stale_w) = dir.recovery().unwrap().unwrap();
+        a.regenerate_recovery(KdfParams::FLOOR).unwrap();
+        let after = a.keyring().unwrap().seal(AAD, b"after").unwrap();
+        // The directory kept the old blob and serves it again.
+        dir.set_recovery_raw(stale_r.clone(), stale_w.clone());
+        // A fresh device gets only the old key: data sealed after regenerate stays closed.
+        c.recover(&old).unwrap();
+        assert_eq!(
+            c.keyring().unwrap().open(AAD, &after).err(),
+            Some(CryptoError::UnknownKey(KeyId(2)))
+        );
+        // Its rotations are signed by the old account key, which the others no longer trust.
+        c.regenerate_recovery(KdfParams::FLOOR).unwrap();
+        assert_eq!(a.state().unwrap(), KeyState::Ready);
+        assert_eq!(a.keyring().unwrap().current_id(), KeyId(2));
+        assert_eq!(a.keyring().unwrap().open(AAD, &after).unwrap(), b"after");
+        // A device that has seen the newer epoch refuses the stale blob outright.
+        a.forget_local();
+        dir.set_recovery_raw(stale_r, stale_w);
+        assert_eq!(a.recover(&old).err(), Some(KeyError::Rollback));
     }
 
     #[test]
@@ -651,9 +1325,7 @@ mod tests {
         );
         let code = setup_a(&a);
         pair(&a, &b);
-        c.request_approval().unwrap();
-        a.approve(&id("c")).unwrap();
-        assert_eq!(c.state().unwrap(), KeyState::Ready);
+        pair(&a, &c);
 
         let before = a.keyring().unwrap().seal(AAD, b"before").unwrap();
         let b_old_ring = b.keyring().unwrap();
@@ -668,12 +1340,11 @@ mod tests {
             b_old_ring.open(AAD, &after).err(),
             Some(CryptoError::UnknownKey(KeyId(2)))
         );
-        // The directory forgot it and has nothing to hand it, so its state() cannot refresh.
         assert!(dir.wrapped_for(&id("b")).unwrap().is_none());
         assert_eq!(dir.devices().unwrap().len(), 2);
         assert_eq!(b.state().unwrap(), KeyState::Ready);
         assert_eq!(b.keyring().unwrap().current_id(), KeyId(1));
-        // The sender still reads old data; the other device picks up the rotation in state().
+        // The other device picks up the rotation in state().
         assert_eq!(ring_a.open(AAD, &before).unwrap(), b"before");
         assert_eq!(c.state().unwrap(), KeyState::Ready);
         assert_eq!(c.keyring().unwrap().current_id(), KeyId(2));
@@ -732,35 +1403,157 @@ mod tests {
     }
 
     #[test]
-    fn forget_local_then_state_restores_from_the_waiting_wrap() {
-        let (dir, store) = (MemoryDirectory::new(), MemoryKeyStore::new());
-        let a = svc(&dir, &store, "a");
+    fn a_concurrent_rotation_conflicts_and_a_retry_succeeds() {
+        let (dir, store_a, store_b, store_c) = three();
+        let (a, b, c) = (
+            svc(&dir, &store_a, "a"),
+            svc(&dir, &store_b, "b"),
+            svc(&dir, &store_c, "c"),
+        );
         setup_a(&a);
-        a.forget_local();
-        assert_eq!(a.keyring().err(), Some(KeyError::NotReady));
-        assert!(store.load(DEVICE_SECRET_NAME).is_some());
+        pair(&a, &b);
+        pair(&a, &c);
+        // Another writer gets in between: nothing of this rotation is applied.
+        dir.bump_epoch_before_next_commit();
+        let epoch = dir.epoch().unwrap();
+        assert_eq!(
+            a.remove_device(&id("c")).err(),
+            Some(KeyError::Dir(DirError::Conflict))
+        );
+        assert_eq!(dir.devices().unwrap().len(), 3);
+        assert_eq!(a.keyring().unwrap().current_id(), KeyId(1));
+        assert_eq!(dir.epoch().unwrap(), epoch + 1);
+        a.remove_device(&id("c")).unwrap();
+        assert_eq!(dir.devices().unwrap().len(), 2);
+        // b had not seen a's rotation yet; its own rotation adopts it first and keeps every key.
+        b.regenerate_recovery(KdfParams::FLOOR).unwrap();
+        assert_eq!(
+            b.keyring().unwrap().ids(),
+            vec![KeyId(1), KeyId(2), KeyId(3)]
+        );
         assert_eq!(a.state().unwrap(), KeyState::Ready);
-        assert!(a.keyring().is_ok());
+        assert_eq!(a.keyring().unwrap().current_id(), KeyId(3));
     }
 
     #[test]
-    fn a_rolled_back_wrap_does_not_downgrade_the_local_keyring() {
+    fn forget_local_then_state_restores_from_the_waiting_wrap() {
+        let (dir, store_a, store_b, store_c) = three();
+        let (a, b, c) = (
+            svc(&dir, &store_a, "a"),
+            svc(&dir, &store_b, "b"),
+            svc(&dir, &store_c, "c"),
+        );
+        setup_a(&a);
+        a.forget_local();
+        assert_eq!(a.keyring().err(), Some(KeyError::NotReady));
+        assert!(store_a.load(DEVICE_SECRET_NAME).unwrap().is_some());
+        assert_eq!(a.state().unwrap(), KeyState::Ready);
+        // A paired device restores the approver's wrap; another one the rotation wrap.
+        pair(&a, &b);
+        b.forget_local();
+        assert_eq!(b.state().unwrap(), KeyState::Ready);
+        pair(&a, &c);
+        a.remove_device(&id("b")).unwrap();
+        assert_eq!(c.state().unwrap(), KeyState::Ready);
+        c.forget_local();
+        assert_eq!(c.state().unwrap(), KeyState::Ready);
+        assert_eq!(c.keyring().unwrap().current_id(), KeyId(2));
+    }
+
+    #[test]
+    fn a_server_forged_wrap_is_rejected() {
         let (dir, store_a, store_b, _) = three();
         let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
         setup_a(&a);
         pair(&a, &b);
-        let old_wrap = dir.wrapped_for(&id("b")).unwrap().unwrap();
-        let mut ring = a.keyring().unwrap();
+        let real = bundle_of(&store_a);
+        let mut ring = real.ring.clone();
         ring.rotate().unwrap();
-        let b_secret =
-            DeviceSecret::from_bytes(&store_b.load(DEVICE_SECRET_NAME).unwrap()).unwrap();
-        dir.put_wrapped(&id("b"), wrap_for(&b_secret.public(), &ring).unwrap())
-            .unwrap();
+        let forged = Bundle {
+            epoch: real.epoch + 1,
+            account: DeviceSecret::generate().unwrap(),
+            rec_auth: real.rec_auth.clone(),
+            ring,
+        };
+        let server = DeviceSecret::generate().unwrap();
+        let b_pub = secret_of(&store_b).public();
+        dir.put_wrapped_raw(&id("b"), forge(&server, &b_pub, "b", &forged));
+        assert_eq!(b.state().unwrap(), KeyState::Ready);
+        assert_eq!(b.keyring().unwrap().current_id(), KeyId(1));
+        // Signed out, the device does not take it either.
+        b.forget_local();
+        assert_eq!(b.state().unwrap(), KeyState::Locked);
+    }
+
+    #[test]
+    fn a_ring_that_changes_or_drops_a_key_is_rejected() {
+        let (dir, store_a, store_b, _) = three();
+        let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
+        setup_a(&a);
+        pair(&a, &b);
+        let real = bundle_of(&store_a);
+        let b_pub = secret_of(&store_b).public();
+        let sealed = a.keyring().unwrap().seal(AAD, b"old").unwrap();
+        // Even signed by the account key, a ring whose key 1 is different is refused.
+        let mut other = Keyring::generate().unwrap();
+        other.rotate().unwrap();
+        let changed = Bundle {
+            epoch: real.epoch + 1,
+            account: DeviceSecret::from_bytes(&*real.account.to_bytes()).unwrap(),
+            rec_auth: real.rec_auth.clone(),
+            ring: other,
+        };
+        dir.put_wrapped_raw(&id("b"), forge(&real.account, &b_pub, "b", &changed));
+        assert_eq!(b.state().unwrap(), KeyState::Ready);
+        assert_eq!(b.keyring().unwrap().ids(), vec![KeyId(1)]);
+        assert_eq!(b.keyring().unwrap().open(AAD, &sealed).unwrap(), b"old");
+        // Same for a ring that has only fresh keys.
+        let fresh = Bundle {
+            epoch: real.epoch + 2,
+            account: DeviceSecret::from_bytes(&*real.account.to_bytes()).unwrap(),
+            rec_auth: real.rec_auth.clone(),
+            ring: Keyring::generate().unwrap(),
+        };
+        dir.put_wrapped_raw(&id("b"), forge(&real.account, &b_pub, "b", &fresh));
+        assert_eq!(b.state().unwrap(), KeyState::Ready);
+        assert_eq!(b.keyring().unwrap().open(AAD, &sealed).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_replayed_old_wrap_is_rejected() {
+        let (dir, store_a, store_b, _) = three();
+        let (a, b) = (svc(&dir, &store_a, "a"), svc(&dir, &store_b, "b"));
+        setup_a(&a);
+        let old_a = dir.wrapped_for(&id("a")).unwrap().unwrap();
+        pair(&a, &b);
+        let old_b = dir.wrapped_for(&id("b")).unwrap().unwrap();
+        b.regenerate_recovery(KdfParams::FLOOR).unwrap();
+        assert_eq!(a.state().unwrap(), KeyState::Ready);
+        assert_eq!(a.keyring().unwrap().current_id(), KeyId(2));
+        // Ready devices keep the newer bundle.
+        dir.put_wrapped_raw(&id("b"), old_b);
         assert_eq!(b.state().unwrap(), KeyState::Ready);
         assert_eq!(b.keyring().unwrap().current_id(), KeyId(2));
-        dir.put_wrapped(&id("b"), old_wrap).unwrap();
-        assert_eq!(b.state().unwrap(), KeyState::Ready);
-        assert_eq!(b.keyring().unwrap().current_id(), KeyId(2));
+        // A signed-out device refuses a wrap older than its pin, even its own.
+        let current_a = dir.wrapped_for(&id("a")).unwrap().unwrap();
+        a.forget_local();
+        dir.put_wrapped_raw(&id("a"), old_a);
+        assert_eq!(a.state().unwrap(), KeyState::Locked);
+        dir.put_wrapped_raw(&id("a"), current_a);
+        assert_eq!(a.state().unwrap(), KeyState::Ready);
+        assert_eq!(a.keyring().unwrap().current_id(), KeyId(2));
+    }
+
+    #[test]
+    fn a_directory_that_went_back_in_time_is_a_rollback() {
+        let (dir, store) = (MemoryDirectory::new(), MemoryKeyStore::new());
+        setup_a(&svc(&dir, &store, "a"));
+        let reset = MemoryDirectory::new();
+        let a = svc(&reset, &store, "a");
+        assert_eq!(
+            a.regenerate_recovery(KdfParams::FLOOR).err(),
+            Some(KeyError::Rollback)
+        );
     }
 
     #[test]
@@ -811,6 +1604,29 @@ mod tests {
         assert!(!wrapped.0.windows(plain.len()).any(|w| w == &plain[..]));
         let (_, for_recovery) = dir.recovery().unwrap().unwrap();
         assert!(!for_recovery.0.windows(plain.len()).any(|w| w == &plain[..]));
+    }
+
+    #[test]
+    fn bundle_round_trips_and_rejects_junk() {
+        let b = Bundle {
+            epoch: 7,
+            account: DeviceSecret::generate().unwrap(),
+            rec_auth: Zeroizing::new([5; 32]),
+            ring: Keyring::generate().unwrap(),
+        };
+        let back = Bundle::from_bytes(&b.to_bytes()).unwrap();
+        assert_eq!(back.epoch, 7);
+        assert_eq!(back.account.public(), b.account.public());
+        assert_eq!(*back.rec_auth, [5; 32]);
+        assert_eq!(back.ring.to_bytes(), b.ring.to_bytes());
+        assert!(Bundle::from_bytes(&[]).is_err());
+        assert!(Bundle::from_bytes(&b.to_bytes()[..BUNDLE_HEADER_LEN]).is_err());
+        let mut bad = b.to_bytes().to_vec();
+        bad[0] = 9;
+        assert_eq!(
+            Bundle::from_bytes(&bad).err(),
+            Some(CryptoError::UnsupportedVersion(9))
+        );
     }
 
     #[test]

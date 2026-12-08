@@ -212,6 +212,32 @@ impl Keyring {
         }
         Ok(Keyring { current, keys })
     }
+
+    /// Whether this keyring is a lawful successor of `older`: same or newer current key, and every
+    /// key of `older` it still covers is present with the same bytes. Keys older than this ring's
+    /// oldest may only be missing because the ring is full (rotation drops the oldest). A ring that
+    /// drops or changes a key the device already holds is refused, so a forged or rolled-back ring
+    /// cannot make old records unreadable.
+    pub(crate) fn retains(&self, older: &Keyring) -> bool {
+        if self.current < older.current {
+            return false;
+        }
+        let Some(min) = self.keys.first().map(|(id, _)| *id) else {
+            return false;
+        };
+        let mut dropped = false;
+        for (id, key) in &older.keys {
+            if *id < min {
+                dropped = true;
+                continue;
+            }
+            match self.key(*id) {
+                Some(mine) if mine.0 == key.0 => {}
+                _ => return false,
+            }
+        }
+        !dropped || self.keys.len() == MAX_OLD_KEYS + 1
+    }
 }
 
 /// XChaCha20-Poly1305 over `plaintext`; the AEAD AAD is `header || aad`. Returns ciphertext||tag.
@@ -439,6 +465,32 @@ mod tests {
         assert_eq!(ids[0], KeyId(5));
         assert_eq!(ids[16], KeyId(21));
         assert_eq!(k.open(AAD, &first), Err(CryptoError::UnknownKey(KeyId(1))));
+    }
+
+    #[test]
+    fn retains_accepts_rotation_and_refuses_dropped_or_changed_keys() {
+        let old = ring();
+        assert!(old.retains(&old));
+        let mut next = old.clone();
+        next.rotate().unwrap();
+        assert!(next.retains(&old));
+        assert!(!old.retains(&next), "a rollback is refused");
+        // Same id, other bytes.
+        let other = ring();
+        assert!(!other.retains(&old));
+        // A newer ring that dropped key 1 without being full.
+        let mut dropped = next.clone();
+        dropped.keys.remove(0);
+        assert!(!dropped.retains(&next));
+        // A full ring may drop the oldest key.
+        let mut full = old.clone();
+        for _ in 0..16 {
+            full.rotate().unwrap();
+        }
+        let mut rotated = full.clone();
+        rotated.rotate().unwrap();
+        assert_eq!(rotated.ids()[0], KeyId(2));
+        assert!(rotated.retains(&full));
     }
 
     #[test]

@@ -10,8 +10,11 @@
 //!   under the current key; old keys stay readable (up to 16 old ones). Removing a device rotates
 //!   the keyring.
 //! - Each device has an **X25519 key pair** ([`DeviceSecret`]) kept in its secret store. The
-//!   keyring is wrapped per device ([`wrap_for`]), so the server stores ciphertext only.
-//! - A new device is approved from an old one by comparing a short [`pairing_code`].
+//!   keyring is wrapped per device ([`seal_to`]), so the server stores ciphertext only. Every wrap
+//!   is sender-authenticated (by a device key the recipient trusts, or by the recovery
+//!   authentication key) and carries the account epoch, so the server cannot forge or replay one.
+//! - A new device is approved from an old one by comparing a [`pairing_sas`] code that commits to
+//!   both public keys and a fresh nonce from each side ([`pair_commit`]).
 //! - A one-time [`RecoveryCode`] is one more recipient of the keyring. It is derived through
 //!   Argon2id and never stored.
 //! - [`keys::KeyService`] ties these together over the [`keys::KeyDirectory`] and
@@ -42,7 +45,10 @@ pub mod keys;
 pub mod memory;
 pub mod recovery;
 
-pub use device::{DevicePublic, DeviceSecret, WrappedKeyring, pairing_code, unwrap_with, wrap_for};
+pub use device::{
+    DevicePublic, DeviceSecret, Opened, WrapAuth, WrapCheck, WrappedKeyring, open_from,
+    pair_commit, pairing_sas, seal_to,
+};
 pub use error::CryptoError;
 pub use keyring::{KeyId, Keyring};
 pub use recovery::{KdfParams, RecoveryCode, RecoveryRecipient, recovery_secret, recovery_setup};

@@ -3,11 +3,14 @@
 //! The code is 120 random bits shown as 24 Crockford base32 characters in six groups of four
 //! (`XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`). It is high entropy, so Argon2id here is defence in depth, not
 //! the only barrier. The code is never stored anywhere. Argon2id (salt from the recipient record,
-//! the code bytes as password) yields a 32-byte seed that is an X25519 secret key. The directory
-//! stores only the [`RecoveryRecipient`] (salt, parameters and the derived public key) and a keyring
-//! wrapped for that public key, exactly like a device. Whoever knows the code re-derives the secret
-//! and unwraps the keyring. Making a new recipient replaces the old one, which invalidates the old
-//! code.
+//! the code bytes as password) yields a 32-byte seed that is an X25519 secret key, plus a
+//! recovery authentication key derived from the seed with HKDF. The directory stores only the
+//! [`RecoveryRecipient`] (salt, parameters and the derived public key) and a keyring wrapped for
+//! that public key. The recovery wrap is authenticated with the authentication key (pre-shared-key
+//! mode, see [`crate::device`]), which the account's devices hold and the directory never sees, so
+//! the directory cannot plant a keyring of its own for the code holder. Whoever knows the code
+//! re-derives both keys and unwraps the keyring. Making a new recipient replaces the old one, which
+//! invalidates the old code.
 //!
 //! # Recipient bytes v1
 //!
@@ -26,6 +29,8 @@
 use std::fmt;
 
 use argon2::{Algorithm, Argon2, Params, Version};
+use hkdf::Hkdf;
+use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::device::{DevicePublic, DeviceSecret};
@@ -37,6 +42,7 @@ const RECIPIENT_VERSION: u8 = 1;
 const RECIPIENT_LEN: usize = 3 + 1 + 4 + 4 + 4 + 4 + 16 + 32;
 const CODE_BYTES: usize = 15;
 const CODE_CHARS: usize = 24;
+const RECOVERY_AUTH_INFO: &[u8] = b"peeper-sync/v2 recovery-auth";
 
 /// Argon2id cost parameters, stored with the recipient so they can be raised later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,11 +223,13 @@ impl RecoveryRecipient {
     }
 }
 
+/// Argon2id over the code: the 32-byte seed both the recovery secret key and the recovery
+/// authentication key come from.
 fn derive(
     code: &RecoveryCode,
     salt: &[u8; 16],
     params: KdfParams,
-) -> Result<DeviceSecret, CryptoError> {
+) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
     params.validate()?;
     let argon_params = Params::new(params.m_kib, params.t, params.p, Some(32))
         .map_err(|_| CryptoError::BadFormat)?;
@@ -230,45 +238,59 @@ fn derive(
     argon
         .hash_password_into(&code.0[..], salt, &mut seed[..])
         .map_err(|_| CryptoError::BadFormat)?;
-    DeviceSecret::from_bytes(&seed[..])
+    Ok(seed)
 }
 
-/// Make the recipient record for a new recovery code. Costs one Argon2id run. `params` below the
-/// floor give `WeakKdf`.
+/// Split the seed into the X25519 secret and the 32-byte authentication key
+/// (`HKDF-SHA256(seed, info = "peeper-sync/v2 recovery-auth")`) that authenticates the recovery
+/// wrap. Devices of the account keep the authentication key so they can rewrap for recovery after
+/// a rotation; the directory never sees it.
+fn split(seed: &[u8; 32]) -> Result<(DeviceSecret, Zeroizing<[u8; 32]>), CryptoError> {
+    let mut auth = Zeroizing::new([0u8; 32]);
+    Hkdf::<Sha256>::new(None, seed)
+        .expand(RECOVERY_AUTH_INFO, &mut auth[..])
+        .map_err(|_| CryptoError::BadFormat)?;
+    Ok((DeviceSecret::from_bytes(&seed[..])?, auth))
+}
+
+/// Make the recipient record for a new recovery code, and the recovery authentication key. Costs
+/// one Argon2id run. `params` below the floor give `WeakKdf`.
 pub fn recovery_setup(
     code: &RecoveryCode,
     id: u32,
     params: KdfParams,
-) -> Result<RecoveryRecipient, CryptoError> {
+) -> Result<(RecoveryRecipient, Zeroizing<[u8; 32]>), CryptoError> {
     params.validate()?;
     let salt = *random_bytes::<16>()?;
-    let secret = derive(code, &salt, params)?;
-    Ok(RecoveryRecipient {
-        id,
-        public: secret.public(),
-        salt,
-        params,
-    })
+    let (secret, auth) = split(&*derive(code, &salt, params)?)?;
+    Ok((
+        RecoveryRecipient {
+            id,
+            public: secret.public(),
+            salt,
+            params,
+        },
+        auth,
+    ))
 }
 
-/// Derive the secret key for `code`. A code that does not match this recipient is
-/// `BadRecoveryCode`. Costs one Argon2id run.
+/// Derive the secret key and the recovery authentication key for `code`. A code that does not
+/// match this recipient is `BadRecoveryCode`. Costs one Argon2id run.
 pub fn recovery_secret(
     code: &RecoveryCode,
     recipient: &RecoveryRecipient,
-) -> Result<DeviceSecret, CryptoError> {
-    let secret = derive(code, &recipient.salt, recipient.params)?;
+) -> Result<(DeviceSecret, Zeroizing<[u8; 32]>), CryptoError> {
+    let (secret, auth) = split(&*derive(code, &recipient.salt, recipient.params)?)?;
     if secret.public() != recipient.public {
         return Err(CryptoError::BadRecoveryCode);
     }
-    Ok(secret)
+    Ok((secret, auth))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::{unwrap_with, wrap_for};
-    use crate::keyring::Keyring;
+    use crate::device::{WrapAuth, WrapCheck, open_from, seal_to};
 
     fn fast() -> KdfParams {
         KdfParams::FLOOR
@@ -398,22 +420,32 @@ mod tests {
     }
 
     #[test]
-    fn recovery_round_trip_unwraps_keyring() {
+    fn recovery_round_trip_unwraps_the_payload() {
         let code = RecoveryCode::generate().unwrap();
-        let recipient = recovery_setup(&code, 1, fast()).unwrap();
-        let ring = Keyring::generate().unwrap();
-        let envelope = ring.seal(b"a", b"data").unwrap();
-        let wrapped = wrap_for(&recipient.public, &ring).unwrap();
+        let (recipient, auth) = recovery_setup(&code, 1, fast()).unwrap();
+        let wrapped = seal_to(&recipient.public, WrapAuth::Psk(&auth), 4, b"r", b"data").unwrap();
         let typed = RecoveryCode::parse(&code.display()).unwrap();
-        let secret = recovery_secret(&typed, &recipient).unwrap();
-        let back = unwrap_with(&secret, &wrapped).unwrap();
-        assert_eq!(back.open(b"a", &envelope).unwrap(), b"data");
+        let (secret, auth_again) = recovery_secret(&typed, &recipient).unwrap();
+        assert_eq!(*auth, *auth_again);
+        let opened = open_from(&secret, &wrapped, WrapCheck::Psk(&auth_again), b"r").unwrap();
+        assert_eq!(&opened.payload[..], b"data");
+        assert_eq!(opened.epoch, 4);
+    }
+
+    #[test]
+    fn auth_key_differs_from_the_secret_key_and_per_code() {
+        let code = RecoveryCode::generate().unwrap();
+        let (recipient, auth) = recovery_setup(&code, 1, fast()).unwrap();
+        let (secret, _) = recovery_secret(&code, &recipient).unwrap();
+        assert_ne!(*auth, *secret.to_bytes());
+        let (_, other) = recovery_setup(&RecoveryCode::generate().unwrap(), 1, fast()).unwrap();
+        assert_ne!(*auth, *other);
     }
 
     #[test]
     fn wrong_code_is_bad_recovery_code() {
         let code = RecoveryCode::generate().unwrap();
-        let recipient = recovery_setup(&code, 1, fast()).unwrap();
+        let (recipient, _) = recovery_setup(&code, 1, fast()).unwrap();
         let other = RecoveryCode::generate().unwrap();
         assert_eq!(
             recovery_secret(&other, &recipient).err(),
@@ -425,7 +457,7 @@ mod tests {
     fn regenerated_code_invalidates_the_old_one() {
         let old = RecoveryCode::generate().unwrap();
         let new = RecoveryCode::generate().unwrap();
-        let replaced = recovery_setup(&new, 2, fast()).unwrap();
+        let (replaced, _) = recovery_setup(&new, 2, fast()).unwrap();
         assert_eq!(
             recovery_secret(&old, &replaced).err(),
             Some(CryptoError::BadRecoveryCode)
@@ -436,8 +468,8 @@ mod tests {
     #[test]
     fn same_code_gets_a_fresh_salt_each_setup() {
         let code = RecoveryCode::generate().unwrap();
-        let a = recovery_setup(&code, 1, fast()).unwrap();
-        let b = recovery_setup(&code, 1, fast()).unwrap();
+        let (a, _) = recovery_setup(&code, 1, fast()).unwrap();
+        let (b, _) = recovery_setup(&code, 1, fast()).unwrap();
         assert_ne!(a.salt, b.salt);
         assert_ne!(a.public, b.public);
     }
@@ -445,7 +477,7 @@ mod tests {
     #[test]
     fn recipient_bytes_round_trip() {
         let code = RecoveryCode::generate().unwrap();
-        let recipient = recovery_setup(&code, 7, fast()).unwrap();
+        let (recipient, _) = recovery_setup(&code, 7, fast()).unwrap();
         let bytes = recipient.to_bytes();
         assert_eq!(bytes.len(), RECIPIENT_LEN);
         assert_eq!(&bytes[..4], b"PSR\x01");
@@ -455,7 +487,7 @@ mod tests {
     #[test]
     fn recipient_from_bytes_checks_format_version_and_params() {
         let code = RecoveryCode::generate().unwrap();
-        let good = recovery_setup(&code, 7, fast()).unwrap().to_bytes();
+        let good = recovery_setup(&code, 7, fast()).unwrap().0.to_bytes();
         assert_eq!(
             RecoveryRecipient::from_bytes(&good[..40]).err(),
             Some(CryptoError::BadFormat)
@@ -493,7 +525,7 @@ mod tests {
     #[test]
     fn tampered_public_key_is_bad_recovery_code() {
         let code = RecoveryCode::generate().unwrap();
-        let mut recipient = recovery_setup(&code, 1, fast()).unwrap();
+        let (mut recipient, _) = recovery_setup(&code, 1, fast()).unwrap();
         recipient.public = DeviceSecret::generate().unwrap().public();
         assert_eq!(
             recovery_secret(&code, &recipient).err(),

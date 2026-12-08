@@ -23,6 +23,9 @@ pub enum CryptoError {
     /// The recovery code is malformed or does not match this account.
     #[error("invalid recovery code")]
     BadRecoveryCode,
+    /// A wrapped keyring was not sent by a key this device trusts.
+    #[error("wrapped keyring from an untrusted sender")]
+    UntrustedSender,
     /// The operating system random generator failed.
     #[error("random number generator failure")]
     Rng,
