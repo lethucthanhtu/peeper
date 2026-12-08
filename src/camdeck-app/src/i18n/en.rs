@@ -232,6 +232,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPointMode => "Tap to point",
         Key::PtzPointTip => "Click video to centre camera",
         Key::ZoomResetTip => "Reset zoom (double-click)",
+        Key::ZoomMenuReset => "Reset zoom",
+        Key::SharpChipOn => "Sharp",
+        Key::SharpChipOnTip => {
+            "Sharper zoom is on: the zoomed picture is upscaled and sharpened. Click to turn it off; turn it on again in Settings."
+        }
+        Key::SharpChipDecodeOnly => "Sharp: decode only",
+        Key::SharpChipDecodeOnlyTip => {
+            "The sharpening shader is not available on this graphics card, so only the zoomed part is decoded at full detail. Click to turn Sharper zoom off; turn it on again in Settings."
+        }
+        Key::SharpChipUnavailable => "Sharp unavailable",
+        Key::SharpChipUnavailableTip => {
+            "The sharpening shader is not available on this graphics card and detection needs the full picture, so the zoom is not sharpened. Click to turn Sharper zoom off; turn it on again in Settings."
+        }
         Key::PtzPreset => "Presets",
         Key::PtzPresetNumbered => "Position {n}",
         Key::PtzNoPresets => "No presets",

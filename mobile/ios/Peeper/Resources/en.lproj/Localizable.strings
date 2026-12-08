@@ -70,6 +70,13 @@
 "camera.zoom.in" = "Zoom in";
 "camera.zoom.out" = "Zoom out";
 "camera.video.accessibility" = "Live video of %@";
+"camera.zoom.level" = "Zoom %@";
+"camera.zoom.hint" = "Pinch to zoom, drag to move, double-tap to reset. With VoiceOver, swipe up or down to zoom.";
+"camera.zoom.reset" = "Reset zoom";
+"camera.zoom.pan.left" = "Move view left";
+"camera.zoom.pan.right" = "Move view right";
+"camera.zoom.pan.up" = "Move view up";
+"camera.zoom.pan.down" = "Move view down";
 
 /* Why a stream ended (StreamEndKind.messageKey) */
 "stream.end.stopped" = "Stopped.";

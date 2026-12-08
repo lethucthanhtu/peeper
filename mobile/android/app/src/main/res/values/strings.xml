@@ -47,6 +47,8 @@
     <string name="notif_low_battery">Pin yếu</string>
     <string name="notif_offline">Mất kết nối</string>
     <string name="notif_other">Sự kiện khác</string>
+    <string name="sharp_chip_on">Nét hơn</string>
+    <string name="sharp_chip_off">Nét hơn: tắt</string>
 
     <!-- Camera grid -->
     <string name="cameras_title">Camera</string>
@@ -140,4 +142,20 @@
     <string name="settings_engine_version">Lõi %1$s</string>
     <string name="settings_licences">Giấy phép</string>
     <string name="settings_licences_body">Peeper: MIT hoặc Apache-2.0.\nUniFFI: MPL-2.0.\nJNA: Apache-2.0.\nAndroidX, Jetpack Compose, Kotlin: Apache-2.0.</string>
+    <string name="sharp_chip_state_on">Bật</string>
+    <string name="sharp_chip_state_off">Tắt</string>
+    <string name="sharp_chip_turn_off">Tắt làm nét</string>
+    <string name="sharp_chip_turn_on">Bật làm nét</string>
+    <string name="zoom_level_desc">Mức phóng %1$s</string>
+    <string name="zoom_picture_hint">Chụm hai ngón để phóng to, kéo để di chuyển, nhấn đúp để về mức gốc.</string>
+    <string name="zoom_reset_action">Đặt lại mức phóng</string>
+    <string name="zoom_pan_left">Dịch khung nhìn sang trái</string>
+    <string name="zoom_pan_right">Dịch khung nhìn sang phải</string>
+    <string name="zoom_pan_up">Dịch khung nhìn lên</string>
+    <string name="zoom_pan_down">Dịch khung nhìn xuống</string>
+    <string name="settings_sharper_zoom">Phóng to sắc nét</string>
+    <string name="settings_sharper_zoom_auto">Tự động</string>
+    <string name="settings_sharper_zoom_off">Tắt</string>
+    <string name="settings_sharper_zoom_body">Khi phóng to hơn 1,25 lần, hình được làm nét nhẹ. Cần Android 13 trở lên.</string>
+    <string name="settings_sharper_zoom_unavailable">Điện thoại này chạy Android cũ hơn 13, nên hình phóng to không được làm nét và không có nhãn Nét hơn.</string>
 </resources>

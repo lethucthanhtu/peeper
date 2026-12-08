@@ -41,4 +41,6 @@ private fun StringKey.resId(): Int = when (this) {
     StringKey.NOTIF_LOW_BATTERY -> R.string.notif_low_battery
     StringKey.NOTIF_OFFLINE -> R.string.notif_offline
     StringKey.NOTIF_OTHER -> R.string.notif_other
+    StringKey.SHARP_ON -> R.string.sharp_chip_on
+    StringKey.SHARP_OFF -> R.string.sharp_chip_off
 }

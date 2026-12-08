@@ -34,6 +34,7 @@ pub mod ptz;
 pub mod quick;
 pub mod record;
 pub mod settings;
+pub mod sharp_chip;
 pub mod shell;
 pub mod shortcut_settings;
 pub mod side_bridges;

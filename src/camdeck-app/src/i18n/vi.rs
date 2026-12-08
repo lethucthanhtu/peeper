@@ -228,6 +228,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPointMode => "Chạm xoay",
         Key::PtzPointTip => "Bấm lên video để xoay vào điểm đó",
         Key::ZoomResetTip => "Đặt lại thu phóng (nhấp đúp)",
+        Key::ZoomMenuReset => "Đặt lại thu phóng",
+        Key::SharpChipOn => "Nét hơn",
+        Key::SharpChipOnTip => {
+            "Phóng to sắc nét đang bật: hình phóng to được nâng độ phân giải và làm nét. Nhấp để tắt; bật lại trong Cài đặt."
+        }
+        Key::SharpChipDecodeOnly => "Nét hơn: chỉ giải mã",
+        Key::SharpChipDecodeOnlyTip => {
+            "Card đồ hoạ này không chạy được bộ làm nét, nên chỉ phần đang phóng được giải mã đủ chi tiết. Nhấp để tắt Phóng to sắc nét; bật lại trong Cài đặt."
+        }
+        Key::SharpChipUnavailable => "Không làm nét được",
+        Key::SharpChipUnavailableTip => {
+            "Card đồ hoạ này không chạy được bộ làm nét và nhận diện cần cả khung hình, nên hình phóng to không được làm nét. Nhấp để tắt Phóng to sắc nét; bật lại trong Cài đặt."
+        }
         Key::PtzPreset => "Vị trí đặt sẵn",
         Key::PtzPresetNumbered => "Vị trí {n}",
         Key::PtzNoPresets => "Chưa có điểm đặt",
