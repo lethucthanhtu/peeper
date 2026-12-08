@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- PTZ preset labels now prefer names returned by the camera or bridge; locally saved labels are fallbacks for unnamed presets. EZVIZ cloud preset-name calls remain disabled pending live verification and approval.
+- PTZ preset labels now prefer names returned by the camera or bridge; locally saved labels are fallbacks for unnamed presets. EZVIZ cloud preset list, rename, goto and remove are implemented behind the opt-in `CAMDECK_EZVIZ_CLOUD_PRESETS=1` switch, off by default and awaiting a live check; the H8c returns no preset names over ONVIF and no ISAPI preset list.
 
 ## [0.5.14] - 2026-12-07
 

@@ -41,13 +41,23 @@ client. The list item model includes an index, channel, device serial, name, and
 The HTTP method, modern response envelope, and compatibility with current regional accounts
 remain unverified.
 
-Owner question Q-13 is pending for cloud calls. The CamDeck EZVIZ HTTP provider continues to
-return `NotSupported` without sending a request; cloud preset names and writes are not enabled.
-Wiremock/fake tests are not evidence that the vendor API accepts these requests.
+Owner question Q-13 is pending for cloud calls. The CamDeck EZVIZ HTTP provider implements
+the list (`list`), rename (`update`), goto and clear (`config` with `GOTO_PRESET` /
+`CLE_PRESET`) calls as form POSTs with the field names recovered from Studio, behind the opt-in
+gate `CAMDECK_EZVIZ_CLOUD_PRESETS=1` (off by default). With the gate off, nothing is sent and
+every preset call returns `NotSupported`, as before. Saving a new position (`set`) stays
+`NotSupported`: its reply carries no documented preset index. The reply is read tolerantly:
+the preset array may sit under `presetList`, `presets` or `data`, at the top level or inside
+`data`. Wiremock tests with a hand-written fixture
+(`src/camdeck-bridge-ezviz/fixtures/preset-list.json`) cover the request shape; they are not
+evidence that the vendor API accepts these requests. Status: fixed in code, awaiting live check.
 
 ## Current behavior
 
 Provider-reported names take precedence over locally cached rename labels. A local label is a
 fallback only when the provider supplies no name. An unsupported rename remains cached locally
 and is reported as local-only, but cannot override a non-empty provider name after refresh.
+With the cloud gate on, EZVIZ cloud cameras list cloud names and send renames to the cloud.
+A LAN tile of an EZVIZ camera does not yet borrow names from its cloud twin; ONVIF tokens and
+cloud indexes have not been shown to correspond.
 See [ADR-0059](../adr/0059-ezviz-preset-names.md).
