@@ -446,6 +446,37 @@ fn unix_now() -> i64 {
 /// Executes one effect of [`crate::state::update`].
 pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
     let n = rt.notifier();
+    // Local mode ("Turn off cloud sync completely"): no sync effect reaches the service or the
+    // keys, so the client never calls the backend, whatever the state layer asked for.
+    if state.settings.cloud_off {
+        match effect {
+            Effect::SyncRestore
+            | Effect::SyncCancelSignIn
+            | Effect::SyncKeys(_)
+            | Effect::SyncKeyView(_)
+            | Effect::SyncKeyAction(..)
+            | Effect::SyncRun(_) => return,
+            Effect::SyncSignIn => {
+                n.send(Msg::SyncSignedIn(Err(
+                    crate::sync_flow::SyncError::Unavailable,
+                )));
+                return;
+            }
+            Effect::SyncSignOut { forget_data } => {
+                // Nothing to end on a server; only this PC's leftovers go.
+                if forget_data {
+                    apply_effect(Effect::SyncForgetLocal, state, rt, n);
+                }
+                return;
+            }
+            // `SyncForgetLocal` sends nothing, so it runs as usual.
+            other => return apply_effect(other, state, rt, n),
+        }
+    }
+    apply_effect(effect, state, rt, n);
+}
+
+fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier) {
     match effect {
         Effect::SyncRestore => {
             let service = rt.sync.clone();
@@ -487,13 +518,21 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 n.send(Msg::SyncFinished(service.sync(&account)));
             });
         }
-        Effect::SyncSignOut => {
+        Effect::SyncSignOut { forget_data } => {
             let service = rt.sync.clone();
             let keys = rt.sync_keys.clone();
             rt.handle.spawn_blocking(move || {
                 service.sign_out();
-                keys.forget_local();
+                if forget_data {
+                    keys.forget_all_local();
+                } else {
+                    keys.forget_local();
+                }
             });
+        }
+        Effect::SyncForgetLocal => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || keys.forget_all_local());
         }
         Effect::SaveConfig => {
             save_config(state, rt, &n);
@@ -1930,7 +1969,8 @@ mod startup_update_tests {
     use camdeck_config::model::{Config, Layout};
     use camdeck_config::paths::DataDir;
     use camdeck_config::store::ConfigStore;
-    use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+    use camdeck_core::ids::CredentialRef;
+    use camdeck_core::secret::{InMemorySecretStore, SecretStore, SecretString};
     use camdeck_lan::provider::LanProvider;
 
     use super::*;
@@ -1987,6 +2027,280 @@ mod startup_update_tests {
             },
         );
         msg.unwrap()
+    }
+
+    /// Runs `msg` through the real reducer and applies every effect it asks for.
+    fn dispatch(f: &mut Fixture, msg: Msg) {
+        for effect in crate::state::update(&mut f.state, msg) {
+            apply(effect, &f.state, &mut f.rt);
+        }
+    }
+
+    /// A browser that must never be asked to open anything.
+    struct NoBrowser;
+    impl crate::cloud::service::Browser for NoBrowser {
+        fn open(&self, _: &str) -> std::io::Result<()> {
+            panic!("local mode opened a browser");
+        }
+    }
+
+    /// The real sync service and keys over the in-memory backend, with an empty secret store.
+    /// Returns the backend so a test can read its request log.
+    fn real_sync_over_mock(f: &mut Fixture) -> Arc<crate::cloud::mock::MockSupabase> {
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        real_sync_with(f, mock.clone(), secrets);
+        mock
+    }
+
+    /// The real sync service and keys over `mock` and `secrets`.
+    fn real_sync_with(
+        f: &mut Fixture,
+        mock: Arc<crate::cloud::mock::MockSupabase>,
+        secrets: Arc<dyn SecretStore>,
+    ) {
+        use crate::cloud::{
+            directory::SupabaseDirectory, service::SupabaseSync, session::Sessions,
+        };
+        use crate::sync_keys::{DirectoryKeys, SecretStoreKeys};
+
+        let sessions = Arc::new(Sessions::new(mock.clone(), secrets.clone()));
+        f.rt.sync = Arc::new(SupabaseSync::new(
+            sessions.clone(),
+            "https://project.example.test".into(),
+            Box::new(NoBrowser),
+        ));
+        f.rt.sync_keys = Arc::new(DirectoryKeys::new(
+            Arc::new(SupabaseDirectory::new(sessions)),
+            Arc::new(SecretStoreKeys::new(secrets)),
+            "test pc".into(),
+            camdeck_sync::KdfParams::FLOOR,
+        ));
+    }
+
+    /// A secret store that holds a session issued by `earlier` and some sync entries, as a PC
+    /// that signed in on an earlier run. Pass a backend of its own to leave the one under test
+    /// untouched.
+    fn store_of_a_signed_in_pc(
+        earlier: &Arc<crate::cloud::mock::MockSupabase>,
+    ) -> Arc<dyn SecretStore> {
+        use crate::cloud::{auth, session::Sessions};
+        const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let sessions = Sessions::new(earlier.clone(), store.clone());
+        let code = earlier.issue_code(VERIFIER);
+        let tokens = auth::exchange(sessions.http(), &code, VERIFIER, sessions.now()).unwrap();
+        sessions.begin(tokens).unwrap();
+        for name in SYNC_ENTRIES {
+            store
+                .set(&CredentialRef::new(*name), &SecretString::from("00"))
+                .unwrap();
+        }
+        store
+    }
+
+    /// Entries the key store keeps for the account, next to the session.
+    const SYNC_ENTRIES: &[&str] = &[
+        "camdeck-sync/sync/device-id",
+        "camdeck-sync/sync/device-key",
+        "camdeck-sync/sync/keyring",
+        "camdeck-sync/sync/account-pin",
+        "camdeck-sync/sync/pair-nonce",
+        "camdeck-sync/sync/pair-approver",
+        "camdeck-sync/sync/pair-confirmed",
+    ];
+
+    fn held(store: &Arc<dyn SecretStore>, name: &str) -> bool {
+        store.get(&CredentialRef::new(name)).is_ok()
+    }
+
+    #[test]
+    fn cloud_off_sends_no_backend_request_even_with_a_stored_session() {
+        let mut f = fixture();
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let earlier = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets = store_of_a_signed_in_pc(&earlier);
+        assert!(held(&secrets, crate::cloud::session::SESSION_REF));
+        real_sync_with(&mut f, mock.clone(), secrets.clone());
+
+        dispatch(&mut f, Msg::SetCloudOff(true));
+        assert!(f.state.settings.cloud_off);
+
+        // Start-up, a stray sign-in and every sync step: none reaches the backend.
+        dispatch(&mut f, Msg::SyncStart);
+        dispatch(&mut f, Msg::SyncSignIn);
+        dispatch(&mut f, Msg::SyncNow);
+        dispatch(&mut f, Msg::SyncRefreshDevices);
+        let account = crate::sync_flow::Account {
+            email: "a@b.c".into(),
+        };
+        // The effects themselves are guarded too, in case a state path ever asks for one.
+        for effect in [
+            Effect::SyncRestore,
+            Effect::SyncSignIn,
+            Effect::SyncCancelSignIn,
+            Effect::SyncKeys(account.clone()),
+            Effect::SyncKeyView(account.clone()),
+            Effect::SyncKeyAction(
+                account.clone(),
+                crate::sync_flow::KeyAction::RegenerateRecovery,
+            ),
+            Effect::SyncRun(account),
+            Effect::SyncSignOut { forget_data: false },
+        ] {
+            apply(effect, &f.state, &mut f.rt);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(mock.log(), Vec::<String>::new(), "cloud off is silent");
+        assert_eq!(mock.refreshes(), 0);
+        assert_eq!(mock.logouts(), 0);
+        assert!(f.state.sync.account.is_none());
+        assert!(
+            held(&secrets, crate::cloud::session::SESSION_REF),
+            "the stored session is left alone, not read"
+        );
+    }
+
+    #[test]
+    fn turning_cloud_off_back_on_restores_the_stored_session() {
+        let mut f = fixture();
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets = store_of_a_signed_in_pc(&mock);
+        real_sync_with(&mut f, mock.clone(), secrets);
+        dispatch(&mut f, Msg::SetCloudOff(true));
+        dispatch(&mut f, Msg::SetCloudOff(false));
+        match next_msg(&f) {
+            Msg::SyncRestored {
+                available: true,
+                account: Some(a),
+            } => assert_eq!(a.email, crate::cloud::mock::MockSupabase::EMAIL),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(
+            mock.refreshes() >= 1,
+            "the stored session is renewed once sync is on"
+        );
+    }
+
+    #[test]
+    fn sign_out_with_forget_deletes_every_sync_entry_and_the_session() {
+        let mut f = fixture();
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets = store_of_a_signed_in_pc(&mock);
+        real_sync_with(&mut f, mock.clone(), secrets.clone());
+        // Signed in, as after a restore, without the key and sync steps that would follow.
+        f.state.sync.restored(
+            true,
+            Some(crate::sync_flow::Account {
+                email: "a@b.c".into(),
+            }),
+        );
+
+        assert!(f.rt.sync.session().is_some(), "the stored session restores");
+
+        dispatch(&mut f, Msg::SyncSignOut { forget_data: true });
+        camdeck_core::test_support::wait_until(
+            "forgotten",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || {
+                !held(&secrets, crate::cloud::session::SESSION_REF)
+                    && !held(&secrets, SYNC_ENTRIES[0])
+            },
+        );
+        assert!(SYNC_ENTRIES.iter().all(|n| !held(&secrets, n)));
+        assert_eq!(mock.logouts(), 1, "the existing best-effort logout");
+        assert!(f.state.sync.account.is_none());
+    }
+
+    #[test]
+    fn forget_sync_data_works_signed_out_and_with_cloud_off_and_sends_nothing() {
+        for cloud_off in [false, true] {
+            let mut f = fixture();
+            let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+            let earlier = Arc::new(crate::cloud::mock::MockSupabase::new());
+            let secrets = store_of_a_signed_in_pc(&earlier);
+            real_sync_with(&mut f, mock.clone(), secrets.clone());
+            f.state.settings.cloud_off = cloud_off;
+            assert!(f.state.sync.account.is_none(), "signed out");
+            assert!(SYNC_ENTRIES.iter().any(|n| held(&secrets, n)));
+
+            dispatch(&mut f, Msg::SyncSignOut { forget_data: true });
+            camdeck_core::test_support::wait_until(
+                "forgotten",
+                Duration::from_secs(10),
+                Duration::from_millis(5),
+                || SYNC_ENTRIES.iter().all(|n| !held(&secrets, n)),
+            );
+            assert_eq!(
+                mock.log(),
+                Vec::<String>::new(),
+                "no request (cloud_off={cloud_off})"
+            );
+            assert_eq!(mock.refreshes(), 0);
+            assert_eq!(mock.logouts(), 0);
+        }
+    }
+
+    #[test]
+    fn plain_sign_out_keeps_the_device_id_and_secret() {
+        let mut f = fixture();
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets = store_of_a_signed_in_pc(&mock);
+        real_sync_with(&mut f, mock.clone(), secrets.clone());
+        f.state.sync.restored(
+            true,
+            Some(crate::sync_flow::Account {
+                email: "a@b.c".into(),
+            }),
+        );
+
+        dispatch(&mut f, Msg::SyncSignOut { forget_data: false });
+        camdeck_core::test_support::wait_until(
+            "signed out",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || {
+                !held(&secrets, crate::cloud::session::SESSION_REF)
+                    && !held(&secrets, "camdeck-sync/sync/keyring")
+            },
+        );
+        assert!(held(&secrets, "camdeck-sync/sync/device-id"));
+        assert!(held(&secrets, "camdeck-sync/sync/device-key"));
+        assert!(held(&secrets, "camdeck-sync/sync/account-pin"));
+    }
+
+    #[test]
+    fn local_mode_sends_no_backend_request() {
+        let mut f = fixture();
+        let mock = real_sync_over_mock(&mut f);
+
+        // Start-up: the app asks the service who is signed in. With nothing stored, no request.
+        dispatch(&mut f, Msg::SyncStart);
+        let restored = next_msg(&f);
+        assert!(matches!(
+            restored,
+            Msg::SyncRestored {
+                available: true,
+                account: None
+            }
+        ));
+        dispatch(&mut f, restored);
+        assert!(f.state.sync.account.is_none());
+
+        // A settings change is saved, and the idle timers tick.
+        dispatch(&mut f, Msg::SetEco(true));
+        apply(Effect::SaveConfig, &f.state, &mut f.rt);
+        dispatch(&mut f, Msg::AutoUpdateTick(1_000_000));
+        // Sync buttons that are not on screen while signed out do nothing if a stray message
+        // arrives.
+        dispatch(&mut f, Msg::SyncNow);
+        dispatch(&mut f, Msg::SyncRefreshDevices);
+
+        // Let any background work finish, then look at what the backend saw.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(mock.log(), Vec::<String>::new(), "local mode is silent");
     }
 
     #[test]
@@ -2107,7 +2421,11 @@ mod startup_update_tests {
             &mut f.rt,
         );
         assert!(matches!(next_msg(&f), Msg::SyncFinished(Ok(_))));
-        apply(Effect::SyncSignOut, &f.state, &mut f.rt);
+        apply(
+            Effect::SyncSignOut { forget_data: false },
+            &f.state,
+            &mut f.rt,
+        );
         camdeck_core::test_support::wait_until(
             "sign out",
             Duration::from_secs(10),

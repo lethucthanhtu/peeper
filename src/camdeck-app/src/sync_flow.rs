@@ -230,6 +230,10 @@ pub trait SyncKeys: Send + Sync {
     fn act(&self, account: &Account, action: &KeyAction) -> Result<KeyDone, SyncError>;
     /// Forgets this PC's copy of the keys (sign-out). The account itself is untouched.
     fn forget_local(&self);
+    /// Deletes everything this PC keeps for sync: the keyring, the device secret, the account
+    /// pin, the pairing state and the device id ("Also forget sync data on this device"). No
+    /// network call, and nothing is created on the way.
+    fn forget_all_local(&self);
 }
 
 /// The production keys: off, like [`DisabledSyncService`].
@@ -247,6 +251,7 @@ impl SyncKeys for NoKeys {
         Err(SyncError::Unavailable)
     }
     fn forget_local(&self) {}
+    fn forget_all_local(&self) {}
 }
 
 /// The production service: off. It never reaches the network.

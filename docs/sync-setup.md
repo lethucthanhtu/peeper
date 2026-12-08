@@ -8,6 +8,11 @@ on. The design and its reasons are in
 [ADR-0051](adr/0051-account-and-e2e-sync.md); the request contract is in
 [sync-backend.md](sync-backend.md).
 
+The steps below assume a Supabase project of its own for Peeper, which is the preferred setup. If
+your organisation is at its free-project limit, you can share a project that already serves another
+app; read [Sharing a Supabase project with another app](#sharing-a-supabase-project-with-another-app)
+before you start.
+
 Never put a real project URL or key in a file in this repo. This guide uses placeholders:
 `<project-ref>` is the short id of your Supabase project, and `<anon-key>` is its public API key.
 
@@ -41,7 +46,8 @@ The schema is `supabase/migrations/20261208000000_sync_init.sql`. Use one of the
 
 You should see no error. Open **Table Editor**: the tables `devices`, `wrapped_keyrings`,
 `recovery`, `account_epoch`, `approval_requests` and `records` are there, each marked with Row
-Level Security. If a run stops with an error, fix the cause and run the file again on an empty
+Level Security. They live in the schema `peeper`, so pick `peeper` in the schema selector of the
+Table Editor. The helper functions live in `peeper_private`. If a run stops with an error, fix the cause and run the file again on an empty
 project; the file is meant to be applied once.
 
 ## 3. Set up Google sign-in
@@ -152,7 +158,7 @@ compile the values into a local release build instead, set the same two variable
 Run this after step 5 or 6 on a real PC with a Google test user. Every line should pass.
 
 - [ ] **Settings > Accounts & bridges > Peeper account** shows **Sign in with Google**, not
-      "Sign-in is not available in this version".
+      only "Local mode" with no sign-in button.
 - [ ] Clicking it opens the default browser on a Google page, and the address bar shows a
       `https://<project-ref>.supabase.co/auth/v1/authorize` or Google address.
 - [ ] After you choose the account, the browser shows the "you can close this tab" page, with no
@@ -160,7 +166,7 @@ Run this after step 5 or 6 on a real PC with a Google test user. Every line shou
 - [ ] Peeper shows **Signed in as** your e-mail address.
 - [ ] On the first device, Peeper shows **Your recovery code** once. After **I saved it**, the group
       says "Connected. Keys are set up; cameras and settings don't sync yet."
-- [ ] In the Supabase **Table Editor**, `devices`, `wrapped_keyrings` and `account_epoch` each have
+- [ ] In the Supabase **Table Editor** (schema `peeper`), `devices`, `wrapped_keyrings` and `account_epoch` each have
       one row for your user, and `recovery` has one row. `records` is empty: record sync is not
       built yet.
 - [ ] **Sync now** ends in the "keys only" state, with no error.
@@ -173,18 +179,73 @@ Run this after step 5 or 6 on a real PC with a Google test user. Every line shou
       error; that is correct.
 - [ ] Sign in with a second Google account that is not a test user (while the app is in Testing).
       Google refuses it.
-- [ ] Row Level Security: in the Supabase SQL editor, run `select count(*) from public.devices;`
+- [ ] Row Level Security: in the Supabase SQL editor, run `select count(*) from peeper.devices;`
       as the `anon` role (**Role** selector, or `set role anon;`). It must fail with a permission
       error, not return rows.
+
+## Sharing a Supabase project with another app
+
+Use this only if you cannot create a project of your own. Peeper keeps all of its database objects
+in the schema `peeper` (private helpers in `peeper_private`) and touches nothing else, so it can
+live beside another app. The Peeper client sends the header `Accept-Profile: peeper` (reads) or
+`Content-Profile: peeper` (writes) on every `/rest/v1/...` call, so the Data API must expose that
+schema.
+
+Do these steps in the shared project, in this order. Each step says what to keep, because the
+other app depends on the existing settings.
+
+1. **Run the migration.** Use the SQL editor or `supabase db push`, as in step 2. It creates the
+   schemas `peeper` and `peeper_private` and nothing in `public`.
+2. **Expose the schema.** Open **Project Settings > Data API > Exposed schemas**. Add `peeper` and
+   keep every schema that is already listed. Do **not** add `peeper_private`: its helpers must not
+   be reachable through the API. Save.
+3. **Enable Google.** Open **Authentication > Sign In / Providers**, select **Google**, turn it on
+   and paste the client ID and secret from Google Cloud (steps 3.1 and 3.2). Do not turn off a
+   provider that the other app uses. **Email** and **Anonymous sign-ins** may stay
+   off only if nothing else in the project needs them; Peeper needs neither.
+4. **Add the loopback redirect.** Open **Authentication > URL Configuration > Redirect URLs** and
+   add `http://127.0.0.1:*/auth/callback`. Keep every entry that is already there. Do not change
+   **Site URL** if the other app relies on it. The allow-list belongs to the whole project, so
+   after this step any app in the project can redirect to a loopback address. The other app
+   should use PKCE, so that an authorization code sent to a loopback address is useless without
+   its code verifier.
+5. **Set the repository variables.** Use the shared project's URL and anon key for `PEEPER_SYNC_URL`
+   and `PEEPER_SYNC_ANON_KEY` (step 5). The anon key is the same one the other app uses.
+6. **Run the live check** (step 7). It reads the tables from the schema `peeper`.
+
+### Warning: accounts are shared and can be linked
+
+Supabase Auth is shared by the whole project: the users, the providers and the redirect allow-list
+belong to the project, not to one app. Supabase also links identities that have the same verified
+e-mail address automatically. So if you sign in to Peeper with a Google account whose e-mail is the
+same as your account in the other app, the sign-in can land on the same `auth.users` row, and the
+Peeper access and refresh tokens are then also valid for the other app's API.
+
+Use a different e-mail address for each app: sign in to Peeper with a Google account whose e-mail
+differs from the other app's owner account.
+
+### Warning: open sign-up makes any Google account a user
+
+With Google sign-in switched on and sign-up open, any Google account can sign in and becomes an
+`authenticated` user of the whole shared project, not only of Peeper. So the other app's Row Level
+Security policies must check the owner's uid or a claim, never `to authenticated using (true)`.
+If you want fewer strangers in the project, restrict sign-up with a `before-user-created` Auth
+hook or an allowlist.
+
+Row Level Security keeps the data apart: each app's tables are in their own schema, and a policy
+in one schema grants nothing in another. The anon key is public for both apps anyway. The shared
+account and token is the one thing the schemas do not separate. The reasoning is in
+[ADR-0051](adr/0051-account-and-e2e-sync.md).
 
 ## Troubleshooting
 
 | What you see | Cause and fix |
 |--------------|---------------|
-| Settings says "Sign-in is not available in this version". | The build has no URL or key, or the URL is not `https`. Check the two repository variables, then build again. A release build ignores environment variables. |
+| Settings says "Local mode" and shows no sign-in button. | The build has no URL or key, or the URL is not `https`, or **Turn off cloud sync completely** is on. Check the two repository variables, then build again. A release build ignores environment variables. |
 | The browser shows "redirect URL not allowed" or goes to the Site URL. | The loopback is not on the allow-list. See step 4. |
 | Google shows "Error 400: redirect_uri_mismatch". | The Google client's redirect URI is not exactly `https://<project-ref>.supabase.co/auth/v1/callback`. See step 3.2. |
 | Google shows "Access blocked: app has not completed verification" or "403: access_denied". | The consent screen is in Testing and your account is not a test user. Add it, or publish the app. |
+| Peeper shows a sync error such as "Invalid schema: peeper". | The Data API does not expose `peeper`. Add it under **Project Settings > Data API > Exposed schemas** and keep the schemas that are already listed. |
 | Peeper says "no connection". | A Free project that has been idle for about a week is paused. Open the dashboard and restore it. |
 | Peeper signs you out at the next start. | The refresh token was refused, for example because you revoked access in your Google account or removed the user in Supabase. Sign in again. |
 

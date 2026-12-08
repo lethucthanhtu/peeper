@@ -255,6 +255,14 @@ mod tests {
         let ok = header_block(&cfg, &ApiRequest::get("/x").bearer("t")).unwrap();
         assert!(ok.starts_with("apikey: anon\r\n"));
         assert!(ok.ends_with("Authorization: Bearer t\r\n"));
+        let rpc = header_block(&cfg, &ApiRequest::rpc("commit", "{}".into()).bearer("t")).unwrap();
+        assert!(rpc.contains("\r\nContent-Profile: peeper\r\n"), "{rpc}");
+        let get = header_block(&cfg, &ApiRequest::rest_get("devices")).unwrap();
+        assert!(get.ends_with("\r\nAccept-Profile: peeper\r\n"), "{get}");
+        let mut evil = ApiRequest::get("/rest/v1/x");
+        evil.headers
+            .push(("Accept-Profile", "peeper\r\nX-Evil: 1".into()));
+        assert!(header_block(&cfg, &evil).is_none());
 
         let api = WinHttpApi::new(cfg);
         for bad in ["rest/v1/x", "/a b", "/a\r\nHost: evil"] {

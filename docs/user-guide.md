@@ -16,6 +16,7 @@ switch to English under [Settings](#settings).
 - [Add a LAN camera](#add-a-lan-camera)
 - [Sign in to a cloud account](#sign-in-to-a-cloud-account)
 - [Peeper account and sync](#peeper-account-and-sync)
+  - [Local mode (no account)](#local-mode-no-account)
   - [Sign in and sync](#sign-in-and-sync)
 - [Import from EZVIZ Studio](#import-from-ezviz-studio)
 - [The grid](#the-grid)
@@ -229,14 +230,40 @@ The camera list no longer shows bridge rows under the cameras.
 
 ## Peeper account and sync
 
-> **Availability.** Sign-in works only in a build that was set up with a sync service. If
-> **Settings > Accounts & bridges > Peeper account** says "Sign-in is not available in this
-> version", this build has none, and everything stays on this PC. This version sets up your keys;
-> your cameras and settings do not sync yet (see [Sign in and sync](#sign-in-and-sync)).
+> **Local mode is the default.** You do not need an account to use Peeper. Without one, Peeper
+> runs in **Local mode**: every feature works, and everything stays on this PC. Sign-in works only
+> in a build that was set up with a sync service; in other builds, **Settings > Accounts &
+> bridges > Peeper account** shows "Local mode" and no sign-in button. This version sets up your
+> keys; your cameras and settings do not sync yet (see [Sign in and sync](#sign-in-and-sync)).
 
-Signing in to your Peeper account is the only step you must take. There is no password to make
-and no passphrase: you sign in with Google, and Peeper makes the encryption keys and keeps them in
-the Windows secret store.
+An account is optional. If you want one, signing in is the only step you must take. There is no
+password to make and no passphrase: you sign in with Google, and Peeper makes the encryption keys
+and keeps them in the Windows secret store.
+
+### Local mode (no account)
+
+Local mode is how Peeper works until you sign in, and how it works again after you sign out. It is
+the default and it has every feature: cameras, grid, PTZ, recording, alarms, areas and settings.
+Nothing is lost by staying in it.
+
+- **No traffic.** In Local mode Peeper sends nothing to the sync service. With no saved session it
+  does not even contact it at start.
+- **See it.** **Settings > Accounts & bridges > Peeper account** says "Local mode", and the title-bar
+  status reads "Local mode". **Sign in with Google** is a quiet option below it, in builds that
+  have a sync service.
+- **Turn off cloud sync completely.** While you are signed out, this switch makes Local mode
+  permanent on this PC. The sign-in button disappears, Peeper never calls the sync service, and at
+  start it does not try to restore an old session. Turn the switch off again to bring sign-in
+  back; a session saved before is restored then. The switch is not offered while you are signed
+  in: sign out first. It is off by default.
+- **Sign out.** **Sign out** asks you to confirm. Your cameras and settings stay as they are. The
+  box **Also forget sync data on this device** is not ticked by default; tick it to also delete the
+  device id and the sync keys that Peeper saved on this PC. Choose **Cancel** and nothing changes.
+  Signing out without the box keeps the keys, so signing in again on this PC needs no new approval.
+- **Forget sync data while signed out.** In Local mode, **Forget sync data on this device**
+  deletes the sync keys and device id that Peeper saved on this PC, for example after a sign-out
+  without the box. It asks you to confirm, works with cloud sync turned off, and sends nothing.
+- **Phones.** The Android and iOS apps have no account and no sync. They are always in Local mode.
 
 ### Sign in and sync
 
@@ -262,13 +289,19 @@ set up; cameras and settings don't sync yet." **Sync now** checks the connection
 does not copy cameras or settings between your PCs yet; that comes in a later version. Until then,
 add your cameras on each PC.
 
-Click **Sign out** to forget the account on this PC. Your cameras and settings stay as they are.
-Signing out also ends the session at the sync service, if there is a connection.
+Click **Sign out** to return to [Local mode](#local-mode-no-account). Peeper asks you to confirm.
+Your cameras and settings stay as they are. Signing out also ends the session at the sync
+service, if there is a connection. Tick **Also forget sync data on this device** to delete the
+saved sync keys and device id on this PC as well.
+
+Your account has a storage limit. When it is full, a new PC cannot join it: approving the new PC
+is refused until you make room, by removing a device you no longer use.
 
 If something goes wrong:
 
-- **"Sign-in is not available in this version".** This build has no sync service. Install a build
-  from the project releases that has one.
+- **There is no sign-in button; Peeper says "Local mode".** Either this build has no sync service
+  (install a build from the project releases that has one), or **Turn off cloud sync completely**
+  is on (turn it off in the same group).
 - **The browser page says the sign-in failed, or nothing happens.** Click **Cancel sign-in** and try
   again. Check that your PC can open the sign-in page in the browser.
 - **Peeper signed you out after a while.** The sync service refused to renew your session, for
@@ -1021,7 +1054,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
-| **Accounts & bridges** | **Peeper account** | Sign in with Google to set up your account keys. Cameras and settings do not sync yet, and sign-in works only in a build with a sync service. See [Peeper account and sync](#peeper-account-and-sync). |
+| **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it sets up your account keys, but cameras and settings do not sync yet. **Turn off cloud sync completely** keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |

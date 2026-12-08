@@ -298,7 +298,7 @@ mod tests {
         sign_in(&mock, &s);
         mock.expire_access();
         let res = s
-            .authed(&ApiRequest::get("/rest/v1/account_epoch?select=epoch"))
+            .authed(&ApiRequest::rest_get("account_epoch?select=epoch"))
             .unwrap();
         assert_eq!(res.status, 200);
         assert_eq!(mock.refreshes(), 1);
@@ -311,7 +311,7 @@ mod tests {
         mock.revoke_refresh();
         mock.expire_access();
         let err = s
-            .authed(&ApiRequest::get("/rest/v1/account_epoch?select=epoch"))
+            .authed(&ApiRequest::rest_get("account_epoch?select=epoch"))
             .unwrap_err();
         assert_eq!(err, AuthError::Refused);
         assert_eq!(s.account(), None);

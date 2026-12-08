@@ -1309,10 +1309,27 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapStatusRenamedArea => "Renamed area to {area}",
         Key::SidebarAreaMap => "Area map",
         Key::SyncAccount => "Peeper account",
-        Key::SyncAccountHint => "Sign in with Google to connect this PC to your Peeper account.",
-        Key::SyncUnavailableHint => {
-            "Sign-in is not available in this version. Everything stays on this PC."
+        Key::SyncAccountHint => {
+            "Optional. Sign in with Google to connect this PC to your Peeper account."
         }
+        Key::SyncLocalMode => "Local mode",
+        Key::SyncLocalModeHint => "Your data stays on this device. No account is needed.",
+        Key::SyncCloudOffTitle => "Turn off cloud sync completely",
+        Key::SyncCloudOffHint => {
+            "Hides sign-in and never contacts the sync service. Everything stays on this PC."
+        }
+        Key::SyncSignOutAsk => {
+            "Sign out of your Peeper account on this PC? Your cameras, layouts and settings stay here."
+        }
+        Key::SyncForgetData => "Also forget sync data on this device",
+        Key::SyncForgetDataHint => {
+            "Removes this PC's sync keys. To connect it again you need approval from another device or your recovery code."
+        }
+        Key::SyncForgetLocal => "Forget sync data on this device",
+        Key::SyncForgetLocalAsk => {
+            "Forget this PC's sync keys and device id? Your cameras and settings stay. Nothing is sent."
+        }
+        Key::SyncForgetLocalButton => "Forget",
         Key::SyncSignInGoogle => "Sign in with Google",
         Key::SyncSignInBrowserHint => "Opens your browser. Peeper never sees your Google password.",
         Key::SyncWaitingForBrowser => "Finish signing in in your browser, then come back here.",
@@ -1320,8 +1337,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncSignOut => "Sign out",
         Key::SyncNow => "Sync now",
         Key::SyncRetry => "Try again",
-        Key::SyncStatusUnavailable => "Not available",
-        Key::SyncStatusSignedOut => "Signed out",
+        Key::SyncStatusUnavailable => "Local mode",
+        Key::SyncStatusSignedOut => "Local mode",
         Key::SyncStatusSigningIn => "Signing in…",
         Key::SyncStatusSyncing => "Syncing…",
         Key::SyncStatusUpToDate => "Up to date",

@@ -308,6 +308,9 @@ pub struct SettingsView {
     pub mcp_control: bool,
     /// The HTTP port; `0` until agents are first allowed, then kept (never changed silently).
     pub mcp_http_port: u16,
+    /// "Turn off cloud sync completely": the client never calls the sync backend and the account
+    /// UI is hidden (local mode). Offered only while signed out.
+    pub cloud_off: bool,
     /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved
     /// to config.toml.
     pub run_on_startup: bool,
@@ -603,8 +606,15 @@ pub enum Msg {
     /// "Check again" on a new device's request: fetch the device list again, so the code shows
     /// once that device has shown it.
     SyncRefreshDevices,
-    /// The user signed out. Local cameras and settings stay as they are.
-    SyncSignOut,
+    /// The user signed out. Local cameras and settings stay as they are. With `forget_data` this
+    /// PC's sync keys, device id and device secret are deleted too. Without an account (signed
+    /// out, or cloud sync turned off) only `forget_data` does anything: the local cleanup, which
+    /// sends no request.
+    SyncSignOut {
+        forget_data: bool,
+    },
+    /// The "Turn off cloud sync completely" switch (local mode). Refused while signed in.
+    SetCloudOff(bool),
     /// The user pressed "Check for updates".
     CheckForUpdates,
     /// The update ticker (at start and every 30 minutes) with the current unix time: runs the
@@ -962,8 +972,14 @@ pub enum Effect {
     SyncKeyView(Account),
     /// Runs a key action; answers with [`Msg::SyncKeyDone`].
     SyncKeyAction(Account, KeyAction),
-    /// Forgets the session and this PC's copy of the keys.
-    SyncSignOut,
+    /// Forgets the session and this PC's copy of the keys; with `forget_data` also the device id
+    /// and the device secret, so nothing of the account stays on this PC.
+    SyncSignOut {
+        forget_data: bool,
+    },
+    /// Deletes this PC's sync keys, device id and device secret without an account. Sends no
+    /// request, so it also runs while cloud sync is turned off.
+    SyncForgetLocal,
     SaveConfig,
     SaveLayout,
     WriteImportDone(ImportDone),
@@ -1341,6 +1357,7 @@ impl AppState {
                 mcp_allow: mcp_allow_after_migration(&config.mcp),
                 mcp_control: config.mcp.control && mcp_allow_after_migration(&config.mcp),
                 mcp_http_port: config.mcp.http_port,
+                cloud_off: config.sync.cloud_off,
                 run_on_startup: false,
                 detection: config.detection.clone(),
                 bridges: config.bridges.clone(),
@@ -1460,6 +1477,7 @@ impl AppState {
         // `http` now records that access was granted knowing it opens a port (ADR-0047).
         c.mcp.http = self.settings.mcp_allow;
         c.mcp.http_port = self.settings.mcp_http_port;
+        c.sync.cloud_off = self.settings.cloud_off;
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.preset_areas = self.settings.preset_areas.clone();
@@ -2957,11 +2975,29 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.updates.auto_download = on;
             vec![Effect::SaveConfig]
         }
+        // Local mode: no session restore, even when a token is stored.
+        Msg::SyncStart if state.settings.cloud_off => Vec::new(),
         Msg::SyncStart => vec![Effect::SyncRestore],
         Msg::SyncRestored { available, account } => {
+            // Local mode never has an account, whatever a service answers.
+            let account = account.filter(|_| !state.settings.cloud_off);
             let next = state.sync.restored(available, account);
             sync_next(&state.sync, next)
         }
+        Msg::SetCloudOff(on) => {
+            let refused = on && (state.sync.account.is_some() || state.sync.busy());
+            if state.settings.cloud_off == on || refused {
+                return Vec::new();
+            }
+            state.settings.cloud_off = on;
+            if on {
+                vec![Effect::SaveConfig]
+            } else {
+                // Sync is back on: ask the service who is signed in, like at start-up.
+                vec![Effect::SaveConfig, Effect::SyncRestore]
+            }
+        }
+        Msg::SyncSignIn if state.settings.cloud_off => Vec::new(),
         Msg::SyncSignIn => {
             if state.sync.begin_sign_in() {
                 vec![Effect::SyncSignIn]
@@ -3026,12 +3062,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::SyncRefreshDevices => refresh_key_view(&state.sync),
-        Msg::SyncSignOut => {
+        Msg::SyncSignOut { forget_data } => {
             if state.sync.account.is_none() {
-                return Vec::new();
+                return if forget_data {
+                    vec![Effect::SyncForgetLocal]
+                } else {
+                    Vec::new()
+                };
             }
             state.sync.sign_out();
-            vec![Effect::SyncSignOut]
+            vec![Effect::SyncSignOut { forget_data }]
         }
         Msg::CheckForUpdates => {
             if busy(&state.update) {
@@ -5106,6 +5146,55 @@ mod tests {
     }
 
     #[test]
+    fn cloud_off_is_saved_and_turning_it_back_on_asks_the_service() {
+        let mut st = plain_state();
+        assert!(!st.settings.cloud_off);
+        let fx = update(&mut st, Msg::SetCloudOff(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(st.settings.cloud_off);
+        assert!(st.to_config().sync.cloud_off);
+        assert!(
+            update(&mut st, Msg::SetCloudOff(true)).is_empty(),
+            "no change"
+        );
+        let fx = update(&mut st, Msg::SetCloudOff(false));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::SyncRestore]
+        ));
+        assert!(!st.to_config().sync.cloud_off);
+    }
+
+    #[test]
+    fn cloud_off_is_refused_while_signed_in() {
+        let mut st = signed_in_state();
+        assert!(update(&mut st, Msg::SetCloudOff(true)).is_empty());
+        assert!(!st.settings.cloud_off);
+    }
+
+    #[test]
+    fn with_cloud_off_nothing_asks_the_service() {
+        let mut st = plain_state();
+        update(&mut st, Msg::SetCloudOff(true));
+        assert!(
+            update(&mut st, Msg::SyncStart).is_empty(),
+            "no session restore"
+        );
+        assert!(update(&mut st, Msg::SyncSignIn).is_empty(), "no sign-in");
+        // Even a service that answers with an account does not sign anyone in.
+        let fx = update(
+            &mut st,
+            Msg::SyncRestored {
+                available: true,
+                account: Some(sync_account()),
+            },
+        );
+        assert!(fx.is_empty());
+        assert!(st.sync.account.is_none());
+        assert!(update(&mut st, Msg::SyncNow).is_empty());
+    }
+
+    #[test]
     fn signing_in_syncs_without_another_click() {
         let mut st = plain_state();
         update(
@@ -5180,10 +5269,17 @@ mod tests {
     fn signing_out_forgets_the_account_and_a_late_result_is_dropped() {
         let mut st = signed_in_state();
         assert!(matches!(
-            update(&mut st, Msg::SyncSignOut).as_slice(),
-            [Effect::SyncSignOut]
+            update(&mut st, Msg::SyncSignOut { forget_data: false }).as_slice(),
+            [Effect::SyncSignOut { forget_data: false }]
         ));
-        assert!(update(&mut st, Msg::SyncSignOut).is_empty());
+        assert!(update(&mut st, Msg::SyncSignOut { forget_data: false }).is_empty());
+        assert!(
+            matches!(
+                update(&mut st, Msg::SyncSignOut { forget_data: true }).as_slice(),
+                [Effect::SyncForgetLocal]
+            ),
+            "signed out, forget only cleans up this PC"
+        );
         update(&mut st, Msg::SyncFinished(Ok(SyncReport::KeysOnly)));
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SignedOut);
         assert!(update(&mut st, Msg::SyncNow).is_empty());

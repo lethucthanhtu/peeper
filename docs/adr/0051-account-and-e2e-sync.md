@@ -499,6 +499,17 @@ creates the Supabase project and the Google client by hand; the steps are in
 - **Backend:** Supabase (Auth + Postgres + Row Level Security), Free plan. The schema is
   `supabase/migrations/20261208000000_sync_init.sql`. The request contract between it and the
   client is `docs/sync-backend.md`. Plain REST is enough, so no Supabase SDK is linked.
+- **Own project preferred, shared project allowed:** a Supabase project of its own for Peeper is
+  the preferred setup. A project that already serves another app may be shared when Peeper uses
+  only its own schemas and touches nothing else: every Peeper table and function lives in the
+  schema `peeper`, and its private helpers live in `peeper_private` (not exposed through the Data
+  API). Peeper creates nothing in `public`. The client selects the schema with the PostgREST
+  profile headers: `Accept-Profile: peeper` on `GET` and `HEAD`, and `Content-Profile: peeper` on
+  `POST`, `PATCH`, `DELETE` and RPC calls to `/rest/v1/...`. The auth endpoints `/auth/v1/...`
+  take no profile header. The client maps each request to a header through its `Method` enum
+  (`GET` to `Accept-Profile`, `POST` to `Content-Profile`), so that mapping must grow with the
+  enum when a new method such as `PATCH` or `DELETE` is added. A shared project adds the threat notes below; the steps are in
+  `docs/sync-setup.md`.
 - **Sign-in:** Google only, through Supabase Auth, in the system browser with PKCE. Why Google
   only: it needs no passwords and no e-mail delivery (the built-in Supabase mail sender is meant
   for the project team only, so e-mail codes would need a paid SMTP service), the user already
@@ -594,7 +605,8 @@ ADR-0061. Vietnamese strings exist too.
   in the live check that the wildcard port is accepted (`docs/sync-setup.md`).
 - **Row Level Security.** Every table lets a user `select` only their own rows
   (`user_id = auth.uid()`). `authenticated` has no `insert`, `update` or `delete` grant. Every
-  write goes through a `SECURITY DEFINER` function with `search_path` pinned to an empty path that
+  write goes through a `SECURITY DEFINER` function (in `peeper`, using helpers in
+  `peeper_private`) with `search_path` pinned to an empty path that
   acts only on `auth.uid()` and refuses an anonymous caller. RLS is enabled but not forced: the
   table owner (`postgres`) bypasses it, and only the `SECURITY DEFINER` functions run as owner,
   each scoped to `auth.uid()`. Those functions also rate-limit writes, cap each user's rows and
@@ -604,7 +616,32 @@ ADR-0061. Vietnamese strings exist too.
   `kind`, `hlc` and `deleted` of a record. It is trusted for availability and the device list, never for confidentiality or
   integrity (the limits of the key model above still apply).
 - **The anon key is public.** Anyone can read it from the binary. It grants nothing without a
-  user JWT, and the JWT grants only the user's own rows.
+  user JWT, and the JWT grants only the user's own rows. In a shared project the anon key is
+  public for the other app too, so sharing it adds no secret to protect.
+- **Shared project: data is isolated per schema.** Peeper's tables sit in `peeper` with Row Level
+  Security, and the other app's tables sit in its own schemas. A user JWT reaches only the rows
+  that the policies of the schema in the request profile allow, so neither app's policies grant
+  access to the other's tables. Peeper adds only `peeper` to the exposed schemas of the Data API
+  and never `peeper_private`.
+- **Shared project: Supabase Auth is shared.** Users, providers and the redirect allow-list belong
+  to the project, not to an app. Supabase automatically links identities that have the same
+  verified e-mail address. If the owner of the other app signs in to Peeper with a Google account
+  whose e-mail matches their account in the other app, the Google sign-in can land on the same
+  `auth.users` row. The Peeper access and refresh tokens are then also valid for the other app's
+  API, because both apps trust the same project JWT secret. Mitigation: sign in to Peeper with a
+  Google account whose e-mail differs from the other app's owner account. Enabling Google and
+  adding the loopback redirect must not remove the providers and redirect entries that the other
+  app uses.
+- **Shared project: open sign-up and the loopback redirect.** With Google on and sign-up open, any
+  Google account becomes an `authenticated` user of the whole project. The other app's policies
+  must check the owner uid or a claim, never `to authenticated using (true)`; a
+  `before-user-created` Auth hook or an allowlist can restrict sign-up. The loopback redirect
+  `http://127.0.0.1:*/auth/callback` applies project-wide, so any app in the project can redirect
+  there; the other app should use PKCE.
+- **Server caps.** At most 32 devices per account. Wraps and the recovery wrap count toward the
+  account's 32 MiB storage quota. `put_records` takes at most 1 MiB of envelopes per call and
+  64 MiB per account per rolling hour, checked before anything is written. Anonymous Supabase
+  users are refused (401).
 - **Google never sees Peeper data, and Peeper never sees the Google password.** Peeper receives a
   Supabase session, not a Google token.
 
@@ -614,6 +651,27 @@ Mobile uses the same Supabase project and the same PKCE flow, with a platform re
 scheme or an app link on Android, and `ASWebAuthenticationSession` with a custom scheme on iOS (see
 "Auth" above). Each redirect must be added to the Supabase redirect allow-list. This is not part
 of this lane.
+
+### Local mode is the default (2026-12-09)
+
+Peeper is a local app first. With no account it runs in **Local mode**: every feature works and the
+client sends no request to the backend. Signing in is an option, never a gate, and the mobile
+apps have no account at all.
+
+- **Setting.** `sync.cloud_off` (config, default `false`, not written when `false`; the schema
+  version stays 2, and an older build ignores the key). When it is on, the sign-in is hidden, the
+  session is not restored at start, and `SyncStart`, `SyncSignIn` and `SyncRestored` do nothing.
+  The guard sits in both `state::update` and `composition::apply`, so no effect reaches the
+  service even if a message slips through. A mock-backend test proves that no request is made,
+  even when a session is stored.
+- **Only while signed out.** Turning it on while signed in or busy is refused: the user signs out
+  first, so a live session is never left behind. Turning it off saves the config and asks for a
+  restore, which picks up a stored session.
+- **Sign-out.** Sign-out asks for confirmation. A box, off by default, also calls
+  `SyncKeys::forget_all_local`, which deletes the device id, the keyring, the device key and the
+  pairing entries on this PC. Without the box the keys stay, so signing in again needs no new
+  device approval. A pending pairing request from another device (`sync/pair-resp/<hash>`) cannot
+  be listed, so its nonce can remain after a forget.
 
 ### Next lane: record push/pull
 

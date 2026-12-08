@@ -1853,19 +1853,57 @@ mod tests {
     }
 
     #[test]
-    fn the_accounts_section_says_sign_in_is_not_available_in_this_build() {
+    fn the_accounts_section_is_local_mode_without_a_sync_service() {
         let _restore = RestoreVi;
         crate::i18n::set_lang(crate::i18n::Lang::En);
         let (state, _home) = empty_state();
         let painted = paint_section(&state, SettingsSection::Accounts);
-        let _ = text_rect(&painted, i18n::t(Key::SyncAccount));
-        let _ = text_rect(&painted, i18n::t(Key::SyncUnavailableHint));
+        let _ = text_rect(&painted, i18n::t(Key::SyncLocalMode));
+        let _ = text_rect(&painted, i18n::t(Key::SyncLocalModeHint));
+        assert!(
+            painted
+                .texts
+                .iter()
+                .all(|(t, _)| t != i18n::t(Key::SyncSignInGoogle)
+                    && t != i18n::t(Key::SyncCloudOffTitle)),
+            "no sign-in and no cloud switch without a service"
+        );
+    }
+
+    #[test]
+    fn the_accounts_section_is_local_mode_with_sign_in_as_an_option() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        state.sync.available = true;
+        let painted = paint_section(&state, SettingsSection::Accounts);
+        let title = text_rect(&painted, i18n::t(Key::SyncLocalMode));
+        let _ = text_rect(&painted, i18n::t(Key::SyncLocalModeHint));
+        let button = text_rect(&painted, i18n::t(Key::SyncSignInGoogle));
+        let off = text_rect(&painted, i18n::t(Key::SyncCloudOffTitle));
+        assert!(title.top() < button.top(), "sign-in sits under the state");
+        assert!(button.top() < off.top(), "the switch sits under sign-in");
+        let forget = text_rect(&painted, i18n::t(Key::SyncForgetLocal));
+        assert!(off.top() < forget.top(), "forget sits last");
+    }
+
+    #[test]
+    fn with_cloud_sync_turned_off_the_section_is_local_mode_without_sign_in() {
+        let _restore = RestoreVi;
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let (mut state, _home) = empty_state();
+        state.sync.available = true;
+        state.settings.cloud_off = true;
+        let painted = paint_section(&state, SettingsSection::Accounts);
+        let _ = text_rect(&painted, i18n::t(Key::SyncLocalMode));
+        let _ = text_rect(&painted, i18n::t(Key::SyncCloudOffTitle));
+        let _ = text_rect(&painted, i18n::t(Key::SyncForgetLocal));
         assert!(
             painted
                 .texts
                 .iter()
                 .all(|(t, _)| t != i18n::t(Key::SyncSignInGoogle)),
-            "no sign-in form without a service"
+            "sign-in is hidden while cloud sync is off"
         );
     }
 

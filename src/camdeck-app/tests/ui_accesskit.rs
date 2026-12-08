@@ -3375,7 +3375,29 @@ fn sign_out_returns_to_the_form_and_the_page_has_no_sign_in_without_a_service() 
         .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
         .click();
     harness.run();
+    // Signing out asks first; nothing is sent until the question is answered.
+    assert!(
+        harness.state().sent.is_empty(),
+        "{:?}",
+        harness.state().sent
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncSignOutAsk));
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
     assert_eq!(harness.state().state.sync.status, SyncStatus::SignedOut);
+    // The service is asked once, without forgetting the sync data.
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.contains("SyncSignOut") && m.contains("false")),
+        "{:?}",
+        harness.state().sent
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncLocalMode));
     let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
 
     let off = sync_harness(sync_state(home.path(), false), home.path(), &rt);
@@ -3383,7 +3405,7 @@ fn sign_out_returns_to_the_form_and_the_page_has_no_sign_in_without_a_service() 
         off.query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle))
             .is_none()
     );
-    let _ = off.get_by_label(i18n::t(Key::SyncUnavailableHint));
+    let _ = off.get_by_label(i18n::t(Key::SyncLocalMode));
 }
 
 #[test]
@@ -8429,4 +8451,100 @@ fn about_dialog_works_at_minimum_width_and_tabs_through_all_links() {
         "Tab order stopped before {:?}",
         expected_order.get(next_idx)
     );
+}
+
+#[test]
+fn sign_out_can_also_forget_the_sync_data_and_cancel_keeps_everything() {
+    use camdeck_app::sync_flow::{Account, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut state = sync_state(home.path(), true);
+    state.sync.restored(
+        true,
+        Some(Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
+    harness.check_accessibility();
+    let ask = harness.get_by_label(i18n::t(Key::SyncSignOutAsk));
+    assert_eq!(ask.accesskit_node().live(), Live::Polite);
+    let tick = harness.get_by_role_and_label(Role::CheckBox, i18n::t(Key::SyncForgetData));
+    tick.click();
+    harness.run();
+
+    // Cancel keeps the account and drops the tick.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+        .click();
+    harness.run();
+    assert!(
+        harness.state().sent.is_empty(),
+        "{:?}",
+        harness.state().sent
+    );
+    assert_ne!(harness.state().state.sync.status, SyncStatus::SignedOut);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.contains("SyncSignOut") && m.contains("false")),
+        "a new question starts unticked: {:?}",
+        harness.state().sent
+    );
+}
+
+#[test]
+fn cloud_sync_can_be_turned_off_only_while_signed_out_and_hides_sign_in() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut harness = sync_harness(sync_state(home.path(), true), home.path(), &rt);
+    harness.check_accessibility();
+    let _ = harness.get_by_label(i18n::t(Key::SyncLocalModeHint));
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
+
+    harness
+        .get_by_role_and_label(Role::Switch, i18n::t(Key::SyncCloudOffTitle))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.contains("SetCloudOff(true)")),
+        "{:?}",
+        harness.state().sent
+    );
+    assert!(harness.state().state.settings.cloud_off);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle))
+            .is_none(),
+        "sign-in is hidden once cloud sync is off"
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncLocalMode));
+    harness.check_accessibility();
 }
