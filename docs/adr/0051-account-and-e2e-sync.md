@@ -1,7 +1,7 @@
 # ADR-0051: Account sign-in and end-to-end encrypted config sync
 
-- Status: Proposed
-- Date: 2026-12-07
+- Status: Proposed (backend); key model accepted 2026-12-08 (Q-11 = A)
+- Date: 2026-12-07, updated 2026-12-08
 
 ## Context
 
@@ -106,6 +106,8 @@ with custom SMTP. B is the fallback if the pause rule hurts.
   `deny.toml` and `check-deps` review before use. Pin versions then.
 
 ### Crypto
+
+> Superseded in part on 2026-12-08: there is no passphrase. See "Update 2026-12-08" below.
 
 - Passphrase: Unicode NFKC, minimum 12 characters, with a strength meter.
 - KDF: Argon2id (RFC 9106 second recommended set): m = 64 MiB, t = 3,
@@ -250,6 +252,120 @@ They are separate. The login token is kept in `SecretStore` or
   device list and revoke.
 - P3: layouts, shortcuts, passkeys.
 
+## Update 2026-12-08: automatic account keys (owner decision Q-11 = A)
+
+The owner chose to keep end-to-end encryption but take the passphrase away. Keys are made and
+moved by the apps. This section replaces the passphrase parts of "Crypto" and the `secret`
+record kind of "What syncs" above. The backend choice (A, B or C) is still open.
+
+### Key model (`src/camdeck-sync`)
+
+- **Account keyring.** Random 256-bit symmetric keys, each with a `u32` key id. Records are
+  sealed under the current key. Old keys stay in the keyring so old records still open, up to
+  16 old keys. Data sealed 17 or more rotations ago can no longer be read and must be written
+  again by a device that still has it.
+- **Record envelope v1:** `"PSE" | version 1 | key id (u32 BE) | 24-byte nonce |
+  ciphertext+tag`, XChaCha20-Poly1305. The AEAD associated data is the 32 header bytes plus
+  `record_aad(kind, record_id)`, so the server cannot change the key id or nonce, or move a
+  ciphertext to another record. Unknown versions and unknown key ids are refused.
+- **Device keys.** Each device makes an X25519 key pair on first use. The secret half stays in
+  the device secret store under `sync/device-key`: Windows Credential Manager (DPAPI) through
+  `SecretStore`, the Android Keystore vault and the iOS Keychain vault through `SecretVault`.
+  The device id is a random UUID, never a serial or hardware id.
+- **Wrapping.** The keyring is wrapped per device: ephemeral X25519, HKDF-SHA256
+  (`"peeper-sync/v1 keyring-wrap"`, both public keys bound in), XChaCha20-Poly1305. Format
+  `"PSW" | version 1 | ephemeral public key | nonce | ciphertext+tag`. The server stores only
+  these wraps. Each device keeps its unwrapped keyring under `sync/keyring`.
+- **Adding a device.** The new device posts an approval request with its public key and shows
+  an 8-character code (`ABCD-EFGH`, the first 40 bits of
+  `SHA-256("peeper-pair/v1" || public key)`). A signed-in device lists the request with the code
+  it computes itself. The user approves only if the codes match. The old device then wraps the
+  keyring for the new public key. A server that swapped in its own key would show a different
+  code.
+- **Recovery code.** Shown once at first setup (120 random bits, 24 Crockford base32
+  characters in groups). The user must click **I saved it** before the first sync runs. The
+  code is a second recipient: Argon2id (m = 64 MiB, t = 3, p = 4, random salt, parameters stored
+  with the recipient; readers refuse anything below m = 19 MiB, t = 2, p = 1 or above m = 256 MiB,
+  t = 10, p = 16) derives a key that wraps the keyring. It is never stored. **New recovery code**
+  replaces the recipient, so the old code stops working.
+- **Removing a device.** Rotates the keyring (a new current key), re-wraps it for every device
+  that stays and for the recovery recipient, and deletes the removed device's wrap and listing.
+  The last device cannot be removed; the user signs out instead.
+- **Sign-out** deletes this PC's keyring copy. The device key and id stay, so signing in again
+  on a PC that is still listed unwraps its keyring again without a new approval. Removing the
+  device from another device is what revokes it.
+- Crates: `chacha20poly1305`, `x25519-dalek`, `hkdf`, `sha2`, `argon2`, `getrandom`, `zeroize`
+  (RustCrypto and dalek). None of them is a TLS crate.
+
+### What syncs now
+
+- Synced (encrypted): camera list, names, areas, layouts, settings, schedules, bridge account
+  display data. `RecordKind` is `camera`, `camera_prefs`, `bridge_account`, `prefs`, `layout`,
+  `schedule`.
+- **Not synced, by default:** camera passwords, device verification codes, vendor tokens and
+  sessions, app keys and secrets. The user enters them again on each device. Reasons: these
+  secrets already sit in the per-device secret store (ADR-0007) and give direct control of
+  cameras and vendor accounts; keeping them local means a lost account key or a compromised
+  device exposes no other device's camera credentials; and the vendor tokens are tied to one
+  client session anyway. There is deliberately no `secret` record kind, so a later change has
+  to add one on purpose.
+- Everything in "What never syncs" above still never syncs.
+
+### In the app
+
+- `SyncKeys` (`sync_flow.rs`) is the seam: `prepare`, `view`, `act`, `forget_local`.
+  `DirectoryKeys` (`sync_keys.rs`) implements it over `camdeck_sync::KeyService`, the app
+  `SecretStore` (through `SecretStoreKeys`) and a `KeyDirectory`.
+- The flow runs the key step after sign-in and before the first sync. Outcomes: ready, a new
+  recovery code to show once, or waiting for approval (with the code). Settings shows the
+  recovery code, the approval code with **Check again** and an **Unlock** field for the recovery
+  code, pending requests with **Approve** and **Deny**, the device list with **Remove** (asks
+  first, Cancel focused) and **New recovery code** (asks first).
+- **Production keeps `DisabledSyncService` and `NoKeys`** until the owner approves a backend.
+  No code talks to a network directory. Tests use `camdeck_sync::memory::MemoryDirectory` (behind
+  the `test-support` feature) and an in-memory secret store.
+
+### Known limits
+
+- **Concurrent rotation.** Two devices that remove devices at the same time can each write a
+  different keyring. `put_wrapped` must be compare-and-set on a keyring epoch in the backend;
+  the in-memory directory does not model this.
+- **Pairing code is 40 bits.** It is safe against a server that must commit to one key before
+  the user compares codes, not against one that can try about 2^40 keys within the approval
+  window. Requests expire (backend, below), and the code is compared by a person.
+- **The recovery code is shown once.** If the app closes before **I saved it**, the code is
+  gone. The user makes a new one with **New recovery code** on a device that is still ready.
+- **Rotation does not re-encrypt old records.** A removed device that kept a copy of the old
+  keyring can still read records written before its removal. New records use the new key.
+- **No device left and no recovery code:** the synced data cannot be read. Local data on each
+  PC is unaffected.
+
+### Backend work waiting on owner OK
+
+Nothing below exists. No table, function or project was created. Sketch for Supabase
+(option A); the same shape fits option B.
+
+```sql
+-- every table: row level security on, policy user_id = auth.uid() for select/insert/update/delete
+devices(user_id uuid, device_id uuid, name text, public_key bytea, created_at timestamptz,
+        primary key (user_id, device_id))
+approval_requests(user_id uuid, device_id uuid, name text, public_key bytea,
+                  created_at timestamptz, expires_at timestamptz,   -- expire after ~10 minutes
+                  primary key (user_id, device_id))
+wrapped_keyrings(user_id uuid, device_id uuid, epoch bigint, wrapped bytea,
+                 primary key (user_id, device_id))
+recovery(user_id uuid primary key, recipient bytea, wrapped bytea, epoch bigint)
+records(user_id uuid, record_id uuid, kind text, hlc text, deleted bool, envelope bytea,
+        primary key (user_id, record_id))
+```
+
+- A function `rotate_keyring(epoch, wraps[])` writes all wraps and the recovery wrap in one
+  transaction and fails when `epoch` is not the current one (compare-and-set).
+- Removing a device deletes its row, its wrap and its request in the same transaction.
+- Rate limits on approval requests and on recovery reads (the recovery recipient allows an
+  offline guess only against a 120-bit code, but reads should still be limited).
+- Auth method, SMTP and plan: the open owner questions above.
+
 ## Consequences
 
 Good:
@@ -298,7 +414,8 @@ Bad:
 
 1. Hosted backend: none, owner-run for everyone, or bring your own?
 2. Sign-in method for P2.
-3. Recovery key: offer it or not.
+3. Recovery key: offer it or not. Answered 2026-12-08: a one-time recovery code, see the
+   update above.
 4. Do LAN hosts sync? Do layouts and shortcuts sync later?
 
 ## Sources

@@ -22,6 +22,8 @@
 | Live video | RTSP over TCP, the bridge pipe, in memory | Privacy of the home |
 | Snapshots, recordings, clip exports, alarm pictures | Local disk under the data folder or a folder the user picks | Privacy of the home |
 | MCP bearer token | Credential Manager, key `mcp/http-token` (256 random bits) | Lets a program read cameras and, if allowed, control them |
+| Sync account keyring and device key (ADR-0051, not shipped yet) | Device secret store: `camdeck-sync/sync/keyring`, `camdeck-sync/sync/device-key` (Credential Manager; Keystore and Keychain vaults on mobile) | Decrypts every synced record of the account |
+| Sync recovery code | Nowhere: shown once, the user keeps it | Unlocks the keyring on a new device with no other device left |
 | Config and layout | `config.toml` in the data folder (no secrets) | Camera names, hosts, rooms |
 | Logs | App log (daily, 7 files) and per-bridge logs (10 MB per day cap) | May show hosts and names; secrets must not appear |
 | Update binaries | GitHub release MSI plus `.sha256` | Code run as the user |
@@ -156,6 +158,23 @@ plain-text secrets. If it is ever released, it needs its own section here and a 
 | I | Secret in the repository | The CI `secrets` job runs gitleaks over the whole history, with a reviewed `.gitleaksignore` for fake test values (ADR-0055). |
 | E | Branch and tag protection | GitHub settings, not visible in the repository. Not verified. See gap 2. |
 
+### B10. Account sync and keys (ADR-0051, code only, not connected)
+
+Production builds install `DisabledSyncService` and `NoKeys`, so nothing below runs yet. The
+backend does not exist. These rows describe the code in `src/camdeck-sync` and
+`src/camdeck-app/src/sync_keys.rs` for when it is connected.
+
+| STRIDE | Threat | Mitigation (confirmed in code and unit tests) |
+|---|---|---|
+| I | Server or backend dump reads synced data | Records are sealed with XChaCha20-Poly1305 under the account keyring; the server holds only envelopes and per-device wraps (X25519 + HKDF-SHA256). Camera passwords, verification codes and vendor tokens are never synced: there is no secret record kind. |
+| T | Server swaps, replays into another record, or edits the key id | The envelope header (magic, version, key id, nonce) and `record_aad(kind, record_id)` are AEAD associated data; tampering fails to open. Rollback or withholding of whole records is not prevented (accepted, ADR-0051). |
+| S | Server inserts its own key as a "new device" | The approving user compares an 8-character code derived from the new device's public key on both screens. The code is 40 bits: a server would need about 2^40 keys within the approval window. See gap 16. |
+| I | Offline guessing of the recovery code from the recovery wrap | The code has 120 random bits and goes through Argon2id (64 MiB, t = 3, p = 4); readers refuse parameters below the OWASP floor or above a ceiling, so a hostile directory cannot weaken or inflate them. |
+| I | Recovery code leaks from the app | Shown once; `Debug` of the code and of the UI state redacts it; it is dropped from memory after **I saved it**. Not written to disk or logs. |
+| E | Removed or stolen device keeps reading | Removal rotates the keyring and re-wraps it for the remaining devices and the recovery recipient. Records written before the removal stay readable to a device that kept the old keyring (rotation does not re-encrypt). |
+| T, D | Two devices rotate at once | Not handled by the client; the backend must do compare-and-set on a keyring epoch (ADR-0051 backend sketch). See gap 16. |
+| I | Device id identifies the hardware | The device id is a random UUID made on first use, never a serial or hardware id. |
+
 ## 4. Open gaps, highest risk first
 
 | # | Gap | Risk | Suggested fix | Effort |
@@ -172,9 +191,10 @@ plain-text secrets. If it is ever released, it needs its own section here and a 
 | 10 | **Logs:** secrets are masked in bridge stderr and URLs are redacted, and Semgrep catches only a secret written directly in a log macro, but no test proves that no secret reaches the app log from every provider. | Low | Add a log-capture test per bridge that feeds a known secret through login and stream open and asserts it is absent. | S |
 | 11 | **Release mobile builds:** the default APK is debug-signed and the IPA is unsigned. Users cannot tell the real build from a copy except by the `.sha256`, which is on the same page. | Low | Publish the APK signing certificate fingerprint in the README and sign releases with the owner keystore (`mobile.yml` already supports it). | S |
 | 12 | **Parser hardening:** fuzz targets cover bridge framing/JSON-RPC, MCP, vendor JSON, config loading, ONVIF/XML and media/pipe-record framing; RTSP/SDP still lack direct targets. | Low | Keep the fuzz crate compile-checked in CI; add targets for RTSP/SDP. | M |
-| 13 | **Web UI POC and ADR-0051 sync** would add a network listener and a cloud service. | Future | Write a new section here before release; ADR-0051 is still Proposed. | M |
+| 13 | **Web UI POC and ADR-0051 sync** would add a network listener and a cloud service. | Future | B10 covers the sync keys; review the transport, auth and backend before connecting one. The web POC still needs a section. | M |
 | 14 | **Signing out of a cloud account leaves secrets behind.** `account_logout` (`src/camdeck-bridge/src/host/provider.rs`) attempts to remove account credentials and persisted, cached, and listed camera verification-code refs even when remote logout fails, retaining refs whose local deletion fails so they can be retried; removing a camera also deletes its verification code. | Low to medium | Fixed in code; verify account logout and camera removal against a real account/device before release. | Closed in code |
 | 15 | **iOS Keychain items survive app deletion** (`mobile/ios/Peeper/Engine/KeychainVault.swift`). | Low | On first launch after reinstall, wipe the app's Keychain service when app data is empty; preserve data on upgrades. | Fixed in code, awaiting live check |
+| 16 | **Sync backend guarantees** (not built): concurrent keyring rotation needs compare-and-set on an epoch, approval requests need expiry and rate limits, recovery reads need rate limits. The 40-bit pairing code relies on them. | Future | Build these into the backend before `NoKeys` is replaced (ADR-0051 "Backend work waiting on owner OK"). | M |
 
 ## 5. Closed or accepted
 

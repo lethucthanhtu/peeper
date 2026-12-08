@@ -233,18 +233,23 @@ The camera list no longer shows bridge rows under the cameras.
 > this version", and everything stays on this PC. The steps below describe how it will work
 > once a service is switched on.
 
-Signing in to your Peeper account is the only step. After it, your cameras and settings come
-down to this PC by themselves. There is no "sync" button to press and nothing to set up first.
+Signing in to your Peeper account is the only step you must take. After it, your cameras and
+settings come down to this PC by themselves. There is no passphrase: Peeper makes the encryption
+keys and keeps them in the Windows secret store.
 
 1. Open **Settings > Accounts & bridges**. In **Peeper account**, type your **E-mail** and
    **Password** and click **Sign in** (or press Enter).
-2. The first sync starts at once. When it ends, the group lists what came down: how many
-   cameras, cloud accounts and settings.
-3. From then on Peeper syncs when it starts, with no click.
+2. Peeper gets the keys ready (see [Keys and devices](#keys-and-devices)). On your first device
+   this shows a recovery code once; on a new PC it asks you to approve it from a device you
+   already use.
+3. The first sync starts. When it ends, the group lists what came down: how many cameras, cloud
+   accounts and settings.
+4. From then on Peeper syncs when it starts, with no click.
 
-The state shows as a coloured dot and a word: **Signing in…**, **Syncing…**, **Up to date** or
-**Sync failed**. A small dot next to the app name in the title bar shows the same while you are
-signed in; hover it to read the state.
+The state shows as an icon and a word: **Signing in…**, **Syncing…**, **Up to date**,
+**Needs your attention** or **Sync failed**. A small icon next to the app name in the title bar
+shows the same while you are signed in, with a different shape for each state; hover it to read
+the state.
 
 - **Sync now** is there for when you do not want to wait. You never need it.
 - If a sync fails, a notice says why (wrong e-mail or password, no connection, or the data
@@ -252,7 +257,40 @@ signed in; hover it to read the state.
 - **Sign out** forgets the account on this PC. Your cameras and settings stay as they are.
 
 The whole page works from the keyboard: Tab moves between the fields and buttons, and a screen
-reader reads the state when it changes.
+reader reads the state when it changes and reads errors at once.
+
+### What syncs
+
+Your camera list, names, areas, layouts, settings and schedules. **Camera passwords,
+verification codes and cloud sign-ins do not sync.** Enter them again on each device; the
+**Devices that sync** list says so too. They give direct access to your cameras, so they stay on
+the device where you typed them.
+
+### Keys and devices
+
+Everything that syncs is encrypted on your device. Only your own devices hold the key.
+
+- **First device: the recovery code.** When you sign in for the first time, Peeper shows
+  **Your recovery code** once. Write it down or keep it in a password manager (**Copy** puts it
+  on the clipboard), then click **I saved it**. The first sync waits for this click. If you
+  close Peeper before it, the code is gone; make a new one later with **New recovery code**.
+- **A new PC: approve it.** Sign in on the new PC. It shows **Approve this PC on another
+  device** and a code such as `ABCD-EFGH`. On a device that is already signed in, open
+  **Settings > Accounts & bridges**: the request says "<name> wants to sync" with a code. Click
+  **Approve** only if the codes match, else **Deny**. Then click **Check again** on the new PC.
+- **No other device left: use the recovery code.** On the new PC, type it under **No other
+  device? Use your recovery code** and click **Unlock**.
+- **Remove a device.** In **Devices that sync**, click **Remove** next to it and confirm. It
+  stops syncing and has to be approved again to come back. Peeper changes the key at the same
+  time. The device you are on, if it is the only one, cannot be removed; sign out instead.
+- **New recovery code.** Lost the code? Click **New recovery code** and confirm. Peeper shows the
+  new code once, and the old one stops working.
+- **Sign out** removes this PC's copy of the key. If the PC is still in the device list, signing
+  in again brings it back without a new approval. To shut a PC out for good, remove it from
+  another device.
+
+If you lose every device and the recovery code, the synced copy cannot be opened by anyone,
+including us. The cameras and settings on each PC stay as they are.
 
 ## Import from EZVIZ Studio
 
