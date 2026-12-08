@@ -263,6 +263,22 @@ as $$
 $$;
 revoke all on function peeper_private.account_bytes(uuid) from public, anon, authenticated;
 
+-- Serialises every write of `uid` that checks the quota (commit and put_records), so two
+-- concurrent calls cannot both measure the account before either has written and together take
+-- it past the cap. Take it before computing the bytes held; it is held to the end of the
+-- caller's transaction. commit takes it after its account_epoch row lock and put_records takes no
+-- row lock before it, so the two cannot wait on each other in a cycle.
+create function peeper_private.lock_quota(uid uuid)
+returns void
+language plpgsql
+set search_path = ''
+as $$
+begin
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(uid::text || '/quota', 0));
+end;
+$$;
+revoke all on function peeper_private.lock_quota(uuid) from public, anon, authenticated;
+
 -- ---------------------------------------------------------------------------------------------
 -- Row level security and grants. Supabase may hand out table privileges to anon and
 -- authenticated by default, so take it all back and grant SELECT only.
@@ -382,6 +398,8 @@ begin
     if current_epoch <> expected_epoch then
         raise exception 'epoch moved' using errcode = 'PT409';
     end if;
+    -- The epoch row lock does not cover put_records; the quota lock does.
+    perform peeper_private.lock_quota(uid);
     bytes_before := peeper_private.account_bytes(uid);
 
     if remove is not null then
@@ -645,9 +663,14 @@ $$;
 --   2. rates: 600 calls and 64 MiB of envelopes per account per rolling hour (PT429);
 --   3. quota: the rows and bytes the account would hold after the call, computed from the
 --      incoming rows before anything is written (PT413).
--- A refused call is not counted against the hourly rates (its rate_events insert is undone with
--- it), which is why steps 1 and 3 must not depend on it: every refused call is bounded by the
--- per-call caps and touches no stored row. The caps are the constants below.
+-- A refused call is not counted against the hourly rates: its rate_events insert is undone with
+-- it, and nothing that survives the rollback is available to a plain function. So the cost of a
+-- refused call is bounded instead. It writes no row. Step 1 reads only the call's own JSON (at
+-- most 100 rows; hex is decoded only after the text lengths showed at most 1 MiB). Step 3 reads
+-- only the account's own rows through the primary key (at most 10,000 records counted and their
+-- sizes summed, plus its wraps) and makes at most 100 key lookups. Only the step 5 backstop,
+-- which well-formed calls never reach, refuses after writing (undone with the call). The caps are
+-- the constants below.
 -- ---------------------------------------------------------------------------------------------
 
 create function peeper.put_records(records jsonb)
@@ -665,6 +688,7 @@ declare
     rec_deleted boolean;
     rec_envelope bytea;
     rec_hlc text;
+    rec_size bigint;
     ids uuid[] := '{}';
     kinds text[] := '{}';
     hlcs text[] := '{}';
@@ -679,7 +703,9 @@ declare
     bytes_after bigint;
     -- Calls per user per hour: a full first upload of 100-row batches fits many times over.
     max_calls_per_hour constant integer := 600;
-    -- Envelope bytes in one call, and per user per hour (twice the account quota).
+    -- Bytes of one envelope, of all envelopes in one call, and per user per hour (twice the
+    -- account quota).
+    max_envelope_bytes constant bigint := 256 * 1024;
     max_call_bytes constant bigint := 1024 * 1024;
     max_bytes_per_hour constant bigint := 64 * 1024 * 1024;
     -- Rows (live and tombstones) one account may hold. Peeper syncs cameras and settings, a few
@@ -689,7 +715,10 @@ declare
     -- How far ahead of the server clock an hlc may be, in milliseconds (24 hours).
     max_ahead_ms constant bigint := 24 * 60 * 60 * 1000;
 begin
-    -- 1. Shape and sizes. No table is read or written until the whole call is known good.
+    -- 1. Shape and sizes, in two passes so nothing costly runs before the whole call is known to
+    -- fit. 1a reads only the JSON text: shape, hlc, and each envelope's size from the length of
+    -- its hex text (every two hex digits after `\x` are one byte). 1b then decodes the hex,
+    -- bounded by the 1 MiB that 1a let through. No table is read or written in step 1.
     if records is null or pg_catalog.jsonb_typeof(records) <> 'array'
         or pg_catalog.jsonb_array_length(records) > 100 then
         raise exception 'bad records' using errcode = 'PT400';
@@ -708,35 +737,48 @@ begin
             > (extract(epoch from pg_catalog.now()) * 1000)::bigint + max_ahead_ms then
             raise exception 'record.hlc is too far ahead' using errcode = 'PT400';
         end if;
+        if coalesce((rec ->> 'deleted')::boolean, false) and (rec -> 'envelope' is null
+            or pg_catalog.jsonb_typeof(rec -> 'envelope') = 'null') then
+            continue;
+        end if;
+        if pg_catalog.jsonb_typeof(rec -> 'envelope') is distinct from 'string' then
+            raise exception 'bad record.envelope' using errcode = 'PT400';
+        end if;
+        rec_size := pg_catalog.greatest(pg_catalog.char_length(rec ->> 'envelope') - 2, 0) / 2;
+        if rec_size > max_envelope_bytes then
+            raise exception 'record.envelope is too large' using errcode = 'PT413';
+        end if;
+        call_bytes := call_bytes + rec_size;
+        if call_bytes > max_call_bytes then
+            raise exception 'too many envelope bytes in one call' using errcode = 'PT413';
+        end if;
+    end loop;
+    for rec in select * from pg_catalog.jsonb_array_elements(records) loop
         rec_deleted := coalesce((rec ->> 'deleted')::boolean, false);
         if rec_deleted and (rec -> 'envelope' is null
             or pg_catalog.jsonb_typeof(rec -> 'envelope') = 'null') then
             rec_envelope := null;
         else
+            -- Refuses anything but `\x` and whole hex pairs, so the size 1a read is exact.
             rec_envelope := peeper_private.json_bytea(rec -> 'envelope', 'record.envelope');
-            if pg_catalog.octet_length(rec_envelope) > 262144 then
-                raise exception 'record.envelope is too large' using errcode = 'PT413';
-            end if;
-        end if;
-        call_bytes := call_bytes + coalesce(pg_catalog.octet_length(rec_envelope), 0);
-        if call_bytes > max_call_bytes then
-            raise exception 'too many envelope bytes in one call' using errcode = 'PT413';
         end if;
         ids := pg_catalog.array_append(ids,
             peeper_private.json_uuid(rec -> 'record_id', 'record.record_id'));
         kinds := pg_catalog.array_append(kinds, rec ->> 'kind');
-        hlcs := pg_catalog.array_append(hlcs, rec_hlc);
+        hlcs := pg_catalog.array_append(hlcs, rec ->> 'hlc');
         deleteds := pg_catalog.array_append(deleteds, rec_deleted);
         envelopes := pg_catalog.array_append(envelopes, rec_envelope);
     end loop;
 
-    -- 2. Rates. take_rate's advisory lock also serialises this user's put_records calls until
-    -- commit, so the quota check below cannot be raced by a second call.
+    -- 2. Rates.
     perform peeper_private.take_rate(uid, 'records', max_calls_per_hour);
     perform peeper_private.take_rate(uid, 'record_bytes', max_bytes_per_hour, call_bytes);
 
     -- 3. Quota, projected from the incoming rows. Per record id only the newest incoming row can
-    -- end up stored, and only when it is newer than the stored one.
+    -- end up stored, and only when it is newer than the stored one. The quota lock serialises
+    -- this with the user's other put_records and commit calls, so two of them cannot both pass
+    -- the check against the same bytes held.
+    perform peeper_private.lock_quota(uid);
     select pg_catalog.count(*) into rows_held from peeper.records r where r.user_id = uid;
     bytes_held := peeper_private.account_bytes(uid);
     with incoming as (

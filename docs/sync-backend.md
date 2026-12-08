@@ -96,12 +96,20 @@ Functions raise PostgREST's `PTxyz` codes, which become HTTP status `xyz`:
   ciphertext: record envelopes, device wraps and the recovery wrap together. A write that would
   grow the account past either is refused whole with 413; a write that does not grow it
   (overwriting a held row, removing a device) still works at the cap.
+- A full account cannot add a new device: the new device's wrap grows the stored bytes, so the
+  `commit` that adds it is refused with 413 even when fewer than 32 devices are listed. Free space
+  first (remove a device, or delete records so their tombstones replace the envelopes).
+- `commit` and `put_records` take one per-account lock before they compute the quota, so two
+  concurrent writes cannot both pass the check.
 - One `put_records` call carries at most 1 MiB of envelopes (one envelope at most 256 KiB), and
   an account may send at most 64 MiB of envelopes per rolling hour (429 past it; tombstones carry
   no bytes).
 - Input is checked before the hourly limits, and the quota is computed from the incoming rows
   before anything is written, so a refused call writes nothing. A refused call is not counted
-  against the hourly limits; the per-call caps bound what it can cost.
+  against the hourly limits (its counter row rolls back with it); the per-call caps bound what it
+  can cost instead. `put_records` checks shape and the text length of every envelope before it
+  decodes any hex, so a call over 1 MiB is refused before decoding; the quota step reads only the
+  account's own rows by primary key.
 - The limits are constants at the top of each function in the migration.
 
 ## Auth (Supabase Auth, `/auth/v1/...`)
