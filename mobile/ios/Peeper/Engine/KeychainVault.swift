@@ -1,4 +1,5 @@
 import Foundation
+import PeeperKit
 import Security
 
 /// The engine's secret store, backed by the iOS Keychain (generic passwords). Secrets never go to

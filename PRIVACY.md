@@ -88,14 +88,11 @@ come from your system, and the detection model is part of the install.
 ## How to delete your data
 
 - **One camera:** remove it in Peeper. For a LAN camera this also deletes its password.
-- **One cloud account:** sign out of it in Peeper. If the vendor accepts the sign-out, Peeper
-  deletes the account's sign-in credentials. Two things stay today:
-  - Verification codes you entered for its cameras. On Windows, delete the Credential Manager
-    entries whose names start with `camdeck/device-key/`.
-  - Everything, if the vendor's sign-out fails (for example when you are offline). Try again
-    when you are online.
-
-  A fix that deletes both is planned ([threat model](docs/security/threat-model.md), gap 14).
+- **One cloud account:** sign out of it in Peeper. Peeper attempts to delete the account's
+  sign-in credentials and its cameras' verification codes even if the vendor's sign-out fails
+  (for example when you are offline). If a local secret cannot be deleted, its reference stays
+  with the account so sign-out can be retried. On Windows, you can also remove Credential
+  Manager entries whose names start with `camdeck/device-key/`.
 - **Everything on Windows:**
   1. Uninstall Peeper. Uninstall does not delete your data on purpose, so a reinstall keeps
      your cameras.

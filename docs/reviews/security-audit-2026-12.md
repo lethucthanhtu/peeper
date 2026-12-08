@@ -86,7 +86,7 @@ Residual risk on SEC-03: the 16 MiB access-unit cap protects the decoder and rec
 
 Code-only Open items reviewed for this task: SEC-24 was fixed with a bounded read and regression test. SEC-25 remains open for owner decision Q-14 because removing the fallback changes the user-visible copy workflow. SEC-27 through SEC-31 remain open for the reasons recorded in their status cells; none is a narrowly scoped code-only fix.
 
-The security workflow now checks every fuzz target and runs a 100-input bridge-protocol smoke test. Local `cargo check --locked --manifest-path fuzz/Cargo.toml` passed on the E: target after updating `fuzz/Cargo.lock`; the 100-input executable smoke run could not be linked by this Windows MSVC environment (`LNK1561`, no entry point). The Linux CI smoke run is therefore configured but not locally reproduced.
+The security workflow compile-checks every fuzz target; it does not claim to run a fuzz smoke test. Local `cargo check --locked --manifest-path fuzz/Cargo.toml` passed on the E: target after updating `fuzz/Cargo.lock`. A local executable smoke run could not be linked by this Windows MSVC environment (`LNK1561`, no entry point), so no runtime fuzz smoke is configured.
 
 - The ONVIF `percent_decode` skips an escape at the very end of a string. This is a functional bug, not a security issue.
 - `src/camdeck-app/src/composition/ptz_fallback.rs` has its own copy of the error-text redactor without the SEC-34 changes.

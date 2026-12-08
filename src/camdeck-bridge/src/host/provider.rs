@@ -367,7 +367,7 @@ impl BridgeProvider {
         Ok(())
     }
 
-    /// Logs the account out at the bridge, then always forgets its local secrets and metadata.
+    /// Logs out remotely and clears local secrets, retaining refs whose deletion fails.
     pub async fn account_logout(&self, account_id: &str) -> Result<(), Error> {
         let mut device_refs: Vec<_> = lock(&self.inner.account_devices)
             .get(account_id)
@@ -399,39 +399,58 @@ impl BridgeProvider {
             account_id: account_id.to_owned(),
         };
         let remote_result = self.inner.call::<_, Value>(m::ACCOUNT_LOGOUT, params).await;
-        let inner = &self.inner;
-        let (meta, remove_result) = {
+        let inner = self.inner.clone();
+        let account_id = account_id.to_owned();
+        let cleanup = tokio::task::spawn_blocking(move || {
             let _guard = lock(&inner.account_meta_lock);
-            let meta = inner
+            let mut account = inner
                 .accounts
                 .accounts(&inner.bridge_id)
                 .into_iter()
-                .find(|a| a.account_id == account_id);
-            let remove_result = inner.accounts.remove_account(&inner.bridge_id, account_id);
-            lock(&inner.account_devices).remove(account_id);
-            (meta, remove_result)
-        };
-        let store = inner.store.clone();
-        let cleanup = tokio::task::spawn_blocking(move || {
-            let refs = meta
+                .find(|account| account.account_id == account_id);
+            let mut refs = account
+                .as_ref()
                 .into_iter()
-                .flat_map(|account| account.credential_refs.into_iter().map(CredentialRef::new))
-                .chain(device_refs);
+                .flat_map(|account| account.credential_refs.iter().cloned())
+                .chain(device_refs.into_iter().map(|r| r.as_str().to_owned()));
+            let mut seen = HashSet::new();
+            let refs = refs
+                .by_ref()
+                .map(CredentialRef::new)
+                .filter(|r| seen.insert(r.clone()));
+            let mut failed_refs = Vec::new();
             let mut first_error = None;
             for r in refs {
-                if let Err(e) = store.delete(&r)
-                    && !matches!(e, SecretError::NotFound)
-                    && first_error.is_none()
-                {
-                    first_error = Some(secret_error(e));
+                match inner.store.delete(&r) {
+                    Ok(()) | Err(SecretError::NotFound) => {}
+                    Err(e) => {
+                        failed_refs.push(r.as_str().to_owned());
+                        if first_error.is_none() {
+                            first_error = Some(secret_error(e));
+                        }
+                    }
                 }
             }
+            let metadata_result = if failed_refs.is_empty() {
+                inner.accounts.remove_account(&inner.bridge_id, &account_id)
+            } else {
+                let account = account.get_or_insert_with(|| BridgeAccountMeta {
+                    account_id: account_id.clone(),
+                    display_name: account_id.clone(),
+                    credential_refs: Vec::new(),
+                });
+                account.credential_refs = failed_refs;
+                inner
+                    .accounts
+                    .save_account(&inner.bridge_id, account.clone())
+            };
+            lock(&inner.account_devices).remove(&account_id);
+            metadata_result?;
             first_error.map_or(Ok(()), Err)
         })
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
         cleanup?;
-        remove_result?;
         remote_result.map(|_| ())
     }
 
@@ -2558,6 +2577,7 @@ mod tests {
         sets: Mutex<Vec<String>>,
         deletes: Mutex<Vec<String>>,
         present: Mutex<Vec<String>>,
+        delete_failures: Mutex<Vec<String>>,
     }
 
     impl SecretStore for RecordingStore {
@@ -2583,7 +2603,17 @@ mod tests {
 
         fn delete(&self, r: &CredentialRef) -> Result<(), SecretError> {
             self.deletes.lock().unwrap().push(r.as_str().to_owned());
-            Ok(())
+            if self
+                .delete_failures
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|key| key == r.as_str())
+            {
+                Err(SecretError::Unavailable("injected delete failure".into()))
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -2744,6 +2774,42 @@ mod tests {
             vec!["bridge/fake/acc-1/token", "device-key/bridge/fake/cam-1"]
         );
         assert!(rig.accounts.accounts("fake").is_empty());
+    }
+
+    #[tokio::test]
+    async fn logout_retains_refs_when_secret_deletion_fails() {
+        let rig = rig_with(scripted_bridge_with_logout_failure(true));
+        let failed_ref = "device-key/bridge/fake/cam-1";
+        save_account(
+            &rig,
+            "acc-1",
+            &["bridge/fake/acc-1/token", "device-key/bridge/fake/cam-1"],
+        );
+        rig.store
+            .delete_failures
+            .lock()
+            .unwrap()
+            .push(failed_ref.into());
+        let mut state = rig.provider.inner.sup.state();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.wait_for(|s| *s == BridgeState::Running),
+        )
+        .await
+        .expect("bridge starts")
+        .unwrap();
+
+        let result = rig.provider.account_logout("acc-1").await;
+
+        assert!(result.is_err());
+        assert_eq!(
+            *rig.store.deletes.lock().unwrap(),
+            vec!["bridge/fake/acc-1/token", "device-key/bridge/fake/cam-1"]
+        );
+        assert_eq!(
+            rig.accounts.accounts("fake")[0].credential_refs,
+            vec![failed_ref]
+        );
     }
 
     #[tokio::test]
