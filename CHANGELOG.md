@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Closing the **Accounts & bridges > Manage** window (and any other pop-up window) no longer minimises Peeper: focus now goes straight back to the main window.
+- Clicking a motion toast now opens that event (its recording at the event time, or its picture when the camera has no playback) instead of only switching to the camera. Toasts from before this version still just focus the camera.
+- Opening playback from an event or a notification now starts a few seconds before the event, so the moment itself is not missed.
+- The detection area follows a preset change made in the EZVIZ app within a few seconds (the camera is read every 5 s, and every second while it moves), and a camera that is still turning is not analysed against the old or half-turned view.
+
 ## [0.5.24] - 2026-12-08
 
 ### Added

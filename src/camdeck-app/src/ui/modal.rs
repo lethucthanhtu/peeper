@@ -238,6 +238,8 @@ pub struct PopupManager {
     scrim_dismissed: bool,
     /// The main window (raw `HWND`) that owns every native popup; `None` off Windows or in tests.
     main_hwnd: Option<isize>,
+    /// A popup closed since the last [`Self::end_frame`] (closed from inside its own frame).
+    closed_this_frame: bool,
 }
 
 impl PopupManager {
@@ -312,6 +314,15 @@ impl PopupManager {
         for kind in closed_kinds {
             if let Some(entry) = self.active.remove(&kind) {
                 self.queue_save_if_changed(kind, entry.live, entry.last_committed);
+            }
+        }
+        if std::mem::take(&mut self.closed_this_frame) {
+            // The popup window is gone. Hand the focus straight back to the main window, so
+            // Windows does not pick another window to activate (which looked like the app
+            // minimising) and the main window is never left behind.
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+            if let Some(main) = self.main_hwnd {
+                crate::popup_owner::reactivate_owner(main);
             }
         }
 
@@ -442,6 +453,7 @@ impl PopupManager {
             }
         }
         if closing && let Some(entry) = self.active.remove(kind) {
+            self.closed_this_frame = true;
             self.queue_save_if_changed(kind.to_owned(), entry.live, entry.last_committed);
         }
     }
@@ -1914,9 +1926,19 @@ mod tests {
         );
         assert_eq!(reopen_pos, Some(Pos2::new(1400.0, 220.0)));
         assert_eq!(reopen_sz, Vec2::new(800.0, 600.0));
-        // Closing without moving again emits no redundant save.
+        // Closing without moving again emits no redundant save, but returns focus to the main
+        // window so closing a popup never leaves the app minimised or behind.
         mgr.record_live("settings", Some(moved), true);
-        assert!(mgr.end_frame(&ctx).is_empty());
+        let out = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+            assert!(mgr.end_frame(ctx).is_empty());
+        });
+        let cmds = out
+            .viewport_commands
+            .get(&egui::ViewportId::ROOT)
+            .cloned()
+            .unwrap_or_default();
+        assert!(cmds.contains(&egui::ViewportCommand::Focus), "{cmds:?}");
+        assert!(!cmds.contains(&egui::ViewportCommand::Minimized(true)));
     }
 
     #[test]

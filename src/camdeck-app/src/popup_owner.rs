@@ -186,6 +186,32 @@ pub fn adopt(popup: isize, main: isize) -> bool {
     owner.is_ok_and(|owner| owner == main)
 }
 
+/// Brings the main window forward after a popup closed: restores it if it is minimised,
+/// otherwise makes it the foreground window. Does nothing for a stale handle, or when the
+/// main window is hidden to the tray.
+#[cfg(windows)]
+pub fn reactivate_owner(main: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    let hwnd = hwnd_of(main);
+    // SAFETY: the calls only read or change the show state of `hwnd`; a stale handle fails.
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool()
+            || !IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
+        {
+            return;
+        }
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn reactivate_owner(_main: isize) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
