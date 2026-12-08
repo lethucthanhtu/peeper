@@ -27,6 +27,9 @@ pub struct TileInput<'a> {
     pub view: Option<&'a TileView>,
     /// Texture and the size of the last uploaded frame.
     pub texture: Option<(egui::TextureId, (u32, u32))>,
+    /// The part of the source the texture shows: full-frame unless the decoder crops the
+    /// zoomed view (ADR-0053).
+    pub crop: camdeck_core::frame::CropRect,
     pub caps: Option<&'a Capabilities>,
     pub debug: bool,
     /// The last capability probe failed before it could detect PTZ.
@@ -1325,14 +1328,11 @@ pub fn show(
     let picture = matches!(input.texture, Some((_, (w, h))) if w > 1 && h > 1);
     if let Some((tex, (w, h))) = input.texture.filter(|_| picture) {
         let fitted = super::zoom::fit(rect, w, h);
-        paint_picture(
-            &painter,
-            rect,
-            fitted,
-            radius::TILE as f32,
-            tex,
-            input.zoom.uv_rect(),
-        );
+        if let Some((shown, uv)) =
+            super::zoom::paint_mapping(input.zoom.uv_rect(), input.crop, fitted)
+        {
+            paint_picture(&painter, rect, shown, radius::TILE as f32, tex, uv);
+        }
         if let Some(area) = input.detection_area {
             super::detection_area::paint_overlay(&painter, fitted, input.zoom, area);
         }
@@ -1727,6 +1727,7 @@ mod tests {
             name: "Cam",
             view: None,
             texture: None,
+            crop: camdeck_core::frame::CropRect::FULL,
             caps: None,
             debug: false,
             ptz_probe_failed: false,
@@ -1779,6 +1780,7 @@ mod tests {
             name: "Cam",
             view: None,
             texture: None,
+            crop: camdeck_core::frame::CropRect::FULL,
             caps: None,
             debug: false,
             ptz_probe_failed: false,

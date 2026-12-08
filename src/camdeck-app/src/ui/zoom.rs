@@ -18,6 +18,11 @@ pub const MAX_ZOOM: f32 = 8.0;
 const CROP_DEBOUNCE: Duration = Duration::from_millis(150);
 const CROP_ENABLE_ZOOM: f32 = 1.25;
 const CROP_DISABLE_ZOOM: f32 = 1.20;
+/// Extra source decoded on each side of the view, as a share of the view, so a short pan
+/// stays inside the decoded crop.
+const CROP_MARGIN: f32 = 0.1;
+/// How far the view's size may drift from the decoded crop's before the crop follows.
+const CROP_RESIZE: f32 = 0.05;
 
 /// `w`×`h` fitted inside `rect`, centred, keeping the aspect ratio.
 pub fn fit(rect: Rect, w: u32, h: u32) -> Rect {
@@ -168,6 +173,53 @@ pub fn texture_uv(view: Rect, crop: CropRect) -> Rect {
     )
 }
 
+/// Where a frame decoded from `crop` paints for the full-source `view` inside the fitted
+/// `video` rect: the screen part it covers and the texture UV for it. While the decoder
+/// catches up with a pan the crop shows only part of the view; that part stays in its place
+/// instead of stretching over the picture. `None` when the crop shows nothing of the view.
+pub fn paint_mapping(view: Rect, crop: CropRect, video: Rect) -> Option<(Rect, Rect)> {
+    let (left, top, right, bottom) = crop.edges();
+    let shown = view.intersect(Rect::from_min_max(
+        egui::pos2(left, top),
+        egui::pos2(right, bottom),
+    ));
+    if !(shown.width() > 0.0 && shown.height() > 0.0 && view.width() > 0.0 && view.height() > 0.0) {
+        return None;
+    }
+    let to_screen = |p: Pos2| video.min + (p - view.min) / view.size() * video.size();
+    Some((
+        Rect::from_min_max(to_screen(shown.min), to_screen(shown.max)),
+        texture_uv(shown, crop),
+    ))
+}
+
+/// The crop to decode for the full-source `view`: the view with [`CROP_MARGIN`] on each
+/// side, slid back inside the picture at the edges so it keeps the view's aspect.
+pub fn crop_for(view: Rect) -> CropRect {
+    let axis = |lo: f32, hi: f32| {
+        let size = ((hi - lo) * (1.0 + 2.0 * CROP_MARGIN)).min(1.0);
+        let start = (lo - (size - (hi - lo)) / 2.0).clamp(0.0, 1.0 - size);
+        (start, start + size)
+    };
+    let (left, right) = axis(view.min.x, view.max.x);
+    let (top, bottom) = axis(view.min.y, view.max.y);
+    CropRect::from_edges(left, top, right, bottom)
+}
+
+/// `crop` still serves `view`: it holds all of it and its size is within [`CROP_RESIZE`] of
+/// the crop `want` the view asks for now.
+fn serves(crop: CropRect, view: Rect, want: CropRect) -> bool {
+    const EPS: f32 = 1e-4;
+    let (l, t, r, b) = crop.edges();
+    let (wl, wt, wr, wb) = want.edges();
+    let inside = view.min.x >= l - EPS
+        && view.min.y >= t - EPS
+        && view.max.x <= r + EPS
+        && view.max.y <= b + EPS;
+    let close = |have: f32, want: f32| (have / want.max(f32::EPSILON) - 1.0).abs() <= CROP_RESIZE;
+    inside && close(r - l, wr - wl) && close(b - t, wb - wt)
+}
+
 /// Debounces decoder crop updates while the user pans or zooms.
 #[derive(Clone, Debug)]
 pub struct CropDebouncer {
@@ -200,9 +252,9 @@ impl CropDebouncer {
             } else {
                 zoom.scale > CROP_DISABLE_ZOOM
             };
+        let view = zoom.uv_rect();
         let next = if eligible {
-            let uv = zoom.uv_rect();
-            CropRect::from_edges(uv.min.x, uv.min.y, uv.max.x, uv.max.y)
+            crop_for(view)
         } else {
             CropRect::FULL
         };
@@ -214,6 +266,12 @@ impl CropDebouncer {
                 self.applied = CropRect::FULL;
                 return Some(CropRect::FULL);
             }
+            return None;
+        }
+        if !self.applied.is_full() && serves(self.applied, view, next) {
+            // A small pan or zoom inside the decoded margin: keep the decoder as it is.
+            self.requested = self.applied;
+            self.changed_at = None;
             return None;
         }
         if next != self.requested {
@@ -231,6 +289,59 @@ impl CropDebouncer {
         } else {
             None
         }
+    }
+}
+
+impl CropDebouncer {
+    /// A crop change waits for the debounce: ask for a repaint so it lands without input.
+    pub fn pending(&self) -> bool {
+        self.changed_at.is_some()
+    }
+}
+
+/// What one tile asks its decoder for: the debounced crop and whether to scale it sharp.
+#[derive(Clone, Debug)]
+pub struct DecodeCrop {
+    debounce: CropDebouncer,
+    crop: CropRect,
+    sent: (CropRect, bool),
+}
+
+impl Default for DecodeCrop {
+    fn default() -> Self {
+        Self {
+            debounce: CropDebouncer::default(),
+            crop: CropRect::FULL,
+            // The decoder starts full-frame and bilinear: nothing to send for an unzoomed tile.
+            sent: (CropRect::FULL, false),
+        }
+    }
+}
+
+impl DecodeCrop {
+    /// The `(crop, sharp)` to send to the decoder when it changed. `crop_ok` is false while
+    /// local detection needs the full frame or Sharper zoom is off; `focused` marks the one
+    /// zoomed tile that may use the costlier filter.
+    pub fn update(
+        &mut self,
+        zoom: TileZoom,
+        crop_ok: bool,
+        focused: bool,
+        now: Instant,
+    ) -> Option<(CropRect, bool)> {
+        if let Some(c) = self.debounce.update(zoom, !crop_ok, now) {
+            self.crop = c;
+        }
+        let next = (self.crop, focused && !self.crop.is_full());
+        (next != self.sent).then(|| {
+            self.sent = next;
+            next
+        })
+    }
+
+    /// See [`CropDebouncer::pending`].
+    pub fn pending(&self) -> bool {
+        self.debounce.pending()
     }
 }
 
@@ -440,6 +551,100 @@ mod tests {
             debounce.update(zoom, true, start + Duration::from_secs(1)),
             None
         );
+    }
+
+    #[test]
+    fn the_crop_has_a_margin_and_follows_only_big_moves() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let z = |scale: f32, x: f32| TileZoom {
+            scale,
+            center: egui::vec2(x, 0.5),
+        };
+        let mut d = CropDebouncer::default();
+        d.update(z(2.0, 0.5), false, start);
+        let crop = d.update(z(2.0, 0.5), false, start + ms(150)).unwrap();
+        // A 0.5 view plus 10 % of it on each side: 0.6 wide, centred.
+        let (l, t, r, b) = crop.edges();
+        assert!(approx(l, 0.2) && approx(r, 0.8) && approx(t, 0.2) && approx(b, 0.8));
+        // A pan that stays inside the margin keeps the decoder as it is.
+        assert_eq!(d.update(z(2.0, 0.54), false, start + ms(200)), None);
+        assert_eq!(d.update(z(2.0, 0.54), false, start + ms(400)), None);
+        // A pan past it follows once it settles.
+        assert_eq!(d.update(z(2.0, 0.6), false, start + ms(500)), None);
+        let moved = d.update(z(2.0, 0.6), false, start + ms(650)).unwrap();
+        assert!(approx(moved.edges().0, 0.3));
+        // Zooming further in past the size tolerance follows as well.
+        d.update(z(2.5, 0.6), false, start + ms(700));
+        let tighter = d.update(z(2.5, 0.6), false, start + ms(850)).unwrap();
+        assert!(approx(tighter.edges().2 - tighter.edges().0, 0.48));
+    }
+
+    #[test]
+    fn an_unzoomed_tile_never_talks_to_its_decoder() {
+        let start = Instant::now();
+        let mut d = DecodeCrop::default();
+        for i in 0..10 {
+            let at = start + Duration::from_millis(i * 100);
+            assert_eq!(d.update(TileZoom::default(), true, true, at), None);
+            assert!(!d.pending());
+        }
+    }
+
+    #[test]
+    fn the_decode_crop_is_sharp_only_on_the_focused_tile_and_off_with_detection() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let z = TileZoom {
+            scale: 3.0,
+            center: egui::vec2(0.5, 0.5),
+        };
+        let mut d = DecodeCrop::default();
+        assert_eq!(d.update(z, true, true, start), None);
+        assert!(d.pending());
+        let (crop, sharp) = d.update(z, true, true, start + ms(150)).unwrap();
+        assert!(!crop.is_full() && sharp);
+        // Another tile took the focus: same crop, bilinear.
+        assert_eq!(
+            d.update(z, true, false, start + ms(160)),
+            Some((crop, false))
+        );
+        assert_eq!(d.update(z, true, false, start + ms(170)), None);
+        // Detection turned on: back to the full frame at once.
+        assert_eq!(
+            d.update(z, false, true, start + ms(180)),
+            Some((CropRect::FULL, false))
+        );
+    }
+
+    #[test]
+    fn the_crop_slides_inside_the_picture_at_the_edges() {
+        let view = Rect::from_min_max(egui::pos2(0.0, 0.5), egui::pos2(0.5, 1.0));
+        let (l, t, r, b) = crop_for(view).edges();
+        assert!(approx(l, 0.0) && approx(r, 0.6), "{l} {r}");
+        assert!(approx(t, 0.4) && approx(b, 1.0), "{t} {b}");
+    }
+
+    #[test]
+    fn the_paint_mapping_keeps_the_picture_in_place_while_the_crop_lags() {
+        let video = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(400.0, 200.0));
+        let view = Rect::from_min_max(egui::pos2(0.25, 0.25), egui::pos2(0.75, 0.75));
+        // Full-frame decode: the whole picture shows the view.
+        let (screen, uv) = paint_mapping(view, CropRect::FULL, video).unwrap();
+        assert_eq!(screen, video);
+        assert!(approx(uv.min.x, 0.25) && approx(uv.max.x, 0.75));
+        // A crop that covers only the left part of the view: it paints on the left 60 %.
+        let crop = CropRect::from_edges(0.0, 0.0, 0.55, 1.0);
+        let (screen, uv) = paint_mapping(view, crop, video).unwrap();
+        // Crop edges are u16-quantized: compare screen points to a hundredth of a pixel.
+        let px = |a: f32, b: f32| (a - b).abs() < 0.01;
+        assert!(px(screen.min.x, 10.0) && px(screen.max.x, 10.0 + 400.0 * 0.6));
+        assert!(px(screen.min.y, 20.0) && px(screen.max.y, 220.0));
+        assert!(approx(uv.min.x, 0.25 / 0.55) && approx(uv.max.x, 1.0));
+        assert!(approx(uv.min.y, 0.25) && approx(uv.max.y, 0.75));
+        // A crop that misses the view paints nothing.
+        let away = CropRect::from_edges(0.8, 0.0, 1.0, 1.0);
+        assert_eq!(paint_mapping(view, away, video), None);
     }
 
     #[test]

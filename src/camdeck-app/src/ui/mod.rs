@@ -249,6 +249,9 @@ pub trait TileSource {
     fn take_frame(&self, id: &DeviceId) -> Option<DecodedFrame>;
     fn set_visible(&self, id: &DeviceId, visible: bool);
     fn set_target(&self, id: &DeviceId, size: TileSize);
+    /// Decode only `crop` of the picture, scaled sharp when `sharp` (ADR-0053). Frames then
+    /// carry the crop they show in [`DecodedFrame::crop`].
+    fn set_zoom_crop(&self, _id: &DeviceId, _crop: camdeck_core::frame::CropRect, _sharp: bool) {}
     fn capabilities(&self, id: &DeviceId) -> Option<Capabilities>;
     /// The last capability probe of the device failed before it could detect PTZ.
     fn ptz_probe_failed(&self, _id: &DeviceId) -> bool {

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use eframe::egui;
 use eframe::glow::{self, HasContext};
 
-use camdeck_core::frame::DecodedFrame;
+use camdeck_core::frame::{CropRect, DecodedFrame};
 use camdeck_core::ids::DeviceId;
 
 /// `UNPACK_ROW_LENGTH` in pixels for a BGRA frame whose rows are `stride` bytes apart.
@@ -34,6 +34,8 @@ pub struct TileTexture {
     id: egui::TextureId,
     w: u32,
     h: u32,
+    /// The part of the source the last frame shows (ADR-0053).
+    crop: CropRect,
 }
 
 impl TileTexture {
@@ -64,7 +66,13 @@ impl TileTexture {
         };
         // eframe now owns the texture and deletes it on exit; it is never deleted here.
         let id = frame.register_native_glow_texture(tex);
-        Ok(Self { tex, id, w, h })
+        Ok(Self {
+            tex,
+            id,
+            w,
+            h,
+            crop: CropRect::FULL,
+        })
     }
 
     pub fn texture_id(&self) -> egui::TextureId {
@@ -74,6 +82,11 @@ impl TileTexture {
     /// Size of the last frame uploaded (or the allocation size before the first one).
     pub fn size(&self) -> (u32, u32) {
         (self.w, self.h)
+    }
+
+    /// The part of the source the last frame uploaded shows.
+    pub fn crop(&self) -> CropRect {
+        self.crop
     }
 
     /// Uploads one frame. On a size change the same texture is reallocated first, so the
@@ -115,6 +128,7 @@ impl TileTexture {
             gl.bind_texture(glow::TEXTURE_2D, None);
         }
         (self.w, self.h) = (f.width, f.height);
+        self.crop = f.crop;
         Ok(())
     }
 
@@ -127,6 +141,7 @@ impl TileTexture {
             gl.bind_texture(glow::TEXTURE_2D, None);
         }
         (self.w, self.h) = (1, 1);
+        self.crop = CropRect::FULL;
     }
 }
 

@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime};
 
 use camdeck_core::caps::{DecodeMode, StreamId};
 use camdeck_core::error::{Error, MediaError};
-use camdeck_core::frame::{FrameSlot, RepaintFn, TileSize};
+use camdeck_core::frame::{CropRect, FrameSlot, RepaintFn, TileSize};
 use camdeck_core::ids::SessionId;
 use camdeck_core::secret::SecretStore;
 use camdeck_core::source::SourceDescriptor;
@@ -66,6 +66,8 @@ type JpegRx = oneshot::Receiver<Result<Vec<u8>, Error>>;
 struct Ui {
     visible: bool,
     target: TileSize,
+    /// The source region to decode and whether to scale it sharp (ADR-0053).
+    crop: (CropRect, bool),
 }
 
 enum Ctrl {
@@ -173,6 +175,7 @@ impl TileRunner {
         let (ui_tx, ui_rx) = watch::channel(Ui {
             visible: true,
             target: DEFAULT_TARGET,
+            crop: (CropRect::FULL, false),
         });
         let gpu_rx = gpu.as_ref().map(|g| g.subscribe());
         let gpu_gen = gpu.as_ref().and_then(|g| g.device()).map_or(0, |(_, g)| g);
@@ -202,6 +205,7 @@ impl TileRunner {
             slot,
             repaint,
             target: DEFAULT_TARGET,
+            crop: (CropRect::FULL, false),
             visible: true,
             cur: None,
             pending: None,
@@ -267,6 +271,16 @@ impl TileHandle {
         self.ui.send_if_modified(|ui| {
             let changed = ui.target != target;
             ui.target = target;
+            changed
+        });
+    }
+
+    /// Decodes only `crop` of the picture (full-frame when [`CropRect::FULL`]) and scales it
+    /// with the sharper filter when `sharp` (ADR-0053). The frames carry the crop they show.
+    pub fn set_crop(&self, crop: CropRect, sharp: bool) {
+        self.ui.send_if_modified(|ui| {
+            let changed = ui.crop != (crop, sharp);
+            ui.crop = (crop, sharp);
             changed
         });
     }
@@ -462,6 +476,7 @@ struct Runner {
     slot: Arc<FrameSlot>,
     repaint: RepaintFn,
     target: TileSize,
+    crop: (CropRect, bool),
     visible: bool,
     cur: Option<Session>,
     pending: Option<Pending>,
@@ -735,6 +750,16 @@ impl Runner {
             }
             if let Some(p) = &self.pending {
                 p.s.pipe.set_target(ui.target);
+            }
+        }
+        if ui.crop != self.crop {
+            self.crop = ui.crop;
+            let (crop, sharp) = ui.crop;
+            if let Some(s) = &self.cur {
+                s.pipe.set_crop(crop, sharp);
+            }
+            if let Some(p) = &self.pending {
+                p.s.pipe.set_crop(crop, sharp);
             }
         }
         if ui.visible != self.visible {
@@ -1305,6 +1330,7 @@ impl Runner {
             tx,
         );
         pipe.set_audio(Some(Arc::clone(&self.audio)));
+        pipe.set_crop(self.crop.0, self.crop.1);
         if pending {
             pipe.set_slot(None);
         } else {
@@ -1729,6 +1755,20 @@ mod tests {
 
         runner.apply_ui();
         assert_eq!(runner.queue.len(), 1, "nothing new to apply");
+    }
+
+    #[test]
+    fn the_latest_crop_reaches_the_runner() {
+        let (mut runner, handle, _rig) = build_with(FakeOpener::hanging());
+        let crop = CropRect::from_edges(0.25, 0.25, 0.75, 0.75);
+        handle.set_crop(CropRect::from_edges(0.1, 0.1, 0.9, 0.9), false);
+        handle.set_crop(crop, true);
+        assert_eq!(runner.ctrl.len(), 0, "no per-frame message in the queue");
+        runner.apply_ui();
+        assert_eq!(runner.crop, (crop, true));
+        handle.set_crop(CropRect::FULL, false);
+        runner.apply_ui();
+        assert_eq!(runner.crop, (CropRect::FULL, false));
     }
 
     #[tokio::test(start_paused = true)]
