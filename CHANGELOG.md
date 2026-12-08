@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Providers in the rail, like the accounts in Beeper. The 64 px rail now has one button per camera source: **LAN / ONVIF** first (when you have LAN cameras), then every enabled bridge. Each button shows a status badge (a dot, ring, "!" or dash, so the status never relies on colour alone), an unread-alarm count, and a tooltip with the name, status and camera count. Click a provider to show only its cameras; click it again, or click the new **All cameras** rail button, to show everything. If the rail runs out of room, a **+N** button holds the rest.
+- Right-click a rail provider (or press Shift+F10 or the context-menu key) for **Reconnect**, **Open settings** and **Sign out**. Sign out asks you to confirm first and shows only for a bridge with a signed-in account.
+- Card view for the camera list. Two buttons in the list header switch between **List view** and **Card view**. A card shows a 16:9 preview, a source chip, a status dot, the name and the state. The preview is the newest frame of a camera that is already playing, else a still Peeper already has (the latest alarm thumbnail, then the latest preset thumbnail), else a camera icon. Card view never opens a stream. The choice is saved in `config.toml` as `[ui] list_mode = "list"` or `"cards"`.
+- ADR-0058 records both changes.
+
+### Changed
+- The connected bridges no longer appear as rows below the cameras in the sidebar (added in 0.5.14). They live in the rail now. The sidebar footer still has **Accounts & bridges** and **Add camera**.
+- While a provider filter is on, the camera list shows "Showing <name>" with a **Show all** link. The filter is not saved, and it clears by itself if its provider goes away.
+- In Card view, the list checks for newer preview pictures every 3 seconds while the cards are on screen. This is the only timer in the sidebar. List view still repaints only when something changes. At most 64 preview pictures are kept in memory.
+
 ## [0.5.14] - 2026-12-07
 
 ### Added

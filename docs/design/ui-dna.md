@@ -282,39 +282,118 @@ is open, the main window gets `scrim_modal`.
 | Use `icons::button` with a tooltip for every toolbar action | Add text buttons or a second accent to the toolbar |
 | Use red only on hover of the close caption | Tint other caption buttons |
 
-### 3.2.1 Sidebar bridge rows (`ui/side_bridges.rs`, `ui/shell.rs`)
+### 3.2.1 Rail provider buttons (`ui/side_bridges.rs`, `ui/shell.rs`, ADR-0058)
 
-Beeper's account list, for cameras: one row per source of cameras, between the camera list
-and the **Accounts & bridges** action.
+Beeper's account list, for cameras: one button per source of cameras in the 64 px rail,
+under the **All cameras** button. The 0.5.14 rows under the camera list are gone.
 
-- Order: **LAN / ONVIF** first (only when LAN cameras exist), then each enabled bridge in id
-  order. Status comes from the existing `BridgeState` and tile states; no protocol fields.
-- Row: 40 px tall (`side_bridges::ROW_H`), rows `XS` apart, full sidebar width, radius `CONTROL`.
-  Hover uses the shared `hover_fade` tint of the camera rows; there is no separate press tint.
-- Mark: a 24 px `bg_hover` square (radius `MD`) centred 18 px from the left, holding the brand
-  monogram (or `Icon::Video` for LAN) in `text`.
-- Status dot: radius 4 at the mark's bottom-right corner, on a 5.5 px `bg_panel` ring so it
-  reads on both themes. Tones: Connected `Good`, Connecting `Warn`, Error and Not installed
-  `Bad`; Signed out, Disabled after repeated errors and Not playing (LAN with every camera
-  closed or paused) `Idle`. A bridge that is enabled but not installed keeps its display name.
-- Text: the name in `BODY_SM` `text`, truncated with a full-name tooltip; below it, in `CAPTION`,
-  "{status} · {n} cameras" in `text_muted`. The status is always a word, never only the dot.
-- Click or Enter opens Settings > Accounts & bridges focused on that card (`Msg::OpenBridge`).
-  The context menu (right-click or Shift+F10, anchored to the row when opened by keyboard) has
-  **Reconnect** (`Icon::Refresh`) and **Open settings** (`Icon::Gear`). On LAN, Reconnect
-  retries only cameras that failed or went offline, never ones the user closed or paused.
-- Scrolling: the rows scroll with the camera list; **Accounts & bridges** and **Add camera**
-  stay fixed below the scroll area. A row that gains keyboard focus scrolls into view.
-- Folded rail: each bridge is its mark (`text_muted` at rest, `text` on hover) with the status
-  dot. When the rail is too short, the last slot becomes a **+N** button (`BODY_SM` semibold,
-  same colours) that opens the sidebar; Settings and About always stay on screen.
-- Folded rail: each bridge is a `RAIL_BUTTON` square with a 26 px mark and the same dot,
-  stacked above the gear; the tooltip is the accessible name.
+- Order: sidebar toggle, grid, add camera, a divider, **All cameras** (`Icon::Stack`, active
+  while no filter is set; shown when at least one provider exists), then **LAN / ONVIF** first
+  (only when LAN cameras exist), then each enabled bridge in config order, then the flexible
+  gap, then settings and about. Status comes from the existing `BridgeState` and tile states;
+  there are no protocol fields.
+- Button: a `RAIL_BUTTON` 44 square, radius `CONTROL`. Hover fills `bg_hover`. There is no
+  separate press tint.
+- Mark: a 26 px `bg_hover` square (radius `MD`) centred in the button, holding the first letter
+  of the bridge name in `BODY_SM`-scaled semibold (half the mark's side), or `Icon::Video` for
+  LAN. Peeper ships no vendor logos. The mark is `text_muted` at rest, `text` on hover and
+  `accent` while active.
+- Active (the list is filtered to this provider): an `accent_soft` fill and a 3x22 `accent` bar
+  on the button's left edge. The bar means the state is not carried by colour alone.
+- Status badge: centred on the mark's bottom-right corner (2 px in), on a 6 px `bg_rail` ring
+  so it reads on both themes. Colour and shape both say the status (Not Colour Alone):
+
+  | Status | Tone | Shape |
+  |---|---|---|
+  | Connected | `Good` | Filled dot, radius 4 |
+  | Connecting | `Warn` | Open ring, radius 3.2, 1.6 stroke |
+  | Error, Not installed | `Bad` | Filled disc radius 4.6 with an `on_danger` "!" |
+  | Signed out, Disabled after repeated errors, Not playing (LAN with every camera closed or paused) | `Idle` | Filled disc radius 4.6 with a `bg_rail` dash |
+
+- Alert badge: a count pill at the button's top-right (`right_top + (-8, 8)`), `danger_fill` with
+  `on_danger` `CAPTION` text, for the unread alarms of that provider's cameras. It is the same
+  `paint_badge` as the title bar bell.
+- Tooltip and AccessKit name: "{name}, {status}, {n} cameras", plus ", {n} unread alerts" when
+  there are alerts. Role Button, selected while active.
+- Click or Enter toggles the filter on that provider (a second click clears it) and opens a
+  folded sidebar. The filter is view state, never saved.
+- Overflow: when the providers do not fit above settings and about, the last slot becomes a
+  **+N** button (`BODY_SM` semibold, same colours, alert badge summed over the hidden ones). Its
+  popup lists each hidden provider as "{name} · {status}". It reads as active while the filter is
+  one of them.
+- Context menu (right-click, or Shift+F10 / context key, anchored to the button when opened by
+  keyboard): **Reconnect** (`Icon::Refresh`) and **Open settings** (`Icon::Gear`), then **Sign
+  out** (`Icon::Lock`) for a bridge with a signed-in account. Sign out turns the menu into
+  "Yes, sign out of {name}" (focus moves to it) and **Cancel**. On LAN, Reconnect retries only
+  cameras that failed or went offline, never ones the user closed or paused.
+- Filtered list: while a filter is on, the line under the list title reads "Showing {name}"
+  (`CAPTION`, `text_muted`) with an `accent` **Show all** link, in place of the "watching" count.
 
 | Do | Don't |
 |---|---|
-| Pair the dot with the status word | Show status by colour alone |
-| Keep the bridge rows after the cameras in Tab order | Put bridges above the camera list |
+| Pair the badge colour with its shape | Show status by colour alone |
+| Keep the provider buttons in the rail, after **All cameras** | Put providers back in the camera list |
+| Ask before Sign out | Sign out on the first click |
+
+### 3.2.2 List header and camera cards (`ui/shell.rs`, `ui/side_cards.rs`, ADR-0058)
+
+The camera list has two display modes, saved as `[ui] list_mode` (`"list"`, the default, or
+`"cards"`; any other value reads as `"list"`).
+
+- View toggles: two 26 px icon buttons at the right of the list title, `Icon::ListRows`
+  (**List view**) then `Icon::Cards` (**Card view**), 2 px apart, 16 px icons, radius
+  `CONTROL`. Active: `accent_soft` fill and an `accent` icon. Rest: a `text_muted` icon. Hover:
+  `bg_hover`. They are two Tab stops, List before Cards, with the focus ring. AccessKit: Button,
+  name "List view" / "Card view", selected for the current mode.
+- List mode is the camera row of ADR-0041: unchanged.
+- Card: full sidebar width, height `width * 9 / 16 + CAPTION_H` (`side_cards::CAPTION_H` 40),
+  radius `MD`. Hover: `bg_hover` with the shared `hover_fade`. Selected: `accent_soft` fill and a
+  1.5 px `accent` stroke inside. Focus: the 2 px `accent` ring. AccessKit: ListItem, "{name},
+  {status}", selected.
+- Preview: a 16:9 rect inset by `XS`, radius `MD`, on `bg_tile` from the **dark** palette in
+  both themes (video is always shown on a dark ground, as in the grid). The picture is
+  letterboxed to fit. With no picture, a 22 px `Icon::Camera` in the dark `text_faint`.
+- Source chip: on the preview's top-left, `XS` in. `CAPTION` text in the dark `text` on the dark
+  `scrim_soft` fill, radius `MD`. It shows the provider name ("EZVIZ", "LAN / ONVIF"). It is
+  skipped when it would not fit the preview's width.
+- Caption: a status dot (radius 4, `StatusTone` colour) and the name in `BODY_SM`, truncated; the
+  name is `text` when the camera is in the grid and `text_muted` when it is not. Under it, the
+  state word in `CAPTION` `text_muted`. The word sits next to the dot, so the status is never
+  colour alone.
+- Preview source, in order: the newest frame of a tile that already decodes, else a still Peeper
+  holds (the latest ready alarm thumbnail, else the latest preset thumbnail), else the
+  placeholder. A card never opens a stream (RAM goal G1). Stills live in a cache of at most 64
+  textures (`MAX_PREVIEWS`), least recently checked out first, and a card rechecks at most every 3 s
+  (`REFRESH`). Only cards on screen ask. The cache is emptied in list mode. This is a
+  deliberate, bounded exception to the Idle Rule: while the card list is drawn, the shell asks
+  for one `request_repaint_after(REFRESH)` so a new alarm or preset picture appears without input.
+  List mode, a folded sidebar and a hidden list ask for none, and there is no animation.
+- Selection, the right-click **Set group...** menu, search and group headers work in both modes.
+  The collapsed sidebar (rail only) is unchanged.
+
+| Do | Don't |
+|---|---|
+| Keep the preview ground dark in both themes | Tint the preview with the light `bg_tile` |
+| Reuse a still Peeper already has | Open a stream or poll the camera for a card picture |
+| Keep the single 3 s refresh tick | Add a second timer or an animation to cards |
+| Pair the status dot with its word | Show a card's status by the dot alone |
+
+### Themes
+
+The rail provider button and the card use palette tokens only, so both themes work with no
+special case:
+
+| Part | Token | Dark | Light |
+|---|---|---|---|
+| Active button, selected card, active toggle | `accent_soft` fill, `accent` bar, outline or icon | accent over the dark panel | accent over the light panel |
+| Hover (button, toggle, card) | `bg_hover` | dark hover | light hover |
+| Badge ring | `bg_rail` | dark rail | light rail |
+| Alert pill | `danger_fill`, `on_danger` | same in both | same in both |
+| Mark ground | `bg_hover` | dark hover | light hover |
+| Card preview ground | `bg_tile` (dark palette) | `bg_tile` | the same dark `bg_tile` |
+| Source chip | `scrim_soft`, dark-palette `text` | light text on scrim | the same, light text on scrim |
+| Placeholder icon | dark-palette `text_faint` | dim light grey | the same |
+| Name, status word | `text`, `text_muted` | light on dark | dark on light |
 
 ### 3.3 Buttons (`theme::button`, `DialogAction`)
 
@@ -631,7 +710,9 @@ Semibold 600 `BODY` label.
   - Tiles: the double ring from 3.1.
 - **Tab order** matches the visual order. Create widgets left to right and top to bottom. Never
   reorder Tab with `focus` tricks.
-  The sidebar goes: search, cameras, bridge rows, Accounts & bridges, Add camera.
+  The rail goes: sidebar toggle, grid, add camera, All cameras, the providers (or **+N**),
+  settings, about. The sidebar then goes: List view, Card view, search, cameras, Accounts &
+  bridges, Add camera.
 - **Keys:**
   - Esc closes the top popup, menu, toast or dialog. A pending answer inside the dialog (a key
     capture, a shortcut conflict, the reset-all question, the regenerate-token question) takes the Esc first and cancels
@@ -652,7 +733,10 @@ Semibold 600 `BODY` label.
 | Segmented cells | RadioButton | Label, selected |
 | Settings nav | Tab | Label, selected |
 | List rows | ListItem | Camera name, selected |
-| Sidebar bridge rows | Button | "{name}, {status}, {n} cameras" |
+| Rail provider buttons | Button | "{name}, {status}, {n} cameras[, {n} unread alerts]", selected while filtered |
+| **All cameras**, **+N** | Button | Label ("All cameras", "{n} more bridges"), selected while active |
+| List / Card view toggles | Button | "List view" / "Card view", selected for the current mode |
+| Camera cards | ListItem | "{name}, {status}", selected |
 | Toast | Alert (error) / Status | Text, live region assertive / polite |
 | Copy button | Button | Caller name ("Copy token", "Copy: <caption>"; "Copy" by default), then "Copied" for 2 s |
 | Shortcut Change / Reset | Button | "Change: {action} ({keys in words})", "Reset: {action}" |
@@ -678,7 +762,7 @@ Run this for every UI change:
 - [ ] The change works in dark **and** light mode, and with a non-blue accent preset such as Rose.
 - [ ] Contrast is at least 4.5:1 for text and 3:1 for UI. None of the banned pairs appear.
 - [ ] Status shows colour plus an icon or word. Eco uses the `eco` / `eco_soft` palette fields.
-- [ ] No new looping animation and no idle repaint. Any fade is 0.12 s.
+- [ ] No new looping animation and no idle repaint. Any fade is 0.12 s. The only timer is Card view's 3 s picture refresh (3.2.2).
 - [ ] Every interactive widget has an AccessKit role and name, plus a state where relevant.
   Icon buttons have tooltips.
 - [ ] The focus ring is visible on every new focusable widget. Tab order matches the visual order.

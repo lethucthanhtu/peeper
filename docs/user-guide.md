@@ -184,30 +184,46 @@ stops the bridge but keeps the credentials.
 
 A crashing bridge never takes the app down. Other cameras keep playing.
 
-### Bridges in the sidebar
+### Providers in the rail
 
-Below the camera list, the sidebar shows one row for each place your cameras come from:
-**LAN / ONVIF** (when you have LAN cameras) and every enabled bridge, such as EZVIZ or Imou.
-Each row shows the brand mark, the name, the status in words and the number of cameras:
+The left rail shows one button for each place your cameras come from: **LAN / ONVIF** (when
+you have LAN cameras) and every enabled bridge, such as EZVIZ or Imou. The buttons sit under
+**All cameras**. Each button shows the brand mark (a video icon for LAN, the first letter for a
+bridge) with a small status badge at its bottom-right corner. A number badge at the top-right
+counts the unread alarms from that provider's cameras. Hover a button for its name, status and
+camera count.
 
-| Status | Meaning |
-|--------|---------|
-| **Connected** | The bridge is running, or at least one LAN camera is playing. |
-| **Connecting** | The bridge is starting or waiting to retry, or LAN cameras are connecting. |
-| **Error** | The bridge crashed or is incompatible, or no LAN camera can play. |
-| **Disabled after repeated errors** | The bridge kept failing, so Peeper stopped it. Turn it back on in **Accounts & bridges**. |
-| **Not installed** | The bridge is turned on but its files are missing. Install it from **Accounts & bridges**. |
-| **Signed out** | The bridge needs an account and none is saved. |
-| **Not playing** | Every LAN camera is closed or paused. |
+The badge pairs a colour with a shape, so you can read it without colour:
 
-- Click a row (or focus it with Tab and press Enter) to open **Settings > Accounts & bridges**
-  on that bridge's card.
-- Right-click a row, or press Shift+F10 while it has the focus, for **Reconnect** and
-  **Open settings**. Reconnect restarts the bridge; on LAN / ONVIF it retries only the
-  cameras that failed or went offline, not the ones you closed or paused.
-- When the sidebar is folded, each bridge shows as its mark with a status dot. Hover it for
-  the name, status and camera count. If there are more bridges than fit, a **+N** button
-  opens the sidebar to show them all.
+| Status | Badge | Meaning |
+|--------|-------|---------|
+| **Connected** | Dot | The bridge is running, or at least one LAN camera is playing. |
+| **Connecting** | Ring | The bridge is starting or waiting to retry, or LAN cameras are connecting. |
+| **Error** | Alert mark | The bridge crashed or is incompatible, or no LAN camera can play. |
+| **Disabled after repeated errors** | Dash | The bridge kept failing, so Peeper stopped it. Turn it back on in **Accounts & bridges**. |
+| **Not installed** | Alert mark | The bridge is turned on but its files are missing. Install it from **Accounts & bridges**. |
+| **Signed out** | Dash | The bridge needs an account and none is saved. |
+| **Not playing** | Dash | Every LAN camera is closed or paused. |
+
+- **Filter the camera list.** Click a provider (or focus it with Tab and press Enter) to show
+  only its cameras in the list. A bar on the button's left edge marks the active provider, and
+  the list says **Showing {name}** with a **Show all** link. If the sidebar is folded, the
+  click opens it. Click the provider again, click **Show all**, or click **All cameras** in the
+  rail to see every camera. The filter changes the list only: it does not change the grid.
+  Peeper does not save the filter, and it clears itself if the provider goes away.
+- **Right-click menu.** Right-click a provider, or press Shift+F10 (or the context-menu key)
+  while it has the focus, for:
+  - **Reconnect** restarts a bridge. On LAN / ONVIF it retries only the cameras that failed
+    or went offline, not the ones you closed or paused.
+  - **Open settings** opens **Settings > Accounts & bridges** on that bridge's card. For
+    LAN / ONVIF it opens the page.
+  - **Sign out** appears for a bridge with a signed-in account. It asks first: the menu turns
+    into **Yes, sign out of {name}** and **Cancel**, so one stray click does not drop your
+    account.
+- **Many providers.** If there are more providers than fit in the rail, the last button reads
+  **+N**. Click it to pick a hidden provider from a list with each status in words.
+
+The camera list no longer shows bridge rows under the cameras.
 
 ## Import from EZVIZ Studio
 
@@ -241,7 +257,10 @@ The main window shows your cameras as tiles.
 - **Camera list.** Click **Cameras** to show or hide the list (**Toggle camera list**).
   Drag a camera onto a tile, or use **Add** from the cloud list. The list is titled **Your
   home**; press `Ctrl+K` to open it and jump to its search. **Add camera** sits at the bottom
-  of the list as well as in the rail.
+  of the list as well as in the rail. To list only one brand, click its button in the rail
+  (see [Providers in the rail](#providers-in-the-rail)).
+- **List or cards.** Two buttons in the list header, **List view** and **Card view**, switch
+  how the list shows each camera. See [List and card view](#list-and-card-view).
 - **Camera groups.** Right-click a camera in the list (or press `Shift+F10` on it) and choose
   **Set group…** to put it in a group such as "Indoors". Type a name or pick an existing group;
   leave it empty to remove the group. The list shows cameras without a group first, then each
@@ -274,6 +293,43 @@ The main window shows your cameras as tiles.
 
 Peeper remembers the grid size, which camera sits on which tile, and the last position and size
 of each floating popup window. They are saved in `layout.toml`.
+
+### List and card view
+
+The camera list can show each camera in one of two ways. Use the two buttons in the list
+header, **List view** and **Card view**. Peeper saves your choice.
+
+- **List view** shows one short row per camera: a status dot and the name. Point at a row to
+  see whether the camera is a LAN or a cloud camera.
+- **Card view** shows a 16:9 picture for each camera, then its name, a status dot with the
+  state in words (the same words as in [Tile status](#tile-status)), and a chip on the picture
+  with the source (**LAN / ONVIF**, or the bridge name).
+
+Both views work the same way. Click a card or a row to select the camera, right-click it (or
+press `Shift+F10`) for **Set group…**, type in the search box, and fold or open groups. A
+camera that is in the grid has a brighter name. A selected card has an accent outline. The
+folded sidebar does not change.
+
+Where the card picture comes from:
+
+1. The live picture of the camera, when its tile is already playing in the grid.
+2. Otherwise a still that Peeper already has: the newest alarm picture, or else the newest
+   preset picture.
+3. Otherwise a camera icon on a dark background.
+
+A card never starts a camera stream, so Card view adds no network traffic and no video
+decoding. Peeper checks for a newer still picture every 3 seconds, and only for cards you
+can see. It keeps at most 64 card pictures in memory. A camera with no alarm or preset picture
+shows the camera icon until it plays in the grid.
+
+To set the view in the config file, use `list_mode` under `[ui]`:
+
+```toml
+[ui]
+list_mode = "cards"   # or "list" (the default)
+```
+
+Any other value is read as `"list"`.
 
 ### Tile status
 
