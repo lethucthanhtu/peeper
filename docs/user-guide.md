@@ -1080,10 +1080,15 @@ This applies to **Notify for cameras** in **Settings > Notifications**, **Settin
 
 ## About and updates
 
-**Settings > Start-up and updates > About Peeper...** shows the logo, the version, who made Peeper (Le Thuc Thanh Tu,
-with email, website and GitHub links that open in your browser), the licence
-(MIT OR Apache-2.0) and the third-party notices (`THIRD_PARTY_NOTICES.md`, next to
-`peeper.exe`).
+Open **About Peeper** from the **About** button at the bottom of the navigation rail or from
+**Settings > Start-up and updates > About Peeper...**. It shows the logo, app name, version,
+licence (`MIT OR Apache-2.0`), and a **Copy version info** button that copies the app version,
+OS/architecture and build type (with no personal data or file paths) for bug reports.
+
+Under **Project** and **Policies and licences**, Peeper links to its official GitHub pages
+(**Repository**, **Documentation**, **Release notes**, **Report a bug**, **Request a feature**,
+**Security policy**, **Privacy**, and **Licence** — opened over HTTPS only in your browser) and
+**Third-party licences** (opens `THIRD_PARTY_NOTICES.md`, next to `peeper.exe`).
 
 **Check for updates** asks GitHub for the newest release of Peeper. When **Check for updates
 automatically** is on, Peeper also checks when it starts and every 6 hours; that automatic check
