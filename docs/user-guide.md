@@ -261,12 +261,14 @@ The main window shows your cameras as tiles.
   (see [Providers in the rail](#providers-in-the-rail)).
 - **List or cards.** Two buttons in the list header, **List view** and **Card view**, switch
   how the list shows each camera. See [List and card view](#list-and-card-view).
-- **Camera groups.** Right-click a camera in the list (or press `Shift+F10` on it) and choose
-  **Set group…** to put it in a group such as "Indoors". Type a name or pick an existing group;
-  leave it empty to remove the group. The list shows cameras without a group first, then each
-  group under a header with its count after the name. Point at a camera to see whether it is
-  a LAN or cloud camera. Click a header (or press `Enter` or `Space` on it) to
-  fold or open it. A search opens every group and shows only the matches.
+- **Camera areas and groups.** Once you create areas in **Settings > Areas**, the camera list
+  (in both **List view** and **Card view**) groups cameras by area: unassigned cameras appear first,
+  then each area in your chosen order with its camera count after the name. Click an area header
+  (or press `Enter` or `Space` on it) to fold or open it; renaming an area keeps its folded state,
+  and searching opens every matching area. Right-click a camera row or card (or press `Shift+F10`)
+  for **Move to area** (pick any area, or **Remove from area**). When you have not created any
+  areas yet, the older **Set group…** menu and per-camera groups keep working as before. Point at
+  a camera to see whether it is a LAN or cloud camera.
 - **Header buttons.** Right of the layout switch are three buttons:
   - the **Eco** leaf turns [Eco mode](#eco-mode) on or off (outlined when off, filled when on;
     `Ctrl+E` does the same);
@@ -306,7 +308,8 @@ header, **List view** and **Card view**. Peeper saves your choice.
   with the source (**LAN / ONVIF**, or the bridge name).
 
 Both views work the same way. Click a card or a row to select the camera, right-click it (or
-press `Shift+F10`) for **Set group…**, type in the search box, and fold or open groups. A
+press `Shift+F10`) for **Move to area** (or **Set group…** when no areas exist yet), type in the
+search box, and fold or open areas or groups. A
 camera that is in the grid has a brighter name. A selected card has an accent outline. The
 folded sidebar does not change.
 

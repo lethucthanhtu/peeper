@@ -39,7 +39,7 @@ A broader site-map feature (auto-detection and spatial placement) is deferred pe
 - **Mutations (`Msg::CreateArea`, `RenameArea`, `DeleteArea`, `AssignCameraToArea`, `ReorderCameraInArea`, `AcceptAreaSuggestion`)**:
   - Assigning or unassigning any twin removes all members of its physical camera group from all areas and stores the canonical `DeviceId` once.
   - Mutations canonicalize known twin entries in `state.settings.areas` while preserving unknown `DeviceId`s (for example a cloud camera whose bridge has not yet connected) so offline bridges do not lose area assignments.
-  - `Msg::RemoveCamera(id)` strips the removed camera from all areas.
+  - `Msg::RemoveCamera(id)` hands `id`'s area membership to its surviving canonical linked twin if one remains configured (keeping the physical camera in the same area and position), or removes `id` when no surviving twin exists.
 
 ### 3. Name-based area suggestions (`suggest_areas`)
 
@@ -61,6 +61,18 @@ A broader site-map feature (auto-detection and spatial placement) is deferred pe
   - **Inline delete confirmation**: polite live prompt inside the card with **Cancel** focused first (safe default for Enter) and **Delete** (`DangerSolid`); Esc cancels without closing Settings and returns focus to **Delete**. Never opens a nested modal.
   - **Ordered camera rows**: Move up / Move down / Remove icon buttons (`≥ 28 × 28` hit targets, unique AccessKit names naming both camera and area).
   - **Inline camera assignment tray**: adds unassigned cameras or moves cameras from another area (explicitly noting `"In <other area>"` so reassignment is never surprising); Esc closes the tray without closing Settings and returns focus to **Assign cameras**.
+  - **Focus restoration after row removal**: accepting or ignoring a suggestion moves focus to the next remaining suggestion (or the new area's **Assign cameras** / **New area** input), removing a camera moves focus to the next remaining camera's Remove button (or **Assign cameras** when empty), and adding a camera in the assign tray moves focus to the next candidate (or **Done** when none remain).
+
+### 5. Camera sidebar grouping and coexistence with legacy groups (`ui/shell.rs`)
+
+- **Precedence rule**:
+  - When at least one area is defined (`!state.areas().is_empty()`), the camera sidebar in **both List view and Card view** groups cameras by area using `state.area_groups()` and `state.unassigned_cameras()`.
+  - Unassigned visible cameras appear first under no header, followed by each area in saved order with its visible cameras in saved area order (omitting areas with zero matching visible cameras under the active provider filter or search query).
+  - Folded state (`ListState::collapsed`) is keyed by `area.id`, so renaming an area preserves whether it is folded or open. Searching expands matching areas automatically and shows only matching counts.
+  - Right-clicking a camera row or card (or pressing `Shift+F10` when focused) opens the **Move to area** context menu listing each area (with a check mark and `MenuItemCheckBox` toggled state on the camera's current area) and **Remove from area** when assigned, dispatching `Msg::AssignCameraToArea`.
+- **Backwards-compatible coexistence**:
+  - When no areas exist (`state.areas().is_empty()`), legacy per-camera `camera.group` grouping (`state.group()` / `state.group_names()` and **Set group…** / `Dialog::CameraGroup`) stays active unchanged.
+  - Legacy `camera.group` strings are never deleted when areas are created; if a user removes all areas, legacy groups resume non-destructively. This lets existing users keep their sidebar organization until they adopt **Settings > Areas**.
 
 ## Alternatives considered
 
@@ -72,4 +84,4 @@ A broader site-map feature (auto-detection and spatial placement) is deferred pe
 ## Consequences
 
 - **Positive**: Users can organize cameras into ordered areas immediately with optional zero-cost suggestions from camera names, linked twins never double-count, and `AppState` exposes a clean read-only seam ready for the sidebar camera list.
-- **Trade-offs**: Ignored suggestions are dismissed per Settings session (reopening Settings re-evaluates unassigned camera names rather than persisting a separate ignore list in `config.toml`). Until the sidebar list switches from `state.group()` to `state.area_groups()`, legacy camera groups and areas coexist independently.
+- **Trade-offs**: Ignored suggestions are dismissed per Settings session (reopening Settings re-evaluates unassigned camera names rather than persisting a separate ignore list in `config.toml`). Legacy `camera.group` remains as a fallback only while no areas exist; once any area is defined, the sidebar displays areas instead of legacy groups.
