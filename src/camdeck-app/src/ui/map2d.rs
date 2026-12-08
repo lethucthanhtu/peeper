@@ -493,12 +493,12 @@ fn paint_grid(painter: &egui::Painter, xform: MapTransform) {
     let dot_major = pal.border_strong.gamma_multiply(0.35);
     let cols = (MAP_WORLD_W / GRID_STEP_WORLD) as i32;
     let rows = (MAP_WORLD_H / GRID_STEP_WORLD) as i32;
-    for ix in 0..=cols {
-        let wx = ix as f32 * GRID_STEP_WORLD;
-        for iy in 0..=rows {
-            let wy = iy as f32 * GRID_STEP_WORLD;
+    for col in 0..=cols {
+        let wx = col as f32 * GRID_STEP_WORLD;
+        for row in 0..=rows {
+            let wy = row as f32 * GRID_STEP_WORLD;
             let pos = xform.world_to_screen(MapPoint { x: wx, y: wy });
-            let major = ix % 4 == 0 && iy % 4 == 0;
+            let major = col % 4 == 0 && row % 4 == 0;
             painter.circle_filled(
                 pos,
                 if major { 1.6 } else { 1.0 },
