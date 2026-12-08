@@ -147,7 +147,7 @@ check who made the file, verify its signature with the owner's public key (the `
 [SECURITY.md](../SECURITY.md#verify-a-release)):
 
 ```sh
-minisign -Vm Peeper-0.5.6-android-debug.apk -P <OWNER_PUBLIC_KEY>
+minisign -Vm Peeper-0.5.6-android-debug.apk -P RWTZj7ck4moMkVp5vfICFI8mbvaEfrBzpPVbGx6gXHXmI7yLdnHFbB/H
 ```
 
 The file and its `.minisig` must be in the same folder. The trusted comment minisign prints must
@@ -245,7 +245,7 @@ with no pinned key installs no update.
    malformed, and `publish` verifies every signature it makes against it, so no release passes
    with a key the app does not trust. Copies that exist today have no verifier and take that first
    release by hash only; every release after it is checked. Put the same line in `SECURITY.md` and
-   `docs/user-guide.md` where `<OWNER_PUBLIC_KEY>` stands.
+   `docs/user-guide.md` (they hold the current key; replace it there when the key rotates).
 5. Check the first signed release on your PC: `minisign -Vm <msi> -P <the RW... line>`.
 
 Signing by hand (for `scripts\release.ps1`, or a file the workflow did not sign): sign from the

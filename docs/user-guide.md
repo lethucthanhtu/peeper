@@ -1142,12 +1142,11 @@ To check a download by hand, install [minisign](https://jedisct1.github.io/minis
 installer and its `.minisig` file in one folder and run:
 
 ```
-minisign -Vm Peeper-<version>-x64.msi -P <OWNER_PUBLIC_KEY>
+minisign -Vm Peeper-<version>-x64.msi -P RWTZj7ck4moMkVp5vfICFI8mbvaEfrBzpPVbGx6gXHXmI7yLdnHFbB/H
 ```
 
-`<OWNER_PUBLIC_KEY>` is the key (one line that starts with `RW`) printed in `SECURITY.md` in the
-Peeper repository, once the maintainer's key is in place; until then there is no key to check
-against. minisign must say `Signature and comment signature verified`, and the trusted
+The key after `-P` is the owner's public key. Compare it with the one printed in `SECURITY.md` in the
+Peeper repository on GitHub before you trust it. minisign must say `Signature and comment signature verified`, and the trusted
 comment it prints must contain `file:Peeper-<version>-x64.msi`, the name of your file. The
 `.sha256` file is not a proof of origin: it is on the same page as the installer.
 

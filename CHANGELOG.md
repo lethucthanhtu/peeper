@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The release signing key is in place (key id `910C6AE224B78FD9`, ADR-0057). From this version on,
+  Peeper installs an update only when its minisign signature verifies with that key. The public key
+  is printed in `SECURITY.md` under "Verify a release".
+
 ## [0.5.19] - 2026-12-08
 
 ### Added

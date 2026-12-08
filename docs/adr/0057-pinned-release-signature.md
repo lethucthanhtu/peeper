@@ -178,8 +178,7 @@ of both changes are stated under "Key custody" and "Rotation and loss".
   the `.minisig` asset.
 - The update dialog shows one message for each case and a link, "Open the release page", that opens
   the release page for a manual download.
-- While `RELEASE_PUBLIC_KEY` is empty (it is empty until the owner puts the key in, marked
-  `TODO(owner-pubkey)`), the build has no key to check with, reports "This build cannot check release
+- If `RELEASE_PUBLIC_KEY` is empty or malformed (it was empty until 2026-12-08), the build has no key to check with, reports "This build cannot check release
   signatures" and installs no update. This is intended: a build must not install anything it cannot
   verify.
 - CI cannot publish an unsigned release. `release.yml` fails the `publish` job before anything is
@@ -305,6 +304,9 @@ These need the owner and cannot be done by an agent. The steps are in `docs/rele
    (remove the `TODO(owner-pubkey)`), and replace `<OWNER_PUBLIC_KEY>` in `SECURITY.md`,
    `docs/release.md` and `docs/user-guide.md`.
 5. Do this before the release that is meant to be the first verifier build.
+
+Done on 2026-12-08: key id `910C6AE224B78FD9` is pinned, the Environment `release` is limited to
+`v*` tags and holds `MINISIGN_SECRET_KEY`. The secret key is kept offline by the owner.
 
 ## Alternatives rejected
 

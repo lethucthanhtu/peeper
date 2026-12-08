@@ -22,10 +22,10 @@ use super::UpdateError;
 
 /// The owner's minisign public key: the base64 line (`RW...`) of `minisign.pub`.
 ///
-/// Empty until the owner generates the release key pair. While it is empty no update can be
-/// installed ([`UpdateError::NoReleaseKey`]): the updater never falls back to SHA-256 alone.
-// TODO(owner-pubkey): put the owner's public key line here (one `RW...` base64 line).
-pub const RELEASE_PUBLIC_KEY: &str = "";
+/// Key id `910C6AE224B78FD9`, created 2026-12-08. If this line is ever empty or malformed, no
+/// update can be installed ([`UpdateError::NoReleaseKey`]): the updater never falls back to
+/// SHA-256 alone.
+pub const RELEASE_PUBLIC_KEY: &str = "RWTZj7ck4moMkVp5vfICFI8mbvaEfrBzpPVbGx6gXHXmI7yLdnHFbB/H";
 
 /// The largest `.minisig` file accepted. A real one is about 300 bytes.
 pub const MAX_SIG_BYTES: u64 = 4096;

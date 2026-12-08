@@ -202,24 +202,22 @@ install. See [ADR-0057](docs/adr/0057-pinned-release-signature.md) and gap 2 in 
 
 ## Verify a release
 
-Once the maintainer's key is in place, every file on a release is signed with the owner's minisign
-key, and Peeper checks that signature itself before it installs an update. Until then the key
-below still reads `<OWNER_PUBLIC_KEY>`: releases carry no signature, and Peeper installs no update
-by itself (it sends you to the release page instead). To check a download by hand, install [minisign](https://jedisct1.github.io/minisign/),
+Every file on a release is signed with the owner's minisign key, and Peeper checks that signature
+itself before it installs an update. Releases made before the key was in place (0.5.19 and older)
+carry no signature. To check a download by hand, install [minisign](https://jedisct1.github.io/minisign/),
 put the file and its `.minisig` file in one folder, and run:
 
 ```
-minisign -Vm Peeper-<version>-x64.msi -P <OWNER_PUBLIC_KEY>
+minisign -Vm Peeper-<version>-x64.msi -P RWTZj7ck4moMkVp5vfICFI8mbvaEfrBzpPVbGx6gXHXmI7yLdnHFbB/H
 ```
 
-`<OWNER_PUBLIC_KEY>` is the owner's public key, one line that starts with `RW`:
+The owner's public key (key id `910C6AE224B78FD9`) is this one line:
 
 ```
-<OWNER_PUBLIC_KEY>
+RWTZj7ck4moMkVp5vfICFI8mbvaEfrBzpPVbGx6gXHXmI7yLdnHFbB/H
 ```
 
-Use the key from this file on the default branch, not a key copied from the release page. While
-it still reads `<OWNER_PUBLIC_KEY>`, there is no key to check against yet. When
+Use the key from this file on the default branch, not a key copied from the release page. When
 minisign says `Signature and comment signature verified`, it prints the trusted comment. It must
 contain `file:<name>` with the exact name of the file you downloaded, for example
 `file:Peeper-<version>-x64.msi`. If the name differs, do not run the file.
