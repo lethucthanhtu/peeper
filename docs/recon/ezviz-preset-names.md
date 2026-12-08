@@ -43,9 +43,10 @@ remain unverified.
 
 The CamDeck EZVIZ HTTP provider implements
 the list (`list`), rename (`update`), goto and clear (`config` with `GOTO_PRESET` /
-`CLE_PRESET`) calls as form POSTs with the field names recovered from Studio, behind the opt-in
-gate `CAMDECK_EZVIZ_CLOUD_PRESETS=1` (off by default). With the gate off, nothing is sent and
-every preset call returns `NotSupported`, as before. Saving a new position (`set`) stays
+`CLE_PRESET`) calls as form POSTs with the field names recovered from Studio. Q-13 was answered on
+2026-12-08: the read-only list is on by default (verified below). Rename, goto and clear stay
+behind the opt-in gate `CAMDECK_EZVIZ_CLOUD_PRESETS=1` (off by default); with the gate off, no
+write is sent and those calls return `NotSupported`. Saving a new position (`set`) stays
 `NotSupported`: its reply carries no documented preset index. The reply is read tolerantly:
 the preset array may sit under `presetList`, `presets` or `data`, at the top level or inside
 `data`. Wiremock tests with a hand-written fixture
