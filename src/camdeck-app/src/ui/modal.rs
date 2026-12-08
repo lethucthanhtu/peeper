@@ -240,9 +240,16 @@ pub struct PopupManager {
     main_hwnd: Option<isize>,
     /// A popup closed since the last [`Self::end_frame`] (closed from inside its own frame).
     closed_this_frame: bool,
+    /// The next handoff is not wanted (the app is hiding to the tray).
+    skip_handoff: bool,
 }
 
 impl PopupManager {
+    /// The popups are being closed because the window hides to the tray: no focus handoff.
+    pub fn suppress_handoff(&mut self) {
+        self.skip_handoff = true;
+    }
+
     /// Starts a UI frame: seeds persisted popup rects from `layout.toml`, syncs the current
     /// `system_title_bar` and `popups_on_top` preferences, and resets per-frame liveness tracking.
     pub fn begin_frame(
@@ -314,9 +321,14 @@ impl PopupManager {
         for kind in closed_kinds {
             if let Some(entry) = self.active.remove(&kind) {
                 self.queue_save_if_changed(kind, entry.live, entry.last_committed);
+                // The caller stopped drawing it (a message closed the dialog): same handoff.
+                self.closed_this_frame = true;
             }
         }
-        if std::mem::take(&mut self.closed_this_frame) {
+        let closed = std::mem::take(&mut self.closed_this_frame);
+        if std::mem::take(&mut self.skip_handoff) {
+            // The app hid itself to the tray and closed its popups: refocusing would undo it.
+        } else if closed {
             // The popup window is gone. Hand the focus straight back to the main window, so
             // Windows does not pick another window to activate (which looked like the app
             // minimising) and the main window is never left behind.
@@ -1939,6 +1951,40 @@ mod tests {
             .unwrap_or_default();
         assert!(cmds.contains(&egui::ViewportCommand::Focus), "{cmds:?}");
         assert!(!cmds.contains(&egui::ViewportCommand::Minimized(true)));
+    }
+
+    #[test]
+    fn a_popup_that_is_no_longer_drawn_also_hands_focus_back_unless_hiding() {
+        let run = |hide: bool| {
+            let ctx = egui::Context::default();
+            let mut mgr = PopupManager::default();
+            let persisted = BTreeMap::new();
+            mgr.begin_frame(&persisted, false, false);
+            mgr.ensure_active(
+                "bridges",
+                None,
+                Vec2::new(720.0, 540.0),
+                Vec2::new(540.0, 400.0),
+                InitialAnchor::CenterParent,
+            );
+            let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                mgr.end_frame(ctx);
+            });
+            // Next frame nobody draws it.
+            mgr.begin_frame(&persisted, false, false);
+            if hide {
+                mgr.suppress_handoff();
+            }
+            let out = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                mgr.end_frame(ctx);
+            });
+            out.viewport_commands
+                .get(&egui::ViewportId::ROOT)
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert!(run(false).contains(&egui::ViewportCommand::Focus));
+        assert!(!run(true).contains(&egui::ViewportCommand::Focus));
     }
 
     #[test]

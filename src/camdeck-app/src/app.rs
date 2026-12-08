@@ -361,6 +361,9 @@ impl CamDeckApp {
         if self.state.notifications.open {
             msgs.push(Msg::CloseNotificationCenter);
         }
+        if self.state.dialogs.open.is_some() || self.state.notifications.open {
+            self.ui.popups.suppress_handoff();
+        }
         self.dispatch(msgs);
         // Minimise first so eframe's `ViewportInfo::visible()` becomes `false` and skips `App::ui`
         // and GL rendering, then hide so the window leaves the taskbar.
