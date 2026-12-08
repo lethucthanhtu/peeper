@@ -1572,6 +1572,7 @@ pub fn static_chip(
     let w = (pad_x * 2.0 + icon_w + galley.size().x).ceil();
     let h = 26.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
     if ui.is_rect_visible(rect) {
         let r = CornerRadius::same(radius::PILL);
         let bg = if accent { p.accent_soft } else { p.bg_rail };
