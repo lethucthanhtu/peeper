@@ -306,7 +306,7 @@ mod tests {
     fn the_state_compare_only_matches_equal_bytes() {
         assert!(same_bytes(b"abc", b"abc"));
         assert!(same_bytes(b"", b""));
-        assert!(!same_bytes(b"abc", b"abd"));
+        assert!(!same_bytes(b"abc", b"abx"));
         assert!(!same_bytes(b"abc", b"ab"));
         assert!(!same_bytes(b"xbc", b"abc"));
     }
