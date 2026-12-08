@@ -983,6 +983,14 @@ define_keys! {
     SideBridgesA11y,
     SideBridgesMore,
     SideBridgesMoreA11y,
+    SideBridgeAlerts,
+    SideBridgeAlertsOne,
+    SideBridgeSignOutConfirm,
+    SideAllCameras,
+    SideFilterShowing,
+    SideFilterClear,
+    ListViewList,
+    ListViewCards,
     FsBack,
     FsExit,
     FsTalk,
@@ -1896,13 +1904,32 @@ pub fn side_bridges_more(n: usize) -> (String, String) {
     )
 }
 
-/// The screen reader name and tooltip of a bridge row in the sidebar: name, status, cameras.
-pub fn side_bridge_a11y(name: &str, status: &str, n: usize) -> String {
+/// The screen reader name and tooltip of a provider in the rail: name, status, cameras, and the
+/// unread alerts when there are any.
+pub fn side_bridge_a11y(name: &str, status: &str, n: usize, alerts: usize) -> String {
     let lang = current();
-    tr(lang, Key::SideBridgesA11y)
+    let base = tr(lang, Key::SideBridgesA11y)
         .replace("{name}", name)
         .replace("{status}", status)
-        .replace("{cameras}", &side_bridge_cameras_in(lang, n))
+        .replace("{cameras}", &side_bridge_cameras_in(lang, n));
+    match alerts {
+        0 => base,
+        1 => format!("{base}, {}", tr(lang, Key::SideBridgeAlertsOne)),
+        n => format!(
+            "{base}, {}",
+            fmt1(lang, Key::SideBridgeAlerts, "{n}", &n.to_string())
+        ),
+    }
+}
+
+/// The confirm row of a provider's Sign out: "Yes, sign out of EZVIZ".
+pub fn side_bridge_sign_out_confirm(name: &str) -> String {
+    fmt1(current(), Key::SideBridgeSignOutConfirm, "{name}", name)
+}
+
+/// The line over a filtered camera list: "Showing EZVIZ".
+pub fn side_filter_showing(name: &str) -> String {
+    fmt1(current(), Key::SideFilterShowing, "{name}", name)
 }
 
 /// "Attempt {n}", the reconnect attempt shown under a connecting or failed tile.

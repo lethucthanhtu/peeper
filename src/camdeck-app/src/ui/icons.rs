@@ -139,6 +139,12 @@ pub enum Icon {
     Plug,
     /// Two overlapping sheets: the Copy button.
     Copy,
+    /// Three rows, each a dot and a line: the camera list's list view.
+    ListRows,
+    /// Two stacked cards with a picture band: the camera list's card view.
+    Cards,
+    /// Three stacked layers: every provider at once (the rail's "All cameras").
+    Stack,
 }
 
 /// The icon for an event kind, shared by toasts, the notification centre and settings.
@@ -894,6 +900,29 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
                 st,
                 egui::StrokeKind::Middle,
             );
+        }
+        Icon::ListRows => {
+            for y in [3.5, 8.0, 12.5] {
+                painter.circle_filled(p(2.75, y), 1.1 * s, fg);
+                line(&[(5.5, y), (14.0, y)]);
+            }
+        }
+        Icon::Cards => {
+            for (top, bottom) in [(1.5, 7.0), (9.0, 14.5)] {
+                painter.rect_stroke(
+                    Rect::from_min_max(p(1.5, top), p(14.5, bottom)),
+                    1.5 * s,
+                    st,
+                    egui::StrokeKind::Middle,
+                );
+                // The picture band on the card's left.
+                painter.rect_filled(Rect::from_min_max(p(1.5, top), p(6.5, bottom)), 1.5 * s, fg);
+            }
+        }
+        Icon::Stack => {
+            line(&[(8.0, 1.5), (14.5, 5.0), (8.0, 8.5), (1.5, 5.0), (8.0, 1.5)]);
+            line(&[(1.5, 8.0), (8.0, 11.5), (14.5, 8.0)]);
+            line(&[(1.5, 11.0), (8.0, 14.5), (14.5, 11.0)]);
         }
     }
 }

@@ -530,6 +530,26 @@ impl<'de> Deserialize<'de> for AccentPref {
     }
 }
 
+/// How the camera sidebar shows its cameras: compact rows (`"list"`, the default) or cards
+/// with a preview (`"cards"`, ADR-0058). An unknown value or a value that is not a string falls
+/// back to `List` instead of failing the whole config.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListMode {
+    #[default]
+    List,
+    Cards,
+}
+
+impl<'de> Deserialize<'de> for ListMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match toml::Value::deserialize(deserializer)? {
+            toml::Value::String(token) if token == "cards" => Self::Cards,
+            _ => Self::List,
+        })
+    }
+}
+
 /// `[ui]` appearance preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -549,6 +569,8 @@ pub struct UiConfig {
     /// When `true` and Windows start-up is enabled, launch Peeper minimised to the tray
     /// (`--minimized`). Default `false`.
     pub start_minimized: bool,
+    /// How the camera sidebar shows its cameras: rows or cards with a preview (ADR-0058).
+    pub list_mode: ListMode,
 }
 
 fn default_rtsp_port() -> u16 {

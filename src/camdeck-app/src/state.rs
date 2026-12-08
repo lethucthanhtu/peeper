@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
-    DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, NotificationConfig, PopupRect,
-    PresetArea, ScheduleTime, ShortcutsConfig, ThemePref, UpdatesConfig,
+    DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, ListMode, NotificationConfig,
+    PopupRect, PresetArea, ScheduleTime, ShortcutsConfig, ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
@@ -256,6 +256,8 @@ pub struct SettingsView {
     pub close_to_tray: bool,
     /// Launch Peeper minimised to the tray when Windows start-up runs it.
     pub start_minimized: bool,
+    /// Camera sidebar display mode: rows or cards with a preview (ADR-0058).
+    pub list_mode: ListMode,
     pub decode: DecodeMode,
     /// Mute the talking tile's live audio while talk is on (half duplex, ADR-0054).
     pub mute_live_while_talking: bool,
@@ -575,6 +577,8 @@ pub enum Msg {
     SetLanguage(LanguagePref),
     SetTheme(ThemePref),
     SetAccent(AccentPref),
+    /// Camera sidebar display mode, from the two toggles in the list header (ADR-0058).
+    SetListMode(ListMode),
     SetSystemTitleBar(bool),
     SetPopupsOnTop(bool),
     SetCloseToTray(bool),
@@ -1153,6 +1157,7 @@ impl AppState {
                 popups_on_top: config.ui.popups_on_top,
                 close_to_tray: config.ui.close_to_tray,
                 start_minimized: config.ui.start_minimized,
+                list_mode: config.ui.list_mode,
                 decode: config.media.decode,
                 mute_live_while_talking: config.media.mute_live_while_talking,
                 snapshot_dir: config.snapshots.dir.clone(),
@@ -1255,6 +1260,7 @@ impl AppState {
         c.ui.language = self.settings.language;
         c.ui.theme = self.settings.theme;
         c.ui.accent = self.settings.accent;
+        c.ui.list_mode = self.settings.list_mode;
         c.ui.system_title_bar = self.settings.system_title_bar;
         c.ui.popups_on_top = self.settings.popups_on_top;
         c.ui.close_to_tray = self.settings.close_to_tray;
@@ -2627,6 +2633,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SetAccent(accent) => {
             state.settings.accent = accent;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetListMode(mode) => {
+            if state.settings.list_mode == mode {
+                return Vec::new();
+            }
+            state.settings.list_mode = mode;
             vec![Effect::SaveConfig]
         }
         Msg::SetSystemTitleBar(use_system) => {
@@ -8058,6 +8071,21 @@ mod tests {
         // Turning access on again does not bring control back.
         update(&mut st, Msg::SetMcpAllow(true));
         assert!(!st.settings.mcp_control);
+    }
+
+    #[test]
+    fn list_mode_defaults_to_list_saves_once_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert_eq!(st.settings.list_mode, ListMode::List);
+        // Picking the mode already on screen saves nothing.
+        assert!(update(&mut st, Msg::SetListMode(ListMode::List)).is_empty());
+        let fx = update(&mut st, Msg::SetListMode(ListMode::Cards));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.settings.list_mode, ListMode::Cards);
+        assert_eq!(st.to_config().ui.list_mode, ListMode::Cards);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let back = AppState::new(&dir, &st.to_config(), Layout::default());
+        assert_eq!(back.settings.list_mode, ListMode::Cards);
     }
 
     #[test]
