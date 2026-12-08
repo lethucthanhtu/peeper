@@ -4817,3 +4817,106 @@ fn the_focus_view_shows_one_talk_control_that_nothing_covers() {
         "the talk control is covered by {overlaps:?}"
     );
 }
+
+/// Whether the rail button whose name starts with `prefix` is announced as toggled on.
+fn rail_toggled(harness: &Harness<'_, WindowHs>, prefix: &str) -> bool {
+    let nodes: Vec<_> = harness
+        .query_all_by_role(Role::Button)
+        .filter(|n| {
+            n.accesskit_node()
+                .label()
+                .is_some_and(|l| l.starts_with(prefix))
+        })
+        .collect();
+    assert_eq!(nodes.len(), 1, "one rail button named {prefix}…");
+    nodes[0].accesskit_node().toggled() == Some(Toggled::True)
+}
+
+#[test]
+fn a_rail_provider_is_a_named_toggle_that_filters_the_camera_list() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+    let lan = i18n::t(Key::SideLanName);
+    let all = i18n::t(Key::SideAllCameras);
+    let _ = harness.get_by_role_and_label(Role::Button, all);
+    assert!(!rail_toggled(&harness, &format!("{lan}, ")));
+    assert!(
+        harness
+            .query_by_label(&i18n::side_filter_showing(lan))
+            .is_none()
+    );
+
+    harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .is_some_and(|l| l.starts_with(&format!("{lan}, ")))
+        })
+        .expect("the LAN provider in the rail")
+        .click();
+    harness.run();
+    assert!(
+        rail_toggled(&harness, &format!("{lan}, ")),
+        "the filtered provider is on"
+    );
+    let _ = harness.get_by_label(&i18n::side_filter_showing(lan));
+
+    harness.get_by_role_and_label(Role::Button, all).click();
+    harness.run();
+    assert!(
+        !rail_toggled(&harness, &format!("{lan}, ")),
+        "All cameras clears it"
+    );
+    assert!(
+        harness
+            .query_by_label(&i18n::side_filter_showing(lan))
+            .is_none()
+    );
+}
+
+#[test]
+fn the_list_header_view_toggles_are_named_and_persist_the_mode() {
+    use camdeck_config::model::ListMode;
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = state_with_camera(env.data_dir.root());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+    let list = i18n::t(Key::ListViewList);
+    let cards = i18n::t(Key::ListViewCards);
+    let toggled = |h: &Harness<'_, WindowHs>, name: &str| {
+        h.get_by_role_and_label(Role::Button, name)
+            .accesskit_node()
+            .toggled()
+            == Some(Toggled::True)
+    };
+    assert!(toggled(&harness, list) && !toggled(&harness, cards));
+
+    harness.get_by_role_and_label(Role::Button, cards).click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::SetListMode(ListMode::Cards)))
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+    assert_eq!(harness.state().state.settings.list_mode, ListMode::Cards);
+    assert_eq!(
+        harness.state().state.to_config().ui.list_mode,
+        ListMode::Cards
+    );
+    assert!(toggled(&harness, cards) && !toggled(&harness, list));
+    // Card view keeps the camera as a named list item.
+    assert!(harness.query_all_by_role(Role::ListItem).any(|n| {
+        n.accesskit_node()
+            .label()
+            .is_some_and(|l| l.starts_with("Front Gate"))
+    }));
+}

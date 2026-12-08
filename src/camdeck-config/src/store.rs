@@ -742,6 +742,61 @@ accent = \"chartreuse\"
     }
 
     #[test]
+    fn ui_list_mode_defaults_to_list_roundtrips_and_unknown_value_falls_back() {
+        use crate::model::{ListMode, ThemePref, UiConfig};
+
+        let (_t, s) = store();
+        // An old config without the key loads as List.
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 1
+
+[ui]
+theme = \"dark\"
+",
+        )
+        .unwrap();
+        let old = s.load_config();
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+        assert_eq!(old.value.ui.list_mode, ListMode::List);
+
+        for mode in [ListMode::List, ListMode::Cards] {
+            let c = Config {
+                ui: UiConfig {
+                    list_mode: mode,
+                    ..UiConfig::default()
+                },
+                ..Config::default()
+            };
+            s.save_config(&c).unwrap();
+            let loaded = s.load_config();
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.value.ui.list_mode, mode);
+        }
+
+        // Unknown tokens and non-strings fall back to List and keep the rest of [ui].
+        for bad in ["\"grid\"", "5", "true", "[\"cards\"]"] {
+            std::fs::write(
+                s.data_dir().config(),
+                format!(
+                    "version = 1
+
+[ui]
+theme = \"light\"
+list_mode = {bad}
+"
+                ),
+            )
+            .unwrap();
+            let loaded = s.load_config();
+            assert!(loaded.warnings.is_empty(), "{bad}: {:?}", loaded.warnings);
+            assert!(loaded.backup.is_none(), "{bad}: config was set aside");
+            assert_eq!(loaded.value.ui.list_mode, ListMode::List, "{bad}");
+            assert_eq!(loaded.value.ui.theme, ThemePref::Light, "{bad}");
+        }
+    }
+
+    #[test]
     fn ui_accent_that_is_not_a_string_falls_back_to_blue_and_keeps_the_rest() {
         use crate::model::{AccentPref, LanguagePref, ThemePref};
 

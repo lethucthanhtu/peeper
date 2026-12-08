@@ -8,12 +8,12 @@ use std::collections::HashSet;
 
 use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke};
 
-use camdeck_config::model::Grid;
+use camdeck_config::model::{Grid, ListMode};
 use camdeck_core::caps::{CameraSettingKey, CameraSettingValue, DefenceMode};
 use camdeck_core::ids::DeviceId;
 
 use super::icons::{self, Icon};
-use super::side_bridges::SideBridge;
+use super::side_bridges::{SideBridge, SideKey};
 use super::theme::{self, radius, size, space, text};
 use super::tile::{self, TileState};
 use super::{GRIDS, TileSource, page_of, page_steps};
@@ -34,6 +34,21 @@ pub struct ListState {
     pub focus_search: bool,
     /// The groups folded shut, by lower-case name. Kept for the session only.
     pub collapsed: HashSet<String>,
+    /// The provider the rail filters the list to (ADR-0058). Kept for the session only.
+    pub filter: Option<SideKey>,
+    /// Card mode's preview pictures, refreshed at most every few seconds (ADR-0058).
+    pub previews: super::side_cards::PreviewCache,
+}
+
+/// Drops the list's provider filter when its provider is gone (disabled, or its last camera
+/// removed), so the list never stays filtered to nothing the rail can show.
+pub fn prune_filter(filter: &mut Option<SideKey>, bridges: &[SideBridge]) {
+    if filter
+        .as_ref()
+        .is_some_and(|f| !bridges.iter().any(|b| &b.key == f))
+    {
+        *filter = None;
+    }
 }
 
 /// Height of a group header in the camera list.
@@ -150,6 +165,7 @@ pub fn rail(
     tiles: &dyn TileSource,
     bridges: &[SideBridge],
     sidebar_open: &mut bool,
+    filter: &mut Option<SideKey>,
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let open = state.dialogs.open.as_ref();
@@ -191,25 +207,41 @@ pub fn rail(
             msgs.push(Msg::OpenAddCamera);
         }
 
-        // Push the folded sidebar's providers, settings and about to the bottom, in creation
-        // (= visual) order. Providers that do not fit above settings and about fold into a "+N"
-        // button that opens the sidebar, so settings and about never leave the window.
-        let folded: &[SideBridge] = if *sidebar_open { &[] } else { bridges };
+        // The providers, as Beeper's account list (ADR-0058): "All cameras", then one button per
+        // provider whatever the sidebar does. Providers that do not fit above settings and about
+        // fold into a "+N" button whose popup lists them, so settings and about never leave the
+        // window.
+        if !bridges.is_empty() {
+            rail_divider(ui);
+            let all = rail_button(
+                ui,
+                Icon::Stack,
+                i18n::t(Key::SideAllCameras),
+                filter.is_none(),
+                0,
+                true,
+            );
+            if all.clicked() {
+                *filter = None;
+            }
+        }
         let slot = size::RAIL_BUTTON + space::SM;
         let room = ui.available_height() - 2.0 * slot;
         let slots = (room.max(0.0) / slot).floor() as usize;
-        let (shown, hidden) = super::side_bridges::rail_fit(folded.len(), slots);
-        let used = shown + usize::from(hidden > 0);
-        ui.add_space((room - used as f32 * slot).max(0.0));
+        let (shown, hidden) = super::side_bridges::rail_fit(bridges.len(), slots);
         msgs.extend(super::side_bridges::rail_buttons(
             ui,
             state,
             tiles,
-            &folded[..shown],
+            &bridges[..shown],
+            filter,
+            sidebar_open,
         ));
-        if hidden > 0 && super::side_bridges::more_button(ui, hidden).clicked() {
-            *sidebar_open = true;
+        if hidden > 0 {
+            super::side_bridges::more_button(ui, &bridges[shown..], filter, sidebar_open);
         }
+        let left = ui.available_height() - 2.0 * slot + space::SM;
+        ui.add_space(left.max(0.0));
         let gear = rail_button(
             ui,
             Icon::Gear,
@@ -240,6 +272,13 @@ pub fn rail(
         }
     });
     msgs
+}
+
+/// A short line between the rail's app buttons and its providers.
+fn rail_divider(ui: &mut egui::Ui) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(size::RAIL_BUTTON * 0.6, 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, theme::palette().border);
 }
 
 /// Whether an update waits for the user: found, downloading in the background or ready.
@@ -391,7 +430,9 @@ pub fn next_defence_mode(mode: DefenceMode) -> DefenceMode {
     modes[(at + 1) % modes.len()]
 }
 
-/// The camera list: header, search, one row per camera, then the quiet actions.
+/// The camera list: header with the list/card switch, search, one row or card per camera (only
+/// the rail's provider when it filters), then the quiet actions.
+#[allow(clippy::too_many_arguments)]
 pub fn list(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -400,6 +441,7 @@ pub fn list(
     selected: &mut Option<DeviceId>,
     ls: &mut ListState,
     bridges: &[SideBridge],
+    live_frame: &dyn Fn(&DeviceId) -> super::side_cards::LiveFrame,
 ) -> Vec<Msg> {
     let p = theme::palette();
     let mut msgs = Vec::new();
@@ -407,22 +449,68 @@ pub fn list(
         .cameras
         .iter()
         .filter(|c| !hidden.contains(&c.id))
+        .filter(|c| ls.filter.as_ref().is_none_or(|k| k.matches(&c.provider)))
         .collect();
     let live = cams
         .iter()
         .filter(|c| row_state(state, tiles, &c.id) == TileState::Live)
         .count();
+    let mode = state.settings.list_mode;
+    if mode == ListMode::List && !ls.previews.is_empty() {
+        ls.previews.clear();
+    }
 
-    ui.label(
-        RichText::new(i18n::t(Key::ListTitle))
-            .font(theme::font_semibold(text::HEADING))
-            .color(p.text),
-    );
-    ui.label(
-        RichText::new(i18n::list_watching(live, cams.len()))
-            .font(theme::font(text::CAPTION))
-            .color(p.text_muted),
-    );
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(i18n::t(Key::ListTitle))
+                .font(theme::font_semibold(text::HEADING))
+                .color(p.text),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            // Pinned right, but laid out left to right inside, so Tab meets List before Cards.
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                for (m, icon, key) in [
+                    (ListMode::List, Icon::ListRows, Key::ListViewList),
+                    (ListMode::Cards, Icon::Cards, Key::ListViewCards),
+                ] {
+                    if view_toggle(ui, icon, i18n::t(key), mode == m).clicked() && mode != m {
+                        msgs.push(Msg::SetListMode(m));
+                    }
+                }
+            });
+        });
+    });
+    let filtered = ls
+        .filter
+        .as_ref()
+        .and_then(|k| bridges.iter().find(|b| &b.key == k));
+    if let Some(b) = filtered {
+        let name = b.name.clone();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(i18n::side_filter_showing(&name))
+                    .font(theme::font(text::CAPTION))
+                    .color(p.text_muted),
+            );
+            if ui
+                .link(
+                    RichText::new(i18n::t(Key::SideFilterClear))
+                        .font(theme::font(text::CAPTION))
+                        .color(p.accent),
+                )
+                .clicked()
+            {
+                ls.filter = None;
+            }
+        });
+    } else {
+        ui.label(
+            RichText::new(i18n::list_watching(live, cams.len()))
+                .font(theme::font(text::CAPTION))
+                .color(p.text_muted),
+        );
+    }
     ui.add_space(space::SM);
 
     let search = ui.add(
@@ -467,6 +555,7 @@ pub fn list(
         + 1.0
         + space::MD
         + size::DIALOG_BUTTON_H;
+    let now = std::time::Instant::now();
     egui::ScrollArea::vertical()
         .max_height((ui.available_height() - footer).max(0.0))
         .auto_shrink([false, false])
@@ -498,14 +587,48 @@ pub fn list(
                     None => selected.as_ref() == Some(&cam.id),
                 };
                 let tile_state = row_state(state, tiles, &cam.id);
-                let row = camera_row(
-                    ui,
-                    &name,
-                    tile::Source::of(&cam.provider),
-                    tile_state,
-                    is_selected,
-                    page.is_some(),
-                );
+                let row = match mode {
+                    ListMode::List => camera_row(
+                        ui,
+                        &name,
+                        tile::Source::of(&cam.provider),
+                        tile_state,
+                        is_selected,
+                        page.is_some(),
+                    ),
+                    ListMode::Cards => {
+                        let source = bridges
+                            .iter()
+                            .find(|b| b.key.matches(&cam.provider))
+                            .map(|b| b.name.clone())
+                            .unwrap_or_else(|| tile::Source::of(&cam.provider).label().to_owned());
+                        let previews = &mut ls.previews;
+                        super::side_cards::card(
+                            ui,
+                            &name,
+                            tile_state,
+                            is_selected,
+                            |ui, r, resp| {
+                                // A tile that decodes gives its newest frame; else a still picture.
+                                let preview = live_frame(&cam.id)
+                                    .or_else(|| previews.get(ui.ctx(), state, &cam.id, now));
+                                super::side_cards::paint_card(
+                                    ui,
+                                    r,
+                                    resp,
+                                    &super::side_cards::Card {
+                                        name: &name,
+                                        source: &source,
+                                        state: tile_state,
+                                        selected: is_selected,
+                                        in_grid: page.is_some(),
+                                        preview,
+                                    },
+                                );
+                            },
+                        )
+                    }
+                };
                 // Right click, or Shift+F10 on a focused row, offers "Set group".
                 let keyboard_menu = row.has_focus()
                     && ui.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
@@ -546,13 +669,11 @@ pub fn list(
                         .color(p.text_muted),
                 );
             }
-            // The providers scroll with the cameras, so a short window or a high zoom never
-            // pushes them (or the actions below) out of sight.
-            if !bridges.is_empty() {
-                ui.add_space(space::SM);
-                msgs.extend(super::side_bridges::rows(ui, state, tiles, bridges));
-            }
         });
+    if mode == ListMode::Cards {
+        // The previews refresh on their own clock even when nothing else moves.
+        ui.ctx().request_repaint_after(super::side_cards::REFRESH);
+    }
 
     ui.add_space(space::SM);
     if side_action(ui, Icon::Link, i18n::accounts_and_bridges()).clicked() {
@@ -575,6 +696,32 @@ pub fn list(
         msgs.push(Msg::OpenAddCamera);
     }
     msgs
+}
+
+/// One of the two list/card switches in the list header: a 26 px icon button announced as a
+/// selected or unselected button, so a screen reader hears which view is on.
+fn view_toggle(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
+    let resp = resp.on_hover_text(label);
+    if ui.is_rect_visible(rect) {
+        let pal = theme::palette();
+        let p = ui.painter();
+        let r = egui::CornerRadius::same(radius::CONTROL);
+        if active {
+            p.rect_filled(rect, r, pal.accent_soft);
+        } else if resp.hovered() {
+            p.rect_filled(rect, r, pal.bg_hover);
+        }
+        icons::paint(
+            p,
+            egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0)),
+            icon,
+            if active { pal.accent } else { pal.text_muted },
+        );
+        theme::paint_focus_ring(ui, &resp, radius::CONTROL);
+    }
+    resp
 }
 
 /// The full-width cream (secondary) "+ Add camera" button at the foot of the list, as the mockup's
@@ -1414,7 +1561,9 @@ pub(crate) mod tests {
     ) -> impl FnMut(&mut egui::Ui) + 'a {
         move |ui| {
             let mut open = true;
-            let msgs = in_rect(ui, rail_rect(), |ui| rail(ui, st, &NoTiles, &[], &mut open));
+            let msgs = in_rect(ui, rail_rect(), |ui| {
+                rail(ui, st, &NoTiles, &[], &mut open, &mut None)
+            });
             got.borrow_mut().extend(msgs);
         }
     }
@@ -1426,7 +1575,9 @@ pub(crate) mod tests {
     ) -> impl FnMut(&mut egui::Ui) + 'a {
         move |ui| {
             let mut flag = open.get();
-            in_rect(ui, rail_rect(), |ui| rail(ui, st, &NoTiles, &[], &mut flag));
+            in_rect(ui, rail_rect(), |ui| {
+                rail(ui, st, &NoTiles, &[], &mut flag, &mut None)
+            });
             open.set(flag);
         }
     }
@@ -1441,7 +1592,16 @@ pub(crate) mod tests {
             let mut sel = selected.borrow_mut();
             let mut ls = query.borrow_mut();
             let msgs = in_rect(ui, list_rect(), |ui| {
-                list(ui, st, &NoTiles, &HashSet::new(), &mut sel, &mut ls, &[])
+                list(
+                    ui,
+                    st,
+                    &NoTiles,
+                    &HashSet::new(),
+                    &mut sel,
+                    &mut ls,
+                    &[],
+                    &|_| None,
+                )
             });
             got.borrow_mut().extend(msgs);
         }
@@ -1692,14 +1852,19 @@ pub(crate) mod tests {
         let stops = d.tab_walk(&mut run, 12);
         assert_eq!(
             stops.len(),
-            5,
-            "search, two rows, bridges, add camera (Import lives inside Add camera)"
+            7,
+            "List view, Card view, search, two rows, import, add camera: {stops:?}"
         );
+        // The two view toggles sit side by side in the header; below them Tab goes down.
+        assert_eq!(stops[0].center().y, stops[1].center().y);
+        assert!(stops[0].center().x < stops[1].center().x);
         assert!(
-            stops.windows(2).all(|w| w[0].center().y < w[1].center().y),
+            stops[1..]
+                .windows(2)
+                .all(|w| w[0].center().y < w[1].center().y),
             "Tab goes down the list: {stops:?}"
         );
-        assert_eq!(stops[1].height(), ROW_H);
+        assert_eq!(stops[3].height(), ROW_H);
     }
 
     #[test]
@@ -1716,9 +1881,9 @@ pub(crate) mod tests {
         d.settle(&mut run);
         let stops = d.tab_walk(&mut run, 12);
         let add = *stops.last().expect("stops");
-        assert_eq!(add.width(), stops[0].width(), "as wide as the search");
+        assert_eq!(add.width(), stops[2].width(), "as wide as the search");
         assert!(add.bottom() <= list_rect().bottom(), "inside the list");
-        let msgs = enter_on(5, &mut run, &got);
+        let msgs = enter_on(7, &mut run, &got);
         assert!(matches!(msgs.as_slice(), [Msg::OpenAddCamera]), "{msgs:?}");
     }
 
@@ -1852,6 +2017,7 @@ pub(crate) mod tests {
                     &mut sel,
                     &mut ls,
                     &[],
+                    &|_| None,
                 )
             });
         };
@@ -1942,8 +2108,9 @@ pub(crate) mod tests {
         let d = Driver::default();
         d.settle(&mut run);
         let open = d.tab_walk(&mut run, 20).len();
-        // Stops: search, Alpha, the "Ngoài trời" header, San, then the "Trong nhà" header.
-        let _ = enter_on(5, &mut run, &got);
+        // Stops: List view, Card view, search, Alpha, the "Ngoài trời" header, San, then the
+        // "Trong nhà" header.
+        let _ = enter_on(7, &mut run, &got);
         assert!(ls.borrow().collapsed.contains("trong nhà"), "folded");
         d.settle(&mut run);
         assert_eq!(
@@ -1951,7 +2118,7 @@ pub(crate) mod tests {
             open - 2,
             "its two rows are gone"
         );
-        let _ = enter_on(5, &mut run, &got);
+        let _ = enter_on(7, &mut run, &got);
         assert!(ls.borrow().collapsed.is_empty(), "opened again");
     }
 
@@ -1970,7 +2137,7 @@ pub(crate) mod tests {
             d.settle(&mut run);
             assert_eq!(
                 d.tab_walk(&mut run, 12).len(),
-                1 + rows + 2,
+                2 + 1 + rows + 2,
                 "query {query:?}"
             );
         }
@@ -1989,7 +2156,7 @@ pub(crate) mod tests {
         let d = Driver::default();
         d.settle(&mut run);
         let rows = d.tab_walk(&mut run, 12);
-        let row_b = rows[2];
+        let row_b = rows[4];
         got.borrow_mut().clear();
         d.click(row_b.center(), &mut run);
         assert_eq!(*sel.borrow(), Some(b));
@@ -2012,12 +2179,12 @@ pub(crate) mod tests {
         let mut run = list_run(&st, &sel, &ls, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        d.tab_to(3, &mut run);
+        d.tab_to(5, &mut run);
         d.key(egui::Key::Enter, &mut run);
         assert_eq!(
             *sel.borrow(),
             Some(b),
-            "the third stop is the second camera"
+            "the fifth stop is the second camera"
         );
         assert!(got.borrow().is_empty(), "same page: nothing to send");
     }
@@ -2036,7 +2203,7 @@ pub(crate) mod tests {
         let msgs = {
             let d = Driver::default();
             d.settle(&mut run);
-            d.tab_to(3, &mut run);
+            d.tab_to(5, &mut run);
             got.borrow_mut().clear();
             d.key(egui::Key::Enter, &mut run);
             std::mem::take(&mut *got.borrow_mut())
@@ -2741,7 +2908,9 @@ pub(crate) mod tests {
         let mut run = list_run(&st, &sel, &ls, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        let search = d.tab_to(1, &mut run).expect("the search is the first stop");
+        let search = d
+            .tab_to(3, &mut run)
+            .expect("the search follows the two view toggles");
         let d = Driver::default();
         d.settle(&mut run);
         assert_eq!(d.focused_rect(), None);
@@ -3102,9 +3271,11 @@ pub(crate) mod tests {
         }
     }
 
-    // --- Sidebar bridges (Beeper-style provider rows) -------------------------------------
+    // --- Providers on the rail, list filter and card view (ADR-0058) ------------------------
 
-    use super::super::side_bridges::{LinkStatus, ROW_H as BRIDGE_ROW_H, SideKey};
+    use super::super::side_bridges::{LinkStatus, SideKey};
+    use crate::state::AccountOp;
+    use camdeck_config::model::ListMode;
 
     fn side_rows() -> Vec<SideBridge> {
         vec![
@@ -3112,13 +3283,17 @@ pub(crate) mod tests {
                 key: SideKey::Lan,
                 name: "LAN / ONVIF".into(),
                 status: LinkStatus::Connected,
-                cameras: 2,
+                cameras: 1,
+                alerts: 0,
+                accounts: Vec::new(),
             },
             SideBridge {
                 key: SideKey::Bridge("ezviz".into()),
                 name: "EZVIZ".into(),
-                status: LinkStatus::SignedOut,
+                status: LinkStatus::Connected,
                 cameras: 1,
+                alerts: 2,
+                accounts: vec!["acc".into()],
             },
         ]
     }
@@ -3126,22 +3301,13 @@ pub(crate) mod tests {
     fn list_run_bridges<'a>(
         st: &'a AppState,
         bridges: &'a [SideBridge],
+        ls: &'a RefCell<ListState>,
         got: &'a RefCell<Vec<Msg>>,
-    ) -> impl FnMut(&mut egui::Ui) + 'a {
-        list_run_bridges_in(st, bridges, got, list_rect())
-    }
-
-    fn list_run_bridges_in<'a>(
-        st: &'a AppState,
-        bridges: &'a [SideBridge],
-        got: &'a RefCell<Vec<Msg>>,
-        rect: egui::Rect,
     ) -> impl FnMut(&mut egui::Ui) + 'a {
         let sel = RefCell::new(None);
-        let ls = RefCell::new(ListState::default());
         move |ui| {
             let (mut sel, mut ls) = (sel.borrow_mut(), ls.borrow_mut());
-            let msgs = in_rect(ui, rect, |ui| {
+            let msgs = in_rect(ui, list_rect(), |ui| {
                 list(
                     ui,
                     st,
@@ -3150,6 +3316,7 @@ pub(crate) mod tests {
                     &mut sel,
                     &mut ls,
                     bridges,
+                    &|_| None,
                 )
             });
             got.borrow_mut().extend(msgs);
@@ -3159,14 +3326,17 @@ pub(crate) mod tests {
     fn rail_run_bridges<'a>(
         st: &'a AppState,
         bridges: &'a [SideBridge],
-        open: bool,
+        open: &'a std::cell::Cell<bool>,
+        filter: &'a RefCell<Option<SideKey>>,
         got: &'a RefCell<Vec<Msg>>,
     ) -> impl FnMut(&mut egui::Ui) + 'a {
         move |ui| {
-            let mut flag = open;
+            let mut flag = open.get();
+            let mut f = filter.borrow_mut();
             let msgs = in_rect(ui, rail_rect(), |ui| {
-                rail(ui, st, &NoTiles, bridges, &mut flag)
+                rail(ui, st, &NoTiles, bridges, &mut flag, &mut f)
             });
+            open.set(flag);
             got.borrow_mut().extend(msgs);
         }
     }
@@ -3204,137 +3374,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn each_sidebar_bridge_is_a_button_named_with_its_status_and_camera_count() {
-        use egui::accesskit::Role;
-        let st = two_cams_state();
-        let rows = side_rows();
-        let got = RefCell::new(Vec::new());
-        let nodes = kit_nodes(&mut list_run_bridges(&st, &rows, &got));
-        for b in &rows {
-            let want = b.a11y();
-            assert!(
-                nodes
-                    .iter()
-                    .any(|n| n.role() == Role::Button && n.label() == Some(want.as_str())),
-                "no button named {want:?}"
-            );
-        }
-        if i18n::current() == i18n::Lang::En {
-            assert_eq!(rows[1].a11y(), "EZVIZ, Signed out, 1 camera");
-            assert_eq!(rows[0].a11y(), "LAN / ONVIF, Connected, 2 cameras");
-        }
-    }
-
-    #[test]
-    fn a_sidebar_bridge_shows_its_status_as_a_word_not_only_a_colour() {
-        let st = two_cams_state();
-        let rows = side_rows();
-        let got = RefCell::new(Vec::new());
-        let mut run = list_run_bridges(&st, &rows, &got);
-        let d = Driver::default();
-        d.settle(&mut run);
-        let texts = d.texts(&mut run);
-        for b in &rows {
-            let caption = format!(
-                "{} · {}",
-                b.status.label(),
-                i18n::side_bridge_cameras(b.cameras)
-            );
-            assert!(
-                texts.iter().any(|(t, _)| *t == caption),
-                "no caption {caption:?} in {texts:?}"
-            );
-            assert!(
-                texts.iter().any(|(t, _)| *t == b.name),
-                "no name {:?}",
-                b.name
-            );
-        }
-    }
-
-    #[test]
-    fn tab_reaches_the_bridges_after_the_cameras_and_before_accounts_and_add() {
-        let st = two_cams_state();
-        let rows = side_rows();
-        let got = RefCell::new(Vec::new());
-        let mut run = list_run_bridges(&st, &rows, &got);
-        let d = Driver::default();
-        d.settle(&mut run);
-        let stops = d.tab_walk(&mut run, 16);
-        // Search, two cameras, two bridges, Accounts & bridges, Add camera: top to bottom.
-        assert_eq!(stops.len(), 7, "{stops:?}");
-        assert!(
-            stops.windows(2).all(|w| w[0].top() < w[1].top()),
-            "focus order follows the screen: {stops:?}"
-        );
-        for r in &stops[3..5] {
-            assert!(
-                (r.height() - BRIDGE_ROW_H).abs() < 0.5,
-                "a bridge row: {r:?}"
-            );
-        }
-        // The bridges scroll with the cameras, so Add camera still sits on the bottom padding.
-        let gap = list_rect().bottom() - stops[6].bottom();
-        assert!(gap.abs() < 0.5, "gap under Add camera: {gap}");
-    }
-
-    #[test]
-    fn enter_on_a_sidebar_bridge_opens_its_card_in_accounts_and_bridges() {
-        let st = two_cams_state();
-        let rows = side_rows();
-        let got = RefCell::new(Vec::new());
-        let msgs = enter_on(5, &mut list_run_bridges(&st, &rows, &got), &got);
-        assert!(
-            msgs.iter()
-                .any(|m| matches!(m, Msg::OpenBridge(id) if id == "ezviz")),
-            "{msgs:?}"
-        );
-        // LAN has no card of its own: it opens the page.
-        let got = RefCell::new(Vec::new());
-        let msgs = enter_on(4, &mut list_run_bridges(&st, &rows, &got), &got);
-        assert!(
-            msgs.iter().any(|m| matches!(m, Msg::OpenBridges)),
-            "{msgs:?}"
-        );
-    }
-
-    #[test]
-    fn shift_f10_on_a_sidebar_bridge_offers_reconnect_and_open_settings() {
-        let st = two_cams_state();
-        let rows = side_rows();
-        let got = RefCell::new(Vec::new());
-        let mut run = list_run_bridges(&st, &rows, &got);
-        let d = Driver::default();
-        d.settle(&mut run);
-        let row = d.tab_to(5, &mut run).expect("the EZVIZ row has the focus");
-        shift_f10(&d, &mut run);
-        let texts = d.texts(&mut run);
-        let find = |want: &str| {
-            texts
-                .iter()
-                .find(|(t, _)| t == want)
-                .map(|(_, r)| *r)
-                .unwrap_or_else(|| panic!("no {want:?} in {texts:?}"))
-        };
-        let reconnect = find(i18n::t(Key::SideBridgeReconnect));
-        let open = find(i18n::t(Key::SideBridgeOpenSettings));
-        assert!(reconnect.top() < open.top());
-        // The keyboard-opened menu hangs off the row, not off a stale pointer position.
-        assert!(
-            (reconnect.top() - row.bottom()).abs() < 60.0,
-            "menu at {reconnect:?}, row at {row:?}"
-        );
-        got.borrow_mut().clear();
-        d.click(reconnect.center(), &mut run);
-        let msgs = std::mem::take(&mut *got.borrow_mut());
-        assert!(
-            msgs.iter()
-                .any(|m| matches!(m, Msg::BridgeRetry(id) if id == "ezviz")),
-            "{msgs:?}"
-        );
-    }
-
-    #[test]
     fn reconnect_on_lan_retries_only_the_cameras_that_are_down() {
         use super::super::side_bridges::reconnect_msgs;
         let (a, b) = two_cameras();
@@ -3362,48 +3401,6 @@ pub(crate) mod tests {
         );
         let msgs = reconnect_msgs(&st, &NoTiles, &SideKey::Bridge("imou".into()));
         assert!(matches!(msgs.as_slice(), [Msg::BridgeRetry(id)] if id == "imou"));
-    }
-
-    #[test]
-    fn the_folded_sidebar_shows_each_bridge_on_the_rail_with_a_tooltip() {
-        use egui::accesskit::Role;
-        let st = two_cams_state();
-        let rows = side_rows();
-        let got = RefCell::new(Vec::new());
-        let want = rows[1].a11y();
-        let has = |nodes: &[egui::accesskit::Node]| {
-            nodes
-                .iter()
-                .any(|n| n.role() == Role::Button && n.label() == Some(want.as_str()))
-        };
-        assert!(has(&kit_nodes(&mut rail_run_bridges(
-            &st, &rows, false, &got
-        ))));
-        // With the sidebar open, its rows carry the bridges and the rail stays as it was.
-        assert!(!has(&kit_nodes(&mut rail_run_bridges(
-            &st, &rows, true, &got
-        ))));
-
-        let mut run = rail_run_bridges(&st, &rows, false, &got);
-        let d = Driver::default();
-        d.settle(&mut run);
-        // The rail tabs: toggle, grid, add, LAN, EZVIZ, settings, about.
-        let stops = d.tab_walk(&mut run, 12);
-        assert_eq!(stops.len(), 7, "{stops:?}");
-        assert!(
-            stops.windows(2).all(|w| w[0].top() < w[1].top()),
-            "{stops:?}"
-        );
-        let texts = hover_texts(&d, stops[4].center(), &mut run);
-        assert!(texts.iter().any(|(t, _)| *t == want), "no tooltip {want:?}");
-        got.borrow_mut().clear();
-        d.click(stops[4].center(), &mut run);
-        let msgs = std::mem::take(&mut *got.borrow_mut());
-        assert!(
-            msgs.iter()
-                .any(|m| matches!(m, Msg::OpenBridge(id) if id == "ezviz")),
-            "{msgs:?}"
-        );
     }
 
     #[test]
@@ -3477,44 +3474,220 @@ pub(crate) mod tests {
         );
     }
 
+    /// Front door on LAN, Back yard on EZVIZ.
+    fn mixed_state() -> AppState {
+        let mut st = two_cams_state();
+        st.cameras[1].provider = ProviderId::bridge("ezviz");
+        st
+    }
+
+    fn find_text(texts: &[(String, egui::Rect)], want: &str) -> egui::Rect {
+        texts
+            .iter()
+            .find(|(t, _)| t == want)
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("no {want:?} in {texts:?}"))
+    }
+
     #[test]
-    fn a_short_list_scrolls_the_bridges_and_keeps_its_actions_on_screen() {
-        let st = two_cams_state();
+    fn each_provider_is_a_rail_button_whether_the_sidebar_is_open_or_folded() {
+        use egui::accesskit::Role;
+        let st = mixed_state();
         let rows = side_rows();
         let got = RefCell::new(Vec::new());
-        let short = egui::Rect::from_min_size(
-            list_rect().min,
-            egui::vec2(size::LIST_W - 2.0 * space::MD, 330.0),
-        );
-        let mut run = list_run_bridges_in(&st, &rows, &got, short);
+        let filter = RefCell::new(None);
+        for open in [true, false] {
+            let open = std::cell::Cell::new(open);
+            let nodes = kit_nodes(&mut rail_run_bridges(&st, &rows, &open, &filter, &got));
+            let named = |want: &str| {
+                nodes
+                    .iter()
+                    .any(|n| n.role() == Role::Button && n.label() == Some(want))
+            };
+            for b in &rows {
+                assert!(named(&b.a11y()), "no rail button {:?}", b.a11y());
+            }
+            assert!(named(i18n::t(Key::SideAllCameras)), "no All cameras");
+        }
+        if i18n::current() == i18n::Lang::En {
+            assert_eq!(
+                rows[1].a11y(),
+                "EZVIZ, Connected, 1 camera, 2 unread alerts"
+            );
+        }
+    }
+
+    #[test]
+    fn the_list_no_longer_carries_provider_rows() {
+        use egui::accesskit::Role;
+        let st = mixed_state();
+        let rows = side_rows();
+        let ls = RefCell::new(ListState::default());
+        let got = RefCell::new(Vec::new());
+        let nodes = kit_nodes(&mut list_run_bridges(&st, &rows, &ls, &got));
+        for b in &rows {
+            let want = b.a11y();
+            assert!(
+                !nodes
+                    .iter()
+                    .any(|n| n.role() == Role::Button && n.label() == Some(want.as_str())),
+                "provider row {want:?} still in the list"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rail_provider_click_filters_the_list_and_a_second_click_or_all_clears_it() {
+        let st = mixed_state();
+        let rows = side_rows();
+        let got = RefCell::new(Vec::new());
+        let filter = RefCell::new(None);
+        let open = std::cell::Cell::new(false);
+        let mut run = rail_run_bridges(&st, &rows, &open, &filter, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        // Tab to each stop and let the scroll area bring it into view before reading where it is.
-        let mut stops = Vec::new();
-        for _ in 0..7 {
-            d.tab(&mut run);
-            d.settle(&mut run);
-            stops.push(d.focused_rect().expect("a stop has the focus"));
-        }
-        // Search, two cameras, two bridges, Accounts & bridges, Add camera: Accounts and Add
-        // stay fixed at the foot, so they sit where they sit after every step.
-        let (accounts, add) = (stops[5], stops[6]);
-        let gap = short.bottom() - add.bottom();
-        assert!(gap.abs() < 0.5, "gap under Add camera: {gap}");
-        for r in &stops {
-            assert!(
-                r.top() >= short.top() - 0.5 && r.bottom() <= short.bottom() + 0.5,
-                "{r:?} outside {short:?}"
-            );
-        }
-        // Each bridge row, once focused, is scrolled into the list above the fixed actions.
-        for r in &stops[3..5] {
-            assert!(
-                (r.height() - BRIDGE_ROW_H).abs() < 0.5,
-                "a bridge row: {r:?}"
-            );
-            assert!(r.bottom() <= accounts.top(), "{r:?} under {accounts:?}");
-        }
+        // toggle, grid, add, All, LAN, EZVIZ, settings, about: top to bottom.
+        let stops = d.tab_walk(&mut run, 16);
+        assert_eq!(stops.len(), 8, "{stops:?}");
+        assert!(
+            stops.windows(2).all(|w| w[0].top() < w[1].top()),
+            "{stops:?}"
+        );
+        let (all, ezviz) = (stops[3], stops[5]);
+        d.click(ezviz.center(), &mut run);
+        assert_eq!(*filter.borrow(), Some(SideKey::Bridge("ezviz".into())));
+        assert!(open.get(), "filtering opens the folded sidebar");
+        d.click(ezviz.center(), &mut run);
+        assert_eq!(*filter.borrow(), None, "a second click clears the filter");
+        d.click(ezviz.center(), &mut run);
+        d.click(all.center(), &mut run);
+        assert_eq!(*filter.borrow(), None, "All cameras clears the filter");
+    }
+
+    #[test]
+    fn the_rail_marks_the_filtered_provider_selected_for_screen_readers() {
+        use egui::accesskit::Role;
+        let st = mixed_state();
+        let rows = side_rows();
+        let got = RefCell::new(Vec::new());
+        let filter = RefCell::new(Some(SideKey::Bridge("ezviz".into())));
+        let open = std::cell::Cell::new(true);
+        let nodes = kit_nodes(&mut rail_run_bridges(&st, &rows, &open, &filter, &got));
+        let selected = |want: &str| {
+            nodes
+                .iter()
+                .find(|n| n.role() == Role::Button && n.label() == Some(want))
+                .map(|n| n.toggled() == Some(egui::accesskit::Toggled::True))
+        };
+        assert_eq!(selected(&rows[1].a11y()), Some(true));
+        assert_eq!(selected(&rows[0].a11y()), Some(false));
+        assert_eq!(selected(i18n::t(Key::SideAllCameras)), Some(false));
+    }
+
+    #[test]
+    fn a_filtered_list_shows_only_that_provider_and_show_all_clears_it() {
+        let st = mixed_state();
+        let rows = side_rows();
+        let ls = RefCell::new(ListState {
+            filter: Some(SideKey::Bridge("ezviz".into())),
+            ..ListState::default()
+        });
+        let got = RefCell::new(Vec::new());
+        let mut run = list_run_bridges(&st, &rows, &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        let texts = d.texts(&mut run);
+        assert!(texts.iter().any(|(t, _)| t == "Back yard"), "{texts:?}");
+        assert!(!texts.iter().any(|(t, _)| t == "Front door"), "{texts:?}");
+        find_text(&texts, &i18n::side_filter_showing("EZVIZ"));
+        let clear = find_text(&texts, i18n::t(Key::SideFilterClear));
+        d.click(clear.center(), &mut run);
+        assert_eq!(ls.borrow().filter, None);
+        d.settle(&mut run);
+        let texts = d.texts(&mut run);
+        assert!(texts.iter().any(|(t, _)| t == "Front door"), "{texts:?}");
+    }
+
+    #[test]
+    fn prune_filter_drops_a_provider_that_left_the_rail() {
+        let rows = side_rows();
+        let mut f = Some(SideKey::Bridge("imou".into()));
+        prune_filter(&mut f, &rows);
+        assert_eq!(f, None);
+        let mut f = Some(SideKey::Bridge("ezviz".into()));
+        prune_filter(&mut f, &rows);
+        assert_eq!(f, Some(SideKey::Bridge("ezviz".into())));
+    }
+
+    #[test]
+    fn shift_f10_on_a_rail_provider_offers_reconnect_settings_and_a_confirmed_sign_out() {
+        let st = mixed_state();
+        let rows = side_rows();
+        let got = RefCell::new(Vec::new());
+        let filter = RefCell::new(None);
+        let open = std::cell::Cell::new(true);
+        let mut run = rail_run_bridges(&st, &rows, &open, &filter, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        d.tab_to(6, &mut run)
+            .expect("the EZVIZ button has the focus");
+        shift_f10(&d, &mut run);
+        let texts = d.texts(&mut run);
+        let reconnect = find_text(&texts, i18n::t(Key::SideBridgeReconnect));
+        let settings = find_text(&texts, i18n::t(Key::SideBridgeOpenSettings));
+        let sign_out = find_text(&texts, i18n::t(Key::BridgeSignOut));
+        assert!(reconnect.top() < settings.top() && settings.top() < sign_out.top());
+
+        // Sign out only asks first.
+        got.borrow_mut().clear();
+        d.click(sign_out.center(), &mut run);
+        d.settle(&mut run);
+        assert!(
+            !got.borrow()
+                .iter()
+                .any(|m| matches!(m, Msg::BridgeAccount(..))),
+            "signed out without asking"
+        );
+        let texts = d.texts(&mut run);
+        let yes = find_text(&texts, &i18n::side_bridge_sign_out_confirm("EZVIZ"));
+        find_text(&texts, i18n::t(Key::Cancel));
+        d.click(yes.center(), &mut run);
+        let msgs = std::mem::take(&mut *got.borrow_mut());
+        assert!(
+            msgs.iter().any(|m| matches!(
+                m,
+                Msg::BridgeAccount(b, a, AccountOp::Logout) if b == "ezviz" && a == "acc"
+            )),
+            "{msgs:?}"
+        );
+    }
+
+    #[test]
+    fn cancel_in_the_sign_out_confirm_keeps_the_account() {
+        let st = mixed_state();
+        let rows = side_rows();
+        let got = RefCell::new(Vec::new());
+        let filter = RefCell::new(None);
+        let open = std::cell::Cell::new(true);
+        let mut run = rail_run_bridges(&st, &rows, &open, &filter, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        d.tab_to(6, &mut run);
+        shift_f10(&d, &mut run);
+        let sign_out = find_text(&d.texts(&mut run), i18n::t(Key::BridgeSignOut));
+        d.click(sign_out.center(), &mut run);
+        d.settle(&mut run);
+        let cancel = find_text(&d.texts(&mut run), i18n::t(Key::Cancel));
+        got.borrow_mut().clear();
+        d.click(cancel.center(), &mut run);
+        d.settle(&mut run);
+        assert!(
+            !got.borrow()
+                .iter()
+                .any(|m| matches!(m, Msg::BridgeAccount(..))),
+            "{:?}",
+            got.borrow()
+        );
     }
 
     fn many_bridges(n: usize) -> Vec<SideBridge> {
@@ -3524,21 +3697,27 @@ pub(crate) mod tests {
                 name: format!("Bridge {i}"),
                 status: LinkStatus::Connected,
                 cameras: 0,
+                alerts: 0,
+                accounts: Vec::new(),
             })
             .collect()
     }
 
     #[test]
-    fn a_folded_rail_with_many_bridges_keeps_settings_and_about_and_shows_more() {
+    fn a_rail_with_many_providers_keeps_settings_and_about_and_folds_the_rest_into_more() {
         use egui::accesskit::Role;
         let st = two_cams_state();
         let rows = many_bridges(12);
-        let open = RefCell::new(false);
-        let rect = egui::Rect::from_min_size(rail_rect().min, egui::vec2(size::RAIL_W, 420.0));
+        let open = std::cell::Cell::new(false);
+        let filter = RefCell::new(None);
+        let rect = egui::Rect::from_min_size(rail_rect().min, egui::vec2(size::RAIL_W, 460.0));
         let mut run = |ui: &mut egui::Ui| {
-            let mut flag = *open.borrow();
-            in_rect(ui, rect, |ui| rail(ui, &st, &NoTiles, &rows, &mut flag));
-            *open.borrow_mut() = flag;
+            let mut flag = open.get();
+            let mut f = filter.borrow_mut();
+            in_rect(ui, rect, |ui| {
+                rail(ui, &st, &NoTiles, &rows, &mut flag, &mut f)
+            });
+            open.set(flag);
         };
         let nodes = kit_nodes(&mut run);
         let named = |want: &str| {
@@ -3548,20 +3727,109 @@ pub(crate) mod tests {
         };
         assert!(named(i18n::settings()), "no Settings button");
         let shown = rows.iter().filter(|b| named(&b.a11y())).count();
-        assert!(shown < rows.len(), "every bridge drawn: {shown}");
+        assert!(shown < rows.len(), "every provider drawn: {shown}");
         let (_, more) = i18n::side_bridges_more(rows.len() - shown);
         assert!(named(&more), "no {more:?} button");
 
         let d = Driver::default();
         d.settle(&mut run);
         let stops = d.tab_walk(&mut run, 24);
-        // toggle, grid, add, the bridges that fit, +N, settings, about.
-        assert_eq!(stops.len(), 3 + shown + 3, "{stops:?}");
+        // toggle, grid, add, All, the providers that fit, +N, settings, about.
+        assert_eq!(stops.len(), 4 + shown + 3, "{stops:?}");
         for r in &stops {
             assert!(r.bottom() <= rect.bottom() + 0.5, "{r:?} below {rect:?}");
         }
-        let more_at = stops[3 + shown];
-        d.click(more_at.center(), &mut run);
-        assert!(*open.borrow(), "+N opens the sidebar");
+        // +N lists the rest; picking one filters to it.
+        d.click(stops[4 + shown].center(), &mut run);
+        d.settle(&mut run);
+        // The first provider that did not fit is the menu's first row.
+        let last = &rows[shown];
+        let label = format!("{} · {}", last.name, last.status.label());
+        let item = find_text(&d.texts(&mut run), &label);
+        d.click(item.center(), &mut run);
+        assert_eq!(*filter.borrow(), Some(last.key.clone()));
+        assert!(open.get(), "filtering opens the sidebar");
+    }
+
+    #[test]
+    fn the_list_header_switches_between_list_and_card_view() {
+        use egui::accesskit::Role;
+        let mut st = two_cams_state();
+        let ls = RefCell::new(ListState::default());
+        let got = RefCell::new(Vec::new());
+        let nodes = kit_nodes(&mut list_run_bridges(&st, &[], &ls, &got));
+        let toggle = |nodes: &[egui::accesskit::Node], want: &str| {
+            nodes
+                .iter()
+                .find(|n| n.role() == Role::Button && n.label() == Some(want))
+                .map(|n| n.toggled() == Some(egui::accesskit::Toggled::True))
+        };
+        let (list_k, cards_k) = (i18n::t(Key::ListViewList), i18n::t(Key::ListViewCards));
+        assert_eq!(toggle(&nodes, list_k), Some(true));
+        assert_eq!(toggle(&nodes, cards_k), Some(false));
+
+        // Tab meets List view, then Card view, then the search box; Enter switches.
+        let msgs = enter_on(2, &mut list_run_bridges(&st, &[], &ls, &got), &got);
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Msg::SetListMode(ListMode::Cards))),
+            "{msgs:?}"
+        );
+        // The view already on sends nothing.
+        let msgs = enter_on(1, &mut list_run_bridges(&st, &[], &ls, &got), &got);
+        assert!(
+            !msgs.iter().any(|m| matches!(m, Msg::SetListMode(_))),
+            "{msgs:?}"
+        );
+
+        st.settings.list_mode = ListMode::Cards;
+        let nodes = kit_nodes(&mut list_run_bridges(&st, &[], &ls, &got));
+        assert_eq!(toggle(&nodes, cards_k), Some(true));
+        assert_eq!(toggle(&nodes, list_k), Some(false));
+    }
+
+    #[test]
+    fn card_view_keeps_selection_groups_and_the_context_menu() {
+        use egui::accesskit::Role;
+        let mut st = two_cams_state();
+        st.settings.list_mode = ListMode::Cards;
+        let ls = RefCell::new(ListState::default());
+        let got = RefCell::new(Vec::new());
+        let nodes = kit_nodes(&mut list_run_bridges(&st, &[], &ls, &got));
+        let cards: Vec<_> = nodes
+            .iter()
+            .filter(|n| n.role() == Role::ListItem)
+            .filter_map(|n| n.label())
+            .collect();
+        assert_eq!(cards.len(), 2, "{cards:?}");
+        assert!(
+            cards.iter().any(|l| l.starts_with("Front door, ")),
+            "{cards:?}"
+        );
+
+        // Shift+F10 on a focused card offers Set group, as on a row.
+        let mut run = list_run_bridges(&st, &[], &ls, &got);
+        let d = Driver::default();
+        d.settle(&mut run);
+        // List view, Card view, search, then the first card.
+        let card = d.tab_to(4, &mut run).expect("a card has the focus");
+        assert!(
+            card.height() > ROW_H,
+            "a card is taller than a row: {card:?}"
+        );
+        got.borrow_mut().clear();
+        shift_f10(&d, &mut run);
+        assert!(
+            got.borrow()
+                .iter()
+                .any(|m| matches!(m, Msg::OpenCameraGroup(_))),
+            "{:?}",
+            got.borrow()
+        );
+        // Search still filters the cards.
+        ls.borrow_mut().query = "back".into();
+        let nodes = kit_nodes(&mut list_run_bridges(&st, &[], &ls, &got));
+        let cards = nodes.iter().filter(|n| n.role() == Role::ListItem).count();
+        assert_eq!(cards, 1);
     }
 }

@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-04
+- **Superseded in part by:** ADR-0058 (rail providers and the camera list)
 
 ## Context
 
@@ -28,6 +29,8 @@ Slice 1 restyles and re-lays out the main screen only. Dialogs and Settings keep
    then settings and about at the bottom), the camera list (search, one row per camera, quiet
    footer actions) and the content header (title, grid summary, page buttons, the 1/4/9/16
    layout switch). `draw()` in `ui/mod.rs` only wires the panels together.
+   *(Update: ADR-0058 puts one button per provider in the rail, adds a provider filter to the
+   list and gives the list a Card view next to the row view.)*
 3. **Moved controls.** The layout switch and the page buttons moved from the title bar to the
    content header. Import, Bridges and the defence-mode toggle moved from the title bar to the
    list footer. Snapshot, record and playback stay in the title bar and act on the selected
