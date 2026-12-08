@@ -199,6 +199,7 @@ struct Inner {
     store: Arc<dyn SecretStore>,
     accounts: Arc<dyn BridgeAccountStore>,
     events: broadcast::Sender<ProviderEvent>,
+    account_devices: Mutex<BTreeMap<String, Vec<DeviceId>>>,
     /// The manifest's serial rule, for devices listed without a `serial`.
     serial: Option<SerialRule>,
 }
@@ -233,6 +234,7 @@ impl BridgeProvider {
             store,
             accounts,
             events,
+            account_devices: Mutex::new(BTreeMap::new()),
             serial,
         });
         // Subscribe before spawning so nothing sent after `new` returns is missed.
@@ -325,35 +327,68 @@ impl BridgeProvider {
         Ok(())
     }
 
-    /// Logs the account out at the bridge, then forgets its secrets and metadata.
+    /// Logs the account out at the bridge, then always forgets its local secrets and metadata.
     pub async fn account_logout(&self, account_id: &str) -> Result<(), Error> {
+        let mut device_refs: Vec<_> = lock(&self.inner.account_devices)
+            .get(account_id)
+            .into_iter()
+            .flatten()
+            .map(device_key_ref)
+            .collect();
+        device_refs.extend(
+            self.inner
+                .call::<_, DevicesList>(
+                    m::DEVICES_LIST,
+                    DevicesListParams {
+                        account_id: Some(account_id.to_owned()),
+                    },
+                )
+                .await
+                .ok()
+                .map(|list| {
+                    list.devices
+                        .into_iter()
+                        .filter(|device| device.account_id == account_id)
+                        .filter_map(|device| self.inner.device_id(&device.id).ok())
+                        .map(|id| device_key_ref(&id))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default(),
+        );
         let params = AccountIdParams {
             account_id: account_id.to_owned(),
         };
-        self.inner
-            .call::<_, Value>(m::ACCOUNT_LOGOUT, params)
-            .await?;
+        let remote_result = self.inner.call::<_, Value>(m::ACCOUNT_LOGOUT, params).await;
         let inner = &self.inner;
-        if let Some(meta) = inner
+        let meta = inner
             .accounts
             .accounts(&inner.bridge_id)
             .into_iter()
-            .find(|a| a.account_id == account_id)
-        {
-            let store = inner.store.clone();
-            tokio::task::spawn_blocking(move || {
-                for r in &meta.credential_refs {
-                    match store.delete(&CredentialRef::new(r.as_str())) {
-                        Ok(()) | Err(SecretError::NotFound) => {}
-                        Err(e) => return Err(secret_error(e)),
-                    }
+            .find(|a| a.account_id == account_id);
+        let store = inner.store.clone();
+        let cleanup = tokio::task::spawn_blocking(move || {
+            let refs = meta
+                .into_iter()
+                .flat_map(|account| account.credential_refs.into_iter().map(CredentialRef::new))
+                .chain(device_refs);
+            let mut first_error = None;
+            for r in refs {
+                if let Err(e) = store.delete(&r)
+                    && !matches!(e, SecretError::NotFound)
+                    && first_error.is_none()
+                {
+                    first_error = Some(secret_error(e));
                 }
-                Ok(())
-            })
-            .await
-            .map_err(|e| Error::Internal(e.to_string()))??;
-        }
-        inner.accounts.remove_account(&inner.bridge_id, account_id)
+            }
+            first_error.map_or(Ok(()), Err)
+        })
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))?;
+        let remove_result = inner.accounts.remove_account(&inner.bridge_id, account_id);
+        lock(&inner.account_devices).remove(account_id);
+        cleanup?;
+        remove_result?;
+        remote_result.map(|_| ())
     }
 
     /// Registers a secret with the bridge's stderr redactor (for example a freshly entered
@@ -696,6 +731,16 @@ impl Provider for BridgeProvider {
                 .inner
                 .call(m::DEVICES_LIST, DevicesListParams { account_id: None })
                 .await?;
+            let mut by_account = BTreeMap::<String, Vec<DeviceId>>::new();
+            for device in &list.devices {
+                if let Ok(id) = self.inner.device_id(&device.id) {
+                    by_account
+                        .entry(device.account_id.clone())
+                        .or_default()
+                        .push(id);
+                }
+            }
+            *lock(&self.inner.account_devices) = by_account;
             list.devices
                 .into_iter()
                 .map(|d| BridgeDevice::new(self.inner.clone(), d).map(|d| Arc::new(d) as _))
@@ -2425,6 +2470,7 @@ mod tests {
     struct RecordingStore {
         gets: Mutex<Vec<String>>,
         sets: Mutex<Vec<String>>,
+        deletes: Mutex<Vec<String>>,
     }
 
     impl SecretStore for RecordingStore {
@@ -2438,19 +2484,41 @@ mod tests {
             Ok(())
         }
 
-        fn delete(&self, _r: &CredentialRef) -> Result<(), SecretError> {
+        fn delete(&self, r: &CredentialRef) -> Result<(), SecretError> {
+            self.deletes.lock().unwrap().push(r.as_str().to_owned());
             Ok(())
         }
     }
 
     /// Answers `initialize` and every other request with an empty result.
     fn scripted_bridge() -> ServeFn {
-        Arc::new(|r, mut w, _dir| {
+        scripted_bridge_with_logout_failure(false)
+    }
+
+    fn scripted_bridge_with_logout_failure(fail_logout: bool) -> ServeFn {
+        Arc::new(move |r, mut w, _dir| {
             Box::pin(async move {
                 let mut r = tokio::io::BufReader::new(r);
                 while let Ok(Some(body)) = read_frame(&mut r).await {
                     if let Ok(Message::Request { id, method, .. }) = Message::parse(&body) {
-                        let result = if method == "initialize" {
+                        if fail_logout && method == m::ACCOUNT_LOGOUT {
+                            let reply = Message::ErrorResponse {
+                                id,
+                                error: crate::proto::message::RpcError::new(-32000, "offline"),
+                            };
+                            let _ = write_frame(&mut w, &reply.to_vec()).await;
+                            continue;
+                        }
+                        let result = if method == m::DEVICES_LIST && fail_logout {
+                            serde_json::json!({"devices": [{
+                                "id": "fake:cam-1",
+                                "accountId": "acc-1",
+                                "name": "Cam",
+                                "online": true
+                            }]})
+                        } else if method == m::DEVICES_LIST {
+                            serde_json::json!({"devices": []})
+                        } else if method == "initialize" {
                             serde_json::json!({
                                 "protocolVersion": "1.0",
                                 "bridge": {"id": "fake", "name": "F", "version": "1.0.0"},
@@ -2476,6 +2544,10 @@ mod tests {
     }
 
     fn rig() -> Rig {
+        rig_with(scripted_bridge())
+    }
+
+    fn rig_with(bridge: ServeFn) -> Rig {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(RecordingStore::default());
         let accounts = Arc::new(InMemoryBridgeAccounts::new());
@@ -2498,7 +2570,7 @@ mod tests {
         let sup = Supervisor::start(
             manifest,
             dir.path().join("data"),
-            Arc::new(InProcSpawner::new().with_bridge("fake", scripted_bridge())),
+            Arc::new(InProcSpawner::new().with_bridge("fake", bridge)),
             Arc::new(BridgeAccounts::new(
                 "fake".into(),
                 store.clone(),
@@ -2515,6 +2587,29 @@ mod tests {
             accounts,
             _dir: dir,
         }
+    }
+
+    #[tokio::test]
+    async fn logout_forgets_local_credentials_when_remote_logout_fails() {
+        let rig = rig_with(scripted_bridge_with_logout_failure(true));
+        save_account(&rig, "acc-1", &["bridge/fake/acc-1/token"]);
+        let mut state = rig.provider.inner.sup.state();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.wait_for(|s| *s == BridgeState::Running),
+        )
+        .await
+        .expect("bridge starts")
+        .unwrap();
+
+        let result = rig.provider.account_logout("acc-1").await;
+
+        assert!(result.is_err());
+        assert_eq!(
+            *rig.store.deletes.lock().unwrap(),
+            vec!["bridge/fake/acc-1/token", "device-key/bridge/fake/cam-1"]
+        );
+        assert!(rig.accounts.accounts("fake").is_empty());
     }
 
     fn creds(key: &str) -> BTreeMap<String, SecretValue> {

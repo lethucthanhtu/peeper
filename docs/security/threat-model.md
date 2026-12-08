@@ -1,6 +1,6 @@
 # Peeper threat model
 
-- Date: 2026-12-07
+- Date: 2026-12-08
 - Scope: the Windows desktop app (`peeper.exe`), the EZVIZ and Imou bridges, the 32-bit
   `ezviz-cas` helper, the MCP server inside `peeper.exe`, the auto-update flow, the Android and
   iOS apps in `mobile/`, the web UI proof of concept, and the CI and release pipeline.
@@ -173,8 +173,8 @@ plain-text secrets. If it is ever released, it needs its own section here and a 
 | 11 | **Release mobile builds:** the default APK is debug-signed and the IPA is unsigned. Users cannot tell the real build from a copy except by the `.sha256`, which is on the same page. | Low | Publish the APK signing certificate fingerprint in the README and sign releases with the owner keystore (`mobile.yml` already supports it). | S |
 | 12 | **Parser hardening:** no fuzzing found for RTSP, ONVIF, SDP and the pipe record format. | Low | Add `cargo-fuzz` targets for the pipe record reader and the ONVIF XML parser. | M |
 | 13 | **Web UI POC and ADR-0051 sync** would add a network listener and a cloud service. | Future | Write a new section here before release; ADR-0051 is still Proposed. | M |
-| 14 | **Signing out of a cloud account leaves secrets behind.** `account_logout` (`src/camdeck-bridge/src/host/provider.rs`) deletes only the account's `credential_refs`, and only after the vendor logout call succeeds. Per-device verification codes (`device-key/...`, written in `src/camdeck-app/src/composition/mod.rs`) are never deleted. | Low to medium | Delete the account's local secrets even when the remote logout fails, and delete the `device-key/...` entries of its cameras on sign-out and on camera removal. Then update PRIVACY.md. | S |
-| 15 | **iOS Keychain items survive app deletion** (`mobile/ios/Peeper/Engine/KeychainVault.swift`). A reinstall can find old account secrets and verification codes. | Low | On first launch after install (no app data yet), delete all of the app's Keychain items. Then update PRIVACY.md. | S |
+| 14 | **Signing out of a cloud account leaves secrets behind.** `account_logout` (`src/camdeck-bridge/src/host/provider.rs`) deletes account credentials and listed camera verification codes even when remote logout fails; removing a camera also deletes its verification code. | Low to medium | Fixed in code; verify account logout and camera removal against a real account/device before release. | Closed in code |
+| 15 | **iOS Keychain items survive app deletion** (`mobile/ios/Peeper/Engine/KeychainVault.swift`). | Low | On first launch after reinstall, wipe the app's Keychain service when app data is empty; preserve data on upgrades. | Fixed in code, awaiting live check |
 
 ## 5. Closed or accepted
 

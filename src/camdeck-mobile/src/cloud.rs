@@ -626,7 +626,7 @@ impl Cloud {
         out
     }
 
-    /// Signs the account out at the bridge and forgets it and its secrets.
+    /// Signs the account out at the bridge; local data is forgotten even when logout fails.
     pub(crate) async fn remove_account(&self, account_id: &str) -> Result<(), EngineError> {
         let brand = BRANDS
             .into_iter()
@@ -638,11 +638,10 @@ impl Cloud {
             })
             .ok_or(EngineError::NotFound)?;
         let host = self.ensure_host(brand)?;
-        self.wait_running(&host).await?;
-        host.provider.account_logout(account_id).await?;
+        let result = host.provider.account_logout(account_id).await;
         refresh(&host, &self.changed).await;
         (self.changed)();
-        Ok(())
+        result.map_err(Into::into)
     }
 }
 

@@ -17,6 +17,28 @@ final class KeychainVault: SecretVault, @unchecked Sendable {
         self.service = service
     }
 
+    static func prepareForInstall(dataDirectory: URL, service: String = "app.peeper.secrets") throws {
+        let marker = dataDirectory.appendingPathComponent("keychain-vault-installed")
+        let markerExists = FileManager.default.fileExists(atPath: marker.path)
+        let isEmpty = try FileManager.default.contentsOfDirectory(atPath: dataDirectory.path).isEmpty
+        if KeychainInstallPolicy.shouldWipeKeychain(
+            markerExists: markerExists,
+            dataDirectoryIsEmpty: isEmpty
+        ) {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+            ]
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+            }
+        }
+        if !markerExists {
+            try Data("v1".utf8).write(to: marker, options: .atomic)
+        }
+    }
+
     private func baseQuery(_ key: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,

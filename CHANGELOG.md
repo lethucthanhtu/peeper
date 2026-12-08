@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Cloud sign-out clears saved account credentials and listed camera verification codes even when the remote logout fails; removing a camera clears its saved verification code.
+- iOS wipes stale Keychain items on a fresh reinstall while preserving secrets during upgrades; fixed in code, awaiting live check.
+- Bound EZVIZ record-search helper output and added a 100-run fuzz smoke test to CI; CI fuzz build checks every target.
+
 ## [0.5.14] - 2026-12-07
 
 ### Added

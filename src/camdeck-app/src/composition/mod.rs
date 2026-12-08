@@ -609,6 +609,17 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 crate::preset_thumbs::delete_camera(&root, &device);
             });
         }
+        Effect::DeleteDeviceKey(device) => {
+            let store = rt.store.clone();
+            rt.handle.spawn_blocking(move || {
+                let key = device_key_ref(&device);
+                if let Err(error) = store.delete(&key)
+                    && !matches!(error, SecretError::NotFound)
+                {
+                    tracing::warn!("could not delete a removed camera's verification code");
+                }
+            });
+        }
         Effect::SyncPresetThumbs { device, keep } => {
             let root = rt.data_dir().preset_thumbs();
             rt.handle.spawn(async move {

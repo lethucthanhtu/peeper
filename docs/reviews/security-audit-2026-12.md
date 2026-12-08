@@ -69,8 +69,8 @@ Severity follows the impact shown, not the worst case. "Fixed" means fixed in co
 | SEC-21 | Low | CWE-250 | bridge process spawn | The bridge job object sets no UI limits and no restricted token. | Open: design choice |
 | SEC-22 | Low | CWE-319 | ONVIF client | ONVIF digest auth runs over plain HTTP when the camera offers only HTTP. | Open: camera limit, documented |
 | SEC-23 | Low | CWE-940 | WS-Discovery | A discovery reply's service address is not tied to the reply's source address. | Open: design choice |
-| SEC-24 | Low | CWE-400 | `src/camdeck-bridge-ezviz/src/stream.rs` | The record-search helper wait has no overall timeout. | Open |
-| SEC-25 | Low | CWE-200 | `src/camdeck-app/src/ui/mcp_connect.rs` | The clipboard fallback for the MCP token is not excluded from clipboard history and is not cleared. | Open |
+| SEC-24 | Low | CWE-400 | `src/camdeck-bridge-ezviz/src/stream.rs` | The record-search helper wait had a deadline but buffered stdout without a bound. | Fixed: 60 s timeout, kill-on-drop and bounded output with regression test |
+| SEC-25 | Low | CWE-200 | `src/camdeck-app/src/ui/mcp_connect.rs` | The clipboard fallback for the MCP token is not excluded from clipboard history and is not cleared. | Open: needs UX decision on failure behavior; the current fallback exposes the token to clipboard history |
 | SEC-26 | Low | CWE-283 | single-instance guard | Another local process can take the single-instance name first. | Open: same-user threat only |
 | SEC-27 | Info | CWE-316 | secret handling | Secrets in memory are not zeroized. | Open |
 | SEC-28 | Info | CWE-532 | log redactor | The redactor masks only values registered with it. | Open |
@@ -83,6 +83,8 @@ Hardening without a separate finding: packet lengths passed to ffmpeg are conver
 Residual risk on SEC-03: the 16 MiB access-unit cap protects the decoder and recorder, but retina has already buffered the frame by then. SEC-05 allows public IP literals and vendor domains; DNS names are not resolved before the check, so this part stays open (Low-Medium). SEC-34 masks any letters-and-digits run of 12 or more characters, so some long English words in bridge errors are masked too.
 
 ## Noted for follow-up
+
+Code-only Open items reviewed for this task: SEC-24 was fixed with a bounded read and regression test. SEC-25 is intentionally left open because removing the fallback changes the user-visible copy workflow; it needs a product decision.
 
 - The ONVIF `percent_decode` skips an escape at the very end of a string. This is a functional bug, not a security issue.
 - `src/camdeck-app/src/composition/ptz_fallback.rs` has its own copy of the error-text redactor without the SEC-34 changes.
