@@ -127,6 +127,11 @@ pub struct Runtime {
     pub metered: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Closes the window (the update installer replaces `peeper.exe`).
     pub quit: Option<Box<dyn Fn()>>,
+    /// The account and sync service (ADR-0061). The default is the disabled stub: it never
+    /// leaves the PC.
+    pub sync: Arc<dyn crate::sync_flow::SyncService>,
+    /// Makes the synced data readable on this PC. A placeholder until Q-11 is decided.
+    pub sync_key: Arc<dyn crate::sync_flow::KeyStep>,
     msgs_tx: Sender<Msg>,
     msgs_rx: Receiver<Msg>,
     pub(super) logins: Arc<Mutex<HashMap<String, PendingLogin>>>,
@@ -227,6 +232,8 @@ impl Runtime {
             msi: Arc::new(crate::update::install::NoMsi),
             metered: Arc::new(|| false),
             quit: None,
+            sync: Arc::new(crate::sync_flow::DisabledSyncService),
+            sync_key: Arc::new(crate::sync_flow::PassphraseKeyStep),
             msgs_tx,
             msgs_rx,
             logins: Arc::new(Mutex::new(HashMap::new())),

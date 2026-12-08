@@ -402,6 +402,34 @@ fn unix_now() -> i64 {
 pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
     let n = rt.notifier();
     match effect {
+        Effect::SyncRestore => {
+            let service = rt.sync.clone();
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::SyncRestored {
+                    available: service.available(),
+                    account: service.session(),
+                });
+            });
+        }
+        Effect::SyncSignIn { email, password } => {
+            let service = rt.sync.clone();
+            let key = rt.sync_key.clone();
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::SyncSignedIn(crate::sync_flow::run_sign_in(
+                    &*service, &*key, &email, &password,
+                )));
+            });
+        }
+        Effect::SyncRun(account) => {
+            let service = rt.sync.clone();
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::SyncFinished(service.sync(&account)));
+            });
+        }
+        Effect::SyncSignOut => {
+            let service = rt.sync.clone();
+            rt.handle.spawn_blocking(move || service.sign_out());
+        }
         Effect::SaveConfig => {
             save_config(state, rt, &n);
             rt.sync_lan(state);
@@ -1860,6 +1888,64 @@ mod startup_update_tests {
         ) -> Result<u16, HttpError> {
             Err(HttpError::Offline)
         }
+    }
+
+    #[test]
+    fn the_default_runtime_has_the_disabled_sync_service() {
+        let mut f = fixture();
+        apply(Effect::SyncRestore, &f.state, &mut f.rt);
+        match next_msg(&f) {
+            Msg::SyncRestored {
+                available: false,
+                account: None,
+            } => {}
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_sign_in_effect_runs_the_service_and_answers_with_the_account_and_preview() {
+        use crate::sync_flow::{FakeSyncService, Preview};
+        let mut f = fixture();
+        let fake = Arc::new(FakeSyncService::new("a@b.c", "pw"));
+        f.rt.sync = fake.clone();
+        apply(
+            Effect::SyncSignIn {
+                email: "a@b.c".into(),
+                password: camdeck_core::secret::SecretString::from("pw".to_owned()),
+            },
+            &f.state,
+            &mut f.rt,
+        );
+        match next_msg(&f) {
+            Msg::SyncSignedIn(Ok((account, preview))) => {
+                assert_eq!(account.email, "a@b.c");
+                assert_eq!(
+                    preview,
+                    Preview {
+                        cameras: 2,
+                        accounts: 1,
+                        preferences: 6
+                    }
+                );
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        apply(
+            Effect::SyncRun(crate::sync_flow::Account {
+                email: "a@b.c".into(),
+            }),
+            &f.state,
+            &mut f.rt,
+        );
+        assert!(matches!(next_msg(&f), Msg::SyncFinished(Ok(_))));
+        apply(Effect::SyncSignOut, &f.state, &mut f.rt);
+        camdeck_core::test_support::wait_until(
+            "sign out",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || fake.calls().contains(&"sign_out"),
+        );
     }
 
     #[test]

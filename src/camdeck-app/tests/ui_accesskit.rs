@@ -3137,6 +3137,200 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     );
 }
 
+// ---- w9-syncflow: sign in and sync ----
+
+struct SyncUi {
+    state: AppState,
+    mem: SettingsState,
+    /// The `Debug` text of every message the page sent (`Msg` is not `Clone`).
+    sent: Vec<String>,
+}
+
+/// The Accounts page of Settings. Messages the page sends are applied to the state, like the app
+/// does, and their names kept for the test to read.
+fn sync_harness(
+    state: AppState,
+    dir: &Path,
+    rt: &tokio::runtime::Runtime,
+) -> Harness<'static, SyncUi> {
+    let data_dir = test_data_dir(dir);
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let bridges_root = dir.join("bridges");
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let handle = rt.handle().clone();
+    let mut mem = SettingsState::default();
+    mem.section = SettingsSection::Accounts;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(760.0, 900.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            move |ui, s: &mut SyncUi| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: &handle,
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs = camdeck_app::ui::settings::show_body(ui, &s.state, &dialogs, &mut s.mem);
+                for m in msgs {
+                    s.sent.push(format!("{m:?}"));
+                    let _ = update(&mut s.state, m);
+                }
+            },
+            SyncUi {
+                state,
+                mem,
+                sent: Vec::new(),
+            },
+        );
+    harness.run();
+    harness
+}
+
+fn sync_state(dir: &Path, available: bool) -> AppState {
+    let mut state = AppState::new(&test_data_dir(dir), &Config::default(), Layout::default());
+    state.sync.available = available;
+    state
+}
+
+#[test]
+fn the_sign_in_form_is_labelled_and_signing_in_syncs_by_itself() {
+    use camdeck_app::sync_flow::{Account, Preview, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut harness = sync_harness(sync_state(home.path(), true), home.path(), &rt);
+
+    let email = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::SyncEmail));
+    email.focus();
+    email.set_text_value_accesskit("a@b.c");
+    harness.run();
+    let password = harness.get_by_label(i18n::t(Key::SyncPassword));
+    password.focus();
+    password.set_text_value_accesskit("pw");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.starts_with("SyncSignIn") && m.contains("a@b.c") && !m.contains("pw")),
+        "Sign in sends the e-mail and never prints the password: {:?}",
+        harness.state().sent
+    );
+    assert_eq!(harness.state().state.sync.status, SyncStatus::SigningIn);
+
+    // The service answers: the account is set and the first sync starts without another click.
+    let fx = update(
+        &mut harness.state_mut().state,
+        Msg::SyncSignedIn(Ok((
+            Account {
+                email: "a@b.c".into(),
+            },
+            Preview {
+                cameras: 2,
+                accounts: 1,
+                preferences: 6,
+            },
+        ))),
+    );
+    assert_eq!(fx.len(), 1, "the first sync starts by itself");
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn))
+            .is_none(),
+        "the form is gone once signed in"
+    );
+    let _ = harness.get_by_label(&i18n::sync_preview_counts(2, 1, 6));
+}
+
+#[test]
+fn a_failed_sync_is_announced_and_try_again_is_reachable_by_keyboard() {
+    use camdeck_app::sync_flow::{Account, SyncError, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut state = sync_state(home.path(), true);
+    state.sync.restored(
+        true,
+        Some(Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    state.sync.finished(Err(SyncError::Network));
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let status = harness.get_by_label(i18n::t(Key::SyncStatusFailed));
+    assert_eq!(
+        status.accesskit_node().live(),
+        Live::Polite,
+        "the status is a live region"
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncErrorNetwork));
+
+    let retry = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRetry));
+    retry.focus();
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    assert!(
+        harness.state().sent.iter().any(|m| m == "SyncNow"),
+        "Enter on Try again asks for a new sync"
+    );
+    assert_eq!(harness.state().state.sync.status, SyncStatus::Syncing);
+}
+
+#[test]
+fn sign_out_returns_to_the_form_and_the_page_has_no_sign_in_without_a_service() {
+    use camdeck_app::sync_flow::{Account, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut state = sync_state(home.path(), true);
+    state.sync.restored(
+        true,
+        Some(Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
+    assert_eq!(harness.state().state.sync.status, SyncStatus::SignedOut);
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn));
+
+    let off = sync_harness(sync_state(home.path(), false), home.path(), &rt);
+    assert!(
+        off.query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn))
+            .is_none()
+    );
+    let _ = off.get_by_label(i18n::t(Key::SyncUnavailableHint));
+}
+
 // ---- w4-settings: copy button and regenerate confirm ----
 
 /// Moves the harness clock to `seconds` after `start` and runs one frame.

@@ -38,6 +38,7 @@ pub mod shortcut_settings;
 pub mod side_bridges;
 pub mod side_cards;
 pub mod snapshot;
+pub mod sync_settings;
 pub mod talk;
 pub mod theme;
 pub mod tile;
@@ -914,6 +915,22 @@ fn badged_button(
     resp
 }
 
+/// The small sync status next to the app name: a dot and a tooltip, drawn only while an account
+/// is signed in. A polite live region, so a screen reader hears "Up to date" or "Sync failed".
+fn sync_indicator(ui: &mut egui::Ui, state: &AppState) {
+    if state.sync.account.is_none() {
+        return;
+    }
+    let (tone, words) = state.sync.indicator();
+    let tip = i18n::sync_indicator_tip(sync_settings::status_text(words));
+    let resp = theme::status_dot(ui, sync_settings::tone(tone)).on_hover_text(&tip);
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_role(egui::accesskit::Role::Status);
+        node.set_label(tip.clone());
+        node.set_live(egui::accesskit::Live::Polite);
+    });
+}
+
 /// The title bar. At the left the app name, then a drag area (frameless); at the right the
 /// snapshot, record and playback buttons of the selected camera, the notification and schedule
 /// buttons and, when frameless, the window buttons. The list toggle lives at the top of the rail.
@@ -939,14 +956,19 @@ fn toolbar(ui: &mut egui::Ui, state: &AppState, ui_state: &mut UiState) -> Vec<M
             |ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
                 ui.add_space(space::XS);
-                ui.label(
-                    RichText::new(crate::brand::APP_NAME)
-                        .font(theme::font(text::TITLE))
-                        .color(p.text)
-                        .strong(),
-                )
-                .rect
-                .right()
+                let name_right = ui
+                    .label(
+                        RichText::new(crate::brand::APP_NAME)
+                            .font(theme::font(text::TITLE))
+                            .color(p.text)
+                            .strong(),
+                    )
+                    .rect
+                    .right();
+                // The sync indicator sits after the name, only while an account is signed in.
+                // It is a status, not a control, so it adds no Tab stop.
+                sync_indicator(ui, state);
+                ui.min_rect().right().max(name_right)
             },
         )
         .inner;

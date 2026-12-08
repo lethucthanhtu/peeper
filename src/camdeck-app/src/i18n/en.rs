@@ -1211,5 +1211,38 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasMoveUpA11y => "Move {camera} up in {area}",
         Key::AreasMoveDownA11y => "Move {camera} down in {area}",
         Key::AreasRemoveCamA11y => "Remove {camera} from {area}",
+        Key::SyncAccount => "Peeper account",
+        Key::SyncAccountHint => {
+            "Sign in once and your cameras and settings come down by themselves."
+        }
+        Key::SyncUnavailableHint => {
+            "Sign-in is not available in this version. Everything stays on this PC."
+        }
+        Key::SyncEmail => "E-mail",
+        Key::SyncPassword => "Password",
+        Key::SyncSignIn => "Sign in",
+        Key::SyncSignOut => "Sign out",
+        Key::SyncNow => "Sync now",
+        Key::SyncRetry => "Try again",
+        Key::SyncStatusUnavailable => "Not available",
+        Key::SyncStatusSignedOut => "Signed out",
+        Key::SyncStatusSigningIn => "Signing in…",
+        Key::SyncStatusSyncing => "Syncing…",
+        Key::SyncStatusUpToDate => "Up to date",
+        Key::SyncStatusFailed => "Sync failed",
+        Key::SyncSignedInAs => "Signed in as {email}",
+        Key::SyncErrorBadCredentials => {
+            "The e-mail or password is not right. Check them and try again."
+        }
+        Key::SyncErrorNetwork => {
+            "Peeper could not reach the sync service. Check your connection and try again."
+        }
+        Key::SyncErrorKey => "The synced data could not be unlocked on this PC.",
+        Key::SyncErrorUnavailable => "Sign-in is not available in this version.",
+        Key::SyncPreviewTitle => "Brought down when you signed in",
+        Key::SyncPreviewCounts => {
+            "Cameras: {cameras} · Cloud accounts: {accounts} · Settings: {preferences}"
+        }
+        Key::SyncIndicatorTip => "Sync: {status}",
     }
 }
