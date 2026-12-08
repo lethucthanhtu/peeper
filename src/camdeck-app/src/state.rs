@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use camdeck_config::areas::{
-    Area, AreaSuggestion, CameraNameInput, clean_area_name, sanitize_areas, suggest_areas,
+    Area, AreaLayoutInput, AreaSuggestion, CameraSignalInput, MapPoint, MapRect,
+    ResolvedMapLayout, clean_area_name, compute_map_layout, private_subnet_key, sanitize_areas,
+    suggest_areas_from_signals,
 };
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
@@ -319,6 +321,8 @@ pub struct SettingsView {
     pub preset_schedules: BTreeMap<String, CameraPresetSchedule>,
     /// User-defined camera areas (ADR-0060). Each physical camera belongs to at most one area.
     pub areas: Vec<Area>,
+    /// Saved 2D sketch map marker positions (`device_id` -> logical map point, ADR-0060 addendum).
+    pub map_cameras: BTreeMap<String, MapPoint>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
     /// `DataDir::detect_gpu_marker()`: the GPU crash marker of the detection worker.
@@ -871,11 +875,38 @@ pub enum Msg {
         camera: DeviceId,
         delta: isize,
     },
-    /// Accepts a name-based area suggestion: creates the area and assigns its canonical cameras.
+    /// Accepts an area suggestion: creates the area and assigns its canonical cameras.
     AcceptAreaSuggestion {
         name: String,
         cameras: Vec<DeviceId>,
     },
+    /// Opens the 2D area sketch map in the central pane (ADR-0060 addendum).
+    OpenMap,
+    /// Closes the 2D area sketch map and returns to the camera grid.
+    CloseMap,
+    /// Toggles the 2D area sketch map view.
+    ToggleMap,
+    /// Moves an area's 2D sketch map region and shifts its member cameras' saved markers in lockstep.
+    MoveArea {
+        id: String,
+        rect: MapRect,
+    },
+    /// Resizes an area's 2D sketch map region and clamps its member cameras' saved markers inside it.
+    ResizeArea {
+        id: String,
+        rect: MapRect,
+    },
+    /// Moves a camera marker on the 2D sketch map and updates its area membership (`Some` or unassigned).
+    MoveCameraOnMap {
+        camera: DeviceId,
+        pos: MapPoint,
+        area_id: Option<String>,
+    },
+    /// Clears custom 2D map positions so all areas and cameras return to deterministic auto-layout.
+    ResetMapLayout,
+    /// Opens a camera from the 2D sketch map: closes the map, places the camera if unplaced,
+    /// switches to its page, and focuses it in fullscreen view.
+    OpenCameraFromMap(DeviceId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1133,6 +1164,8 @@ pub struct AppState {
     preset_thumb_rev: u64,
     /// Active playback view, if open.
     pub playback: Option<PlaybackState>,
+    /// Whether the 2D area sketch map is open in the central pane (ADR-0060 addendum).
+    pub map_open: bool,
     /// When each running recording started.
     pub recordings: HashMap<DeviceId, Instant>,
     pub audio: AudioState,
@@ -1269,6 +1302,11 @@ impl AppState {
                 live_quality: config.live_quality.clone(),
                 preset_schedules: config.preset_schedules.clone(),
                 areas: sanitize_areas(config.areas.clone()),
+                map_cameras: config
+                    .map_cameras
+                    .iter()
+                    .filter_map(|(k, v)| v.sanitize().map(|p| (k.clone(), p)))
+                    .collect(),
                 snapshots_default: dir.snapshots_default(),
                 detect_gpu_marker: dir.detect_gpu_marker(),
             },
@@ -1282,6 +1320,7 @@ impl AppState {
             pending_scheduled: HashMap::new(),
             ptz_observing: HashSet::new(),
             playback: None,
+            map_open: false,
             recordings: HashMap::new(),
             audio: AudioState::default(),
             talk: crate::talk::TalkState::default(),
@@ -1377,6 +1416,7 @@ impl AppState {
         c.live_quality = self.settings.live_quality.clone();
         c.preset_schedules = self.settings.preset_schedules.clone();
         c.areas = self.settings.areas.clone();
+        c.map_cameras = self.settings.map_cameras.clone();
         c
     }
 
@@ -1640,17 +1680,103 @@ impl AppState {
             .collect()
     }
 
-    /// Pure camera-name area suggestions for currently unassigned canonical cameras.
+    /// Multi-signal local area suggestions for currently unassigned canonical cameras
+    /// (legacy saved groups, shared camera names, private LAN subnet, shared cloud account).
+    /// Pure local heuristics: no cloud calls, no image comparison, never applied silently.
     pub fn area_suggestions(&self) -> Vec<AreaSuggestion> {
         let unassigned = self.unassigned_cameras();
-        let inputs: Vec<CameraNameInput> = unassigned
+        let inputs: Vec<CameraSignalInput> = unassigned
             .into_iter()
             .map(|id| {
+                let (_, members) = self.area_group(&id);
                 let name = self.display_name(&id);
-                CameraNameInput { id, name }
+                let legacy_group = members
+                    .iter()
+                    .find_map(|m| self.group(m).map(ToOwned::to_owned));
+                let network_key = members.iter().find_map(|m| {
+                    let cam = self.camera(m)?;
+                    if cam.id.is_bridge() {
+                        return None;
+                    }
+                    private_subnet_key(&cam.host)
+                });
+                let (account_key, account_label) = members
+                    .iter()
+                    .find_map(|m| {
+                        let cam = self.camera(m)?;
+                        if !cam.id.is_bridge() {
+                            return None;
+                        }
+                        let provider = cam.provider.as_str();
+                        let acc_key = self
+                            .settings
+                            .bridges
+                            .get(provider)
+                            .and_then(|b| (b.accounts.len() == 1).then(|| b.accounts[0].account_id.as_str()))
+                            .map(|acc_id| format!("{provider}:{acc_id}"))
+                            .unwrap_or_else(|| provider.to_owned());
+                        let label = bridge_display_label(provider);
+                        Some((Some(acc_key), Some(label)))
+                    })
+                    .unwrap_or((None, None));
+                CameraSignalInput {
+                    id,
+                    name,
+                    legacy_group,
+                    network_key,
+                    account_key,
+                    account_label,
+                }
             })
             .collect();
-        suggest_areas(&inputs, &self.settings.areas)
+        suggest_areas_from_signals(&inputs, &self.settings.areas)
+    }
+
+    /// Computes the deterministic 2D sketch map layout for all current areas and canonical cameras,
+    /// respecting saved area rectangles and camera marker positions (including across linked twins).
+    pub fn map_layout(&self) -> ResolvedMapLayout {
+        let summaries = self.area_groups();
+        let unassigned = self.unassigned_cameras();
+        let mut canonical_saved: BTreeMap<String, MapPoint> = BTreeMap::new();
+        for canon in self.canonical_cameras() {
+            let (_, members) = self.area_group(&canon);
+            let pos = self
+                .settings
+                .map_cameras
+                .get(canon.as_str())
+                .copied()
+                .or_else(|| {
+                    members
+                        .iter()
+                        .find_map(|m| self.settings.map_cameras.get(m.as_str()).copied())
+                });
+            if let Some(p) = pos.and_then(MapPoint::sanitize) {
+                canonical_saved.insert(canon.as_str().to_owned(), p);
+            }
+        }
+        let inputs: Vec<AreaLayoutInput<'_>> = summaries
+            .iter()
+            .map(|s| {
+                let saved_rect = self
+                    .settings
+                    .areas
+                    .iter()
+                    .find(|a| a.id == s.id)
+                    .and_then(|a| a.map_rect);
+                AreaLayoutInput {
+                    id: s.id.as_str(),
+                    cameras: s.cameras.as_slice(),
+                    saved_rect,
+                }
+            })
+            .collect();
+        compute_map_layout(&inputs, &unassigned, &canonical_saved)
+    }
+
+    /// Whether any area or camera has a custom saved 2D map position.
+    pub fn has_custom_map_positions(&self) -> bool {
+        self.settings.areas.iter().any(|a| a.map_rect.is_some())
+            || !self.settings.map_cameras.is_empty()
     }
 
     /// The schedule of one physical camera group. The canonical device's saved schedule comes
@@ -2336,6 +2462,15 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 } else {
                     area.cameras.retain(|d| d != &id);
                 }
+            }
+            if let Some(saved_pos) = state.settings.map_cameras.remove(id.as_str())
+                && let Some(ref rep) = area_replacement
+            {
+                state
+                    .settings
+                    .map_cameras
+                    .entry(rep.as_str().to_owned())
+                    .or_insert(saved_pos);
             }
             for slot in state.layout.pages.iter_mut().flatten() {
                 if slot.as_ref() == Some(&id) {
@@ -3406,6 +3541,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             // Playback hides every live tile, so their audio stops.
+            state.map_open = false;
             state.audio.on = None;
             state.playback_seq += 1;
             let request_id = state.playback_seq;
@@ -4097,6 +4233,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 id: format!("area:{}", uuid::Uuid::new_v4()),
                 name: clean,
                 cameras: Vec::new(),
+                map_rect: None,
             });
             vec![Effect::SaveConfig]
         }
@@ -4119,9 +4256,22 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::DeleteArea { id } => {
             let before = state.settings.areas.len();
+            let orphaned: Vec<DeviceId> = state
+                .settings
+                .areas
+                .iter()
+                .find(|a| a.id == id)
+                .map(|a| a.cameras.clone())
+                .unwrap_or_default();
             state.settings.areas.retain(|a| a.id != id);
             if state.settings.areas.len() == before {
                 return Vec::new();
+            }
+            for cam in orphaned {
+                let (_, members) = state.area_group(&cam);
+                for m in members {
+                    state.settings.map_cameras.remove(m.as_str());
+                }
             }
             canonicalize_saved_areas(state);
             vec![Effect::SaveConfig]
@@ -4172,6 +4322,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     {
                         target.cameras.push(canonical);
                     }
+                    // Moving to a different area via Settings/sidebar resets custom map coordinates
+                    // so the camera auto-places cleanly inside its new area.
+                    for m in &members {
+                        state.settings.map_cameras.remove(m.as_str());
+                    }
                 }
             } else {
                 let mut removed = false;
@@ -4184,6 +4339,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
                 if !removed {
                     return Vec::new();
+                }
+                for m in &members {
+                    state.settings.map_cameras.remove(m.as_str());
                 }
             }
             canonicalize_saved_areas(state);
@@ -4258,9 +4416,218 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 id: format!("area:{}", uuid::Uuid::new_v4()),
                 name: clean,
                 cameras: resolved,
+                map_rect: None,
             });
+            for cam in &to_remove {
+                state.settings.map_cameras.remove(cam.as_str());
+            }
             canonicalize_saved_areas(state);
             vec![Effect::SaveConfig]
+        }
+        Msg::OpenMap => {
+            state.map_open = true;
+            state.dialogs.open = None;
+            if state.playback.take().is_some() {
+                state.audio.on = None;
+                return vec![Effect::PlaybackStop];
+            }
+            state.audio.on = None;
+            Vec::new()
+        }
+        Msg::CloseMap => {
+            state.map_open = false;
+            Vec::new()
+        }
+        Msg::ToggleMap => {
+            if state.map_open {
+                state.map_open = false;
+                Vec::new()
+            } else {
+                state.map_open = true;
+                state.dialogs.open = None;
+                state.audio.on = None;
+                if state.playback.take().is_some() {
+                    vec![Effect::PlaybackStop]
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+        Msg::MoveArea { id, rect } => {
+            let Some(next) = rect.sanitize() else {
+                return Vec::new();
+            };
+            let layout = state.map_layout();
+            let Some(prev) = layout.areas.iter().find(|a| a.id == id).map(|a| a.rect) else {
+                return Vec::new();
+            };
+            let Some(area) = state.settings.areas.iter_mut().find(|a| a.id == id) else {
+                return Vec::new();
+            };
+            let dx = next.x - prev.x;
+            let dy = next.y - prev.y;
+            area.map_rect = Some(next);
+            let area_cams: Vec<DeviceId> = area.cameras.clone();
+            for cam in area_cams {
+                let (canonical, members) = state.area_group(&cam);
+                let existing = members
+                    .iter()
+                    .find_map(|m| state.settings.map_cameras.get(m.as_str()).copied());
+                if let Some(pos) = existing {
+                    for m in &members {
+                        state.settings.map_cameras.remove(m.as_str());
+                    }
+                    let moved = next.clamp_point_inside(pos.translated(dx, dy));
+                    state
+                        .settings
+                        .map_cameras
+                        .insert(canonical.as_str().to_owned(), moved);
+                }
+            }
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+        Msg::ResizeArea { id, rect } => {
+            let Some(next) = rect.sanitize() else {
+                return Vec::new();
+            };
+            let Some(area) = state.settings.areas.iter_mut().find(|a| a.id == id) else {
+                return Vec::new();
+            };
+            area.map_rect = Some(next);
+            let area_cams: Vec<DeviceId> = area.cameras.clone();
+            for cam in area_cams {
+                let (canonical, members) = state.area_group(&cam);
+                let existing = members
+                    .iter()
+                    .find_map(|m| state.settings.map_cameras.get(m.as_str()).copied());
+                if let Some(pos) = existing {
+                    for m in &members {
+                        state.settings.map_cameras.remove(m.as_str());
+                    }
+                    let clamped = next.clamp_point_inside(pos);
+                    state
+                        .settings
+                        .map_cameras
+                        .insert(canonical.as_str().to_owned(), clamped);
+                }
+            }
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+        Msg::MoveCameraOnMap {
+            camera,
+            pos,
+            area_id,
+        } => {
+            if state.camera(&camera).is_none() {
+                return Vec::new();
+            }
+            let Some(clean_pos) = pos.sanitize() else {
+                return Vec::new();
+            };
+            if let Some(ref target_id) = area_id
+                && !state.settings.areas.iter().any(|a| a.id == *target_id)
+            {
+                return Vec::new();
+            }
+            let (canonical, members) = state.area_group(&camera);
+            if let Some(ref target_id) = area_id {
+                let already_in_target = state
+                    .settings
+                    .areas
+                    .iter()
+                    .find(|a| a.id == *target_id)
+                    .is_some_and(|a| a.cameras.iter().any(|c| members.contains(c)));
+                if !already_in_target {
+                    for area in &mut state.settings.areas {
+                        area.cameras.retain(|c| !members.contains(c));
+                    }
+                    if let Some(target) =
+                        state.settings.areas.iter_mut().find(|a| a.id == *target_id)
+                    {
+                        target.cameras.push(canonical.clone());
+                    }
+                }
+            } else {
+                for area in &mut state.settings.areas {
+                    area.cameras.retain(|c| !members.contains(c));
+                }
+            }
+            for m in &members {
+                state.settings.map_cameras.remove(m.as_str());
+            }
+            state
+                .settings
+                .map_cameras
+                .insert(canonical.as_str().to_owned(), clean_pos);
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+        Msg::ResetMapLayout => {
+            if !state.has_custom_map_positions() {
+                return Vec::new();
+            }
+            for area in &mut state.settings.areas {
+                area.map_rect = None;
+            }
+            state.settings.map_cameras.clear();
+            vec![Effect::SaveConfig]
+        }
+        Msg::OpenCameraFromMap(id) => {
+            if state.camera(&id).is_none() {
+                return Vec::new();
+            }
+            let (canonical, members) = state.area_group(&id);
+            let mut fx = Vec::new();
+            if state.playback.take().is_some() {
+                fx.push(Effect::PlaybackStop);
+            }
+            let mut found: Option<(usize, usize)> = None;
+            'search: for (pi, page) in state.layout.pages.iter().enumerate() {
+                for (si, slot) in page.iter().enumerate() {
+                    if slot.as_ref().is_some_and(|d| members.contains(d)) {
+                        found = Some((pi, si));
+                        break 'search;
+                    }
+                }
+            }
+            if found.is_none() {
+                state.place(canonical.clone());
+                fx.push(Effect::StartTile(canonical.clone()));
+                'after: for (pi, page) in state.layout.pages.iter().enumerate() {
+                    for (si, slot) in page.iter().enumerate() {
+                        if slot.as_ref() == Some(&canonical) {
+                            found = Some((pi, si));
+                            break 'after;
+                        }
+                    }
+                }
+            }
+            state.map_open = false;
+            if let Some((page, slot)) = found {
+                state.page = page;
+                state.set_fullscreen(Some(slot));
+                fx.push(Effect::SaveLayout);
+            }
+            fx
+        }
+    }
+}
+
+/// Human-friendly, non-sensitive display label for a cloud bridge provider id.
+fn bridge_display_label(provider: &str) -> String {
+    match provider.to_ascii_lowercase().as_str() {
+        "ezviz" => "EZVIZ".to_owned(),
+        "imou" => "Imou".to_owned(),
+        "dahua" => "Dahua".to_owned(),
+        "hikvision" => "Hikvision".to_owned(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => "Cloud".to_owned(),
+            }
         }
     }
 }
@@ -9550,6 +9917,7 @@ mod tests {
                 id: "area:1".into(),
                 name: "Garden".into(),
                 cameras: vec![cloud.clone()],
+                map_rect: None,
             }],
             ..Config::default()
         };
@@ -9618,5 +9986,192 @@ mod tests {
         // Removing the last remaining twin clears it from the area.
         update(&mut st, Msg::RemoveCamera(cloud));
         assert!(st.areas()[1].cameras.is_empty());
+    }
+
+    #[test]
+    fn multi_signal_area_suggestions_use_local_network_and_shared_account() {
+        use camdeck_config::areas::SuggestionReason;
+        use camdeck_config::model::AccountMeta;
+
+        let dir = DataDir::resolve(
+            Some("E:\\test-camdeck".into()),
+            Path::new("E:\\test-camdeck"),
+        );
+        let mut cfg = Config::default();
+        // Two LAN cameras on the same private /24 subnet with unrelated names.
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::lan("net-1"),
+            "Gate",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.168.1.20",
+        ));
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::lan("net-2"),
+            "Kitchen",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.168.1.35",
+        ));
+        // Two cloud cameras on the same EZVIZ account with unrelated names.
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::bridge("ezviz", "SER0001"),
+            "Balcony",
+            ProviderId::new("ezviz"),
+            PresetKey::new("generic"),
+            "",
+        ));
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::bridge("ezviz", "SER0002"),
+            "Roof",
+            ProviderId::new("ezviz"),
+            PresetKey::new("generic"),
+            "",
+        ));
+        cfg.bridges.insert(
+            "ezviz".into(),
+            BridgeConfig {
+                enabled: true,
+                accounts: vec![AccountMeta {
+                    account_id: "acc-home".into(),
+                    display_name: Some("owner@example.test".into()),
+                    credential_refs: vec![],
+                }],
+            },
+        );
+
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        let sugg = st.area_suggestions();
+        assert_eq!(sugg.len(), 2, "{sugg:?}");
+        assert_eq!(sugg[0].name, "Local network");
+        assert_eq!(sugg[0].reason, SuggestionReason::LocalNetwork);
+        assert_eq!(
+            sugg[0].cameras,
+            vec![DeviceId::lan("net-1"), DeviceId::lan("net-2")]
+        );
+        assert_eq!(sugg[1].name, "EZVIZ home");
+        assert_eq!(sugg[1].reason, SuggestionReason::SharedAccount);
+        assert_eq!(
+            sugg[1].cameras,
+            vec![
+                DeviceId::bridge("ezviz", "SER0001"),
+                DeviceId::bridge("ezviz", "SER0002"),
+            ]
+        );
+        // Never leak raw IPs or email addresses in suggested names.
+        for s in &sugg {
+            assert!(!s.name.contains("192.168") && !s.name.contains("@"));
+        }
+    }
+
+    #[test]
+    fn map2d_drag_move_resize_persistence_and_open_camera_work() {
+        let a = DeviceId::lan("cam-a");
+        let b = DeviceId::lan("cam-b");
+        let dir = DataDir::resolve(
+            Some("E:\\test-camdeck".into()),
+            Path::new("E:\\test-camdeck"),
+        );
+        let cfg = Config {
+            camera: vec![area_cam(&a, "Garden 1"), area_cam(&b, "Porch")],
+            areas: vec![
+                Area {
+                    id: "area:garden".into(),
+                    name: "Garden".into(),
+                    cameras: vec![a.clone()],
+                    map_rect: None,
+                },
+                Area {
+                    id: "area:front".into(),
+                    name: "Front".into(),
+                    cameras: vec![],
+                    map_rect: None,
+                },
+            ],
+            ..Config::default()
+        };
+        let mut st = AppState::new(&dir, &cfg, Layout::default());
+
+        // Move camera b onto Front area with an explicit map point -> assigns + persists.
+        let fx = update(
+            &mut st,
+            Msg::MoveCameraOnMap {
+                camera: b.clone(),
+                pos: MapPoint { x: 640.0, y: 180.0 },
+                area_id: Some("area:front".into()),
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.area_of(&b).map(|ar| ar.id.as_str()), Some("area:front"));
+        assert_eq!(
+            st.settings.map_cameras.get(b.as_str()),
+            Some(&MapPoint { x: 640.0, y: 180.0 })
+        );
+
+        // Move Front area -> shifts member camera b by the same delta.
+        let before_front = st
+            .map_layout()
+            .areas
+            .into_iter()
+            .find(|ar| ar.id == "area:front")
+            .unwrap()
+            .rect;
+        let moved_rect = MapRect {
+            x: before_front.x + 20.0,
+            y: before_front.y + 10.0,
+            w: before_front.w,
+            h: before_front.h,
+        };
+        let fx = update(
+            &mut st,
+            Msg::MoveArea {
+                id: "area:front".into(),
+                rect: moved_rect,
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.areas()[1].map_rect, Some(moved_rect));
+        let shifted = st.settings.map_cameras[b.as_str()];
+        assert!(moved_rect.contains(shifted), "shifted camera stays inside area");
+
+        // Resize Front area -> clamps camera inside resized rect.
+        let smaller = MapRect {
+            x: moved_rect.x,
+            y: moved_rect.y,
+            w: 180.0,
+            h: 130.0,
+        };
+        update(
+            &mut st,
+            Msg::ResizeArea {
+                id: "area:front".into(),
+                rect: smaller,
+            },
+        );
+        assert_eq!(st.areas()[1].map_rect, Some(smaller));
+        assert!(smaller.contains(st.settings.map_cameras[b.as_str()]));
+
+        // Round-trip through Config preserves map_rect and map_cameras.
+        let saved = st.to_config();
+        let reloaded = AppState::new(&dir, &saved, Layout::default());
+        assert_eq!(reloaded.areas()[1].map_rect, Some(smaller));
+        assert_eq!(
+            reloaded.settings.map_cameras.get(b.as_str()),
+            st.settings.map_cameras.get(b.as_str())
+        );
+
+        // OpenCameraFromMap closes map, places unplaced camera, starts tile, and focuses it.
+        update(&mut st, Msg::OpenMap);
+        assert!(st.map_open);
+        let fx = update(&mut st, Msg::OpenCameraFromMap(b.clone()));
+        assert!(!st.map_open);
+        assert!(st.fullscreen.is_some());
+        assert!(fx.iter().any(|e| matches!(e, Effect::StartTile(d) if d == &b)));
+        assert!(fx.iter().any(|e| matches!(e, Effect::SaveLayout)));
+
+        // ResetMapLayout clears custom positions.
+        let fx = update(&mut st, Msg::ResetMapLayout);
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(!st.has_custom_map_positions());
     }
 }

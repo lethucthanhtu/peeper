@@ -5563,11 +5563,13 @@ fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
                 id: "area:garden".into(),
                 name: "Garden".into(),
                 cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+                map_rect: None,
             },
             Area {
                 id: "area:front".into(),
                 name: "Front".into(),
                 cameras: vec![],
+                map_rect: None,
             },
         ];
         let mut harness = whole_window(&env, state);
@@ -5770,11 +5772,13 @@ fn sidebar_shift_f10_opens_move_to_area_context_menu_in_list_and_card_modes() {
                 id: "area:garden".into(),
                 name: "Garden".into(),
                 cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+                map_rect: None,
             },
             Area {
                 id: "area:front".into(),
                 name: "Front".into(),
                 cameras: vec![],
+                map_rect: None,
             },
         ];
         let mut harness = whole_window(&env, state);

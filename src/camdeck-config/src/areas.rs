@@ -1,10 +1,12 @@
-//! User-defined camera areas (ADR-0060) and pure name-based area suggestions.
+//! User-defined camera areas (ADR-0060), multi-signal local auto-grouping, and deterministic
+//! 2D sketch map layout persistence (ADR-0060 addendum).
 //!
 //! An [`Area`] groups cameras by physical location (for example "Garden" or "Front yard").
 //! It is distinct from [`crate::model::PresetArea`] / `DetectionArea` (motion-detection grid
 //! masks). Each camera belongs to at most one area, in the user's chosen order.
 
 use std::collections::{BTreeMap, HashSet};
+use std::net::IpAddr;
 
 use camdeck_core::ids::DeviceId;
 use serde::{Deserialize, Serialize};
@@ -12,13 +14,174 @@ use serde::{Deserialize, Serialize};
 /// Maximum length of an area name in Unicode scalar values.
 pub const MAX_AREA_NAME_CHARS: usize = 64;
 
+/// Logical 2D sketch map canvas width (world units, resolution-independent).
+pub const MAP_WORLD_W: f32 = 1000.0;
+/// Logical 2D sketch map canvas height (world units, resolution-independent).
+pub const MAP_WORLD_H: f32 = 650.0;
+/// Outer margin around auto-placed regions on the 2D sketch map.
+pub const MAP_PAD: f32 = 32.0;
+/// Gap between auto-placed area regions.
+pub const MAP_AREA_GAP: f32 = 24.0;
+/// Minimum width of a resized area region on the 2D sketch map.
+pub const MAP_MIN_AREA_W: f32 = 160.0;
+/// Minimum height of a resized area region on the 2D sketch map.
+pub const MAP_MIN_AREA_H: f32 = 112.0;
+/// Top header reserve inside an area region so auto-placed markers never overlap the title.
+pub const MAP_AREA_HEADER_H: f32 = 40.0;
+/// Minimum margin from a marker's centre to the edge of the canvas or its area interior.
+pub const MAP_MARKER_INSET: f32 = 28.0;
+/// Height reserved along the bottom for auto-placed unassigned cameras.
+pub const MAP_UNASSIGNED_BAND_H: f32 = 108.0;
+
+/// Saved 2D sketch map point in logical map coordinates (`0..=MAP_WORLD_W`, `0..=MAP_WORLD_H`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MapPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl MapPoint {
+    /// Rejects non-finite coordinates and clamps to the usable canvas bounds.
+    #[must_use]
+    pub fn sanitize(self) -> Option<Self> {
+        if !self.x.is_finite() || !self.y.is_finite() {
+            return None;
+        }
+        let pad = 16.0;
+        Some(MapPoint {
+            x: self.x.clamp(pad, MAP_WORLD_W - pad),
+            y: self.y.clamp(pad, MAP_WORLD_H - pad),
+        })
+    }
+
+    /// Shifts by `(dx, dy)` and clamps within the canvas.
+    #[must_use]
+    pub fn translated(self, dx: f32, dy: f32) -> Self {
+        MapPoint {
+            x: self.x + dx,
+            y: self.y + dy,
+        }
+        .sanitize()
+        .unwrap_or(self)
+    }
+}
+
+/// Saved 2D sketch map rectangle for an area in logical map coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MapRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl MapRect {
+    /// Rejects non-finite values and clamps width, height, and position inside the map canvas.
+    #[must_use]
+    pub fn sanitize(self) -> Option<Self> {
+        if !self.x.is_finite()
+            || !self.y.is_finite()
+            || !self.w.is_finite()
+            || !self.h.is_finite()
+        {
+            return None;
+        }
+        let w = self.w.clamp(MAP_MIN_AREA_W, MAP_WORLD_W);
+        let h = self.h.clamp(MAP_MIN_AREA_H, MAP_WORLD_H);
+        let x = self.x.clamp(0.0, MAP_WORLD_W - w);
+        let y = self.y.clamp(0.0, MAP_WORLD_H - h);
+        Some(MapRect { x, y, w, h })
+    }
+
+    #[must_use]
+    pub fn right(self) -> f32 {
+        self.x + self.w
+    }
+
+    #[must_use]
+    pub fn bottom(self) -> f32 {
+        self.y + self.h
+    }
+
+    #[must_use]
+    pub fn contains(self, p: MapPoint) -> bool {
+        p.x >= self.x && p.x <= self.right() && p.y >= self.y && p.y <= self.bottom()
+    }
+
+    #[must_use]
+    pub fn overlaps(self, other: MapRect) -> bool {
+        self.x < other.right()
+            && self.right() > other.x
+            && self.y < other.bottom()
+            && self.bottom() > other.y
+    }
+
+    /// Moves the rectangle by `(dx, dy)` inside canvas bounds, returning the new rectangle and
+    /// the actual delta applied (so member cameras shift in lockstep).
+    #[must_use]
+    pub fn translate(self, dx: f32, dy: f32) -> (Self, f32, f32) {
+        let base = self.sanitize().unwrap_or(MapRect {
+            x: MAP_PAD,
+            y: MAP_PAD,
+            w: MAP_MIN_AREA_W,
+            h: MAP_MIN_AREA_H,
+        });
+        let next = MapRect {
+            x: (base.x + dx).clamp(0.0, MAP_WORLD_W - base.w),
+            y: (base.y + dy).clamp(0.0, MAP_WORLD_H - base.h),
+            w: base.w,
+            h: base.h,
+        };
+        (next, next.x - base.x, next.y - base.y)
+    }
+
+    /// Resizes the rectangle to `(w, h)` keeping its top-left corner anchored inside bounds.
+    #[must_use]
+    pub fn resize(self, w: f32, h: f32) -> Self {
+        let base = self.sanitize().unwrap_or(MapRect {
+            x: MAP_PAD,
+            y: MAP_PAD,
+            w: MAP_MIN_AREA_W,
+            h: MAP_MIN_AREA_H,
+        });
+        let max_w = (MAP_WORLD_W - base.x).max(MAP_MIN_AREA_W);
+        let max_h = (MAP_WORLD_H - base.y).max(MAP_MIN_AREA_H);
+        let nw = w.clamp(MAP_MIN_AREA_W, max_w);
+        let nh = h.clamp(MAP_MIN_AREA_H, max_h);
+        MapRect {
+            x: base.x.min(MAP_WORLD_W - nw),
+            y: base.y.min(MAP_WORLD_H - nh),
+            w: nw,
+            h: nh,
+        }
+    }
+
+    /// Clamps a camera marker position into the interior below the area's title header.
+    #[must_use]
+    pub fn clamp_point_inside(self, p: MapPoint) -> MapPoint {
+        let inset_x = MAP_MARKER_INSET.min(self.w * 0.35);
+        let top = (self.y + MAP_AREA_HEADER_H).min(self.bottom() - 12.0);
+        let bottom = (self.bottom() - 18.0).max(top);
+        let left = (self.x + inset_x).min(self.right() - inset_x);
+        let right = (self.right() - inset_x).max(left);
+        MapPoint {
+            x: p.x.clamp(left, right),
+            y: p.y.clamp(top, bottom),
+        }
+    }
+}
+
 /// One user-defined camera area persisted in `<DataDir>\config.toml` (ADR-0060).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Area {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub cameras: Vec<DeviceId>,
+    /// Saved 2D sketch map rectangle (v2 schema, ADR-0060 addendum). `None` uses deterministic
+    /// auto-layout until the user drags or resizes the area.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_rect: Option<MapRect>,
 }
 
 /// Cleans a user-entered area name: drops control characters, collapses interior whitespace,
@@ -48,7 +211,8 @@ pub fn clean_area_name(raw: &str) -> Option<String> {
 /// - blank ids and blank names are dropped,
 /// - duplicate area ids keep the first entry,
 /// - each `DeviceId` appears at most once across all areas (first area in order wins),
-/// - camera order within each area is preserved.
+/// - camera order within each area is preserved,
+/// - invalid/non-finite `map_rect` values are dropped while valid ones are clamped to bounds.
 #[must_use]
 pub fn sanitize_areas(areas: Vec<Area>) -> Vec<Area> {
     let mut seen_ids: HashSet<String> = HashSet::new();
@@ -72,9 +236,295 @@ pub fn sanitize_areas(areas: Vec<Area>) -> Vec<Area> {
                 cameras.push(cam);
             }
         }
-        out.push(Area { id, name, cameras });
+        let map_rect = area.map_rect.and_then(MapRect::sanitize);
+        out.push(Area {
+            id,
+            name,
+            cameras,
+            map_rect,
+        });
     }
     out
+}
+
+/// Input for one area when computing the deterministic 2D sketch map layout.
+#[derive(Clone, Debug)]
+pub struct AreaLayoutInput<'a> {
+    pub id: &'a str,
+    pub cameras: &'a [DeviceId],
+    pub saved_rect: Option<MapRect>,
+}
+
+/// Resolved logical rectangle for one area on the 2D sketch map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedAreaRect {
+    pub id: String,
+    pub rect: MapRect,
+    pub is_custom: bool,
+}
+
+/// Resolved logical position for one canonical camera marker on the 2D sketch map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedCameraPos {
+    pub id: DeviceId,
+    pub area_id: Option<String>,
+    pub pos: MapPoint,
+    pub is_custom: bool,
+}
+
+/// Complete deterministic 2D sketch map layout in logical world coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedMapLayout {
+    pub areas: Vec<ResolvedAreaRect>,
+    pub cameras: Vec<ResolvedCameraPos>,
+    pub unassigned_band: Option<MapRect>,
+}
+
+/// Computes a deterministic, non-overlapping 2D sketch map layout for areas and canonical cameras.
+///
+/// - Areas with a valid `saved_rect` keep their saved position and size.
+/// - Areas without `saved_rect` are placed into a clean, evenly proportioned grid inside the
+///   canvas, skipping grid slots that overlap already-saved areas when free slots exist.
+/// - Cameras with a valid saved [`MapPoint`] keep their saved position.
+/// - Cameras without a saved position are deterministically placed in an even sub-grid inside
+///   their area (below the area title header), or evenly spaced along the bottom unassigned band.
+#[must_use]
+pub fn compute_map_layout(
+    areas: &[AreaLayoutInput<'_>],
+    unassigned: &[DeviceId],
+    saved_cameras: &BTreeMap<String, MapPoint>,
+) -> ResolvedMapLayout {
+    let has_auto_unassigned = unassigned
+        .iter()
+        .any(|id| !saved_cameras.get(id.as_str()).is_some_and(|p| p.sanitize().is_some()));
+
+    let unassigned_band = if has_auto_unassigned || (!unassigned.is_empty() && areas.is_empty()) {
+        Some(MapRect {
+            x: MAP_PAD,
+            y: MAP_WORLD_H - MAP_PAD - MAP_UNASSIGNED_BAND_H,
+            w: MAP_WORLD_W - 2.0 * MAP_PAD,
+            h: MAP_UNASSIGNED_BAND_H,
+        })
+    } else {
+        None
+    };
+
+    let area_top = MAP_PAD;
+    let area_bottom = match unassigned_band {
+        Some(band) => band.y - MAP_AREA_GAP,
+        None => MAP_WORLD_H - MAP_PAD,
+    };
+    let avail_w = (MAP_WORLD_W - 2.0 * MAP_PAD).max(MAP_MIN_AREA_W);
+    let avail_h = (area_bottom - area_top).max(MAP_MIN_AREA_H);
+
+    // Pre-collect sanitized saved rects so auto-placed areas avoid overlapping them when possible.
+    let fixed_rects: Vec<MapRect> = areas
+        .iter()
+        .filter_map(|a| a.saved_rect.and_then(MapRect::sanitize))
+        .collect();
+
+    let n = areas.len();
+    let cols = match n {
+        0..=1 => 1,
+        2..=4 => 2,
+        5..=9 => 3,
+        _ => (n as f32).sqrt().ceil() as usize,
+    };
+    let rows = n.max(1).div_ceil(cols);
+
+    let cell_w = ((avail_w - MAP_AREA_GAP * cols.saturating_sub(1) as f32) / cols as f32)
+        .max(MAP_MIN_AREA_W);
+    let cell_h = ((avail_h - MAP_AREA_GAP * rows.saturating_sub(1) as f32) / rows as f32)
+        .max(MAP_MIN_AREA_H);
+
+    let grid_slot = |slot: usize| -> MapRect {
+        let col = slot % cols;
+        let row = (slot / cols) % rows;
+        let x = MAP_PAD + col as f32 * (cell_w + MAP_AREA_GAP);
+        let y = area_top + row as f32 * (cell_h + MAP_AREA_GAP);
+        MapRect {
+            x,
+            y,
+            w: cell_w,
+            h: cell_h,
+        }
+        .sanitize()
+        .unwrap_or(MapRect {
+            x: MAP_PAD,
+            y: area_top,
+            w: MAP_MIN_AREA_W,
+            h: MAP_MIN_AREA_H,
+        })
+    };
+
+    let total_slots = cols * rows;
+    let mut used_slots = vec![false; total_slots];
+    let mut resolved_areas = Vec::with_capacity(n);
+
+    for (idx, area) in areas.iter().enumerate() {
+        if let Some(saved) = area.saved_rect.and_then(MapRect::sanitize) {
+            resolved_areas.push(ResolvedAreaRect {
+                id: area.id.to_owned(),
+                rect: saved,
+                is_custom: true,
+            });
+        } else {
+            // Pick the first free grid slot that does not overlap any saved area; fall back to
+            // the first unused slot, or deterministic index slot.
+            let slot = (0..total_slots)
+                .find(|&s| {
+                    !used_slots[s]
+                        && !fixed_rects
+                            .iter()
+                            .any(|fixed| fixed.overlaps(grid_slot(s)))
+                })
+                .or_else(|| (0..total_slots).find(|&s| !used_slots[s]))
+                .unwrap_or(idx % total_slots.max(1));
+            if slot < used_slots.len() {
+                used_slots[slot] = true;
+            }
+            resolved_areas.push(ResolvedAreaRect {
+                id: area.id.to_owned(),
+                rect: grid_slot(slot),
+                is_custom: false,
+            });
+        }
+    }
+
+    let mut resolved_cameras = Vec::new();
+
+    // Place cameras inside their assigned areas.
+    for (area, resolved) in areas.iter().zip(&resolved_areas) {
+        let mut auto_indices = Vec::new();
+        for (i, cam_id) in area.cameras.iter().enumerate() {
+            if saved_cameras
+                .get(cam_id.as_str())
+                .and_then(|p| p.sanitize())
+                .is_none()
+            {
+                auto_indices.push(i);
+            }
+        }
+        let auto_count = auto_indices.len();
+        let auto_cols = match auto_count {
+            0..=1 => 1,
+            2..=4 => 2,
+            _ => (auto_count as f32).sqrt().ceil() as usize,
+        };
+        let auto_rows = auto_count.max(1).div_ceil(auto_cols);
+
+        let r = resolved.rect;
+        let inner_left = r.x + MAP_MARKER_INSET.min(r.w * 0.25);
+        let inner_right = (r.right() - MAP_MARKER_INSET.min(r.w * 0.25)).max(inner_left);
+        let inner_top = (r.y + MAP_AREA_HEADER_H + 10.0).min(r.bottom() - 16.0);
+        let inner_bottom = (r.bottom() - 18.0).max(inner_top);
+
+        let mut auto_cursor = 0usize;
+        for cam_id in area.cameras {
+            if let Some(saved) = saved_cameras
+                .get(cam_id.as_str())
+                .and_then(|p| p.sanitize())
+            {
+                resolved_cameras.push(ResolvedCameraPos {
+                    id: cam_id.clone(),
+                    area_id: Some(area.id.to_owned()),
+                    pos: saved,
+                    is_custom: true,
+                });
+            } else {
+                let col = auto_cursor % auto_cols;
+                let row = auto_cursor / auto_cols;
+                auto_cursor += 1;
+                let fx = (col as f32 + 0.5) / auto_cols as f32;
+                let fy = (row as f32 + 0.5) / auto_rows as f32;
+                let pos = MapPoint {
+                    x: inner_left + fx * (inner_right - inner_left),
+                    y: inner_top + fy * (inner_bottom - inner_top),
+                };
+                resolved_cameras.push(ResolvedCameraPos {
+                    id: cam_id.clone(),
+                    area_id: Some(area.id.to_owned()),
+                    pos: r.clamp_point_inside(pos),
+                    is_custom: false,
+                });
+            }
+        }
+    }
+
+    // Place unassigned cameras either at their saved map point or evenly in the unassigned band.
+    let band = unassigned_band.unwrap_or(MapRect {
+        x: MAP_PAD,
+        y: MAP_WORLD_H - MAP_PAD - MAP_UNASSIGNED_BAND_H,
+        w: MAP_WORLD_W - 2.0 * MAP_PAD,
+        h: MAP_UNASSIGNED_BAND_H,
+    });
+    let auto_unassigned_count = unassigned
+        .iter()
+        .filter(|id| {
+            saved_cameras
+                .get(id.as_str())
+                .and_then(|p| p.sanitize())
+                .is_none()
+        })
+        .count();
+    let mut auto_cursor = 0usize;
+    for cam_id in unassigned {
+        if let Some(saved) = saved_cameras
+            .get(cam_id.as_str())
+            .and_then(|p| p.sanitize())
+        {
+            resolved_cameras.push(ResolvedCameraPos {
+                id: cam_id.clone(),
+                area_id: None,
+                pos: saved,
+                is_custom: true,
+            });
+        } else {
+            let fx = (auto_cursor as f32 + 0.5) / auto_unassigned_count.max(1) as f32;
+            auto_cursor += 1;
+            let inner_left = band.x + MAP_MARKER_INSET;
+            let inner_right = (band.right() - MAP_MARKER_INSET).max(inner_left);
+            let pos = MapPoint {
+                x: inner_left + fx * (inner_right - inner_left),
+                y: band.y + MAP_AREA_HEADER_H + (band.h - MAP_AREA_HEADER_H) * 0.5,
+            };
+            resolved_cameras.push(ResolvedCameraPos {
+                id: cam_id.clone(),
+                area_id: None,
+                pos: pos.sanitize().unwrap_or(pos),
+                is_custom: false,
+            });
+        }
+    }
+
+    ResolvedMapLayout {
+        areas: resolved_areas,
+        cameras: resolved_cameras,
+        unassigned_band,
+    }
+}
+
+/// Returns the topmost area ID containing `point`, if any.
+#[must_use]
+pub fn area_at_point<'a>(areas: &'a [ResolvedAreaRect], point: MapPoint) -> Option<&'a str> {
+    areas
+        .iter()
+        .rev()
+        .find(|a| a.rect.contains(point))
+        .map(|a| a.id.as_str())
+}
+
+/// Local signal that produced an [`AreaSuggestion`] (no cloud calls, no image comparison).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SuggestionReason {
+    /// Two or more unassigned cameras share a saved legacy `[[camera]] group` label.
+    LegacyGroup,
+    /// Two or more unassigned cameras share leading place words in their camera names.
+    CameraName,
+    /// Two or more unassigned cameras share the same private local subnet (LAN `/24` or ULA `/64`).
+    LocalNetwork,
+    /// Two or more unassigned cameras belong to the same cloud bridge / account.
+    SharedAccount,
 }
 
 /// One camera input to [`suggest_areas`]: canonical device id and display name.
@@ -84,13 +534,66 @@ pub struct CameraNameInput {
     pub name: String,
 }
 
-/// A suggested area derived purely from camera name words (no network scan or image analysis).
+/// Full local-signal input for [`suggest_areas_from_signals`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CameraSignalInput {
+    pub id: DeviceId,
+    pub name: String,
+    /// Legacy `[[camera]] group` string, if any.
+    pub legacy_group: Option<String>,
+    /// Opaque private-LAN subnet bucket key (never displayed verbatim), if known.
+    pub network_key: Option<String>,
+    /// Opaque cloud bridge/account bucket key, if known.
+    pub account_key: Option<String>,
+    /// Human-friendly non-sensitive bridge/account label (e.g. `"EZVIZ"`, `"Imou"`).
+    pub account_label: Option<String>,
+}
+
+/// A suggested area derived from local signals (never applied silently).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AreaSuggestion {
     /// Suggested display name (e.g. `"Garden"`).
     pub name: String,
     /// Ordered canonical camera ids to place in the area (always at least 2).
     pub cameras: Vec<DeviceId>,
+    /// Local signal that produced this suggestion.
+    pub reason: SuggestionReason,
+}
+
+/// Extracts an opaque local-subnet grouping key from a camera's `host` when it is a private
+/// or link-local IP address (RFC 1918 / link-local IPv4 `/24`, ULA / link-local IPv6 `/64`).
+///
+/// Returns `None` for hostnames, loopback, public IPs, and documentation ranges (e.g. `192.0.2.x`).
+/// The returned key is for internal bucketing only and must never be shown verbatim to users or
+/// written to logs.
+#[must_use]
+pub fn private_subnet_key(host: &str) -> Option<String> {
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let ip_str = if let Some(rest) = trimmed.strip_prefix('[') {
+        rest.split(']').next()?
+    } else if trimmed.matches(':').count() == 1 {
+        // IPv4 with trailing :port
+        trimmed.split(':').next()?
+    } else {
+        trimmed
+    };
+    let ip: IpAddr = ip_str.parse().ok()?;
+    match ip {
+        IpAddr::V4(v4) if v4.is_private() || v4.is_link_local() => {
+            let [a, b, c, _] = v4.octets();
+            Some(format!("v4:{a}.{b}.{c}"))
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            let is_ula = (s[0] & 0xfe00) == 0xfc00;
+            let is_ll = (s[0] & 0xffc0) == 0xfe80;
+            (is_ula || is_ll).then(|| format!("v6:{:x}:{:x}:{:x}:{:x}", s[0], s[1], s[2], s[3]))
+        }
+        _ => None,
+    }
 }
 
 /// Generic camera/vendor/stream words that should never become an area name on their own,
@@ -222,25 +725,62 @@ fn pick_display_name(candidates: &[String]) -> String {
         .unwrap_or_default()
 }
 
+fn unique_suggested_name(base: &str, taken: &mut HashSet<String>) -> Option<String> {
+    let clean = clean_area_name(base)?;
+    if taken.insert(clean.to_lowercase()) {
+        return Some(clean);
+    }
+    for n in 2..=99 {
+        let candidate = clean_area_name(&format!("{clean} {n}"))?;
+        if taken.insert(candidate.to_lowercase()) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Suggests camera areas purely from shared leading words in camera names
 /// (for example `"Garden 1"`, `"Garden 2"` -> `"Garden"`).
-///
-/// Rules:
-/// - Cameras already assigned to any area in `existing_areas` are excluded.
-/// - Input cameras are deduplicated by `DeviceId` (preserving first occurrence order).
-/// - Longest shared word prefix wins first (so `"Front Yard 1"` + `"Front Yard 2"` and
-///   `"Front Porch 1"` + `"Front Porch 2"` produce two specific suggestions rather than one
-///   generic `"Front"` suggestion).
-/// - Each suggestion contains at least 2 cameras; every camera appears in at most one suggestion.
-/// - Suggested names colliding case-insensitively with an existing area name are skipped.
-/// - Pure function: deterministic, no I/O, no network calls, no image analysis.
 #[must_use]
 pub fn suggest_areas(cameras: &[CameraNameInput], existing_areas: &[Area]) -> Vec<AreaSuggestion> {
+    let signals: Vec<CameraSignalInput> = cameras
+        .iter()
+        .map(|c| CameraSignalInput {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            legacy_group: None,
+            network_key: None,
+            account_key: None,
+            account_label: None,
+        })
+        .collect();
+    suggest_areas_from_signals(&signals, existing_areas)
+}
+
+/// Suggests camera areas from all local signals already available in Peeper (no cloud calls,
+/// no network scan, no image comparison; never applied silently):
+///
+/// 1. **Legacy saved group** (`SuggestionReason::LegacyGroup`): ≥2 unassigned cameras with the
+///    same non-empty `[[camera]] group` label.
+/// 2. **Shared camera-name prefix** (`SuggestionReason::CameraName`): ADR-0060 longest shared
+///    valid word prefix (e.g. `"Garden 1"` + `"Garden 2"` → `"Garden"`).
+/// 3. **Same local subnet** (`SuggestionReason::LocalNetwork`): ≥2 remaining unassigned cameras
+///    on the same private LAN subnet, named `"Local network"` (never exposes IP addresses).
+/// 4. **Same cloud account / home** (`SuggestionReason::SharedAccount`): ≥2 remaining unassigned
+///    cameras under the same bridge account, named from the non-sensitive account/provider label.
+///
+/// Every camera appears in at most one suggestion, every suggestion contains at least 2 cameras,
+/// and results are ordered deterministically by earliest camera index.
+#[must_use]
+pub fn suggest_areas_from_signals(
+    cameras: &[CameraSignalInput],
+    existing_areas: &[Area],
+) -> Vec<AreaSuggestion> {
     let assigned: HashSet<&DeviceId> = existing_areas
         .iter()
         .flat_map(|a| a.cameras.iter())
         .collect();
-    let existing_names: HashSet<String> = existing_areas
+    let mut taken_names: HashSet<String> = existing_areas
         .iter()
         .filter_map(|a| clean_area_name(&a.name).map(|n| n.to_lowercase()))
         .collect();
@@ -248,31 +788,82 @@ pub fn suggest_areas(cameras: &[CameraNameInput], existing_areas: &[Area]) -> Ve
     let mut seen_input: HashSet<&DeviceId> = HashSet::new();
     struct Entry<'a> {
         index: usize,
-        id: &'a DeviceId,
+        input: &'a CameraSignalInput,
         tokens: Vec<String>,
     }
     let entries: Vec<Entry<'_>> = cameras
         .iter()
         .filter(|c| !assigned.contains(&c.id) && seen_input.insert(&c.id))
         .enumerate()
-        .map(|(index, c)| Entry {
+        .map(|(index, input)| Entry {
             index,
-            id: &c.id,
-            tokens: tokenize_camera_name(&c.name),
+            input,
+            tokens: tokenize_camera_name(&input.name),
         })
-        .filter(|e| !e.tokens.is_empty())
         .collect();
 
-    let max_len = entries.iter().map(|e| e.tokens.len()).max().unwrap_or(0);
-    if max_len == 0 || entries.len() < 2 {
+    if entries.len() < 2 {
         return Vec::new();
     }
 
     let mut claimed = vec![false; entries.len()];
     let mut found: Vec<(usize, AreaSuggestion)> = Vec::new();
 
+    // Pass 1: Shared legacy camera.group labels.
+    {
+        let mut buckets: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
+        for (i, entry) in entries.iter().enumerate() {
+            if let Some(raw) = entry.input.legacy_group.as_deref()
+                && let Some(clean) = clean_area_name(raw)
+            {
+                let key = clean.to_lowercase();
+                if !taken_names.contains(&key) {
+                    buckets.entry(key).or_default().push((i, clean));
+                }
+            }
+        }
+        let mut groups: Vec<(usize, String, Vec<(usize, String)>)> = buckets
+            .into_iter()
+            .filter(|(_, m)| m.len() >= 2)
+            .map(|(key, m)| {
+                let first = m.iter().map(|(i, _)| entries[*i].index).min().unwrap_or(0);
+                (first, key, m)
+            })
+            .collect();
+        groups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for (first, key, members) in groups {
+            let free: Vec<(usize, String)> =
+                members.into_iter().filter(|(i, _)| !claimed[*i]).collect();
+            if free.len() < 2 || !taken_names.insert(key) {
+                continue;
+            }
+            let spellings: Vec<String> = free.iter().map(|(_, s)| s.clone()).collect();
+            let name = pick_display_name(&spellings);
+            let mut cam_ids = Vec::with_capacity(free.len());
+            for (i, _) in free {
+                claimed[i] = true;
+                cam_ids.push(entries[i].input.id.clone());
+            }
+            found.push((
+                first,
+                AreaSuggestion {
+                    name,
+                    cameras: cam_ids,
+                    reason: SuggestionReason::LegacyGroup,
+                },
+            ));
+        }
+    }
+
+    // Pass 2: Shared camera-name leading word prefixes (longest valid prefix first).
+    let max_len = entries
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !claimed[*i])
+        .map(|(_, e)| e.tokens.len())
+        .max()
+        .unwrap_or(0);
     for len in (1..=max_len).rev() {
-        // key -> list of (entry_idx, display_name)
         let mut buckets: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
         for (i, entry) in entries.iter().enumerate() {
             if claimed[i] || entry.tokens.len() < len {
@@ -281,13 +872,11 @@ pub fn suggest_areas(cameras: &[CameraNameInput], existing_areas: &[Area]) -> Ve
             let Some(prefix) = clean_prefix_tokens(&entry.tokens[..len]) else {
                 continue;
             };
-            // Only emit a trimmed prefix when we reach its actual length, so a longer generic
-            // suffix doesn't prematurely split a shorter shared prefix across cameras.
             if prefix.len() != len {
                 continue;
             }
             let key = normalized_key(prefix);
-            if existing_names.contains(&key) {
+            if taken_names.contains(&key) {
                 continue;
             }
             let Some(display) = clean_area_name(&prefix.join(" ")) else {
@@ -302,7 +891,6 @@ pub fn suggest_areas(cameras: &[CameraNameInput], existing_areas: &[Area]) -> Ve
             members: Vec<(usize, String)>,
         }
 
-        // Order candidate groups deterministically by earliest camera index, then key.
         let mut groups: Vec<CandidateGroup> = buckets
             .into_iter()
             .filter(|(_, members)| members.len() >= 2)
@@ -321,10 +909,15 @@ pub fn suggest_areas(cameras: &[CameraNameInput], existing_areas: &[Area]) -> Ve
             .collect();
         groups.sort_by(|a, b| a.first.cmp(&b.first).then_with(|| a.key.cmp(&b.key)));
 
-        for CandidateGroup { first, members, .. } in groups {
+        for CandidateGroup {
+            first,
+            key,
+            members,
+        } in groups
+        {
             let still_free: Vec<(usize, String)> =
                 members.into_iter().filter(|(i, _)| !claimed[*i]).collect();
-            if still_free.len() < 2 {
+            if still_free.len() < 2 || !taken_names.insert(key) {
                 continue;
             }
             let spellings: Vec<String> = still_free.iter().map(|(_, s)| s.clone()).collect();
@@ -332,13 +925,117 @@ pub fn suggest_areas(cameras: &[CameraNameInput], existing_areas: &[Area]) -> Ve
             let mut cam_ids = Vec::with_capacity(still_free.len());
             for (i, _) in still_free {
                 claimed[i] = true;
-                cam_ids.push(entries[i].id.clone());
+                cam_ids.push(entries[i].input.id.clone());
             }
             found.push((
                 first,
                 AreaSuggestion {
                     name,
                     cameras: cam_ids,
+                    reason: SuggestionReason::CameraName,
+                },
+            ));
+        }
+    }
+
+    // Pass 3: Same private local network subnet (never displays IP addresses).
+    {
+        let mut buckets: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, entry) in entries.iter().enumerate() {
+            if claimed[i] {
+                continue;
+            }
+            if let Some(net) = entry.input.network_key.as_deref()
+                && !net.trim().is_empty()
+            {
+                buckets.entry(net.to_owned()).or_default().push(i);
+            }
+        }
+        let mut groups: Vec<(usize, String, Vec<usize>)> = buckets
+            .into_iter()
+            .filter(|(_, m)| m.len() >= 2)
+            .map(|(key, m)| {
+                let first = m.iter().map(|&i| entries[i].index).min().unwrap_or(0);
+                (first, key, m)
+            })
+            .collect();
+        groups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for (first, _, members) in groups {
+            let free: Vec<usize> = members.into_iter().filter(|&i| !claimed[i]).collect();
+            if free.len() < 2 {
+                continue;
+            }
+            let Some(name) = unique_suggested_name("Local network", &mut taken_names) else {
+                continue;
+            };
+            let mut cam_ids = Vec::with_capacity(free.len());
+            for i in free {
+                claimed[i] = true;
+                cam_ids.push(entries[i].input.id.clone());
+            }
+            found.push((
+                first,
+                AreaSuggestion {
+                    name,
+                    cameras: cam_ids,
+                    reason: SuggestionReason::LocalNetwork,
+                },
+            ));
+        }
+    }
+
+    // Pass 4: Same cloud account / home (uses friendly non-sensitive label).
+    {
+        let mut buckets: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, entry) in entries.iter().enumerate() {
+            if claimed[i] {
+                continue;
+            }
+            if let Some(acc) = entry.input.account_key.as_deref()
+                && !acc.trim().is_empty()
+            {
+                buckets.entry(acc.to_owned()).or_default().push(i);
+            }
+        }
+        let mut groups: Vec<(usize, String, Vec<usize>)> = buckets
+            .into_iter()
+            .filter(|(_, m)| m.len() >= 2)
+            .map(|(key, m)| {
+                let first = m.iter().map(|&i| entries[i].index).min().unwrap_or(0);
+                (first, key, m)
+            })
+            .collect();
+        groups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for (first, _, members) in groups {
+            let free: Vec<usize> = members.into_iter().filter(|&i| !claimed[i]).collect();
+            if free.len() < 2 {
+                continue;
+            }
+            let base = free
+                .iter()
+                .find_map(|&i| {
+                    entries[i]
+                        .input
+                        .account_label
+                        .as_deref()
+                        .and_then(clean_area_name)
+                })
+                .map(|lbl| format!("{lbl} home"))
+                .unwrap_or_else(|| "Shared account".to_owned());
+            let Some(name) = unique_suggested_name(&base, &mut taken_names) else {
+                continue;
+            };
+            let mut cam_ids = Vec::with_capacity(free.len());
+            for i in free {
+                claimed[i] = true;
+                cam_ids.push(entries[i].input.id.clone());
+            }
+            found.push((
+                first,
+                AreaSuggestion {
+                    name,
+                    cameras: cam_ids,
+                    reason: SuggestionReason::SharedAccount,
                 },
             ));
         }
@@ -356,6 +1053,17 @@ mod tests {
         CameraNameInput {
             id: DeviceId::new(id),
             name: name.to_owned(),
+        }
+    }
+
+    fn sig(id: &str, name: &str) -> CameraSignalInput {
+        CameraSignalInput {
+            id: DeviceId::new(id),
+            name: name.to_owned(),
+            legacy_group: None,
+            network_key: None,
+            account_key: None,
+            account_label: None,
         }
     }
 
@@ -384,6 +1092,7 @@ mod tests {
                 id: "  ".into(),
                 name: "Blank id".into(),
                 cameras: vec![DeviceId::new("lan:1")],
+                map_rect: None,
             },
             Area {
                 id: "area:1".into(),
@@ -394,16 +1103,24 @@ mod tests {
                     DeviceId::new("lan:1"), // duplicate in same area
                     DeviceId::new("  "),    // blank id
                 ],
+                map_rect: Some(MapRect {
+                    x: -20.0,
+                    y: 40.0,
+                    w: 10.0,
+                    h: 200.0,
+                }),
             },
             Area {
                 id: "area:1".into(), // duplicate area id
                 name: "Duplicate id".into(),
                 cameras: vec![DeviceId::new("lan:3")],
+                map_rect: None,
             },
             Area {
                 id: "area:2".into(),
                 name: "   ".into(), // blank name
                 cameras: vec![DeviceId::new("lan:3")],
+                map_rect: None,
             },
             Area {
                 id: "area:3".into(),
@@ -412,6 +1129,12 @@ mod tests {
                     DeviceId::new("lan:2"), // already owned by area:1
                     DeviceId::new("lan:3"),
                 ],
+                map_rect: Some(MapRect {
+                    x: f32::NAN,
+                    y: 0.0,
+                    w: 200.0,
+                    h: 150.0,
+                }),
             },
         ]);
 
@@ -422,11 +1145,18 @@ mod tests {
                     id: "area:1".into(),
                     name: "Garden".into(),
                     cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                    map_rect: Some(MapRect {
+                        x: 0.0,
+                        y: 40.0,
+                        w: MAP_MIN_AREA_W,
+                        h: 200.0,
+                    }),
                 },
                 Area {
                     id: "area:3".into(),
                     name: "Front".into(),
                     cameras: vec![DeviceId::new("lan:3")],
+                    map_rect: None,
                 },
             ]
         );
@@ -445,6 +1175,7 @@ mod tests {
             vec![AreaSuggestion {
                 name: "Garden".into(),
                 cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                reason: SuggestionReason::CameraName,
             }]
         );
     }
@@ -464,10 +1195,12 @@ mod tests {
                 AreaSuggestion {
                     name: "Garden".into(),
                     cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                    reason: SuggestionReason::CameraName,
                 },
                 AreaSuggestion {
                     name: "Porch".into(),
                     cameras: vec![DeviceId::new("lan:3"), DeviceId::new("lan:4")],
+                    reason: SuggestionReason::CameraName,
                 },
             ]
         );
@@ -488,10 +1221,12 @@ mod tests {
                 AreaSuggestion {
                     name: "Front Yard".into(),
                     cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                    reason: SuggestionReason::CameraName,
                 },
                 AreaSuggestion {
                     name: "Front Porch".into(),
                     cameras: vec![DeviceId::new("lan:3"), DeviceId::new("lan:4")],
+                    reason: SuggestionReason::CameraName,
                 },
             ]
         );
@@ -512,10 +1247,12 @@ mod tests {
                 AreaSuggestion {
                     name: "Sân vườn".into(),
                     cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                    reason: SuggestionReason::CameraName,
                 },
                 AreaSuggestion {
                     name: "Cổng trước".into(),
                     cameras: vec![DeviceId::new("lan:3"), DeviceId::new("lan:4")],
+                    reason: SuggestionReason::CameraName,
                 },
             ]
         );
@@ -540,10 +1277,12 @@ mod tests {
                 AreaSuggestion {
                     name: "Garden".into(),
                     cameras: vec![DeviceId::new("lan:5"), DeviceId::new("lan:6")],
+                    reason: SuggestionReason::CameraName,
                 },
                 AreaSuggestion {
                     name: "Backyard".into(),
                     cameras: vec![DeviceId::new("lan:7"), DeviceId::new("lan:8")],
+                    reason: SuggestionReason::CameraName,
                 },
             ]
         );
@@ -556,11 +1295,13 @@ mod tests {
                 id: "area:1".into(),
                 name: "Garden".into(),
                 cameras: vec![DeviceId::new("lan:1")],
+                map_rect: None,
             },
             Area {
                 id: "area:2".into(),
                 name: "Porch".into(),
                 cameras: vec![],
+                map_rect: None,
             },
         ];
         let cams = vec![
@@ -577,6 +1318,7 @@ mod tests {
             vec![AreaSuggestion {
                 name: "Garage".into(),
                 cameras: vec![DeviceId::new("lan:5"), DeviceId::new("lan:6")],
+                reason: SuggestionReason::CameraName,
             }]
         );
     }
@@ -603,5 +1345,198 @@ mod tests {
             cam("lan:5", "OnlyOne"),
         ];
         assert!(suggest_areas(&cams, &[]).is_empty());
+    }
+
+    #[test]
+    fn multi_signal_grouping_respects_precedence_and_hides_raw_ips() {
+        let mut a = sig("lan:1", "Gate");
+        a.legacy_group = Some("Outside".into());
+        a.network_key = private_subnet_key("192.168.1.10");
+
+        let mut b = sig("lan:2", "Driveway");
+        b.legacy_group = Some("outside".into());
+        b.network_key = private_subnet_key("192.168.1.11");
+
+        let mut c = sig("lan:3", "Garden 1");
+        c.network_key = private_subnet_key("192.168.1.12");
+
+        let mut d = sig("lan:4", "Garden 2");
+        d.network_key = private_subnet_key("192.168.1.13");
+
+        let mut e = sig("lan:5", "Kitchen");
+        e.network_key = private_subnet_key("10.0.5.20");
+
+        let mut f = sig("lan:6", "Hallway");
+        f.network_key = private_subnet_key("10.0.5.21");
+
+        let mut g = sig("bridge:ezviz:SER1", "Balcony");
+        g.account_key = Some("ezviz:acc-1".into());
+        g.account_label = Some("EZVIZ".into());
+
+        let mut h = sig("bridge:ezviz:SER2", "Roof");
+        h.account_key = Some("ezviz:acc-1".into());
+        h.account_label = Some("EZVIZ".into());
+
+        let out = suggest_areas_from_signals(&[a, b, c, d, e, f, g, h], &[]);
+        assert_eq!(
+            out,
+            vec![
+                AreaSuggestion {
+                    name: "Outside".into(),
+                    cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                    reason: SuggestionReason::LegacyGroup,
+                },
+                AreaSuggestion {
+                    name: "Garden".into(),
+                    cameras: vec![DeviceId::new("lan:3"), DeviceId::new("lan:4")],
+                    reason: SuggestionReason::CameraName,
+                },
+                AreaSuggestion {
+                    name: "Local network".into(),
+                    cameras: vec![DeviceId::new("lan:5"), DeviceId::new("lan:6")],
+                    reason: SuggestionReason::LocalNetwork,
+                },
+                AreaSuggestion {
+                    name: "EZVIZ home".into(),
+                    cameras: vec![
+                        DeviceId::new("bridge:ezviz:SER1"),
+                        DeviceId::new("bridge:ezviz:SER2"),
+                    ],
+                    reason: SuggestionReason::SharedAccount,
+                },
+            ]
+        );
+        // Never expose IP octets in suggested names.
+        for s in &out {
+            assert!(!s.name.contains("10.0.5") && !s.name.contains("192.168"));
+        }
+    }
+
+    #[test]
+    fn private_subnet_key_extracts_private_lan_only() {
+        assert_eq!(
+            private_subnet_key("192.168.1.20"),
+            Some("v4:192.168.1".into())
+        );
+        assert_eq!(
+            private_subnet_key("192.168.1.44:554"),
+            Some("v4:192.168.1".into())
+        );
+        assert_eq!(private_subnet_key("10.20.30.40"), Some("v4:10.20.30".into()));
+        assert_eq!(
+            private_subnet_key("172.16.4.9"),
+            Some("v4:172.16.4".into())
+        );
+        assert_eq!(
+            private_subnet_key("[fe80::1]:554"),
+            Some("v6:fe80:0:0:0".into())
+        );
+        // Documentation, loopback, public IPs, and hostnames do not group.
+        assert_eq!(private_subnet_key("192.0.2.10"), None);
+        assert_eq!(private_subnet_key("127.0.0.1"), None);
+        assert_eq!(private_subnet_key("8.8.8.8"), None);
+        assert_eq!(private_subnet_key("cam.local"), None);
+        assert_eq!(private_subnet_key(""), None);
+    }
+
+    #[test]
+    fn map_layout_is_deterministic_non_overlapping_and_places_cameras_inside_areas() {
+        let g1 = DeviceId::new("lan:g1");
+        let g2 = DeviceId::new("lan:g2");
+        let f1 = DeviceId::new("lan:f1");
+        let u1 = DeviceId::new("lan:u1");
+        let garden_cams = [g1.clone(), g2.clone()];
+        let front_cams = [f1.clone()];
+        let inputs = [
+            AreaLayoutInput {
+                id: "area:garden",
+                cameras: &garden_cams,
+                saved_rect: None,
+            },
+            AreaLayoutInput {
+                id: "area:front",
+                cameras: &front_cams,
+                saved_rect: None,
+            },
+        ];
+        let unassigned = [u1.clone()];
+        let saved = BTreeMap::new();
+
+        let first = compute_map_layout(&inputs, &unassigned, &saved);
+        let second = compute_map_layout(&inputs, &unassigned, &saved);
+        assert_eq!(first, second, "auto-layout must be 100% deterministic");
+
+        assert_eq!(first.areas.len(), 2);
+        assert!(
+            !first.areas[0].rect.overlaps(first.areas[1].rect),
+            "auto-placed areas must not overlap: {:?}",
+            first.areas
+        );
+        let band = first
+            .unassigned_band
+            .expect("unassigned band present when unassigned cameras exist");
+        for a in &first.areas {
+            assert!(
+                !a.rect.overlaps(band),
+                "auto-placed area must not overlap unassigned band"
+            );
+        }
+
+        // Every assigned camera must sit inside its area and below its header.
+        for cam in &first.cameras {
+            if let Some(aid) = &cam.area_id {
+                let area = first.areas.iter().find(|a| a.id == *aid).unwrap();
+                assert!(
+                    area.rect.contains(cam.pos),
+                    "camera {:?} must sit inside its area {:?}",
+                    cam,
+                    area.rect
+                );
+                assert!(
+                    cam.pos.y >= area.rect.y + MAP_AREA_HEADER_H,
+                    "camera {:?} must sit below area header",
+                    cam
+                );
+                assert_eq!(area_at_point(&first.areas, cam.pos), Some(aid.as_str()));
+            } else {
+                assert!(band.contains(cam.pos), "unassigned camera sits in band");
+                assert_eq!(area_at_point(&first.areas, cam.pos), None);
+            }
+        }
+    }
+
+    #[test]
+    fn map_layout_preserves_saved_positions_and_translates_clamped() {
+        let custom_rect = MapRect {
+            x: 120.0,
+            y: 80.0,
+            w: 280.0,
+            h: 220.0,
+        };
+        let custom_pos = MapPoint { x: 200.0, y: 170.0 };
+        let g1 = DeviceId::new("lan:g1");
+        let garden_cams = [g1.clone()];
+        let inputs = [AreaLayoutInput {
+            id: "area:garden",
+            cameras: &garden_cams,
+            saved_rect: Some(custom_rect),
+        }];
+        let mut saved = BTreeMap::new();
+        saved.insert(g1.as_str().to_owned(), custom_pos);
+
+        let layout = compute_map_layout(&inputs, &[], &saved);
+        assert_eq!(layout.areas[0].rect, custom_rect);
+        assert!(layout.areas[0].is_custom);
+        assert_eq!(layout.cameras[0].pos, custom_pos);
+        assert!(layout.cameras[0].is_custom);
+
+        let (moved, dx, dy) = custom_rect.translate(-500.0, 20.0);
+        assert_eq!(moved.x, 0.0);
+        assert_eq!(dx, -120.0);
+        assert_eq!(dy, 20.0);
+
+        let resized = custom_rect.resize(40.0, 50.0);
+        assert_eq!(resized.w, MAP_MIN_AREA_W);
+        assert_eq!(resized.h, MAP_MIN_AREA_H);
     }
 }

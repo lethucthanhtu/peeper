@@ -11,7 +11,7 @@ use camdeck_core::caps::{DecodeMode, LiveQuality};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::areas::{Area, sanitize_areas};
+use crate::areas::{Area, MapPoint, sanitize_areas};
 use crate::migrate::CURRENT;
 
 fn current_version() -> u32 {
@@ -74,6 +74,14 @@ pub struct Config {
         deserialize_with = "lenient_areas"
     )]
     pub areas: Vec<Area>,
+    /// Saved 2D sketch map marker positions (`device_id` -> logical map coordinates, v2 schema,
+    /// ADR-0060 addendum). Cameras absent here use deterministic auto-placement inside their area.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "lenient_map_cameras"
+    )]
+    pub map_cameras: BTreeMap<String, MapPoint>,
 }
 
 impl Default for Config {
@@ -100,6 +108,7 @@ impl Default for Config {
             preset_areas: BTreeMap::new(),
             preset_area_sync: BTreeSet::new(),
             areas: Vec::new(),
+            map_cameras: BTreeMap::new(),
         }
     }
 }
@@ -1074,6 +1083,37 @@ fn lenient_areas<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Area>, D::Error>
     Ok(sanitize_areas(parsed))
 }
 
+fn lenient_map_cameras<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, MapPoint>, D::Error> {
+    let raw = toml::Value::deserialize(d)?;
+    let Some(table) = raw.as_table() else {
+        tracing::warn!("map_cameras ignored: expected a table");
+        return Ok(BTreeMap::new());
+    };
+    let mut out = BTreeMap::new();
+    for (index, (key, value)) in table.iter().enumerate() {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Device ids can contain vendor serials, so log only the numeric entry index.
+        match value.clone().try_into::<MapPoint>() {
+            Ok(point) => {
+                if let Some(clean) = point.sanitize() {
+                    out.insert(trimmed.to_owned(), clean);
+                } else {
+                    tracing::warn!(index, "map camera position ignored: non-finite coordinates");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(index, error = %e.message(), "map camera position ignored: invalid value");
+            }
+        }
+    }
+    Ok(out)
+}
+
 impl Default for CameraPresetSchedule {
     fn default() -> Self {
         CameraPresetSchedule {
@@ -2045,34 +2085,48 @@ time = "06:00"
 
     #[test]
     fn areas_default_empty_round_trip_and_sanitize_on_load() {
+        use crate::areas::MapRect;
+
         // Old config without `areas` migrates cleanly with no areas.
         let old: Config = toml::from_str("version = 1\n[ui]\nlanguage = \"en\"\n").unwrap();
         assert!(old.areas.is_empty());
+        assert!(old.map_cameras.is_empty());
 
+        let mut map_cameras = BTreeMap::new();
+        map_cameras.insert("lan:1".into(), MapPoint { x: 180.0, y: 140.0 });
         let cfg = Config {
             areas: vec![
                 Area {
                     id: "area:garden".into(),
                     name: "Sân vườn".into(),
                     cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                    map_rect: Some(MapRect {
+                        x: 40.0,
+                        y: 40.0,
+                        w: 320.0,
+                        h: 240.0,
+                    }),
                 },
                 Area {
                     id: "area:front".into(),
                     name: "Front".into(),
                     cameras: vec![],
+                    map_rect: None,
                 },
             ],
+            map_cameras,
             ..Config::default()
         };
         let text = toml::to_string(&cfg).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.areas, cfg.areas);
+        assert_eq!(back.map_cameras, cfg.map_cameras);
 
         // Malformed area entries and duplicate camera assignments are cleaned up leniently
         // without failing the rest of the config.
         let messy: Config = toml::from_str(
             r#"
-version = 1
+version = 2
 
 [[camera]]
 id = "lan:1"
@@ -2094,6 +2148,11 @@ name = 42
 id = "area:2"
 name = "Front"
 cameras = ["lan:2", "lan:3"]
+
+[map_cameras]
+"lan:1" = { x = 150.0, y = 210.0 }
+"lan:bad" = "nope"
+"lan:nan" = { x = nan, y = 10.0 }
 "#,
         )
         .unwrap();
@@ -2105,19 +2164,30 @@ cameras = ["lan:2", "lan:3"]
                     id: "area:1".into(),
                     name: "Garden".into(),
                     cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                    map_rect: None,
                 },
                 Area {
                     id: "area:2".into(),
                     name: "Front".into(),
                     cameras: vec![DeviceId::new("lan:3")],
+                    map_rect: None,
                 },
             ]
         );
+        assert_eq!(
+            messy.map_cameras.get("lan:1"),
+            Some(&MapPoint { x: 150.0, y: 210.0 })
+        );
+        assert_eq!(messy.map_cameras.len(), 1);
     }
 
     #[test]
     fn areas_wrong_top_level_type_does_not_corrupt_config() {
-        let c: Config = toml::from_str("version = 1\nareas = \"not-a-list\"\n").unwrap();
+        let c: Config = toml::from_str(
+            "version = 2\nareas = \"not-a-list\"\nmap_cameras = \"not-a-table\"\n",
+        )
+        .unwrap();
         assert!(c.areas.is_empty());
+        assert!(c.map_cameras.is_empty());
     }
 }

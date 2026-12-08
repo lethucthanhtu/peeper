@@ -3976,16 +3976,19 @@ pub(crate) mod tests {
                 name: "Garden".into(),
                 // Explicit area camera order differs from config order (c before b).
                 cameras: vec![c.clone(), b.clone()],
+                map_rect: None,
             },
             Area {
                 id: "area:front".into(),
                 name: "Front".into(),
                 cameras: vec![d.clone()],
+                map_rect: None,
             },
             Area {
                 id: "area:empty".into(),
                 name: "Empty".into(),
                 cameras: vec![],
+                map_rect: None,
             },
         ];
         let cams = vec![a.clone(), b.clone(), c.clone(), d.clone()];
