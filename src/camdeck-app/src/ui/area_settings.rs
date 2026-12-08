@@ -1080,8 +1080,10 @@ mod tests {
     fn unconsumed_focus_target_is_cleared_after_one_frame() {
         let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
         let state = AppState::new(&dir, &Config::default(), Layout::default());
-        let mut panel = AreaPanel::default();
-        panel.next_focus = Some(FocusTarget::AreaByNameAssign("Ghost".into()));
+        let mut panel = AreaPanel {
+            next_focus: Some(FocusTarget::AreaByNameAssign("Ghost".into())),
+            ..AreaPanel::default()
+        };
 
         let ctx = egui::Context::default();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {

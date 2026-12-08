@@ -502,7 +502,7 @@ pub fn compute_map_layout(
 
 /// Returns the topmost area ID containing `point`, if any.
 #[must_use]
-pub fn area_at_point<'a>(areas: &'a [ResolvedAreaRect], point: MapPoint) -> Option<&'a str> {
+pub fn area_at_point(areas: &[ResolvedAreaRect], point: MapPoint) -> Option<&str> {
     areas
         .iter()
         .rev()
@@ -818,16 +818,34 @@ pub fn suggest_areas_from_signals(
                 }
             }
         }
-        let mut groups: Vec<(usize, String, Vec<(usize, String)>)> = buckets
+        struct LegacyGroupBucket {
+            first: usize,
+            key: String,
+            members: Vec<(usize, String)>,
+        }
+        let mut groups: Vec<LegacyGroupBucket> = buckets
             .into_iter()
             .filter(|(_, m)| m.len() >= 2)
-            .map(|(key, m)| {
-                let first = m.iter().map(|(i, _)| entries[*i].index).min().unwrap_or(0);
-                (first, key, m)
+            .map(|(key, members)| {
+                let first = members
+                    .iter()
+                    .map(|(i, _)| entries[*i].index)
+                    .min()
+                    .unwrap_or(0);
+                LegacyGroupBucket {
+                    first,
+                    key,
+                    members,
+                }
             })
             .collect();
-        groups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        for (first, key, members) in groups {
+        groups.sort_by(|a, b| a.first.cmp(&b.first).then_with(|| a.key.cmp(&b.key)));
+        for LegacyGroupBucket {
+            first,
+            key,
+            members,
+        } in groups
+        {
             let free: Vec<(usize, String)> =
                 members.into_iter().filter(|(i, _)| !claimed[*i]).collect();
             if free.len() < 2 || !taken_names.insert(key) {
