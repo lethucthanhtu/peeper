@@ -32,6 +32,8 @@ pub struct ListState {
     pub query: String,
     /// Set by Ctrl+K: the search box takes the focus on the next frame.
     pub focus_search: bool,
+    /// Set when Escape closes the 2D area map: returns focus to the sidebar "Area map" button.
+    pub focus_area_map: bool,
     /// The sections folded shut, keyed by `area.id` when areas exist (ADR-0060) or by lower-case
     /// group name when falling back to legacy camera groups. Kept for the session only.
     pub collapsed: HashSet<String>,
@@ -629,8 +631,16 @@ pub fn list(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::XS;
-            if !state.areas().is_empty() && area_map_row(ui, state.map_open).clicked() {
-                msgs.push(Msg::ToggleMap);
+            if !state.areas().is_empty() {
+                let map_btn = area_map_row(ui, state.map_open);
+                if std::mem::take(&mut ls.focus_area_map) {
+                    map_btn.request_focus();
+                }
+                if map_btn.clicked() {
+                    msgs.push(Msg::ToggleMap);
+                }
+            } else {
+                ls.focus_area_map = false;
             }
             let ids: Vec<DeviceId> = cams.iter().map(|c| c.id.clone()).collect();
             let mut shown = 0;

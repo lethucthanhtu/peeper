@@ -574,6 +574,10 @@ pub fn draw(
                     ui_state.dialogs.settings.section = settings::SettingsSection::Areas;
                     msgs.push(Msg::OpenSettings);
                 }
+                if ui_state.map2d.take_focus_sidebar_map() {
+                    ui_state.list.focus_area_map = true;
+                    ctx.request_repaint();
+                }
                 return;
             }
             if state.cameras.is_empty() {

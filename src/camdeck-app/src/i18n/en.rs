@@ -1236,8 +1236,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Click a camera to open · Drag to move · Arrow keys move · Shift+Arrows resize area · F2 renames area"
         }
         Key::MapAreaA11y => "Area: {name}, {count}",
-        Key::MapAreaDesc => "Arrow keys move, Shift plus arrows resize, F2 renames.",
+        Key::MapAreaDesc => "Enter or F2 renames, arrow keys move, Shift plus arrows resize.",
         Key::MapResizeA11y => "Resize area: {name}",
+        Key::MapResizeDesc => "Arrow keys or drag to resize.",
         Key::MapCameraInAreaA11y => "{camera}, {state}, in {area}",
         Key::MapCameraUnassignedA11y => "{camera}, {state}, unassigned",
         Key::MapCameraDesc => "Press Enter to open, arrow keys to move.",

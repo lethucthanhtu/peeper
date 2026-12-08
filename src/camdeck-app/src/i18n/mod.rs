@@ -1173,6 +1173,7 @@ define_keys! {
     MapAreaA11y,
     MapAreaDesc,
     MapResizeA11y,
+    MapResizeDesc,
     MapCameraInAreaA11y,
     MapCameraUnassignedA11y,
     MapCameraDesc,

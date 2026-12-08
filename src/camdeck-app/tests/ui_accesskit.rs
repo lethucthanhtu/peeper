@@ -6390,3 +6390,126 @@ fn map2d_arrow_move_stops_at_area_edge_and_never_silently_unassigns() {
         "camera must stop at Garden's inner edge ({garden_rect:?}), got {pos:?}"
     );
 }
+
+#[test]
+fn map2d_a11y_live_region_escape_focus_and_roles() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Open map via sidebar "Area map" button.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    // 1. Polite live status region exists on frame 1 BEFORE any announcement is set.
+    let initial_status = harness
+        .query_all_by_role(Role::Status)
+        .find(|n| n.accesskit_node().live() == Live::Polite)
+        .expect("polite Role::Status live region must exist before first announcement");
+    assert_eq!(
+        initial_status
+            .accesskit_node()
+            .label()
+            .as_deref()
+            .unwrap_or(""),
+        ""
+    );
+
+    // 2. Resize handle is Role::Splitter (not Role::Button) with keyboard/drag description.
+    let resize_label = i18n::map_resize_a11y("Garden");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &resize_label)
+            .is_none(),
+        "resize handle must not use Role::Button"
+    );
+    let splitter = harness.get_by_role_and_label(Role::Splitter, &resize_label);
+    assert_eq!(
+        splitter.accesskit_node().description().as_deref(),
+        Some(i18n::t(Key::MapResizeDesc))
+    );
+
+    // 3. Repeated identical ArrowRight moves announce, clear, and re-announce distinctly.
+    let garden_label = i18n::map_area_a11y("Garden", 1);
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .focus();
+    harness.run();
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.step();
+    let first_msg = harness
+        .query_all_by_role(Role::Status)
+        .find(|n| n.accesskit_node().live() == Live::Polite)
+        .and_then(|n| n.accesskit_node().label())
+        .expect("first move announced");
+    assert_eq!(
+        first_msg.trim_end_matches('\u{200B}'),
+        i18n::map_status_moved_area("Garden")
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(
+        harness.state().ui.map2d.status_announcement.is_empty(),
+        "status_announcement must clear after the frame it was announced"
+    );
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.step();
+    let second_msg = harness
+        .query_all_by_role(Role::Status)
+        .find(|n| n.accesskit_node().live() == Live::Polite)
+        .and_then(|n| n.accesskit_node().label())
+        .expect("second identical move re-announced");
+    assert_eq!(
+        second_msg.trim_end_matches('\u{200B}'),
+        i18n::map_status_moved_area("Garden")
+    );
+    assert_ne!(
+        first_msg, second_msg,
+        "repeated identical announcements must carry distinct text so screen readers re-announce"
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+
+    // 4. Area header (Role::Button) activates inline rename on Enter; Esc cancels rename only.
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Garden")
+            .is_some(),
+        "Enter on area header Role::Button must open inline rename"
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    // 5. Escape when idle closes the map and returns focus to sidebar "Area map" button.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "Escape closing the map must return keyboard focus to sidebar Area map button"
+    );
+}

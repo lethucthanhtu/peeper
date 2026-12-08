@@ -60,11 +60,14 @@ pub struct Map2dState {
     creating_area: Option<NewAreaDraft>,
     /// Lower-cased suggestion names dismissed in this session.
     pub dismissed_suggestions: HashSet<String>,
-    /// Last action summary exposed in a polite live region for screen readers.
+    /// One-frame action summary exposed in a pre-existing polite live region for screen readers.
     pub status_announcement: String,
+    announce_nonce: bool,
+    announcement_ttl: u8,
     focus_target: Option<MapFocus>,
     next_focus: Option<MapFocus>,
     open_area_settings: bool,
+    focus_sidebar_map: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -125,6 +128,23 @@ impl Map2dState {
     /// Returns and clears whether the user asked to open Settings > Areas from the map header.
     pub fn take_open_area_settings(&mut self) -> bool {
         std::mem::take(&mut self.open_area_settings)
+    }
+
+    /// Returns and clears whether Escape closed the map and focus should return to the sidebar
+    /// "Area map" button.
+    pub fn take_focus_sidebar_map(&mut self) -> bool {
+        std::mem::take(&mut self.focus_sidebar_map)
+    }
+
+    fn announce(&mut self, msg: String) {
+        self.announce_nonce = !self.announce_nonce;
+        self.status_announcement = if self.announce_nonce {
+            format!("{msg}\u{200B}")
+        } else {
+            msg
+        };
+        // Survives the paired KeyUp frame, then clears on the following frame.
+        self.announcement_ttl = 2;
     }
 
     fn schedule_focus(&mut self, ctx: &egui::Context, target: MapFocus) {
@@ -246,8 +266,8 @@ fn lock_arrows(ui: &egui::Ui, id: egui::Id) {
 }
 
 fn set_a11y(ui: &egui::Ui, resp: &egui::Response, role: Role, label: &str, desc: Option<&str>) {
-    if role == Role::Button {
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if matches!(role, Role::Button | Role::Splitter) {
+        resp.widget_info(|| egui::WidgetInfo::labeled(role, true, label));
     }
     ui.ctx().accesskit_node_builder(resp.id, |node| {
         node.set_role(role);
@@ -267,6 +287,16 @@ pub fn show(
 ) -> Vec<Msg> {
     let pal = theme::palette();
     let mut msgs = Vec::new();
+
+    // Clear a previously announced status after it has survived the immediate layout-settle pass.
+    if mem.announcement_ttl > 0 {
+        mem.announcement_ttl -= 1;
+        if mem.announcement_ttl == 0 {
+            mem.status_announcement.clear();
+        }
+    } else if !mem.status_announcement.is_empty() {
+        mem.status_announcement.clear();
+    }
 
     if let Some(target) = mem.next_focus.take() {
         mem.focus_target = Some(target);
@@ -290,6 +320,7 @@ pub fn show(
         } else if mem.creating_area.take().is_some() {
             mem.focus_target = Some(MapFocus::NewAreaButton);
         } else {
+            mem.focus_sidebar_map = true;
             msgs.push(Msg::CloseMap);
             mem.focus_target = None;
             return msgs;
@@ -517,18 +548,22 @@ pub fn show(
                 .font(theme::font(text::CAPTION))
                 .color(pal.text_muted),
         );
-        if !live_text.is_empty() {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let lbl = ui.label(
+        // Always mount the polite live region node from frame 1 (even when empty) so screen
+        // readers observe every subsequent status update and repeated announcements.
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let lbl = ui.push_id("camdeck.map2d.live_status", |ui| {
+                ui.label(
                     RichText::new(&live_text)
                         .font(theme::font_semibold(text::CAPTION))
                         .color(pal.accent),
-                );
-                ui.ctx().accesskit_node_builder(lbl.id, |node| {
-                    node.set_live(Live::Polite);
-                });
+                )
             });
-        }
+            ui.ctx().accesskit_node_builder(lbl.inner.id, |node| {
+                node.set_role(Role::Status);
+                node.set_live(Live::Polite);
+                node.set_label(live_text.clone());
+            });
+        });
     });
 
     // Clear any unconsumed one-shot focus target so it never leaks to later frames.
@@ -1017,7 +1052,10 @@ fn show_area_region(
         }
         if resp.has_focus() {
             lock_arrows(ui, resp.id);
-            if consume_key(ui.ctx(), egui::Key::F2) {
+            if consume_key(ui.ctx(), egui::Key::F2)
+                || consume_key(ui.ctx(), egui::Key::Enter)
+                || consume_key(ui.ctx(), egui::Key::Space)
+            {
                 mem.creating_area = None;
                 mem.renaming = Some(InlineRename {
                     area_id: area.id.clone(),
@@ -1034,14 +1072,14 @@ fn show_area_region(
                         id: area.id.clone(),
                         rect: next,
                     });
-                    mem.status_announcement = i18n::map_status_resized_area(name);
+                    mem.announce(i18n::map_status_resized_area(name));
                 } else {
                     let (next, _, _) = area.rect.translate(dx * KEY_STEP, dy * KEY_STEP);
                     msgs.push(Msg::MoveArea {
                         id: area.id.clone(),
                         rect: next,
                     });
-                    mem.status_announcement = i18n::map_status_moved_area(name);
+                    mem.announce(i18n::map_status_moved_area(name));
                 }
             }
         }
@@ -1103,7 +1141,7 @@ fn show_area_region(
                     id: area.id.clone(),
                     rect: current_rect,
                 });
-                mem.status_announcement = i18n::map_status_moved_area(name);
+                mem.announce(i18n::map_status_moved_area(name));
             }
         }
     }
@@ -1122,7 +1160,13 @@ fn show_area_region(
         Sense::click_and_drag(),
     );
     let resize_label = i18n::map_resize_a11y(name);
-    set_a11y(ui, &resize_resp, Role::Button, &resize_label, None);
+    set_a11y(
+        ui,
+        &resize_resp,
+        Role::Splitter,
+        &resize_label,
+        Some(i18n::t(Key::MapResizeDesc)),
+    );
     let grip_color = if resize_resp.hovered() || resize_resp.has_focus() || resize_resp.dragged() {
         pal.accent
     } else {
@@ -1149,7 +1193,7 @@ fn show_area_region(
                 id: area.id.clone(),
                 rect: next,
             });
-            mem.status_announcement = i18n::map_status_resized_area(name);
+            mem.announce(i18n::map_status_resized_area(name));
         }
     }
     if resize_resp.drag_started()
@@ -1214,7 +1258,7 @@ fn show_area_region(
                 id: area.id.clone(),
                 rect: current_rect,
             });
-            mem.status_announcement = i18n::map_status_resized_area(name);
+            mem.announce(i18n::map_status_resized_area(name));
         }
     }
 }
@@ -1278,7 +1322,7 @@ fn show_inline_rename(
                 match validate_name(state, &ren.draft, Some(&area.id)) {
                     Ok(clean) => {
                         if clean != current_name {
-                            mem.status_announcement = i18n::map_status_renamed_area(&clean);
+                            mem.announce(i18n::map_status_renamed_area(&clean));
                             msgs.push(Msg::RenameArea {
                                 id: area.id.clone(),
                                 name: clean,
@@ -1469,7 +1513,7 @@ fn show_camera_marker(
             let target_name = target_area
                 .as_deref()
                 .and_then(|aid| area_names.get(aid).copied());
-            mem.status_announcement = i18n::map_status_moved_cam(cam_name, target_name);
+            mem.announce(i18n::map_status_moved_cam(cam_name, target_name));
             msgs.push(Msg::MoveCameraOnMap {
                 camera: cam_id.clone(),
                 pos: next_pos,
@@ -1537,7 +1581,7 @@ fn show_camera_marker(
             let target_name = target_area
                 .as_deref()
                 .and_then(|aid| area_names.get(aid).copied());
-            mem.status_announcement = i18n::map_status_moved_cam(cam_name, target_name);
+            mem.announce(i18n::map_status_moved_cam(cam_name, target_name));
             msgs.push(Msg::MoveCameraOnMap {
                 camera: cam_id.clone(),
                 pos: current_world,
