@@ -539,6 +539,12 @@ impl DetectUi {
                 fresh: true,
             };
         }
+        if view.travelling {
+            // The camera is still turning to its preset: the first frame after it arrives
+            // starts the new reference, with the new area.
+            settle.fresh = true;
+            return false;
+        }
         if now < settle.until {
             return false;
         }
@@ -1490,7 +1496,10 @@ mod tests {
         let clock = Clock::default();
         let (mut d, st, id) = motion_ui(&clock);
         let cfg = &st.settings.detection;
-        let view = |moves| DetectView { area: None, moves };
+        let view = |moves| DetectView {
+            moves,
+            ..DetectView::default()
+        };
         // The first frame ever is analysed at once, whatever the count.
         assert!(d.offer_in(cfg, false, &id, test_frame(), view(3)));
         wait_analysed(&d, 1);
@@ -1510,6 +1519,31 @@ mod tests {
             "the new reference frame was handed over"
         );
         wait_analysed(&d, 3);
+    }
+
+    #[test]
+    fn a_travelling_camera_gets_no_frames_and_the_first_after_arrival_is_a_new_reference() {
+        let clock = Clock::default();
+        let (mut d, st, id) = motion_ui(&clock);
+        let cfg = &st.settings.detection;
+        let on_view = |travelling| DetectView {
+            moves: 1,
+            travelling,
+            ..DetectView::default()
+        };
+        assert!(d.offer_in(cfg, false, &id, test_frame(), on_view(false)));
+        wait_analysed(&d, 1);
+        // Sent to another preset: nothing is analysed for as long as it travels, however long.
+        for t in 1..8 {
+            clock.set(f64::from(t));
+            assert!(!d.offer_in(cfg, false, &id, test_frame(), on_view(true)));
+        }
+        assert!(d.moves[&id].fresh);
+        // Seen on the preset: the very next frame is analysed, as the new reference.
+        clock.set(8.0);
+        assert!(d.offer_in(cfg, false, &id, test_frame(), on_view(false)));
+        assert!(!d.moves[&id].fresh);
+        wait_analysed(&d, 2);
     }
 
     #[test]
