@@ -612,10 +612,16 @@ pub fn show_with(
             mem.zoom_focus = Some(id.clone());
         }
         let detecting = super::detect_overlay::detecting(&state.settings.detection, &id);
-        // The "Sharp" chip goes under the zoom pill, which shows over a picture only.
+        // The "Sharp" chip goes under the zoom pill, which shows over a picture only, and
+        // only past the 1.25x threshold (any tile: the shader runs on every zoomed tile).
+        let past = mem
+            .crops
+            .entry(id.clone())
+            .or_default()
+            .past_threshold(zoom_val);
         let chip = super::sharp_chip::SharpChip::of(
             state.settings.sharper_zoom,
-            zoom_val.is_zoomed(),
+            past,
             crate::gl_sharp::available(),
             detecting,
         )

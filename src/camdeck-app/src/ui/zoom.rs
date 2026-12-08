@@ -305,6 +305,8 @@ pub struct DecodeCrop {
     debounce: CropDebouncer,
     crop: CropRect,
     sent: (CropRect, bool),
+    /// The tile is past the sharpening threshold: see [`DecodeCrop::past_threshold`].
+    past: bool,
 }
 
 impl Default for DecodeCrop {
@@ -314,6 +316,7 @@ impl Default for DecodeCrop {
             crop: CropRect::FULL,
             // The decoder starts full-frame and bilinear: nothing to send for an unzoomed tile.
             sent: (CropRect::FULL, false),
+            past: false,
         }
     }
 }
@@ -339,6 +342,14 @@ impl DecodeCrop {
         })
     }
 
+    /// Whether the "Sharp" chip shows: on above 1.25x and off again below 1.20x, the same
+    /// steps the crop-aware decode uses, so the chip does not flicker at the edge and does not
+    /// claim a sharper picture at a zoom barely past 1x (and matches the mobile chip).
+    pub fn past_threshold(&mut self, zoom: TileZoom) -> bool {
+        self.past = sharp_zone(self.past, zoom.scale);
+        self.past
+    }
+
     /// See [`CropDebouncer::pending`].
     pub fn pending(&self) -> bool {
         self.debounce.pending()
@@ -350,6 +361,15 @@ impl DecodeCrop {
     pub fn full_frame(&mut self) -> Option<(CropRect, bool)> {
         let was = std::mem::take(self).sent;
         (was != self.sent).then_some(self.sent)
+    }
+}
+
+/// The 1.25x on / 1.20x off step for a tile that `was` past it.
+fn sharp_zone(was: bool, scale: f32) -> bool {
+    if was {
+        scale > CROP_DISABLE_ZOOM
+    } else {
+        scale > CROP_ENABLE_ZOOM
     }
 }
 
@@ -432,6 +452,22 @@ mod tests {
 
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn sharp_chip_threshold_has_hysteresis() {
+        let mut d = DecodeCrop::default();
+        let z = |scale| TileZoom {
+            scale,
+            ..TileZoom::default()
+        };
+        assert!(!d.past_threshold(z(1.1)));
+        assert!(!d.past_threshold(z(1.25)));
+        assert!(d.past_threshold(z(1.3)));
+        // Between the steps it keeps its state.
+        assert!(d.past_threshold(z(1.22)));
+        assert!(!d.past_threshold(z(1.2)));
+        assert!(!d.past_threshold(z(1.22)));
     }
 
     #[test]

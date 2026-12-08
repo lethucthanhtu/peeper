@@ -31,7 +31,8 @@ pub enum SharpChip {
 }
 
 impl SharpChip {
-    /// The chip for a tile, or `None` when it is hidden: not zoomed or Sharper zoom is Off.
+    /// The chip for a tile, or `None` when it is hidden: not zoomed past the threshold
+    /// ([`super::zoom::DecodeCrop::past_threshold`]) or Sharper zoom is Off.
     /// `shader_ok` is [`crate::gl_sharp::available`]; `detecting` is local detection on the
     /// camera, which keeps the full-frame decode.
     pub fn of(
