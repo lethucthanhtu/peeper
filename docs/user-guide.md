@@ -999,6 +999,11 @@ app is open. EZVIZ cloud live video is not on the phone; use the camera's LAN ad
 video. A LAN camera that answers RTSP but not ONVIF plays when you enter its RTSP path, and a
 camera without a password plays when the password is left empty. How to build, install and re-sign them is in [mobile.md](mobile.md).
 
+To zoom a camera on the phone, pinch the picture. Drag to move around and double-tap to zoom
+back out. While the picture is zoomed in, a **Sharp** chip shows that Peeper sharpens it; tap the
+chip to turn the extra sharpening off or on. The same choice is in **Settings > Sharper zoom**.
+On Android the sharpening needs Android 13 or later; iOS uses smoother scaling only.
+
 ## Settings
 
 Open **Settings** from the toolbar. The left sidebar lists the tabs in this order:
@@ -1088,6 +1093,13 @@ Recordings and snapshots always keep the whole picture.
 
 An unzoomed tile costs nothing extra. Choose **Off** to use the plain picture and the least
 CPU.
+
+A zoomed tile shows its zoom level at the top right. Under it, a **Sharp** chip says Sharper
+zoom is working on that tile. If the sharpening filter cannot run on your graphics card, the
+chip says **Sharp: decode only** (only the zoomed decode helps) or **Sharp unavailable** (Local
+detection is on, so nothing sharpens). Click the chip to turn Sharper zoom off. To turn it back
+on, right-click the zoom level and tick **Sharper zoom**, or use **Settings > Advanced**. Click
+the zoom level, or choose **Reset zoom** in its right-click menu, to zoom back out.
 
 A folder you enter or pick must be a full path such as `E:\Peeper`. Peeper rejects relative
 paths ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").

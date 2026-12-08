@@ -57,5 +57,7 @@ The brief asked for a bench on the README demo feeds; `scripts/dev-mtx.ps1` has 
 
 ## Still open
 
-- **Live H8c check: fixed in code, awaiting live check.** The shader has not yet run on a real GL context; GUI automation was not available to zoom a tile in the dev build. If it fails to compile, the tile falls back to bilinear and logs `gl_sharp` once.
+- **Desktop live check (2026-12-08): passed in a dev build on the `dev-mtx` test feeds.** On a real GL context (RTX 5070, glow) the shader compiled; the tile showed the **Sharp** chip from the first zoom step and logged no `gl_sharp` warning. On the 720p test pattern a hard yellow-to-blue edge is 2 px wide with Auto and 7 px with Off at 4x (0 px and 2 px at 2x), and while zoomed the resolution badge showed the cropped decode (522p). A click on the chip saved `sharper_zoom = "off"` and hid it.
+- Right-click menus (zoom pill and tile) could not be opened by posted window messages in that check; this is a limit of the automation, not of the menus, which have headless tests.
+- **Mobile: fixed in code, awaiting live check.** Android 13+ (AGSL sharpen past 1.25x) and iOS 16+ (pinch, chip, trilinear filter) still need a check on a real phone, and the desktop path still needs a look on a real H8c; the iOS code was not compiled here.
 - GPU cost of the shader is not measured.
