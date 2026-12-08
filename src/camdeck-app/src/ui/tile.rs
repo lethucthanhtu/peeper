@@ -566,6 +566,8 @@ pub fn submit_password(id: &DeviceId, buf: &mut String) -> Option<Msg> {
 /// live decoder (a tile that has not decoded yet) it falls back to the bare path.
 fn decoder_text(view: Option<&TileView>) -> String {
     match view.and_then(|v| v.decoder.as_ref()) {
+        // The name can be empty (a pipeline that never learned it): plain "HW", no trailing space.
+        Some(DecoderInfo::Gpu { adapter, .. }) if adapter.is_empty() => "HW".to_owned(),
         Some(DecoderInfo::Gpu { adapter, .. }) => format!("HW {adapter}"),
         Some(DecoderInfo::Cpu(reason)) => format!("CPU ({})", short_reason(reason)),
         None => match view.and_then(|v| v.path) {
@@ -2673,6 +2675,14 @@ mod tests {
             debug_text(Some(&on_gpu), None, Some((1920, 1080))),
             "HW NVIDIA GeForce RTX 3060 - Main 1920x1080"
         );
+        let unnamed = TileView {
+            decoder: Some(DecoderInfo::Gpu {
+                adapter: String::new(),
+                adapter_fallback: false,
+            }),
+            ..view(StateKind::Live)
+        };
+        assert_eq!(decoder_text(Some(&unnamed)), "HW");
         let on_cpu = |reason| TileView {
             decoder: Some(DecoderInfo::Cpu(reason)),
             path: Some(DecodePath::Cpu),

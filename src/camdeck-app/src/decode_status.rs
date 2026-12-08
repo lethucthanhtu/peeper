@@ -42,7 +42,9 @@ pub fn summarize<'a>(
             } => {
                 out.gpu += 1;
                 out.adapter_fallback |= *adapter_fallback;
-                out.gpu_adapter.get_or_insert_with(|| adapter.clone());
+                if !adapter.is_empty() {
+                    out.gpu_adapter.get_or_insert_with(|| adapter.clone());
+                }
             }
             DecoderInfo::Cpu(reason) => {
                 out.cpu += 1;
@@ -106,7 +108,11 @@ pub fn cpu_reason_in(lang: Lang, reason: &CpuReason) -> String {
 /// The Settings status line under the Decoding row, in `lang`.
 pub fn status_line_in(lang: Lang, s: &DecodeSummary) -> String {
     let tr = |key| i18n::tr(lang, key);
-    let adapter = s.gpu_adapter.as_deref().unwrap_or("GPU");
+    // An unknown adapter name drops the "(name)" part instead of showing "GPU ()".
+    let named = |t: &str| match s.gpu_adapter.as_deref() {
+        Some(name) => t.replace("{adapter}", name),
+        None => t.replace(" ({adapter})", ""),
+    };
     let reason = s
         .cpu_reason
         .as_ref()
@@ -117,14 +123,12 @@ pub fn status_line_in(lang: Lang, s: &DecodeSummary) -> String {
     } else if s.gpu == 0 {
         tr(Key::DecodeNowCpu).replace("{reason}", &reason)
     } else if s.cpu == 0 && s.gpu == 1 {
-        tr(Key::DecodeNowGpuOne).replace("{adapter}", adapter)
+        named(tr(Key::DecodeNowGpuOne))
     } else if s.cpu == 0 {
-        tr(Key::DecodeNowGpuAll)
-            .replace("{adapter}", adapter)
+        named(tr(Key::DecodeNowGpuAll))
             .replace("{n}", &s.gpu.to_string())
     } else {
-        tr(Key::DecodeNowMixed)
-            .replace("{adapter}", adapter)
+        named(tr(Key::DecodeNowMixed))
             .replace("{gpu}", &s.gpu.to_string())
             .replace("{total}", &s.playing.to_string())
             .replace("{cpu}", &s.cpu.to_string())
@@ -272,6 +276,28 @@ mod tests {
             status_line_in(Lang::Vi, &summary(4, 4, None)),
             "Hiện tại: GPU (NVIDIA GeForce RTX 3060) cho cả 4 camera"
         );
+    }
+
+    #[test]
+    fn an_unknown_adapter_name_is_left_out_of_the_status_line() {
+        let infos = [
+            DecoderInfo::Gpu {
+                adapter: String::new(),
+                adapter_fallback: false,
+            },
+            DecoderInfo::Gpu {
+                adapter: "NVIDIA GeForce RTX 3060".into(),
+                adapter_fallback: false,
+            },
+        ];
+        let s = summarize(&infos, DecodeMode::Auto);
+        assert_eq!(s.gpu_adapter.as_deref(), Some("NVIDIA GeForce RTX 3060"));
+        let unnamed = DecodeSummary {
+            gpu_adapter: None,
+            ..summary(2, 2, None)
+        };
+        assert_eq!(status_line_in(Lang::En, &unnamed), "Now: GPU on all 2 cameras");
+        assert_eq!(status_line_in(Lang::Vi, &unnamed), "Hiện tại: GPU cho cả 2 camera");
     }
 
     #[test]
