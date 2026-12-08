@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.23] - 2026-12-08
+
 ### Added
 - **PTZ preset List and Table view modes:** Both the tile **Presets** picker and the **Preset schedule** picker now offer a three-way view toggle (**Preset cards**, **Preset list**, **Preset table**) in the picker header, saved in `config.toml` as `[ui] preset_view_mode = "cards" | "list" | "table"` (default `"cards"`, keeping existing thumbnail cards unchanged). **List** shows compact rows with position number, ellipsized name (full tooltip on hover), explicit **Go to position** / **Select position** button, and inline rename/delete. **Table** uses AccessKit grid semantics (`Grid` / `Row` / `ColumnHeader` / `GridCell`) with five columns (**#**, **Name**, **Source** showing Camera, Cloud for bridge/EZVIZ cloud-borrowed names, Peeper, or Default, **Schedule** showing active/paused run times, and **Actions**), scrolling horizontally in narrow popups. All modes strip invisible/control characters from untrusted preset names, support `Arrow` / `Home` / `End` navigation plus `Enter` to move, and block continuous keyboard panning while the picker is open.
 
