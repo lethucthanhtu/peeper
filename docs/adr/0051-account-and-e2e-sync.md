@@ -287,8 +287,12 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   one.
 - **Adoption rules.** A device takes a wrapped bundle only if its epoch is newer than the one it
   holds (an older one is `Rollback`), the header epoch equals the bundle epoch, the sender is the
-  account key `A` it pinned (or, for a new device, the approver it pinned), and the new keyring
-  is a superset of the one it holds: every key id it has must be there with the same bytes.
+  account key `A` it pinned (or, for a new device, the approver it pinned and the user
+  confirmed), and the new keyring is a superset of the one it holds: every key id it has must be
+  there with the same bytes. A device that lost its keyring copy (signed out) takes a newer epoch
+  only from itself, from the pinned `A` or from the confirmed approver; whoever signed the pinned
+  bundle may only deliver that same bundle again. So a device that has moved past a rotation never
+  takes a bundle signed by the account key that rotation replaced.
 - **Adding a device.** A pairing exchange with commitments, so neither side can grind the code:
   1. The new device posts its public key and `SHA-256("peeper-pair/v2 commit" || n_new)` for a
      fresh 128-bit nonce `n_new`.
@@ -298,11 +302,18 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   4. Both show a 16-character code (`XXXX-XXXX-XXXX-XXXX`, 80 bits) of
      `SHA-256("peeper-pair/v2" || old public || new public || n_new || n_old)`. Before step 3
      nothing is shown (the app says it waits for the other device, with **Check again**).
-  5. The user approves only if the codes match. The approver wraps the bundle for the new device
-     in mode 1 with its own device key. The new device accepts a wrap only from the approver it
-     pinned.
+  5. The user compares the codes on both devices. On the old device **Approve** wraps the bundle
+     for the new device in mode 1 with its own device key. On the new device **Codes match**
+     (`confirm_pairing`) saves `sync/pair-confirmed`, which binds the pinned approver key, its
+     nonce and `n_new`; a later answer with another key or nonce does not carry it over. The new
+     device accepts a wrap only from the approver it pinned, and only after this confirmation,
+     in either order.
   A server in the middle has to fix its keys and nonce before it sees the other side's nonce, so
-  it gets one guess per attempt at 2^-80.
+  it gets one guess per attempt at 2^-80. Without step 5 on the new device, a server could answer
+  first with its own key and then send a wrap signed by it (trust on first use); the confirmation
+  closes that, because the server's code does not match the one the real old device shows (or
+  the old device shows none at all). Approving a request whose device id is already listed is
+  refused (`DeviceExists`), so an approval cannot replace a device's key.
 - **Recovery code.** Shown once at first setup (120 random bits, 24 Crockford base32
   characters in groups). The user must click **I saved it** before the first sync runs. The
   code is a second recipient: Argon2id (m = 64 MiB, t = 3, p = 4, random salt, parameters stored
@@ -316,8 +327,11 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   came first the directory answers `Conflict` and nothing changes, so a failed removal leaves no
   mixed state and can simply be retried.
 - **Removing a device.** Rotates the keyring (a new current key) and `A`, re-wraps the bundle for
-  every device that stays and for the recovery recipient (signed by the old `A`), and deletes the
-  removed device's wrap and listing, in one commit.
+  every device that stays (signed by the old `A`), makes a new recovery code with a new recipient
+  and authentication key, and deletes the removed device's wrap and listing, in one commit. The
+  app shows the new recovery code once, like **New recovery code**; the old code stops working,
+  so the removed device, which knew the old recovery authentication key, cannot forge a recovery
+  wrap.
   The last device cannot be removed; the user signs out instead.
 - **Sign-out** deletes this PC's keyring copy. The device key and id stay, so signing in again
   on a PC that is still listed unwraps its keyring again without a new approval. Removing the
@@ -348,8 +362,14 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   recovery code to show once, or waiting for approval (with the code once both sides have
   exchanged nonces). Settings shows the recovery code, the approval code with **Check again** and
   an **Unlock** field for the recovery code, pending requests with **Approve** and **Deny**
-  (Approve stays off until the code exists), the device list with **Remove** (asks first, Cancel
-  focused) and **New recovery code** (asks first).
+  (Approve stays off until the code exists), **Codes match** on the new device next to its code
+  (keyboard and screen reader reachable; the button description names the code), the device list
+  with **Remove** (asks first, Cancel focused, then shows the new recovery code) and **New
+  recovery code** (asks first).
+- **Devices changed.** Each device list after the first one is compared with the one before; a
+  device that left or joined shows "Devices changed: X removed" (or added) above the list, with a
+  polite live region, until the user presses **Got it**. A removal the user did not make points to
+  the fork risk below.
 - `SecretStoreKeys::load` tells "nothing saved" from "store failed"; a failure stops the key step
   and never starts a first setup. Copying the recovery code uses the clipboard helper that keeps
   it out of clipboard history; if that fails the app shows an error and does not fall back to a
@@ -364,13 +384,17 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
 - **The directory controls the device list.** Rotation wraps go to the devices the directory
   lists. It can leave a device out (that device stays at the old epoch and needs a new approval)
   but cannot add a key the user did not approve, because adding goes through the pairing code.
-- **A removed device colluding with the server.** Until the other devices have adopted the
-  rotation, a removed device still holds `A` and could sign a bundle for devices that have not yet
-  moved on. The superset rule stops it from dropping or changing keys; it could add a key it
-  knows. Devices adopt on every sync round, so the window is short.
-- **The recovery authentication key is known to every device** until **New recovery code**
-  rotates it. A removed device could therefore make a recovery wrap until then; removal does not
-  rotate it on its own. Rotate the recovery code after removing a lost device.
+- **A removed device colluding with the server (fork, accepted residual risk).** A removed
+  device still holds the old `A`. If the server withholds the real rotation from a device that has
+  not fetched it yet, the removed device can sign a higher-epoch bundle for it (a superset of what
+  it holds, plus a key the removed device knows), and that device would follow the fork. The
+  superset rule stops it from dropping or changing keys. Once a device has adopted the real
+  rotation it refuses anything signed by the old `A`, also after signing out. Devices adopt on
+  every sync round, so the window is short, and the **Devices changed** notice shows a removal
+  the user did not make. Closing it fully would need a transparency log or an out-of-band check of
+  the epoch, which is out of scope for P1.
+- **The recovery authentication key** is known to every device until it is rotated. Removing a
+  device and **New recovery code** both rotate it.
 - **Lost pin.** A device whose secret store was wiped trusts the first approver or recovery again.
   A device signed out across two rotations needs a new approval.
 - **The recovery code is shown once.** If the app closes before **I saved it**, the code is
