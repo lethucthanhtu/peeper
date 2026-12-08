@@ -70,7 +70,7 @@ Every way to land on the CPU has a typed reason (`CpuReason`). Each tile reports
 - The id is stable across boots: lowercase hex `vendor-device-subsys-revision` (for example `10de-2484-146b1458-a1`), plus `#n` for the n-th identical card (n >= 1). It has no LUID.
 - If the saved id is not present, Peeper uses the default adapter and the status line says "Chosen GPU not found, using <name>". The saved value is kept, so the choice applies again when the card returns.
 - Adapters are enumerated once at startup with DXGI, hardware only (WARP and software adapters are skipped), off the UI thread, and delivered to `AppState` by a message. Enumeration creates no device, so it holds no GPU memory.
-- A mode or adapter change restarts the running tiles so it takes effect at once, which also ends a recording in progress. An adapter change recreates the process-wide `DeviceManager` on the new adapter.
+- A mode or adapter change restarts the running tiles so it takes effect at once. A tile that is recording or talking is skipped (its next open takes the new decoder), and a restarted tile keeps the password typed for the session. An adapter change recreates the process-wide `DeviceManager` on the new adapter.
 
 ### On-disk encoding
 

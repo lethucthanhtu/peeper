@@ -1153,7 +1153,8 @@ supported by this GPU". Press `F3` over the grid to see the decoder of each tile
 overlay: the card name when it uses the GPU, or **CPU** and the reason.
 
 Changing **Decoding** or **Decoding GPU** restarts the live pictures so the change applies at
-once. This also stops a recording that is in progress.
+once. A camera that is recording or talking keeps its decoder until its picture opens again,
+so the recording is not cut.
 
 ## About and updates
 

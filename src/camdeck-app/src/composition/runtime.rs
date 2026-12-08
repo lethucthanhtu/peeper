@@ -477,14 +477,23 @@ impl Runtime {
         self.gpu.clone()
     }
 
-    /// Applies a changed decode mode or adapter now: stops every running tile, then starts
+    /// Applies a changed decode mode or adapter now: stops the running tiles, then starts
     /// them again so each opens on the new decoder (the device is recreated on a new adapter).
+    /// A tile that is recording or talking is left alone (its next open takes the new
+    /// decoder), and a restart keeps the password typed for this session.
     pub fn restart_tiles(&mut self, state: &AppState) {
-        let ids: Vec<camdeck_core::ids::DeviceId> = self.tiles.handles.keys().cloned().collect();
-        for id in &ids {
-            self.tiles.stop(id);
-        }
+        let talking = self.tiles.talk.as_ref().map(|(id, _)| id.clone());
+        let ids = restartable_tiles(
+            self.tiles.handles.keys(),
+            &state.recordings,
+            talking.as_ref(),
+        );
         for id in ids {
+            let secret = self.tiles.ephemeral.get(&id).cloned();
+            self.tiles.stop(&id);
+            if let Some(secret) = secret {
+                self.tiles.ephemeral.insert(id.clone(), secret);
+            }
             start_tile(state, self, id);
         }
     }
@@ -932,5 +941,46 @@ mod tests {
             SHUTDOWN_TIMEOUT,
             "bounded by one overall timeout"
         );
+    }
+}
+
+/// The running tiles a decoder change may restart now, in a stable order: not the ones that
+/// are recording (a restart would end the clip) and not the one that is talking.
+fn restartable_tiles<'a>(
+    running: impl Iterator<Item = &'a camdeck_core::ids::DeviceId>,
+    recording: &HashMap<camdeck_core::ids::DeviceId, std::time::Instant>,
+    talking: Option<&camdeck_core::ids::DeviceId>,
+) -> Vec<camdeck_core::ids::DeviceId> {
+    let mut ids: Vec<_> = running
+        .filter(|id| !recording.contains_key(*id) && talking != Some(*id))
+        .cloned()
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+    use camdeck_core::ids::DeviceId;
+
+    fn id(s: &str) -> DeviceId {
+        DeviceId::from(s)
+    }
+
+    #[test]
+    fn a_decoder_change_skips_recording_and_talking_tiles() {
+        let running = [id("a"), id("b"), id("c"), id("d")];
+        let recording = HashMap::from([(id("b"), std::time::Instant::now())]);
+        let talking = id("c");
+        let ids = restartable_tiles(running.iter(), &recording, Some(&talking));
+        assert_eq!(ids, vec![id("a"), id("d")]);
+    }
+
+    #[test]
+    fn with_nothing_recording_every_tile_restarts() {
+        let running = [id("b"), id("a")];
+        let ids = restartable_tiles(running.iter(), &HashMap::new(), None);
+        assert_eq!(ids, vec![id("a"), id("b")]);
     }
 }
