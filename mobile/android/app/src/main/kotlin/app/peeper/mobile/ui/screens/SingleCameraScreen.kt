@@ -274,11 +274,12 @@ private fun OverlayPill(text: String, modifier: Modifier = Modifier, quiet: Bool
     Box(modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
         Text(
             text,
-            color = Color.White.copy(alpha = if (quiet) 0.7f else 0.95f),
+            // Over a white picture the 0.7 scrim keeps even the quiet text above 4.5:1.
+            color = Color.White.copy(alpha = if (quiet) 0.85f else 0.95f),
             fontSize = 12.sp,
             modifier = Modifier
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.5f))
+                .background(Color.Black.copy(alpha = 0.7f))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
