@@ -25,6 +25,9 @@ const LIST_KEYS: [&str; 3] = ["presetList", "presets", "data"];
 /// The legacy v1 form carries `clientType` as a field; 3 is what the other calls send as a
 /// header. `clientVersion` is empty there too.
 const CLIENT_TYPE: &str = "3";
+/// Longest preset name kept, in characters. The EZVIZ app allows far shorter names; this only
+/// bounds what a misbehaving reply can push into the UI and logs.
+pub(crate) const NAME_MAX_CHARS: usize = 64;
 
 impl HttpApi {
     /// `POST /api/device/preset/list`, form `sessionId, channelNo, subSerial, clientType,
@@ -194,10 +197,23 @@ fn parse_item(v: &Value) -> Option<CloudPreset> {
     let name = obj
         .get("name")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_string();
+        .map(sanitize_name)
+        .unwrap_or_default();
     Some(CloudPreset { index, name })
+}
+
+/// Makes a vendor name safe to show and log: control characters and bidi overrides are
+/// dropped, the ends trimmed, and the result capped at [`NAME_MAX_CHARS`] characters.
+fn sanitize_name(raw: &str) -> String {
+    let clean: String = raw.chars().filter(|c| !is_unsafe_char(*c)).collect();
+    let capped: String = clean.trim().chars().take(NAME_MAX_CHARS).collect();
+    capped.trim_end().to_string()
+}
+
+/// Control characters and the bidi embedding/override/isolate marks (they can reorder what
+/// a label appears to say).
+fn is_unsafe_char(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 #[cfg(test)]
@@ -218,5 +234,70 @@ mod tests {
         ]});
         let got = parse_presets(&body);
         assert_eq!(got.iter().map(|p| p.index).collect::<Vec<_>>(), vec![2, 10]);
+    }
+
+    #[test]
+    fn the_live_reply_shape_is_read() {
+        // Synthetic copy of the shape seen live (2026-12-08): the array sits directly under
+        // `data`, with extra fields that are dropped.
+        let body = json!({"resultCode": "0", "resultDes": "ok", "data": [
+            {"channelNo": 1, "index": 2, "name": "Gate", "picUrl": "https://x.invalid/p.jpg",
+             "subSerial": "TEST00000"},
+            {"channelNo": 1, "index": 1, "name": "Phòng khách", "picUrl": "", "subSerial": "TEST00000"}
+        ]});
+        let got = parse_presets(&body);
+        assert_eq!(
+            got,
+            vec![
+                CloudPreset {
+                    index: 1,
+                    name: "Phòng khách".into()
+                },
+                CloudPreset {
+                    index: 2,
+                    name: "Gate".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_list_gives_no_presets() {
+        assert!(parse_presets(&json!({"resultCode": "0", "data": []})).is_empty());
+        assert!(parse_presets(&json!({"resultCode": "0"})).is_empty());
+    }
+
+    #[test]
+    fn a_missing_name_is_empty_and_a_missing_index_is_skipped() {
+        let body =
+            json!({"data": [{"index": 3}, {"name": "No index"}, {"index": -1, "name": "x"}]});
+        assert_eq!(
+            parse_presets(&body),
+            vec![CloudPreset {
+                index: 3,
+                name: String::new()
+            }]
+        );
+    }
+
+    #[test]
+    fn control_characters_are_stripped_from_names() {
+        let body =
+            json!({"data": [{"index": 1, "name": " Gate\u{1b}[31m\nnorth\u{7f}\u{202e}\t "}]});
+        assert_eq!(parse_presets(&body)[0].name, "Gate[31mnorth");
+    }
+
+    #[test]
+    fn long_names_are_capped_by_characters() {
+        let long = "ạ".repeat(NAME_MAX_CHARS + 10);
+        let body = json!({"data": [{"index": 1, "name": long}]});
+        let name = &parse_presets(&body)[0].name;
+        assert_eq!(name.chars().count(), NAME_MAX_CHARS);
+    }
+
+    #[test]
+    fn a_name_of_only_control_characters_is_empty() {
+        let body = json!({"data": [{"index": 1, "name": "\u{0}\u{8}"}]});
+        assert_eq!(parse_presets(&body)[0].name, "");
     }
 }
