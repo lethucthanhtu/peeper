@@ -468,7 +468,10 @@ impl Runtime {
             return None;
         }
         if self.gpu.is_none() || self.gpu_adapter.as_deref() != adapter {
-            // Called on the UI thread; DeviceManager::new needs a runtime context.
+            // Runs on the UI thread: DeviceManager::new calls D3D11CreateDevice synchronously
+            // (tens of ms). It stays here on purpose: it happens only on the first GPU tile and
+            // on an adapter change, and start_tile needs the device before it can spawn the
+            // runner. A failed create does not block: recovery runs as a task on the runtime.
             let _enter = self.handle.enter();
             let factory = D3d11Factory::new().with_adapter(adapter.map(str::to_owned));
             self.gpu = Some(DeviceManager::new(Arc::new(factory)));
@@ -479,8 +482,9 @@ impl Runtime {
 
     /// Applies a changed decode mode or adapter now: stops the running tiles, then starts
     /// them again so each opens on the new decoder (the device is recreated on a new adapter).
-    /// A tile that is recording or talking is left alone (its next open takes the new
-    /// decoder), and a restart keeps the password typed for this session.
+    /// A tile that is recording or talking is not restarted: it keeps its runner, and with it
+    /// the old decoder and the old `DeviceManager`, until that tile stops or reopens. A
+    /// restart keeps the password typed for this session.
     pub fn restart_tiles(&mut self, state: &AppState) {
         let talking = self.tiles.talk.as_ref().map(|(id, _)| id.clone());
         let ids = restartable_tiles(
@@ -942,6 +946,12 @@ mod tests {
 
 /// The running tiles a decoder change may restart now, in a stable order: not the ones that
 /// are recording (a restart would end the clip) and not the one that is talking.
+///
+/// `recording` is `AppState::recordings`. It covers every recording: the record button, the
+/// fullscreen button, the action dispatcher and MCP all send `Msg::ToggleRecord`, the only
+/// caller of `TileHandle::start_recording` is `Effect::StartRecording`, and its
+/// `RecordEvent::Started` inserts the id (`Saved`/`Failed` remove it). There is no separate
+/// alarm or clip recorder.
 fn restartable_tiles<'a>(
     running: impl Iterator<Item = &'a camdeck_core::ids::DeviceId>,
     recording: &HashMap<camdeck_core::ids::DeviceId, std::time::Instant>,

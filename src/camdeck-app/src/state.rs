@@ -973,8 +973,9 @@ pub enum Effect {
     WriteImportDone(ImportDone),
     StartTile(DeviceId),
     /// The decode mode or adapter changed: recreate the GPU device when the adapter changed and
-    /// reopen every running tile so the choice takes effect now. Stops a recording in progress,
-    /// like any tile restart.
+    /// reopen the running tiles so the choice takes effect now. A tile that is recording or
+    /// talking is skipped and keeps its old decoder until it stops or reopens; a session-typed
+    /// password survives the reopen.
     ApplyDecoder,
     StopTile(DeviceId),
     /// Fetch the PTZ presets of a device that just went live.
