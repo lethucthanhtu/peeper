@@ -316,51 +316,25 @@ pub fn compute_map_layout(
     let avail_w = (MAP_WORLD_W - 2.0 * MAP_PAD).max(MAP_MIN_AREA_W);
     let avail_h = (area_bottom - area_top).max(MAP_MIN_AREA_H);
 
-    // Pre-collect sanitized saved rects so auto-placed areas avoid overlapping them when possible.
+    // Pre-collect sanitized saved rects so auto-placed areas never overlap them.
     let fixed_rects: Vec<MapRect> = areas
         .iter()
         .filter_map(|a| a.saved_rect.and_then(MapRect::sanitize))
         .collect();
+    let auto_count = areas.len().saturating_sub(fixed_rects.len());
+    let auto_slots = place_auto_areas(
+        areas.len(),
+        auto_count,
+        MAP_PAD,
+        area_top,
+        avail_w,
+        avail_h,
+        &fixed_rects,
+    );
 
-    let n = areas.len();
-    let cols = match n {
-        0..=1 => 1,
-        2..=4 => 2,
-        5..=9 => 3,
-        _ => (n as f32).sqrt().ceil() as usize,
-    };
-    let rows = n.max(1).div_ceil(cols);
-
-    let cell_w = ((avail_w - MAP_AREA_GAP * cols.saturating_sub(1) as f32) / cols as f32)
-        .max(MAP_MIN_AREA_W);
-    let cell_h = ((avail_h - MAP_AREA_GAP * rows.saturating_sub(1) as f32) / rows as f32)
-        .max(MAP_MIN_AREA_H);
-
-    let grid_slot = |slot: usize| -> MapRect {
-        let col = slot % cols;
-        let row = (slot / cols) % rows;
-        let x = MAP_PAD + col as f32 * (cell_w + MAP_AREA_GAP);
-        let y = area_top + row as f32 * (cell_h + MAP_AREA_GAP);
-        MapRect {
-            x,
-            y,
-            w: cell_w,
-            h: cell_h,
-        }
-        .sanitize()
-        .unwrap_or(MapRect {
-            x: MAP_PAD,
-            y: area_top,
-            w: MAP_MIN_AREA_W,
-            h: MAP_MIN_AREA_H,
-        })
-    };
-
-    let total_slots = cols * rows;
-    let mut used_slots = vec![false; total_slots];
-    let mut resolved_areas = Vec::with_capacity(n);
-
-    for (idx, area) in areas.iter().enumerate() {
+    let mut auto_iter = auto_slots.into_iter();
+    let mut resolved_areas = Vec::with_capacity(areas.len());
+    for area in areas {
         if let Some(saved) = area.saved_rect.and_then(MapRect::sanitize) {
             resolved_areas.push(ResolvedAreaRect {
                 id: area.id.to_owned(),
@@ -368,20 +342,15 @@ pub fn compute_map_layout(
                 is_custom: true,
             });
         } else {
-            // Pick the first free grid slot that does not overlap any saved area; fall back to
-            // the first unused slot, or deterministic index slot.
-            let slot = (0..total_slots)
-                .find(|&s| {
-                    !used_slots[s] && !fixed_rects.iter().any(|fixed| fixed.overlaps(grid_slot(s)))
-                })
-                .or_else(|| (0..total_slots).find(|&s| !used_slots[s]))
-                .unwrap_or(idx % total_slots.max(1));
-            if slot < used_slots.len() {
-                used_slots[slot] = true;
-            }
+            let rect = auto_iter.next().unwrap_or(MapRect {
+                x: MAP_PAD,
+                y: area_top,
+                w: MAP_MIN_AREA_W,
+                h: MAP_MIN_AREA_H,
+            });
             resolved_areas.push(ResolvedAreaRect {
                 id: area.id.to_owned(),
-                rect: grid_slot(slot),
+                rect,
                 is_custom: false,
             });
         }
@@ -498,6 +467,185 @@ pub fn compute_map_layout(
         cameras: resolved_cameras,
         unassigned_band,
     }
+}
+
+/// Deterministically places `auto_count` unpositioned areas inside `[left..left+avail_w]` x
+/// `[top..top+avail_h]` without overlapping any `fixed_rects` or each other.
+///
+/// Grows the grid past the initial `(cols, rows)` when there are >9 areas or when saved areas
+/// block baseline grid cells, and falls back to a deterministic free-space scan if saved areas
+/// create an irregular L-shaped region.
+fn place_auto_areas(
+    total_areas: usize,
+    auto_count: usize,
+    left: f32,
+    top: f32,
+    avail_w: f32,
+    avail_h: f32,
+    fixed_rects: &[MapRect],
+) -> Vec<MapRect> {
+    if auto_count == 0 {
+        return Vec::new();
+    }
+
+    let base_cols = match total_areas {
+        0..=1 => 1,
+        2..=4 => 2,
+        5..=9 => 3,
+        _ => (total_areas as f32).sqrt().ceil() as usize,
+    };
+    let base_rows = total_areas.max(1).div_ceil(base_cols);
+
+    // Try progressively larger grids while keeping cells >= MIN_AREA when possible, then allow
+    // tighter cells if an extreme number of areas exceeds the nominal minimum-size capacity.
+    for enforce_min in [true, false] {
+        let min_gap = if enforce_min { 8.0 } else { 4.0 };
+        let max_cols = if enforce_min {
+            ((avail_w + min_gap) / (MAP_MIN_AREA_W + min_gap)).floor() as usize
+        } else {
+            (auto_count + fixed_rects.len()).max(base_cols)
+        }
+        .max(1);
+        let max_rows = if enforce_min {
+            ((avail_h + min_gap) / (MAP_MIN_AREA_H + min_gap)).floor() as usize
+        } else {
+            (auto_count + fixed_rects.len()).max(base_rows)
+        }
+        .max(1);
+
+        let mut candidates: Vec<(usize, usize)> = Vec::new();
+        for rows in 1..=max_rows {
+            for cols in 1..=max_cols {
+                if cols * rows >= auto_count {
+                    candidates.push((cols, rows));
+                }
+            }
+        }
+        // Prefer the baseline (base_cols, base_rows) first, then smallest total slot count and
+        // aspect ratio closest to the canvas (~1.5:1) so layouts stay balanced and deterministic.
+        candidates.sort_by_key(|&(c, r)| {
+            let is_base = usize::from(!(c == base_cols && r == base_rows));
+            let aspect_penalty = (c as i32 * 2 - r as i32 * 3).unsigned_abs() as usize;
+            (is_base, c * r, aspect_penalty, c)
+        });
+
+        for (cols, rows) in candidates {
+            let free = free_grid_slots(
+                cols,
+                rows,
+                left,
+                top,
+                avail_w,
+                avail_h,
+                min_gap,
+                enforce_min,
+                fixed_rects,
+            );
+            if free.len() >= auto_count {
+                return free.into_iter().take(auto_count).collect();
+            }
+        }
+    }
+
+    // Fallback for heavily fragmented canvases (e.g. oversized saved areas leaving irregular gaps):
+    // greedily scan free rects on a fine deterministic grid without overlapping any placed rect.
+    let mut placed: Vec<MapRect> = fixed_rects.to_vec();
+    let mut out = Vec::with_capacity(auto_count);
+    let step = 12.0;
+    let sizes = [
+        (MAP_MIN_AREA_W, MAP_MIN_AREA_H),
+        (120.0, 88.0),
+        (96.0, 72.0),
+        (64.0, 48.0),
+    ];
+    for _ in 0..auto_count {
+        let mut chosen = None;
+        'sizes: for (w, h) in sizes {
+            let max_x = left + (avail_w - w).max(0.0);
+            let max_y = top + (avail_h - h).max(0.0);
+            let mut y = top;
+            while y <= max_y + 0.5 {
+                let mut x = left;
+                while x <= max_x + 0.5 {
+                    let cand = MapRect { x, y, w, h };
+                    if !placed.iter().any(|p| p.overlaps(cand)) {
+                        chosen = Some(cand);
+                        break 'sizes;
+                    }
+                    x += step;
+                }
+                y += step;
+            }
+        }
+        let rect = chosen.unwrap_or(MapRect {
+            x: left,
+            y: top,
+            w: MAP_MIN_AREA_W,
+            h: MAP_MIN_AREA_H,
+        });
+        placed.push(rect);
+        out.push(rect);
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn free_grid_slots(
+    cols: usize,
+    rows: usize,
+    left: f32,
+    top: f32,
+    avail_w: f32,
+    avail_h: f32,
+    min_gap: f32,
+    enforce_min: bool,
+    fixed_rects: &[MapRect],
+) -> Vec<MapRect> {
+    let gap_x = if cols > 1 {
+        let max_fit_gap = (avail_w - cols as f32 * MAP_MIN_AREA_W) / (cols - 1) as f32;
+        if max_fit_gap >= MAP_AREA_GAP {
+            MAP_AREA_GAP
+        } else {
+            max_fit_gap.clamp(min_gap, MAP_AREA_GAP)
+        }
+    } else {
+        0.0
+    };
+    let gap_y = if rows > 1 {
+        let max_fit_gap = (avail_h - rows as f32 * MAP_MIN_AREA_H) / (rows - 1) as f32;
+        if max_fit_gap >= MAP_AREA_GAP {
+            MAP_AREA_GAP
+        } else {
+            max_fit_gap.clamp(min_gap, MAP_AREA_GAP)
+        }
+    } else {
+        0.0
+    };
+
+    let cell_w = (avail_w - gap_x * cols.saturating_sub(1) as f32) / cols as f32;
+    let cell_h = (avail_h - gap_y * rows.saturating_sub(1) as f32) / rows as f32;
+    if cell_w <= 0.0 || cell_h <= 0.0 {
+        return Vec::new();
+    }
+    if enforce_min && (cell_w + 0.01 < MAP_MIN_AREA_W || cell_h + 0.01 < MAP_MIN_AREA_H) {
+        return Vec::new();
+    }
+
+    let mut free = Vec::with_capacity(cols * rows);
+    for row in 0..rows {
+        for col in 0..cols {
+            let rect = MapRect {
+                x: left + col as f32 * (cell_w + gap_x),
+                y: top + row as f32 * (cell_h + gap_y),
+                w: cell_w,
+                h: cell_h,
+            };
+            if !fixed_rects.iter().any(|fixed| fixed.overlaps(rect)) {
+                free.push(rect);
+            }
+        }
+    }
+    free
 }
 
 /// Returns the topmost area ID containing `point`, if any.
@@ -1559,5 +1707,118 @@ mod tests {
         let resized = custom_rect.resize(40.0, 50.0);
         assert_eq!(resized.w, MAP_MIN_AREA_W);
         assert_eq!(resized.h, MAP_MIN_AREA_H);
+    }
+
+    #[test]
+    fn map_layout_places_twelve_areas_without_overlap() {
+        let ids: Vec<String> = (1..=12).map(|i| format!("area:{i}")).collect();
+        let cams: Vec<Vec<DeviceId>> = (1..=12)
+            .map(|i| vec![DeviceId::new(format!("lan:c{i}"))])
+            .collect();
+        let inputs: Vec<AreaLayoutInput<'_>> = ids
+            .iter()
+            .zip(&cams)
+            .map(|(id, c)| AreaLayoutInput {
+                id: id.as_str(),
+                cameras: c.as_slice(),
+                saved_rect: None,
+            })
+            .collect();
+        let unassigned = [DeviceId::new("lan:u1")];
+        let saved = BTreeMap::new();
+
+        for unass in [&[][..], &unassigned[..]] {
+            let layout = compute_map_layout(&inputs, unass, &saved);
+            assert_eq!(layout.areas.len(), 12);
+            for (i, a) in layout.areas.iter().enumerate() {
+                assert!(
+                    a.rect.x >= 0.0
+                        && a.rect.y >= 0.0
+                        && a.rect.right() <= MAP_WORLD_W + 0.1
+                        && a.rect.bottom() <= MAP_WORLD_H + 0.1,
+                    "area {i} out of bounds: {:?}",
+                    a.rect
+                );
+                for (j, b) in layout.areas.iter().enumerate().skip(i + 1) {
+                    assert!(
+                        !a.rect.overlaps(b.rect),
+                        "areas {i} ({:?}) and {j} ({:?}) overlap",
+                        a.rect,
+                        b.rect
+                    );
+                }
+                if let Some(band) = layout.unassigned_band {
+                    assert!(
+                        !a.rect.overlaps(band),
+                        "area {i} ({:?}) overlaps unassigned band ({band:?})",
+                        a.rect
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn map_layout_places_mixed_saved_and_auto_areas_without_overlap() {
+        // Two saved areas positioned awkwardly across baseline grid cells + 4 auto areas.
+        let saved_a = MapRect {
+            x: 180.0,
+            y: 60.0,
+            w: 240.0,
+            h: 180.0,
+        };
+        let saved_b = MapRect {
+            x: 450.0,
+            y: 200.0,
+            w: 260.0,
+            h: 190.0,
+        };
+        let inputs = [
+            AreaLayoutInput {
+                id: "area:saved-a",
+                cameras: &[],
+                saved_rect: Some(saved_a),
+            },
+            AreaLayoutInput {
+                id: "area:saved-b",
+                cameras: &[],
+                saved_rect: Some(saved_b),
+            },
+            AreaLayoutInput {
+                id: "area:auto-1",
+                cameras: &[],
+                saved_rect: None,
+            },
+            AreaLayoutInput {
+                id: "area:auto-2",
+                cameras: &[],
+                saved_rect: None,
+            },
+            AreaLayoutInput {
+                id: "area:auto-3",
+                cameras: &[],
+                saved_rect: None,
+            },
+            AreaLayoutInput {
+                id: "area:auto-4",
+                cameras: &[],
+                saved_rect: None,
+            },
+        ];
+
+        let layout = compute_map_layout(&inputs, &[], &BTreeMap::new());
+        assert_eq!(layout.areas.len(), 6);
+        assert_eq!(layout.areas[0].rect, saved_a);
+        assert_eq!(layout.areas[1].rect, saved_b);
+        for (i, a) in layout.areas.iter().enumerate() {
+            for (j, b) in layout.areas.iter().enumerate().skip(i + 1) {
+                assert!(
+                    !a.rect.overlaps(b.rect),
+                    "mixed layout areas {i} ({:?}) and {j} ({:?}) overlap",
+                    a.rect,
+                    b.rect
+                );
+            }
+        }
     }
 }
