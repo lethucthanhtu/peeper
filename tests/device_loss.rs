@@ -91,7 +91,7 @@ mod fault {
 
     #[test]
     fn device_lost_recovers_live_within_5s() {
-        match D3d11Device::create() {
+        match D3d11Device::create(None) {
             Ok(d) if !d.adapter().is_software() => {}
             Ok(_) => {
                 println!("SKIPPED: software D3D11 adapter only");
