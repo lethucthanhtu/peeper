@@ -1558,6 +1558,14 @@ impl AppState {
         }
     }
 
+    /// Whether the observer can confirm an arrival at `preset`: its position is stored. Without
+    /// one the observer never reports the preset, so waiting for it would stall detection.
+    fn observable_preset(&self, id: &DeviceId, preset: &PresetId) -> bool {
+        self.presets
+            .get(id)
+            .is_some_and(|l| l.iter().any(|p| &p.id == preset && p.position.is_some()))
+    }
+
     /// Records that camera `id` moved, to `preset` or (with `None`) somewhere unknown.
     fn note_move(&mut self, id: &DeviceId, preset: Option<PresetId>) {
         self.travelling.remove(id);
@@ -2796,7 +2804,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             match &cmd {
                 PtzCmd::Goto(p) => {
                     state.note_move(&id, Some(p.clone()));
-                    if state.ptz_observing.contains(&id) {
+                    if state.ptz_observing.contains(&id) && state.observable_preset(&id, p) {
                         state.travelling.insert(id.clone());
                     }
                     let moves = state.ptz_moves.get(&id).copied().unwrap_or(0);
@@ -4291,7 +4299,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state
                     .ptz_activity
                     .insert(due.device.clone(), Instant::now());
-                if state.ptz_observing.contains(&due.device) {
+                if state.ptz_observing.contains(&due.device)
+                    && state.observable_preset(&due.device, &PresetId::new(due.preset.to_string()))
+                {
                     state.travelling.insert(due.device.clone());
                 }
                 fx.push(Effect::ScheduledGotoPreset {
@@ -8157,6 +8167,22 @@ mod tests {
         assert_eq!(st.active_preset.get(&id), Some(&p1));
     }
 
+    /// Gives preset `p` stored coordinates, so the observer can confirm an arrival there.
+    fn give_position(st: &mut AppState, id: &DeviceId, p: &PresetId) {
+        st.presets.insert(
+            id.clone(),
+            vec![Preset {
+                id: p.clone(),
+                name: p.as_str().to_owned(),
+                position: Some(camdeck_core::traits::PtzPosition {
+                    pan: 0.1,
+                    tilt: 0.0,
+                    zoom: None,
+                }),
+            }],
+        );
+    }
+
     /// Moves the camera's last own move into the past, beyond any settle window.
     fn age_own_move(st: &mut AppState, id: &DeviceId, by: Duration) {
         let at = Instant::now()
@@ -8168,10 +8194,29 @@ mod tests {
     /// Owner bug (2026-12-08): the new preset's area must not be applied while the camera is
     /// still turning, and must be applied as soon as it is seen on the preset.
     #[test]
+    fn a_preset_without_coordinates_never_holds_detection_back() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        st.presets.insert(
+            id.clone(),
+            vec![Preset {
+                id: p1.clone(),
+                name: "1".into(),
+                position: None,
+            }],
+        );
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1)));
+        assert!(!st.detect_view(&id).travelling);
+    }
+
+    #[test]
     fn detection_waits_while_a_polled_camera_travels_and_resumes_on_arrival() {
         let id = DeviceId::lan("cam-1");
         let mut st = state_with(&id);
         let p1 = PresetId::new("1");
+        give_position(&mut st, &id, &p1);
         set_area(&mut st, &id, &p1);
         update(&mut st, Msg::PtzObserverActive(id.clone(), true));
         update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
@@ -8201,6 +8246,7 @@ mod tests {
         let id = DeviceId::lan("cam-1");
         let mut st = state_with(&id);
         let p1 = PresetId::new("1");
+        give_position(&mut st, &id, &p1);
         update(&mut st, Msg::PtzObserverActive(id.clone(), true));
         update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
         age_own_move(&mut st, &id, OWN_MOVE_WINDOW + Duration::from_secs(1));
