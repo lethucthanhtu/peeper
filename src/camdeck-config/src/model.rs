@@ -677,19 +677,69 @@ impl CameraConfig {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "MediaConfigDisk", into = "MediaConfigDisk")]
 pub struct MediaConfig {
+    /// In memory `Auto | Gpu | Cpu`. On disk `Gpu` is `decode = "auto"` plus
+    /// `decode_force_gpu = true`, so an older build (which knows only `auto` and `cpu`)
+    /// still reads the file (see [`MediaConfigDisk`]).
     pub decode: DecodeMode,
     /// The GPU that decodes (and `Auto`/`Gpu` use): a stable id from `camdeck-media`'s
     /// `adapter_id`. `None` = the system default (the first hardware adapter). Absent in
     /// older files: `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decode_adapter: Option<String>,
     /// Half duplex: mute the talking tile's live audio while talk is on (ADR-0017). Default
     /// `false`: the talking tile plays its live audio (full duplex, ADR-0054).
     pub mute_live_while_talking: bool,
     /// Sharper digital zoom (ADR-0053). Absent in older files: `Auto`.
     pub sharper_zoom: SharperZoom,
+}
+
+/// The `[media]` table as written to `config.toml`. A build that predates `DecodeMode::Gpu`
+/// fails on `decode = "gpu"` and would treat the whole file as corrupt, so the file keeps
+/// `decode` at `auto` or `cpu` and stores GPU mode as `decode = "auto"` with
+/// `decode_force_gpu = true`. Older builds only warn about the unknown keys. On read,
+/// `decode = "cpu"` wins over the flag; `decode = "gpu"` is still accepted but never written.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct MediaConfigDisk {
+    decode: DecodeMode,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    decode_force_gpu: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decode_adapter: Option<String>,
+    mute_live_while_talking: bool,
+    sharper_zoom: SharperZoom,
+}
+
+impl From<MediaConfigDisk> for MediaConfig {
+    fn from(d: MediaConfigDisk) -> Self {
+        let decode = match d.decode {
+            DecodeMode::Auto if d.decode_force_gpu => DecodeMode::Gpu,
+            mode => mode,
+        };
+        Self {
+            decode,
+            decode_adapter: d.decode_adapter,
+            mute_live_while_talking: d.mute_live_while_talking,
+            sharper_zoom: d.sharper_zoom,
+        }
+    }
+}
+
+impl From<MediaConfig> for MediaConfigDisk {
+    fn from(m: MediaConfig) -> Self {
+        let (decode, decode_force_gpu) = match m.decode {
+            DecodeMode::Gpu => (DecodeMode::Auto, true),
+            mode => (mode, false),
+        };
+        Self {
+            decode,
+            decode_force_gpu,
+            decode_adapter: m.decode_adapter,
+            mute_live_while_talking: m.mute_live_while_talking,
+            sharper_zoom: m.sharper_zoom,
+        }
+    }
 }
 
 /// Sharper digital zoom (ADR-0053): crop-aware decode, a sharper scaler for the focused
@@ -2101,27 +2151,116 @@ time = "06:00"
 
     #[test]
     fn decode_modes_round_trip_and_old_files_load_unchanged() {
-        for (text, mode) in [
-            ("auto", DecodeMode::Auto),
-            ("gpu", DecodeMode::Gpu),
-            ("cpu", DecodeMode::Cpu),
-        ] {
-            let old: Config = toml::from_str(&format!(
-                "[media]
-decode = \"{text}\"
-"
-            ))
-            .unwrap();
+        // Old files only ever held `auto` or `cpu`; they load as before.
+        for (text, mode) in [("auto", DecodeMode::Auto), ("cpu", DecodeMode::Cpu)] {
+            let old: Config = toml::from_str(&format!("[media]\ndecode = \"{text}\"\n")).unwrap();
             assert_eq!(old.media.decode, mode);
             assert_eq!(old.media.decode_adapter, None);
+        }
+        let none: Config = toml::from_str("[media]\n").unwrap();
+        assert_eq!(none.media.decode, DecodeMode::Auto);
 
+        for mode in [DecodeMode::Auto, DecodeMode::Gpu, DecodeMode::Cpu] {
             let mut cfg = Config::default();
             cfg.media.decode = mode;
             let saved = toml::to_string(&cfg).unwrap();
-            assert!(saved.contains(&format!("decode = \"{text}\"")), "{saved}");
             let back: Config = toml::from_str(&saved).unwrap();
-            assert_eq!(back.media.decode, mode);
+            assert_eq!(back.media.decode, mode, "{saved}");
         }
+    }
+
+    #[test]
+    fn gpu_mode_is_written_as_auto_plus_a_flag_and_never_as_gpu() {
+        let mut cfg = Config::default();
+        cfg.media.decode = DecodeMode::Gpu;
+        let saved = toml::to_string(&cfg).unwrap();
+        assert!(saved.contains("decode = \"auto\""), "{saved}");
+        assert!(saved.contains("decode_force_gpu = true"), "{saved}");
+        assert!(!saved.contains("\"gpu\""), "{saved}");
+
+        // The flag is absent in the other two modes.
+        for mode in [DecodeMode::Auto, DecodeMode::Cpu] {
+            cfg.media.decode = mode;
+            let saved = toml::to_string(&cfg).unwrap();
+            assert!(!saved.contains("decode_force_gpu"), "{saved}");
+        }
+    }
+
+    #[test]
+    fn the_force_flag_only_counts_with_auto_and_a_plain_gpu_value_is_still_read() {
+        let read = |body: &str| -> DecodeMode {
+            toml::from_str::<Config>(&format!("[media]\n{body}"))
+                .unwrap()
+                .media
+                .decode
+        };
+        assert_eq!(read("decode_force_gpu = true\n"), DecodeMode::Gpu);
+        assert_eq!(
+            read("decode = \"auto\"\ndecode_force_gpu = true\n"),
+            DecodeMode::Gpu
+        );
+        assert_eq!(
+            read("decode = \"auto\"\ndecode_force_gpu = false\n"),
+            DecodeMode::Auto
+        );
+        // CPU wins over the flag.
+        assert_eq!(
+            read("decode = \"cpu\"\ndecode_force_gpu = true\n"),
+            DecodeMode::Cpu
+        );
+        // Robustness: a hand-edited `decode = "gpu"` still loads.
+        assert_eq!(read("decode = \"gpu\"\n"), DecodeMode::Gpu);
+    }
+
+    #[test]
+    fn a_gpu_mode_file_still_loads_under_the_previous_schema() {
+        // The schema of the build before `DecodeMode::Gpu`: only `auto | cpu`, and no
+        // `deny_unknown_fields`, so unknown keys are ignored (store.rs only warns about them).
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        #[serde(rename_all = "lowercase")]
+        enum OldDecode {
+            Auto,
+            Cpu,
+        }
+        #[derive(Debug, Deserialize)]
+        #[serde(default)]
+        struct OldMedia {
+            decode: OldDecode,
+            mute_live_while_talking: bool,
+        }
+        impl Default for OldMedia {
+            fn default() -> Self {
+                Self {
+                    decode: OldDecode::Auto,
+                    mute_live_while_talking: false,
+                }
+            }
+        }
+        #[derive(Debug, Default, Deserialize)]
+        #[serde(default)]
+        struct OldConfig {
+            media: OldMedia,
+        }
+
+        // Parse the way store.rs does: text -> toml::Table -> Value -> try_into.
+        let old_load = |text: &str| -> OldConfig {
+            let table: toml::Table = toml::from_str(text).unwrap();
+            toml::Value::Table(table).try_into().unwrap()
+        };
+
+        let mut cfg = Config::default();
+        cfg.media.decode = DecodeMode::Gpu;
+        cfg.media.decode_adapter = Some("10de-2484-146b1458-a1".into());
+        cfg.media.mute_live_while_talking = true;
+        let saved = toml::to_string(&cfg).unwrap();
+        let old = old_load(&saved);
+        assert_eq!(old.media.decode, OldDecode::Auto, "{saved}");
+        assert!(old.media.mute_live_while_talking, "{saved}");
+
+        // CPU stays CPU for the old build.
+        cfg.media.decode = DecodeMode::Cpu;
+        let old = old_load(&toml::to_string(&cfg).unwrap());
+        assert_eq!(old.media.decode, OldDecode::Cpu);
     }
 
     #[test]
