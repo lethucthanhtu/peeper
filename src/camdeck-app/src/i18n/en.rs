@@ -1269,6 +1269,18 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncApprovalWaiting => {
             "Waiting for your other device to see this request. Open Settings > Accounts & bridges there, then press Check again here to get the code."
         }
+        Key::SyncCodesMatch => "Codes match",
+        Key::SyncCodesMatchHint => {
+            "Check that your other device shows exactly this code, then press Codes match. If the codes differ, do not press it."
+        }
+        Key::SyncCodesConfirmed => {
+            "Codes confirmed. Approve this PC on your other device, then press Check again."
+        }
+        Key::SyncDevicesRemoved => {
+            "Devices changed: {names} removed. If you did not do this, check your other devices."
+        }
+        Key::SyncDevicesAdded => "Devices changed: {names} added.",
+        Key::SyncNoticeSeen => "Got it",
         Key::SyncRecoverTitle => "No other device? Use your recovery code",
         Key::SyncRecoverField => "Recovery code",
         Key::SyncRecoverButton => "Unlock",
@@ -1286,7 +1298,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncThisDevice => "{name} (this PC)",
         Key::SyncRemoveDevice => "Remove",
         Key::SyncRemoveAsk => {
-            "Remove {name}? It stops syncing and has to be approved again to come back."
+            "Remove {name}? It stops syncing and has to be approved again to come back. You get a new recovery code and the old one stops working."
         }
         Key::SyncRegenerate => "New recovery code",
         Key::SyncRegenerateHint => {

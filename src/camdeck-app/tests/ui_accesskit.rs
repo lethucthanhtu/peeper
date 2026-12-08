@@ -5856,6 +5856,7 @@ fn a_new_pc_shows_its_approval_code_and_can_unlock_with_the_recovery_code() {
         home.path(),
         KeyOutcome::AwaitingApproval {
             code: Some("ABCD-EFGH".into()),
+            confirmed: false,
         },
     );
     let mut harness = sync_harness(state, home.path(), &rt);
@@ -5888,6 +5889,7 @@ fn a_new_pc_shows_its_approval_code_and_can_unlock_with_the_recovery_code() {
         .sync
         .keys_ready(Ok(KeyOutcome::AwaitingApproval {
             code: Some("ABCD-EFGH".into()),
+            confirmed: false,
         }));
     harness.run();
 
@@ -5973,7 +5975,13 @@ fn a_new_pc_without_a_code_yet_says_it_waits_for_the_other_device() {
     let _restore = setup_english_dark();
     let home = tempfile::tempdir().expect("tempdir");
     let rt = new_runtime();
-    let state = keys_state(home.path(), KeyOutcome::AwaitingApproval { code: None });
+    let state = keys_state(
+        home.path(),
+        KeyOutcome::AwaitingApproval {
+            code: None,
+            confirmed: false,
+        },
+    );
     let harness = sync_harness(state, home.path(), &rt);
 
     let _ = harness.get_by_label(i18n::t(Key::SyncApprovalWaiting));
@@ -5983,7 +5991,115 @@ fn a_new_pc_without_a_code_yet_says_it_waits_for_the_other_device() {
             .is_none(),
         "no code to match yet"
     );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncCodesMatch))
+            .is_none(),
+        "nothing to confirm without a code"
+    );
     let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprovalCheck));
+}
+
+#[test]
+fn a_new_pc_confirms_the_codes_match_by_keyboard_before_it_trusts_the_other_device() {
+    use camdeck_app::sync_flow::{KeyDone, KeyOutcome, KeyPhase};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let state = keys_state(
+        home.path(),
+        KeyOutcome::AwaitingApproval {
+            code: Some("ABCD-EFGH".into()),
+            confirmed: false,
+        },
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let _ = harness.get_by_label(i18n::t(Key::SyncCodesMatchHint));
+    let button = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncCodesMatch));
+    let words = button
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        words.contains("ABCD-EFGH"),
+        "the button says which code it confirms: {words}"
+    );
+    button.focus();
+    harness.run_steps(2);
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(2);
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncKeyAction(ConfirmPairing)"),
+        "{:?}",
+        harness.state().sent
+    );
+    assert!(harness.state().state.sync.key_busy);
+
+    // Confirmed: the button is gone and the page says what is left to do.
+    harness
+        .state_mut()
+        .state
+        .sync
+        .key_done(Ok(KeyDone::PairingConfirmed));
+    harness.run();
+    assert_eq!(
+        harness.state().state.sync.keys,
+        KeyPhase::AwaitingApproval {
+            code: Some("ABCD-EFGH".into()),
+            confirmed: true
+        }
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncCodesMatch))
+            .is_none()
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncCodesConfirmed));
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprovalCheck));
+}
+
+#[test]
+fn a_changed_device_list_is_announced_until_the_user_has_seen_it() {
+    use camdeck_app::sync_flow::{DeviceRow, KeyView};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut state = devices_state(home.path());
+    state.sync.key_view_ready(Ok(KeyView {
+        devices: vec![DeviceRow {
+            id: "d1".into(),
+            name: "desk".into(),
+            this_device: true,
+        }],
+        pending: Vec::new(),
+    }));
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let words = i18n::sync_devices_removed("laptop");
+    let notice = harness.get_by_label(&words);
+    assert_eq!(notice.accesskit_node().live(), Live::Polite);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncNoticeSeen))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncDeviceNoticeSeen"),
+        "{:?}",
+        harness.state().sent
+    );
+    assert!(harness.query_by_label(&words).is_none(), "seen: gone");
 }
 
 #[test]
@@ -6162,6 +6278,7 @@ fn the_title_bar_says_when_the_keys_wait_for_the_user() {
     state.sync.restored(true, Some(sync_account()));
     state.sync.keys_ready(Ok(KeyOutcome::AwaitingApproval {
         code: Some("ABCD-EFGH".into()),
+        confirmed: false,
     }));
     let mut harness = whole_window(&env, state);
     harness.run();

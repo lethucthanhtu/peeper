@@ -18,8 +18,8 @@ use super::theme::{self, StatusTone, space, text};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 use crate::sync_flow::{
-    KeyAction, KeyPhase, KeyView, RecoveryText, SyncError, SyncFlow, SyncStatus, SyncStatusText,
-    Tone,
+    DeviceNotice, KeyAction, KeyPhase, KeyView, RecoveryText, SyncError, SyncFlow, SyncStatus,
+    SyncStatusText, Tone,
 };
 
 /// What the sign-in form holds between frames. The password and the typed recovery code are
@@ -315,8 +315,8 @@ fn signed_in(
 fn keys(ui: &mut egui::Ui, sync: &SyncFlow, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
     match &sync.keys {
         KeyPhase::ShowRecovery(code) => recovery_card(ui, code, form, msgs),
-        KeyPhase::AwaitingApproval { code } => {
-            approval_card(ui, sync, form, code.as_deref(), msgs);
+        KeyPhase::AwaitingApproval { code, confirmed } => {
+            approval_card(ui, sync, form, code.as_deref(), *confirmed, msgs);
         }
         KeyPhase::Ready => {
             if let Some(view) = &sync.key_view {
@@ -450,6 +450,7 @@ fn approval_card(
     sync: &SyncFlow,
     form: &mut SyncForm,
     code: Option<&str>,
+    confirmed: bool,
     msgs: &mut Vec<Msg>,
 ) {
     theme::settings_divider(ui);
@@ -463,6 +464,34 @@ fn approval_card(
             hint(ui, i18n::t(Key::SyncApprovalHint));
             ui.add_space(space::SM);
             code_text(ui, code, &i18n::sync_approval_code(code));
+            ui.add_space(space::SM);
+            // This PC trusts the other device only after the user compared the codes here too.
+            if confirmed {
+                hint(ui, i18n::t(Key::SyncCodesConfirmed));
+            } else {
+                hint(ui, i18n::t(Key::SyncCodesMatchHint));
+                ui.add_space(space::XS);
+                let matched = theme::icon_text_button(
+                    ui,
+                    theme::ButtonKind::Primary,
+                    Some(Icon::Check),
+                    i18n::t(Key::SyncCodesMatch),
+                    true,
+                    !sync.busy() && !sync.key_busy,
+                );
+                describe(
+                    ui,
+                    &matched,
+                    &format!(
+                        "{}. {}",
+                        i18n::t(Key::SyncCodesMatch),
+                        i18n::sync_approval_code(code)
+                    ),
+                );
+                if matched.clicked() {
+                    msgs.push(Msg::SyncKeyAction(KeyAction::ConfirmPairing));
+                }
+            }
         }
         None => hint(ui, i18n::t(Key::SyncApprovalWaiting)),
     }
@@ -517,6 +546,9 @@ fn devices(
     msgs: &mut Vec<Msg>,
 ) {
     let idle = !sync.key_busy;
+    if let Some(notice) = &sync.device_notice {
+        device_notice(ui, notice, msgs);
+    }
     for pending in &view.pending {
         theme::settings_divider(ui);
         let title = i18n::sync_pending_title(&pending.name);
@@ -638,6 +670,49 @@ fn devices(
             None => {}
         }
     }
+}
+
+/// "Devices changed": a device left or joined since this PC last looked. A removal nobody here
+/// made may mean a key fork (ADR-0051), so it stays until the user dismisses it.
+fn device_notice(ui: &mut egui::Ui, notice: &DeviceNotice, msgs: &mut Vec<Msg>) {
+    theme::settings_divider(ui);
+    ui.add_space(space::SM);
+    let mut lines = Vec::new();
+    if !notice.removed.is_empty() {
+        lines.push(i18n::sync_devices_removed(&notice.removed.join(", ")));
+    }
+    if !notice.added.is_empty() {
+        lines.push(i18n::sync_devices_added(&notice.added.join(", ")));
+    }
+    let words = lines.join(" ");
+    let p = theme::palette();
+    let label = ui.add(
+        egui::Label::new(
+            RichText::new(&words)
+                .font(theme::font(text::BODY_SM))
+                .color(p.text),
+        )
+        .wrap(),
+    );
+    polite(ui, &label);
+    ui.add_space(space::XS);
+    let seen = theme::icon_text_button(
+        ui,
+        theme::ButtonKind::Secondary,
+        None,
+        i18n::t(Key::SyncNoticeSeen),
+        true,
+        true,
+    );
+    describe(
+        ui,
+        &seen,
+        &format!("{}. {words}", i18n::t(Key::SyncNoticeSeen)),
+    );
+    if seen.clicked() {
+        msgs.push(Msg::SyncDeviceNoticeSeen);
+    }
+    ui.add_space(space::SM);
 }
 
 /// An inline "are you sure" with Cancel first in Tab order and focused when it opens, so Enter is

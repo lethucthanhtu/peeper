@@ -592,6 +592,8 @@ pub enum Msg {
     SyncKeyDone(Result<KeyDone, SyncError>),
     /// The device list arrived.
     SyncKeyView(Result<KeyView, SyncError>),
+    /// The user dismissed the "devices changed" notice.
+    SyncDeviceNoticeSeen,
     /// "Check again" on a new device's request: fetch the device list again, so the code shows
     /// once that device has shown it.
     SyncRefreshDevices,
@@ -2785,10 +2787,22 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Some(a) if state.sync.begin_key_action() => vec![Effect::SyncKeyAction(a, action)],
             _ => Vec::new(),
         },
-        Msg::SyncKeyDone(result) => match state.sync.key_done(result) {
-            Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
-            None => refresh_key_view(&state.sync),
-        },
+        Msg::SyncKeyDone(result) => {
+            let confirmed = matches!(result, Ok(KeyDone::PairingConfirmed));
+            match state.sync.key_done(result) {
+                Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
+                // Confirmed: the other device may have approved already, so look at once.
+                None if confirmed => {
+                    let next = state.sync.check_approval();
+                    sync_next(&state.sync, next)
+                }
+                None => refresh_key_view(&state.sync),
+            }
+        }
+        Msg::SyncDeviceNoticeSeen => {
+            state.sync.device_notice_seen();
+            Vec::new()
+        }
         Msg::SyncKeyView(result) => {
             state.sync.key_view_ready(result);
             Vec::new()
@@ -4697,6 +4711,7 @@ mod tests {
     fn checking_for_approval_runs_the_key_step_again() {
         let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
             code: Some("A".into()),
+            confirmed: false,
         });
         assert!(matches!(
             update(&mut st, Msg::SyncCheckApproval).as_slice(),
@@ -4705,9 +4720,33 @@ mod tests {
     }
 
     #[test]
+    fn confirming_the_codes_checks_for_the_approval_at_once() {
+        let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+            code: Some("A".into()),
+            confirmed: false,
+        });
+        assert!(matches!(
+            update(&mut st, Msg::SyncKeyAction(KeyAction::ConfirmPairing)).as_slice(),
+            [Effect::SyncKeyAction(_, KeyAction::ConfirmPairing)]
+        ));
+        assert!(matches!(
+            update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::PairingConfirmed))).as_slice(),
+            [Effect::SyncKeys(_)]
+        ));
+        assert_eq!(
+            st.sync.keys,
+            crate::sync_flow::KeyPhase::AwaitingApproval {
+                code: Some("A".into()),
+                confirmed: true
+            }
+        );
+    }
+
+    #[test]
     fn a_recovery_code_unlocks_then_syncs_and_lists_the_devices() {
         let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
             code: Some("A".into()),
+            confirmed: false,
         });
         let fx = update(
             &mut st,

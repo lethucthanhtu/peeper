@@ -1237,6 +1237,18 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncApprovalWaiting => {
             "Đang chờ thiết bị kia thấy yêu cầu này. Mở Cài đặt > Tài khoản & cầu nối trên thiết bị đó, rồi bấm Kiểm tra lại ở đây để lấy mã."
         }
+        Key::SyncCodesMatch => "Mã khớp",
+        Key::SyncCodesMatchHint => {
+            "Kiểm tra thiết bị kia hiện đúng mã này, rồi bấm Mã khớp. Nếu mã khác nhau, đừng bấm."
+        }
+        Key::SyncCodesConfirmed => {
+            "Đã xác nhận mã. Duyệt máy này trên thiết bị kia, rồi bấm Kiểm tra lại."
+        }
+        Key::SyncDevicesRemoved => {
+            "Thiết bị đã thay đổi: đã gỡ {names}. Nếu không phải bạn làm, hãy kiểm tra các thiết bị khác."
+        }
+        Key::SyncDevicesAdded => "Thiết bị đã thay đổi: đã thêm {names}.",
+        Key::SyncNoticeSeen => "Đã hiểu",
         Key::SyncRecoverTitle => "Không còn thiết bị nào khác? Dùng mã khôi phục",
         Key::SyncRecoverField => "Mã khôi phục",
         Key::SyncRecoverButton => "Mở khoá",
@@ -1254,7 +1266,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncThisDevice => "{name} (máy này)",
         Key::SyncRemoveDevice => "Gỡ",
         Key::SyncRemoveAsk => {
-            "Gỡ {name}? Thiết bị đó sẽ ngừng đồng bộ và phải được duyệt lại nếu muốn dùng tiếp."
+            "Gỡ {name}? Thiết bị đó sẽ ngừng đồng bộ và phải được duyệt lại nếu muốn dùng tiếp. Bạn sẽ nhận mã khôi phục mới, mã cũ không dùng được nữa."
         }
         Key::SyncRegenerate => "Tạo mã khôi phục mới",
         Key::SyncRegenerateHint => "Mất mã khôi phục? Tạo mã mới. Mã cũ sẽ không dùng được nữa.",

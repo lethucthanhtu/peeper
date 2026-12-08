@@ -1188,6 +1188,12 @@ define_keys! {
     SyncApprovalCode,
     SyncApprovalCheck,
     SyncApprovalWaiting,
+    SyncCodesMatch,
+    SyncCodesMatchHint,
+    SyncCodesConfirmed,
+    SyncDevicesRemoved,
+    SyncDevicesAdded,
+    SyncNoticeSeen,
     SyncRecoverTitle,
     SyncRecoverField,
     SyncRecoverButton,
@@ -2729,6 +2735,14 @@ pub fn sync_this_device(name: &str) -> String {
 
 pub fn sync_remove_ask(name: &str) -> String {
     fmt1(current(), Key::SyncRemoveAsk, "{name}", name)
+}
+
+pub fn sync_devices_removed(names: &str) -> String {
+    fmt1(current(), Key::SyncDevicesRemoved, "{names}", names)
+}
+
+pub fn sync_devices_added(names: &str) -> String {
+    fmt1(current(), Key::SyncDevicesAdded, "{names}", names)
 }
 
 /// Short label displayed directly beneath each round accent swatch in Settings > Appearance.

@@ -104,7 +104,12 @@ pub enum KeyOutcome {
     NewRecovery(RecoveryText),
     /// Another device holds the account key: approve this PC there, matching `code`. The code
     /// is `None` until the other device has answered the request (ADR-0051, pairing).
-    AwaitingApproval { code: Option<String> },
+    /// `confirmed` once the user said here that the other device shows the same code: only then
+    /// does this PC take a key from that device.
+    AwaitingApproval {
+        code: Option<String>,
+        confirmed: bool,
+    },
 }
 
 /// One device on the account, for the device list.
@@ -142,6 +147,8 @@ pub enum KeyAction {
     RegenerateRecovery,
     /// Unlock this PC with the recovery code, when no other device is left to approve it.
     Recover(SecretString),
+    /// While waiting for approval: the other device shows the same code as this PC.
+    ConfirmPairing,
 }
 
 /// What a finished [`KeyAction`] did.
@@ -149,11 +156,55 @@ pub enum KeyAction {
 pub enum KeyDone {
     Approved,
     Denied,
-    Removed,
     /// The recovery code unlocked this PC.
     Recovered,
-    /// A new recovery code; the old one no longer works.
+    /// A new recovery code; the old one no longer works. Removing a device also makes one, so
+    /// the removed device cannot use the old code's key (ADR-0051).
     NewRecovery(RecoveryText),
+    /// This PC now trusts the device that showed the same code.
+    PairingConfirmed,
+}
+
+/// The device list changed since the last time this PC fetched it: a device was removed (and the
+/// key rotated) or added. Shown until the user has seen it, so a change nobody here made stands
+/// out (ADR-0051, residual fork risk).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeviceNotice {
+    pub removed: Vec<String>,
+    pub added: Vec<String>,
+}
+
+impl DeviceNotice {
+    /// What changed from `before` to `after`, by device id; `None` when nothing did.
+    pub fn between(before: &KeyView, after: &KeyView) -> Option<DeviceNotice> {
+        let has = |v: &KeyView, id: &str| v.devices.iter().any(|d| d.id == id);
+        let removed: Vec<String> = before
+            .devices
+            .iter()
+            .filter(|d| !has(after, &d.id))
+            .map(|d| d.name.clone())
+            .collect();
+        let added: Vec<String> = after
+            .devices
+            .iter()
+            .filter(|d| !has(before, &d.id))
+            .map(|d| d.name.clone())
+            .collect();
+        (!removed.is_empty() || !added.is_empty()).then_some(DeviceNotice { removed, added })
+    }
+
+    fn merge(self, newer: DeviceNotice) -> DeviceNotice {
+        let mut out = self;
+        for name in newer.removed {
+            if let Some(i) = out.added.iter().position(|n| *n == name) {
+                out.added.remove(i);
+            } else {
+                out.removed.push(name);
+            }
+        }
+        out.added.extend(newer.added);
+        out
+    }
 }
 
 /// The account keys (ADR-0051, decision A). Calls block, so the app runs them off the UI thread.
@@ -347,6 +398,8 @@ pub enum KeyPhase {
     /// Waiting for another device to approve this one.
     AwaitingApproval {
         code: Option<String>,
+        /// The user confirmed here that the codes match.
+        confirmed: bool,
     },
 }
 
@@ -375,6 +428,8 @@ pub struct SyncFlow {
     pub key_busy: bool,
     /// Why the last key action failed, shown next to the device list.
     pub key_error: Option<SyncError>,
+    /// The device list changed since this PC last saw it.
+    pub device_notice: Option<DeviceNotice>,
 }
 
 impl Default for SyncFlow {
@@ -388,6 +443,7 @@ impl Default for SyncFlow {
             key_view: None,
             key_busy: false,
             key_error: None,
+            device_notice: None,
         }
     }
 }
@@ -479,8 +535,8 @@ impl SyncFlow {
                 self.status = SyncStatus::NeedsKey;
                 None
             }
-            Ok(KeyOutcome::AwaitingApproval { code }) => {
-                self.keys = KeyPhase::AwaitingApproval { code };
+            Ok(KeyOutcome::AwaitingApproval { code, confirmed }) => {
+                self.keys = KeyPhase::AwaitingApproval { code, confirmed };
                 self.status = SyncStatus::NeedsKey;
                 None
             }
@@ -522,9 +578,28 @@ impl SyncFlow {
             return;
         }
         match result {
-            Ok(view) => self.key_view = Some(view),
+            Ok(view) => {
+                // The first list after sign-in is the baseline; later ones are compared to it.
+                let change = self
+                    .key_view
+                    .as_ref()
+                    .and_then(|before| DeviceNotice::between(before, &view));
+                if let Some(change) = change {
+                    self.device_notice = Some(match self.device_notice.take() {
+                        Some(old) => old.merge(change),
+                        None => change,
+                    })
+                    .filter(|n| !n.removed.is_empty() || !n.added.is_empty());
+                }
+                self.key_view = Some(view);
+            }
             Err(e) => self.key_error = Some(e),
         }
+    }
+
+    /// The user has read the device-change notice.
+    pub fn device_notice_seen(&mut self) {
+        self.device_notice = None;
     }
 
     /// The user started a key action. False when one is already running or nobody is signed in.
@@ -553,7 +628,13 @@ impl SyncFlow {
                 self.keys = KeyPhase::ShowRecovery(code);
                 None
             }
-            Ok(KeyDone::Approved | KeyDone::Denied | KeyDone::Removed) => None,
+            Ok(KeyDone::PairingConfirmed) => {
+                if let KeyPhase::AwaitingApproval { confirmed, .. } = &mut self.keys {
+                    *confirmed = true;
+                }
+                None
+            }
+            Ok(KeyDone::Approved | KeyDone::Denied) => None,
             Err(e) => {
                 self.key_error = Some(e);
                 None
@@ -569,6 +650,7 @@ impl SyncFlow {
         self.key_view = None;
         self.key_busy = false;
         self.key_error = None;
+        self.device_notice = None;
     }
 
     /// The tone and key of the one-line status, for the Settings chip and for a title-bar
@@ -826,6 +908,7 @@ mod tests {
         let mut f = preparing();
         let wait = KeyOutcome::AwaitingApproval {
             code: Some("ABCD-EFGH".into()),
+            confirmed: false,
         };
         assert_eq!(f.keys_ready(Ok(wait.clone())), None);
         assert_eq!(f.status, SyncStatus::NeedsKey);
@@ -840,7 +923,18 @@ mod tests {
         assert_eq!(
             f.keys,
             KeyPhase::AwaitingApproval {
-                code: Some("ABCD-EFGH".into())
+                code: Some("ABCD-EFGH".into()),
+                confirmed: false
+            }
+        );
+        // The user compares the codes here too; only then can the key come in.
+        assert!(f.begin_key_action());
+        assert_eq!(f.key_done(Ok(KeyDone::PairingConfirmed)), None);
+        assert_eq!(
+            f.keys,
+            KeyPhase::AwaitingApproval {
+                code: Some("ABCD-EFGH".into()),
+                confirmed: true
             }
         );
         f.check_approval();
@@ -850,7 +944,10 @@ mod tests {
     #[test]
     fn a_recovery_code_unlocks_a_device_nobody_can_approve() {
         let mut f = preparing();
-        f.keys_ready(Ok(KeyOutcome::AwaitingApproval { code: None }));
+        f.keys_ready(Ok(KeyOutcome::AwaitingApproval {
+            code: None,
+            confirmed: false,
+        }));
         assert!(f.begin_key_action());
         assert!(!f.begin_key_action(), "one key action at a time");
         assert_eq!(f.key_done(Err(SyncError::BadRecoveryCode)), None);
@@ -901,5 +998,65 @@ mod tests {
         f.key_view_ready(Ok(KeyView::default()));
         assert_eq!(f.key_view, None);
         assert_eq!(f.status, SyncStatus::SignedOut);
+    }
+
+    fn listing(names: &[(&str, &str)]) -> KeyView {
+        KeyView {
+            devices: names
+                .iter()
+                .map(|(id, name)| DeviceRow {
+                    id: (*id).into(),
+                    name: (*name).into(),
+                    this_device: *id == "me",
+                })
+                .collect(),
+            pending: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_changed_device_list_shows_a_notice_until_seen() {
+        let mut f = preparing();
+        f.keys_ready(Ok(KeyOutcome::Ready));
+        f.key_view_ready(Ok(listing(&[("me", "desk"), ("b", "laptop")])));
+        assert_eq!(f.device_notice, None, "the first list is the baseline");
+        f.key_view_ready(Ok(listing(&[("me", "desk"), ("b", "laptop")])));
+        assert_eq!(f.device_notice, None, "nothing changed");
+        f.key_view_ready(Ok(listing(&[("me", "desk")])));
+        assert_eq!(
+            f.device_notice,
+            Some(DeviceNotice {
+                removed: vec!["laptop".into()],
+                added: Vec::new(),
+            })
+        );
+        f.key_view_ready(Ok(listing(&[("me", "desk"), ("c", "phone")])));
+        assert_eq!(
+            f.device_notice,
+            Some(DeviceNotice {
+                removed: vec!["laptop".into()],
+                added: vec!["phone".into()],
+            }),
+            "changes add up until the user has seen them"
+        );
+        f.device_notice_seen();
+        assert_eq!(f.device_notice, None);
+        f.key_view_ready(Ok(listing(&[("me", "desk")])));
+        assert_eq!(
+            f.device_notice.as_ref().map(|n| n.removed.clone()),
+            Some(vec!["phone".to_owned()])
+        );
+        f.sign_out();
+        assert_eq!(f.device_notice, None);
+    }
+
+    #[test]
+    fn a_device_added_then_removed_before_it_was_seen_is_only_shown_once() {
+        let mut f = preparing();
+        f.keys_ready(Ok(KeyOutcome::Ready));
+        f.key_view_ready(Ok(listing(&[("me", "desk")])));
+        f.key_view_ready(Ok(listing(&[("me", "desk"), ("b", "laptop")])));
+        f.key_view_ready(Ok(listing(&[("me", "desk")])));
+        assert_eq!(f.device_notice, None, "added then removed cancels out");
     }
 }

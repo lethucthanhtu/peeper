@@ -193,14 +193,19 @@ impl SyncKeys for DirectoryKeys {
                 let code = svc.first_setup(self.kdf).map_err(key_error)?;
                 Ok(KeyOutcome::NewRecovery(recovery_text(&code)))
             }
-            KeyState::AwaitingApproval { code } => Ok(KeyOutcome::AwaitingApproval { code }),
+            KeyState::AwaitingApproval { code, confirmed } => {
+                Ok(KeyOutcome::AwaitingApproval { code, confirmed })
+            }
             KeyState::Locked => {
                 svc.request_approval().map_err(key_error)?;
                 match svc.state().map_err(key_error)? {
-                    KeyState::AwaitingApproval { code } => {
-                        Ok(KeyOutcome::AwaitingApproval { code })
+                    KeyState::AwaitingApproval { code, confirmed } => {
+                        Ok(KeyOutcome::AwaitingApproval { code, confirmed })
                     }
-                    _ => Ok(KeyOutcome::AwaitingApproval { code: None }),
+                    _ => Ok(KeyOutcome::AwaitingApproval {
+                        code: None,
+                        confirmed: false,
+                    }),
                 }
             }
         }
@@ -245,8 +250,12 @@ impl SyncKeys for DirectoryKeys {
                 .map(|()| KeyDone::Denied)
                 .map_err(key_error),
             KeyAction::Remove(id) => svc
-                .remove_device(&DeviceId(id.clone()))
-                .map(|()| KeyDone::Removed)
+                .remove_device(&DeviceId(id.clone()), self.kdf)
+                .map(|code| KeyDone::NewRecovery(recovery_text(&code)))
+                .map_err(key_error),
+            KeyAction::ConfirmPairing => svc
+                .confirm_pairing()
+                .map(|()| KeyDone::PairingConfirmed)
                 .map_err(key_error),
             KeyAction::RegenerateRecovery => svc
                 .regenerate_recovery(self.kdf)
@@ -304,7 +313,7 @@ mod tests {
 
     fn waiting(keys: &DirectoryKeys) -> Option<String> {
         match keys.prepare(&account()).unwrap() {
-            KeyOutcome::AwaitingApproval { code } => code,
+            KeyOutcome::AwaitingApproval { code, .. } => code,
             other => panic!("expected to wait for approval, got {other:?}"),
         }
     }
@@ -354,11 +363,27 @@ mod tests {
         let (a, _) = first(&dir);
         let b = device(&dir, "laptop");
         let (id, code) = code_on_both(&a, &b);
-        assert_eq!(waiting(&b), Some(code), "asking again keeps the same code");
+        assert_eq!(
+            waiting(&b),
+            Some(code.clone()),
+            "asking again keeps the same code"
+        );
         assert_eq!(a.view(&account()).unwrap().pending[0].name, "laptop");
         assert_eq!(
             a.act(&account(), &KeyAction::Approve(id)),
             Ok(KeyDone::Approved)
+        );
+        assert_eq!(
+            b.prepare(&account()),
+            Ok(KeyOutcome::AwaitingApproval {
+                code: Some(code),
+                confirmed: false
+            }),
+            "approved, but this PC has not compared the codes yet"
+        );
+        assert_eq!(
+            b.act(&account(), &KeyAction::ConfirmPairing),
+            Ok(KeyDone::PairingConfirmed)
         );
         assert_eq!(b.prepare(&account()), Ok(KeyOutcome::Ready));
         let view = b.view(&account()).unwrap();
@@ -435,12 +460,14 @@ mod tests {
         let b = device(&dir, "laptop");
         let (id, _) = code_on_both(&a, &b);
         a.act(&account(), &KeyAction::Approve(id)).unwrap();
-        b.prepare(&account()).unwrap();
+        b.act(&account(), &KeyAction::ConfirmPairing).unwrap();
+        assert_eq!(b.prepare(&account()), Ok(KeyOutcome::Ready));
         let b_id = other_id(&a.view(&account()).unwrap());
-        assert_eq!(
-            a.act(&account(), &KeyAction::Remove(b_id)),
-            Ok(KeyDone::Removed)
-        );
+        let new = match a.act(&account(), &KeyAction::Remove(b_id)) {
+            Ok(KeyDone::NewRecovery(code)) => code,
+            other => panic!("removing shows a new recovery code, got {other:?}"),
+        };
+        assert!(!new.reveal().is_empty());
         let view = a.view(&account()).unwrap();
         assert_eq!(view.devices.len(), 1);
         let me = view.devices[0].id.clone();
