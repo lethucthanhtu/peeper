@@ -824,6 +824,8 @@ pub enum Msg {
     AlarmThumbTaken(DeviceId, AlarmId),
     NotificationClick(DeviceId, AlarmId),
     ToastActivated(DeviceId),
+    /// A per-event toast was clicked: restore the window and open that event.
+    ToastEventActivated(DeviceId, AlarmId),
     SetNotificationConfig(NotificationConfig),
     SetGamepadConfig(GamepadConfig),
     /// The keyboard shortcut overrides changed (Settings > Shortcuts).
@@ -1106,6 +1108,8 @@ pub enum Effect {
         time_label: String,
         picture_path: Option<PathBuf>,
         device_id: DeviceId,
+        /// The alarm the toast is about; a click opens that event. None for non-event toasts.
+        alarm_id: Option<AlarmId>,
     },
     /// Fetches an alarm's picture, decodes and saves it under the toast image cache, then
     /// shows the toast with that file as its image (or without one, if the fetch fails).
@@ -1137,6 +1141,9 @@ pub enum Effect {
     /// `i64` is the alarm's unix timestamp.
     OpenPlaybackAt(DeviceId, AlarmId, i64),
     FocusCamera(DeviceId),
+    /// Opens an event the way a click on its notification card does (playback at its time,
+    /// else its picture, else the camera). Resolved in composition, which knows capabilities.
+    OpenEvent(DeviceId, AlarmId),
 }
 
 /// Where the update check stands.
@@ -1169,6 +1176,9 @@ pub struct DetectView {
     pub area: Option<std::sync::Arc<DetectionArea>>,
     /// Counts the camera's moves; a change starts a settle time without detection.
     pub moves: u64,
+    /// Peeper sent the camera to a preset and has not seen it arrive: detection waits, so the
+    /// new preset's area is never applied to a picture that is still swinging.
+    pub travelling: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1244,6 +1254,9 @@ pub struct AppState {
     /// Cameras whose position is being polled: only there can a preset cleared by a scene jump
     /// be found again.
     pub(crate) ptz_observing: HashSet<DeviceId>,
+    /// Cameras sent to a preset by Peeper that have not been seen there yet (only cameras whose
+    /// position is polled, so the arrival can be seen); see [`DetectView::travelling`].
+    travelling: HashSet<DeviceId>,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -1355,6 +1368,7 @@ impl AppState {
             ptz_activity: HashMap::new(),
             pending_scheduled: HashMap::new(),
             ptz_observing: HashSet::new(),
+            travelling: HashSet::new(),
             playback: None,
             map_open: false,
             recordings: HashMap::new(),
@@ -1532,14 +1546,29 @@ impl AppState {
                 .and_then(|p| self.preset_area(id, p))
                 .map(std::sync::Arc::new)
         };
+        let travelling = self.travelling.contains(id)
+            && self
+                .ptz_activity
+                .get(id)
+                .is_some_and(|at| at.elapsed() < OWN_MOVE_WINDOW);
         DetectView {
             area,
             moves: self.ptz_moves.get(id).copied().unwrap_or(0),
+            travelling,
         }
+    }
+
+    /// Whether the observer can confirm an arrival at `preset`: its position is stored. Without
+    /// one the observer never reports the preset, so waiting for it would stall detection.
+    fn observable_preset(&self, id: &DeviceId, preset: &PresetId) -> bool {
+        self.presets
+            .get(id)
+            .is_some_and(|l| l.iter().any(|p| &p.id == preset && p.position.is_some()))
     }
 
     /// Records that camera `id` moved, to `preset` or (with `None`) somewhere unknown.
     fn note_move(&mut self, id: &DeviceId, preset: Option<PresetId>) {
+        self.travelling.remove(id);
         *self.ptz_moves.entry(id.clone()).or_default() += 1;
         match preset {
             Some(p) => {
@@ -2263,7 +2292,7 @@ fn autoplay_alarm(state: &mut AppState) -> Vec<Effect> {
     }
     let Some((from_unix, to_unix)) = pb
         .alarm_unix
-        .and_then(|t| crate::ui::playback::target_at_time(&pb.segments, t))
+        .and_then(|t| crate::ui::playback::event_target(&pb.segments, t))
     else {
         return Vec::new();
     };
@@ -2412,6 +2441,7 @@ fn receive_alarm(
             time_label,
             picture_path: None,
             device_id: alarm.device_id,
+            alarm_id: Some(alarm.id),
         }]
     }
 }
@@ -2580,6 +2610,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.ptz_activity.remove(&id);
             state.pending_scheduled.remove(&id);
             state.ptz_observing.remove(&id);
+            state.travelling.remove(&id);
             state.settings.live_quality.remove(id.as_str());
             state.settings.preset_schedules.remove(id.as_str());
             state.preset_scheduler.forget(&id);
@@ -2773,6 +2804,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             match &cmd {
                 PtzCmd::Goto(p) => {
                     state.note_move(&id, Some(p.clone()));
+                    if state.ptz_observing.contains(&id) && state.observable_preset(&id, p) {
+                        state.travelling.insert(id.clone());
+                    }
                     let moves = state.ptz_moves.get(&id).copied().unwrap_or(0);
                     settle_thumb = Some(Effect::CapturePresetThumbAfter {
                         device: id.clone(),
@@ -2814,9 +2848,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     state.note_move(&id, None);
                     area_sync_schedule(state, &id)
                 }
-                PtzObservation::Preset(_) | PtzObservation::Elsewhere | PtzObservation::Unknown => {
+                PtzObservation::Preset(_) => {
+                    // The camera is on the preset it was sent to: detection starts again.
+                    state.travelling.remove(&id);
                     Vec::new()
                 }
+                PtzObservation::Elsewhere | PtzObservation::Unknown => Vec::new(),
             }
         }
         Msg::PtzObserverActive(id, on) => {
@@ -2824,6 +2861,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.ptz_observing.insert(id);
             } else {
                 state.ptz_observing.remove(&id);
+                state.travelling.remove(&id);
             }
             Vec::new()
         }
@@ -4006,6 +4044,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 device_id: DeviceId::new(crate::actions::toast_launch(
                     crate::actions::ActionId::Notifications,
                 )),
+                alarm_id: None,
             }]
         }
         Msg::ToggleNotificationCenter => {
@@ -4112,6 +4151,19 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .filter(|a| a.device_id == dev_id && a.has_picture)
                 .position(|a| a.id == alarm_id);
             vec![Effect::FetchAlarmPicture(dev_id, alarm_id, index)]
+        }
+        Msg::ToastEventActivated(dev_id, alarm_id) => {
+            // Only an alarm we filed for that camera opens; a stale or forged id focuses the camera.
+            let known = state
+                .notifications
+                .alarms
+                .iter()
+                .any(|a| a.id == alarm_id && a.device_id == dev_id);
+            if known {
+                vec![Effect::ActivateWindow, Effect::OpenEvent(dev_id, alarm_id)]
+            } else {
+                vec![Effect::ActivateWindow, Effect::FocusCamera(dev_id)]
+            }
         }
         Msg::ToastActivated(dev_id) => {
             vec![Effect::ActivateWindow, Effect::FocusCamera(dev_id)]
@@ -4247,6 +4299,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state
                     .ptz_activity
                     .insert(due.device.clone(), Instant::now());
+                if state.ptz_observing.contains(&due.device)
+                    && state.observable_preset(&due.device, &PresetId::new(due.preset.to_string()))
+                {
+                    state.travelling.insert(due.device.clone());
+                }
                 fx.push(Effect::ScheduledGotoPreset {
                     device: due.device,
                     preset_number: due.preset,
@@ -4278,6 +4335,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.active_preset.get(&device) == Some(&preset) {
                 state.active_preset.remove(&device);
             }
+            state.travelling.remove(&device);
             *state.ptz_moves.entry(device).or_default() += 1;
             Vec::new()
         }
@@ -8109,12 +8167,101 @@ mod tests {
         assert_eq!(st.active_preset.get(&id), Some(&p1));
     }
 
+    /// Gives preset `p` stored coordinates, so the observer can confirm an arrival there.
+    fn give_position(st: &mut AppState, id: &DeviceId, p: &PresetId) {
+        st.presets.insert(
+            id.clone(),
+            vec![Preset {
+                id: p.clone(),
+                name: p.as_str().to_owned(),
+                position: Some(camdeck_core::traits::PtzPosition {
+                    pan: 0.1,
+                    tilt: 0.0,
+                    zoom: None,
+                }),
+            }],
+        );
+    }
+
     /// Moves the camera's last own move into the past, beyond any settle window.
     fn age_own_move(st: &mut AppState, id: &DeviceId, by: Duration) {
         let at = Instant::now()
             .checked_sub(by)
             .expect("the clock is past the boot");
         st.ptz_activity.insert(id.clone(), at);
+    }
+
+    /// Owner bug (2026-12-08): the new preset's area must not be applied while the camera is
+    /// still turning, and must be applied as soon as it is seen on the preset.
+    #[test]
+    fn a_preset_without_coordinates_never_holds_detection_back() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        st.presets.insert(
+            id.clone(),
+            vec![Preset {
+                id: p1.clone(),
+                name: "1".into(),
+                position: None,
+            }],
+        );
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1)));
+        assert!(!st.detect_view(&id).travelling);
+    }
+
+    #[test]
+    fn detection_waits_while_a_polled_camera_travels_and_resumes_on_arrival() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        give_position(&mut st, &id, &p1);
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        assert!(st.detect_view(&id).travelling, "sent, not seen there yet");
+        // The same observation again is the arrival.
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(p1)),
+        );
+        assert!(!st.detect_view(&id).travelling);
+    }
+
+    #[test]
+    fn detection_does_not_wait_for_a_camera_whose_position_is_not_polled() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1)));
+        assert!(
+            !st.detect_view(&id).travelling,
+            "nothing could end the wait"
+        );
+    }
+
+    #[test]
+    fn the_travel_wait_ends_with_the_own_move_window_and_with_a_failed_goto() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        give_position(&mut st, &id, &p1);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        age_own_move(&mut st, &id, OWN_MOVE_WINDOW + Duration::from_secs(1));
+        assert!(!st.detect_view(&id).travelling, "never wait for ever");
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        assert!(st.detect_view(&id).travelling);
+        update(&mut st, Msg::PtzGotoFailed(id.clone(), p1));
+        assert!(!st.detect_view(&id).travelling);
+        // A manual move elsewhere or the observer stopping also ends it.
+        update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Goto(PresetId::new("2"))),
+        );
+        update(&mut st, Msg::PtzObserverActive(id.clone(), false));
+        assert!(!st.detect_view(&id).travelling);
     }
 
     #[test]
@@ -9614,15 +9761,51 @@ mod tests {
         assert!(matches!(
             fx.last(),
             Some(Effect::PlaybackOpen {
-                from_unix: 1_700_001_200,
+                from_unix: 1_700_001_195,
                 to_unix: 1_700_002_000,
                 ..
             })
         ));
         assert_eq!(
             st.playback.as_ref().unwrap().playing,
-            Some((1_700_001_200, 1_700_002_000))
+            Some((1_700_001_195, 1_700_002_000))
         );
+    }
+
+    #[test]
+    fn an_event_plays_from_a_few_seconds_before_but_never_before_its_recording() {
+        use crate::ui::playback::event_target;
+        let segs = [(1_700_001_000, 1_700_002_000)];
+        assert_eq!(
+            event_target(&segs, 1_700_001_200),
+            Some((1_700_001_195, 1_700_002_000))
+        );
+        // Two seconds into the recording: the pre-roll stops at its start.
+        assert_eq!(
+            event_target(&segs, 1_700_001_002),
+            Some((1_700_001_000, 1_700_002_000))
+        );
+        assert_eq!(event_target(&segs, 1_700_090_000), None);
+    }
+
+    #[test]
+    fn the_lead_in_reaches_back_into_an_adjacent_or_overlapping_segment_only() {
+        use crate::ui::playback::event_target;
+        // Touching, 1 s apart and overlapping segments are one recording.
+        for (segs, end) in [
+            ([(1000, 2000), (2000, 3000)], 3000),
+            ([(1000, 2000), (2001, 3000)], 3000),
+            // Overlap: the first segment holding the event gives the end.
+            ([(1000, 2100), (2000, 3000)], 2100),
+        ] {
+            assert_eq!(event_target(&segs, 2002), Some((1997, end)), "{segs:?}");
+        }
+        // A gap larger than the tolerance stops the lead-in at the event's own segment.
+        let far = [(1000, 2000), (2100, 3000)];
+        assert_eq!(event_target(&far, 2102), Some((2100, 3000)));
+        // A chain of adjacent segments is one recording, but the lead-in is still 5 s.
+        let chain = [(1000, 1003), (1003, 1006), (1006, 1100)];
+        assert_eq!(event_target(&chain, 1007), Some((1002, 1100)));
     }
 
     #[test]

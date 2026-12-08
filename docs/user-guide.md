@@ -794,6 +794,8 @@ cloud, or for local detection the frame that was analysed. Peeper keeps these pi
 your PC in the `toast-cache` folder of the data folder, at most 300 of them and none older
 than 7 days. With no picture you get the text toast.
 
+Clicking a toast brings Peeper forward and opens that event, as a click on its card in the notification panel does: the recording at the event time (starting a few seconds before it) when the camera has playback, otherwise the event picture.
+
 Peeper never replays old events as toasts when it starts. An event is *old* when it
 happened before Peeper started; old events only fill the notification panel. While it runs,
 Peeper writes the time to the file `notify-seen` every 10 seconds and when it closes. Old

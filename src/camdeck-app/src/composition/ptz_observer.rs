@@ -30,10 +30,13 @@ use super::tiles::TileDevice;
 use crate::ptz_observe::{Stabilizer, resolve_preset};
 use crate::state::{AppState, Msg, PtzObservation};
 
-/// Poll period while nothing recently moved the camera.
-const IDLE_POLL: Duration = Duration::from_secs(10);
-/// Poll period just after Peeper's own move, while the camera is still travelling.
-const MOVE_POLL: Duration = Duration::from_secs(3);
+/// Poll period while nothing recently moved the camera. A vendor-app move is only noticed at
+/// the next poll, so this bounds how late the detection area can follow it.
+const IDLE_POLL: Duration = Duration::from_secs(5);
+/// Poll period just after Peeper's own move, while the camera is still travelling, and while a
+/// read shows the camera moving or a new preset is not confirmed yet: the area follows the
+/// arrival within about two of these.
+const MOVE_POLL: Duration = Duration::from_secs(1);
 /// How long after Peeper's own move [`MOVE_POLL`] applies.
 const MOVE_WINDOW: Duration = Duration::from_secs(30);
 /// Waits after consecutive failed reads; the last one repeats.
@@ -82,12 +85,15 @@ impl Cadence {
 
     /// `None` once the camera cannot report a position or refuses the account; `since_move` is the time since
     /// Peeper's own last move, if any.
-    fn next_delay(&self, since_move: Option<Duration>) -> Option<Duration> {
+    fn next_delay(&self, since_move: Option<Duration>, hurry: bool) -> Option<Duration> {
         if self.stopped {
             return None;
         }
         if self.failures > 0 {
             return Some(BACKOFF[(self.failures - 1).min(BACKOFF.len() - 1)]);
+        }
+        if hurry {
+            return Some(MOVE_POLL);
         }
         Some(match since_move {
             Some(age) if age < MOVE_WINDOW => MOVE_POLL,
@@ -157,6 +163,11 @@ async fn run<S: PositionSource>(
     let mut cadence = Cadence::default();
     let mut stabilizer = Stabilizer::default();
     let mut reported = false;
+    // The last position read and whether the next read should come soon: the camera moved
+    // between reads, or the observation is not confirmed by a second equal read yet.
+    let mut last_position: Option<PtzPosition> = None;
+    let mut hurry = false;
+    let mut fast_polls = 0_u32;
     loop {
         let generation = ctl.move_generation();
         let read = source.position().await;
@@ -164,9 +175,12 @@ async fn run<S: PositionSource>(
             // Peeper moved the camera while this read was in flight: it may report the position
             // from before the move, and must not overwrite the destination.
             stabilizer.reset();
+            hurry = false;
         } else {
             cadence.record(&read);
             if let Ok(position) = read {
+                hurry = last_position.is_some_and(|before| position_changed(before, position));
+                last_position = Some(position);
                 if !reported {
                     reported = true;
                     on_active(true);
@@ -185,15 +199,20 @@ async fn run<S: PositionSource>(
                         observed = PtzObservation::Unknown;
                     }
                 }
-                if let Some(stable) = stabilizer.observe(observed) {
-                    emit(stable);
+                let unknown = observed == PtzObservation::Unknown;
+                match stabilizer.observe(observed) {
+                    Some(stable) => emit(stable),
+                    // Seen once: the second read that confirms it should not wait a full period.
+                    None => hurry |= !unknown,
                 }
             }
         }
+        // A camera whose position keeps jittering must not be read every second for ever.
+        hurry = cap_hurry(hurry, &mut fast_polls);
         // A move of our own during the wait (or the read) restarts it at the fast cadence and
         // drops the streak: a position seen before the move says nothing about after it.
         loop {
-            let Some(delay) = cadence.next_delay(ctl.since_move()) else {
+            let Some(delay) = cadence.next_delay(ctl.since_move(), hurry) else {
                 ctl.gave_up.store(true, Ordering::Release);
                 if reported {
                     on_active(false);
@@ -209,6 +228,30 @@ async fn run<S: PositionSource>(
             }
         }
     }
+}
+
+/// Most reads in a row that may come at the fast period because of `hurry`, after which the
+/// normal period applies until a read asks for no hurry.
+const MAX_FAST_POLLS: u32 = 30;
+
+/// Counts consecutive hurried reads in `streak` and drops the hurry once the cap is reached.
+fn cap_hurry(hurry: bool, streak: &mut u32) -> bool {
+    if !hurry {
+        *streak = 0;
+        return false;
+    }
+    *streak += 1;
+    if *streak > MAX_FAST_POLLS {
+        *streak = 0;
+        return false;
+    }
+    true
+}
+
+/// Whether two reads of a camera differ by more than the reading noise on pan or tilt.
+fn position_changed(before: PtzPosition, now: PtzPosition) -> bool {
+    const NOISE: f32 = 0.005;
+    (before.pan - now.pan).abs() > NOISE || (before.tilt - now.tilt).abs() > NOISE
 }
 
 /// Whether camera `id` is worth polling now.
@@ -571,6 +614,21 @@ mod tests {
     // ---- eligibility -------------------------------------------------------------------
 
     #[test]
+    fn a_jittering_position_is_not_read_every_second_for_ever() {
+        let mut streak = 0;
+        let fast = (0..100).filter(|_| cap_hurry(true, &mut streak)).count();
+        assert_eq!(fast, 97, "30 fast reads, then one normal read, and so on");
+        let mut streak = 0;
+        assert!((0..30).all(|_| cap_hurry(true, &mut streak)));
+        assert!(
+            !cap_hurry(true, &mut streak),
+            "the 31st goes at the normal period"
+        );
+        assert!(!cap_hurry(false, &mut streak));
+        assert_eq!(streak, 0);
+    }
+
+    #[test]
     fn eligibility_needs_a_live_tile_positioned_presets_and_an_area_or_schedule() {
         let id = DeviceId::lan("cam-1");
         assert!(eligible(&eligible_state(&id), &id));
@@ -686,44 +744,54 @@ mod tests {
     // ---- cadence ----------------------------------------------------------------------
 
     #[tokio::test(start_paused = true)]
-    async fn polls_immediately_then_every_ten_seconds() {
+    async fn polls_immediately_confirms_after_a_second_then_every_five_seconds() {
         let fake = FakePtz::at(0.0);
         let (task, _) = spawn_run(&fake, &controls(vec![preset("1", 0.0)]));
         settle().await;
         assert_eq!(fake.calls(), 1, "first read at once");
-        advance(secs(10) - MS).await;
+        advance(secs(1) - MS).await;
         assert_eq!(fake.calls(), 1);
         advance(MS).await;
-        assert_eq!(fake.calls(), 2);
-        advance(secs(10)).await;
+        assert_eq!(
+            fake.calls(),
+            2,
+            "an unconfirmed preset is read again at once"
+        );
+        advance(secs(5) - MS).await;
+        assert_eq!(fake.calls(), 2, "confirmed: the idle period applies");
+        advance(MS).await;
         assert_eq!(fake.calls(), 3);
+        advance(secs(5)).await;
+        assert_eq!(fake.calls(), 4);
         task.abort();
     }
 
     #[tokio::test(start_paused = true)]
-    async fn polls_every_three_seconds_after_own_move() {
+    async fn polls_every_second_after_own_move() {
         let fake = FakePtz::at(0.0);
         let ctl = controls(vec![preset("1", 0.0)]);
         let (task, _) = spawn_run(&fake, &ctl);
         settle().await;
         assert_eq!(fake.calls(), 1);
+        advance(secs(1)).await;
+        assert_eq!(fake.calls(), 2, "confirmed; now idle");
 
         ctl.note_move();
         settle().await;
-        advance(secs(3) - MS).await;
-        assert_eq!(fake.calls(), 1);
-        advance(MS).await;
+        advance(secs(1) - MS).await;
         assert_eq!(fake.calls(), 2);
-        advance(secs(3)).await;
+        advance(MS).await;
         assert_eq!(fake.calls(), 3);
-        advance(secs(3)).await;
+        advance(secs(1)).await;
         assert_eq!(fake.calls(), 4);
+        advance(secs(1)).await;
+        assert_eq!(fake.calls(), 5);
 
         // Past the window the idle period is back.
         run_for(40).await;
         let base = fake.calls();
         run_for(30).await;
-        assert_eq!(fake.calls() - base, 3);
+        assert_eq!(fake.calls() - base, 6);
         task.abort();
     }
 
@@ -836,6 +904,105 @@ mod tests {
     }
 
     // ---- the position reaches the reducer --------------------------------------------
+
+    /// A camera that sits on preset 1 until `moves_at` (virtual time since it was made), then
+    /// on preset 2: a turn made in the vendor app.
+    struct TurnsAt {
+        born: Instant,
+        moves_at: Duration,
+    }
+
+    impl PositionSource for TurnsAt {
+        async fn position(&self) -> Result<PtzPosition, Error> {
+            let pan = if self.born.elapsed() >= self.moves_at {
+                0.5
+            } else {
+                0.0
+            };
+            Ok(pos(pan))
+        }
+    }
+
+    fn preset_two_seen(seen: &Seen) -> bool {
+        lock(seen).contains(&PtzObservation::Preset(PresetId::new("2")))
+    }
+
+    /// Owner bug (2026-12-08): after the camera reached another preset the detection area
+    /// followed slowly. Measured on the fake clock: the time from the camera arriving to the
+    /// observation reaching the reducer was up to 20 s (10 s poll, two equal reads).
+    #[tokio::test(start_paused = true)]
+    async fn a_vendor_move_reaches_the_reducer_within_a_few_seconds_of_arriving() {
+        let moves_at = secs(11); // just after a poll: the worst case for the idle period
+        let source = Arc::new(TurnsAt {
+            born: Instant::now(),
+            moves_at,
+        });
+        let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
+        let seen: Seen = Arc::default();
+        let sink = seen.clone();
+        let task = tokio::spawn(run(source, ctl, move |obs| lock(&sink).push(obs), |_| {}));
+        let mut latency = None;
+        for step in 1..=600_u32 {
+            advance(MS).await;
+            if preset_two_seen(&seen) {
+                latency = Some(MS * step - moves_at);
+                break;
+            }
+        }
+        task.abort();
+        let latency = latency.expect("the new preset is observed");
+        assert!(
+            latency <= secs(7),
+            "the area waited {latency:?} for a camera that had arrived"
+        );
+    }
+
+    /// After Peeper's own goto the camera is read every second, so the arrival is seen as soon
+    /// as two reads agree.
+    #[tokio::test(start_paused = true)]
+    async fn an_own_goto_is_seen_arriving_within_two_seconds() {
+        let source = Arc::new(TurnsAt {
+            born: Instant::now(),
+            moves_at: secs(13),
+        });
+        let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
+        ctl.set_target(Some(&PresetId::new("2")));
+        let seen: Seen = Arc::default();
+        let sink = seen.clone();
+        let task = tokio::spawn(run(
+            source,
+            ctl.clone(),
+            move |obs| lock(&sink).push(obs),
+            |_| {},
+        ));
+        settle().await;
+        advance(secs(12)).await;
+        ctl.note_move(); // the goto is sent at 12 s; the camera arrives at 13 s
+        settle().await;
+        advance(secs(1)).await;
+        let mut waited = Duration::ZERO;
+        while !preset_two_seen(&seen) {
+            assert!(waited <= secs(3), "arrival not seen after {waited:?}");
+            advance(MS).await;
+            waited += MS;
+        }
+        assert!(waited <= secs(2) + MS, "{waited:?}");
+        task.abort();
+    }
+
+    /// A read that differs from the one before means the camera is turning: the next read comes
+    /// after the fast period, not the idle one.
+    #[tokio::test(start_paused = true)]
+    async fn a_moving_camera_is_read_again_after_a_second() {
+        let fake = FakePtz::new(vec![Reply::At(pos(0.0)), Reply::At(pos(0.2))]);
+        let (task, _) = spawn_run(&fake, &controls(vec![preset("1", 0.0), preset("2", 0.5)]));
+        settle().await;
+        advance(secs(5)).await; // idle period: second read shows it moved
+        assert_eq!(fake.calls(), 2);
+        advance(secs(1)).await;
+        assert_eq!(fake.calls(), 3, "it moved, so the next read is quick");
+        task.abort();
+    }
 
     #[tokio::test(start_paused = true)]
     async fn vendor_app_move_updates_active_preset_and_area() {

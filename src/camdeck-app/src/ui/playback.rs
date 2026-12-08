@@ -409,6 +409,37 @@ pub fn target_at_time(segments: &[(i64, i64)], t: i64) -> Option<(i64, i64)> {
     best.map(|(_, seg)| seg)
 }
 
+/// How far before an event its recording starts playing, so the moment itself is not missed.
+pub const EVENT_PRE_ROLL_SECS: i64 = 5;
+
+/// Recordings this close together (or overlapping) count as one continuous recording, so an
+/// event near the start of one can take its lead-in from the one before.
+pub const ADJACENT_GAP_SECS: i64 = 2;
+
+/// The playback range for an event at `t`: a few seconds before it, but never before the
+/// continuous recording that holds it starts. Segments that touch, overlap or are at most
+/// [`ADJACENT_GAP_SECS`] apart form one recording, so the lead-in may reach back into the
+/// previous segment; across a larger gap it stops at the start of the event's own recording.
+/// An event in a gap snaps to the nearest recording's start.
+pub fn event_target(segments: &[(i64, i64)], t: i64) -> Option<(i64, i64)> {
+    let (from, to) = target_at_time(segments, t)?;
+    let mut sorted: Vec<(i64, i64)> = segments.iter().copied().filter(|(s, e)| s < e).collect();
+    sorted.sort_unstable();
+    // Start of the continuous run that holds `from`.
+    let mut run_start = None;
+    let mut run_end = i64::MIN;
+    for (s, e) in sorted {
+        if run_start.is_none() || s > run_end + ADJACENT_GAP_SECS {
+            if run_start.is_some() && run_end > from {
+                break;
+            }
+            run_start = Some(s);
+        }
+        run_end = run_end.max(e);
+    }
+    let start = run_start.map_or(from, |s| s.min(from));
+    Some(((from - EVENT_PRE_ROLL_SECS).max(start), to))
+}
 /// The parts of the cloud recordings that the SD card does not cover, sorted. The timeline
 /// draws SD on top, so these are the stretches only the cloud has.
 pub fn cloud_only(sd: &[(i64, i64)], cloud: &[(i64, i64)]) -> Vec<(i64, i64)> {
@@ -1138,7 +1169,7 @@ fn event_color(kind: &EventKind) -> Color32 {
 /// What a jump-to-event chip sends: remember the alarm time (clip export starts there) and
 /// play the recording at it. Empty when nothing is recorded at or near that time.
 pub fn jump_to_event(pb: &PlaybackState, t: i64) -> Vec<Msg> {
-    match target_at_time(&pb.segments, t) {
+    match event_target(&pb.segments, t) {
         Some((from_unix, to_unix)) => vec![
             Msg::PlaybackAlarm(t),
             Msg::PlaybackPlay { from_unix, to_unix },
@@ -2335,7 +2366,7 @@ mod tests {
         assert!(matches!(
             msgs[1],
             Msg::PlaybackPlay {
-                from_unix: 4000,
+                from_unix: 3995,
                 to_unix: 7200
             }
         ));

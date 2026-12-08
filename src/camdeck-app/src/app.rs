@@ -361,6 +361,9 @@ impl CamDeckApp {
         if self.state.notifications.open {
             msgs.push(Msg::CloseNotificationCenter);
         }
+        if self.state.dialogs.open.is_some() || self.state.notifications.open {
+            self.ui.popups.suppress_handoff();
+        }
         self.dispatch(msgs);
         // Minimise first so eframe's `ViewportInfo::visible()` becomes `false` and skips `App::ui`
         // and GL rendering, then hide so the window leaves the taskbar.
@@ -422,7 +425,12 @@ fn toast_activation(launch: String) -> Msg {
     match from_toast_launch(&launch) {
         // Open rather than toggle: the click must never close a centre that is already open.
         Some(ActionId::Notifications) => Msg::OpenNotificationCenter,
-        _ => Msg::ToastActivated(DeviceId::new(launch)),
+        _ => match crate::notify_toast::parse_event_launch(&launch) {
+            Some((dev, alarm)) => {
+                Msg::ToastEventActivated(DeviceId::new(dev), camdeck_core::ids::AlarmId::new(alarm))
+            }
+            None => Msg::ToastActivated(DeviceId::new(launch)),
+        },
     }
 }
 
@@ -582,6 +590,21 @@ mod tests {
                 Msg::ToastActivated(d) if d == DeviceId::new(cam)
             ));
         }
+    }
+
+    #[test]
+    fn an_event_toast_opens_that_event() {
+        let launch = crate::notify_toast::event_launch("cam-1", "al-7");
+        assert!(matches!(
+            toast_activation(launch),
+            Msg::ToastEventActivated(d, a)
+                if d == DeviceId::new("cam-1") && a.as_str() == "al-7"
+        ));
+        // A malformed event launch is only a camera id: it focuses, never opens an event.
+        assert!(matches!(
+            toast_activation("peeper:event:cam-1".to_string()),
+            Msg::ToastActivated(_)
+        ));
     }
 
     fn runtime(tokio: &tokio::runtime::Runtime, home: &Path) -> Runtime {

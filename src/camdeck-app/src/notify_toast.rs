@@ -287,6 +287,70 @@ pub async fn keep_seen_marker(path: PathBuf, period: std::time::Duration) {
     }
 }
 
+/// Prefix of the launch string of a per-event toast.
+const EVENT_LAUNCH_PREFIX: &str = "peeper:event:";
+
+/// Longest id (before encoding) a per-event launch string carries.
+const MAX_LAUNCH_ID: usize = 200;
+
+/// Percent-encodes everything but letters, digits and `-_.:`, so `|` and `%` are unambiguous.
+fn encode_id(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Strict inverse of [`encode_id`]: a stray `%`, a bad escape or non-UTF-8 bytes give `None`.
+fn decode_id(s: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(s.len());
+    let mut it = s.bytes();
+    while let Some(b) = it.next() {
+        if b == b'%' {
+            let hex = [it.next()?, it.next()?];
+            let v = u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?;
+            bytes.push(v);
+        } else if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':') {
+            bytes.push(b);
+        } else {
+            return None;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// The launch string of a per-event toast: names the camera and the alarm, so a click can open
+/// that event rather than just the camera. An id too long to carry gives the bare camera id.
+pub fn event_launch(device: &str, alarm: &str) -> String {
+    if device.is_empty()
+        || alarm.is_empty()
+        || device.len() > MAX_LAUNCH_ID
+        || alarm.len() > MAX_LAUNCH_ID
+    {
+        return device.to_owned();
+    }
+    format!(
+        "{EVENT_LAUNCH_PREFIX}{}|{}",
+        encode_id(device),
+        encode_id(alarm)
+    )
+}
+
+/// The `(device, alarm)` a per-event launch string names. `None` for anything else (a bare
+/// camera id, an action, a malformed, empty or oversized part); the caller still checks both
+/// ids exist.
+pub fn parse_event_launch(launch: &str) -> Option<(String, String)> {
+    let (device, alarm) = launch.strip_prefix(EVENT_LAUNCH_PREFIX)?.split_once('|')?;
+    let (device, alarm) = (decode_id(device)?, decode_id(alarm)?);
+    let sane =
+        |s: &str| !s.is_empty() && s.len() <= MAX_LAUNCH_ID && !s.chars().any(char::is_control);
+    (sane(&device) && sane(&alarm)).then_some((device, alarm))
+}
 /// Escapes special XML characters for safe inclusion in toast XML.
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -415,6 +479,45 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    #[test]
+    fn an_event_launch_round_trips_and_rejects_hostile_strings() {
+        let l = event_launch("cam-1", "al-9");
+        assert_eq!(
+            parse_event_launch(&l),
+            Some(("cam-1".to_owned(), "al-9".to_owned()))
+        );
+        // Ids with the separator, the escape character and colons survive the round trip.
+        for (d, a) in [
+            ("bridge:ez|cam", "a|b%41:c"),
+            ("cam 1", "%"),
+            ("kamera-\u{e9}", "x:y"),
+        ] {
+            let l = event_launch(d, a);
+            assert!(!l[EVENT_LAUNCH_PREFIX.len()..].replace('|', "").is_empty());
+            assert_eq!(
+                parse_event_launch(&l),
+                Some((d.to_owned(), a.to_owned())),
+                "{l}"
+            );
+        }
+        // Too long to carry: only the camera.
+        assert_eq!(event_launch("cam-1", &"x".repeat(500)), "cam-1");
+        for bad in [
+            "cam-1",
+            "peeper:event:",
+            "peeper:event:cam-1",
+            "peeper:event:|al",
+            "peeper:event:cam|",
+            "peeper:event:a|b|c",
+            "peeper:event:a%zz|b",
+            "peeper:event:a%4|b",
+            "peeper:event:a b|c",
+            "peeper:event:a|b\u{0}",
+            "view.notifications",
+        ] {
+            assert_eq!(parse_event_launch(bad), None, "{bad:?}");
+        }
+    }
     #[test]
     fn test_toast_xml_structure() {
         let xml = toast_xml("Front Yard", "Motion detected", "just now", None);
