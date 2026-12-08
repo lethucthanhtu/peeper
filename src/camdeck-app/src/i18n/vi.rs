@@ -1214,7 +1214,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Nhấn camera để mở · Kéo để di chuyển · Phím mũi tên để di chuyển · Shift+Mũi tên để đổi kích thước · F2 đổi tên khu vực"
         }
         Key::MapAreaA11y => "Khu vực: {name}, {count}",
-        Key::MapAreaDesc => "Phím mũi tên để di chuyển, Shift cộng mũi tên để đổi kích thước, F2 để đổi tên.",
+        Key::MapAreaDesc => {
+            "Phím mũi tên để di chuyển, Shift cộng mũi tên để đổi kích thước, F2 để đổi tên."
+        }
         Key::MapResizeA11y => "Đổi kích thước khu vực: {name}",
         Key::MapCameraInAreaA11y => "{camera}, {state}, thuộc {area}",
         Key::MapCameraUnassignedA11y => "{camera}, {state}, chưa gán khu vực",

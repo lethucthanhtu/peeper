@@ -79,10 +79,7 @@ impl MapRect {
     /// Rejects non-finite values and clamps width, height, and position inside the map canvas.
     #[must_use]
     pub fn sanitize(self) -> Option<Self> {
-        if !self.x.is_finite()
-            || !self.y.is_finite()
-            || !self.w.is_finite()
-            || !self.h.is_finite()
+        if !self.x.is_finite() || !self.y.is_finite() || !self.w.is_finite() || !self.h.is_finite()
         {
             return None;
         }
@@ -294,9 +291,11 @@ pub fn compute_map_layout(
     unassigned: &[DeviceId],
     saved_cameras: &BTreeMap<String, MapPoint>,
 ) -> ResolvedMapLayout {
-    let has_auto_unassigned = unassigned
-        .iter()
-        .any(|id| !saved_cameras.get(id.as_str()).is_some_and(|p| p.sanitize().is_some()));
+    let has_auto_unassigned = unassigned.iter().any(|id| {
+        !saved_cameras
+            .get(id.as_str())
+            .is_some_and(|p| p.sanitize().is_some())
+    });
 
     let unassigned_band = if has_auto_unassigned || (!unassigned.is_empty() && areas.is_empty()) {
         Some(MapRect {
@@ -373,10 +372,7 @@ pub fn compute_map_layout(
             // the first unused slot, or deterministic index slot.
             let slot = (0..total_slots)
                 .find(|&s| {
-                    !used_slots[s]
-                        && !fixed_rects
-                            .iter()
-                            .any(|fixed| fixed.overlaps(grid_slot(s)))
+                    !used_slots[s] && !fixed_rects.iter().any(|fixed| fixed.overlaps(grid_slot(s)))
                 })
                 .or_else(|| (0..total_slots).find(|&s| !used_slots[s]))
                 .unwrap_or(idx % total_slots.max(1));
@@ -1422,11 +1418,11 @@ mod tests {
             private_subnet_key("192.168.1.44:554"),
             Some("v4:192.168.1".into())
         );
-        assert_eq!(private_subnet_key("10.20.30.40"), Some("v4:10.20.30".into()));
         assert_eq!(
-            private_subnet_key("172.16.4.9"),
-            Some("v4:172.16.4".into())
+            private_subnet_key("10.20.30.40"),
+            Some("v4:10.20.30".into())
         );
+        assert_eq!(private_subnet_key("172.16.4.9"), Some("v4:172.16.4".into()));
         assert_eq!(
             private_subnet_key("[fe80::1]:554"),
             Some("v6:fe80:0:0:0".into())

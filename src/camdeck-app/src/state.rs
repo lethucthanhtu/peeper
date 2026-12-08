@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use camdeck_config::areas::{
-    Area, AreaLayoutInput, AreaSuggestion, CameraSignalInput, MapPoint, MapRect,
-    ResolvedMapLayout, clean_area_name, compute_map_layout, private_subnet_key, sanitize_areas,
+    Area, AreaLayoutInput, AreaSuggestion, CameraSignalInput, MapPoint, MapRect, ResolvedMapLayout,
+    clean_area_name, compute_map_layout, private_subnet_key, sanitize_areas,
     suggest_areas_from_signals,
 };
 use camdeck_config::import_done::ImportDone;
@@ -1712,7 +1712,9 @@ impl AppState {
                             .settings
                             .bridges
                             .get(provider)
-                            .and_then(|b| (b.accounts.len() == 1).then(|| b.accounts[0].account_id.as_str()))
+                            .and_then(|b| {
+                                (b.accounts.len() == 1).then(|| b.accounts[0].account_id.as_str())
+                            })
                             .map(|acc_id| format!("{provider}:{acc_id}"))
                             .unwrap_or_else(|| provider.to_owned());
                         let label = bridge_display_label(provider);
@@ -10132,7 +10134,10 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert_eq!(st.areas()[1].map_rect, Some(moved_rect));
         let shifted = st.settings.map_cameras[b.as_str()];
-        assert!(moved_rect.contains(shifted), "shifted camera stays inside area");
+        assert!(
+            moved_rect.contains(shifted),
+            "shifted camera stays inside area"
+        );
 
         // Resize Front area -> clamps camera inside resized rect.
         let smaller = MapRect {
@@ -10166,7 +10171,10 @@ mod tests {
         let fx = update(&mut st, Msg::OpenCameraFromMap(b.clone()));
         assert!(!st.map_open);
         assert!(st.fullscreen.is_some());
-        assert!(fx.iter().any(|e| matches!(e, Effect::StartTile(d) if d == &b)));
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, Effect::StartTile(d) if d == &b))
+        );
         assert!(fx.iter().any(|e| matches!(e, Effect::SaveLayout)));
 
         // ResetMapLayout clears custom positions.

@@ -269,13 +269,8 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut AreaPanel) -> Vec<M
                 );
             },
             |ui| {
-                if theme::add_button(
-                    ui,
-                    ButtonKind::Secondary,
-                    i18n::t(Key::AreasOpenMap),
-                    true,
-                )
-                .clicked()
+                if theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::AreasOpenMap), true)
+                    .clicked()
                 {
                     msgs.push(Msg::OpenMap);
                 }

@@ -22,7 +22,9 @@ use camdeck_config::areas::{
 };
 use camdeck_core::ids::DeviceId;
 use eframe::egui::accesskit::{Live, Role};
-use eframe::egui::{self, Align, CornerRadius, Layout, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{
+    self, Align, CornerRadius, Layout, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Vec2,
+};
 
 use crate::camera_label::camera_labels_for;
 use crate::i18n::{self, Key};
@@ -155,7 +157,10 @@ impl MapTransform {
     }
 
     fn world_to_screen(self, p: MapPoint) -> Pos2 {
-        Pos2::new(self.origin.x + p.x * self.scale, self.origin.y + p.y * self.scale)
+        Pos2::new(
+            self.origin.x + p.x * self.scale,
+            self.origin.y + p.y * self.scale,
+        )
     }
 
     fn screen_to_world(self, p: Pos2) -> MapPoint {
@@ -180,7 +185,11 @@ impl MapTransform {
     }
 }
 
-fn validate_name(state: &AppState, raw: &str, ignore_id: Option<&str>) -> Result<String, NameError> {
+fn validate_name(
+    state: &AppState,
+    raw: &str,
+    ignore_id: Option<&str>,
+) -> Result<String, NameError> {
     let Some(clean) = clean_area_name(raw) else {
         return Err(NameError::Empty);
     };
@@ -393,10 +402,7 @@ pub fn show(
 
     // Render area regions (background, title bar, drag-to-move, inline rename, resize handle).
     for area in &live_areas {
-        let (area_name, cam_count) = area_info
-            .get(area.id.as_str())
-            .copied()
-            .unwrap_or(("", 0));
+        let (area_name, cam_count) = area_info.get(area.id.as_str()).copied().unwrap_or(("", 0));
         let is_drop_target = dragging_cam_target.as_deref() == Some(area.id.as_str());
         show_area_region(
             ui,
@@ -528,12 +534,8 @@ fn show_header(
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = space::SM;
 
-                let new_btn = theme::add_button(
-                    ui,
-                    ButtonKind::Secondary,
-                    i18n::t(Key::MapNewArea),
-                    true,
-                );
+                let new_btn =
+                    theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::MapNewArea), true);
                 if mem.focus_target == Some(MapFocus::NewAreaButton) {
                     mem.focus_target = None;
                     new_btn.request_focus();
@@ -563,22 +565,14 @@ fn show_header(
                     msgs.push(Msg::ResetMapLayout);
                 }
 
-                let manage_btn = theme::add_button(
-                    ui,
-                    ButtonKind::Ghost,
-                    i18n::t(Key::MapManageAreas),
-                    true,
-                );
+                let manage_btn =
+                    theme::add_button(ui, ButtonKind::Ghost, i18n::t(Key::MapManageAreas), true);
                 if manage_btn.clicked() {
                     mem.open_area_settings = true;
                 }
 
-                let back_btn = theme::add_button(
-                    ui,
-                    ButtonKind::Secondary,
-                    i18n::t(Key::MapBackToGrid),
-                    true,
-                );
+                let back_btn =
+                    theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::MapBackToGrid), true);
                 if back_btn.clicked() {
                     msgs.push(Msg::CloseMap);
                 }
@@ -625,8 +619,7 @@ fn show_new_area_bar(
             let submitted = theme::text_edit_enter(ui, &edit);
             let validation = validate_name(state, &draft.draft, None);
             let can_create = validation.is_ok();
-            let cancel =
-                theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::Cancel), true);
+            let cancel = theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::Cancel), true);
             if cancel.clicked() {
                 keep = false;
                 mem.schedule_focus(ui.ctx(), MapFocus::NewAreaButton);
@@ -815,15 +808,10 @@ fn show_area_region(
     let pal = theme::palette();
     let screen_rect = xform.rect_to_screen(area.rect);
     let header_h = (MAP_AREA_HEADER_H * xform.scale).clamp(28.0, 44.0);
-    let header_rect = Rect::from_min_size(
-        screen_rect.min,
-        Vec2::new(screen_rect.width(), header_h),
-    );
+    let header_rect =
+        Rect::from_min_size(screen_rect.min, Vec2::new(screen_rect.width(), header_h));
 
-    let is_renaming = mem
-        .renaming
-        .as_ref()
-        .is_some_and(|r| r.area_id == area.id);
+    let is_renaming = mem.renaming.as_ref().is_some_and(|r| r.area_id == area.id);
     let is_dragging_this = matches!(
         &mem.drag,
         Some(ActiveDrag::MoveArea { id, moved: true, .. })
@@ -846,7 +834,10 @@ fn show_area_region(
     } else {
         Rect::from_min_max(
             header_rect.min,
-            Pos2::new((rename_btn_rect.left() - space::XS).max(header_rect.left() + 24.0), header_rect.bottom()),
+            Pos2::new(
+                (rename_btn_rect.left() - space::XS).max(header_rect.left() + 24.0),
+                header_rect.bottom(),
+            ),
         )
     };
 
@@ -917,12 +908,11 @@ fn show_area_region(
     } else {
         let title_left = header_rect.left() + space::MD;
         let count_text = i18n::areas_camera_count(cam_count);
-        let count_galley = ui.painter().layout_no_wrap(
-            count_text,
-            theme::font(text::CAPTION),
-            pal.text_muted,
-        );
-        let max_title_w = (handle_rect.right() - title_left - count_galley.size().x - space::SM).max(32.0);
+        let count_galley =
+            ui.painter()
+                .layout_no_wrap(count_text, theme::font(text::CAPTION), pal.text_muted);
+        let max_title_w =
+            (handle_rect.right() - title_left - count_galley.size().x - space::SM).max(32.0);
         let mut title_job = egui::text::LayoutJob::simple_singleline(
             name.to_owned(),
             theme::font_semibold(text::BODY),
@@ -1219,9 +1209,17 @@ fn show_inline_rename(
                 egui::Button::new(
                     RichText::new(i18n::t(Key::Save))
                         .font(theme::font_semibold(text::CAPTION))
-                        .color(if can_save { pal.on_accent } else { pal.text_muted }),
+                        .color(if can_save {
+                            pal.on_accent
+                        } else {
+                            pal.text_muted
+                        }),
                 )
-                .fill(if can_save { pal.accent_fill } else { pal.bg_hover })
+                .fill(if can_save {
+                    pal.accent_fill
+                } else {
+                    pal.bg_hover
+                })
                 .corner_radius(CornerRadius::same(radius::MD)),
             );
             if save_btn.clicked() || submitted {
@@ -1417,8 +1415,7 @@ fn show_camera_marker(
                 pos: next_pos,
                 area_id: target_area,
             });
-        } else if consume_key(ui.ctx(), egui::Key::Enter)
-            || consume_key(ui.ctx(), egui::Key::Space)
+        } else if consume_key(ui.ctx(), egui::Key::Enter) || consume_key(ui.ctx(), egui::Key::Space)
         {
             msgs.push(Msg::OpenCameraFromMap(cam_id.clone()));
             return;

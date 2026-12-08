@@ -2183,10 +2183,9 @@ cameras = ["lan:2", "lan:3"]
 
     #[test]
     fn areas_wrong_top_level_type_does_not_corrupt_config() {
-        let c: Config = toml::from_str(
-            "version = 2\nareas = \"not-a-list\"\nmap_cameras = \"not-a-table\"\n",
-        )
-        .unwrap();
+        let c: Config =
+            toml::from_str("version = 2\nareas = \"not-a-list\"\nmap_cameras = \"not-a-table\"\n")
+                .unwrap();
         assert!(c.areas.is_empty());
         assert!(c.map_cameras.is_empty());
     }
