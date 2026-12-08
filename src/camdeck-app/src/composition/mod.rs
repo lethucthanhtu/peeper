@@ -1469,7 +1469,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 .alarms
                 .iter()
                 .find(|a| a.id == alarm_id && a.device_id == dev_id)
-                .map(|a| crate::ui::notifications::open_alarm_msgs(state, a, has_playback));
+                .map(|a| crate::ui::notifications::toast_open_msgs(state, a, has_playback));
             match msgs {
                 Some(msgs) => {
                     for m in msgs {
