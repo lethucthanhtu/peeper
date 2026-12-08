@@ -984,7 +984,7 @@ impl Drop for Mp4 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/media/");
@@ -1486,7 +1486,7 @@ mod tests {
 
     /// The fixture's video as the Annex B access units the demux would produce, with
     /// parameter sets in-band on keyframes (as `FrameFormat::SIMPLE` delivers them).
-    fn fixture_units(name: &str) -> (Codec, Vec<AccessUnit>) {
+    pub(crate) fn fixture_units(name: &str) -> (Codec, Vec<AccessUnit>) {
         decode_cpu::init();
         let c = CString::new(format!("{FIXTURES}{name}")).unwrap();
         // SAFETY: test-only FFmpeg demux of a local file; all pointers come from FFmpeg.

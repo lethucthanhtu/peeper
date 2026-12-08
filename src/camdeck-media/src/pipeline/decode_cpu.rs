@@ -692,4 +692,70 @@ mod tests {
         assert_eq!(jpeg_qscale(1), 30);
         assert_eq!(jpeg_qscale(0), 30);
     }
+
+    /// CPU cost per frame of each tile path (ADR-0053), on the committed fixtures. Prints a
+    /// table; run with `cargo test -p camdeck-media --release --lib zoom_paths_bench --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore = "bench: run by hand with --ignored --nocapture"]
+    fn zoom_paths_bench() {
+        use crate::recorder::tests::fixture_units;
+        fn median(mut v: Vec<f64>) -> f64 {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        }
+        for (name, tile) in [
+            ("h264-720p.mp4", (960u32, 540u32)),
+            ("hevc-1440p.mp4", (960u32, 540u32)),
+            ("hevc-1440p.mp4", (1920u32, 1080u32)),
+        ] {
+            let (codec, aus) = fixture_units(name);
+            let mut dec = Decoder::open(codec, CPU_THREADS, |_| Ok(())).unwrap();
+            let mut scaler = Scaler::default();
+            let mut dst = vec![0u8; (tile.0 * tile.1 * 4) as usize];
+            let (mut t_dec, mut t_full, mut t_bil, mut t_lan) = (vec![], vec![], vec![], vec![]);
+            for au in aus.iter().take(150) {
+                let t = Instant::now();
+                dec.send(&au.data).unwrap();
+                loop {
+                    match dec.receive().unwrap() {
+                        Recv::Again | Recv::Eof => break,
+                        Recv::Frame => {}
+                    }
+                    t_dec.push(t.elapsed().as_secs_f64() * 1e3);
+                    let f = dec.frame();
+                    // SAFETY: receive() returned Frame.
+                    let (w, h) = unsafe { ((*f).width as u32, (*f).height as u32) };
+                    // 2x zoom on the centre plus the 10% margin the UI asks for: 60% of the frame.
+                    let crop = CropPx {
+                        x: w / 5 & !1,
+                        y: h / 5 & !1,
+                        w: w * 3 / 5 & !1,
+                        h: h * 3 / 5 & !1,
+                    };
+                    for (c, sharp, out) in [
+                        (CropPx::full((w, h)), false, &mut t_full),
+                        (crop, false, &mut t_bil),
+                        (crop, true, &mut t_lan),
+                    ] {
+                        let t = Instant::now();
+                        // SAFETY: `f` holds the decoded software frame.
+                        unsafe { scaler.scale_crop(f, &mut dst, tile.0, tile.1, c, sharp) }
+                            .unwrap();
+                        out.push(t.elapsed().as_secs_f64() * 1e3);
+                    }
+                }
+            }
+            println!(
+                "{name} -> {}x{}: decode {:.2} ms | scale full bilinear {:.2} | 2x crop bilinear {:.2} | 2x crop lanczos {:.2} (median ms/frame, {} frames)",
+                tile.0,
+                tile.1,
+                median(t_dec),
+                median(t_full),
+                median(t_bil),
+                median(t_lan.clone()),
+                t_lan.len()
+            );
+        }
+    }
 }
