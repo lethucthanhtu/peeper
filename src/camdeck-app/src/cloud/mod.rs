@@ -16,6 +16,6 @@ mod winhttp;
 pub mod wire;
 
 #[cfg(test)]
-mod mock;
+pub(crate) mod mock;
 
 pub use winhttp::WinHttpApi;

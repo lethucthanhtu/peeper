@@ -1956,6 +1956,76 @@ mod startup_update_tests {
         msg.unwrap()
     }
 
+    /// Runs `msg` through the real reducer and applies every effect it asks for.
+    fn dispatch(f: &mut Fixture, msg: Msg) {
+        for effect in crate::state::update(&mut f.state, msg) {
+            apply(effect, &f.state, &mut f.rt);
+        }
+    }
+
+    /// A browser that must never be asked to open anything.
+    struct NoBrowser;
+    impl crate::cloud::service::Browser for NoBrowser {
+        fn open(&self, _: &str) -> std::io::Result<()> {
+            panic!("local mode opened a browser");
+        }
+    }
+
+    /// The real sync service and keys over the in-memory backend, with an empty secret store.
+    /// Returns the backend so a test can read its request log.
+    fn real_sync_over_mock(f: &mut Fixture) -> Arc<crate::cloud::mock::MockSupabase> {
+        use crate::cloud::{directory::SupabaseDirectory, service::SupabaseSync, session::Sessions};
+        use crate::sync_keys::{DirectoryKeys, SecretStoreKeys};
+
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let sessions = Arc::new(Sessions::new(mock.clone(), secrets.clone()));
+        f.rt.sync = Arc::new(SupabaseSync::new(
+            sessions.clone(),
+            "https://project.example.test".into(),
+            Box::new(NoBrowser),
+        ));
+        f.rt.sync_keys = Arc::new(DirectoryKeys::new(
+            Arc::new(SupabaseDirectory::new(sessions)),
+            Arc::new(SecretStoreKeys::new(secrets)),
+            "test pc".into(),
+            camdeck_sync::KdfParams::FLOOR,
+        ));
+        mock
+    }
+
+    #[test]
+    fn local_mode_sends_no_backend_request() {
+        let mut f = fixture();
+        let mock = real_sync_over_mock(&mut f);
+
+        // Start-up: the app asks the service who is signed in. With nothing stored, no request.
+        dispatch(&mut f, Msg::SyncStart);
+        let restored = next_msg(&f);
+        assert!(matches!(
+            restored,
+            Msg::SyncRestored {
+                available: true,
+                account: None
+            }
+        ));
+        dispatch(&mut f, restored);
+        assert!(f.state.sync.account.is_none());
+
+        // A settings change is saved, and the idle timers tick.
+        dispatch(&mut f, Msg::SetEco(true));
+        apply(Effect::SaveConfig, &f.state, &mut f.rt);
+        dispatch(&mut f, Msg::AutoUpdateTick(1_000_000));
+        // Sync buttons that are not on screen while signed out do nothing if a stray message
+        // arrives.
+        dispatch(&mut f, Msg::SyncNow);
+        dispatch(&mut f, Msg::SyncRefreshDevices);
+
+        // Let any background work finish, then look at what the backend saw.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(mock.log(), Vec::<String>::new(), "local mode is silent");
+    }
+
     #[test]
     fn the_startup_setting_writes_and_removes_the_run_value() {
         let mut f = fixture();
