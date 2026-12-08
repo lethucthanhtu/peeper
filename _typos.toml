@@ -3,6 +3,8 @@
 extend-exclude = [
     "*.ulaw",
     "*.html",
+    # Vietnamese text (the spell checker knows English only).
+    "*-vi.md",
     "docs/design/redesign/build/",
     "docs/recon/",
     "docs/reviews/",
