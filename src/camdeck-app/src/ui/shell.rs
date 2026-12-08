@@ -636,16 +636,12 @@ pub fn list(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::XS;
-            if !state.areas().is_empty() {
-                let map_btn = area_map_row(ui, state.map_open);
-                if std::mem::take(&mut ls.focus_area_map) {
-                    map_btn.request_focus();
-                }
-                if map_btn.clicked() {
-                    msgs.push(Msg::ToggleMap);
-                }
-            } else {
-                ls.focus_area_map = false;
+            let map_btn = area_map_row(ui, state.map_open);
+            if std::mem::take(&mut ls.focus_area_map) {
+                map_btn.request_focus();
+            }
+            if map_btn.clicked() {
+                msgs.push(Msg::ToggleMap);
             }
             let ids: Vec<DeviceId> = cams.iter().map(|c| c.id.clone()).collect();
             let mut shown = 0;
@@ -835,8 +831,8 @@ pub fn list(
     msgs
 }
 
-/// Compact button at the top of the sidebar areas section that opens/toggles the 2D sketch map
-/// (ADR-0060 addendum). Shown only when at least one area is defined.
+/// Compact button at the top of the sidebar list that opens/toggles the 2D sketch map
+/// (ADR-0060 addendum). Always visible so users can reach the map even before creating areas.
 fn area_map_row(ui: &mut egui::Ui, active: bool) -> egui::Response {
     let label = i18n::t(Key::SidebarAreaMap);
     let (rect, resp) =

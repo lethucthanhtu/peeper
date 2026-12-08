@@ -1249,6 +1249,14 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapNewArea => "New area",
         Key::MapUnassignedBand => "Unassigned",
         Key::MapEmptyCameras => "Add cameras to place them on the 2D sketch map.",
+        Key::MapEmptyAreasTitle => "No areas yet",
+        Key::MapEmptyAreasDesc => {
+            "Areas group cameras by place — like Garden or Front door — so you can arrange them on this 2D sketch map and open any camera in one click."
+        }
+        Key::MapEmptyAreasSuggestHint => {
+            "Create an area below or accept a suggested area above. Nothing is applied until you choose."
+        }
+        Key::MapEmptyCreateArea => "Create area",
         Key::MapFooterHelp => {
             "Click a camera to open · Drag to move · Arrow keys move · Shift+Arrows resize area · F2 renames area"
         }

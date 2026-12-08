@@ -585,7 +585,7 @@ pub fn draw(
                     msgs.push(Msg::OpenSettings);
                 }
                 if ui_state.map2d.take_return_focus_on_close() {
-                    if chrome.list && ui_state.sidebar_open && !state.areas().is_empty() {
+                    if chrome.list && ui_state.sidebar_open {
                         ui_state.list.focus_area_map = true;
                         ui_state.focus_sidebar_toggle = false;
                     } else {

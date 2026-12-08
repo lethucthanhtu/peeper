@@ -68,6 +68,7 @@ pub struct Map2dState {
     next_focus: Option<MapFocus>,
     open_area_settings: bool,
     return_focus_on_close: bool,
+    empty_row_width: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -358,9 +359,16 @@ pub fn show(
         ui.add_space(space::SM);
     }
 
-    // 4. Empty state when no cameras exist yet
-    if canonical.is_empty() && state.areas().is_empty() {
-        show_empty_state(ui, &mut msgs);
+    // 4. Empty state when no areas exist yet (explains areas, offers Create area and, above,
+    //    local ADR-0060 suggestions when available; never applies suggestions silently).
+    if state.areas().is_empty() {
+        show_empty_state(
+            ui,
+            !canonical.is_empty(),
+            !suggestions.is_empty(),
+            mem,
+            &mut msgs,
+        );
         mem.focus_target = None;
         return msgs;
     }
@@ -851,32 +859,138 @@ fn show_suggestions_strip(
         });
 }
 
-fn show_empty_state(ui: &mut egui::Ui, msgs: &mut Vec<Msg>) {
+fn open_new_area_draft(mem: &mut Map2dState) {
+    mem.renaming = None;
+    if let Some(draft) = mem.creating_area.as_mut() {
+        draft.focus_input = true;
+    } else {
+        mem.creating_area = Some(NewAreaDraft {
+            draft: String::new(),
+            error: None,
+            focus_input: true,
+        });
+    }
+}
+
+fn show_empty_state(
+    ui: &mut egui::Ui,
+    has_cameras: bool,
+    has_suggestions: bool,
+    mem: &mut Map2dState,
+    msgs: &mut Vec<Msg>,
+) {
     let pal = theme::palette();
-    let avail = ui.available_rect_before_wrap();
-    let card = Rect::from_center_size(
-        avail.center(),
-        Vec2::new(380.0_f32.min(avail.width()), 160.0),
-    );
-    ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
-        theme::settings_group(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(space::MD);
-                icons::glyph(ui, Icon::Areas, 28.0, pal.text_muted);
-                ui.add_space(space::SM);
-                ui.label(
-                    RichText::new(i18n::t(Key::MapEmptyCameras))
-                        .font(theme::font(text::BODY))
-                        .color(pal.text_muted),
-                );
-                ui.add_space(space::MD);
-                if theme::add_button(ui, ButtonKind::Primary, i18n::add_camera(), true).clicked() {
-                    msgs.push(Msg::OpenAddCamera);
+    egui::ScrollArea::vertical()
+        .id_salt("camdeck.map2d.empty")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let avail_w = ui.available_width();
+            let card_w = 460.0_f32.min(avail_w).max(220.0);
+            let top_pad = ((ui.available_height() - 260.0) * 0.35).max(space::LG);
+            ui.add_space(top_pad);
+            let side_pad = ((avail_w - card_w) * 0.5).max(0.0);
+            ui.horizontal(|ui| {
+                if side_pad > 0.0 {
+                    ui.add_space(side_pad);
                 }
-                ui.add_space(space::MD);
+                ui.allocate_ui(Vec2::new(card_w, 0.0), |ui| {
+                    theme::settings_group(ui, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(space::MD);
+                            icons::glyph(ui, Icon::Areas, 28.0, pal.text_muted);
+                            ui.add_space(space::SM);
+                            let title = i18n::t(Key::MapEmptyAreasTitle);
+                            let heading = ui.label(
+                                RichText::new(title)
+                                    .font(theme::font_semibold(text::TITLE))
+                                    .color(pal.text),
+                            );
+                            ui.ctx().accesskit_node_builder(heading.id, |node| {
+                                node.set_role(Role::Heading);
+                                node.set_label(title);
+                            });
+                            ui.add_space(space::XS);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(i18n::t(Key::MapEmptyAreasDesc))
+                                        .font(theme::font(text::BODY))
+                                        .color(pal.text_muted),
+                                )
+                                .halign(Align::Center)
+                                .wrap(),
+                            );
+                            if has_cameras {
+                                if has_suggestions {
+                                    ui.add_space(space::XS);
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(i18n::t(Key::MapEmptyAreasSuggestHint))
+                                                .font(theme::font(text::BODY_SM))
+                                                .color(pal.text_muted),
+                                        )
+                                        .halign(Align::Center)
+                                        .wrap(),
+                                    );
+                                }
+                                ui.add_space(space::MD);
+                                if theme::add_button(
+                                    ui,
+                                    ButtonKind::Primary,
+                                    i18n::t(Key::MapEmptyCreateArea),
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    open_new_area_draft(mem);
+                                }
+                            } else {
+                                ui.add_space(space::XS);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(i18n::t(Key::MapEmptyCameras))
+                                            .font(theme::font(text::BODY_SM))
+                                            .color(pal.text_muted),
+                                    )
+                                    .halign(Align::Center)
+                                    .wrap(),
+                                );
+                                ui.add_space(space::MD);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = space::SM;
+                                    ui.add_space(
+                                        ((ui.available_width() - mem.empty_row_width) * 0.5)
+                                            .max(0.0),
+                                    );
+                                    let start = ui.cursor().left();
+                                    if theme::add_button(
+                                        ui,
+                                        ButtonKind::Secondary,
+                                        i18n::t(Key::MapEmptyCreateArea),
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        open_new_area_draft(mem);
+                                    }
+                                    if theme::add_button(
+                                        ui,
+                                        ButtonKind::Primary,
+                                        i18n::add_camera(),
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        msgs.push(Msg::OpenAddCamera);
+                                    }
+                                    mem.empty_row_width = ui.min_rect().right() - start;
+                                });
+                            }
+                            ui.add_space(space::MD);
+                        });
+                    });
+                });
             });
         });
-    });
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -6803,6 +6803,130 @@ fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
     );
 }
 
+#[test]
+fn map2d_sidebar_button_visible_with_zero_areas_and_opens_empty_state() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    // 1. With cameras and zero areas: sidebar Area map button is visible, opens empty state with
+    //    explanation, Create area CTA, and ADR-0060 suggestions (never applied silently).
+    let state = state_for_areas(&env.data_dir);
+    assert!(state.areas().is_empty());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let map_btn = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap));
+    assert_eq!(map_btn.accesskit_node().toggled(), Some(Toggled::False));
+    map_btn.click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+    assert!(
+        harness.state().state.areas().is_empty(),
+        "opening the map must never apply area suggestions silently"
+    );
+
+    // Empty state explains areas and shows both Create area and ADR-0060 suggestion buttons.
+    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle));
+    let _ = harness.get_by_role_and_label(Role::Button, "Accept suggestion: Garden");
+    let _ = harness.get_by_role_and_label(Role::Button, "Ignore suggestion: Garden");
+
+    // Closing the map while zero areas exist still returns focus to the visible sidebar Area map.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "Escape from zero-area map must return focus to sidebar Area map button"
+    );
+
+    // Reopen and click Create area from the empty state card: opens & focuses the inline input,
+    // creating an area immediately leaves the empty state and renders the 2D canvas.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapEmptyCreateArea))
+        .click();
+    harness.run();
+    let input = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel));
+    assert!(
+        input.is_focused(),
+        "Create area button must focus the new-area input"
+    );
+    input.type_text("Backyard");
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert_eq!(harness.state().state.areas().len(), 1);
+    assert_eq!(harness.state().state.areas()[0].name, "Backyard");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle))
+            .is_none(),
+        "creating the first area must leave the empty state"
+    );
+    let _ = harness.get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Backyard", 0));
+}
+
+#[test]
+fn map2d_empty_state_with_zero_cameras_renders_in_dark_and_light_modes() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    for (mode, accent) in [
+        (ThemeMode::Dark, AccentPref::Blue),
+        (ThemeMode::Light, AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+        assert!(state.cameras.is_empty() && state.areas().is_empty());
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Sidebar Area map button is visible even with zero cameras and zero areas.
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert!(harness.state().state.map_open);
+
+        let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle));
+        let create_rect = harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::MapEmptyCreateArea))
+            .rect();
+        // Empty-state Add camera sits in the central pane right beside Create area (distinct from
+        // the rail/sidebar Add camera buttons).
+        let add_in_card = harness
+            .query_all_by_role_and_label(Role::Button, i18n::add_camera())
+            .find(|n| n.rect().min.x >= create_rect.max.x - 1.0)
+            .expect("empty-state Add camera button should sit beside Create area");
+        add_in_card.click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::OpenAddCamera)),
+            "clicking Add camera in empty map state must open Add camera ({mode:?}, {accent:?})"
+        );
+    }
+}
+
 // ---- w10-claude-sync: account keys (ADR-0051, decision A) ----
 
 fn sync_account() -> camdeck_app::sync_flow::Account {
