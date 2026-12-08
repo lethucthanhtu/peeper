@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.19] - 2026-12-08
+
 ### Added
 - Automatic end-to-end keys for the Peeper account (ADR-0051 update, owner decision Q-11 = A). There is no passphrase: each device keeps its key in the system secret store, a new PC is approved from a device you already use by comparing a short code, and a one-time recovery code (shown once, confirmed with **I saved it**) unlocks a PC when no other device is left. **Settings > Accounts & bridges > Peeper account** lists the devices that sync, with **Approve**, **Deny**, **Remove** and **New recovery code**; removing a device changes the key. Camera passwords, verification codes and cloud sign-ins are not synced and are entered again on each device. The new `camdeck-sync` crate holds the encryption (XChaCha20-Poly1305, X25519, Argon2id). Sync is still not connected: release builds keep sign-in switched off and send nothing until a backend is approved.
 
