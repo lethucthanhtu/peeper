@@ -34,6 +34,7 @@ mod clip;
 mod cloud;
 mod detection_area;
 mod maintenance;
+mod preset_names;
 mod ptz_fallback;
 mod ptz_observer;
 pub(crate) mod ptz_routing;
@@ -43,12 +44,15 @@ mod talk;
 mod tiles;
 
 pub use cloud::CloudDevices;
+use preset_names::NameSource;
 use ptz_fallback::ptz;
 pub use ptz_observer::sync_ptz_observers;
 pub use runtime::{BridgeRt, Runtime, health_watch, lan_configs};
 use runtime::{LoginMaps, Notifier, on_login_step, on_login_submitted};
 pub use talk::{probe_device, probe_report};
-use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, preset_device_of};
+use tiles::{
+    DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, preset_device_of, preset_names_of,
+};
 pub use tiles::{TileDevice, Tiles, ffmpeg_missing_view, opener_for};
 
 pub use ptz_routing::{
@@ -220,7 +224,8 @@ async fn probe_lan(
 ) {
     // A failed probe may still have set the PTZ-failed flag the route depends on.
     let _ = lan.probe().await;
-    if let Some(list) = fetch_presets(preset_device_of(&lan, &dev, &cloud)).await {
+    let names = preset_names_of(&lan, &dev, &cloud);
+    if let Some(list) = fetch_named_presets(preset_device_of(&lan, &dev, &cloud), names).await {
         n.send(Msg::PresetsLoaded(id, list));
         return;
     }
@@ -233,6 +238,7 @@ async fn probe_lan(
 async fn rename_preset_remote(
     id: DeviceId,
     dev: Arc<TileDevice>,
+    names: Option<NameSource>,
     preset: camdeck_core::ids::PresetId,
     name: String,
     n: Notifier,
@@ -247,7 +253,7 @@ async fn rename_preset_remote(
     .await;
     match res {
         Ok(()) => {
-            let list = fetch_presets(dev).await;
+            let list = fetch_named_presets(dev, names).await;
             n.send(Msg::PresetRenamed { device: id, list });
         }
         Err(Error::NotSupported { .. }) => {
@@ -258,6 +264,16 @@ async fn rename_preset_remote(
             n.banner(BannerKind::Warning, i18n::ptz_preset_rename_failed(&e));
         }
     }
+}
+
+/// The presets of a tile's device with blank names filled from its cloud twin `names`;
+/// `None` without the presets capability or on error.
+async fn fetch_named_presets(
+    dev: Arc<TileDevice>,
+    names: Option<NameSource>,
+) -> Option<Vec<Preset>> {
+    let list = fetch_presets(dev).await?;
+    Some(preset_names::with_cloud_names(list, names.as_ref()).await)
 }
 
 /// The presets of a tile's device; `None` without the presets capability or on error.
@@ -505,6 +521,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         Effect::Ptz(id, cmd) => match cmd {
             crate::state::PtzCmd::SavePreset(name) => {
                 if let Some(dev) = rt.tiles.preset_device(&id) {
+                    let names = rt.tiles.preset_names(&id);
                     rt.handle.spawn(async move {
                         let res = async {
                             let d = dev.get().await?;
@@ -516,7 +533,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         .await;
                         match res {
                             Ok(preset) => {
-                                let list = fetch_presets(dev).await;
+                                let list = fetch_named_presets(dev, names).await;
                                 n.send(Msg::PresetSaved {
                                     device: id,
                                     preset,
@@ -538,12 +555,14 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             }
             crate::state::PtzCmd::RenamePreset { preset, name } => {
                 if let Some(dev) = rt.tiles.preset_device(&id) {
+                    let names = rt.tiles.preset_names(&id);
                     rt.handle
-                        .spawn(rename_preset_remote(id, dev, preset, name, n));
+                        .spawn(rename_preset_remote(id, dev, names, preset, name, n));
                 }
             }
             crate::state::PtzCmd::DeletePreset(preset) => {
                 if let Some(dev) = rt.tiles.preset_device(&id) {
+                    let names = rt.tiles.preset_names(&id);
                     rt.handle.spawn(async move {
                         let res = async {
                             let d = dev.get().await?;
@@ -555,7 +574,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         .await;
                         match res {
                             Ok(()) => {
-                                let list = fetch_presets(dev).await;
+                                let list = fetch_named_presets(dev, names).await;
                                 n.send(Msg::PresetDeleted {
                                     device: id,
                                     preset,
@@ -592,8 +611,9 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         }
         Effect::FetchPresets(id) => {
             if let Some(dev) = rt.tiles.preset_device(&id) {
+                let names = rt.tiles.preset_names(&id);
                 rt.handle.spawn(async move {
-                    if let Some(list) = fetch_presets(dev).await {
+                    if let Some(list) = fetch_named_presets(dev, names).await {
                         n.send(Msg::PresetsLoaded(id, list));
                     }
                 });
@@ -1704,6 +1724,7 @@ mod ptz_login_tests {
         block_on(rename_preset_remote(
             cam.id.clone(),
             TileDevice::ready(cam),
+            None,
             PresetId::new("1"),
             "Gate".into(),
             n,
