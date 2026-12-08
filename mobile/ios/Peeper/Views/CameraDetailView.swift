@@ -12,8 +12,10 @@ struct CameraDetailView: View {
     @State private var snapshotAlert: PhotoSaver.Outcome?
     @State private var holding = false
     @State private var zoom = ZoomState()
-    @State private var lastMagnification: Double = 1
-    @State private var lastDrag: CGSize = .zero
+    // Running bases of the pinch and the drag. @GestureState puts them back when a gesture ends
+    // *or is cancelled* (an incoming call, a system swipe), so the next gesture starts clean.
+    @GestureState private var lastMagnification: Double = 1
+    @GestureState private var lastDrag: CGSize = .zero
 
     private enum Move: CaseIterable {
         case up, down, left, right, zoomIn, zoomOut
@@ -135,26 +137,25 @@ struct CameraDetailView: View {
 
     private var magnify: some Gesture {
         MagnificationGesture()
-            .onChanged { value in
+            .updating($lastMagnification) { value, last, _ in
                 // `value` is cumulative since the pinch began, so apply only the change since last time.
-                let factor = Double(value) / lastMagnification
-                lastMagnification = Double(value)
+                let factor = Double(value) / last
+                last = Double(value)
                 zoom = zoom.zoomed(by: factor)
             }
-            .onEnded { _ in lastMagnification = 1 }
     }
 
     private func pan(in size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 4)
-            .onChanged { value in
+            .updating($lastDrag) { value, last, _ in
+                // `translation` is cumulative since the drag began; keep a running base, and move it
+                // on every change, even at 1x, so a drag that starts unzoomed does not jump later.
+                let dx = Double(value.translation.width - last.width)
+                let dy = Double(value.translation.height - last.height)
+                last = value.translation
                 guard zoom.isZoomed, size.width > 0, size.height > 0 else { return }
-                // `translation` is cumulative since the drag began; keep a running base instead.
-                let dx = Double(value.translation.width - lastDrag.width) / Double(size.width)
-                let dy = Double(value.translation.height - lastDrag.height) / Double(size.height)
-                lastDrag = value.translation
-                zoom = zoom.panned(dx: dx, dy: dy)
+                zoom = zoom.panned(dx: dx / Double(size.width), dy: dy / Double(size.height))
             }
-            .onEnded { _ in lastDrag = .zero }
     }
 
     /// The zoom level, shown only while the picture is zoomed.
