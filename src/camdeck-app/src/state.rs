@@ -926,6 +926,8 @@ pub enum Effect {
     },
     /// Remove all cached preset thumbnails for a removed camera.
     DeleteCameraPresetThumbs(DeviceId),
+    /// Remove the per-camera verification code when the camera is forgotten.
+    DeleteDeviceKey(DeviceId),
     /// Prune orphaned thumbnail files for `device` and load existing thumbnails for `keep`.
     SyncPresetThumbs {
         device: DeviceId,
@@ -2385,6 +2387,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::DeleteCameraPresetThumbs(id.clone()),
+                Effect::DeleteDeviceKey(id.clone()),
                 Effect::SaveConfig,
                 Effect::SaveLayout,
             ];
@@ -6918,6 +6921,10 @@ mod tests {
         assert!(
             fx.iter()
                 .any(|e| matches!(e, Effect::DeleteCameraPresetThumbs(d) if d == &id))
+        );
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, Effect::DeleteDeviceKey(d) if d == &id))
         );
     }
 

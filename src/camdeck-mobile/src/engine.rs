@@ -15,6 +15,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, Once, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
+use camdeck_bridge::host::provider::device_key_ref;
 use camdeck_bridge::host::spawner::Spawner;
 use camdeck_config::model::{CameraConfig, Config};
 use camdeck_config::paths::DataDir;
@@ -1024,6 +1025,11 @@ impl Engine {
                 .map_err(EngineError::from)
         })?;
         lock(&self.shared.states).remove(&id);
+        if let Err(error) = self.shared.secrets.delete(&device_key_ref(&id))
+            && !matches!(error, camdeck_core::secret::SecretError::NotFound)
+        {
+            tracing::warn!("could not delete a removed camera's verification code");
+        }
         self.shared.emit(Event::CamerasChanged);
         Ok(())
     }
@@ -1307,7 +1313,7 @@ mod tests {
 
     #[test]
     fn add_list_rename_remove() {
-        let (_dir, _vault, engine) = setup();
+        let (_dir, vault, engine) = setup();
         assert!(engine.cameras().is_empty());
         let id = engine.add_lan_camera(input("  Porch ")).unwrap();
         let cams = engine.cameras();
@@ -1317,12 +1323,19 @@ mod tests {
         assert_eq!(cams[0].source, CameraSource::Lan);
         assert_eq!(cams[0].model, "ONVIF");
         assert!(!cams[0].has_ptz && !cams[0].has_live);
+        let key = device_key_ref(&DeviceId::new(id.clone()));
+        vault
+            .map
+            .lock()
+            .unwrap()
+            .insert(key.as_str().to_owned(), "fake-code".into());
 
         engine.rename_camera(id.clone(), "Garden".into()).unwrap();
         assert_eq!(engine.cameras()[0].name, "Garden");
 
         engine.remove_camera(id.clone()).unwrap();
         assert!(engine.cameras().is_empty());
+        assert!(!vault.map.lock().unwrap().contains_key(key.as_str()));
         assert_eq!(engine.remove_camera(id.clone()), Err(EngineError::NotFound));
         assert_eq!(
             engine.rename_camera(id, "x".into()),

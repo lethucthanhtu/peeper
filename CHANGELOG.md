@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Bridge account metadata tracks associated device verification-code refs for sign-out when the bridge or its device list is unavailable; refs whose secret deletion fails remain indexed for retry. The security workflow compile-checks every fuzz target.
 - Providers in the rail, like the accounts in Beeper. The 64 px rail now has one button per camera source: **LAN / ONVIF** first (when you have LAN cameras), then every enabled bridge. Each button shows a status badge (a dot, ring, "!" or dash, so the status never relies on colour alone), an unread-alarm count, and a tooltip with the name, status and camera count. Click a provider to show only its cameras; click it again, or click the new **All cameras** rail button, to show everything. If the rail runs out of room, a **+N** button holds the rest.
 - Right-click a rail provider (or press Shift+F10 or the context-menu key) for **Reconnect**, **Open settings** and **Sign out**. Sign out asks you to confirm first and shows only for a bridge with a signed-in account.
 - Card view for the camera list. Two buttons in the list header switch between **List view** and **Card view**. A card shows a 16:9 preview, a source chip, a status dot, the name and the state. The preview is the newest frame of a camera that is already playing, else a still Peeper already has (the latest alarm thumbnail, then the latest preset thumbnail), else a camera icon. Card view never opens a stream. The choice is saved in `config.toml` as `[ui] list_mode = "list"` or `"cards"`.
@@ -28,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - A schedule row whose preset was deleted on the camera now reads **#N Missing preset** with a hint, and **Run now** is off for it, instead of showing only the bare number.
 - A UI test could fail at random when tests ran in parallel, because two tests changed the shared language, theme and accent without holding the same lock.
+
+### Security
+- Cloud sign-out attempts to clear saved account credentials and camera verification codes even when remote logout fails; refs whose local deletion fails remain indexed for retry. Removing a camera clears its saved verification code.
+- iOS wipes stale Keychain items on a fresh reinstall while preserving secrets during upgrades; fixed in code, awaiting live check.
+- Bound EZVIZ record-search helper output; CI compile-checks every fuzz target.
 
 ## [0.5.14] - 2026-12-07
 

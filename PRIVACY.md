@@ -88,14 +88,11 @@ come from your system, and the detection model is part of the install.
 ## How to delete your data
 
 - **One camera:** remove it in Peeper. For a LAN camera this also deletes its password.
-- **One cloud account:** sign out of it in Peeper. If the vendor accepts the sign-out, Peeper
-  deletes the account's sign-in credentials. Two things stay today:
-  - Verification codes you entered for its cameras. On Windows, delete the Credential Manager
-    entries whose names start with `camdeck/device-key/`.
-  - Everything, if the vendor's sign-out fails (for example when you are offline). Try again
-    when you are online.
-
-  A fix that deletes both is planned ([threat model](docs/security/threat-model.md), gap 14).
+- **One cloud account:** sign out of it in Peeper. Peeper attempts to delete the account's
+  sign-in credentials and its cameras' verification codes even if the vendor's sign-out fails
+  (for example when you are offline). If a local secret cannot be deleted, its reference stays
+  with the account so sign-out can be retried. On Windows, you can also remove Credential
+  Manager entries whose names start with `camdeck/device-key/`.
 - **Everything on Windows:**
   1. Uninstall Peeper. Uninstall does not delete your data on purpose, so a reinstall keeps
      your cameras.
@@ -104,10 +101,10 @@ come from your system, and the detection model is part of the install.
      Credential Manager, Windows Credentials).
   4. Delete snapshots, recordings and clips you saved in other folders.
 - **Android:** uninstall the app. This removes its private storage and its Keystore secrets.
-- **iOS:** first sign out of every cloud account and remove every camera in the app, then
-  delete the app. Deleting the app removes its private storage, but iOS keeps its Keychain
-  items (passwords, tokens, verification codes) on the device until you remove the account or
-  camera in the app. A reinstall may find them. A fix is planned ([threat model](docs/security/threat-model.md), gap 15).
+- **iOS:** deleting the app removes its private storage, but iOS keeps Keychain items on the
+  device. On the first launch after reinstall, Peeper clears its Keychain entries when its app
+  data directory is empty; existing app data is preserved during an upgrade. This is fixed in
+  code, awaiting live check ([threat model](docs/security/threat-model.md), gap 15).
 - **Both phones:** pictures you saved to the photo library or gallery stay there until you
   delete them.
 - **Data at the vendor:** Peeper cannot delete data that EZVIZ or Imou keep in their clouds.

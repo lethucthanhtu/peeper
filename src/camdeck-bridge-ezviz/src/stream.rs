@@ -494,6 +494,17 @@ async fn read_reason(stderr: ChildStderr, secrets: Vec<SecretString>) -> String 
     scrub(text.as_bytes(), &secrets)
 }
 
+async fn read_search_output<R: tokio::io::AsyncRead + Unpin>(
+    reader: R,
+) -> std::io::Result<Vec<u8>> {
+    let mut output = Vec::new();
+    reader
+        .take((MAX_SEARCH_OUT + 1) as u64)
+        .read_to_end(&mut output)
+        .await?;
+    Ok(output)
+}
+
 /// Checks a pipe name the core sent: `\\.\pipe\camdeck-` and then letters, digits, `_` or `-`
 /// only (no path separators), at most [`MAX_PIPE_NAME`] characters.
 fn validate_pipe(name: Option<&str>) -> Result<String, RpcError> {
@@ -1071,31 +1082,40 @@ impl StreamManager {
             key: None,
             job: Job::Search { begin, end },
         };
-        let child = spawn_child(&helper, &session, &spec).await?;
-        // Dropping this future on a timeout drops the child, and `kill_on_drop` kills it.
-        let out = child
-            .wait_with_output()
-            .await
-            .map_err(|_| helper_error("media helper failed"))?;
-        if !out.status.success() {
-            let secrets = secrets_of(&session, None);
-            let text = scrub(reason_of(&out.stderr, &secrets).as_bytes(), &secrets);
+        let mut child = spawn_child(&helper, &session, &spec).await?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| helper_error("media helper output unavailable"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| helper_error("media helper error output unavailable"))?;
+        let secrets = secrets_of(&session, None);
+        let (output, reason, status) = tokio::join!(
+            read_search_output(stdout),
+            read_reason(stderr, secrets.clone()),
+            child.wait()
+        );
+        let output = output.map_err(|_| helper_error("media helper failed"))?;
+        let status = status.map_err(|_| helper_error("media helper failed"))?;
+        if !status.success() {
             log(
                 "warn",
                 "media helper search failed",
-                json!({"reason": text}),
+                json!({"reason": reason}),
             );
-            let message = if text.is_empty() {
+            let message = if reason.is_empty() {
                 "media helper search failed".to_string()
             } else {
-                text
+                reason
             };
             return Err(RpcError::new(VENDOR, message));
         }
-        if out.stdout.len() > MAX_SEARCH_OUT {
+        if output.len() > MAX_SEARCH_OUT {
             return Err(RpcError::new(VENDOR, "media helper answer too large"));
         }
-        serde_json::from_slice::<SearchOut>(&out.stdout)
+        serde_json::from_slice::<SearchOut>(&output)
             .map(|s| s.records)
             .map_err(|_| RpcError::new(VENDOR, "media helper answer not understood"))
     }
@@ -1166,6 +1186,17 @@ pub(crate) fn exercise(data: &[u8]) {
 mod tests {
     use super::*;
     use camdeck_bridge::proto::codes::INVALID_PARAMS;
+
+    #[tokio::test]
+    async fn search_output_read_stops_one_byte_past_the_limit() {
+        let (mut writer, reader) = tokio::io::duplex(MAX_SEARCH_OUT + 2);
+        let write = tokio::spawn(async move {
+            let _ = writer.write_all(&vec![b'x'; MAX_SEARCH_OUT + 2]).await;
+        });
+        let output = read_search_output(reader).await.unwrap();
+        write.await.unwrap();
+        assert_eq!(output.len(), MAX_SEARCH_OUT + 1);
+    }
 
     fn pipe_err(name: Option<&str>) -> i32 {
         validate_pipe(name).unwrap_err().code

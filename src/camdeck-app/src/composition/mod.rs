@@ -637,6 +637,17 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 crate::preset_thumbs::delete_camera(&root, &device);
             });
         }
+        Effect::DeleteDeviceKey(device) => {
+            let store = rt.store.clone();
+            rt.handle.spawn_blocking(move || {
+                let key = device_key_ref(&device);
+                if let Err(error) = store.delete(&key)
+                    && !matches!(error, SecretError::NotFound)
+                {
+                    tracing::warn!("could not delete a removed camera's verification code");
+                }
+            });
+        }
         Effect::SyncPresetThumbs { device, keep } => {
             let root = rt.data_dir().preset_thumbs();
             rt.handle.spawn(async move {
@@ -1062,6 +1073,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 b.provider.add_redacted_secret(&secret);
             }
             let mut refs = vec![device_key_ref(&id)];
+            let mut device_ids = vec![id.clone()];
             if let Some(serial) = rt.tiles.serial(&id) {
                 for (_, dev) in rt.tiles.cloud.all() {
                     if dev.id() != &id
@@ -1072,10 +1084,16 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                             .is_some_and(|s| serials_match(s, &serial))
                     {
                         refs.push(device_key_ref(dev.id()));
+                        device_ids.push(dev.id().clone());
                     }
                 }
             }
             let store = rt.store.clone();
+            let bridge_providers: Vec<_> = rt
+                .bridges
+                .values()
+                .map(|bridge| bridge.provider.clone())
+                .collect();
             let live_handle = rt.tiles.handles.get(&id).cloned();
             let pb_handle = rt
                 .tiles
@@ -1086,14 +1104,22 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             let secret_for_err = secret.clone();
             rt.handle.spawn(async move {
                 let saved = tokio::task::spawn_blocking(move || {
-                    for r in &refs {
-                        store.set(r, &secret)?;
+                    for provider in &bridge_providers {
+                        for id in &device_ids {
+                            provider.track_device_key_ref(id).map_err(|error| {
+                                tracing::warn!(error = %error, "could not index a camera verification code for sign-out");
+                            })?;
+                        }
                     }
-                    Ok::<(), SecretError>(())
+                    for r in &refs {
+                        store.set(r, &secret).map_err(|_| ())?;
+                    }
+                    Ok::<(), ()>(())
                 })
-                .await;
+                .await
+                .unwrap_or(Err(()));
                 match saved {
-                    Ok(Ok(())) => {
+                    Ok(()) => {
                         n.banner(BannerKind::Success, i18n::verify_code_saved());
                         if let Some(h) = live_handle {
                             h.retry();

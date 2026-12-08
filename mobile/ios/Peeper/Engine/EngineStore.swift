@@ -27,6 +27,7 @@ final class EngineStore: ObservableObject {
     init() {
         do {
             let dir = try Self.dataDirectory()
+            try KeychainVault.prepareForInstall(dataDirectory: dir)
             let engine = try Engine(dataDir: dir.path, vault: KeychainVault())
             self.engine = engine
             let bridge = ListenerBridge()
