@@ -578,6 +578,7 @@ Semibold 600 `BODY` label.
     |---|---|---|
     | Appearance | `Sun` | Theme and accent colour |
     | Accounts & bridges | `Link` | One row: Bridges, with a Secondary "Manage" button that opens the bridges dialog |
+    | Areas | `Areas` | Create, rename and delete camera areas, assign/reorder cameras, accept or ignore name-based suggestions |
     | Storage | `Disk` | Snapshot and recording folders |
     | Notifications | `Bell` | Notification kinds and cameras |
     | Gamepad | `Gamepad` | Pad bindings |

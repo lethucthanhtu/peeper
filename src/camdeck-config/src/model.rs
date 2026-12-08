@@ -11,6 +11,7 @@ use camdeck_core::caps::{DecodeMode, LiveQuality};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::areas::{Area, sanitize_areas};
 use crate::migrate::CURRENT;
 
 fn current_version() -> u32 {
@@ -66,6 +67,13 @@ pub struct Config {
     /// (ADR-0027, opt-in). Off for every camera not listed.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub preset_area_sync: BTreeSet<String>,
+    /// User-defined camera areas (ADR-0060). Each camera appears in at most one area.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient_areas"
+    )]
+    pub areas: Vec<Area>,
 }
 
 impl Default for Config {
@@ -91,6 +99,7 @@ impl Default for Config {
             preset_schedules: BTreeMap::new(),
             preset_areas: BTreeMap::new(),
             preset_area_sync: BTreeSet::new(),
+            areas: Vec::new(),
         }
     }
 }
@@ -1032,6 +1041,25 @@ fn lenient_preset_areas<'de, D: Deserializer<'de>>(
         }
     }
     Ok(out)
+}
+
+fn lenient_areas<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Area>, D::Error> {
+    let raw = toml::Value::deserialize(d)?;
+    let Some(items) = raw.as_array() else {
+        tracing::warn!("camera areas ignored: expected an array");
+        return Ok(Vec::new());
+    };
+    let mut parsed = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        // Area camera lists can contain bridge device ids with serials, so log only the index.
+        match item.clone().try_into::<Area>() {
+            Ok(area) => parsed.push(area),
+            Err(e) => {
+                tracing::warn!(index, error = %e.message(), "camera area ignored: invalid value");
+            }
+        }
+    }
+    Ok(sanitize_areas(parsed))
 }
 
 impl Default for CameraPresetSchedule {
@@ -1988,5 +2016,83 @@ time = "06:00"
         cfg.media.mute_live_while_talking = true;
         let back: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
         assert!(back.media.mute_live_while_talking);
+    }
+
+    #[test]
+    fn areas_default_empty_round_trip_and_sanitize_on_load() {
+        // Old config without `areas` migrates cleanly with no areas.
+        let old: Config = toml::from_str("version = 1\n[ui]\nlanguage = \"en\"\n").unwrap();
+        assert!(old.areas.is_empty());
+
+        let cfg = Config {
+            areas: vec![
+                Area {
+                    id: "area:garden".into(),
+                    name: "Sân vườn".into(),
+                    cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                },
+                Area {
+                    id: "area:front".into(),
+                    name: "Front".into(),
+                    cameras: vec![],
+                },
+            ],
+            ..Config::default()
+        };
+        let text = toml::to_string(&cfg).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.areas, cfg.areas);
+
+        // Malformed area entries and duplicate camera assignments are cleaned up leniently
+        // without failing the rest of the config.
+        let messy: Config = toml::from_str(
+            r#"
+version = 1
+
+[[camera]]
+id = "lan:1"
+name = "Garden 1"
+provider = "lan"
+preset = "ezviz-h8c"
+host = "192.0.2.10"
+
+[[areas]]
+id = "area:1"
+name = "Garden"
+cameras = ["lan:1", "lan:2", "lan:1"]
+
+[[areas]]
+id = "area:bad"
+name = 42
+
+[[areas]]
+id = "area:2"
+name = "Front"
+cameras = ["lan:2", "lan:3"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(messy.camera.len(), 1);
+        assert_eq!(
+            messy.areas,
+            vec![
+                Area {
+                    id: "area:1".into(),
+                    name: "Garden".into(),
+                    cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                },
+                Area {
+                    id: "area:2".into(),
+                    name: "Front".into(),
+                    cameras: vec![DeviceId::new("lan:3")],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn areas_wrong_top_level_type_does_not_corrupt_config() {
+        let c: Config = toml::from_str("version = 1\nareas = \"not-a-list\"\n").unwrap();
+        assert!(c.areas.is_empty());
     }
 }

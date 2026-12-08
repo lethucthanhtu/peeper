@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - While a provider filter is on, the camera list shows "Showing <name>" with a **Show all** link. The filter is not saved, and it clears by itself if its provider goes away.
 - In Card view, the list checks for newer preview pictures every 3 seconds while the cards are on screen. This is the only timer in the sidebar. List view still repaints only when something changes. At most 64 preview pictures are kept in memory.
 
+### Added
+- Camera areas (**Settings > Areas**, ADR-0060): group cameras by physical place (such as Garden or Front yard) with an ordered camera list per area. Each camera belongs to at most one area, and linked LAN and cloud twin cameras count as one canonical camera. Saved in `config.toml` under `[[areas]]` with backwards-compatible loading for existing configs.
+- Name-based area suggestions: **Settings > Areas** suggests areas when two or more unassigned cameras share leading name words (for example `Garden 1` and `Garden 2` → `Garden`, with full Vietnamese diacritic support and no network scan or image comparison). Each suggestion can be accepted in one click or ignored for the session.
+
 ## [0.5.14] - 2026-12-07
 
 ### Added

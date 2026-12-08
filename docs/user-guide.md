@@ -897,7 +897,7 @@ camera without a password plays when the password is left empty. How to build, i
 ## Settings
 
 Open **Settings** from the toolbar. The left sidebar lists the tabs in this order:
-**Appearance**, **Accounts & bridges**, **Storage**, **Notifications**, **Gamepad**,
+**Appearance**, **Accounts & bridges**, **Areas**, **Storage**, **Notifications**, **Gamepad**,
 **Shortcuts**, **Local detection**, **Start-up and updates**, **MCP**, **Advanced**. The
 selected tab shows grouped cards and toggles on the right.
 
@@ -909,6 +909,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
 | **Accounts & bridges** | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
+| **Areas** | **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard). Create, rename or delete areas, assign and reorder cameras, or accept/ignore suggestions built from camera names. Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
 | **Notifications** | See [Notifications](#notifications). | |
@@ -953,7 +954,7 @@ characters of its ID. For example, a LAN camera and a bridge camera both named G
 `Garden · LAN` and `Garden · ezviz`; two Garden cameras on the same bridge show as
 `Garden · …1234` and `Garden · …5678`. Cameras with a unique name show only the name. Peeper never
 shows a full serial, ID or IP address in these lists.
-This applies to **Notify for cameras** in **Settings > Notifications** and to the camera list in
+This applies to **Notify for cameras** in **Settings > Notifications**, **Settings > Areas**, and to the camera list in
 **Preset schedule**.
 
 ## About and updates

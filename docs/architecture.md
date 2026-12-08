@@ -789,7 +789,7 @@ RUNNING  ──user disables / app exit──▶ shutdown → exit, kill job aft
 
 | Path | Content | Writer |
 |---|---|---|
-| `<DataDir>\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), bridge enable flags and account metadata (account id, display name, `credentialRef` names; no secrets), `[media]`, snapshot settings, log level | `camdeck-config`, atomic (exclusive `<file>.<16 random hex>.tmp` + `sync_all` + `std::fs::rename`, i.e. `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`) |
+| `<DataDir>\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), camera areas (`[[areas]]`, ADR-0060), bridge enable flags and account metadata (account id, display name, `credentialRef` names; no secrets), `[media]`, snapshot settings, log level | `camdeck-config`, atomic (exclusive `<file>.<16 random hex>.tmp` + `sync_all` + `std::fs::rename`, i.e. `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`) |
 | `<DataDir>\layout.toml` | `version`, grid size (1/4/9/16), page → tile → device id, fullscreen tile | same |
 | `<DataDir>\import-done.toml` | Marker plus a summary of the one-time Studio import | importer |
 | `<DataDir>\logs\` | `camdeck.log.YYYY-MM-DD`, `bridge-<id>.log` (+ `.log.1`, the previous day) | tracing |

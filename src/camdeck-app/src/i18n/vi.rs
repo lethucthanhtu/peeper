@@ -1136,5 +1136,50 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AboutBuiltWith => "Xây dựng với",
         Key::AboutFooterPrivacy => "© 2026 Peeper. Mọi hình ảnh ở lại trên máy của bạn.",
         Key::AboutLicenseShort => "Giấy phép",
+        Key::SettingsAreas => "Khu vực",
+        Key::AreasIntro => {
+            "Gom camera theo vị trí, ví dụ Sân vườn hay Cổng trước. Mỗi camera thuộc tối đa một khu vực, và camera LAN liên kết với đám mây được tính là một."
+        }
+        Key::AreasNewLabel => "Khu vực mới",
+        Key::AreasNewPlaceholder => "Ví dụ: Sân vườn, Cổng trước",
+        Key::AreasCreate => "Tạo",
+        Key::AreasCreateEmptyTip => "Hãy nhập tên khu vực trước",
+        Key::AreasNameDuplicate => "Đã có khu vực trùng tên này.",
+        Key::AreasNameEmpty => "Hãy nhập tên khu vực.",
+        Key::AreasSuggestionsTitle => "Khu vực gợi ý",
+        Key::AreasSuggestionsHint => "Gợi ý từ tên camera. Chấp nhận để tạo khu vực hoặc bỏ qua.",
+        Key::AreasAccept => "Chấp nhận",
+        Key::AreasIgnore => "Bỏ qua",
+        Key::AreasAcceptA11y => "Chấp nhận gợi ý: {name}",
+        Key::AreasIgnoreA11y => "Bỏ qua gợi ý: {name}",
+        Key::AreasListTitle => "Các khu vực của bạn",
+        Key::AreasEmpty => {
+            "Chưa có khu vực nào. Tạo khu vực ở trên hoặc chấp nhận gợi ý để gom camera."
+        }
+        Key::AreasNoCamerasYet => "Hãy thêm camera trước, rồi gom chúng vào các khu vực tại đây.",
+        Key::AreasAreaEmpty => "Chưa có camera nào trong khu vực này.",
+        Key::AreasCameraCountZero => "0 camera",
+        Key::AreasCameraCountOne => "1 camera",
+        Key::AreasCameraCountMany => "{n} camera",
+        Key::AreasAssignA11y => "Gán camera: {name}",
+        Key::AreasRenameA11y => "Đổi tên khu vực: {name}",
+        Key::AreasDeleteA11y => "Xóa khu vực: {name}",
+        Key::AreasDeleteAsk => {
+            "Xóa \"{name}\"? Các camera bên trong vẫn ở lại Peeper ở mục chưa gán."
+        }
+        Key::AreasDeleteConfirm => "Xóa",
+        Key::AreasAssignTitle => "Thêm camera vào {name}",
+        Key::AreasAssignDone => "Xong",
+        Key::AreasAssignAllIn => "Mọi camera đều đã nằm trong khu vực này.",
+        Key::AreasAssignAdd => "Thêm",
+        Key::AreasAssignMoveHere => "Chuyển",
+        Key::AreasAssignAddA11y => "Thêm {camera} vào {area}",
+        Key::AreasAssignMoveA11y => "Chuyển {camera} sang {area}",
+        Key::AreasInOther => "Đang ở {area}",
+        Key::AreasUnassignedLabel => "Chưa gán",
+        Key::AreasUnassignedTitle => "Camera chưa gán khu vực",
+        Key::AreasMoveUpA11y => "Đưa {camera} lên trong {area}",
+        Key::AreasMoveDownA11y => "Đưa {camera} xuống trong {area}",
+        Key::AreasRemoveCamA11y => "Gỡ {camera} khỏi {area}",
     }
 }

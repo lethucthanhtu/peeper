@@ -5,6 +5,7 @@
 
 pub mod about;
 pub mod add_camera;
+pub mod area_settings;
 pub mod audio;
 pub mod bridges;
 pub mod clip_export;

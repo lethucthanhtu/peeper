@@ -81,6 +81,7 @@ pub enum SettingsSection {
     #[default]
     Appearance,
     Accounts,
+    Areas,
     Storage,
     Notifications,
     Gamepad,
@@ -92,11 +93,13 @@ pub enum SettingsSection {
 }
 
 impl SettingsSection {
-    /// The nav rail order: how the app looks and which cameras it reaches first, then where files
-    /// go and how you are told, then input, then the rarely touched pages, with Advanced last.
-    pub const ALL: [SettingsSection; 10] = [
+    /// The nav rail order: how the app looks and which cameras it reaches first, then how cameras
+    /// are grouped into areas, then where files go and how you are told, then input, then the
+    /// rarely touched pages, with Advanced last.
+    pub const ALL: [SettingsSection; 11] = [
         SettingsSection::Appearance,
         SettingsSection::Accounts,
+        SettingsSection::Areas,
         SettingsSection::Storage,
         SettingsSection::Notifications,
         SettingsSection::Gamepad,
@@ -111,6 +114,7 @@ impl SettingsSection {
         i18n::t(match self {
             SettingsSection::Appearance => Key::SettingsAppearance,
             SettingsSection::Accounts => Key::SettingsAccounts,
+            SettingsSection::Areas => Key::SettingsAreas,
             SettingsSection::Storage => Key::SettingsStorage,
             SettingsSection::Notifications => Key::SettingsNotifications,
             SettingsSection::Gamepad => Key::SettingsGamepad,
@@ -126,6 +130,7 @@ impl SettingsSection {
         match self {
             SettingsSection::Appearance => Icon::Sun,
             SettingsSection::Accounts => Icon::Link,
+            SettingsSection::Areas => Icon::Areas,
             SettingsSection::Storage => Icon::Disk,
             SettingsSection::Notifications => Icon::Bell,
             SettingsSection::Gamepad => Icon::Gamepad,
@@ -154,6 +159,7 @@ pub struct SettingsState {
     desktop: mcp_connect::DesktopInstall,
     pub pad: super::pad_settings::PadPanel,
     pub shortcuts: super::shortcut_settings::ShortcutPanel,
+    pub areas: super::area_settings::AreaPanel,
     /// Whether local detection works, copied from the grid each frame.
     pub detect_status: super::detect_overlay::Status,
     /// What the detection model runs on once loaded, copied from the grid each frame.
@@ -367,8 +373,9 @@ impl SettingsState {
 
     pub fn request_focus(&mut self) {
         self.focus_first = true;
-        // A reopened dialog never waits for a key left over from the last visit.
+        // A reopened dialog never waits for a key or inline area edit left over from the last visit.
         self.shortcuts.clear();
+        self.areas.clear();
         // Settings opens: a folder dialog left over from the last visit is dropped, so its late
         // answer never changes a folder unseen, and Browse… works even if that dialog never closes.
         self.pick.abandon();
@@ -503,9 +510,19 @@ pub fn show_body(
                             if mem.section != SettingsSection::Shortcuts {
                                 mem.shortcuts.clear();
                             }
+                            if mem.section != SettingsSection::Areas {
+                                mem.areas.clear();
+                            }
                             match mem.section {
                                 SettingsSection::Appearance => {
                                     appearance_section(ui, state, &mut msgs);
+                                }
+                                SettingsSection::Areas => {
+                                    msgs.extend(super::area_settings::show(
+                                        ui,
+                                        state,
+                                        &mut mem.areas,
+                                    ));
                                 }
                                 SettingsSection::Storage => {
                                     storage_section(ui, state, mem, &mut msgs);
@@ -1733,6 +1750,7 @@ mod tests {
             [
                 SettingsSection::Appearance,
                 SettingsSection::Accounts,
+                SettingsSection::Areas,
                 SettingsSection::Storage,
                 SettingsSection::Notifications,
                 SettingsSection::Gamepad,
@@ -1746,6 +1764,7 @@ mod tests {
         let _restore = RestoreVi;
         crate::i18n::set_lang(crate::i18n::Lang::En);
         assert_eq!(SettingsSection::Accounts.label(), "Accounts & bridges");
+        assert_eq!(SettingsSection::Areas.label(), "Areas");
         assert_eq!(SettingsSection::Mcp.label(), "MCP");
     }
 
@@ -2082,6 +2101,7 @@ mod tests {
 
         // Smoke-render every remaining section to verify no panics or layout errors.
         for sec in [
+            SettingsSection::Areas,
             SettingsSection::Notifications,
             SettingsSection::Gamepad,
             SettingsSection::Shortcuts,

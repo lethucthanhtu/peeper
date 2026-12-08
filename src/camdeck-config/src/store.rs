@@ -996,4 +996,49 @@ clip_dir = 'E:\\Media\\clips'
         );
         assert_eq!(again.value, o.value);
     }
+
+    #[test]
+    fn old_config_without_areas_migrates_with_no_areas_and_no_warnings() {
+        let (_t, s) = store();
+        std::fs::write(
+            s.data_dir().config(),
+            r#"version = 1
+
+[[camera]]
+id = "lan:6f1c"
+name = "Garden 1"
+provider = "lan"
+preset = "ezviz-h8c"
+host = "192.0.2.10"
+group = "Outside"
+"#,
+        )
+        .unwrap();
+        let loaded = s.load_config();
+        assert!(loaded.backup.is_none() && !loaded.read_only);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert!(loaded.value.areas.is_empty());
+        assert_eq!(loaded.value.camera[0].group, "Outside");
+    }
+
+    #[test]
+    fn areas_save_and_reload_without_unknown_key_warnings() {
+        let (_t, s) = store();
+        let mut cfg = Config::default();
+        cfg.areas.push(crate::areas::Area {
+            id: "area:garden".into(),
+            name: "Sân vườn".into(),
+            cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+        });
+        cfg.areas.push(crate::areas::Area {
+            id: "area:empty".into(),
+            name: "Porch".into(),
+            cameras: vec![],
+        });
+        s.save_config(&cfg).unwrap();
+        let loaded = s.load_config();
+        assert!(loaded.backup.is_none() && !loaded.read_only);
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.value.areas, cfg.areas);
+    }
 }
