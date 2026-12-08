@@ -343,6 +343,14 @@ impl DecodeCrop {
     pub fn pending(&self) -> bool {
         self.debounce.pending()
     }
+
+    /// Back to the full frame at once, without the debounce: the background paths call this
+    /// while the window is hidden so local detection gets whole frames. Returns the message
+    /// to send when the decoder still has a crop; the next `update` crops again from scratch.
+    pub fn full_frame(&mut self) -> Option<(CropRect, bool)> {
+        let was = std::mem::take(self).sent;
+        (was != self.sent).then_some(self.sent)
+    }
 }
 
 /// Converts a vertical mouse-wheel delta (in points) into a smooth zoom factor.
@@ -615,6 +623,32 @@ mod tests {
             d.update(z, false, true, start + ms(180)),
             Some((CropRect::FULL, false))
         );
+    }
+
+    #[test]
+    fn full_frame_drops_the_crop_at_once_and_the_next_update_crops_again() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let z = TileZoom {
+            scale: 3.0,
+            center: egui::vec2(0.5, 0.5),
+        };
+        let mut d = DecodeCrop::default();
+        assert_eq!(
+            d.full_frame(),
+            None,
+            "an unzoomed decoder is already full-frame"
+        );
+        d.update(z, true, true, start);
+        let (crop, _) = d.update(z, true, true, start + ms(150)).unwrap();
+        assert!(!crop.is_full());
+        // Hidden with detection on: no debounce, straight back to the full frame, once.
+        assert_eq!(d.full_frame(), Some((CropRect::FULL, false)));
+        assert_eq!(d.full_frame(), None);
+        assert!(!d.pending());
+        // Shown again: the crop comes back after the usual debounce.
+        assert_eq!(d.update(z, true, true, start + ms(200)), None);
+        assert_eq!(d.update(z, true, true, start + ms(350)), Some((crop, true)));
     }
 
     #[test]

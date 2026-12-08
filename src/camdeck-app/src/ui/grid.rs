@@ -279,10 +279,8 @@ pub(crate) fn background(
             && vis.get(&cam.id).copied().unwrap_or(false)
             && !hidden.contains(&cam.id);
         mem.set_visible(tiles, &cam.id, keep);
-        if keep && let Some(f) = tiles.take_frame(&cam.id) {
-            let view = state.detect_view(&cam.id);
-            mem.detect
-                .offer_in(cfg, state.settings.eco, &cam.id, f, view);
+        if keep {
+            feed_detection(state, tiles, mem, &cam.id);
         }
     }
     mem.detect.poll(state)
@@ -306,13 +304,28 @@ pub(crate) fn background_detect(
         let keep = super::detect_overlay::detecting(cfg, &cam.id)
             && vis.get(&cam.id).copied().unwrap_or(false)
             && !hidden.contains(&cam.id);
-        if keep && let Some(f) = tiles.take_frame(&cam.id) {
-            let view = state.detect_view(&cam.id);
-            mem.detect
-                .offer_in(cfg, state.settings.eco, &cam.id, f, view);
+        if keep {
+            feed_detection(state, tiles, mem, &cam.id);
         }
     }
     mem.detect.poll(state)
+}
+
+/// Hands the latest frame of a detecting camera to the detector while the window is hidden.
+/// `show_with` does not run then, so nothing else puts a zoomed tile's decoder back on the full
+/// frame: do it here (ADR-0053), and drop any cropped frame still in flight, since detection on
+/// a crop misses motion outside it and puts the boxes in the wrong place.
+fn feed_detection(state: &AppState, tiles: &dyn TileSource, mem: &mut GridMemory, id: &DeviceId) {
+    if let Some((crop, sharp)) = mem.crops.get_mut(id).and_then(|dc| dc.full_frame()) {
+        tiles.set_zoom_crop(id, crop, sharp);
+    }
+    if let Some(f) = tiles.take_frame(id)
+        && f.crop.is_full()
+    {
+        let view = state.detect_view(id);
+        mem.detect
+            .offer_in(&state.settings.detection, state.settings.eco, id, f, view);
+    }
 }
 
 pub fn show(
@@ -992,6 +1005,9 @@ pub(crate) mod tests {
         taken: std::sync::Mutex<Vec<DeviceId>>,
         /// Hand out a small decoded frame from `take_frame` instead of none.
         frames: bool,
+        /// The crop the handed-out frames carry; `None` is the full frame.
+        frame_crop: Option<camdeck_core::frame::CropRect>,
+        zoom_crops: std::sync::Mutex<Vec<(DeviceId, camdeck_core::frame::CropRect, bool)>>,
     }
 
     impl Rec {
@@ -1000,6 +1016,9 @@ pub(crate) mod tests {
         }
         fn taken(&self) -> Vec<DeviceId> {
             self.taken.lock().unwrap().clone()
+        }
+        fn zoom_crops(&self) -> Vec<(DeviceId, camdeck_core::frame::CropRect, bool)> {
+            self.zoom_crops.lock().unwrap().clone()
         }
     }
 
@@ -1019,13 +1038,21 @@ pub(crate) mod tests {
                     width: 64,
                     height: 32,
                     stride: stride as u32,
-                    crop: camdeck_core::frame::CropRect::FULL,
+                    crop: self
+                        .frame_crop
+                        .unwrap_or(camdeck_core::frame::CropRect::FULL),
                     data,
                 }
             })
         }
         fn set_visible(&self, id: &DeviceId, visible: bool) {
             self.visible.lock().unwrap().push((id.clone(), visible));
+        }
+        fn set_zoom_crop(&self, id: &DeviceId, crop: camdeck_core::frame::CropRect, sharp: bool) {
+            self.zoom_crops
+                .lock()
+                .unwrap()
+                .push((id.clone(), crop, sharp));
         }
         fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
         fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
@@ -1123,6 +1150,89 @@ pub(crate) mod tests {
             Some(7),
             "the frame went in with `state.detect_view`, not a default view"
         );
+    }
+
+    /// A decode crop that is on: the tile zoomed 3x, past the debounce.
+    fn zoomed_crop() -> (
+        super::super::zoom::DecodeCrop,
+        camdeck_core::frame::CropRect,
+    ) {
+        let z = super::super::zoom::TileZoom {
+            scale: 3.0,
+            center: egui::vec2(0.5, 0.5),
+        };
+        let start = std::time::Instant::now();
+        let mut dc = super::super::zoom::DecodeCrop::default();
+        dc.update(z, true, true, start);
+        let (crop, _) = dc
+            .update(z, true, true, start + std::time::Duration::from_millis(150))
+            .unwrap();
+        assert!(!crop.is_full());
+        (dc, crop)
+    }
+
+    /// QC regression: the hidden paths fed detection a frame still cropped for a zoomed tile,
+    /// so it missed motion outside the crop and put the boxes in the wrong place.
+    #[test]
+    fn a_hidden_window_never_offers_a_cropped_frame_to_detection() {
+        let (mut st, watched, _) = eco_state();
+        let (_, crop) = zoomed_crop();
+        let tiles = Rec {
+            frames: true,
+            frame_crop: Some(crop),
+            ..Rec::default()
+        };
+        // Eco on, hidden.
+        let mut mem = GridMemory::default();
+        background(&st, &tiles, &mut mem, HIDDEN);
+        assert_eq!(tiles.taken(), vec![watched.clone()]);
+        assert_eq!(
+            mem.detect.settle_moves(&watched),
+            None,
+            "the cropped frame was dropped"
+        );
+        // Eco off, hidden in the tray.
+        st.settings.eco = false;
+        let mut mem = GridMemory::default();
+        background_detect(&st, &tiles, &mut mem);
+        assert_eq!(tiles.taken().len(), 2);
+        assert_eq!(
+            mem.detect.settle_moves(&watched),
+            None,
+            "the cropped frame was dropped"
+        );
+    }
+
+    /// QC regression: `show_with` is what puts a zoomed decoder back on the full frame when
+    /// detection turns on, and it does not run while the window is hidden, so detection got
+    /// only cropped frames (all dropped) for as long as the window stayed hidden.
+    #[test]
+    fn a_hidden_window_puts_a_zoomed_detection_camera_back_on_the_full_frame() {
+        use camdeck_core::frame::CropRect;
+        for eco in [true, false] {
+            let (mut st, watched, plain) = eco_state();
+            st.settings.eco = eco;
+            let tiles = Rec::default();
+            let mut mem = GridMemory::default();
+            mem.crops.insert(watched.clone(), zoomed_crop().0);
+            mem.crops.insert(plain.clone(), zoomed_crop().0);
+            let run = |mem: &mut GridMemory| {
+                if eco {
+                    background(&st, &tiles, mem, HIDDEN)
+                } else {
+                    background_detect(&st, &tiles, mem)
+                }
+            };
+            run(&mut mem);
+            assert_eq!(
+                tiles.zoom_crops(),
+                vec![(watched.clone(), CropRect::FULL, false)],
+                "eco {eco}: only the detecting camera is reset, the other keeps its crop"
+            );
+            // Told once, not every pass.
+            run(&mut mem);
+            assert_eq!(tiles.zoom_crops().len(), 1, "eco {eco}");
+        }
     }
 
     /// Regression: playback hid the tiles behind the grid memory's back, so closing it while
