@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.25] - 2026-12-08
+
 ### Added
 - A zoomed tile now shows when Sharper zoom works: a **Sharp** chip sits under the zoom level. It says **Sharp: decode only** or **Sharp unavailable** when the sharpening shader could not start. Click the chip to turn Sharper zoom off. Right-click the zoom level for **Reset zoom** and a **Sharper zoom** check item that turns it back on (ADR-0053).
 - Mobile: pinch to zoom the live picture (Android and iOS), drag to move and double-tap to reset. There is a **Sharper zoom** setting (Auto or Off) and a **Sharp** chip while zoomed. Android 13 and later sharpen the zoomed picture.
