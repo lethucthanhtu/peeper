@@ -83,10 +83,16 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
             UpdateStatus::Failed(e) => i18n::update_failed(e),
             _ => i18n::t(Key::UpdateUpToDate).to_owned(),
         };
-        ui.label(text);
+        let resp = ui.label(text.clone());
         if let UpdateStatus::Failed(e) = &state.update
             && needs_release_page(e)
         {
+            // A refused update is announced at once: a screen reader reads the reason out.
+            ui.ctx().accesskit_node_builder(resp.id, |node| {
+                node.set_role(egui::accesskit::Role::Alert);
+                node.set_label(text);
+                node.set_live(egui::accesskit::Live::Assertive);
+            });
             ui.hyperlink_to(i18n::t(Key::UpdateOpenReleasePage), latest_release_page());
         }
         return Vec::new();
@@ -406,6 +412,25 @@ mod tests {
         // Other failures do not send the user away.
         let h = dialog_harness(UpdateStatus::Failed(UpdateError::Offline));
         assert!(h.query_by_label(link).is_none());
+    }
+
+    #[test]
+    fn a_signature_refusal_is_announced_as_an_assertive_alert() {
+        use egui::accesskit::{Live, Role};
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        let e = UpdateError::BadSignature;
+        let h = dialog_harness(UpdateStatus::Failed(e.clone()));
+        let text = i18n::update_failed(&e);
+        let node = h.query_by_label(&text).expect("the refusal has a node");
+        assert_eq!(node.accesskit_node().role(), Role::Alert);
+        assert_eq!(node.accesskit_node().live(), Live::Assertive);
+        // Any other outcome is not an alert.
+        let e = UpdateError::Offline;
+        let h = dialog_harness(UpdateStatus::Failed(e.clone()));
+        let text = i18n::update_failed(&e);
+        let node = h.query_by_label(&text).expect("the failure has a node");
+        assert_ne!(node.accesskit_node().role(), Role::Alert);
     }
 
     #[test]
