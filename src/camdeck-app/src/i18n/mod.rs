@@ -1212,6 +1212,43 @@ define_keys! {
     SyncPreviewTitle,
     SyncPreviewCounts,
     SyncIndicatorTip,
+    SyncStatusNeedsKey,
+    SyncErrorBadRecoveryCode,
+    SyncErrorLastDevice,
+    SyncRecoveryTitle,
+    SyncRecoveryHint,
+    SyncRecoveryCopy,
+    SyncRecoveryCopyFailed,
+    SyncRecoverySaved,
+    SyncRecoveryReplaced,
+    SyncApprovalTitle,
+    SyncApprovalHint,
+    SyncApprovalCode,
+    SyncApprovalCheck,
+    SyncApprovalWaiting,
+    SyncCodesMatch,
+    SyncCodesMatchHint,
+    SyncCodesConfirmed,
+    SyncDevicesRemoved,
+    SyncDevicesAdded,
+    SyncNoticeSeen,
+    SyncRecoverTitle,
+    SyncRecoverField,
+    SyncRecoverButton,
+    SyncPendingTitle,
+    SyncPendingHint,
+    SyncPendingWaiting,
+    SyncApprove,
+    SyncDeny,
+    SyncDevicesTitle,
+    SyncDevicesHint,
+    SyncThisDevice,
+    SyncRemoveDevice,
+    SyncRemoveAsk,
+    SyncRegenerate,
+    SyncRegenerateHint,
+    SyncRegenerateAsk,
+    SyncRegenerateConfirm,
 }
 
 /// Looks up `key` in a specific language.
@@ -2810,6 +2847,34 @@ pub fn sync_preview_counts(cameras: usize, accounts: usize, preferences: usize) 
 
 pub fn sync_indicator_tip(status: &str) -> String {
     fmt1(current(), Key::SyncIndicatorTip, "{status}", status)
+}
+
+pub fn sync_approval_code(code: &str) -> String {
+    fmt1(current(), Key::SyncApprovalCode, "{code}", code)
+}
+
+pub fn sync_pending_title(name: &str) -> String {
+    fmt1(current(), Key::SyncPendingTitle, "{name}", name)
+}
+
+pub fn sync_pending_hint(code: &str) -> String {
+    fmt1(current(), Key::SyncPendingHint, "{code}", code)
+}
+
+pub fn sync_this_device(name: &str) -> String {
+    fmt1(current(), Key::SyncThisDevice, "{name}", name)
+}
+
+pub fn sync_remove_ask(name: &str) -> String {
+    fmt1(current(), Key::SyncRemoveAsk, "{name}", name)
+}
+
+pub fn sync_devices_removed(names: &str) -> String {
+    fmt1(current(), Key::SyncDevicesRemoved, "{names}", names)
+}
+
+pub fn sync_devices_added(names: &str) -> String {
+    fmt1(current(), Key::SyncDevicesAdded, "{names}", names)
 }
 
 /// Short label displayed directly beneath each round accent swatch in Settings > Appearance.

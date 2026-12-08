@@ -22,6 +22,8 @@
 | Live video | RTSP over TCP, the bridge pipe, in memory | Privacy of the home |
 | Snapshots, recordings, clip exports, alarm pictures | Local disk under the data folder or a folder the user picks | Privacy of the home |
 | MCP bearer token | Credential Manager, key `mcp/http-token` (256 random bits) | Lets a program read cameras and, if allowed, control them |
+| Sync account keyring and device key (ADR-0051, not shipped yet) | Device secret store: `camdeck-sync/sync/keyring`, `camdeck-sync/sync/device-key` (Credential Manager; Keystore and Keychain vaults on mobile) | Decrypts every synced record of the account |
+| Sync recovery code | Nowhere: shown once, the user keeps it | Unlocks the keyring on a new device with no other device left |
 | Config and layout | `config.toml` in the data folder (no secrets) | Camera names, hosts, rooms |
 | Logs | App log (daily, 7 files) and per-bridge logs (10 MB per day cap) | May show hosts and names; secrets must not appear |
 | Update binaries | GitHub release MSI plus `.sha256` and `.minisig` (minisign signature, ADR-0057) | Code run as the user |
@@ -156,6 +158,28 @@ plain-text secrets. If it is ever released, it needs its own section here and a 
 | I | Secret in the repository | The CI `secrets` job runs gitleaks over the whole history, with a reviewed `.gitleaksignore` for fake test values (ADR-0055). |
 | E | Branch and tag protection | GitHub settings, not visible in the repository. Not verified. See gap 2. |
 
+### B10. Account sync and keys (ADR-0051, code only, not connected)
+
+Production builds install `DisabledSyncService` and `NoKeys`, so nothing below runs yet. The
+backend does not exist. These rows describe the code in `src/camdeck-sync` and
+`src/camdeck-app/src/sync_keys.rs` for when it is connected.
+
+| STRIDE | Threat | Mitigation (confirmed in code and unit tests) |
+|---|---|---|
+| I | Server or backend dump reads synced data | Records are sealed with XChaCha20-Poly1305 under the account keyring; the server holds only envelopes and per-device wraps (X25519 + HKDF-SHA256, wrap v2). Camera passwords, verification codes and vendor tokens are never synced: there is no secret record kind. |
+| T | Server swaps, replays into another record, or edits the key id | The envelope header (magic, version, key id, nonce) and `record_aad(kind, record_id)` are AEAD associated data; tampering fails to open. Rollback or withholding of whole records is not prevented (accepted, ADR-0051). |
+| S | Server inserts its own key as a "new device" | Commit-then-reveal pairing: the new device commits to a fresh nonce, the approver answers with its key and nonce, then the new device pins the approver and reveals. Both screens show an 80-bit code over both public keys and both nonces, and the user confirms the match on both: **Approve** on the old device and **Codes match** on the new one. The new device takes a wrap only from the approver it pinned and only after that confirmation, which is bound to the approver key and both nonces, so a forged answer planted before the real one leaves it waiting. A server in the middle gets one 2^-80 guess per attempt. Approving a request for an already listed device id is refused. Requests live 10 minutes, answer and reveal are single use, 10 requests per hour (directory contract, enforced in the in-memory fake). |
+| S, T | Server forges a wrapped keyring, or sends a smaller or changed keyring | Wraps are sender-authenticated (static-static X25519 in the key schedule). A device adopts a bundle only from the pinned account key, or as a new device only from the approver it pinned, and only if the keyring keeps every key it already holds with the same bytes. |
+| T | Server replays an old wrap set or a stale recovery wrap | The epoch is in the authenticated wrap header and in the bundle; a device refuses any epoch older than the one it holds (`Rollback`). **New recovery code** rotates the keyring, so a stale recovery wrap only opens to old keys. |
+| I | Offline guessing of the recovery code from the recovery wrap | The code has 120 random bits and goes through Argon2id (64 MiB, t = 3, p = 4); readers refuse parameters below the OWASP floor or above a ceiling, so a hostile directory cannot weaken or inflate them. |
+| I | Recovery code leaks from the app | Shown once; `Debug` of the code and of the UI state redacts it; it is dropped from memory after **I saved it**. Not written to disk or logs. |
+| E | Removed or stolen device keeps reading | Removal rotates the keyring and `A`, re-wraps it for the remaining devices, and makes a new recovery code (new recipient and authentication key) that the app shows once, so the removed device cannot forge a recovery wrap. The new code is shown even if the local save fails or the commit reply is lost. The card says the old code no longer works and the paper copy should be destroyed. Records written before the removal stay readable to a device that kept the old keyring (rotation does not re-encrypt). |
+| T, D | Two devices rotate at once | Every write is one all-or-nothing `commit` with compare-and-swap on the account epoch; the loser gets `Conflict` and nothing changes, so a failed removal can be retried. The backend must implement the same (ADR-0051 backend sketch, gap 16). |
+| T | Secret store error read as "no key" | `load` returns an error for a store failure; the key step stops and never starts a first setup over an existing account. |
+| S | Spoofed device names (control or bidi characters) | Names from the directory and `COMPUTERNAME` lose control and bidi characters and are cut to 64 characters before they are shown. |
+| E | A removed device colluding with the server (fork) | Accepted residual risk (ADR-0051 known limits): while the server withholds the real rotation, the removed device can sign a higher-epoch superset bundle with the old account key for a device that has not refreshed. It cannot drop or change keys. A device that adopted the real rotation refuses the old key, also after signing out. The "Devices changed" notice does not detect this: the same server serves the device list and the baseline lives only in memory. |
+| I | Device id identifies the hardware | The device id is a random UUID made on first use, never a serial or hardware id. |
+
 ## 4. Open gaps, highest risk first
 
 | # | Gap | Risk | Suggested fix | Effort |
@@ -172,9 +196,10 @@ plain-text secrets. If it is ever released, it needs its own section here and a 
 | 10 | **Logs:** secrets are masked in bridge stderr and URLs are redacted, and Semgrep catches only a secret written directly in a log macro, but no test proves that no secret reaches the app log from every provider. | Low | Add a log-capture test per bridge that feeds a known secret through login and stream open and asserts it is absent. | S |
 | 11 | **Release mobile builds:** the default APK is debug-signed and the IPA is unsigned. Users can verify a build by hand with its `.minisig` and the published key (`SECURITY.md`), but nothing on the phone checks it. | Low | Publish the APK signing certificate fingerprint in the README and sign releases with the owner keystore (`mobile.yml` already supports it). | S |
 | 12 | **Parser hardening:** fuzz targets cover bridge framing/JSON-RPC, MCP, vendor JSON, config loading, ONVIF/XML and media/pipe-record framing; RTSP/SDP still lack direct targets. | Low | Keep the fuzz crate compile-checked in CI; add targets for RTSP/SDP. | M |
-| 13 | **Web UI POC and ADR-0051 sync** would add a network listener and a cloud service. | Future | Write a new section here before release; ADR-0051 is still Proposed. | M |
+| 13 | **Web UI POC and ADR-0051 sync** would add a network listener and a cloud service. | Future | B10 covers the sync keys; review the transport, auth and backend before connecting one. The web POC still needs a section. | M |
 | 14 | **Signing out of a cloud account leaves secrets behind.** `account_logout` (`src/camdeck-bridge/src/host/provider.rs`) attempts to remove account credentials and persisted, cached, and listed camera verification-code refs even when remote logout fails, retaining refs whose local deletion fails so they can be retried; removing a camera also deletes its verification code. | Low to medium | Fixed in code; verify account logout and camera removal against a real account/device before release. | Closed in code |
 | 15 | **iOS Keychain items survive app deletion** (`mobile/ios/Peeper/Engine/KeychainVault.swift`). | Low | On first launch after reinstall, wipe the app's Keychain service when app data is empty; preserve data on upgrades. | Fixed in code, awaiting live check |
+| 16 | **Sync backend guarantees** (not built): the single `commit` with compare-and-swap on the account epoch, pairing request expiry (10 minutes), single-use answer and reveal, 10 requests per hour, and rate limits on recovery reads. The client already enforces epochs and authenticated wraps; the backend must still keep this contract. | Future | Build these into the backend before `NoKeys` is replaced (ADR-0051 "Backend work waiting on owner OK"). | M |
 
 ## 5. Closed or accepted
 

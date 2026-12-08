@@ -38,7 +38,9 @@ use crate::detection_area::{AreaMsg, AreaOut};
 use crate::maintenance::{MaintMsg, MaintOut};
 
 use crate::quick::{QuickMsg, QuickOut};
-use crate::sync_flow::{Account, Preview, SyncError, SyncFlow, SyncReport};
+use crate::sync_flow::{
+    Account, KeyAction, KeyDone, KeyOutcome, KeyView, Preview, SyncError, SyncFlow, SyncReport,
+};
 use crate::update::{CheckOutcome, Release, UpdateError};
 
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
@@ -580,6 +582,25 @@ pub enum Msg {
     SyncNow,
     /// A sync finished.
     SyncFinished(Result<SyncReport, SyncError>),
+    /// The key step finished (ADR-0051): ready, a new recovery code to show once, or a code to
+    /// approve on another device.
+    SyncKeysReady(Result<KeyOutcome, SyncError>),
+    /// "I saved my recovery code". The code is dropped from memory.
+    SyncRecoverySaved,
+    /// "Check again" while this PC waits to be approved.
+    SyncCheckApproval,
+    /// The user approved, denied or removed a device, regenerated the recovery code, or entered
+    /// it.
+    SyncKeyAction(KeyAction),
+    /// A [`Msg::SyncKeyAction`] finished.
+    SyncKeyDone(Result<KeyDone, SyncError>),
+    /// The device list arrived.
+    SyncKeyView(Result<KeyView, SyncError>),
+    /// The user dismissed the "devices changed" notice.
+    SyncDeviceNoticeSeen,
+    /// "Check again" on a new device's request: fetch the device list again, so the code shows
+    /// once that device has shown it.
+    SyncRefreshDevices,
     /// The user signed out. Local cameras and settings stay as they are.
     SyncSignOut,
     /// The user pressed "Check for updates".
@@ -921,14 +942,20 @@ pub enum PtzObservation {
 pub enum Effect {
     /// Asks the sync service for a left-over session; answers with [`Msg::SyncRestored`].
     SyncRestore,
-    /// Signs in, unlocks and previews; answers with [`Msg::SyncSignedIn`].
+    /// Signs in and previews; answers with [`Msg::SyncSignedIn`].
     SyncSignIn {
         email: String,
         password: SecretString,
     },
+    /// Makes the account key usable on this PC; answers with [`Msg::SyncKeysReady`].
+    SyncKeys(Account),
     /// Syncs the account; answers with [`Msg::SyncFinished`].
     SyncRun(Account),
-    /// Forgets the session.
+    /// Fetches the device list; answers with [`Msg::SyncKeyView`].
+    SyncKeyView(Account),
+    /// Runs a key action; answers with [`Msg::SyncKeyDone`].
+    SyncKeyAction(Account, KeyAction),
+    /// Forgets the session and this PC's copy of the keys.
     SyncSignOut,
     SaveConfig,
     SaveLayout,
@@ -2381,6 +2408,24 @@ fn mcp_allow_after_migration(mcp: &camdeck_config::model::McpConfig) -> bool {
     mcp.allow && mcp.http && mcp.http_port != 0
 }
 
+/// The step after the sync flow handed back `account`: the keys first when they are not usable
+/// yet on this PC, else the sync itself.
+fn sync_next(sync: &SyncFlow, account: Option<Account>) -> Vec<Effect> {
+    match account {
+        Some(a) if sync.needs_keys() => vec![Effect::SyncKeys(a)],
+        Some(a) => vec![Effect::SyncRun(a)],
+        None => Vec::new(),
+    }
+}
+
+/// Fetches the device list again when the keys are usable here.
+fn refresh_key_view(sync: &SyncFlow) -> Vec<Effect> {
+    match &sync.account {
+        Some(a) if !sync.needs_keys() => vec![Effect::SyncKeyView(a.clone())],
+        _ => Vec::new(),
+    }
+}
+
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::AddCamera(cam) => {
@@ -2855,11 +2900,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             vec![Effect::SaveConfig]
         }
         Msg::SyncStart => vec![Effect::SyncRestore],
-        Msg::SyncRestored { available, account } => state
-            .sync
-            .restored(available, account)
-            .map(|a| vec![Effect::SyncRun(a)])
-            .unwrap_or_default(),
+        Msg::SyncRestored { available, account } => {
+            let next = state.sync.restored(available, account);
+            sync_next(&state.sync, next)
+        }
         Msg::SyncSignIn { email, password } => {
             let email = email.trim().to_owned();
             if state.sync.begin_sign_in(&email) {
@@ -2868,21 +2912,56 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Vec::new()
             }
         }
-        // Signing in is followed by the first sync without another click.
-        Msg::SyncSignedIn(result) => state
-            .sync
-            .signed_in(result)
-            .map(|a| vec![Effect::SyncRun(a)])
-            .unwrap_or_default(),
-        Msg::SyncNow => state
-            .sync
-            .begin_sync()
-            .map(|a| vec![Effect::SyncRun(a)])
-            .unwrap_or_default(),
+        // Signing in is followed by the keys and the first sync without another click.
+        Msg::SyncSignedIn(result) => {
+            let next = state.sync.signed_in(result);
+            sync_next(&state.sync, next)
+        }
+        Msg::SyncNow => {
+            let next = state.sync.begin_sync();
+            sync_next(&state.sync, next)
+        }
         Msg::SyncFinished(result) => {
             state.sync.finished(result);
+            refresh_key_view(&state.sync)
+        }
+        Msg::SyncKeysReady(result) => match state.sync.keys_ready(result) {
+            Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
+            None => Vec::new(),
+        },
+        Msg::SyncRecoverySaved => {
+            let next = state.sync.recovery_saved();
+            sync_next(&state.sync, next)
+        }
+        Msg::SyncCheckApproval => {
+            let next = state.sync.check_approval();
+            sync_next(&state.sync, next)
+        }
+        Msg::SyncKeyAction(action) => match state.sync.account.clone() {
+            Some(a) if state.sync.begin_key_action() => vec![Effect::SyncKeyAction(a, action)],
+            _ => Vec::new(),
+        },
+        Msg::SyncKeyDone(result) => {
+            let confirmed = matches!(result, Ok(KeyDone::PairingConfirmed));
+            match state.sync.key_done(result) {
+                Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
+                // Confirmed: the other device may have approved already, so look at once.
+                None if confirmed => {
+                    let next = state.sync.check_approval();
+                    sync_next(&state.sync, next)
+                }
+                None => refresh_key_view(&state.sync),
+            }
+        }
+        Msg::SyncDeviceNoticeSeen => {
+            state.sync.device_notice_seen();
             Vec::new()
         }
+        Msg::SyncKeyView(result) => {
+            state.sync.key_view_ready(result);
+            Vec::new()
+        }
+        Msg::SyncRefreshDevices => refresh_key_view(&state.sync),
         Msg::SyncSignOut => {
             if state.sync.account.is_none() {
                 return Vec::new();
@@ -4868,6 +4947,7 @@ mod tests {
         }
     }
 
+    /// Signed in, keys ready, first sync running.
     fn signed_in_state() -> AppState {
         let mut st = plain_state();
         update(
@@ -4877,6 +4957,7 @@ mod tests {
                 account: Some(sync_account()),
             },
         );
+        update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
         st
     }
 
@@ -4894,8 +4975,16 @@ mod tests {
                 account: Some(sync_account()),
             },
         );
-        assert!(matches!(fx.as_slice(), [Effect::SyncRun(a)] if *a == sync_account()));
+        assert!(
+            matches!(fx.as_slice(), [Effect::SyncKeys(a)] if *a == sync_account()),
+            "the keys come first"
+        );
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::Syncing);
+        let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SyncRun(a), Effect::SyncKeyView(b)] if *a == sync_account() && *b == sync_account()
+        ));
     }
 
     #[test]
@@ -4940,10 +5029,18 @@ mod tests {
             preferences: 6,
         };
         let fx = update(&mut st, Msg::SyncSignedIn(Ok((sync_account(), preview))));
-        assert!(matches!(fx.as_slice(), [Effect::SyncRun(_)]));
+        assert!(matches!(fx.as_slice(), [Effect::SyncKeys(_)]));
         assert_eq!(st.sync.preview, Some(preview));
+        let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+        ));
         let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
-        assert!(fx.is_empty());
+        assert!(
+            matches!(fx.as_slice(), [Effect::SyncKeyView(_)]),
+            "the device list is refreshed after each sync"
+        );
         assert!(matches!(
             st.sync.status,
             crate::sync_flow::SyncStatus::UpToDate(_)
@@ -4986,6 +5083,122 @@ mod tests {
         update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SignedOut);
         assert!(update(&mut st, Msg::SyncNow).is_empty());
+    }
+
+    /// Signed in and stopped at the key step with `outcome`.
+    fn keys_waiting(outcome: KeyOutcome) -> AppState {
+        let mut st = plain_state();
+        update(
+            &mut st,
+            Msg::SyncRestored {
+                available: true,
+                account: Some(sync_account()),
+            },
+        );
+        assert!(update(&mut st, Msg::SyncKeysReady(Ok(outcome))).is_empty());
+        st
+    }
+
+    #[test]
+    fn the_first_sync_waits_until_the_recovery_code_is_saved() {
+        use crate::sync_flow::RecoveryText;
+        let mut st = keys_waiting(KeyOutcome::NewRecovery(RecoveryText::new("C".into())));
+        assert!(update(&mut st, Msg::SyncNow).is_empty());
+        assert!(matches!(
+            update(&mut st, Msg::SyncRecoverySaved).as_slice(),
+            [Effect::SyncRun(_)]
+        ));
+        assert_eq!(st.sync.keys, crate::sync_flow::KeyPhase::Ready);
+    }
+
+    #[test]
+    fn checking_for_approval_runs_the_key_step_again() {
+        let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+            code: Some("A".into()),
+            confirmed: false,
+        });
+        assert!(matches!(
+            update(&mut st, Msg::SyncCheckApproval).as_slice(),
+            [Effect::SyncKeys(_)]
+        ));
+    }
+
+    #[test]
+    fn confirming_the_codes_checks_for_the_approval_at_once() {
+        let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+            code: Some("A".into()),
+            confirmed: false,
+        });
+        assert!(matches!(
+            update(&mut st, Msg::SyncKeyAction(KeyAction::ConfirmPairing)).as_slice(),
+            [Effect::SyncKeyAction(_, KeyAction::ConfirmPairing)]
+        ));
+        assert!(matches!(
+            update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::PairingConfirmed))).as_slice(),
+            [Effect::SyncKeys(_)]
+        ));
+        assert_eq!(
+            st.sync.keys,
+            crate::sync_flow::KeyPhase::AwaitingApproval {
+                code: Some("A".into()),
+                confirmed: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_recovery_code_unlocks_then_syncs_and_lists_the_devices() {
+        let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+            code: Some("A".into()),
+            confirmed: false,
+        });
+        let fx = update(
+            &mut st,
+            Msg::SyncKeyAction(KeyAction::Recover(SecretString::from("x".to_owned()))),
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SyncKeyAction(a, KeyAction::Recover(_))] if *a == sync_account()
+        ));
+        assert!(
+            update(&mut st, Msg::SyncKeyAction(KeyAction::RegenerateRecovery)).is_empty(),
+            "one key action at a time"
+        );
+        let fx = update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::Recovered)));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+        ));
+    }
+
+    #[test]
+    fn a_device_action_refreshes_the_device_list() {
+        let mut st = signed_in_state();
+        update(&mut st, Msg::SyncKeyAction(KeyAction::Approve("d2".into())));
+        assert!(matches!(
+            update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::Approved))).as_slice(),
+            [Effect::SyncKeyView(_)]
+        ));
+        update(&mut st, Msg::SyncKeyAction(KeyAction::Remove("d1".into())));
+        update(&mut st, Msg::SyncKeyDone(Err(SyncError::LastDevice)));
+        assert_eq!(st.sync.key_error, Some(SyncError::LastDevice));
+    }
+
+    #[test]
+    fn check_again_on_a_request_refetches_the_device_list() {
+        let mut st = signed_in_state();
+        assert!(matches!(
+            update(&mut st, Msg::SyncRefreshDevices).as_slice(),
+            [Effect::SyncKeyView(a)] if *a == sync_account()
+        ));
+    }
+
+    #[test]
+    fn no_key_action_runs_when_signed_out() {
+        let mut st = plain_state();
+        assert!(update(&mut st, Msg::SyncKeyAction(KeyAction::RegenerateRecovery)).is_empty());
+        assert!(update(&mut st, Msg::SyncRecoverySaved).is_empty());
+        assert!(update(&mut st, Msg::SyncCheckApproval).is_empty());
     }
 
     fn schedule_at_07(id: &DeviceId, st: &mut AppState) {

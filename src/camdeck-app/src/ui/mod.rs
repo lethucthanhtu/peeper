@@ -953,15 +953,27 @@ fn badged_button(
     resp
 }
 
-/// The small sync status next to the app name: a dot and a tooltip, drawn only while an account
-/// is signed in. A polite live region, so a screen reader hears "Up to date" or "Sync failed".
+/// The side of the title-bar sync icon, in points.
+const SYNC_INDICATOR_SIDE: f32 = 14.0;
+
+/// The small sync status next to the app name: an icon and a tooltip, drawn only while an account
+/// is signed in. The icon's shape tells the state (check, arrows, warning), not only its colour.
+/// A polite live region, so a screen reader hears "Up to date" or "Sync failed".
 fn sync_indicator(ui: &mut egui::Ui, state: &AppState) {
     if state.sync.account.is_none() {
         return;
     }
     let (tone, words) = state.sync.indicator();
     let tip = i18n::sync_indicator_tip(sync_settings::status_text(words));
-    let resp = theme::status_dot(ui, sync_settings::tone(tone)).on_hover_text(&tip);
+    let resp = icons::glyph(
+        ui,
+        sync_settings::status_icon(words),
+        SYNC_INDICATOR_SIDE,
+        sync_settings::tone(tone).color(),
+    )
+    .on_hover_text(&tip);
+    // Widget info gives the node its bounds (a hover-only glyph has none); the role is set after.
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Status, true, &tip));
     ui.ctx().accesskit_node_builder(resp.id, |node| {
         node.set_role(egui::accesskit::Role::Status);
         node.set_label(tip.clone());

@@ -34,6 +34,7 @@ camdeck-core.workspace = true
 camdeck-lan.workspace = true
 camdeck-media.workspace = true
 camdeck-mcp-proto.workspace = true
+camdeck-sync.workspace = true
 peeper-mcp.workspace = true
 anyhow.workspace = true
 # Already in the tree through egui-winit (same version); the token's clipboard copy is kept out of
@@ -64,6 +65,7 @@ tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
 windows = { workspace = true, features = [
     "AI_MachineLearning",
     "Data_Xml_Dom",
@@ -101,6 +103,7 @@ embed-resource = "3"
 
 [dev-dependencies]
 camdeck-core = { workspace = true, features = ["test-support"] }
+camdeck-sync = { workspace = true, features = ["test-support"] }
 egui_kittest = "0.37.0"
 # Test-only: makes throwaway key pairs and signatures for the update signature tests.
 minisign = { version = "0.10.0", default-features = false }

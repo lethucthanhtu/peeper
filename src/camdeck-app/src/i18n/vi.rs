@@ -1269,5 +1269,64 @@ pub fn lookup(key: Key) -> &'static str {
             "Camera: {cameras} · Tài khoản đám mây: {accounts} · Cài đặt: {preferences}"
         }
         Key::SyncIndicatorTip => "Đồng bộ: {status}",
+        Key::SyncStatusNeedsKey => "Cần bạn xác nhận",
+        Key::SyncErrorBadRecoveryCode => "Mã khôi phục chưa đúng. Kiểm tra rồi thử lại.",
+        Key::SyncErrorLastDevice => {
+            "Đây là thiết bị duy nhất của tài khoản nên không gỡ được. Hãy đăng xuất."
+        }
+        Key::SyncRecoveryTitle => "Mã khôi phục của bạn",
+        Key::SyncRecoveryHint => {
+            "Hãy ghi lại hoặc lưu vào trình quản lý mật khẩu. Mã chỉ hiện lần này. Bạn cần mã này để đồng bộ lại nếu mất hết thiết bị."
+        }
+        Key::SyncRecoveryCopy => "Sao chép",
+        Key::SyncRecoveryCopyFailed => "Không sao chép mã an toàn được. Hãy ghi mã ra giấy.",
+        Key::SyncRecoverySaved => "Tôi đã lưu",
+        Key::SyncRecoveryReplaced => {
+            "Mã khôi phục cũ không còn dùng được. Hãy hủy bản giấy và xóa mọi bản đã lưu của mã cũ."
+        }
+        Key::SyncApprovalTitle => "Duyệt máy này trên thiết bị khác",
+        Key::SyncApprovalHint => {
+            "Trên thiết bị đã đăng nhập, mở Cài đặt > Tài khoản & cầu nối rồi duyệt yêu cầu có mã này."
+        }
+        Key::SyncApprovalCode => "Mã: {code}",
+        Key::SyncApprovalCheck => "Kiểm tra lại",
+        Key::SyncApprovalWaiting => {
+            "Đang chờ thiết bị kia thấy yêu cầu này. Mở Cài đặt > Tài khoản & cầu nối trên thiết bị đó, rồi bấm Kiểm tra lại ở đây để lấy mã."
+        }
+        Key::SyncCodesMatch => "Mã khớp",
+        Key::SyncCodesMatchHint => {
+            "Kiểm tra thiết bị kia hiện đúng mã này, rồi bấm Mã khớp. Nếu thiết bị kia không hiện mã nào hoặc hiện mã khác, đừng bấm nút này."
+        }
+        Key::SyncCodesConfirmed => {
+            "Đã xác nhận mã. Duyệt máy này trên thiết bị kia, rồi bấm Kiểm tra lại."
+        }
+        Key::SyncDevicesRemoved => {
+            "Thiết bị đã thay đổi: đã gỡ {names}. Nếu không phải bạn làm, hãy kiểm tra các thiết bị khác."
+        }
+        Key::SyncDevicesAdded => "Thiết bị đã thay đổi: đã thêm {names}.",
+        Key::SyncNoticeSeen => "Đã hiểu",
+        Key::SyncRecoverTitle => "Không còn thiết bị nào khác? Dùng mã khôi phục",
+        Key::SyncRecoverField => "Mã khôi phục",
+        Key::SyncRecoverButton => "Mở khoá",
+        Key::SyncPendingTitle => "{name} muốn đồng bộ",
+        Key::SyncPendingHint => "Chỉ duyệt khi thiết bị đó hiện mã {code}.",
+        Key::SyncPendingWaiting => {
+            "Đang chờ thiết bị đó hiện mã. Bấm Kiểm tra lại trên thiết bị đó, rồi bấm Kiểm tra lại ở đây."
+        }
+        Key::SyncApprove => "Duyệt",
+        Key::SyncDeny => "Từ chối",
+        Key::SyncDevicesTitle => "Thiết bị đang đồng bộ",
+        Key::SyncDevicesHint => {
+            "Mật khẩu camera và mã xác minh không được đồng bộ. Hãy nhập lại trên từng thiết bị."
+        }
+        Key::SyncThisDevice => "{name} (máy này)",
+        Key::SyncRemoveDevice => "Gỡ",
+        Key::SyncRemoveAsk => {
+            "Gỡ {name}? Thiết bị đó sẽ ngừng đồng bộ và phải được duyệt lại nếu muốn dùng tiếp. Bạn sẽ nhận mã khôi phục mới, mã cũ không dùng được nữa."
+        }
+        Key::SyncRegenerate => "Tạo mã khôi phục mới",
+        Key::SyncRegenerateHint => "Mất mã khôi phục? Tạo mã mới. Mã cũ sẽ không dùng được nữa.",
+        Key::SyncRegenerateAsk => "Tạo mã khôi phục mới? Mã cũ sẽ không dùng được nữa.",
+        Key::SyncRegenerateConfirm => "Tạo mã mới",
     }
 }

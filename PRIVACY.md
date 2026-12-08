@@ -75,6 +75,24 @@ clouds.
 Nothing else is sent. Peeper does not download anything at run time except updates. Fonts
 come from your system, and the detection model is part of the install.
 
+## Peeper account sync (not available yet)
+
+This version contains the screens and the encryption code for a Peeper account that syncs
+between your devices ([ADR-0051](docs/adr/0051-account-and-e2e-sync.md)), but no sync service is
+connected. Signing in is switched off, and nothing is sent. When a service is switched on, this
+page will be updated first. The design is:
+
+- **What would sync:** your camera list, names, areas, layouts, settings and schedules,
+  encrypted on your device with a key only your devices hold. The service would store only the
+  encrypted data, your e-mail address, and a list of your devices with a name and a random id
+  that Peeper makes up (not a serial number or hardware id).
+- **What never syncs:** camera passwords, verification codes, cloud sign-in tokens and app
+  secrets. You enter them again on each device. Also never synced: file paths, window positions,
+  per-PC hardware choices, the MCP section and logs.
+- **Keys:** each device keeps its key in the system secret store. A new device is approved from
+  one you already use by comparing a short code. A recovery code is shown once when you set up
+  the account; Peeper does not keep it.
+
 ## Your choices
 
 - **Update check:** turn off **Check for updates automatically** and **Download updates in the

@@ -1284,6 +1284,23 @@ pub fn status_chip(ui: &mut egui::Ui, tone: StatusTone, label: &str) -> egui::Re
 
 /// A red notice box with `message` wrapped inside, for a failure the user can read and act on.
 pub fn error_notice(ui: &mut egui::Ui, message: &str) {
+    error_notice_label(ui, message);
+}
+
+/// [`error_notice`] that a screen reader announces as soon as it appears: the message is an
+/// assertive live region with the alert role. For an error that follows a user action (sign-in),
+/// where nothing else tells a screen-reader user that the action failed.
+pub fn error_alert(ui: &mut egui::Ui, message: &str) -> egui::Response {
+    let label = error_notice_label(ui, message);
+    ui.ctx().accesskit_node_builder(label.id, |node| {
+        node.set_role(egui::accesskit::Role::Alert);
+        node.set_live(egui::accesskit::Live::Assertive);
+    });
+    label
+}
+
+/// Draws the notice box and returns the response of the message label inside it.
+fn error_notice_label(ui: &mut egui::Ui, message: &str) -> egui::Response {
     let p = palette();
     egui::Frame::new()
         .fill(p.danger_bg)
@@ -1299,8 +1316,9 @@ pub fn error_notice(ui: &mut egui::Ui, message: &str) {
                         .color(p.text),
                 )
                 .wrap(),
-            );
-        });
+            )
+        })
+        .inner
 }
 
 /// The label column of a settings row: the title and the optional muted subtitle. Both wrap at the
