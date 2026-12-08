@@ -1821,4 +1821,96 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn map_layout_places_mixed_saved_and_auto_areas_with_unassigned_without_overlap() {
+        // Two awkwardly placed saved areas + 4 auto areas + 2 unassigned cameras:
+        // no two areas may overlap and no area may overlap the unassigned band.
+        let saved_a = MapRect {
+            x: 180.0,
+            y: 60.0,
+            w: 240.0,
+            h: 180.0,
+        };
+        let saved_b = MapRect {
+            x: 450.0,
+            y: 200.0,
+            w: 260.0,
+            h: 190.0,
+        };
+        let inputs = [
+            AreaLayoutInput {
+                id: "area:saved-a",
+                cameras: &[],
+                saved_rect: Some(saved_a),
+            },
+            AreaLayoutInput {
+                id: "area:saved-b",
+                cameras: &[],
+                saved_rect: Some(saved_b),
+            },
+            AreaLayoutInput {
+                id: "area:auto-1",
+                cameras: &[],
+                saved_rect: None,
+            },
+            AreaLayoutInput {
+                id: "area:auto-2",
+                cameras: &[],
+                saved_rect: None,
+            },
+            AreaLayoutInput {
+                id: "area:auto-3",
+                cameras: &[],
+                saved_rect: None,
+            },
+            AreaLayoutInput {
+                id: "area:auto-4",
+                cameras: &[],
+                saved_rect: None,
+            },
+        ];
+        let unassigned = [DeviceId::new("lan:u1"), DeviceId::new("lan:u2")];
+
+        let layout = compute_map_layout(&inputs, &unassigned, &BTreeMap::new());
+        assert_eq!(layout.areas.len(), 6);
+        assert_eq!(layout.areas[0].rect, saved_a);
+        assert_eq!(layout.areas[1].rect, saved_b);
+
+        let band = layout
+            .unassigned_band
+            .expect("unassigned band must be present when unassigned cameras exist");
+        for (i, a) in layout.areas.iter().enumerate() {
+            assert!(
+                a.rect.x >= 0.0
+                    && a.rect.y >= 0.0
+                    && a.rect.right() <= MAP_WORLD_W + 0.1
+                    && a.rect.bottom() <= MAP_WORLD_H + 0.1,
+                "area {i} out of bounds: {:?}",
+                a.rect
+            );
+            assert!(
+                !a.rect.overlaps(band),
+                "area {i} ({:?}) overlaps unassigned band ({band:?})",
+                a.rect
+            );
+            for (j, b) in layout.areas.iter().enumerate().skip(i + 1) {
+                assert!(
+                    !a.rect.overlaps(b.rect),
+                    "mixed layout areas {i} ({:?}) and {j} ({:?}) overlap",
+                    a.rect,
+                    b.rect
+                );
+            }
+        }
+        assert_eq!(layout.cameras.len(), 2);
+        for cam in &layout.cameras {
+            assert_eq!(cam.area_id, None);
+            assert!(
+                band.contains(cam.pos),
+                "unassigned camera {cam:?} must sit inside unassigned band ({band:?})"
+            );
+            assert_eq!(area_at_point(&layout.areas, cam.pos), None);
+        }
+    }
 }
