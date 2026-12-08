@@ -177,6 +177,9 @@ outer radius minus the inset.
   - Warnings and errors stay until dismissed and carry a 4 px strip.
 - **Settings:** 16 px radius cards, label on the left and control on the right, divided rows,
   40×22 toggles.
+  - **Decoding:** a segmented `Auto | GPU | CPU`, a GPU picker row only with two or more GPUs and
+    not in CPU mode, and a small muted status line under it ("Now: GPU (...) on all 4 cameras").
+    The line turns `warning` only when GPU was chosen and a camera fell back, and says why.
 - **Remap:** keycaps (`kbd_cap`) are display only. A shortcut row swaps its keycaps for a dashed
   accent capture cell ("Press a key...") while it listens. A key already in use opens an inline
   conflict row: a warning glyph, colour and word, what the other action becomes, a Primary "Use
