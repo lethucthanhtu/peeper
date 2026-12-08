@@ -21,7 +21,7 @@ use camdeck_config::areas::{
     MAX_AREA_NAME_CHARS, MapPoint, MapRect, ResolvedAreaRect, area_at_point, clean_area_name,
 };
 use camdeck_core::ids::DeviceId;
-use eframe::egui::accesskit::{Live, Role};
+use eframe::egui::accesskit::{Action, Live, Role};
 use eframe::egui::{
     self, Align, CornerRadius, Layout, Modifiers, Pos2, Rect, RichText, Sense, Stroke, Vec2,
 };
@@ -1039,30 +1039,19 @@ fn show_area_region(
         }
     }
 
-    // Handle drag, double-click, F2, and arrow keys on the area handle.
+    // Handle drag, double-click, AccessKit Click, F2, Enter/Space, and arrow keys on the area
+    // handle.
     if let Some(resp) = area_resp {
-        if resp.double_clicked() {
-            mem.creating_area = None;
-            mem.renaming = Some(InlineRename {
-                area_id: area.id.clone(),
-                draft: name.to_owned(),
-                error: None,
-                focus_input: true,
-            });
-        }
+        let accesskit_clicked =
+            ui.input(|i| i.has_accesskit_action_request(resp.id, Action::Click));
+        let mut open_rename = resp.double_clicked() || accesskit_clicked;
         if resp.has_focus() {
             lock_arrows(ui, resp.id);
             if consume_key(ui.ctx(), egui::Key::F2)
                 || consume_key(ui.ctx(), egui::Key::Enter)
                 || consume_key(ui.ctx(), egui::Key::Space)
             {
-                mem.creating_area = None;
-                mem.renaming = Some(InlineRename {
-                    area_id: area.id.clone(),
-                    draft: name.to_owned(),
-                    error: None,
-                    focus_input: true,
-                });
+                open_rename = true;
             } else if let Some((dx, dy, shift, _)) = consume_arrow_delta(ui.ctx()) {
                 if shift {
                     let next = area
@@ -1082,6 +1071,15 @@ fn show_area_region(
                     mem.announce(i18n::map_status_moved_area(name));
                 }
             }
+        }
+        if open_rename {
+            mem.creating_area = None;
+            mem.renaming = Some(InlineRename {
+                area_id: area.id.clone(),
+                draft: name.to_owned(),
+                error: None,
+                focus_input: true,
+            });
         }
         if resp.drag_started()
             && let Some(origin) = ui

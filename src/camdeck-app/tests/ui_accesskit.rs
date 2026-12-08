@@ -6513,3 +6513,46 @@ fn map2d_a11y_live_region_escape_focus_and_roles() {
         "Escape closing the map must return keyboard focus to sidebar Area map button"
     );
 }
+
+#[test]
+fn map2d_area_header_accesskit_click_opens_inline_rename() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let garden_label = i18n::map_area_a11y("Garden", 1);
+
+    // A plain single pointer click does not unexpectedly open inline rename (keeps header
+    // drag-friendly), while AccessKit default action (Action::Click) activates inline rename.
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Garden")
+            .is_none(),
+        "single pointer click on area header must not open inline rename"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .click_accesskit();
+    harness.run();
+    let rename = harness.get_by_role_and_label(Role::TextInput, "Rename area: Garden");
+    assert!(
+        rename.is_focused(),
+        "AccessKit Click default action on area header Role::Button must open and focus inline rename"
+    );
+}
