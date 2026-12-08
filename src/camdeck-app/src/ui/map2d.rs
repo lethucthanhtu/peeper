@@ -659,6 +659,7 @@ fn show_header(
                 let back_btn =
                     theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::MapBackToGrid), true);
                 if back_btn.clicked() {
+                    mem.return_focus_on_close = true;
                     msgs.push(Msg::CloseMap);
                 }
             });
