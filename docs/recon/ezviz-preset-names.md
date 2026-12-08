@@ -41,7 +41,7 @@ client. The list item model includes an index, channel, device serial, name, and
 The HTTP method, modern response envelope, and compatibility with current regional accounts
 remain unverified.
 
-Owner question Q-13 is pending for cloud calls. The CamDeck EZVIZ HTTP provider implements
+The CamDeck EZVIZ HTTP provider implements
 the list (`list`), rename (`update`), goto and clear (`config` with `GOTO_PRESET` /
 `CLE_PRESET`) calls as form POSTs with the field names recovered from Studio, behind the opt-in
 gate `CAMDECK_EZVIZ_CLOUD_PRESETS=1` (off by default). With the gate off, nothing is sent and
@@ -50,7 +50,39 @@ every preset call returns `NotSupported`, as before. Saving a new position (`set
 the preset array may sit under `presetList`, `presets` or `data`, at the top level or inside
 `data`. Wiremock tests with a hand-written fixture
 (`src/camdeck-bridge-ezviz/fixtures/preset-list.json`) cover the request shape; they are not
-evidence that the vendor API accepts these requests. Status: fixed in code, awaiting live check.
+evidence that the vendor API accepts these requests. The live check below verified the list
+only.
+
+### Live check (2026-12-08, approved under Q-13, read-only)
+
+Run from a throwaway probe outside the repository that reused the app's stored session through
+the bridge's own `HttpApi`; nothing was saved, and only the sanitized shape below was printed.
+Calls made, in total: 3 device-list reads (`pagelist`) and 2 preset-list reads, spaced out, on
+two of the owner's online PTZ cameras. No rename, set, goto, clear, PTZ move or settings call
+was sent. No auth error, captcha or rate limit was seen.
+
+- Request: `POST {apiDomain}/api/device/preset/list`, form fields `sessionId`, `channelNo=1`,
+  `subSerial=<serial>`, `clientType=3`, `clientVersion=""`, with the usual `sessionId` and
+  `featureCode` headers. The legacy v1 path is accepted by the current regional account.
+- Reply: HTTP 200, JSON envelope `{"resultCode": "0", "resultDes": "...", "data": [...]}`. The
+  array sits directly under `data` (no `presetList` wrapper). Each item has `channelNo`,
+  `index` (number), `name` (string, the name set in the EZVIZ app, Unicode allowed), `picUrl`
+  and `subSerial`. Only `index` and `name` are kept; `picUrl` (a signed picture URL) and
+  `subSerial` are dropped by the parser and never logged.
+- Camera A returned 8 presets, camera B 4 presets with indexes 1-4. Names were 3-15
+  characters; one held non-ASCII (Vietnamese) letters; none held control characters.
+- Camera B's cloud indexes 1-4 equal the 4 numeric ONVIF tokens of the LAN check above. That
+  makes token = index plausible, but it was not proven that each token stores the same
+  position as the cloud index of the same number.
+- The bridge's existing tolerant parser read the real reply unchanged (checked through the
+  gated `HttpApi::presets`).
+- What failed: the first attempt never reached the vendor; the probe shell rewrote the path
+  argument into a local file path (Git Bash path conversion), so the request was refused
+  locally. Not a vendor error.
+
+Limits: the list is per camera and per channel (channel 1 only is asked). Paging was not
+seen and not needed at these sizes. Rename (`update`), goto/clear (`config`) and save (`set`)
+remain unverified and were not called.
 
 ## Current behavior
 
