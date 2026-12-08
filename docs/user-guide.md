@@ -1048,11 +1048,13 @@ dialog says so and has a **Download** link to the release page instead.
 
 ### The signature check
 
-Every Peeper release is signed by its maker with a minisign key. Peeper has the matching public
-key built in, and it installs an update only when the installer's signature (the `.minisig` file
+Once the maintainer's key is in place, every Peeper release is signed by its maker with a minisign
+key. Peeper then has the matching public key built in, and it installs an update only when the installer's signature (the `.minisig` file
 of the release) verifies with that key and names that exact installer. The SHA-256 is checked as
 well, but it only shows that the download is whole; the signature shows that the file comes from
-the maker of Peeper and not from someone who got into the download page.
+the maker of Peeper and not from someone who got into the download page. Until the key is in
+place, Peeper has no key built in and installs no update by itself: the update dialog says so and
+links the release page.
 
 When the check fails, Peeper installs nothing, deletes the file and says why in the update
 dialog, with an **Open the release page** link:
@@ -1076,7 +1078,8 @@ minisign -Vm Peeper-<version>-x64.msi -P <OWNER_PUBLIC_KEY>
 ```
 
 `<OWNER_PUBLIC_KEY>` is the key (one line that starts with `RW`) printed in `SECURITY.md` in the
-Peeper repository. minisign must say `Signature and comment signature verified`, and the trusted
+Peeper repository, once the maintainer's key is in place; until then there is no key to check
+against. minisign must say `Signature and comment signature verified`, and the trusted
 comment it prints must contain `file:Peeper-<version>-x64.msi`, the name of your file. The
 `.sha256` file is not a proof of origin: it is on the same page as the installer.
 
