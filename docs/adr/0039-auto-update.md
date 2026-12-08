@@ -37,7 +37,9 @@ shows the old banner and offers the release. The download:
   `Peeper`; any other file is deleted;
 - reports progress in bytes for the update dialog.
 
-A failed background download stays an offer. When it finishes, the status is `Ready`: an info
+A failed background download stays an offer, except one refused for its signature (ADR-0057):
+that shows a warning with the reason, and the update dialog links the release page instead of
+offering the same MSI again. When it finishes, the status is `Ready`: an info
 banner, a badge on the **About** rail button and a Windows toast all say "Peeper `<v>` is ready
 to install" and open the update dialog.
 

@@ -41,10 +41,7 @@ fn release(state: &AppState) -> Option<&Release> {
 
 /// Whether `e` refused the update for its signature, so the user is sent to the release page.
 fn needs_release_page(e: &UpdateError) -> bool {
-    matches!(
-        e,
-        UpdateError::MissingSignature | UpdateError::BadSignature | UpdateError::NoReleaseKey
-    )
+    e.is_signature_refusal()
 }
 
 /// The page of the latest release, for a failure that no longer knows its release.

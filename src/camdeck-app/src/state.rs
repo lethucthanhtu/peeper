@@ -2815,7 +2815,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     state.update = UpdateStatus::Failed(e);
                     Vec::new()
                 }
-                // A background download that failed stays an offer; the user can retry.
+                // A signature refusal is final (ADR-0057): the user sees why, and the update
+                // dialog links the release page instead of offering the same MSI again.
+                Err(e) if e.is_signature_refusal() => {
+                    push_banner(state, BannerKind::Warning, crate::i18n::update_failed(&e));
+                    state.update = UpdateStatus::Failed(e);
+                    Vec::new()
+                }
+                // Any other failed background download stays an offer; the user can retry.
                 Err(_) => {
                     state.update = UpdateStatus::Available(release);
                     Vec::new()
@@ -8280,6 +8287,28 @@ mod tests {
         assert!(update(&mut st, Msg::UpdateDownloaded(Err(UpdateError::Offline))).is_empty());
         assert!(matches!(st.update, UpdateStatus::Available(_)));
         assert!(st.banners.is_empty());
+    }
+
+    #[test]
+    fn a_background_download_refused_for_its_signature_is_not_offered_again() {
+        for e in [
+            UpdateError::BadSignature,
+            UpdateError::MissingSignature,
+            UpdateError::NoReleaseKey,
+        ] {
+            let mut st = state_with(&DeviceId::lan("a"));
+            st.update = UpdateStatus::Downloading {
+                release: release("9.9.9"),
+                done: 4,
+                install: false,
+            };
+            assert!(update(&mut st, Msg::UpdateDownloaded(Err(e.clone()))).is_empty());
+            // The refusal stays visible with its reason; the dialog links the release page.
+            assert_eq!(st.update, UpdateStatus::Failed(e.clone()));
+            assert_eq!(st.banners.len(), 1);
+            assert_eq!(st.banners[0].kind, BannerKind::Warning);
+            assert_eq!(st.banners[0].text, crate::i18n::update_failed(&e));
+        }
     }
 
     #[test]

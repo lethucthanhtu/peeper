@@ -223,6 +223,15 @@ impl UpdateError {
             _ => false,
         }
     }
+
+    /// Whether the update was refused for its signature (ADR-0057): retrying gets the same answer,
+    /// so the user is shown the reason and sent to the release page instead of a new offer.
+    pub fn is_signature_refusal(&self) -> bool {
+        matches!(
+            self,
+            UpdateError::MissingSignature | UpdateError::BadSignature | UpdateError::NoReleaseKey
+        )
+    }
 }
 
 impl From<HttpError> for UpdateError {
