@@ -18,7 +18,7 @@ use camdeck_app::ui::modal::{self, ModalSpec, PopupManager};
 use camdeck_app::ui::settings::{SettingsSection, SettingsState};
 use camdeck_app::ui::theme::{self, ThemeMode};
 use camdeck_app::ui::{DialogContext, TileSource};
-use camdeck_config::model::{CameraConfig, Config, Layout, Weekday};
+use camdeck_config::model::{CameraConfig, Config, Layout, SharperZoom, Weekday};
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::caps::Capabilities;
@@ -1369,6 +1369,92 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     harness.run();
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
     let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
+}
+
+#[test]
+fn sharper_zoom_setting_works_via_accesskit() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let data_dir = test_data_dir(home.path());
+    let state = AppState::new(&data_dir, &Config::default(), Layout::default());
+    let tokio_rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let states: camdeck_app::ui::bridges::StateLookup = Arc::new(|_| None);
+    let login_steps = Arc::new(Mutex::new(HashMap::new()));
+    let bridges_root = home.path().join("bridges");
+
+    struct Hs {
+        state: AppState,
+        mem: SettingsState,
+    }
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(720.0, 560.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut Hs| {
+                let dialogs = DialogContext {
+                    data_dir: &data_dir,
+                    store: &store,
+                    discovery: None,
+                    runtime_handle: tokio_rt.handle(),
+                    bridges_root: &bridges_root,
+                    bridge_states: &states,
+                    login_steps: &login_steps,
+                };
+                let msgs =
+                    camdeck_app::ui::settings::show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                for msg in msgs {
+                    let _ = update(&mut hs.state, msg);
+                }
+            },
+            Hs {
+                state,
+                mem: SettingsState::default(),
+            },
+        );
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .click();
+    harness.run();
+
+    // Auto is the default and is the checked segment.
+    assert_eq!(
+        harness.state().state.settings.sharper_zoom,
+        SharperZoom::Auto
+    );
+    let off = i18n::t(Key::SettingsSharperZoomOff);
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::RadioButton, off)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::False)
+    );
+    harness
+        .get_by_role_and_label(Role::RadioButton, off)
+        .click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.settings.sharper_zoom,
+        SharperZoom::Off
+    );
+    assert_eq!(
+        harness.state().state.to_config().media.sharper_zoom,
+        SharperZoom::Off,
+        "the choice is saved"
+    );
+    assert_eq!(
+        harness
+            .get_by_role_and_label(Role::RadioButton, off)
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
 }
 
 fn mcp_settings() -> SettingsState {

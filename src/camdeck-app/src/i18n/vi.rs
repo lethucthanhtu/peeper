@@ -599,6 +599,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecodeAuto => "Tự động",
         Key::SettingsDecodeCpu => "CPU",
         Key::SettingsDecodeTooltip => "Tự động ưu tiên GPU; chuyển CPU nếu gặp lỗi hiển thị.",
+        Key::SettingsSharperZoom => "Phóng to sắc nét",
+        Key::SettingsSharperZoomAuto => "Tự động",
+        Key::SettingsSharperZoomOff => "Tắt",
+        Key::SettingsSharperZoomTooltip => {
+            "Làm nét hình khi phóng to camera. Tắt dùng hình thường và ít CPU nhất."
+        }
         Key::SettingsMuteWhileTalking => "Tắt tiếng trực tiếp khi đàm thoại (giảm tiếng vọng)",
         Key::SettingsMuteWhileTalkingHint => {
             "Tắt: bạn nghe camera trong lúc nói. Bật nếu camera bị vọng lại tiếng của chính nó."

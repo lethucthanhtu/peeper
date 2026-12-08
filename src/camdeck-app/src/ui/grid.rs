@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use eframe::egui;
 
-use camdeck_config::model::{Grid, Layout};
+use camdeck_config::model::{Grid, Layout, SharperZoom};
 use camdeck_core::caps::{Capabilities, LiveQuality, StreamId};
 use camdeck_core::frame::{CropRect, TileSize};
 use camdeck_core::ids::DeviceId;
@@ -601,7 +601,8 @@ pub fn show_with(
         {
             // Crop-aware decode only while local detection is off: detection needs the full
             // frame and there is one decode per tile (ADR-0053).
-            let crop_ok = !super::detect_overlay::detecting(&state.settings.detection, &id);
+            let crop_ok = state.settings.sharper_zoom == SharperZoom::Auto
+                && !super::detect_overlay::detecting(&state.settings.detection, &id);
             let focused = state.fullscreen.is_some() || mem.zoom_focus.as_ref() == Some(&id);
             let dc = mem.crops.entry(id.clone()).or_default();
             if let Some((crop, sharp)) = dc.update(zoom_val, crop_ok, focused, now) {
