@@ -2119,11 +2119,11 @@ fn preset_table<'a>(
                                                     );
                                                 }
 
-                                                // Col 1: Name (primary interactive Goto/focus cell, or inline rename)
+                                                // Col 1: Name (GridCell containing an actionable Button so screen readers announce it as clickable, or inline rename)
                                                 if let Some(ed) =
                                                     editing.as_deref_mut().filter(|_| is_editing)
                                                 {
-                                                    ui.scope_builder(
+                                                    let cell = ui.scope_builder(
                                                         egui::UiBuilder::new()
                                                             .id_salt("name_edit")
                                                             .accessibility_role(AkRole::GridCell),
@@ -2141,106 +2141,149 @@ fn preset_table<'a>(
                                                             }
                                                         },
                                                     );
-                                                } else {
-                                                    let (name_rect, name_resp) = ui
-                                                        .allocate_exact_size(
-                                                            egui::vec2(name_w, PRESET_ROW_H),
-                                                            egui::Sense::click(),
-                                                        );
-                                                    let should_focus = focus == Some(&p.id)
-                                                        || restore_focus.as_ref() == Some(&p.id);
-                                                    if should_focus {
-                                                        theme::focus_if(ui, &name_resp, true);
-                                                        if restore_focus.as_ref() == Some(&p.id) {
-                                                            *restore_focus = None;
-                                                        }
-                                                    }
-                                                    name_resp.widget_info(|| {
-                                                        egui::WidgetInfo::selected(
-                                                            egui::Role::Button,
-                                                            true,
-                                                            selected,
-                                                            &card.label,
-                                                        )
-                                                    });
                                                     ui.ctx().accesskit_node_builder(
-                                                        name_resp.id,
+                                                        cell.response.id,
                                                         |node| {
-                                                            node.set_role(AkRole::GridCell);
-                                                            node.set_label(card.label.clone());
-                                                            node.set_selected(selected);
                                                             node.set_row_index(idx + 1);
                                                             node.set_column_index(1);
                                                         },
                                                     );
-                                                    if ui.is_rect_visible(name_rect) {
-                                                        if name_resp.hovered() && !selected {
-                                                            ui.painter().rect_filled(
-                                                                name_rect,
-                                                                CornerRadius::same(radius::MD),
-                                                                pal.bg_hover,
+                                                } else {
+                                                    let cell = ui.scope_builder(
+                                                        egui::UiBuilder::new()
+                                                            .id_salt("name_cell")
+                                                            .accessibility_role(AkRole::GridCell),
+                                                        |ui| {
+                                                            let (name_rect, name_resp) = ui
+                                                                .allocate_exact_size(
+                                                                    egui::vec2(
+                                                                        name_w,
+                                                                        PRESET_ROW_H,
+                                                                    ),
+                                                                    egui::Sense::click(),
+                                                                );
+                                                            let should_focus = focus
+                                                                == Some(&p.id)
+                                                                || restore_focus.as_ref()
+                                                                    == Some(&p.id);
+                                                            if should_focus {
+                                                                theme::focus_if(
+                                                                    ui,
+                                                                    &name_resp,
+                                                                    true,
+                                                                );
+                                                                if restore_focus.as_ref()
+                                                                    == Some(&p.id)
+                                                                {
+                                                                    *restore_focus = None;
+                                                                }
+                                                            }
+                                                            name_resp.widget_info(|| {
+                                                                egui::WidgetInfo::selected(
+                                                                    egui::Role::Button,
+                                                                    true,
+                                                                    selected,
+                                                                    &card.label,
+                                                                )
+                                                            });
+                                                            ui.ctx().accesskit_node_builder(
+                                                                name_resp.id,
+                                                                |node| {
+                                                                    node.add_action(
+                                                                        egui::accesskit::Action::Click,
+                                                                    );
+                                                                },
                                                             );
-                                                        }
-                                                        let mut tx = name_rect.min.x + space::XS;
-                                                        if selected {
-                                                            let ck = Rect::from_center_size(
-                                                                egui::pos2(
-                                                                    tx + 6.5,
-                                                                    name_rect.center().y,
-                                                                ),
-                                                                egui::vec2(13.0, 13.0),
-                                                            );
-                                                            icons::paint(
-                                                                ui.painter(),
-                                                                ck,
-                                                                Icon::Check,
-                                                                pal.accent,
-                                                            );
-                                                            tx += 13.0 + space::XS;
-                                                        }
-                                                        let text_rect = Rect::from_min_max(
-                                                            egui::pos2(tx, name_rect.min.y),
-                                                            egui::pos2(
-                                                                (name_rect.max.x - space::XS)
-                                                                    .max(tx),
-                                                                name_rect.max.y,
-                                                            ),
-                                                        );
-                                                        paint_truncated_text(
-                                                            ui,
-                                                            text_rect,
-                                                            &card.label,
-                                                            egui::FontId::proportional(
-                                                                text::BODY_SM,
-                                                            ),
-                                                            pal.text,
-                                                        );
-                                                        theme::paint_focus_ring(
-                                                            ui,
-                                                            &name_resp,
-                                                            radius::MD,
-                                                        );
-                                                    }
-                                                    let name_resp =
-                                                        name_resp.on_hover_text(&card.label);
-                                                    if name_resp.has_focus() {
-                                                        lock_preset_arrows(ui, name_resp.id, false);
-                                                        if let Some(next) = preset_nav_target(
-                                                            ui.ctx(),
-                                                            idx,
-                                                            cards.len(),
-                                                            1,
-                                                        ) && next != idx
-                                                        {
-                                                            *restore_focus =
-                                                                Some(nav_ids[next].clone());
-                                                            ui.ctx().request_repaint();
-                                                        }
-                                                    }
-                                                    if name_resp.clicked() {
-                                                        action = Some(PresetAction::Goto(p));
-                                                        ui.close();
-                                                    }
+                                                            if ui.is_rect_visible(name_rect) {
+                                                                if name_resp.hovered() && !selected
+                                                                {
+                                                                    ui.painter().rect_filled(
+                                                                        name_rect,
+                                                                        CornerRadius::same(
+                                                                            radius::MD,
+                                                                        ),
+                                                                        pal.bg_hover,
+                                                                    );
+                                                                }
+                                                                let mut tx =
+                                                                    name_rect.min.x + space::XS;
+                                                                if selected {
+                                                                    let ck = Rect::from_center_size(
+                                                                        egui::pos2(
+                                                                            tx + 6.5,
+                                                                            name_rect.center().y,
+                                                                        ),
+                                                                        egui::vec2(13.0, 13.0),
+                                                                    );
+                                                                    icons::paint(
+                                                                        ui.painter(),
+                                                                        ck,
+                                                                        Icon::Check,
+                                                                        pal.accent,
+                                                                    );
+                                                                    tx += 13.0 + space::XS;
+                                                                }
+                                                                let text_rect = Rect::from_min_max(
+                                                                    egui::pos2(tx, name_rect.min.y),
+                                                                    egui::pos2(
+                                                                        (name_rect.max.x
+                                                                            - space::XS)
+                                                                            .max(tx),
+                                                                        name_rect.max.y,
+                                                                    ),
+                                                                );
+                                                                paint_truncated_text(
+                                                                    ui,
+                                                                    text_rect,
+                                                                    &card.label,
+                                                                    egui::FontId::proportional(
+                                                                        text::BODY_SM,
+                                                                    ),
+                                                                    pal.text,
+                                                                );
+                                                                theme::paint_focus_ring(
+                                                                    ui,
+                                                                    &name_resp,
+                                                                    radius::MD,
+                                                                );
+                                                            }
+                                                            let name_resp = name_resp
+                                                                .on_hover_text(&card.label);
+                                                            if name_resp.has_focus() {
+                                                                lock_preset_arrows(
+                                                                    ui,
+                                                                    name_resp.id,
+                                                                    false,
+                                                                );
+                                                                if let Some(next) =
+                                                                    preset_nav_target(
+                                                                        ui.ctx(),
+                                                                        idx,
+                                                                        cards.len(),
+                                                                        1,
+                                                                    )
+                                                                    && next != idx
+                                                                {
+                                                                    *restore_focus = Some(
+                                                                        nav_ids[next].clone(),
+                                                                    );
+                                                                    ui.ctx().request_repaint();
+                                                                }
+                                                            }
+                                                            if name_resp.clicked() {
+                                                                action =
+                                                                    Some(PresetAction::Goto(p));
+                                                                ui.close();
+                                                            }
+                                                        },
+                                                    );
+                                                    ui.ctx().accesskit_node_builder(
+                                                        cell.response.id,
+                                                        |node| {
+                                                            node.set_row_index(idx + 1);
+                                                            node.set_column_index(1);
+                                                        },
+                                                    );
                                                 }
 
                                                 // Col 2: Source
@@ -4041,7 +4084,20 @@ mod tests {
                     let _ = h.get_by_role_and_label(Role::Grid, i18n::ptz_preset());
                     let headers: Vec<_> = h.query_all_by_role(Role::ColumnHeader).collect();
                     assert_eq!(headers.len(), 5, "expected 5 column headers");
-                    assert!(h.get_by_role_and_label(Role::GridCell, "Gate").is_focused());
+                    let gate_btn = h.get_by_role_and_label(Role::Button, "Gate");
+                    assert!(
+                        gate_btn
+                            .accesskit_node()
+                            .data()
+                            .supports_action(egui::accesskit::Action::Click),
+                        "table go-to control must be an actionable Button with Click"
+                    );
+                    assert_eq!(
+                        gate_btn.parent().map(|p| p.accesskit_node().role()),
+                        Some(Role::GridCell),
+                        "table go-to Button must sit inside a GridCell"
+                    );
+                    assert!(gate_btn.is_focused());
                 }
                 PresetViewMode::Cards => unreachable!(),
             }
@@ -4062,7 +4118,7 @@ mod tests {
                     assert!(h.get_by_role_and_label(Role::ListItem, "Yard").is_focused());
                 }
                 PresetViewMode::Table => {
-                    assert!(h.get_by_role_and_label(Role::GridCell, "Yard").is_focused());
+                    assert!(h.get_by_role_and_label(Role::Button, "Yard").is_focused());
                 }
                 PresetViewMode::Cards => unreachable!(),
             }

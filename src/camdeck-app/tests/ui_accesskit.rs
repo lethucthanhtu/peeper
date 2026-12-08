@@ -5240,18 +5240,33 @@ fn preset_view_modes_persist_render_list_and_table_and_keyboard_goto_works() {
         let _ = harness.get_by_role_and_label(Role::GridCell, i18n::t(Key::PtzPresetSourceCloud));
         let _ = harness.get_by_role_and_label(Role::GridCell, "07:00");
 
-        // Keyboard navigation in Table: focus first name cell, ArrowDown -> Porch, Enter -> Goto(2).
-        harness
-            .get_by_role_and_label(Role::GridCell, clean_first)
-            .focus();
+        // Keyboard navigation in Table: Name cell is a GridCell containing an actionable Button
+        // with Click action; focus first Button, ArrowDown -> Porch, Enter -> Goto(2).
+        let first_table_btn = harness.get_by_role_and_label(Role::Button, clean_first);
+        assert!(
+            first_table_btn
+                .accesskit_node()
+                .data()
+                .supports_action(egui::accesskit::Action::Click),
+            "table row go-to control must expose Click action"
+        );
+        assert_eq!(
+            first_table_btn.parent().map(|p| p.accesskit_node().role()),
+            Some(Role::GridCell),
+            "table row go-to Button must be inside a GridCell"
+        );
+        first_table_btn.focus();
         harness.run();
         harness.state_mut().msgs.clear();
         harness.key_press(EguiKey::ArrowDown);
         harness.run();
+        let porch_btn = harness.get_by_role_and_label(Role::Button, "Porch");
+        assert!(porch_btn.is_focused());
         assert!(
-            harness
-                .get_by_role_and_label(Role::GridCell, "Porch")
-                .is_focused()
+            porch_btn
+                .accesskit_node()
+                .data()
+                .supports_action(egui::accesskit::Action::Click)
         );
         harness.key_press(EguiKey::Enter);
         harness.run();
@@ -5324,10 +5339,19 @@ fn preset_schedule_picker_shares_view_mode_toggle_and_renders_table_narrow() {
     let _ = harness.get_by_role_and_label(Role::Grid, i18n::ptz_preset());
     let _ = harness.get_by_role_and_label(Role::ColumnHeader, i18n::t(Key::PtzPresetColSource));
 
-    // Picking Porch in Table mode stores preset #2 on the schedule row.
-    harness
-        .get_by_role_and_label(Role::GridCell, "Porch")
-        .click();
+    // Picking Porch in Table mode (actionable Button inside GridCell) stores preset #2.
+    let porch_btn = harness.get_by_role_and_label(Role::Button, "Porch");
+    assert_eq!(
+        porch_btn.parent().map(|p| p.accesskit_node().role()),
+        Some(Role::GridCell)
+    );
+    assert!(
+        porch_btn
+            .accesskit_node()
+            .data()
+            .supports_action(egui::accesskit::Action::Click)
+    );
+    porch_btn.click();
     harness.run();
     assert_eq!(harness.state().mem.rows[0].preset, 2);
 }

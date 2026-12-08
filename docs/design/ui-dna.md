@@ -760,7 +760,9 @@ thumbnail cards stay unchanged for existing users; unknown values fall back to `
 - **Table mode:** Structured 5-column grid (`480 px` preferred popup width, clamped to viewport and
   wrapped in a horizontal `ScrollArea` so narrow popups keep all columns readable without overlap):
   - AccessKit hierarchy: `Role::Grid` → `Role::Row` → `Role::ColumnHeader` (`#`, `Name`, `Source`,
-    `Schedule`, `Actions`) and `Role::GridCell` data cells with row/column indices.
+    `Schedule`, `Actions`) and `Role::GridCell` data cells with row/column indices; the `Name`
+    `GridCell` holds an actionable `Role::Button` child (exposing `Action::Click` and `selected`)
+    so screen readers announce the row go-to control as clickable.
   - `bg_rail` header row (`28 px`, `CAPTION` semibold `text_muted`, never uppercase) over `bg_panel`
     `34 px` rows separated by 1 px `border` hairlines (`accent_soft` + `Icon::Check` on the active
     preset).
@@ -830,7 +832,7 @@ thumbnail cards stay unchanged for existing users; unknown values fall back to `
 | Camera cards | ListItem | "{name}, {status}", selected |
 | Preset picker view toggles | Button | "Preset cards" / "Preset list" / "Preset table", selected for the current mode |
 | Preset list items | List / ListItem | Preset name, selected; paired with explicit Go/Select, Rename, Delete buttons |
-| Preset table | Grid / Row / ColumnHeader / GridCell | Columns `#`, `Name`, `Source`, `Schedule`, `Actions`; Name cell selected and focusable |
+| Preset table | Grid / Row / ColumnHeader / GridCell | Columns `#`, `Name`, `Source`, `Schedule`, `Actions`; `Name` `GridCell` contains an actionable `Button` (`Click`, selected) |
 | Toast | Alert (error) / Status | Text, live region assertive / polite |
 | Copy button | Button | Caller name ("Copy token", "Copy: <caption>"; "Copy" by default), then "Copied" for 2 s |
 | Shortcut Change / Reset | Button | "Change: {action} ({keys in words})", "Reset: {action}" |
