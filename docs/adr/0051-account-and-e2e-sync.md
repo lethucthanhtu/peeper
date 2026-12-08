@@ -272,24 +272,52 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   the device secret store under `sync/device-key`: Windows Credential Manager (DPAPI) through
   `SecretStore`, the Android Keystore vault and the iOS Keychain vault through `SecretVault`.
   The device id is a random UUID, never a serial or hardware id.
-- **Wrapping.** The keyring is wrapped per device: ephemeral X25519, HKDF-SHA256
-  (`"peeper-sync/v1 keyring-wrap"`, both public keys bound in), XChaCha20-Poly1305. Format
-  `"PSW" | version 1 | ephemeral public key | nonce | ciphertext+tag`. The server stores only
-  these wraps. Each device keeps its unwrapped keyring under `sync/keyring`.
-- **Adding a device.** The new device posts an approval request with its public key and shows
-  an 8-character code (`ABCD-EFGH`, the first 40 bits of
-  `SHA-256("peeper-pair/v1" || public key)`). A signed-in device lists the request with the code
-  it computes itself. The user approves only if the codes match. The old device then wraps the
-  keyring for the new public key. A server that swapped in its own key would show a different
-  code.
+- **Bundle.** What devices share is a bundle: the epoch, an account key `A` (X25519, it
+  authenticates rotations), a recovery authentication key and the keyring. Each device keeps its
+  bundle under `sync/keyring` and a pin `sync/account-pin` (the public half of `A`, the epoch and
+  the device that sent it).
+- **Wrapping v2 (security review 2026-12-08).** The bundle is wrapped per device. Format
+  `"PSW" | version 2 | mode | sender public key | epoch (u64) | ephemeral public key | nonce |
+  ciphertext+tag`. The wrapping key is HKDF-SHA256 (`"peeper-sync/v2 keyring-wrap"`) over
+  `DH(ephemeral, recipient) || auth`, with all three public keys in the salt. Mode 1:
+  `auth = DH(sender static, recipient)`, so only the sender's secret key can make a wrap that
+  opens (sender-authenticated, like HPKE auth mode). Mode 2: `auth` is a pre-shared key, used for
+  the recovery wrap. The AEAD associated data is the whole header (so the epoch) plus the slot
+  (`device:<id>` or `recovery:<recipient>`). The server stores only these wraps and cannot forge
+  one.
+- **Adoption rules.** A device takes a wrapped bundle only if its epoch is newer than the one it
+  holds (an older one is `Rollback`), the header epoch equals the bundle epoch, the sender is the
+  account key `A` it pinned (or, for a new device, the approver it pinned), and the new keyring
+  is a superset of the one it holds: every key id it has must be there with the same bytes.
+- **Adding a device.** A pairing exchange with commitments, so neither side can grind the code:
+  1. The new device posts its public key and `SHA-256("peeper-pair/v2 commit" || n_new)` for a
+     fresh 128-bit nonce `n_new`.
+  2. A signed-in device answers once with its public key and a fresh nonce `n_old`.
+  3. The new device pins that answer (`sync/pair-approver`), then reveals `n_new`; the approver
+     checks it against the commitment.
+  4. Both show a 16-character code (`XXXX-XXXX-XXXX-XXXX`, 80 bits) of
+     `SHA-256("peeper-pair/v2" || old public || new public || n_new || n_old)`. Before step 3
+     nothing is shown (the app says it waits for the other device, with **Check again**).
+  5. The user approves only if the codes match. The approver wraps the bundle for the new device
+     in mode 1 with its own device key. The new device accepts a wrap only from the approver it
+     pinned.
+  A server in the middle has to fix its keys and nonce before it sees the other side's nonce, so
+  it gets one guess per attempt at 2^-80.
 - **Recovery code.** Shown once at first setup (120 random bits, 24 Crockford base32
   characters in groups). The user must click **I saved it** before the first sync runs. The
   code is a second recipient: Argon2id (m = 64 MiB, t = 3, p = 4, random salt, parameters stored
   with the recipient; readers refuse anything below m = 19 MiB, t = 2, p = 1 or above m = 256 MiB,
-  t = 10, p = 16) derives a key that wraps the keyring. It is never stored. **New recovery code**
-  replaces the recipient, so the old code stops working.
-- **Removing a device.** Rotates the keyring (a new current key), re-wraps it for every device
-  that stays and for the recovery recipient, and deletes the removed device's wrap and listing.
+  t = 10, p = 16) derives a key that wraps the bundle (mode 2, the epoch in the associated data).
+  It is never stored. **New recovery code** replaces the recipient and rotates the keyring and
+  `A`, so the old code stops working and a stale recovery wrap the server kept only opens to old
+  keys at an old epoch, which every device refuses as `Rollback`.
+- **Epoch and compare-and-swap.** Every directory write is one `commit(expected_epoch, …)`:
+  add a device, remove one, the wraps and the recovery recipient, all or nothing. If another write
+  came first the directory answers `Conflict` and nothing changes, so a failed removal leaves no
+  mixed state and can simply be retried.
+- **Removing a device.** Rotates the keyring (a new current key) and `A`, re-wraps the bundle for
+  every device that stays and for the recovery recipient (signed by the old `A`), and deletes the
+  removed device's wrap and listing, in one commit.
   The last device cannot be removed; the user signs out instead.
 - **Sign-out** deletes this PC's keyring copy. The device key and id stay, so signing in again
   on a PC that is still listed unwraps its keyring again without a new approval. Removing the
@@ -317,22 +345,34 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   `DirectoryKeys` (`sync_keys.rs`) implements it over `camdeck_sync::KeyService`, the app
   `SecretStore` (through `SecretStoreKeys`) and a `KeyDirectory`.
 - The flow runs the key step after sign-in and before the first sync. Outcomes: ready, a new
-  recovery code to show once, or waiting for approval (with the code). Settings shows the
-  recovery code, the approval code with **Check again** and an **Unlock** field for the recovery
-  code, pending requests with **Approve** and **Deny**, the device list with **Remove** (asks
-  first, Cancel focused) and **New recovery code** (asks first).
+  recovery code to show once, or waiting for approval (with the code once both sides have
+  exchanged nonces). Settings shows the recovery code, the approval code with **Check again** and
+  an **Unlock** field for the recovery code, pending requests with **Approve** and **Deny**
+  (Approve stays off until the code exists), the device list with **Remove** (asks first, Cancel
+  focused) and **New recovery code** (asks first).
+- `SecretStoreKeys::load` tells "nothing saved" from "store failed"; a failure stops the key step
+  and never starts a first setup. Copying the recovery code uses the clipboard helper that keeps
+  it out of clipboard history; if that fails the app shows an error and does not fall back to a
+  plain copy. Device names from the directory or `COMPUTERNAME` lose control and bidi characters
+  and are cut to 64 characters before they are shown.
 - **Production keeps `DisabledSyncService` and `NoKeys`** until the owner approves a backend.
   No code talks to a network directory. Tests use `camdeck_sync::memory::MemoryDirectory` (behind
   the `test-support` feature) and an in-memory secret store.
 
 ### Known limits
 
-- **Concurrent rotation.** Two devices that remove devices at the same time can each write a
-  different keyring. `put_wrapped` must be compare-and-set on a keyring epoch in the backend;
-  the in-memory directory does not model this.
-- **Pairing code is 40 bits.** It is safe against a server that must commit to one key before
-  the user compares codes, not against one that can try about 2^40 keys within the approval
-  window. Requests expire (backend, below), and the code is compared by a person.
+- **The directory controls the device list.** Rotation wraps go to the devices the directory
+  lists. It can leave a device out (that device stays at the old epoch and needs a new approval)
+  but cannot add a key the user did not approve, because adding goes through the pairing code.
+- **A removed device colluding with the server.** Until the other devices have adopted the
+  rotation, a removed device still holds `A` and could sign a bundle for devices that have not yet
+  moved on. The superset rule stops it from dropping or changing keys; it could add a key it
+  knows. Devices adopt on every sync round, so the window is short.
+- **The recovery authentication key is known to every device** until **New recovery code**
+  rotates it. A removed device could therefore make a recovery wrap until then; removal does not
+  rotate it on its own. Rotate the recovery code after removing a lost device.
+- **Lost pin.** A device whose secret store was wiped trusts the first approver or recovery again.
+  A device signed out across two rotations needs a new approval.
 - **The recovery code is shown once.** If the app closes before **I saved it**, the code is
   gone. The user makes a new one with **New recovery code** on a device that is still ready.
 - **Rotation does not re-encrypt old records.** A removed device that kept a copy of the old
@@ -350,20 +390,29 @@ Nothing below exists. No table, function or project was created. Sketch for Supa
 devices(user_id uuid, device_id uuid, name text, public_key bytea, created_at timestamptz,
         primary key (user_id, device_id))
 approval_requests(user_id uuid, device_id uuid, name text, public_key bytea,
-                  created_at timestamptz, expires_at timestamptz,   -- expire after ~10 minutes
+                  commitment bytea,                         -- SHA-256 commit of the new nonce
+                  approver_id uuid, approver_key bytea, approver_nonce bytea,  -- set once
+                  revealed_nonce bytea,                     -- set once, only after the answer
+                  created_at timestamptz, expires_at timestamptz,   -- created_at + 10 minutes
                   primary key (user_id, device_id))
-wrapped_keyrings(user_id uuid, device_id uuid, epoch bigint, wrapped bytea,
+account_epoch(user_id uuid primary key, epoch bigint not null default 0)
+wrapped_keyrings(user_id uuid, device_id uuid, wrapped bytea,   -- epoch is inside the wrap
                  primary key (user_id, device_id))
-recovery(user_id uuid primary key, recipient bytea, wrapped bytea, epoch bigint)
+recovery(user_id uuid primary key, recipient bytea, wrapped bytea)
 records(user_id uuid, record_id uuid, kind text, hlc text, deleted bool, envelope bytea,
         primary key (user_id, record_id))
 ```
 
-- A function `rotate_keyring(epoch, wraps[])` writes all wraps and the recovery wrap in one
-  transaction and fails when `epoch` is not the current one (compare-and-set).
-- Removing a device deletes its row, its wrap and its request in the same transaction.
-- Rate limits on approval requests and on recovery reads (the recovery recipient allows an
-  offline guess only against a 120-bit code, but reads should still be limited).
+- One function `commit(expected_epoch, add, remove, wraps[], recovery)` does every write in one
+  transaction: it locks `account_epoch`, fails with a conflict when the epoch is not
+  `expected_epoch`, applies everything (removing a device deletes its row, wrap and request) and
+  bumps the epoch. There is no other write path for devices, wraps or recovery.
+- Pairing requests: live at most 10 minutes (expired rows are not listed and answer not found),
+  the approver answer and the reveal are each set once (a second write is a conflict), the reveal
+  is refused before the answer, at most 10 requests per account per hour.
+- Rate limits on recovery reads too (the recovery recipient allows an offline guess only against
+  a 120-bit code, but reads should still be limited).
+- `camdeck_sync::memory::MemoryDirectory` enforces this contract in tests.
 - Auth method, SMTP and plan: the open owner questions above.
 
 ## Consequences
