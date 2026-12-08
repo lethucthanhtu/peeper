@@ -19,6 +19,7 @@ pub mod grid;
 pub mod icons;
 pub mod import;
 pub mod live_quality;
+pub mod map2d;
 pub mod mcp_connect;
 pub mod menu;
 pub mod modal;
@@ -206,6 +207,9 @@ impl DialogsState {
 /// Typed UI view-model state owned by [`crate::app::CamDeckApp`].
 pub struct UiState {
     pub sidebar_open: bool,
+    /// Set when the 2D area map closes while the sidebar list is hidden (or has no areas):
+    /// returns focus to the visible sidebar toggle button in the rail.
+    pub focus_sidebar_toggle: bool,
     /// The camera list's search box.
     pub list: shell::ListState,
     empty_row_width: f32,
@@ -213,6 +217,7 @@ pub struct UiState {
     /// Tiles whose overflow ("More") menu is currently open; keeps their hover bar visible.
     pub tile_menus: HashSet<DeviceId>,
     pub grid: grid::GridMemory,
+    pub map2d: map2d::Map2dState,
     pub playback: playback::PlaybackUiState,
     pub ptz: ptz::PtzState,
     pub dialogs: DialogsState,
@@ -229,11 +234,13 @@ impl Default for UiState {
     fn default() -> Self {
         UiState {
             sidebar_open: true,
+            focus_sidebar_toggle: false,
             list: shell::ListState::default(),
             empty_row_width: 0.0,
             last_system_title_bar: None,
             tile_menus: HashSet::new(),
             grid: grid::GridMemory::default(),
+            map2d: map2d::Map2dState::default(),
             playback: playback::PlaybackUiState::default(),
             ptz: ptz::PtzState::default(),
             dialogs: DialogsState::default(),
@@ -454,8 +461,11 @@ pub fn draw(
                     &side,
                     &mut ui_state.sidebar_open,
                     &mut ui_state.list.filter,
+                    &mut ui_state.focus_sidebar_toggle,
                 ));
             });
+    } else {
+        ui_state.focus_sidebar_toggle = false;
     }
 
     if chrome.list {
@@ -488,6 +498,9 @@ pub fn draw(
                     &live,
                 ));
             });
+    } else {
+        // Never keep a stale focus request while the sidebar list is hidden.
+        ui_state.list.focus_area_map = false;
     }
 
     let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
@@ -556,6 +569,31 @@ pub fn draw(
                     tiles,
                     &mut ui_state.playback,
                 ));
+                return;
+            }
+            if state.map_open {
+                ui_state.grid.hide_all(tiles, state);
+                let map_msgs = map2d::show(ui, state, tiles, &mut ui_state.map2d);
+                for m in &map_msgs {
+                    if let Msg::OpenCameraFromMap(id) = m {
+                        ui_state.grid.selected = Some(id.clone());
+                    }
+                }
+                msgs.extend(map_msgs);
+                if ui_state.map2d.take_open_area_settings() {
+                    ui_state.dialogs.settings.section = settings::SettingsSection::Areas;
+                    msgs.push(Msg::OpenSettings);
+                }
+                if ui_state.map2d.take_return_focus_on_close() {
+                    if chrome.list && ui_state.sidebar_open && !state.areas().is_empty() {
+                        ui_state.list.focus_area_map = true;
+                        ui_state.focus_sidebar_toggle = false;
+                    } else {
+                        ui_state.list.focus_area_map = false;
+                        ui_state.focus_sidebar_toggle = chrome.rail;
+                    }
+                    ctx.request_repaint();
+                }
                 return;
             }
             if state.cameras.is_empty() {
@@ -2587,6 +2625,7 @@ mod tests {
                         &[],
                         &mut ui_state.sidebar_open,
                         &mut ui_state.list.filter,
+                        &mut ui_state.focus_sidebar_toggle,
                     ));
                 });
         }

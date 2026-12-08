@@ -5563,11 +5563,13 @@ fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
                 id: "area:garden".into(),
                 name: "Garden".into(),
                 cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+                map_rect: None,
             },
             Area {
                 id: "area:front".into(),
                 name: "Front".into(),
                 cameras: vec![],
+                map_rect: None,
             },
         ];
         let mut harness = whole_window(&env, state);
@@ -5693,4 +5695,1030 @@ fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
             "Remove from area must unassign Porch in {mode:?}"
         );
     }
+}
+
+#[test]
+fn areas_page_ignoring_suggestions_restores_focus_across_remaining_and_last() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut cfg = Config::default();
+    for (id, name) in [
+        ("garden-1", "Garden 1"),
+        ("garden-2", "Garden 2"),
+        ("porch-1", "Porch 1"),
+        ("porch-2", "Porch 2"),
+    ] {
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::lan(id),
+            name,
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+    }
+    let state = AppState::new(&env.data_dir, &cfg, Layout::default());
+    let mut harness = areas_dialog(&env, state);
+
+    // Ignoring the first of two suggestions moves focus to the next remaining Ignore button.
+    harness
+        .get_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+            .is_none(),
+        "ignored Garden suggestion must disappear"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Ignore suggestion: Porch")
+            .is_focused(),
+        "focus must move to the next remaining suggestion's Ignore button"
+    );
+
+    // Ignoring the last remaining suggestion hides the card and moves focus to the New area input.
+    harness
+        .get_by_role_and_label(Role::Button, "Ignore suggestion: Porch")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Ignore suggestion: Porch")
+            .is_none(),
+        "ignored Porch suggestion must disappear"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel))
+            .is_focused(),
+        "focus must move to New area input after ignoring the last suggestion"
+    );
+    assert!(harness.state().state.areas().is_empty());
+}
+
+#[test]
+fn sidebar_shift_f10_opens_move_to_area_context_menu_in_list_and_card_modes() {
+    use camdeck_config::areas::Area;
+    use camdeck_config::model::ListMode;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for mode in [ListMode::List, ListMode::Cards] {
+        let mut state = state_for_areas(&env.data_dir);
+        state.settings.list_mode = mode;
+        state.settings.areas = vec![
+            Area {
+                id: "area:garden".into(),
+                name: "Garden".into(),
+                cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+                map_rect: None,
+            },
+            Area {
+                id: "area:front".into(),
+                name: "Front".into(),
+                cameras: vec![],
+                map_rect: None,
+            },
+        ];
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Focus Porch and press Shift+F10 to open the Move to area menu from the keyboard.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible")
+            .focus();
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, EguiKey::F10);
+        harness.run();
+
+        let front_item = harness.get_by_role_and_label(Role::MenuItemCheckBox, "Front");
+        assert_eq!(front_item.accesskit_node().toggled(), Some(Toggled::False));
+        front_item.click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .map(|a| a.id.as_str()),
+            Some("area:front"),
+            "Shift+F10 Move to area must assign Porch to Front in {mode:?}"
+        );
+
+        // Open Shift+F10 again on Porch: Front is checked and Remove from area unassigns it.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible under Front")
+            .focus();
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, EguiKey::F10);
+        harness.run();
+        assert_eq!(
+            harness
+                .get_by_role_and_label(Role::MenuItemCheckBox, "Front")
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+        harness
+            .get_by_role_and_label(Role::MenuItem, i18n::t(Key::ListRemoveFromArea))
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .is_none(),
+            "Shift+F10 Remove from area must unassign Porch in {mode:?}"
+        );
+    }
+}
+
+#[test]
+fn map2d_reachable_from_settings_and_sidebar_with_keyboard_moves_f2_rename_and_open() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    // 1. Settings > Areas has an "Open 2D map" button that opens the map.
+    let state = state_for_areas(&env.data_dir);
+    let mut settings_harness = areas_dialog(&env, state);
+    settings_harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AreasOpenMap))
+        .click();
+    settings_harness.run();
+    assert!(
+        settings_harness.state().state.map_open,
+        "clicking Open 2D map in Settings > Areas must open the map"
+    );
+
+    // 2. Main window: sidebar areas section has "Area map" button that opens the 2D sketch map.
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![
+        Area {
+            id: "area:garden".into(),
+            name: "Garden".into(),
+            cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+            map_rect: None,
+        },
+        Area {
+            id: "area:front".into(),
+            name: "Front".into(),
+            cameras: vec![],
+            map_rect: None,
+        },
+    ];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(
+        harness.state().state.map_open,
+        "clicking Area map in the sidebar areas section must open the 2D map"
+    );
+
+    // Areas and cameras expose accessible names on the 2D sketch map.
+    let garden_label = i18n::map_area_a11y("Garden", 2);
+    let front_label = i18n::map_area_a11y("Front", 0);
+    let garden_before = harness
+        .state()
+        .state
+        .map_layout()
+        .areas
+        .into_iter()
+        .find(|a| a.id == "area:garden")
+        .unwrap()
+        .rect;
+
+    // 3. Keyboard arrow key moves focused area and persists map_rect.
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let garden_moved = harness.state().state.areas()[0]
+        .map_rect
+        .expect("area map_rect persisted after arrow move");
+    assert!(
+        garden_moved.x > garden_before.x,
+        "ArrowRight must move area right: before={garden_before:?}, after={garden_moved:?}"
+    );
+
+    // 4. Shift+ArrowRight resizes focused area and persists width change.
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let garden_resized = harness.state().state.areas()[0]
+        .map_rect
+        .expect("area map_rect persisted after Shift+Arrow resize");
+    assert!(
+        garden_resized.w > garden_moved.w,
+        "Shift+ArrowRight must widen area: before={garden_moved:?}, after={garden_resized:?}"
+    );
+
+    // 5. F2 opens inline rename on focused area; Esc cancels without closing map; Save renames.
+    harness
+        .get_by_role_and_label(Role::Button, &front_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::F2);
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Front")
+            .is_some(),
+        "F2 must open inline rename input"
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(
+        harness.state().state.map_open,
+        "Esc during inline rename must cancel rename without closing the map"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Front")
+            .is_none()
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, &front_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::F2);
+    harness.run();
+    let ren = harness.get_by_role_and_label(Role::TextInput, "Rename area: Front");
+    ren.focus();
+    ren.set_text_value_accesskit("Courtyard");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Save))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert_eq!(harness.state().state.areas()[1].name, "Courtyard");
+
+    // 6. Keyboard arrow key moves focused camera marker and persists map_cameras.
+    let porch_before = harness
+        .state()
+        .state
+        .map_layout()
+        .cameras
+        .into_iter()
+        .find(|c| c.id == DeviceId::lan("porch-1"))
+        .unwrap()
+        .pos;
+    let porch_label = harness
+        .query_all_by_role(Role::Button)
+        .find_map(|n| {
+            let lbl = n.accesskit_node().label()?.to_owned();
+            lbl.starts_with("Porch, ").then_some(lbl)
+        })
+        .expect("Porch marker button visible");
+    harness
+        .get_by_role_and_label(Role::Button, &porch_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::ArrowUp);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let porch_after = *harness
+        .state()
+        .state
+        .settings
+        .map_cameras
+        .get(DeviceId::lan("porch-1").as_str())
+        .expect("Porch position persisted after arrow move");
+    assert!(
+        porch_after.y < porch_before.y,
+        "ArrowUp must move camera marker upward: before={porch_before:?}, after={porch_after:?}"
+    );
+
+    // 7. Pressing Enter on a focused camera marker opens it and leaves the map.
+    let garden1_label = harness
+        .query_all_by_role(Role::Button)
+        .find_map(|n| {
+            let lbl = n.accesskit_node().label()?.to_owned();
+            lbl.starts_with("Garden 1, ").then_some(lbl)
+        })
+        .expect("Garden 1 marker button visible");
+    harness
+        .get_by_role_and_label(Role::Button, &garden1_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(
+        !harness.state().state.map_open,
+        "Enter on a camera marker must close the map and open the camera"
+    );
+    assert!(
+        harness.state().state.fullscreen.is_some(),
+        "opening a camera from the map must focus its tile"
+    );
+}
+
+#[test]
+fn map2d_renders_in_light_dark_and_rose_accent_and_accepts_suggestions() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for (mode, accent) in [
+        (ThemeMode::Dark, camdeck_config::model::AccentPref::Blue),
+        (ThemeMode::Light, camdeck_config::model::AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let mut state = state_for_areas(&env.data_dir);
+        state.map_open = true;
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Suggestion strip appears on the map; accepting creates the area and places it on map.
+        harness
+            .get_by_role_and_label(Role::Button, "Accept suggestion: Garden")
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(harness.state().state.areas().len(), 1);
+        assert_eq!(harness.state().state.areas()[0].name, "Garden");
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &i18n::map_area_a11y("Garden", 2))
+                .is_some(),
+            "accepted suggestion must immediately appear as a region on the 2D map ({mode:?}, {accent:?})"
+        );
+    }
+}
+
+#[test]
+fn map2d_pointer_drag_camera_into_area_and_click_to_open() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![
+        Area {
+            id: "area:garden".into(),
+            name: "Garden".into(),
+            cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+            map_rect: None,
+        },
+        Area {
+            id: "area:front".into(),
+            name: "Front".into(),
+            cameras: vec![],
+            map_rect: None,
+        },
+    ];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Drag unassigned Porch camera marker into the Front area region.
+    let porch_pos = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Porch, ")
+        })
+        .expect("Porch marker visible")
+        .rect()
+        .center();
+    let front_header = harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Front", 0))
+        .rect();
+    // Target comfortably below the Front area's header inside the Front region.
+    let drop_target = egui::pos2(front_header.center().x, front_header.bottom() + 60.0);
+
+    harness.hover_at(porch_pos);
+    harness.run();
+    harness.drag_at(porch_pos);
+    harness.run();
+    harness.hover_at(drop_target);
+    harness.run();
+    harness.drop_at(drop_target);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+
+    assert_eq!(
+        harness
+            .state()
+            .state
+            .area_of(&DeviceId::lan("porch-1"))
+            .map(|a| a.id.as_str()),
+        Some("area:front"),
+        "dragging Porch into Front must assign it to Front and persist its position"
+    );
+    assert!(
+        harness
+            .state()
+            .state
+            .settings
+            .map_cameras
+            .contains_key(DeviceId::lan("porch-1").as_str())
+    );
+
+    // Plain click on Porch opens it and closes the map.
+    harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Porch, ")
+        })
+        .expect("Porch marker visible inside Front")
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(harness.state().state.fullscreen.is_some());
+}
+
+#[test]
+fn map2d_arrow_keys_keep_focus_locked_across_repeated_moves() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+        map_rect: None,
+    }];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Focus Garden 1 ONCE and press ArrowRight twice without re-focusing.
+    let g1_id = DeviceId::lan("garden-1");
+    let x0 = harness
+        .state()
+        .state
+        .map_layout()
+        .cameras
+        .into_iter()
+        .find(|c| c.id == g1_id)
+        .unwrap()
+        .pos
+        .x;
+    let g1_label = harness
+        .query_all_by_role(Role::Button)
+        .find_map(|n| {
+            let lbl = n.accesskit_node().label()?.to_owned();
+            lbl.starts_with("Garden 1, ").then_some(lbl)
+        })
+        .expect("Garden 1 marker button visible");
+    harness
+        .get_by_role_and_label(Role::Button, &g1_label)
+        .focus();
+    harness.run();
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let x1 = harness.state().state.settings.map_cameras[g1_id.as_str()].x;
+    assert!(
+        x1 > x0,
+        "first ArrowRight must move marker right: {x0} -> {x1}"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, &g1_label)
+            .is_focused(),
+        "marker must retain keyboard focus after first ArrowRight"
+    );
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let x2 = harness.state().state.settings.map_cameras[g1_id.as_str()].x;
+    assert!(
+        x2 > x1,
+        "second ArrowRight without re-focusing must move marker right again: {x1} -> {x2}"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, &g1_label)
+            .is_focused(),
+        "marker must retain keyboard focus after second ArrowRight"
+    );
+}
+
+#[test]
+fn map2d_inline_rename_error_uses_assertive_live_label_outside_canvas() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![
+        Area {
+            id: "area:garden".into(),
+            name: "Garden".into(),
+            cameras: vec![DeviceId::lan("garden-1")],
+            map_rect: None,
+        },
+        Area {
+            id: "area:front".into(),
+            name: "Front".into(),
+            cameras: vec![],
+            map_rect: None,
+        },
+    ];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Open inline rename on Front via F2 and submit duplicate name "Garden".
+    let front_label = i18n::map_area_a11y("Front", 0);
+    let g1_rect = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Garden 1, ")
+        })
+        .expect("Garden 1 visible")
+        .rect();
+    harness
+        .get_by_role_and_label(Role::Button, &front_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::F2);
+    harness.run();
+    let ren = harness.get_by_role_and_label(Role::TextInput, "Rename area: Front");
+    ren.focus();
+    ren.set_text_value_accesskit("Garden");
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+
+    let err = harness.get_by_label(i18n::t(Key::AreasNameDuplicate));
+    assert_eq!(
+        err.accesskit_node().live(),
+        Live::Assertive,
+        "inline rename validation error must be an assertive live region"
+    );
+    let g1_live = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Garden 1, ")
+        })
+        .expect("Garden 1 visible")
+        .rect();
+    assert!(
+        !err.rect().intersects(g1_live) && err.rect().top() > g1_live.bottom(),
+        "inline rename error {:?} must sit below canvas marker {:?} (before={:?})",
+        err.rect(),
+        g1_live,
+        g1_rect
+    );
+}
+
+#[test]
+fn map2d_arrow_move_stops_at_area_edge_and_never_silently_unassigns() {
+    use camdeck_config::areas::{Area, MapRect};
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    let garden_rect = MapRect {
+        x: 200.0,
+        y: 120.0,
+        w: 220.0,
+        h: 180.0,
+    };
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: Some(garden_rect),
+    }];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let g1_id = DeviceId::lan("garden-1");
+    let g1_label = harness
+        .query_all_by_role(Role::Button)
+        .find_map(|n| {
+            let lbl = n.accesskit_node().label()?.to_owned();
+            lbl.starts_with("Garden 1, ").then_some(lbl)
+        })
+        .expect("Garden 1 visible");
+    harness
+        .get_by_role_and_label(Role::Button, &g1_label)
+        .focus();
+    harness.run();
+
+    // Press ArrowLeft repeatedly past the left edge of Garden (into empty canvas space).
+    for _ in 0..10 {
+        harness.key_press(EguiKey::ArrowLeft);
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+    }
+
+    assert_eq!(
+        harness.state().state.area_of(&g1_id).map(|a| a.id.as_str()),
+        Some("area:garden"),
+        "repeated ArrowLeft past area edge must never silently unassign camera"
+    );
+    let pos = harness.state().state.settings.map_cameras[g1_id.as_str()];
+    assert!(
+        garden_rect.contains(pos),
+        "camera must stop at Garden's inner edge ({garden_rect:?}), got {pos:?}"
+    );
+}
+
+#[test]
+fn map2d_a11y_live_region_escape_focus_and_roles() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Open map via sidebar "Area map" button.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    // 1. Polite live status region exists on frame 1 BEFORE any announcement is set.
+    let initial_status = harness
+        .query_all_by_role(Role::Status)
+        .find(|n| n.accesskit_node().live() == Live::Polite)
+        .expect("polite Role::Status live region must exist before first announcement");
+    assert_eq!(
+        initial_status
+            .accesskit_node()
+            .label()
+            .as_deref()
+            .unwrap_or(""),
+        ""
+    );
+
+    // 2. Resize handle is Role::Button (reliable 2D corner grip on Windows UIA) with clear
+    //    keyboard/drag description, and acts on AccessKit Click as well as Enter/Space/Arrows.
+    let resize_label = i18n::map_resize_a11y("Garden");
+    {
+        let resize_btn = harness.get_by_role_and_label(Role::Button, &resize_label);
+        assert_eq!(
+            resize_btn.accesskit_node().description().as_deref(),
+            Some(i18n::t(Key::MapResizeDesc))
+        );
+    }
+    let rect_before = harness.state().state.map_layout().areas[0].rect;
+    harness
+        .get_by_role_and_label(Role::Button, &resize_label)
+        .click_accesskit();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let rect_after_click = harness.state().state.map_layout().areas[0].rect;
+    assert!(
+        rect_after_click.w != rect_before.w || rect_after_click.h != rect_before.h,
+        "AccessKit Click on resize handle Role::Button must resize the area: {rect_before:?} -> {rect_after_click:?}"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, &resize_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let rect_after_enter = harness.state().state.map_layout().areas[0].rect;
+    assert!(
+        rect_after_enter.w != rect_after_click.w || rect_after_enter.h != rect_after_click.h,
+        "Enter on focused resize handle Role::Button must resize the area: {rect_after_click:?} -> {rect_after_enter:?}"
+    );
+
+    // 3. Repeated identical ArrowRight moves announce, clear, and re-announce distinctly.
+    let garden_label = i18n::map_area_a11y("Garden", 1);
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .focus();
+    harness.run();
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.step();
+    let first_msg = harness
+        .query_all_by_role(Role::Status)
+        .find(|n| n.accesskit_node().live() == Live::Polite)
+        .and_then(|n| n.accesskit_node().label())
+        .expect("first move announced");
+    assert_eq!(
+        first_msg.trim_end_matches('\u{200B}'),
+        i18n::map_status_moved_area("Garden")
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(
+        harness.state().ui.map2d.status_announcement.is_empty(),
+        "status_announcement must clear after the frame it was announced"
+    );
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.step();
+    let second_msg = harness
+        .query_all_by_role(Role::Status)
+        .find(|n| n.accesskit_node().live() == Live::Polite)
+        .and_then(|n| n.accesskit_node().label())
+        .expect("second identical move re-announced");
+    assert_eq!(
+        second_msg.trim_end_matches('\u{200B}'),
+        i18n::map_status_moved_area("Garden")
+    );
+    assert_ne!(
+        first_msg, second_msg,
+        "repeated identical announcements must carry distinct text so screen readers re-announce"
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+
+    // 4. Area header (Role::Button) activates inline rename on Enter; Esc cancels rename only.
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Garden")
+            .is_some(),
+        "Enter on area header Role::Button must open inline rename"
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    // 5. Escape when idle closes the map and returns focus to sidebar "Area map" button.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "Escape closing the map must return keyboard focus to sidebar Area map button"
+    );
+}
+
+#[test]
+fn map2d_area_header_accesskit_click_opens_inline_rename() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let garden_label = i18n::map_area_a11y("Garden", 1);
+
+    // A plain single pointer click does not unexpectedly open inline rename (keeps header
+    // drag-friendly), while AccessKit default action (Action::Click) activates inline rename.
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Garden")
+            .is_none(),
+        "single pointer click on area header must not open inline rename"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .click_accesskit();
+    harness.run();
+    let rename = harness.get_by_role_and_label(Role::TextInput, "Rename area: Garden");
+    assert!(
+        rename.is_focused(),
+        "AccessKit Click default action on area header Role::Button must open and focus inline rename"
+    );
+}
+
+#[test]
+fn map2d_escape_with_collapsed_sidebar_focuses_toggle_and_does_not_steal_on_reopen() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Open the map from the sidebar, then collapse the sidebar while the map is open.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+        .click();
+    harness.run();
+    assert!(!harness.state().ui.sidebar_open);
+
+    // Move focus onto a canvas area so Escape is pressed from inside the map.
+    harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Garden", 1))
+        .focus();
+    harness.run();
+
+    // Press Escape: closes map, lands focus on the visible sidebar toggle, and does NOT leave a
+    // stale `focus_area_map` request behind.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        !harness.state().ui.list.focus_area_map,
+        "closing map with collapsed sidebar must not leave focus_area_map set"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+            .is_focused(),
+        "closing map with collapsed sidebar must land focus on the visible sidebar toggle"
+    );
+
+    // Reopen the sidebar: focus must stay on the toggle button and never be stolen by "Area map".
+    harness.key_press(EguiKey::Space);
+    harness.run();
+    assert!(harness.state().ui.sidebar_open);
+    assert!(
+        !harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "reopening the sidebar must not steal focus onto Area map"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+            .is_focused(),
+        "focus must remain on the sidebar toggle button after reopening the sidebar"
+    );
+}
+
+#[test]
+fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // 1. Sidebar open: clicking "Back to grid" returns focus to sidebar "Area map" button.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapBackToGrid))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "Back to grid with visible sidebar must return focus to sidebar Area map button"
+    );
+
+    // 2. Sidebar collapsed: clicking "Back to grid" returns focus to the visible sidebar toggle
+    //    and leaves no stale `focus_area_map` request.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+        .click();
+    harness.run();
+    assert!(!harness.state().ui.sidebar_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapBackToGrid))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(!harness.state().ui.list.focus_area_map);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+            .is_focused(),
+        "Back to grid with collapsed sidebar must return focus to sidebar toggle button"
+    );
 }

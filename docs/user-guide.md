@@ -290,14 +290,15 @@ The main window shows your cameras as tiles.
   (see [Providers in the rail](#providers-in-the-rail)).
 - **List or cards.** Two buttons in the list header, **List view** and **Card view**, switch
   how the list shows each camera. See [List and card view](#list-and-card-view).
-- **Camera areas and groups.** Once you create areas in **Settings > Areas**, the camera list
-  (in both **List view** and **Card view**) groups cameras by area: unassigned cameras appear first,
-  then each area in your chosen order with its camera count after the name. Click an area header
-  (or press `Enter` or `Space` on it) to fold or open it; renaming an area keeps its folded state,
-  and searching opens every matching area. Right-click a camera row or card (or press `Shift+F10`)
-  for **Move to area** (pick any area, or **Remove from area**). When you have not created any
-  areas yet, the older **Set group…** menu and per-camera groups keep working as before. Point at
-  a camera to see whether it is a LAN or cloud camera.
+- **Camera areas and 2D area map.** Once you create areas in **Settings > Areas**, the camera list
+  (in both **List view** and **Card view**) groups cameras by area: an **Area map** button at the
+  top of the areas section opens the [2D area sketch map](#2d-area-sketch-map), unassigned cameras
+  appear first, then each area in your chosen order with its camera count after the name. Click an
+  area header (or press `Enter` or `Space` on it) to fold or open it; renaming an area keeps its
+  folded state, and searching opens every matching area. Right-click a camera row or card (or press
+  `Shift+F10`) for **Move to area** (pick any area, or **Remove from area**). When you have not
+  created any areas yet, the older **Set group…** menu and per-camera groups keep working as
+  before. Point at a camera to see whether it is a LAN or cloud camera.
 - **Header buttons.** Right of the layout switch are three buttons:
   - the **Eco** leaf turns [Eco mode](#eco-mode) on or off (outlined when off, filled when on;
     `Ctrl+E` does the same);
@@ -942,7 +943,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
 | **Accounts & bridges** | **Peeper account** | Sign in once and your cameras and settings sync by themselves. Not available in this version. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
-| **Areas** | **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard). Create, rename or delete areas, assign and reorder cameras, or accept/ignore suggestions built from camera names. Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
+| **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
 | **Notifications** | See [Notifications](#notifications). | |
@@ -963,6 +964,35 @@ selected tab shows grouped cards and toggles on the right.
 | | **Log level** | **Default**, or a level. "Applies after restart." |
 | | **Sharper zoom** | **Auto** (default) or **Off**. "Sharpens a zoomed-in camera. Off uses the plain picture and the least CPU." See [Sharper zoom](#sharper-zoom). |
 | | **Data folder** | Shows where Peeper keeps its data. |
+
+### 2D area sketch map
+
+Open the 2D sketch map from the **Area map** button at the top of the sidebar areas section, or from
+**Settings > Areas > Open 2D map**.
+
+- **Areas and cameras:** Each area appears as a labelled rounded region with its cameras placed
+  automatically inside it. Unassigned cameras sit in a quiet **Unassigned** strip at the bottom.
+- **Suggestions:** When Peeper spots unassigned cameras that share a saved group, place words in
+  their names, the same local network, or the same cloud account, a suggestion strip offers to
+  **Accept** or **Ignore** each group. Nothing is applied until you accept, and Peeper never calls
+  the cloud or compares camera images to build suggestions.
+- **Open a camera:** Click any camera marker on the map (or focus it and press `Enter` or `Space`)
+  to leave the map and open that camera in focus view.
+- **Arrange with the mouse:** Drag a camera marker to reposition it inside its area, drop it into
+  another area to move it there, or drop it outside all areas to unassign it. Drag an area's title
+  bar to move the area (its cameras move with it), drag the bottom-right corner handle to resize
+  the area, and click the pencil icon (or double-click the title) to rename an area inline.
+- **Arrange with the keyboard:** Focus a camera marker and press the `Arrow` keys (`Shift+Arrow`
+  for small steps, `Ctrl+Arrow` for larger jumps across areas) to move it (arrow moves stop at the
+  area edge and never silently unassign a camera), or `Enter` to open it. Focus an area region and
+  use `Arrow` keys to move it, `Shift+Arrow` to resize it, or `Enter`, `Space`, or `F2` to rename it
+  inline (`Enter` saves, `Esc` cancels without closing the map).
+- **Persistence and reset:** Area sizes and camera positions are saved automatically in
+  `config.toml` (schema v2; if you ever open a v2 config with an older Peeper build, that older
+  build loads your cameras best-effort and opens the file read-only without overwriting it). Click
+  **Auto-arrange** to return all areas and cameras to the automatic layout. Click **Back to grid**
+  (or the **Grid** rail button, or press `Esc`, which returns focus to **Area map** in the sidebar)
+  to return to the camera grid.
 
 ### Sharper zoom
 

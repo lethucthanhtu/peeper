@@ -1156,6 +1156,39 @@ define_keys! {
     AreasMoveUpA11y,
     AreasMoveDownA11y,
     AreasRemoveCamA11y,
+    AreasSuggestReasonGroup,
+    AreasSuggestReasonName,
+    AreasSuggestReasonNetwork,
+    AreasSuggestReasonAccount,
+    AreasOpenMap,
+    AreasOpenMapHint,
+    MapTitle,
+    MapSummary,
+    MapAreaCountOne,
+    MapAreaCountMany,
+    MapBackToGrid,
+    MapManageAreas,
+    MapAutoArrange,
+    MapAutoArrangeTip,
+    MapNewArea,
+    MapUnassignedBand,
+    MapEmptyCameras,
+    MapFooterHelp,
+    MapAreaA11y,
+    MapAreaDesc,
+    MapResizeA11y,
+    MapResizeDesc,
+    MapCameraInAreaA11y,
+    MapCameraUnassignedA11y,
+    MapCameraDesc,
+    MapDropInArea,
+    MapDropUnassigned,
+    MapStatusMovedCamIn,
+    MapStatusMovedCamOut,
+    MapStatusMovedArea,
+    MapStatusResizedArea,
+    MapStatusRenamedArea,
+    SidebarAreaMap,
     SyncAccount,
     SyncAccountHint,
     SyncUnavailableHint,
@@ -1295,6 +1328,97 @@ pub fn areas_remove_cam_a11y(camera: &str, area: &str) -> String {
         "{area}",
         area,
     )
+}
+
+pub fn areas_suggestion_reason(reason: camdeck_config::areas::SuggestionReason) -> &'static str {
+    use camdeck_config::areas::SuggestionReason;
+    t(match reason {
+        SuggestionReason::LegacyGroup => Key::AreasSuggestReasonGroup,
+        SuggestionReason::CameraName => Key::AreasSuggestReasonName,
+        SuggestionReason::LocalNetwork => Key::AreasSuggestReasonNetwork,
+        SuggestionReason::SharedAccount => Key::AreasSuggestReasonAccount,
+    })
+}
+
+pub fn map_area_count(n: usize) -> String {
+    if n == 1 {
+        t(Key::MapAreaCountOne).to_owned()
+    } else {
+        fmt1(current(), Key::MapAreaCountMany, "{n}", &n.to_string())
+    }
+}
+
+pub fn map_summary(areas: usize, cameras: usize) -> String {
+    fmt2(
+        current(),
+        Key::MapSummary,
+        "{areas}",
+        &map_area_count(areas),
+        "{cameras}",
+        &areas_camera_count(cameras),
+    )
+}
+
+pub fn map_area_a11y(name: &str, count: usize) -> String {
+    fmt2(
+        current(),
+        Key::MapAreaA11y,
+        "{name}",
+        name,
+        "{count}",
+        &areas_camera_count(count),
+    )
+}
+
+pub fn map_resize_a11y(name: &str) -> String {
+    fmt1(current(), Key::MapResizeA11y, "{name}", name)
+}
+
+pub fn map_camera_a11y(camera: &str, state: &str, area: Option<&str>) -> String {
+    match area {
+        Some(a) => tr(current(), Key::MapCameraInAreaA11y)
+            .replace("{camera}", camera)
+            .replace("{state}", state)
+            .replace("{area}", a),
+        None => fmt2(
+            current(),
+            Key::MapCameraUnassignedA11y,
+            "{camera}",
+            camera,
+            "{state}",
+            state,
+        ),
+    }
+}
+
+pub fn map_drop_in_area(area: &str) -> String {
+    fmt1(current(), Key::MapDropInArea, "{area}", area)
+}
+
+pub fn map_status_moved_cam(camera: &str, area: Option<&str>) -> String {
+    match area {
+        Some(a) => fmt2(
+            current(),
+            Key::MapStatusMovedCamIn,
+            "{camera}",
+            camera,
+            "{area}",
+            a,
+        ),
+        None => fmt1(current(), Key::MapStatusMovedCamOut, "{camera}", camera),
+    }
+}
+
+pub fn map_status_moved_area(area: &str) -> String {
+    fmt1(current(), Key::MapStatusMovedArea, "{area}", area)
+}
+
+pub fn map_status_resized_area(area: &str) -> String {
+    fmt1(current(), Key::MapStatusResizedArea, "{area}", area)
+}
+
+pub fn map_status_renamed_area(area: &str) -> String {
+    fmt1(current(), Key::MapStatusRenamedArea, "{area}", area)
 }
 
 /// The text shown over a tile. Empty while the video plays.

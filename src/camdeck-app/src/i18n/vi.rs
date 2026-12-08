@@ -1165,7 +1165,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasNameDuplicate => "Đã có khu vực trùng tên này.",
         Key::AreasNameEmpty => "Hãy nhập tên khu vực.",
         Key::AreasSuggestionsTitle => "Khu vực gợi ý",
-        Key::AreasSuggestionsHint => "Gợi ý từ tên camera. Chấp nhận để tạo khu vực hoặc bỏ qua.",
+        Key::AreasSuggestionsHint => {
+            "Gợi ý từ tên camera, nhóm đã lưu, mạng nội bộ hoặc tài khoản. Không tự áp dụng cho đến khi bạn chấp nhận."
+        }
         Key::AreasAccept => "Chấp nhận",
         Key::AreasIgnore => "Bỏ qua",
         Key::AreasAcceptA11y => "Chấp nhận gợi ý: {name}",
@@ -1199,6 +1201,47 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasMoveUpA11y => "Đưa {camera} lên trong {area}",
         Key::AreasMoveDownA11y => "Đưa {camera} xuống trong {area}",
         Key::AreasRemoveCamA11y => "Gỡ {camera} khỏi {area}",
+        Key::AreasSuggestReasonGroup => "Từ nhóm đã lưu",
+        Key::AreasSuggestReasonName => "Từ tên camera",
+        Key::AreasSuggestReasonNetwork => "Cùng mạng nội bộ",
+        Key::AreasSuggestReasonAccount => "Cùng tài khoản",
+        Key::AreasOpenMap => "Mở sơ đồ 2D",
+        Key::AreasOpenMapHint => {
+            "Sắp xếp khu vực và camera trên sơ đồ 2D. Nhấn vào camera để mở xem."
+        }
+        Key::MapTitle => "Sơ đồ khu vực",
+        Key::MapSummary => "{areas} · {cameras}",
+        Key::MapAreaCountOne => "1 khu vực",
+        Key::MapAreaCountMany => "{n} khu vực",
+        Key::MapBackToGrid => "Về lưới camera",
+        Key::MapManageAreas => "Quản lý khu vực",
+        Key::MapAutoArrange => "Tự sắp xếp",
+        Key::MapAutoArrangeTip => "Đặt lại các vị trí đã lưu về bố cục tự động",
+        Key::MapNewArea => "Khu vực mới",
+        Key::MapUnassignedBand => "Chưa gán khu vực",
+        Key::MapEmptyCameras => "Hãy thêm camera để đặt lên sơ đồ 2D.",
+        Key::MapFooterHelp => {
+            "Nhấn camera để mở · Kéo để di chuyển · Phím mũi tên để di chuyển · Shift+Mũi tên để đổi kích thước · F2 đổi tên khu vực"
+        }
+        Key::MapAreaA11y => "Khu vực: {name}, {count}",
+        Key::MapAreaDesc => {
+            "Enter hoặc F2 để đổi tên, phím mũi tên để di chuyển, Shift cộng mũi tên để đổi kích thước."
+        }
+        Key::MapResizeA11y => "Đổi kích thước khu vực: {name}",
+        Key::MapResizeDesc => {
+            "Phím mũi tên hoặc kéo để đổi kích thước; Enter hoặc Space để mở rộng."
+        }
+        Key::MapCameraInAreaA11y => "{camera}, {state}, thuộc {area}",
+        Key::MapCameraUnassignedA11y => "{camera}, {state}, chưa gán khu vực",
+        Key::MapCameraDesc => "Nhấn Enter để mở, phím mũi tên để di chuyển.",
+        Key::MapDropInArea => "Thả vào {area}",
+        Key::MapDropUnassigned => "Thả ngoài khu vực (chưa gán)",
+        Key::MapStatusMovedCamIn => "Đã chuyển {camera} sang {area}",
+        Key::MapStatusMovedCamOut => "Đã gỡ {camera} khỏi khu vực",
+        Key::MapStatusMovedArea => "Đã di chuyển khu vực {area}",
+        Key::MapStatusResizedArea => "Đã đổi kích thước khu vực {area}",
+        Key::MapStatusRenamedArea => "Đã đổi tên khu vực thành {area}",
+        Key::SidebarAreaMap => "Sơ đồ khu vực",
         Key::SyncAccount => "Tài khoản Peeper",
         Key::SyncAccountHint => "Đăng nhập một lần, camera và cài đặt của bạn tự động về máy.",
         Key::SyncUnavailableHint => "Phiên bản này chưa có đăng nhập. Mọi thứ vẫn ở trên máy này.",
