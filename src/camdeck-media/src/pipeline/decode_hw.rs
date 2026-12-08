@@ -95,15 +95,10 @@ impl GpuProbe for DeviceProbe {
                 .map_err(|e| map("IDXGIAdapter1", e))?;
             adapter.GetDesc1().map_err(|e| map("GetDesc1", e))?
         };
-        let len = desc
-            .Description
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(desc.Description.len());
         Ok(AdapterInfo {
             vendor_id: desc.VendorId,
             software: is_software_adapter(desc.Flags, desc.VendorId),
-            name: String::from_utf16_lossy(&desc.Description[..len]),
+            name: crate::d3d::clean_adapter_name(&desc.Description),
         })
     }
 

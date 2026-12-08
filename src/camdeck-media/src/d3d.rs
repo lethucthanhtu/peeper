@@ -57,6 +57,30 @@ fn internal(context: &str, e: &windows::core::Error) -> Error {
 
 /// Every hardware (non-software) adapter in DXGI enumeration order, with its stable id.
 /// Creates no device.
+/// Longest adapter name kept, in characters. Real names are well under this.
+const MAX_ADAPTER_NAME: usize = 128;
+
+/// The adapter name from a DXGI description, made safe to show: it comes from the driver,
+/// so it is untrusted. Stops at the first NUL, drops control characters (newlines, escapes,
+/// bidi controls), trims, and keeps at most [`MAX_ADAPTER_NAME`] characters.
+pub(crate) fn clean_adapter_name(raw: &[u16]) -> String {
+    let len = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
+    String::from_utf16_lossy(&raw[..len])
+        .chars()
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_ADAPTER_NAME)
+        .collect()
+}
+
+/// Unicode bidi embedding, override and isolate controls; they can reorder the text around
+/// the name. `char::is_control` does not cover them (they are format characters).
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fn hardware_adapters() -> Result<Vec<(IDXGIAdapter1, GpuAdapter, AdapterInfo)>, Error> {
     // SAFETY: plain factory creation call with no pointer arguments.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }
@@ -77,12 +101,7 @@ fn hardware_adapters() -> Result<Vec<(IDXGIAdapter1, GpuAdapter, AdapterInfo)>, 
         if is_software_adapter(desc.Flags, desc.VendorId) {
             continue;
         }
-        let len = desc
-            .Description
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(desc.Description.len());
-        let name = String::from_utf16_lossy(&desc.Description[..len]);
+        let name = clean_adapter_name(&desc.Description);
         identities.push(DxgiIdentity {
             vendor_id: desc.VendorId,
             device_id: desc.DeviceId,
@@ -550,6 +569,21 @@ impl GpuProbe for D3d11Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adapter_name_is_cleaned() {
+        let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let mut raw = wide("NVIDIA GeForce RTX 3060");
+        raw.extend([0, b'x' as u16]);
+        assert_eq!(clean_adapter_name(&raw), "NVIDIA GeForce RTX 3060");
+        assert_eq!(
+            clean_adapter_name(&wide(" Evil\nGPU\u{1b}[31m\u{202E}gpu\t ")),
+            "EvilGPU[31mgpu"
+        );
+        let long = wide(&"A".repeat(300));
+        assert_eq!(clean_adapter_name(&long).chars().count(), MAX_ADAPTER_NAME);
+        assert_eq!(clean_adapter_name(&[0; 4]), "");
+    }
 
     #[test]
     fn software_adapter_detection() {
