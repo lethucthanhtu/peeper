@@ -151,6 +151,13 @@ outer radius minus the inset.
     still zoom. The focus view's hover bar leaves out the speaker and preset schedule pins, which
     its tool bar already has.
   - Focus and selection rings are drawn inside the tile.
+  - Zoom pill and Sharp chip: a zoomed tile shows its zoom level (for example 2.0x) on a scrim
+    pill at the top right. Click the pill to reset the zoom; right-click it for **Reset zoom** and
+    a **Sharper zoom** check item. With Sharper zoom on Auto a 20 px `scrim-soft` chip sits
+    `space::XS` under the pill, right-aligned to it: a 6 px dot (`accent` while sharpening,
+    `warning` on a fallback) and a caption word ("Sharp", "Sharp: decode only" or "Sharp
+    unavailable"). The chip is a button; a click turns Sharper zoom off. The tile's name keeps
+    clear of the pill and the chip.
 - **Rail provider button:** one 44 px button per camera source (LAN / ONVIF, then each enabled
   bridge), under **All cameras**. A 26 px mark on a `bg-hover` square holds a video icon or the
   bridge's first letter. A status badge sits on the mark's bottom-right corner on a 6 px rail

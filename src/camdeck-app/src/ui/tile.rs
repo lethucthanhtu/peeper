@@ -57,6 +57,8 @@ pub struct TileInput<'a> {
     pub zoom: super::zoom::TileZoom,
     /// Draw the picture with the sharpening pass instead of the bilinear mesh (ADR-0053).
     pub sharp: bool,
+    /// The "Sharp" chip under the zoom pill, when it shows: its column stays free of badges.
+    pub sharp_chip: Option<super::sharp_chip::SharpChip>,
     /// The detection area to draw over the picture, while its overlay is on.
     pub detection_area: Option<&'a camdeck_core::area::DetectionArea>,
     /// A detection alarm shows on this camera right now: the state chip says so.
@@ -1284,8 +1286,11 @@ fn show_badges(
         .zip(&galleys)
         .map(|(_, g)| 2.0 * PAD + ICON + g.as_ref().map_or(0.0, |g| 4.0 + g.size().x))
         .collect();
+    // The zoom pill and the "Sharp" chip under it keep the top-right column free of badges.
     let reserve = if input.zoom.is_zoomed() {
-        ZOOM_RESERVE
+        input.sharp_chip.map_or(ZOOM_RESERVE, |c| {
+            ZOOM_RESERVE.max(c.width(painter) + space::SM)
+        })
     } else {
         0.0
     };
@@ -1779,6 +1784,7 @@ mod tests {
             speaker: Speaker::Off,
             zoom: crate::ui::zoom::TileZoom::default(),
             sharp: false,
+            sharp_chip: None,
             detection_area: None,
             alarm: false,
             focused: false,
@@ -1833,6 +1839,7 @@ mod tests {
             speaker: Speaker::Off,
             zoom: crate::ui::zoom::TileZoom::default(),
             sharp: false,
+            sharp_chip: None,
             detection_area: None,
             alarm: false,
             focused: false,

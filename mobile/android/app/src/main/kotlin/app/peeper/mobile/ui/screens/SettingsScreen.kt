@@ -1,10 +1,13 @@
 package app.peeper.mobile.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -14,6 +17,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +40,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.peeper.mobile.R
 import app.peeper.mobile.core.model.AccountUi
+import app.peeper.mobile.core.model.SharperZoomMode
 import app.peeper.mobile.core.video.DecoderChoice
 import app.peeper.mobile.core.video.DecoderMode
 import app.peeper.mobile.core.video.FallbackReason
@@ -49,8 +54,10 @@ import app.peeper.mobile.ui.theme.Hearth
 import app.peeper.mobile.ui.theme.PeeperTheme
 
 /**
- * Settings tab: the video decoder choice, signed-in cloud accounts, version information and
- * open-source licences. [decoderNow] is what plays right now and [decoderLast] what played last.
+ * Settings tab: the video decoder choice, the Sharper zoom choice, signed-in cloud accounts,
+ * version information and open-source licences. [decoderNow] is what plays right now and
+ * [decoderLast] what played last. [sharpAvailable] is false below Android 13, where nothing
+ * sharpens and the zoom chip never shows; the Sharper zoom section then says so.
  */
 @Composable
 fun SettingsScreen(
@@ -63,6 +70,9 @@ fun SettingsScreen(
     decoderNow: DecoderChoice? = null,
     decoderLast: DecoderChoice? = null,
     onDecoderMode: (DecoderMode) -> Unit = {},
+    sharperZoom: SharperZoomMode = SharperZoomMode.AUTO,
+    onSharperZoomChange: (SharperZoomMode) -> Unit = {},
+    sharpAvailable: Boolean = true,
 ) {
     val colors = Hearth.colors
     var pendingRemoval by remember { mutableStateOf<AccountUi?>(null) }
@@ -72,6 +82,29 @@ fun SettingsScreen(
 
         Section(stringResource(R.string.settings_decoding)) {
             DecoderSection(decoderMode, decoderNow, decoderLast, onDecoderMode)
+        }
+
+        Section(stringResource(R.string.settings_sharper_zoom)) {
+            Text(
+                stringResource(R.string.settings_sharper_zoom_body),
+                color = colors.text2,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (!sharpAvailable) {
+                Text(
+                    stringResource(R.string.settings_sharper_zoom_unavailable),
+                    color = colors.text2,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Column(Modifier.selectableGroup()) {
+                ModeOption(stringResource(R.string.settings_sharper_zoom_auto), sharperZoom == SharperZoomMode.AUTO) {
+                    onSharperZoomChange(SharperZoomMode.AUTO)
+                }
+                ModeOption(stringResource(R.string.settings_sharper_zoom_off), sharperZoom == SharperZoomMode.OFF) {
+                    onSharperZoomChange(SharperZoomMode.OFF)
+                }
+            }
         }
 
         Section(stringResource(R.string.settings_accounts)) {
@@ -214,6 +247,26 @@ private fun Section(title: String, content: @Composable () -> Unit) {
             modifier = Modifier.semantics { heading() },
         )
         content()
+    }
+}
+
+/** One radio row; the whole row is the 48 dp touch target and announces as a radio button. */
+@Composable
+private fun ModeOption(label: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(
+            label,
+            color = Hearth.colors.text,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(start = 12.dp),
+        )
     }
 }
 

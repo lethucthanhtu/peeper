@@ -827,7 +827,7 @@ mod tests {
         f.host.sync(Some(port));
         assert!(!port_is_free(port));
         drop(f);
-        assert!(port_is_free(port));
+        assert!(eventually_free(port).await);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

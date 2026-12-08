@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
@@ -52,9 +53,11 @@ import app.peeper.mobile.SnapshotSaver
 import app.peeper.mobile.core.model.CameraUi
 import app.peeper.mobile.core.model.NotificationFilter
 import app.peeper.mobile.core.model.SourceFilter
+import app.peeper.mobile.core.model.sharpPathAvailable
 import app.peeper.mobile.core.model.unreadCount
 import app.peeper.mobile.core.model.wantsStream
 import app.peeper.mobile.engine.EngineRepository
+import app.peeper.mobile.settings.SettingsStore
 import app.peeper.mobile.ui.components.TileRadius
 import app.peeper.mobile.ui.components.nowSeconds
 import app.peeper.mobile.ui.icons.PeeperIcons
@@ -94,6 +97,7 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val catalog = rememberCatalog()
+    val settings = remember { SettingsStore(context) }
 
     // The repository does not load on its own; every return to the foreground reloads it.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { repository.refresh() } }
@@ -167,6 +171,9 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
                     decoderLast = decoderLast,
                     onDecoderMode = decoders::setMode,
                     onRemove = { account -> scope.launch { repository.removeAccount(account.id) } },
+                    sharperZoom = settings.sharperZoom,
+                    onSharperZoomChange = settings::updateSharperZoom,
+                    sharpAvailable = sharpPathAvailable(Build.VERSION.SDK_INT),
                 )
             }
             composable(Routes.CAMERA, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
@@ -177,6 +184,7 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
                     cameraId = id,
                     camera = cameras.firstOrNull { it.id == id },
                     snackbar = snackbar,
+                    settings = settings,
                     onBack = { nav.popBackStack() },
                 )
             }
@@ -206,6 +214,7 @@ private fun CameraRoute(
     cameraId: String,
     camera: CameraUi?,
     snackbar: SnackbarHostState,
+    settings: SettingsStore,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -269,7 +278,12 @@ private fun CameraRoute(
         },
         onPtzMove = { pan, tilt, zoom -> repository.ptzMove(cameraId, pan, tilt, zoom) },
         onPtzStop = { repository.ptzStop(cameraId) },
-        video = { m -> LiveVideo(repository, decoders, cameraId, true, m) },
+        sharperZoom = settings.sharperZoom,
+        onSharperZoomChange = settings::updateSharperZoom,
+        sharpAvailable = sharpPathAvailable(Build.VERSION.SDK_INT),
+        video = { m, zoom, sharpen ->
+            LiveVideo(repository, decoders, cameraId, true, m, zoomable = true, zoom = zoom, sharpen = sharpen)
+        },
     )
 }
 

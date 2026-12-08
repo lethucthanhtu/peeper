@@ -794,6 +794,8 @@ cloud, or for local detection the frame that was analysed. Peeper keeps these pi
 your PC in the `toast-cache` folder of the data folder, at most 300 of them and none older
 than 7 days. With no picture you get the text toast.
 
+Clicking a toast brings Peeper forward and opens that event, as a click on its card in the notification panel does: the recording at the event time (starting a few seconds before it) when the camera has playback, otherwise the event picture.
+
 Peeper never replays old events as toasts when it starts. An event is *old* when it
 happened before Peeper started; old events only fill the notification panel. While it runs,
 Peeper writes the time to the file `notify-seen` every 10 seconds and when it closes. Old
@@ -1009,6 +1011,12 @@ The phone apps show how they decode video in **Settings**:
 - **iPhone and iPad** show the row read-only. iOS picks the decoder itself (VideoToolbox), so
   there is nothing to choose.
 
+To zoom a camera on the phone, pinch the picture. Drag to move around and double-tap to zoom
+back out. On Android, while the picture is zoomed in, a **Sharp** chip shows that Peeper sharpens
+it; tap the chip to turn the extra sharpening off or on. The same choice is in **Settings > Sharper
+zoom**. The sharpening needs Android 13 or later. iOS does not sharpen the zoomed picture, so it
+has no chip or setting.
+
 ## Settings
 
 Open **Settings** from the toolbar. The left sidebar lists the tabs in this order:
@@ -1099,6 +1107,13 @@ Recordings and snapshots always keep the whole picture.
 
 An unzoomed tile costs nothing extra. Choose **Off** to use the plain picture and the least
 CPU.
+
+A zoomed tile shows its zoom level at the top right. Under it, a **Sharp** chip says Sharper
+zoom is working on that tile. If the sharpening filter cannot run on your graphics card, the
+chip says **Sharp: decode only** (only the zoomed decode helps) or **Sharp unavailable** (Local
+detection is on, so nothing sharpens). Click the chip to turn Sharper zoom off. To turn it back
+on, right-click the zoom level and tick **Sharper zoom**, or use **Settings > Advanced**. Click
+the zoom level, or choose **Reset zoom** in its right-click menu, to zoom back out.
 
 A folder you enter or pick must be a full path such as `E:\Peeper`. Peeper rejects relative
 paths ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").

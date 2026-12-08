@@ -1253,15 +1253,17 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             time_label,
             picture_path,
             device_id,
+            alarm_id,
         } => {
+            let launch = toast_launch(&device_id, alarm_id.as_ref());
             let xml = crate::notify_toast::toast_xml_with_launch(
                 &camera_name,
                 &kind_label,
                 &time_label,
                 picture_path.as_deref(),
-                device_id.as_str(),
+                &launch,
             );
-            if let Err(e) = crate::notify_toast::show_toast(&xml, Some(device_id.as_str())) {
+            if let Err(e) = crate::notify_toast::show_toast(&xml, Some(&launch)) {
                 tracing::warn!(error = %e, "showing OS toast failed");
             }
         }
@@ -1302,14 +1304,15 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     },
                     None => None,
                 };
+                let launch = toast_launch(&device_id, Some(&alarm_id));
                 let xml = crate::notify_toast::toast_xml_with_launch(
                     &camera_name,
                     &kind_label,
                     &time_label,
                     picture_path.as_deref(),
-                    device_id.as_str(),
+                    &launch,
                 );
-                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(device_id.as_str())) {
+                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(&launch)) {
                     tracing::warn!(error = %e, "showing OS toast failed");
                 }
                 // No Msg needed: the toast is shown as a side effect here.
@@ -1339,14 +1342,15 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 .await
                 .ok()
                 .flatten();
+                let launch = toast_launch(&device_id, Some(&alarm_id));
                 let xml = crate::notify_toast::toast_xml_with_launch(
                     &camera_name,
                     &kind_label,
                     &time_label,
                     picture_path.as_deref(),
-                    device_id.as_str(),
+                    &launch,
                 );
-                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(device_id.as_str())) {
+                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(&launch)) {
                     tracing::warn!(error = %e, "showing OS toast failed");
                 }
             });
@@ -1469,6 +1473,27 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             });
             n.send(Msg::PlaybackAlarm(alarm_unix));
         }
+        Effect::OpenEvent(dev_id, alarm_id) => {
+            let has_playback = rt
+                .tiles
+                .capabilities(&dev_id)
+                .and_then(|c| c.playback)
+                .is_some();
+            let msgs = state
+                .notifications
+                .alarms
+                .iter()
+                .find(|a| a.id == alarm_id && a.device_id == dev_id)
+                .map(|a| crate::ui::notifications::toast_open_msgs(state, a, has_playback));
+            match msgs {
+                Some(msgs) => {
+                    for m in msgs {
+                        n.send(m);
+                    }
+                }
+                None => n.send(Msg::ToastActivated(dev_id)),
+            }
+        }
         Effect::FocusCamera(dev_id) => {
             if let Some(act) = &rt.activate {
                 act();
@@ -1482,6 +1507,14 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 }
             }
         }
+    }
+}
+
+/// The launch string a toast carries: the event it is about, or the bare camera id.
+fn toast_launch(device: &DeviceId, alarm: Option<&AlarmId>) -> String {
+    match alarm {
+        Some(a) => crate::notify_toast::event_launch(device.as_str(), a.as_str()),
+        None => device.as_str().to_owned(),
     }
 }
 

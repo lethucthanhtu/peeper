@@ -12,6 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Android: **Settings > Video decoding** lets you choose **Auto**, **Hardware** or **Software**. If the decoder you chose cannot open, the other kind is used and the line under the choice says why. It also shows the decoder in use, and changing it restarts the picture.
 - iOS: **Settings** shows the video decoder in a read-only row, because iOS picks it itself (VideoToolbox).
 
+## [0.5.26] - 2026-12-08
+
+### Fixed
+- Closing the **Accounts & bridges > Manage** window (and any other pop-up window) no longer minimises Peeper: focus now goes straight back to the main window.
+- Clicking a motion toast now opens that event (its recording at the event time, or its picture when the camera has no playback) instead of only switching to the camera. Toasts from before this version still just focus the camera.
+- Opening playback from an event or a notification now starts a few seconds before the event, so the moment itself is not missed.
+- The detection area follows a preset change made in the EZVIZ app within a few seconds (the camera is read every 5 s, and every second while it moves), and a camera that is still turning is not analysed against the old or half-turned view.
+
+## [0.5.25] - 2026-12-08
+
+### Added
+- A zoomed tile now shows when Sharper zoom works: a **Sharp** chip sits under the zoom level. It says **Sharp: decode only** or **Sharp unavailable** when the sharpening shader could not start. Click the chip (or press Enter on it) to turn Sharper zoom off; the focus stays on the zoom level. Turn it on again in **Settings**, or right-click the zoom level for **Reset zoom** and a **Sharper zoom** check item (ADR-0053).
+- Mobile: pinch to zoom the live picture (Android and iOS), drag to move and double-tap to reset. On Android there is a **Sharper zoom** setting (Auto or Off) and a **Sharp** chip while zoomed; Android 13 and later sharpen the zoomed picture. iOS scales the zoomed picture without sharpening, so it has no setting or chip.
+
+### Docs
+- Research note on AI super-resolution for zoom (`docs/research/zoom-upscale.md`). Small GPU models run fast, but they are not sharper than the current Lanczos and CAS path, so they are not shipped.
+
 ## [0.5.24] - 2026-12-08
 
 ### Added
