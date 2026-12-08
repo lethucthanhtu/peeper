@@ -3,8 +3,8 @@
 //! [`BridgeProvider`] maps camdeck-bridge/1 onto the core seams: `devices.list` becomes
 //! [`Provider::devices`], each wire device becomes a [`BridgeDevice`] (live, PTZ, snapshot),
 //! and bridge notifications become [`ProviderEvent`]s. Account credentials live in the
-//! [`SecretStore`] under `bridge/<bridge>/<account>/<key>`; only their refs are saved in the
-//! [`BridgeAccountStore`].
+//! [`SecretStore`] under `bridge/<bridge>/<account>/<key>`; account and device-key refs are
+//! saved in the [`BridgeAccountStore`] for offline cleanup.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -166,6 +166,9 @@ fn read_credentials(
 ) -> Option<BTreeMap<String, SecretString>> {
     let mut creds = BTreeMap::new();
     for r in &meta.credential_refs {
+        if r.starts_with("device-key/") {
+            continue;
+        }
         let key = r.rsplit('/').next().unwrap_or(r);
         match store.get(&CredentialRef::new(r.as_str())) {
             Ok(s) => {
@@ -200,6 +203,7 @@ struct Inner {
     accounts: Arc<dyn BridgeAccountStore>,
     events: broadcast::Sender<ProviderEvent>,
     account_devices: Mutex<BTreeMap<String, Vec<DeviceId>>>,
+    account_meta_lock: Mutex<()>,
     /// The manifest's serial rule, for devices listed without a `serial`.
     serial: Option<SerialRule>,
 }
@@ -235,6 +239,7 @@ impl BridgeProvider {
             accounts,
             events,
             account_devices: Mutex::new(BTreeMap::new()),
+            account_meta_lock: Mutex::new(()),
             serial,
         });
         // Subscribe before spawning so nothing sent after `new` returns is missed.
@@ -317,6 +322,41 @@ impl BridgeProvider {
         Ok(())
     }
 
+    /// Persists an account's device-key ref so offline sign-out can remove it without
+    /// depending on the bridge's current device list.
+    pub fn track_device_key_ref(&self, id: &DeviceId) -> Result<(), Error> {
+        let account_id = lock(&self.inner.account_devices)
+            .iter()
+            .find_map(|(account, devices)| devices.contains(id).then(|| account.clone()));
+        let Some(account_id) = account_id else {
+            return Ok(());
+        };
+        self.persist_device_key_ref(&account_id, id)
+    }
+
+    fn persist_device_key_ref(&self, account_id: &str, id: &DeviceId) -> Result<(), Error> {
+        let _guard = lock(&self.inner.account_meta_lock);
+        let Some(mut meta) = self
+            .inner
+            .accounts
+            .accounts(&self.inner.bridge_id)
+            .into_iter()
+            .find(|account| account.account_id == account_id)
+        else {
+            return Err(Error::Internal(
+                "camera account metadata disappeared before key indexing".into(),
+            ));
+        };
+        let key_ref = device_key_ref(id).as_str().to_owned();
+        if !meta.credential_refs.contains(&key_ref) {
+            meta.credential_refs.push(key_ref);
+            self.inner
+                .accounts
+                .save_account(&self.inner.bridge_id, meta)?;
+        }
+        Ok(())
+    }
+
     pub async fn account_disconnect(&self, account_id: &str) -> Result<(), Error> {
         let params = AccountIdParams {
             account_id: account_id.to_owned(),
@@ -360,11 +400,17 @@ impl BridgeProvider {
         };
         let remote_result = self.inner.call::<_, Value>(m::ACCOUNT_LOGOUT, params).await;
         let inner = &self.inner;
-        let meta = inner
-            .accounts
-            .accounts(&inner.bridge_id)
-            .into_iter()
-            .find(|a| a.account_id == account_id);
+        let (meta, remove_result) = {
+            let _guard = lock(&inner.account_meta_lock);
+            let meta = inner
+                .accounts
+                .accounts(&inner.bridge_id)
+                .into_iter()
+                .find(|a| a.account_id == account_id);
+            let remove_result = inner.accounts.remove_account(&inner.bridge_id, account_id);
+            lock(&inner.account_devices).remove(account_id);
+            (meta, remove_result)
+        };
         let store = inner.store.clone();
         let cleanup = tokio::task::spawn_blocking(move || {
             let refs = meta
@@ -384,8 +430,6 @@ impl BridgeProvider {
         })
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
-        let remove_result = inner.accounts.remove_account(&inner.bridge_id, account_id);
-        lock(&inner.account_devices).remove(account_id);
         cleanup?;
         remove_result?;
         remote_result.map(|_| ())
@@ -437,15 +481,30 @@ impl Inner {
                 display_name,
                 credentials,
             } => {
-                let refs = self
+                let mut refs = self
                     .store_credentials(&account_id, credentials.clone())
                     .await?;
+                let _guard = lock(&self.account_meta_lock);
+                if let Some(existing) = self
+                    .accounts
+                    .accounts(&self.bridge_id)
+                    .into_iter()
+                    .find(|account| account.account_id == account_id)
+                {
+                    refs.extend(
+                        existing
+                            .credential_refs
+                            .into_iter()
+                            .filter(|r| r.starts_with("device-key/")),
+                    );
+                }
                 let meta = BridgeAccountMeta {
                     display_name: display_name.clone().unwrap_or_else(|| account_id.clone()),
                     account_id: account_id.clone(),
                     credential_refs: refs,
                 };
                 self.accounts.save_account(&self.bridge_id, meta)?;
+                drop(_guard);
                 // Connect right away: the bridge only lists the cameras of connected
                 // accounts, and replay runs only when the bridge starts. A failed connect
                 // keeps the saved account; the user can retry with "Kết nối".
@@ -511,12 +570,12 @@ impl Inner {
     async fn credentials_updated(&self, update: CredentialsUpdated) -> Result<(), Error> {
         // The bridge is untrusted: only an account this app tracks may get secret-store entries,
         // and one update stays small, so a bridge cannot fill the store with made-up entries.
-        let Some(mut meta) = self
+        let is_tracked = self
             .accounts
             .accounts(&self.bridge_id)
             .into_iter()
-            .find(|a| a.account_id == update.account_id)
-        else {
+            .any(|account| account.account_id == update.account_id);
+        if !is_tracked {
             return Err(Error::Protocol(
                 "bridge updated credentials of an unknown account".into(),
             ));
@@ -529,6 +588,17 @@ impl Inner {
         let refs = self
             .store_credentials(&update.account_id, update.credentials)
             .await?;
+        let _guard = lock(&self.account_meta_lock);
+        let Some(mut meta) = self
+            .accounts
+            .accounts(&self.bridge_id)
+            .into_iter()
+            .find(|account| account.account_id == update.account_id)
+        else {
+            return Err(Error::Protocol(
+                "bridge updated credentials of an unknown account".into(),
+            ));
+        };
         let before = meta.credential_refs.len();
         for r in refs {
             if !meta.credential_refs.contains(&r) {
@@ -732,15 +802,31 @@ impl Provider for BridgeProvider {
                 .call(m::DEVICES_LIST, DevicesListParams { account_id: None })
                 .await?;
             let mut by_account = BTreeMap::<String, Vec<DeviceId>>::new();
+            let mut listed_devices = Vec::new();
             for device in &list.devices {
                 if let Ok(id) = self.inner.device_id(&device.id) {
                     by_account
                         .entry(device.account_id.clone())
                         .or_default()
-                        .push(id);
+                        .push(id.clone());
+                    listed_devices.push((device.account_id.clone(), id));
                 }
             }
             *lock(&self.inner.account_devices) = by_account;
+            let store = self.inner.store.clone();
+            let devices_with_keys = tokio::task::spawn_blocking(move || {
+                listed_devices
+                    .into_iter()
+                    .filter(|(_, id)| store.get(&device_key_ref(id)).is_ok())
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .map_err(|error| Error::Internal(error.to_string()))?;
+            for (account_id, id) in devices_with_keys {
+                if let Err(error) = self.persist_device_key_ref(&account_id, &id) {
+                    tracing::warn!(error = %error, "could not persist a discovered camera key reference");
+                }
+            }
             list.devices
                 .into_iter()
                 .map(|d| BridgeDevice::new(self.inner.clone(), d).map(|d| Arc::new(d) as _))
@@ -2471,12 +2557,23 @@ mod tests {
         gets: Mutex<Vec<String>>,
         sets: Mutex<Vec<String>>,
         deletes: Mutex<Vec<String>>,
+        present: Mutex<Vec<String>>,
     }
 
     impl SecretStore for RecordingStore {
         fn get(&self, r: &CredentialRef) -> Result<SecretString, SecretError> {
             self.gets.lock().unwrap().push(r.as_str().to_owned());
-            Err(SecretError::NotFound)
+            if self
+                .present
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|key| key == r.as_str())
+            {
+                Ok(SecretString::from("FAKE-VERIFICATION-CODE"))
+            } else {
+                Err(SecretError::NotFound)
+            }
         }
 
         fn set(&self, r: &CredentialRef, _s: &SecretString) -> Result<(), SecretError> {
@@ -2492,16 +2589,22 @@ mod tests {
 
     /// Answers `initialize` and every other request with an empty result.
     fn scripted_bridge() -> ServeFn {
-        scripted_bridge_with_logout_failure(false)
+        scripted_bridge_with_failures(false, false)
     }
 
     fn scripted_bridge_with_logout_failure(fail_logout: bool) -> ServeFn {
+        scripted_bridge_with_failures(fail_logout, false)
+    }
+
+    fn scripted_bridge_with_failures(fail_logout: bool, fail_device_list: bool) -> ServeFn {
         Arc::new(move |r, mut w, _dir| {
             Box::pin(async move {
                 let mut r = tokio::io::BufReader::new(r);
                 while let Ok(Some(body)) = read_frame(&mut r).await {
                     if let Ok(Message::Request { id, method, .. }) = Message::parse(&body) {
-                        if fail_logout && method == m::ACCOUNT_LOGOUT {
+                        if fail_logout && method == m::ACCOUNT_LOGOUT
+                            || fail_device_list && method == m::DEVICES_LIST
+                        {
                             let reply = Message::ErrorResponse {
                                 id,
                                 error: crate::proto::message::RpcError::new(-32000, "offline"),
@@ -2610,6 +2713,94 @@ mod tests {
             vec!["bridge/fake/acc-1/token", "device-key/bridge/fake/cam-1"]
         );
         assert!(rig.accounts.accounts("fake").is_empty());
+    }
+
+    #[tokio::test]
+    async fn logout_uses_persisted_device_key_index_when_bridge_and_cache_are_unavailable() {
+        let rig = rig_with(scripted_bridge_with_failures(true, true));
+        let account = BridgeAccountMeta {
+            account_id: "acc-1".into(),
+            display_name: "Fake user".into(),
+            credential_refs: vec![
+                "bridge/fake/acc-1/token".into(),
+                "device-key/bridge/fake/cam-1".into(),
+            ],
+        };
+        rig.accounts.save_account("fake", account).unwrap();
+        let mut state = rig.provider.inner.sup.state();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.wait_for(|s| *s == BridgeState::Running),
+        )
+        .await
+        .expect("bridge starts")
+        .unwrap();
+
+        let result = rig.provider.account_logout("acc-1").await;
+
+        assert!(result.is_err());
+        assert_eq!(
+            *rig.store.deletes.lock().unwrap(),
+            vec!["bridge/fake/acc-1/token", "device-key/bridge/fake/cam-1"]
+        );
+        assert!(rig.accounts.accounts("fake").is_empty());
+    }
+
+    #[tokio::test]
+    async fn verification_code_ref_is_persisted_on_its_account_for_offline_logout() {
+        let rig = rig();
+        save_account(&rig, "acc-1", &["bridge/fake/acc-1/token"]);
+        let mut state = rig.provider.inner.sup.state();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.wait_for(|s| *s == BridgeState::Running),
+        )
+        .await
+        .expect("bridge starts")
+        .unwrap();
+        let id = DeviceId::bridge("fake", "cam-1");
+        lock(&rig.provider.inner.account_devices).insert("acc-1".into(), vec![id.clone()]);
+
+        rig.provider.track_device_key_ref(&id).unwrap();
+
+        let account = rig.accounts.accounts("fake").remove(0);
+        assert_eq!(
+            account.credential_refs,
+            vec!["bridge/fake/acc-1/token", "device-key/bridge/fake/cam-1"]
+        );
+        rig.store.gets.lock().unwrap().clear();
+        assert!(read_credentials(rig.store.as_ref(), &account).is_none());
+        assert_eq!(
+            *rig.store.gets.lock().unwrap(),
+            vec!["bridge/fake/acc-1/token"]
+        );
+    }
+
+    #[tokio::test]
+    async fn devices_list_backfills_existing_device_key_refs() {
+        let rig = rig_with(scripted_bridge_with_logout_failure(true));
+        save_account(&rig, "acc-1", &["bridge/fake/acc-1/token"]);
+        rig.store
+            .present
+            .lock()
+            .unwrap()
+            .push("device-key/bridge/fake/cam-1".into());
+        let mut state = rig.provider.inner.sup.state();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.wait_for(|s| *s == BridgeState::Running),
+        )
+        .await
+        .expect("bridge starts")
+        .unwrap();
+
+        rig.provider.devices().await.unwrap();
+
+        assert!(
+            rig.accounts.accounts("fake")[0]
+                .credential_refs
+                .contains(&"device-key/bridge/fake/cam-1".to_owned())
+        );
     }
 
     fn creds(key: &str) -> BTreeMap<String, SecretValue> {

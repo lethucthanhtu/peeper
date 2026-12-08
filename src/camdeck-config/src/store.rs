@@ -578,7 +578,10 @@ mod tests {
         let meta = BridgeAccountMeta {
             account_id: "acc-1".into(),
             display_name: "Fake user".into(),
-            credential_refs: vec!["bridge/fake/acc-1/token".into()],
+            credential_refs: vec![
+                "bridge/fake/acc-1/token".into(),
+                "device-key/bridge/fake/cam-1".into(),
+            ],
         };
         s.save_account("fake", meta.clone()).expect("save");
         assert_eq!(s.accounts("fake"), vec![meta.clone()]);

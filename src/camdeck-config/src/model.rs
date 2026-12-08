@@ -1078,7 +1078,7 @@ pub struct BridgeConfig {
     pub accounts: Vec<AccountMeta>,
 }
 
-/// Account metadata only; `credential_refs` are secret-store keys, never secrets.
+/// Account metadata only; refs are secret-store keys, never secrets.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountMeta {
     pub account_id: String,

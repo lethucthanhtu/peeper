@@ -32,7 +32,7 @@ Out of scope:
    - `cargo clippy` with extra lints such as `indexing_slicing`, `arithmetic_side_effects`, `cast_possible_truncation` and `multiple_unsafe_ops_per_block`. These were informational and used to pick hot spots.
 3. Fixes went in one small commit per finding, with the regression test written first. Three fixes have no test of their own: SEC-09 (the crate cannot capture log output in tests, and the change replaces the logged text with a constant), SEC-16 (a constant change), and SEC-17 (the compiler now enforces it, because the match is exhaustive).
 4. Fuzzing:
-   - `cargo-fuzz` targets live in `fuzz/`, outside the default workspace. They cover bridge framing and JSON-RPC, the vendor JSON models, config load, ONVIF/XML and media framing.
+   - `cargo-fuzz` targets live in `fuzz/`, outside the default workspace. They cover bridge framing and JSON-RPC, MCP, vendor JSON models, config load, ONVIF/XML and media/pipe-record framing.
    - Each target ran briefly on nightly.
    - Stable, deterministic hostile-input corpus tests in each crate keep these inputs covered in the normal test run. See `docs/testing.md`.
 5. Review of the whole diff by an independent quality and security reviewer.
@@ -70,13 +70,13 @@ Severity follows the impact shown, not the worst case. "Fixed" means fixed in co
 | SEC-22 | Low | CWE-319 | ONVIF client | ONVIF digest auth runs over plain HTTP when the camera offers only HTTP. | Open: camera limit, documented |
 | SEC-23 | Low | CWE-940 | WS-Discovery | A discovery reply's service address is not tied to the reply's source address. | Open: design choice |
 | SEC-24 | Low | CWE-400 | `src/camdeck-bridge-ezviz/src/stream.rs` | The record-search helper wait had a deadline but buffered stdout without a bound. | Fixed: 60 s timeout, kill-on-drop and bounded output with regression test |
-| SEC-25 | Low | CWE-200 | `src/camdeck-app/src/ui/mcp_connect.rs` | The clipboard fallback for the MCP token is not excluded from clipboard history and is not cleared. | Open: needs UX decision on failure behavior; the current fallback exposes the token to clipboard history |
+| SEC-25 | Low | CWE-200 | `src/camdeck-app/src/ui/mcp_connect.rs` | The clipboard fallback for the MCP token is not excluded from clipboard history and is not cleared. | Open: owner decision pending (Q-14); clipboard history exposure remains |
 | SEC-26 | Low | CWE-283 | single-instance guard | Another local process can take the single-instance name first. | Open: same-user threat only |
-| SEC-27 | Info | CWE-316 | secret handling | Secrets in memory are not zeroized. | Open |
-| SEC-28 | Info | CWE-532 | log redactor | The redactor masks only values registered with it. | Open |
-| SEC-29 | Info | CWE-276 | log folder | The log folder inherits its parent's ACL. | Open |
-| SEC-30 | Info | CWE-367 | recordings, snapshots, bridge manifest | Check-then-use file name races, same user only. | Open |
-| SEC-31 | Info | CWE-1104 | `Cargo.lock` | Unmaintained crates: `basic-toml`, `zbus_names`, `zvariant`, `zvariant_derive`. Yanked: `pin-project-lite 0.2.18`. | Open: track upstream |
+| SEC-27 | Info | CWE-316 | secret handling | Secrets in memory are not zeroized. | Open: design choice; comprehensive zeroization needs a broader secret-lifetime/API review |
+| SEC-28 | Info | CWE-532 | log redactor | The redactor masks only values registered with it. | Open: design choice; only known secret values can be reliably masked without corrupting ordinary log text |
+| SEC-29 | Info | CWE-276 | log folder | The log folder inherits its parent's ACL. | Open: design choice; changing ACLs needs a Windows-specific data-directory policy |
+| SEC-30 | Info | CWE-367 | recordings, snapshots, bridge manifest | Check-then-use file name races, same user only. | Open: same-user threat only; other-user access is excluded by the data-directory boundary |
+| SEC-31 | Info | CWE-1104 | `Cargo.lock` | Unmaintained crates: `basic-toml`, `zbus_names`, `zvariant`, `zvariant_derive`. Yanked: `pin-project-lite 0.2.18`. | Open: upstream maintenance; replacements need compatibility review |
 
 Hardening without a separate finding: packet lengths passed to ffmpeg are converted with a checked cast (`8c7db68`), and snapshot file names are capped at 80 characters (`779a9d9`).
 
@@ -84,7 +84,9 @@ Residual risk on SEC-03: the 16 MiB access-unit cap protects the decoder and rec
 
 ## Noted for follow-up
 
-Code-only Open items reviewed for this task: SEC-24 was fixed with a bounded read and regression test. SEC-25 is intentionally left open because removing the fallback changes the user-visible copy workflow; it needs a product decision.
+Code-only Open items reviewed for this task: SEC-24 was fixed with a bounded read and regression test. SEC-25 remains open for owner decision Q-14 because removing the fallback changes the user-visible copy workflow. SEC-27 through SEC-31 remain open for the reasons recorded in their status cells; none is a narrowly scoped code-only fix.
+
+The security workflow now checks every fuzz target and runs a 100-input bridge-protocol smoke test. Local `cargo check --locked --manifest-path fuzz/Cargo.toml` passed on the E: target after updating `fuzz/Cargo.lock`; the 100-input executable smoke run could not be linked by this Windows MSVC environment (`LNK1561`, no entry point). The Linux CI smoke run is therefore configured but not locally reproduced.
 
 - The ONVIF `percent_decode` skips an escape at the very end of a string. This is a functional bug, not a security issue.
 - `src/camdeck-app/src/composition/ptz_fallback.rs` has its own copy of the error-text redactor without the SEC-34 changes.
@@ -107,3 +109,5 @@ Code-only Open items reviewed for this task: SEC-24 was fixed with a bounded rea
 
 - **SEC-05:** EZVIZ streams still start through the real VTM relays.
 - **SEC-03:** RTSP streams from real cameras stay under the new limits.
+- **Threat-model gap 14:** sign out of a real cloud account while offline and confirm indexed camera verification codes are removed; verify camera removal too.
+- **Threat-model gap 15:** fixed in code, awaiting live check; reinstall iOS and confirm stale Keychain items are wiped while an app upgrade preserves them.

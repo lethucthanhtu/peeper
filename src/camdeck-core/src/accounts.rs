@@ -9,7 +9,8 @@ use crate::error::Error;
 pub struct BridgeAccountMeta {
     pub account_id: String,
     pub display_name: String,
-    /// `CredentialRef` strings (`bridge/<bridge>/<account>/<key>`) in the `SecretStore`.
+    /// Secret-store refs owned by this account. `device-key/...` refs are cleanup-only and
+    /// are never replayed as login credentials.
     pub credential_refs: Vec<String>,
 }
 
