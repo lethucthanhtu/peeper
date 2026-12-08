@@ -605,6 +605,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecodeAuto => "Auto",
         Key::SettingsDecodeCpu => "CPU",
         Key::SettingsDecodeTooltip => "Auto prefers GPU; switch to CPU if video glitches.",
+        Key::SettingsSharperZoom => "Sharper zoom",
+        Key::SettingsSharperZoomAuto => "Auto",
+        Key::SettingsSharperZoomOff => "Off",
+        Key::SettingsSharperZoomTooltip => {
+            "Sharpens a zoomed-in camera. Off uses the plain picture and the least CPU."
+        }
         Key::SettingsMuteWhileTalking => "Mute live audio while talking (reduces echo)",
         Key::SettingsMuteWhileTalkingHint => {
             "Off: you hear the camera while you talk. Turn on if the camera hears itself and echoes."

@@ -650,6 +650,18 @@ pub struct MediaConfig {
     /// Half duplex: mute the talking tile's live audio while talk is on (ADR-0017). Default
     /// `false`: the talking tile plays its live audio (full duplex, ADR-0054).
     pub mute_live_while_talking: bool,
+    /// Sharper digital zoom (ADR-0053). Absent in older files: `Auto`.
+    pub sharper_zoom: SharperZoom,
+}
+
+/// Sharper digital zoom (ADR-0053): crop-aware decode, a sharper scaler for the focused
+/// zoomed tile and a sharpening pass when the picture is drawn. `Off` draws today's bilinear.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SharperZoom {
+    #[default]
+    Auto,
+    Off,
 }
 
 /// `dir = None` means `<DataDir>\snapshots`.
@@ -2016,6 +2028,19 @@ time = "06:00"
         cfg.media.mute_live_while_talking = true;
         let back: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
         assert!(back.media.mute_live_while_talking);
+    }
+
+    #[test]
+    fn sharper_zoom_defaults_to_auto_and_round_trips() {
+        let old: Config = toml::from_str("[media]\ndecode = \"auto\"\n").unwrap();
+        assert_eq!(old.media.sharper_zoom, SharperZoom::Auto);
+
+        let mut cfg = Config::default();
+        cfg.media.sharper_zoom = SharperZoom::Off;
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(text.contains("sharper_zoom = \"off\""), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.media.sharper_zoom, SharperZoom::Off);
     }
 
     #[test]

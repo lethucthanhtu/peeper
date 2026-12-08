@@ -15,7 +15,7 @@ use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
     DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, ListMode, NotificationConfig,
-    PopupRect, PresetArea, ScheduleTime, ShortcutsConfig, ThemePref, UpdatesConfig,
+    PopupRect, PresetArea, ScheduleTime, SharperZoom, ShortcutsConfig, ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
@@ -275,6 +275,8 @@ pub struct SettingsView {
     pub decode: DecodeMode,
     /// Mute the talking tile's live audio while talk is on (half duplex, ADR-0054).
     pub mute_live_while_talking: bool,
+    /// Sharper digital zoom (ADR-0053).
+    pub sharper_zoom: SharperZoom,
     pub snapshot_dir: Option<PathBuf>,
     /// `None` means the snapshot folder.
     pub record_dir: Option<PathBuf>,
@@ -614,6 +616,8 @@ pub enum Msg {
     SetDecodeMode(DecodeMode),
     /// Mute the talking tile's live audio while talk is on (ADR-0054).
     SetMuteLiveWhileTalking(bool),
+    /// Settings > Advanced > Sharper zoom (ADR-0053).
+    SetSharperZoom(SharperZoom),
     SetSnapshotDir(Option<PathBuf>),
     SetRecordDir(Option<PathBuf>),
     SetLogLevel(Option<String>),
@@ -1205,6 +1209,7 @@ impl AppState {
                 list_mode: config.ui.list_mode,
                 decode: config.media.decode,
                 mute_live_while_talking: config.media.mute_live_while_talking,
+                sharper_zoom: config.media.sharper_zoom,
                 snapshot_dir: config.snapshots.dir.clone(),
                 record_dir: config.recordings.dir.clone(),
                 clip_dir: config.recordings.clip_dir.clone(),
@@ -1313,6 +1318,7 @@ impl AppState {
         c.ui.start_minimized = self.settings.start_minimized;
         c.media.decode = self.settings.decode;
         c.media.mute_live_while_talking = self.settings.mute_live_while_talking;
+        c.media.sharper_zoom = self.settings.sharper_zoom;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
         c.recordings.dir = self.settings.record_dir.clone();
         c.recordings.clip_dir = self.settings.clip_dir.clone();
@@ -3107,6 +3113,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SetDecodeMode(mode) => {
             state.settings.decode = mode;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetSharperZoom(mode) => {
+            if state.settings.sharper_zoom == mode {
+                return Vec::new();
+            }
+            state.settings.sharper_zoom = mode;
             vec![Effect::SaveConfig]
         }
         Msg::SetMuteLiveWhileTalking(on) => {
@@ -7727,6 +7740,25 @@ mod tests {
             AppState::new(&dir, &cfg, Layout::default())
                 .settings
                 .mute_live_while_talking
+        );
+    }
+
+    #[test]
+    fn sharper_zoom_defaults_to_auto_and_is_saved() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert_eq!(st.settings.sharper_zoom, SharperZoom::Auto);
+        let fx = update(&mut st, Msg::SetSharperZoom(SharperZoom::Off));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(update(&mut st, Msg::SetSharperZoom(SharperZoom::Off)).is_empty());
+
+        let cfg = st.to_config();
+        assert_eq!(cfg.media.sharper_zoom, SharperZoom::Off);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        assert_eq!(
+            AppState::new(&dir, &cfg, Layout::default())
+                .settings
+                .sharper_zoom,
+            SharperZoom::Off
         );
     }
 

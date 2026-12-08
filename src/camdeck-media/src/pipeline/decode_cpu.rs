@@ -8,11 +8,13 @@
 use std::ffi::{c_char, c_int};
 use std::ptr;
 use std::sync::Once;
+use std::time::Instant;
 
 use camdeck_core::caps::Codec;
 use ffmpeg_sys_next as ff;
 
-use super::{AccessUnit, Output, TileDecoder};
+use super::sharp::SharpGovernor;
+use super::{AccessUnit, CropPx, Output, TileDecoder};
 use crate::path::DecodePath;
 
 /// Consecutive failed access units after which a decoder gives up.
@@ -183,6 +185,8 @@ impl Drop for Decoder {
 /// A cached swscale context converting any decoded software frame to packed BGRA.
 pub(crate) struct Scaler {
     ctx: *mut ff::SwsContext,
+    /// Scratch reference for crop-aware scaling; holds no buffers between calls.
+    view: *mut ff::AVFrame,
 }
 
 // SAFETY: owned exclusively, used from one thread at a time.
@@ -192,22 +196,68 @@ impl Default for Scaler {
     fn default() -> Self {
         Scaler {
             ctx: ptr::null_mut(),
+            view: ptr::null_mut(),
         }
     }
 }
 
 impl Scaler {
-    /// Scales `frame` (a software frame) into `dst`, packed BGRA `width`x`height`,
-    /// stride `width * 4`.
+    /// Scales the `crop` pixels of `frame` (a software frame) into `dst`, packed BGRA
+    /// `width`x`height`, stride `width * 4`; Lanczos when `sharp`, else bilinear.
     ///
     /// # Safety
     /// `frame` must point to a valid decoded software `AVFrame`.
-    pub(crate) unsafe fn scale(
+    pub(crate) unsafe fn scale_crop(
         &mut self,
         frame: *const ff::AVFrame,
         dst: &mut [u8],
         width: u32,
         height: u32,
+        crop: CropPx,
+        sharp: bool,
+    ) -> Result<(), String> {
+        // SAFETY: caller guarantees frame.
+        let (fw, fh) = unsafe { ((*frame).width as u32, (*frame).height as u32) };
+        if crop.is_full((fw, fh)) {
+            // SAFETY: forwarded caller guarantee.
+            return unsafe { self.scale_flags(frame, dst, width, height, sharp) };
+        }
+        // SAFETY: `view` is a fresh reference to `frame`'s buffers; cropping only moves its
+        // plane pointers and is undone by the unref below, before `frame` changes.
+        unsafe {
+            if self.view.is_null() {
+                self.view = ff::av_frame_alloc();
+                if self.view.is_null() {
+                    return Err("av_frame_alloc failed".into());
+                }
+            }
+            let r = ff::av_frame_ref(self.view, frame);
+            if r < 0 {
+                return Err(format!("av_frame_ref: {}", err_str(r)));
+            }
+            let v = &mut *self.view;
+            v.crop_left = crop.x as usize;
+            v.crop_top = crop.y as usize;
+            v.crop_right = (fw - crop.x - crop.w) as usize;
+            v.crop_bottom = (fh - crop.y - crop.h) as usize;
+            let r = ff::av_frame_apply_cropping(self.view, ff::AV_FRAME_CROP_UNALIGNED as c_int);
+            let out = if r < 0 {
+                Err(format!("av_frame_apply_cropping: {}", err_str(r)))
+            } else {
+                self.scale_flags(self.view, dst, width, height, sharp)
+            };
+            ff::av_frame_unref(self.view);
+            out
+        }
+    }
+
+    unsafe fn scale_flags(
+        &mut self,
+        frame: *const ff::AVFrame,
+        dst: &mut [u8],
+        width: u32,
+        height: u32,
+        sharp: bool,
     ) -> Result<(), String> {
         let stride = width as usize * 4;
         if dst.len() < stride * height as usize {
@@ -228,7 +278,11 @@ impl Scaler {
                 width as c_int,
                 height as c_int,
                 ff::AVPixelFormat::AV_PIX_FMT_BGRA,
-                ff::SwsFlags::SWS_BILINEAR as c_int,
+                if sharp {
+                    ff::SwsFlags::SWS_LANCZOS as c_int
+                } else {
+                    ff::SwsFlags::SWS_BILINEAR as c_int
+                },
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null(),
@@ -265,8 +319,11 @@ impl Scaler {
 
 impl Drop for Scaler {
     fn drop(&mut self) {
-        // SAFETY: sws_freeContext accepts null.
-        unsafe { ff::sws_freeContext(self.ctx) }
+        // SAFETY: both free functions accept null.
+        unsafe {
+            ff::sws_freeContext(self.ctx);
+            ff::av_frame_free(&mut self.view);
+        }
     }
 }
 
@@ -434,6 +491,7 @@ pub(crate) unsafe fn encode_jpeg(src: *const ff::AVFrame, quality: u8) -> Result
 pub(crate) struct CpuDecoder {
     dec: Decoder,
     scaler: Scaler,
+    sharp: SharpGovernor,
     consecutive_errors: u32,
     /// True until the first keyframe: a mid-GOP join cannot decode P-frames yet.
     awaiting_key: bool,
@@ -446,6 +504,7 @@ impl CpuDecoder {
         Ok(CpuDecoder {
             dec,
             scaler: Scaler::default(),
+            sharp: SharpGovernor::default(),
             consecutive_errors: 0,
             awaiting_key: true,
             got_frame: false,
@@ -468,9 +527,11 @@ impl CpuDecoder {
                 ((f.width as u32, f.height as u32), (sar.num, sar.den))
             };
             let scaler = &mut self.scaler;
-            out.deliver(src, sar, |dst, tile| {
+            let lanczos_ok = self.sharp.allows(Instant::now());
+            out.deliver(src, sar, |dst, s| {
+                let (tile, sharp) = (s.tile, s.sharp && lanczos_ok);
                 // SAFETY: receive() returned Frame, so `frame` holds a decoded software frame.
-                unsafe { scaler.scale(frame, dst, tile.w, tile.h) }
+                unsafe { scaler.scale_crop(frame, dst, tile.w, tile.h, s.crop, sharp) }
             })?;
         }
     }
@@ -491,7 +552,12 @@ impl TileDecoder for CpuDecoder {
             return Ok(());
         }
         self.awaiting_key = false;
-        match self.decode_inner(au, out) {
+        let start = Instant::now();
+        let res = self.decode_inner(au, out);
+        let now = Instant::now();
+        self.sharp
+            .observe(now, now - start, au.pts_us, out.dropped());
+        match res {
             Ok(()) => {
                 self.consecutive_errors = 0;
                 Ok(())
@@ -523,6 +589,72 @@ mod tests {
     const P_SLICE: [u8; 13] = [
         0, 0, 0, 1, 0x41, 0x9a, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80,
     ];
+
+    /// A `w`x`h` YUV 4:2:0 frame, black left of `split` and white from it on.
+    fn split_frame(w: i32, h: i32, split: i32) -> *mut ff::AVFrame {
+        // SAFETY: allocates and fills a frame it owns; plane sizes follow from get_buffer.
+        unsafe {
+            let f = ff::av_frame_alloc();
+            (*f).width = w;
+            (*f).height = h;
+            (*f).format = ff::AVPixelFormat::AV_PIX_FMT_YUV420P as c_int;
+            assert!(ff::av_frame_get_buffer(f, 0) >= 0);
+            for y in 0..h {
+                let row = (*f).data[0].offset((y * (*f).linesize[0]) as isize);
+                for x in 0..w {
+                    *row.offset(x as isize) = if x < split { 16 } else { 235 };
+                }
+            }
+            for p in 1..3 {
+                for y in 0..h / 2 {
+                    let row = (*f).data[p].offset((y * (*f).linesize[p]) as isize);
+                    std::ptr::write_bytes(row, 128, (w / 2) as usize);
+                }
+            }
+            f
+        }
+    }
+
+    #[test]
+    fn scale_crop_scales_only_the_crop_pixels() {
+        let mut f = split_frame(64, 32, 32);
+        let mut scaler = Scaler::default();
+        let mut dst = vec![0u8; 16 * 8 * 4];
+        for sharp in [false, true] {
+            // The right half is white only.
+            let crop = CropPx {
+                x: 32,
+                y: 0,
+                w: 32,
+                h: 32,
+            };
+            // SAFETY: f is a valid software frame.
+            unsafe { scaler.scale_crop(f, &mut dst, 16, 8, crop, sharp) }.unwrap();
+            assert!(
+                dst.chunks(4).all(|p| p[0] > 230),
+                "sharp={sharp}: right half is white"
+            );
+            // The left half is black only.
+            let crop = CropPx {
+                x: 0,
+                y: 0,
+                w: 32,
+                h: 32,
+            };
+            // SAFETY: as above.
+            unsafe { scaler.scale_crop(f, &mut dst, 16, 8, crop, sharp) }.unwrap();
+            assert!(
+                dst.chunks(4).all(|p| p[0] < 25),
+                "sharp={sharp}: left half is black"
+            );
+        }
+        // The whole frame holds both.
+        // SAFETY: as above.
+        unsafe { scaler.scale_crop(f, &mut dst, 16, 8, CropPx::full((64, 32)), false) }.unwrap();
+        assert!(dst[0] < 25 && dst[15 * 4] > 230);
+        // SAFETY: frees the frame allocated above.
+        unsafe { ff::av_frame_free(&mut f) };
+    }
 
     #[test]
     fn skips_non_key_units_before_the_first_keyframe() {
@@ -559,5 +691,71 @@ mod tests {
         assert_eq!(jpeg_qscale(90), 4);
         assert_eq!(jpeg_qscale(1), 30);
         assert_eq!(jpeg_qscale(0), 30);
+    }
+
+    /// CPU cost per frame of each tile path (ADR-0053), on the committed fixtures. Prints a
+    /// table; run with `cargo test -p camdeck-media --release --lib zoom_paths_bench --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore = "bench: run by hand with --ignored --nocapture"]
+    fn zoom_paths_bench() {
+        use crate::recorder::tests::fixture_units;
+        fn median(mut v: Vec<f64>) -> f64 {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        }
+        for (name, tile) in [
+            ("h264-720p.mp4", (960u32, 540u32)),
+            ("hevc-1440p.mp4", (960u32, 540u32)),
+            ("hevc-1440p.mp4", (1920u32, 1080u32)),
+        ] {
+            let (codec, aus) = fixture_units(name);
+            let mut dec = Decoder::open(codec, CPU_THREADS, |_| Ok(())).unwrap();
+            let mut scaler = Scaler::default();
+            let mut dst = vec![0u8; (tile.0 * tile.1 * 4) as usize];
+            let (mut t_dec, mut t_full, mut t_bil, mut t_lan) = (vec![], vec![], vec![], vec![]);
+            for au in aus.iter().take(150) {
+                let t = Instant::now();
+                dec.send(&au.data).unwrap();
+                loop {
+                    match dec.receive().unwrap() {
+                        Recv::Again | Recv::Eof => break,
+                        Recv::Frame => {}
+                    }
+                    t_dec.push(t.elapsed().as_secs_f64() * 1e3);
+                    let f = dec.frame();
+                    // SAFETY: receive() returned Frame.
+                    let (w, h) = unsafe { ((*f).width as u32, (*f).height as u32) };
+                    // 2x zoom on the centre plus the 10% margin the UI asks for: 60% of the frame.
+                    let crop = CropPx {
+                        x: (w / 5) & !1,
+                        y: (h / 5) & !1,
+                        w: (w * 3 / 5) & !1,
+                        h: (h * 3 / 5) & !1,
+                    };
+                    for (c, sharp, out) in [
+                        (CropPx::full((w, h)), false, &mut t_full),
+                        (crop, false, &mut t_bil),
+                        (crop, true, &mut t_lan),
+                    ] {
+                        let t = Instant::now();
+                        // SAFETY: `f` holds the decoded software frame.
+                        unsafe { scaler.scale_crop(f, &mut dst, tile.0, tile.1, c, sharp) }
+                            .unwrap();
+                        out.push(t.elapsed().as_secs_f64() * 1e3);
+                    }
+                }
+            }
+            println!(
+                "{name} -> {}x{}: decode {:.2} ms | scale full bilinear {:.2} | 2x crop bilinear {:.2} | 2x crop lanczos {:.2} (median ms/frame, {} frames)",
+                tile.0,
+                tile.1,
+                median(t_dec),
+                median(t_full),
+                median(t_bil),
+                median(t_lan.clone()),
+                t_lan.len()
+            );
+        }
     }
 }

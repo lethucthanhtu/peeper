@@ -9,6 +9,7 @@
 
 pub mod decode_cpu;
 pub mod decode_hw;
+pub(crate) mod sharp;
 
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -18,7 +19,7 @@ use std::time::Duration;
 
 use camdeck_core::caps::{Codec, DecodeMode};
 use camdeck_core::error::{Error, MediaError};
-use camdeck_core::frame::{BufPool, DecodedFrame, FrameSlot, RepaintFn, TileSize};
+use camdeck_core::frame::{BufPool, CropRect, DecodedFrame, FrameSlot, RepaintFn, TileSize};
 use camdeck_core::source::SourceDescriptor;
 use camdeck_core::sync::lock;
 use secrecy::SecretString;
@@ -75,6 +76,10 @@ pub(crate) struct Shared {
     visible: AtomicBool,
     /// `w << 32 | h`.
     target: AtomicU64,
+    /// The zoom crop of the source, packed by [`pack_crop`]; full frame by default.
+    crop: AtomicU64,
+    /// Scale with Lanczos instead of bilinear (CPU path, focused zoomed tile).
+    sharp: AtomicBool,
     pub(crate) closed: AtomicBool,
     /// A fatal error was reported; no `Ended` follows.
     failed: AtomicBool,
@@ -91,6 +96,73 @@ fn pack(t: TileSize) -> u64 {
     u64::from(t.w) << 32 | u64::from(t.h)
 }
 
+fn pack_crop(c: CropRect) -> u64 {
+    u64::from(c.left) << 48
+        | u64::from(c.top) << 32
+        | u64::from(c.right) << 16
+        | u64::from(c.bottom)
+}
+
+fn unpack_crop(v: u64) -> CropRect {
+    CropRect {
+        left: (v >> 48) as u16,
+        top: (v >> 32) as u16,
+        right: (v >> 16) as u16,
+        bottom: v as u16,
+    }
+}
+
+/// A source rectangle in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CropPx {
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) w: u32,
+    pub(crate) h: u32,
+}
+
+impl CropPx {
+    pub(crate) fn full(src: (u32, u32)) -> CropPx {
+        CropPx {
+            x: 0,
+            y: 0,
+            w: src.0,
+            h: src.1,
+        }
+    }
+
+    pub(crate) fn is_full(self, src: (u32, u32)) -> bool {
+        self == CropPx::full(src)
+    }
+}
+
+/// The pixels of a `src` picture that `crop` covers. Edges snap to even pixels so 4:2:0
+/// chroma stays aligned; at least 2×2 pixels, always inside the picture.
+pub(crate) fn crop_px(crop: CropRect, src: (u32, u32)) -> CropPx {
+    if crop.is_full() || src.0 < 4 || src.1 < 4 {
+        return CropPx::full(src);
+    }
+    let (l, t, r, b) = crop.edges();
+    let axis = |lo: f32, hi: f32, size: u32| {
+        let even = |v: f32| ((v * size as f32 / 2.0).round() as u32 * 2).min(size);
+        let a = even(lo).min(size - 2);
+        let z = even(hi).clamp(a + 2, size);
+        (a, z - a)
+    };
+    let (x, w) = axis(l, r, src.0);
+    let (y, h) = axis(t, b, src.1);
+    CropPx { x, y, w, h }
+}
+
+/// How the decoder scales one frame: into `tile` pixels, from the `crop` pixels of the
+/// source, with Lanczos when `sharp`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Scale {
+    pub(crate) tile: TileSize,
+    pub(crate) crop: CropPx,
+    pub(crate) sharp: bool,
+}
+
 impl Shared {
     pub(crate) fn new(slot: Option<Arc<FrameSlot>>, target: TileSize) -> Shared {
         Shared {
@@ -99,6 +171,8 @@ impl Shared {
             dropped: AtomicU64::new(0),
             visible: AtomicBool::new(true),
             target: AtomicU64::new(pack(target)),
+            crop: AtomicU64::new(pack_crop(CropRect::FULL)),
+            sharp: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             failed: AtomicBool::new(false),
             slot: Mutex::new(slot),
@@ -127,6 +201,14 @@ impl Shared {
 
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Relaxed)
+    }
+
+    pub(crate) fn crop(&self) -> CropRect {
+        unpack_crop(self.crop.load(Relaxed))
+    }
+
+    pub(crate) fn sharp(&self) -> bool {
+        self.sharp.load(Relaxed)
     }
 
     fn slot(&self) -> Option<Arc<FrameSlot>> {
@@ -215,6 +297,11 @@ pub(crate) struct Output<'a> {
 }
 
 impl Output<'_> {
+    /// Access units dropped so far because the decoder queue was full.
+    pub(crate) fn dropped(&self) -> u64 {
+        self.shared.dropped.load(Relaxed)
+    }
+
     /// An access unit skipped by the decoder (waiting for a keyframe).
     pub(crate) fn skipped(&mut self) {
         self.shared.skips.fetch_add(1, Relaxed);
@@ -224,11 +311,13 @@ impl Output<'_> {
     /// 0 when unknown). When the tile is visible and has a slot, `fill` writes packed BGRA
     /// (`stride = tile.w * 4`) into a pooled buffer, which then replaces the slot's frame.
     /// `tile` is the picture fitted inside the tile target, so the aspect ratio is kept.
+    /// With a zoom crop set, `fill` scales only the crop's pixels into the tile and the frame
+    /// carries the crop it shows (snapped to the pixels actually used).
     pub(crate) fn deliver(
         &mut self,
         src: (u32, u32),
         sar: (i32, i32),
-        fill: impl FnOnce(&mut [u8], TileSize) -> Result<(), String>,
+        fill: impl FnOnce(&mut [u8], Scale) -> Result<(), String>,
     ) -> Result<(), String> {
         self.first_src.get_or_insert(src);
         let tile = fit_target(src, sar, self.shared.target());
@@ -240,13 +329,31 @@ impl Output<'_> {
         if let Some(slot) = slot {
             let stride = tile.w * 4;
             let mut data = self.pool.get(stride as usize * tile.h as usize);
-            fill(&mut data, tile)?;
+            let crop = crop_px(self.shared.crop(), src);
+            let stamped = if crop.is_full(src) {
+                CropRect::FULL
+            } else {
+                let (sw, sh) = (src.0 as f32, src.1 as f32);
+                CropRect::from_edges(
+                    crop.x as f32 / sw,
+                    crop.y as f32 / sh,
+                    (crop.x + crop.w) as f32 / sw,
+                    (crop.y + crop.h) as f32 / sh,
+                )
+            };
+            let scale = Scale {
+                tile,
+                crop,
+                sharp: self.shared.sharp(),
+            };
+            fill(&mut data, scale)?;
             *self.seq += 1;
             slot.put(DecodedFrame {
                 seq: *self.seq,
                 width: tile.w,
                 height: tile.h,
                 stride,
+                crop: stamped,
                 data,
             });
             (self.repaint)();
@@ -768,6 +875,14 @@ impl PipelineHandle {
         self.shared.target.store(pack(target), Relaxed);
     }
 
+    /// The part of the source to decode into the tile (digital zoom); [`CropRect::FULL`] for
+    /// the whole picture. `sharp` asks for Lanczos scaling where the decode path has it.
+    /// Takes effect with the next frame.
+    pub fn set_crop(&self, crop: CropRect, sharp: bool) {
+        self.shared.crop.store(pack_crop(crop), Relaxed);
+        self.shared.sharp.store(sharp, Relaxed);
+    }
+
     /// `false` keeps decoding (references stay valid) but skips scale, readback and hand-off.
     pub fn set_visible(&self, visible: bool) {
         self.shared.visible.store(visible, Relaxed);
@@ -860,7 +975,10 @@ pub(crate) mod tests {
         let (shared, mut parts) = test_output();
         shared.set_slot(Some(slot.clone()));
         let mut out = parts.output(&shared);
-        out.deliver((1280, 720), (0, 0), |dst, tile| {
+        out.deliver((1280, 720), (0, 0), |dst, scale| {
+            let tile = scale.tile;
+            assert_eq!(scale.crop, CropPx::full((1280, 720)));
+            assert!(!scale.sharp);
             assert_eq!(dst.len(), (tile.w * tile.h * 4) as usize);
             dst.fill(7);
             Ok(())
@@ -868,6 +986,7 @@ pub(crate) mod tests {
         .unwrap();
         let f = slot.take().expect("frame in slot");
         assert_eq!((f.width, f.height, f.stride, f.seq), (4, 2, 16, 1));
+        assert!(f.crop.is_full());
         assert!(f.data.iter().all(|&b| b == 7));
         assert_eq!(shared.frames(), 1);
         assert_eq!(parts.first_src, Some((1280, 720)));
@@ -920,8 +1039,8 @@ pub(crate) mod tests {
             .target
             .store(pack(TileSize { w: 960, h: 960 }), Relaxed);
         let mut out = parts.output(&shared);
-        out.deliver((1280, 720), (1, 1), |dst, tile| {
-            assert_eq!(tile, TileSize { w: 960, h: 540 });
+        out.deliver((1280, 720), (1, 1), |dst, scale| {
+            assert_eq!(scale.tile, TileSize { w: 960, h: 540 });
             assert_eq!(dst.len(), 960 * 540 * 4);
             Ok(())
         })
@@ -945,6 +1064,90 @@ pub(crate) mod tests {
             .deliver((8, 8), (1, 1), |_, _| panic!("filled without a slot"))
             .unwrap();
         assert_eq!(shared.frames(), 2);
+    }
+
+    #[test]
+    fn crop_px_snaps_to_even_pixels_inside_the_picture() {
+        assert_eq!(
+            crop_px(CropRect::FULL, (1920, 1080)),
+            CropPx::full((1920, 1080))
+        );
+        let c = crop_px(CropRect::from_edges(0.25, 0.25, 0.75, 0.75), (1920, 1080));
+        assert_eq!(
+            c,
+            CropPx {
+                x: 480,
+                y: 270,
+                w: 960,
+                h: 540
+            }
+        );
+        // Odd edges snap to even pixels.
+        let c = crop_px(CropRect::from_edges(0.1, 0.1, 0.3, 0.3), (101, 51));
+        assert!(
+            c.x.is_multiple_of(2)
+                && c.y.is_multiple_of(2)
+                && c.w.is_multiple_of(2)
+                && c.h.is_multiple_of(2),
+            "{c:?}"
+        );
+        // A sliver still covers 2×2 pixels inside the picture.
+        let c = crop_px(CropRect::from_edges(1.0, 1.0, 1.0, 1.0), (640, 360));
+        assert_eq!(
+            c,
+            CropPx {
+                x: 638,
+                y: 358,
+                w: 2,
+                h: 2
+            }
+        );
+        assert_eq!(
+            crop_px(CropRect::from_edges(0.5, 0.5, 0.6, 0.6), (2, 2)),
+            CropPx::full((2, 2))
+        );
+    }
+
+    #[test]
+    fn deliver_scales_the_crop_and_stamps_the_pixels_used() {
+        let slot = Arc::new(FrameSlot::default());
+        let (shared, mut parts) = test_output();
+        shared.set_slot(Some(slot.clone()));
+        shared
+            .target
+            .store(pack(TileSize { w: 960, h: 540 }), Relaxed);
+        shared.crop.store(
+            pack_crop(CropRect::from_edges(0.25, 0.25, 0.75, 0.75)),
+            Relaxed,
+        );
+        shared.sharp.store(true, Relaxed);
+        let mut out = parts.output(&shared);
+        out.deliver((1920, 1080), (1, 1), |_, scale| {
+            assert_eq!(scale.tile, TileSize { w: 960, h: 540 });
+            assert_eq!(
+                scale.crop,
+                CropPx {
+                    x: 480,
+                    y: 270,
+                    w: 960,
+                    h: 540
+                }
+            );
+            assert!(scale.sharp);
+            Ok(())
+        })
+        .unwrap();
+        let f = slot.take().expect("frame in slot");
+        let (l, t, r, b) = f.crop.edges();
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(l, 0.25) && near(t, 0.25) && near(r, 0.75) && near(b, 0.75));
+    }
+
+    #[test]
+    fn crop_round_trips() {
+        let c = CropRect::from_edges(0.1, 0.2, 0.7, 0.9);
+        assert_eq!(unpack_crop(pack_crop(c)), c);
+        assert_eq!(unpack_crop(pack_crop(CropRect::FULL)), CropRect::FULL);
     }
 
     #[test]

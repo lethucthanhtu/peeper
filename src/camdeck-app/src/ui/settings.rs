@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
-use camdeck_config::model::{AccentPref, LanguagePref, ThemePref};
+use camdeck_config::model::{AccentPref, LanguagePref, SharperZoom, ThemePref};
 use camdeck_core::caps::{DecodeMode, EventKind};
 
 use super::folder_picker::{self, FolderPicker, PickSlot};
@@ -805,6 +805,23 @@ fn decode_controls(ui: &mut egui::Ui, current: DecodeMode, msgs: &mut Vec<Msg>) 
     }
 }
 
+/// The Sharper zoom row's segmented control (`Auto | Off`, ADR-0053).
+fn sharper_zoom_controls(ui: &mut egui::Ui, current: SharperZoom, msgs: &mut Vec<Msg>) {
+    let opts = [
+        (
+            SharperZoom::Auto,
+            None,
+            i18n::t(Key::SettingsSharperZoomAuto),
+        ),
+        (SharperZoom::Off, None, i18n::t(Key::SettingsSharperZoomOff)),
+    ];
+    if let Some(mode) =
+        theme::segmented_control(ui, "camdeck.settings.sharper_zoom", Some(current), &opts)
+    {
+        msgs.push(Msg::SetSharperZoom(mode));
+    }
+}
+
 /// The event kinds of Settings > Notifications, in their groups (ui-dna §3.7: grouped rows).
 /// Every [`EventKind::KNOWN`] kind and `Other` sits in exactly one group.
 pub(crate) fn notification_kind_groups() -> [(Key, Vec<EventKind>); 4] {
@@ -1219,6 +1236,23 @@ fn advanced_section(
             decode_w,
             |ui, _rev| {
                 decode_controls(ui, state.settings.decode, msgs);
+            },
+        );
+        theme::settings_divider(ui);
+        let sharp_w = theme::segmented_width(
+            ui,
+            &[
+                (None, i18n::t(Key::SettingsSharperZoomAuto)),
+                (None, i18n::t(Key::SettingsSharperZoomOff)),
+            ],
+        );
+        theme::settings_row_fit(
+            ui,
+            i18n::t(Key::SettingsSharperZoom),
+            Some(i18n::t(Key::SettingsSharperZoomTooltip)),
+            sharp_w,
+            |ui, _rev| {
+                sharper_zoom_controls(ui, state.settings.sharper_zoom, msgs);
             },
         );
         theme::settings_divider(ui);

@@ -928,7 +928,27 @@ selected tab shows grouped cards and toggles on the right.
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
 | | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
+| | **Sharper zoom** | **Auto** (default) or **Off**. "Sharpens a zoomed-in camera. Off uses the plain picture and the least CPU." See [Sharper zoom](#sharper-zoom). |
 | | **Data folder** | Shows where Peeper keeps its data. |
+
+### Sharper zoom
+
+When you zoom into a camera picture (scroll or pinch on a tile) past about 1.25x, Peeper
+makes the zoomed picture sharper. With **Sharper zoom** on **Auto**:
+
+- Peeper decodes only the zoomed part of the camera picture at the tile size, so you see the
+  camera's own detail instead of an enlarged small picture. The sharper picture follows about
+  0.15 s after you stop zooming or panning.
+- The tile you work with (fullscreen, or the tile you last zoomed) uses a finer scaling
+  filter. If the PC falls behind, Peeper drops back to the plain filter for a few seconds.
+- A zoomed tile is drawn with a light sharpening filter.
+
+If **Local detection** is on for a camera, Peeper still decodes that camera's whole picture,
+because detection must see all of it. Only the sharpening filter applies to its zoomed tile.
+Recordings and snapshots always keep the whole picture.
+
+An unzoomed tile costs nothing extra. Choose **Off** to use the plain picture and the least
+CPU.
 
 A folder you enter or pick must be a full path such as `E:\Peeper`. Peeper rejects relative
 paths ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").

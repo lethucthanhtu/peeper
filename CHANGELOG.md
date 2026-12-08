@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Camera areas (**Settings > Areas**, ADR-0060): group cameras by physical place (such as Garden or Front yard) with an ordered camera list per area. Each camera belongs to at most one area, and linked LAN and cloud twin cameras count as one canonical camera. Saved in `config.toml` under `[[areas]]` with backwards-compatible loading for existing configs.
 - Name-based area suggestions: **Settings > Areas** suggests areas when two or more unassigned cameras share leading name words (for example `Garden 1` and `Garden 2` → `Garden`, with full Vietnamese diacritic support and no network scan or image comparison). Each suggestion can be accepted in one click or ignored for the session.
 
+### Added
+- Sharper digital zoom (ADR-0053). Zooming into a tile past 1.25x now decodes only the zoomed part of the camera picture at tile size, so the camera's own detail shows instead of an enlarged small picture. The focused tile scales with Lanczos while the CPU keeps up, and zoomed tiles are drawn with a Lanczos plus CAS sharpening shader. **Settings > Advanced > Sharper zoom** (Auto by default, or Off) turns it off. Cameras with local detection keep decoding the whole picture and get only the sharpening shader. Unzoomed tiles, recordings and snapshots are unchanged.
+
 ## [0.5.14] - 2026-12-07
 
 ### Added
