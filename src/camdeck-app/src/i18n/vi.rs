@@ -1511,6 +1511,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzFailedOther => "Lệnh xoay trên {camera} không thành công. Hãy thử lại sau giây lát.",
         Key::PtzNotResponding => "Không phản hồi. Thử lại",
         Key::PtzNotRespondingHint => "Camera chưa nhận lệnh vừa rồi. Bấm để gửi lại.",
+        Key::PtzPresetDeletedUndoable => "Đã xóa {preset}. Bấm Hoàn tác để lấy lại tên và vùng phát hiện.",
+        Key::PtzPresetUndo => "Hoàn tác",
         // --- lane 2: add camera and import ---
         Key::ImportSkipNoSerial => "Danh sách Studio không có số sê-ri nên không ghép được với camera trong mạng.",
         Key::ImportSkipNoAddress => "Chưa có địa chỉ: không thấy trong mạng và bạn chưa nhập.",

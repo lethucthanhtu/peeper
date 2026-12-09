@@ -17,6 +17,8 @@ use crate::i18n::{self, Key};
 use crate::preset_thumbs::PresetThumbCache;
 use crate::state::{AppState, Msg};
 use crate::ui::theme::{self, radius, size, space, text};
+use crate::ui::toast::{Notice, ToastKind};
+use crate::ui::toast_action::ToastAction;
 
 /// Widest the card grows, in points.
 const CARD_W: f32 = 320.0;
@@ -90,6 +92,27 @@ pub(super) fn delete(
         device: device.clone(),
         preset,
     }
+}
+
+/// Raises the Undo toast once the camera confirmed a delete that left a name or area to put back.
+pub(super) fn announce_undo(
+    ctx: &egui::Context,
+    state: &AppState,
+    device: &DeviceId,
+) -> Option<Msg> {
+    let name = state.preset_undo.due(device)?;
+    Notice::new(
+        ToastKind::Success,
+        i18n::t(Key::PtzPresetDeletedUndoable).replace("{preset}", name),
+    )
+    .with_action(
+        i18n::t(Key::PtzPresetUndo),
+        ToastAction::UndoDeletePreset {
+            device: device.clone(),
+        },
+    )
+    .send(ctx);
+    Some(Msg::PresetUndoAnnounced(device.clone()))
 }
 
 /// Draws the open question in the bottom-left corner of the tile, above the Presets button.
@@ -295,6 +318,30 @@ mod tests {
         assert!(c.schedules[0].starts_with("07:00"), "{:?}", c.schedules);
         assert!(c.schedules[1].starts_with("18:00"), "{:?}", c.schedules);
         assert!(c.focus_cancel);
+    }
+
+    #[test]
+    fn a_confirmed_delete_raises_the_undo_toast_once() {
+        let mut st = state(1);
+        st.settings
+            .preset_names
+            .entry(cam().as_str().to_owned())
+            .or_default()
+            .insert("2".to_owned(), "Yard".to_owned());
+        let ctx = egui::Context::default();
+        assert!(announce_undo(&ctx, &st, &cam()).is_none());
+        crate::state::update(
+            &mut st,
+            Msg::PresetDeleted {
+                device: cam(),
+                preset: PresetId::new("2"),
+                list: None,
+            },
+        );
+        let msg = announce_undo(&ctx, &st, &cam()).expect("toast raised");
+        assert!(matches!(&msg, Msg::PresetUndoAnnounced(d) if *d == cam()));
+        crate::state::update(&mut st, msg);
+        assert!(announce_undo(&ctx, &st, &cam()).is_none());
     }
 
     #[test]

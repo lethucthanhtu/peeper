@@ -28,6 +28,8 @@ pub enum ToastAction {
     RetryPtz { device: DeviceId },
     /// Shows the folder of a file that was just saved (UX-45, lane 2). `path` is the file.
     OpenFolder { path: PathBuf },
+    /// Puts back the name and area of the preset just deleted (UX-05, `ui::ptz`).
+    UndoDeletePreset { device: DeviceId },
 }
 
 /// Turns a pressed toast button into the messages that carry it out.
@@ -40,6 +42,7 @@ pub fn handle(action: ToastAction) -> Vec<Msg> {
         }],
         ToastAction::RetryPtz { device } => vec![Msg::RetryPtz(device)],
         ToastAction::OpenFolder { path } => vec![Msg::OpenFolderOf(path)],
+        ToastAction::UndoDeletePreset { device } => vec![Msg::UndoDeletePreset(device)],
     }
 }
 
@@ -68,6 +71,16 @@ mod tests {
             msgs.as_slice(),
             [Msg::AssignTile { page: 1, slot: 2, device: Some(d) }] if *d == DeviceId::lan("cam-1")
         ));
+    }
+
+    #[test]
+    fn undo_delete_preset_asks_to_put_the_preset_back() {
+        let msgs = handle(ToastAction::UndoDeletePreset {
+            device: DeviceId::lan("cam-1"),
+        });
+        assert!(
+            matches!(msgs.as_slice(), [Msg::UndoDeletePreset(d)] if *d == DeviceId::lan("cam-1"))
+        );
     }
 
     #[test]
@@ -194,10 +207,17 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            actions.extend(frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events).0.actions);
+            actions.extend(
+                frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events)
+                    .0
+                    .actions,
+            );
         }
         assert_eq!(actions, [restore()]);
-        assert!(host.queue().is_empty(), "pressing the button closes the toast");
+        assert!(
+            host.queue().is_empty(),
+            "pressing the button closes the toast"
+        );
     }
 
     #[test]
@@ -214,7 +234,11 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            actions.extend(frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events).0.actions);
+            actions.extend(
+                frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events)
+                    .0
+                    .actions,
+            );
         }
         assert_eq!(actions, [restore()]);
     }

@@ -1380,6 +1380,8 @@ define_keys! {
     PtzFailedOther,
     PtzNotResponding,
     PtzNotRespondingHint,
+    PtzPresetDeletedUndoable,
+    PtzPresetUndo,
     // --- lane 2: add camera and import ---
     ImportSkipNoSerial,
     ImportSkipNoAddress,

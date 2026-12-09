@@ -894,6 +894,8 @@ pub enum Msg {
     RetryPtz(DeviceId),
     /// Puts back the name and area of the preset deleted last on the camera (UX-05).
     UndoDeletePreset(DeviceId),
+    /// The tile showed the Undo toast for the camera's last deleted preset.
+    PresetUndoAnnounced(DeviceId),
     /// Saves (`Some`) or removes (`None`) the local detection area of a camera's preset.
     SetPresetArea {
         device: DeviceId,
@@ -4505,6 +4507,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::PtzFailureAnnounced(device) => crate::ptz_failure::announced(state, &device),
         Msg::RetryPtz(device) => crate::ptz_failure::retry(state, device),
         Msg::UndoDeletePreset(device) => crate::preset_undo::undo(state, &device),
+        Msg::PresetUndoAnnounced(device) => crate::preset_undo::announced(state, &device),
         Msg::SetPresetArea {
             device,
             preset,

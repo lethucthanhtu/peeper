@@ -1533,6 +1533,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzFailedOther => "The move on {camera} failed. Try again in a moment.",
         Key::PtzNotResponding => "Not responding. Retry",
         Key::PtzNotRespondingHint => "The camera did not take the last move. Click to send it again.",
+        Key::PtzPresetDeletedUndoable => "Deleted {preset}. Undo puts back its name and detection area.",
+        Key::PtzPresetUndo => "Undo",
         // --- lane 2: add camera and import ---
         Key::ImportSkipNoSerial => "No serial number in the Studio list, so it cannot be matched to a camera on your network.",
         Key::ImportSkipNoAddress => "No address: not found on your network and none typed.",

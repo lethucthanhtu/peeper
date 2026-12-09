@@ -318,6 +318,7 @@ pub fn show(
     // Set when a widget of the chrome holds the keyboard focus this frame.
     let mut focus_in = false;
     msgs.extend(failure::show(ui, state, id, rect));
+    msgs.extend(preset_delete::announce_undo(&ctx, state, id));
 
     if mem.point_mode
         && let Some(vrect) = tile.video_rect

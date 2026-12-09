@@ -17,11 +17,22 @@ struct Held {
     preset: PresetId,
     name: Option<String>,
     area: Option<PresetArea>,
+    /// The tile showed the Undo toast for this delete.
+    told: bool,
 }
 
 /// The last deleted preset of each camera.
 #[derive(Clone, Debug, Default)]
 pub struct PresetUndo(HashMap<DeviceId, Held>);
+
+impl PresetUndo {
+    /// What to call the held preset in the Undo toast, while that toast was not shown yet: its
+    /// stored name, or its number.
+    pub fn due(&self, device: &DeviceId) -> Option<&str> {
+        let held = self.0.get(device).filter(|h| !h.told)?;
+        Some(held.name.as_deref().unwrap_or(held.preset.as_str()))
+    }
+}
 
 /// [`Msg::PresetDeleted`](crate::state::Msg::PresetDeleted), before the name and area are cleared:
 /// keeps them. Deleting another preset replaces the held one; a preset with nothing stored leaves
@@ -31,6 +42,7 @@ pub(crate) fn hold(state: &mut AppState, device: &DeviceId, preset: &PresetId) {
         preset: preset.clone(),
         name: stored(&state.settings.preset_names, device, preset),
         area: stored(&state.settings.preset_areas, device, preset),
+        told: false,
     };
     if held.name.is_none() && held.area.is_none() {
         state.preset_undo.0.remove(device);
@@ -46,6 +58,15 @@ fn stored<V: Clone>(
     preset: &PresetId,
 ) -> Option<V> {
     map.get(device.as_str())?.get(preset.as_str()).cloned()
+}
+
+/// [`Msg::PresetUndoAnnounced`](crate::state::Msg::PresetUndoAnnounced): the Undo toast is shown,
+/// so it is not raised again. The delete stays undoable.
+pub(crate) fn announced(state: &mut AppState, device: &DeviceId) -> Vec<Effect> {
+    if let Some(held) = state.preset_undo.0.get_mut(device) {
+        held.told = true;
+    }
+    Vec::new()
 }
 
 /// [`Msg::UndoDeletePreset`](crate::state::Msg::UndoDeletePreset): puts back the name and area of
@@ -158,6 +179,17 @@ mod tests {
             area(),
             "the area comes back too"
         );
+    }
+
+    #[test]
+    fn a_delete_is_due_for_its_toast_once_under_its_name() {
+        let mut st = state();
+        name_and_area(&mut st, "1");
+        delete(&mut st, "1");
+        assert_eq!(st.preset_undo.due(&cam()), Some("Door"));
+        update(&mut st, Msg::PresetUndoAnnounced(cam()));
+        assert_eq!(st.preset_undo.due(&cam()), None);
+        assert!(!update(&mut st, Msg::UndoDeletePreset(cam())).is_empty());
     }
 
     #[test]
