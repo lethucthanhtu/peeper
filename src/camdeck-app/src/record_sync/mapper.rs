@@ -193,9 +193,6 @@ impl CameraPayload {
         c.preset = self.preset;
         c.group = self.group;
         if let Some(a) = self.address {
-            if local.is_some_and(|l| !a.same_target(l)) {
-                c.needs_secret = true;
-            }
             c.host = a.host;
             c.rtsp_port = a.rtsp_port;
             c.onvif_port = a.onvif_port;
@@ -203,8 +200,23 @@ impl CameraPayload {
             c.main_path = a.main_path;
             c.sub_path = a.sub_path;
         }
+        // A camera that now reaches another login must not reuse the password of the old one.
+        if local.is_some_and(|l| !same_login(l, &c)) {
+            c.needs_secret = true;
+        }
         c
     }
+}
+
+/// Whether `a` and `b` reach one login: provider, preset, host, ports and user name. A stored
+/// password is only good for the login it was typed for.
+pub(super) fn same_login(a: &CameraConfig, b: &CameraConfig) -> bool {
+    a.provider == b.provider
+        && a.preset == b.preset
+        && a.host == b.host
+        && a.rtsp_port == b.rtsp_port
+        && a.onvif_port == b.onvif_port
+        && a.username == b.username
 }
 
 impl Address {
@@ -224,14 +236,6 @@ impl Address {
             self.main_path.as_deref().unwrap_or(""),
             self.sub_path.as_deref().unwrap_or(""),
         )
-    }
-
-    /// Whether this address reaches `c` as the same login: host, ports and user name.
-    fn same_target(&self, c: &CameraConfig) -> bool {
-        self.host == c.host
-            && self.rtsp_port == c.rtsp_port
-            && self.onvif_port == c.onvif_port
-            && self.username == c.username
     }
 }
 

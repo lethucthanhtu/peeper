@@ -202,3 +202,38 @@ fn a_pulled_new_host_forgets_the_password_before_the_camera_reopens() {
         "a rename keeps the password"
     );
 }
+
+/// Pulls `remote` into a state holding `local` and says whether the old password is dropped.
+fn forgets(local: &Config, remote: &Config) -> bool {
+    let mut st = syncing(local);
+    let fx = update(&mut st, Msg::SyncPulled(Ok(changes_to(remote))));
+    fx.iter()
+        .any(|e| matches!(e, Effect::ForgetLanSecret(d) if d.as_str() == "lan:aa"))
+}
+
+#[test]
+fn a_new_preset_forgets_the_password_too() {
+    let mut local = Config::default();
+    local.camera.push(cam("lan:aa", "Front door"));
+    let mut remote = local.clone();
+    remote.camera[0].preset = PresetKey::new("hikvision");
+    assert!(forgets(&local, &remote));
+}
+
+#[test]
+fn a_camera_still_asking_for_its_password_forgets_the_old_one_on_every_move() {
+    // The first move left `needs_secret` set (and its delete may have failed); a second move
+    // must not trust that the stored password is already gone.
+    let mut local = Config::default();
+    local.camera.push(cam("lan:aa", "Front door"));
+    local.camera[0].needs_secret = true;
+    let mut remote = local.clone();
+    remote.camera[0].host = "198.51.100.7".into();
+    assert!(forgets(&local, &remote));
+    let mut remote = local.clone();
+    remote.camera[0].preset = PresetKey::new("hikvision");
+    assert!(forgets(&local, &remote));
+    let mut renamed = local.clone();
+    renamed.camera[0].name = "Gate".into();
+    assert!(!forgets(&local, &renamed), "a rename moves nothing");
+}

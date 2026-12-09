@@ -385,7 +385,29 @@ fn a_new_target_asks_for_the_password_again() {
     assert!(moved(|c| c.onvif_port = 8080).needs_secret);
     assert!(moved(|c| c.username = Some("admin".to_owned())).needs_secret);
     assert!(
+        moved(|c| c.preset = PresetKey::new("hikvision")).needs_secret,
+        "another preset opens another stream"
+    );
+    assert!(
+        moved(|c| c.provider = ProviderId::new("bridge:ezviz")).needs_secret,
+        "another provider is another target"
+    );
+    assert!(
         !moved(|c| c.main_path = Some("/live".to_owned())).needs_secret,
         "a new stream path on the same camera keeps the password"
     );
+}
+
+#[test]
+fn a_new_provider_or_preset_asks_again_even_without_an_address() {
+    let local = cam("lan:aa", "192.0.2.10");
+    let moved = |f: fn(&mut CameraPayload)| {
+        let mut p = CameraPayload::of(&local);
+        p.address = None;
+        f(&mut p);
+        p.into_camera(&local.id, Some(&local))
+    };
+    assert!(moved(|p| p.preset = PresetKey::new("hikvision")).needs_secret);
+    assert!(moved(|p| p.provider = ProviderId::new("bridge:ezviz")).needs_secret);
+    assert!(!moved(|p| p.name = "Gate".to_owned()).needs_secret);
 }

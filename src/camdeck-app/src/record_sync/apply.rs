@@ -101,7 +101,8 @@ fn apply_changes(state: &mut AppState, changes: &[Change]) -> Vec<Effect> {
             None => fx.extend(update(state, Msg::AddCamera(cam.clone()))),
             Some(old) if old == cam => {}
             Some(old) => {
-                if cam.needs_secret && !old.needs_secret && cam.provider.is_lan() {
+                if old.provider.is_lan() && !mapper::same_login(old, cam) {
+                    // The old password was typed for the old login, whatever the flags say now.
                     // Before the save and the restart below, so the tile never sends it.
                     fx.push(Effect::ForgetLanSecret(cam.id.clone()));
                 }

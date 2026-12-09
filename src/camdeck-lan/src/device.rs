@@ -11,7 +11,7 @@ use camdeck_core::caps::{
 };
 use camdeck_core::error::Error;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetId, PresetKey, SessionId};
-use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore};
+use camdeck_core::secret::{AuthSecret, RtspAuth, SecretError, SecretStore, SecretString};
 use camdeck_core::source::{RtspUrl, SourceDescriptor};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
@@ -64,7 +64,8 @@ struct Inner {
     conn: Mutex<Conn>,
     caps: Mutex<Capabilities>,
     info: Mutex<DeviceInfo>,
-    needs_secret: AtomicBool,
+    /// Shared with the ONVIF secret source, which must not read the store while it is set.
+    needs_secret: Arc<AtomicBool>,
     /// The last probe could not tell whether the camera has PTZ.
     ptz_probe_failed: AtomicBool,
     /// An ONVIF PTZ command was rejected by the camera this session.
@@ -93,7 +94,8 @@ impl LanDevice {
             secret: None,
             ..spec
         };
-        let conn = connect(uuid, spec, &store)?;
+        let needs_secret = Arc::new(AtomicBool::new(false));
+        let conn = connect(uuid, spec, &store, &needs_secret)?;
         let inner = Inner {
             id: DeviceId::lan(uuid),
             uuid: uuid.to_owned(),
@@ -101,7 +103,7 @@ impl LanDevice {
             info: Mutex::new(default_info(&conn.spec)),
             conn: Mutex::new(conn),
             store,
-            needs_secret: AtomicBool::new(false),
+            needs_secret,
             ptz_probe_failed: AtomicBool::new(false),
             ptz_runtime_failed: AtomicBool::new(false),
             ptz: OnceLock::new(),
@@ -158,7 +160,12 @@ impl LanDevice {
             secret: None,
             ..spec
         };
-        let conn = connect(&self.inner.uuid, spec, &self.inner.store)?;
+        let conn = connect(
+            &self.inner.uuid,
+            spec,
+            &self.inner.store,
+            &self.inner.needs_secret,
+        )?;
         *lock(&self.inner.caps) = default_caps(&conn.spec);
         *lock(&self.inner.info) = default_info(&conn.spec);
         *lock(&self.inner.conn) = conn;
@@ -416,14 +423,19 @@ impl LanDevice {
             .filter(|u| !u.is_empty())
             .or(found.user)
             .or_else(|| preset.default_user.clone());
+        // While a new password is asked for, the stored one belongs to an old target: the stream
+        // must not name it. An empty session secret opens as "no password" (and an ephemeral
+        // secret typed by the user still overrides it).
+        let secret = if self.needs_secret() {
+            AuthSecret::Ephemeral(SecretString::from(String::new()))
+        } else {
+            AuthSecret::Ref(self.credential_ref())
+        };
         Ok(StreamSession {
             id: SessionId::new(uuid::Uuid::new_v4().to_string()),
             source: SourceDescriptor::Rtsp {
                 url: found.url,
-                auth: Some(RtspAuth {
-                    username,
-                    secret: AuthSecret::Ref(self.credential_ref()),
-                }),
+                auth: Some(RtspAuth { username, secret }),
                 codec_hint: found.codec,
                 quirks: preset.quirks,
                 expires_at: None,
@@ -474,27 +486,46 @@ struct OnvifStream {
     codec: Option<Codec>,
 }
 
-/// Builds the ONVIF client of a spec. The secret is read from the store per call.
-fn connect(uuid: &str, spec: DeviceSpec, store: &Arc<dyn SecretStore>) -> Result<Conn, Error> {
-    let host = check_host(&spec.host)?;
-    let user = spec
-        .username
-        .clone()
-        .filter(|u| !u.is_empty())
-        .or_else(|| preset_of(&spec.preset).and_then(|p| p.default_user.clone()));
+/// Reads the stored password of a camera for the ONVIF client, per call. While `locked` is set
+/// the stored password belongs to an old target, so it reads as missing.
+fn stored_secret(
+    store: &Arc<dyn SecretStore>,
+    cref: CredentialRef,
+    locked: &Arc<AtomicBool>,
+) -> SecretSource {
     let store = store.clone();
-    let cref = CredentialRef::lan(uuid);
-    let secret: SecretSource = Arc::new(move || {
+    let locked = locked.clone();
+    Arc::new(move || {
         let store = store.clone();
         let cref = cref.clone();
+        let locked = locked.clone();
         Box::pin(async move {
+            if locked.load(Ordering::Acquire) {
+                return Err(SecretError::NotFound);
+            }
             tokio::task::spawn_blocking(move || store.get(&cref))
                 .await
                 .unwrap_or_else(|_| {
                     Err(SecretError::Unavailable("secret store task failed".into()))
                 })
         })
-    });
+    })
+}
+
+/// Builds the ONVIF client of a spec. The secret is read from the store per call.
+fn connect(
+    uuid: &str,
+    spec: DeviceSpec,
+    store: &Arc<dyn SecretStore>,
+    locked: &Arc<AtomicBool>,
+) -> Result<Conn, Error> {
+    let host = check_host(&spec.host)?;
+    let user = spec
+        .username
+        .clone()
+        .filter(|u| !u.is_empty())
+        .or_else(|| preset_of(&spec.preset).and_then(|p| p.default_user.clone()));
+    let secret = stored_secret(store, CredentialRef::lan(uuid), locked);
     let client = Url::parse(&format!(
         "http://{host}:{}/onvif/device_service",
         spec.onvif_port
@@ -708,7 +739,19 @@ impl Snapshot for LanDevice {
 
 #[cfg(test)]
 mod tests {
-    use super::{analytics_token, audio_caps, check_host};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use camdeck_core::caps::StreamId;
+    use camdeck_core::ids::{CredentialRef, PresetKey};
+    use camdeck_core::secret::{
+        AuthSecret, InMemorySecretStore, SecretError, SecretStore, SecretString,
+    };
+    use camdeck_core::source::SourceDescriptor;
+    use camdeck_core::traits::{Device, DeviceSpec};
+    use secrecy::ExposeSecret;
+
+    use super::{LanDevice, analytics_token, audio_caps, check_host, stored_secret};
     use crate::onvif::parse::Profile;
 
     fn profile(has_audio: bool) -> Profile {
@@ -750,5 +793,64 @@ mod tests {
         for bad in ["", "a@b", "a/b", "a?b", "a#b", "a b"] {
             assert!(check_host(bad).is_err(), "{bad}");
         }
+    }
+
+    fn spec() -> DeviceSpec {
+        DeviceSpec {
+            name: "Test".into(),
+            host: "192.0.2.10".into(),
+            rtsp_port: 554,
+            onvif_port: 80,
+            username: Some("admin".into()),
+            preset: PresetKey::new("ezviz-h8c"),
+            // An explicit path keeps `open_stream` off the network.
+            main_path: Some("/live".into()),
+            sub_path: None,
+            secret: None,
+        }
+    }
+
+    fn device_with_secret() -> (LanDevice, Arc<InMemorySecretStore>) {
+        let store = Arc::new(InMemorySecretStore::new());
+        let dev = LanDevice::new("u1", spec(), store.clone()).expect("device");
+        store
+            .set(&dev.credential_ref(), &SecretString::from("OLD-FAKE"))
+            .expect("set");
+        (dev, store)
+    }
+
+    async fn rtsp_secret(dev: &LanDevice) -> AuthSecret {
+        let session = dev.open_stream(StreamId::Main).await.expect("session");
+        match session.source {
+            SourceDescriptor::Rtsp { auth, .. } => auth.expect("auth").secret,
+            other => panic!("not RTSP: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_does_not_name_the_stored_password_while_a_new_one_is_asked_for() {
+        let (dev, _store) = device_with_secret();
+        assert!(matches!(rtsp_secret(&dev).await, AuthSecret::Ref(_)));
+        dev.set_needs_secret(true);
+        match rtsp_secret(&dev).await {
+            AuthSecret::Ephemeral(s) => assert!(s.expose_secret().is_empty()),
+            AuthSecret::Ref(r) => panic!("the stored password is named: {r:?}"),
+        }
+        dev.set_needs_secret(false);
+        assert!(matches!(rtsp_secret(&dev).await, AuthSecret::Ref(_)));
+    }
+
+    #[tokio::test]
+    async fn the_onvif_client_does_not_read_the_stored_password_while_one_is_asked_for() {
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let cref = CredentialRef::lan("u1");
+        store
+            .set(&cref, &SecretString::from("OLD-FAKE"))
+            .expect("set");
+        let locked = Arc::new(AtomicBool::new(false));
+        let source = stored_secret(&store, cref, &locked);
+        assert_eq!(source().await.expect("read").expose_secret(), "OLD-FAKE");
+        locked.store(true, Ordering::Release);
+        assert_eq!(source().await.err(), Some(SecretError::NotFound));
     }
 }

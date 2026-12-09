@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use camdeck_core::ids::DeviceId;
+use camdeck_core::secret::SecretStore;
+use camdeck_lan::provider::LanProvider;
 
 use super::Runtime;
 use crate::record_sync::apply::Pulled;
@@ -70,8 +72,20 @@ pub(super) fn forget(rt: &Runtime) {
 /// Deletes the stored password of LAN camera `id` now, on this thread: the save and tile restart
 /// that follow must not find it.
 pub(super) fn forget_lan_secret(rt: &Runtime, id: &DeviceId) {
-    if crate::ui::add_camera::clear_secret(id, &*rt.store).is_err() {
-        tracing::warn!("could not delete a camera password after its address changed");
+    forget_secret(&*rt.store, &rt.lan, id);
+}
+
+/// Deletes the stored password of `id`. When the store refuses, the old password is still there,
+/// so the live device is told at once that it belongs to an old target and must not be used:
+/// it opens no stream with it and the ONVIF client does not read it. The saved camera already
+/// asks for a new password, which replaces the old one.
+fn forget_secret(store: &dyn SecretStore, lan: &LanProvider, id: &DeviceId) {
+    if crate::ui::add_camera::clear_secret(id, store).is_ok() {
+        return;
+    }
+    tracing::warn!("could not delete a camera password after its address changed");
+    if let Some(device) = lan.device(id) {
+        device.set_needs_secret(true);
     }
 }
 
@@ -109,5 +123,60 @@ impl Runtime {
     /// Whether an automatic round is planned, so the timer ticks.
     pub fn set_sync_planned(&self, planned: bool) {
         self.sync_planned.store(planned, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use camdeck_core::ids::{CredentialRef, PresetKey};
+    use camdeck_core::secret::{InMemorySecretStore, SecretError, SecretString};
+    use camdeck_core::traits::DeviceSpec;
+    use camdeck_lan::provider::LanDeviceConfig;
+
+    use super::*;
+
+    fn provider_with_a_password(store: &Arc<InMemorySecretStore>) -> (LanProvider, DeviceId) {
+        let id = DeviceId::new("lan:aa");
+        store
+            .set(&CredentialRef::lan("aa"), &SecretString::from("OLD-FAKE"))
+            .expect("store the old password");
+        let lan = LanProvider::new(store.clone(), None);
+        lan.load([LanDeviceConfig {
+            id: id.clone(),
+            spec: DeviceSpec {
+                name: "Front door".into(),
+                host: "192.0.2.10".into(),
+                rtsp_port: 554,
+                onvif_port: 80,
+                username: Some("viewer".into()),
+                preset: PresetKey::new("generic"),
+                main_path: None,
+                sub_path: None,
+                secret: None,
+            },
+            needs_secret: false,
+        }]);
+        (lan, id)
+    }
+
+    #[test]
+    fn a_forgotten_password_is_gone_from_the_store() {
+        let store = Arc::new(InMemorySecretStore::new());
+        let (lan, id) = provider_with_a_password(&store);
+        forget_secret(&*store, &lan, &id);
+        assert_eq!(
+            store.get(&CredentialRef::lan("aa")).err(),
+            Some(SecretError::NotFound)
+        );
+    }
+
+    #[test]
+    fn a_failed_delete_stops_the_device_using_the_old_password() {
+        let store = Arc::new(InMemorySecretStore::new());
+        let (lan, id) = provider_with_a_password(&store);
+        store.set_unavailable(true);
+        forget_secret(&*store, &lan, &id);
+        let device = lan.device(&id).expect("device");
+        assert!(device.needs_secret(), "the old password must not be used");
     }
 }
