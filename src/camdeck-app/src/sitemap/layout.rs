@@ -9,7 +9,7 @@ use camdeck_sitemap::build::Confirmed;
 use camdeck_sitemap::build::Question;
 use camdeck_sitemap::model::{Origin, OwnerEdit, SiteFile};
 use camdeck_sitemap::pose::CameraPose;
-use camdeck_sitemap::{View, ViewKey};
+use camdeck_sitemap::{CameraKey, View, ViewKey};
 
 use super::analysis::CameraAnalysis;
 use super::default_estimate;
@@ -111,17 +111,25 @@ fn pose_of(a: &CameraAnalysis, placement: Option<Placement>, index: usize) -> Ca
 fn apply_confirmed(site: &mut SiteFile, c: &Confirmed) {
     match &c.question {
         Question::CameraHeight { cam, .. } => {
-            let Some(edit) = clean_edit(OwnerEdit::CameraHeight(c.value_m)) else {
-                return;
-            };
-            for view in views_of(site, cam) {
-                site.set_edit(view, edit);
-            }
+            set_camera_edit(site, cam, OwnerEdit::CameraHeight(c.value))
+        }
+        Question::CameraHeading { cam, .. } => {
+            set_camera_edit(site, cam, OwnerEdit::CameraYaw(c.value))
         }
         Question::KnownDistance { a, b, .. } => {
-            if let Some((view, edit)) = distance_edit(site, a, b, c.value_m) {
+            if let Some((view, edit)) = distance_edit(site, a, b, c.value) {
                 site.set_edit(view, edit);
             }
         }
+    }
+}
+
+/// Sets `edit` on every view of `cam`, once it is cleaned.
+fn set_camera_edit(site: &mut SiteFile, cam: &CameraKey, edit: OwnerEdit) {
+    let Some(edit) = clean_edit(edit) else {
+        return;
+    };
+    for view in views_of(site, cam) {
+        site.set_edit(view, edit);
     }
 }

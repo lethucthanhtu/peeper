@@ -1565,6 +1565,7 @@ define_keys! {
     SmBlindNameA11y,
     SmQuestionHeight,
     SmQuestionDistance,
+    SmQuestionHeading,
     SmYes,
     SmItsValue,
     SmValueA11y,

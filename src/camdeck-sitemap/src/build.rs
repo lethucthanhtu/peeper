@@ -14,7 +14,7 @@ mod question;
 mod tests;
 
 pub use flow::update;
-pub use question::{Answer, Question, QuestionInputs, pick_question};
+pub use question::{Answer, Question, QuestionInputs, pick_question, wrap_deg};
 
 /// Main-stream stills grabbed per camera.
 pub const STILLS_PER_CAMERA: u8 = 5;
@@ -94,8 +94,8 @@ pub enum BuildMsg {
 pub struct Confirmed {
     /// The question that was answered.
     pub question: Question,
-    /// The confirmed or typed value, metres.
-    pub value_m: f32,
+    /// The confirmed or typed value: metres, or degrees for a heading.
+    pub value: f32,
 }
 
 /// Work for the app to do. None of these moves a camera.

@@ -1774,6 +1774,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmBlindNameA11y => "Name for blind spot {n}",
         Key::SmQuestionHeight => "One question: is {camera} about {guess} m above the ground?",
         Key::SmQuestionDistance => "One question: are {a} and {b} about {guess} m apart?",
+        Key::SmQuestionHeading => {
+            "One question: which way does {camera} look? Turn the arrow on the map to match its picture."
+        }
         Key::SmYes => "Yes",
         Key::SmItsValue => "It's ___ m",
         Key::SmValueA11y => "Value in metres",

@@ -1750,6 +1750,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Một câu hỏi: {camera} có cao khoảng {guess} m so với mặt đất không?"
         }
         Key::SmQuestionDistance => "Một câu hỏi: {a} và {b} có cách nhau khoảng {guess} m không?",
+        Key::SmQuestionHeading => {
+            "Một câu hỏi: {camera} nhìn về hướng nào? Xoay mũi tên trên bản đồ cho khớp với hình của camera."
+        }
         Key::SmYes => "Đúng",
         Key::SmItsValue => "Là ___ m",
         Key::SmValueA11y => "Giá trị tính bằng mét",

@@ -8,8 +8,9 @@ use crate::key::CameraKey;
 use crate::pose::CameraPose;
 
 impl SiteFile {
-    /// Heights of every camera and distances between every pair of cameras, each as an estimate
-    /// (a camera with several views is represented by its first view).
+    /// Heights of every camera, distances between every pair of cameras and the headings that
+    /// are only guessed, each as an estimate (a camera with several views is represented by its
+    /// first view).
     pub fn question_inputs(&self) -> QuestionInputs {
         let mut cams: Vec<(&CameraKey, &CameraPose)> = Vec::new();
         for (view, pose) in &self.cameras {
@@ -27,7 +28,11 @@ impl SiteFile {
                 distances.push(((*a).clone(), (*b).clone(), distance(&pa.xy, &pb.xy)));
             }
         }
-        QuestionInputs { heights, distances }
+        QuestionInputs {
+            heights,
+            distances,
+            headings: self.guessed_headings(),
+        }
     }
 }
 

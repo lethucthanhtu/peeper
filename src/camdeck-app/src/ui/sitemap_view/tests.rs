@@ -522,7 +522,7 @@ fn question_guess_is_what_yes_confirms() {
         cam: key(0),
         guess_m: 3.0,
     };
-    assert_eq!(q.guess_m(), 3.0);
+    assert_eq!(q.guess(), 3.0);
 }
 
 #[test]

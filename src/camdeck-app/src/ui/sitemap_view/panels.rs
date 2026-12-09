@@ -189,7 +189,7 @@ fn question(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, q: &Question, msgs
                     mem.typing_value = !mem.typing_value;
                     mem.focus_value = mem.typing_value;
                     if mem.typing_value && mem.value.is_empty() {
-                        mem.value = words::num(q.guess_m());
+                        mem.value = words::num(q.guess());
                     }
                 }
                 if button(ui, ButtonKind::Ghost, i18n::t(Key::Skip)).clicked() {
