@@ -6919,11 +6919,12 @@ mod tests {
 
         live(&id, &mut st, StateKind::Live);
         let fx = update(&mut st, Msg::ToggleRecord(id.clone()));
-        // No recording folder set: it falls back to the snapshot folder.
-        let snap = st.snapshot_dir();
+        // No recording folder set: it records into the default recordings folder (UX-45).
+        let rec = st.settings.recordings_default.clone();
+        assert_ne!(rec, st.snapshot_dir());
         assert!(matches!(
             fx.as_slice(),
-            [Effect::StartRecording(d, name, dir)] if d == &id && name == "Front" && dir == &snap
+            [Effect::StartRecording(d, name, dir)] if d == &id && name == "Front" && dir == &rec
         ));
         assert!(
             st.recordings.is_empty(),
