@@ -10,7 +10,9 @@
 //! - `canvas` maps metres to pixels and paints the ground, the cones and the stories;
 //! - `markers` has the cameras and the blind spots you can focus, click and drag;
 //! - `panels` has the empty, building and failed states and the side panel;
-//! - `edit` has the text fields that change a camera or name a blind spot.
+//! - `edit` has the text fields that change a camera or name a blind spot;
+//! - `facing` has the "which way does it look?" card and the heading field, `turn` the arrow on
+//!   the map that answers it, and `bearing` the maths they share.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -27,10 +29,13 @@ use crate::story::site::Site;
 use crate::ui::detect_overlay::DetectUi;
 use crate::ui::theme::{self, space};
 
+mod bearing;
 mod canvas;
 mod edit;
+mod facing;
 mod markers;
 mod panels;
+mod turn;
 mod words;
 
 #[cfg(test)]
@@ -70,6 +75,10 @@ pub struct ViewState {
     dist: String,
     /// Blind-spot names being typed, by blind-spot key.
     names: HashMap<u32, String>,
+    /// The heading being turned for the open "which way does it look?" question.
+    heading: Option<bearing::Draft>,
+    /// The camera pictures that question shows.
+    stills: facing::StillCache,
 }
 
 /// The `[Areas] [Site map]` tab bar and the tab that is on. `areas` draws the existing 2D map and
@@ -117,6 +126,9 @@ pub fn host(
 /// The site map tab: the empty state, the build in progress, or the map with its side panel.
 pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
+    if facing::open(state).is_none() {
+        mem.heading = None;
+    }
     let build = state.sitemap.build.state();
     if matches!(
         build,

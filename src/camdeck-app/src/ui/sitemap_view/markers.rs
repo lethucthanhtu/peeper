@@ -10,8 +10,9 @@ use camdeck_sitemap::model::{OwnerEdit, SiteFile};
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
+use super::bearing::Draft;
 use super::canvas::{self, Frame};
-use super::{ViewState, words};
+use super::{ViewState, facing, turn, words};
 use crate::i18n::{self, Key as Text};
 use crate::sitemap::SitemapMsg;
 use crate::state::{AppState, Msg};
@@ -84,6 +85,9 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             canvas::paint(&painter, &frame, cx.site, |v| cx.known(v), stories);
             blind_spots(ui, cx, &frame, mem);
             msgs.extend(cameras(ui, cx, &frame, mem));
+            if let Some((cam, guess)) = facing::open(cx.state) {
+                turn::arrow(ui, cx, &frame, Draft::sync(&mut mem.heading, cam, guess));
+            }
         },
     );
     msgs

@@ -34,6 +34,8 @@ ba = "ba"
 caf = "caf"
 # Vietnamese UI copy ("thay đổi" = change).
 thay = "thay"
+# Vietnamese UI copy ("đông nam" = south-east, "nam" = south).
+nam = "nam"
 # Win32 TrackMouseEvent flag prefix (TME_LEAVE, TME_NONCLIENT).
 tme = "tme"
 # EZVIZ queryStorageStatus reply key (vendor spelling).

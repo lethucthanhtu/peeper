@@ -7,6 +7,7 @@ use eframe::egui::{self, RichText};
 use camdeck_sitemap::model::OwnerEdit;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
+use super::facing;
 use super::markers::{Ctx, set_a11y};
 use super::panels::heading;
 use super::{ViewState, words};
@@ -28,7 +29,7 @@ pub fn parse_positive(text: &str) -> Option<f32> {
 }
 
 /// A heading typed in degrees, folded into 0..360, or `None`.
-fn parse_degrees(text: &str) -> Option<f32> {
+pub(super) fn parse_degrees(text: &str) -> Option<f32> {
     let v = text.trim().replace(',', ".").parse::<f32>().ok()?;
     v.is_finite().then(|| v.rem_euclid(360.0))
 }
@@ -66,7 +67,7 @@ fn number_field(
     if !resp.has_focus() {
         *buf = words::num(current);
     }
-    typed.filter(|t| parse_positive(t).is_some() || parse_degrees(t).is_some())
+    typed.filter(|t| parse_positive(t).is_some())
 }
 
 /// The open camera: how sure its height and heading are, and fields to set them.
@@ -99,19 +100,8 @@ pub fn camera(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<M
     }
     ui.add_space(space::XS);
     ui.label(words::heading_line(&pose.yaw_deg));
-    if let Some(text) = number_field(
-        ui,
-        i18n::t(Key::SmHeadingField),
-        &mut mem.yaw,
-        pose.yaw_deg.value,
-        editable,
-    ) && let Some(v) = parse_degrees(&text)
-        && (v - pose.yaw_deg.value.rem_euclid(360.0)).abs() > SAME
-    {
-        send(
-            msgs,
-            SitemapMsg::Edit(view.clone(), OwnerEdit::CameraYaw(v)),
-        );
+    if let Some(change) = facing::field(ui, &mut mem.yaw, pose.yaw_deg.value, editable) {
+        send(msgs, SitemapMsg::Edit(view.clone(), change));
     }
     known_distance(ui, cx, mem, &view.camera, editable, msgs);
 }
