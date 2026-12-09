@@ -2,9 +2,12 @@
 
 use crate::estimate::{Estimate, Source};
 use evidence::link_of;
+use fuse::fuse;
 use link::{Link, trace};
+pub use link::{rotate, wrap};
 
 mod evidence;
+mod fuse;
 mod link;
 mod similarity;
 
@@ -41,6 +44,18 @@ pub enum PairEvidence {
         /// Seconds each walker took between the exit and the entry.
         seconds: Vec<f32>,
     },
+    /// `b`'s pose in `a`'s frame measured directly, for example from the hand-offs of walkers
+    /// whose speed and heading were seen on both sides (`camdeck_sitemap::pairing`).
+    Offset {
+        /// Position of `b` in `a`'s frame, metres.
+        shift: [f32; 2],
+        /// Heading of `b` in `a`'s frame, radians (clockwise).
+        yaw: f32,
+        /// Variance of each coordinate of `shift`, square metres (must be above zero).
+        shift_var: f32,
+        /// Variance of `yaw`, square radians (must be above zero).
+        yaw_var: f32,
+    },
 }
 
 /// Where the solve put one camera, in camera 0's ground frame.
@@ -54,34 +69,66 @@ pub struct Placement {
     pub yaw_var: f32,
 }
 
+/// Pairwise evidence with how far the pairing behind it is trusted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeightedEvidence {
+    /// One camera.
+    pub a: usize,
+    /// The other camera.
+    pub b: usize,
+    /// What links their frames.
+    pub evidence: PairEvidence,
+    /// Trust in the pairing, `0..=1`: the link's uncertainty is divided by it, so weak pairings
+    /// count less and lose to firm ones when they disagree. Zero or less drops the evidence.
+    pub confidence: f32,
+}
+
 /// Places every camera in camera 0's frame (camera 0 at the origin, heading 0); `None` for a
-/// camera with no chain of evidence back to camera 0.
-///
-/// Every usable piece of evidence is a link between two cameras. The cameras are placed by a
-/// spanning tree grown from camera 0 that always adds the camera whose chained position
-/// covariance is smallest, so shared points beat transits and short chains beat long ones.
-/// Evidence about cameras out of range, about a camera and itself, or too thin to use is ignored.
+/// camera with no chain of evidence back to camera 0. Every piece of evidence is fully trusted;
+/// see [`solve_weighted`].
 pub fn solve_poses(
     cams: usize,
     evidence: &[(usize, usize, PairEvidence)],
 ) -> Vec<Option<Placement>> {
+    let weighted: Vec<WeightedEvidence> = evidence
+        .iter()
+        .map(|(a, b, ev)| WeightedEvidence {
+            a: *a,
+            b: *b,
+            evidence: ev.clone(),
+            confidence: 1.0,
+        })
+        .collect();
+    solve_weighted(cams, &weighted)
+}
+
+/// Places every camera in camera 0's frame from evidence weighted by trust.
+///
+/// Every usable piece of evidence is a link between two cameras. Cameras are placed one at a
+/// time from camera 0, always the one whose placement is most certain. A camera linked to several
+/// placed cameras gets one candidate placement per link; the candidates that agree with the
+/// best-supported one are averaged by their information and the others are dropped as outliers,
+/// so one wrong pairing cannot drag a camera away. Evidence about cameras out of range, about a
+/// camera and itself, untrusted, or too thin to use is ignored.
+pub fn solve_weighted(cams: usize, evidence: &[WeightedEvidence]) -> Vec<Option<Placement>> {
     // Links are stored in both directions: (from placed camera, to new camera, new into placed).
     let mut edges: Vec<(usize, usize, Link)> = Vec::new();
-    for (a, b, ev) in evidence {
-        if a == b || *a >= cams || *b >= cams {
+    for w in evidence {
+        let usable = w.a != w.b && w.a < cams && w.b < cams;
+        if !usable || w.confidence.is_nan() || w.confidence <= 0.0 {
             continue;
         }
-        if let Some(link) = link_of(ev) {
-            edges.push((*a, *b, link));
-            edges.push((*b, *a, link.inverse()));
+        if let Some(link) = link_of(&w.evidence) {
+            let link = link.trusted(f64::from(w.confidence.min(1.0)));
+            edges.push((w.a, w.b, link));
+            edges.push((w.b, w.a, link.inverse()));
         }
     }
     let mut world: Vec<Option<Link>> = vec![None; cams];
     if cams > 0 {
         world[0] = Some(Link::anchor());
     }
-    while let Some(next) = best_next(&world, &edges) {
-        let (to, link) = next;
+    while let Some((to, link)) = best_next(&world, &edges) {
         world[to] = Some(link);
     }
     world
@@ -91,12 +138,18 @@ pub fn solve_poses(
         .collect()
 }
 
-/// The unplaced camera reachable with the smallest position variance, with its world link.
+/// The unplaced camera whose fused placement is most certain, with that placement.
 fn best_next(world: &[Option<Link>], edges: &[(usize, usize, Link)]) -> Option<(usize, Link)> {
-    edges
-        .iter()
-        .filter(|(from, to, _)| world[*from].is_some() && world[*to].is_none())
-        .filter_map(|(from, to, rel)| world[*from].map(|w| (*to, w.then(rel))))
+    (0..world.len())
+        .filter(|&to| world[to].is_none())
+        .filter_map(|to| {
+            let cands: Vec<Link> = edges
+                .iter()
+                .filter(|(_, t, _)| *t == to)
+                .filter_map(|(from, _, rel)| world[*from].map(|w| w.then(rel)))
+                .collect();
+            fuse(&cands).map(|l| (to, l))
+        })
         .min_by(|a, b| trace(a.1.cov).total_cmp(&trace(b.1.cov)))
 }
 
