@@ -748,7 +748,7 @@ mod tests {
         AuthSecret, InMemorySecretStore, SecretError, SecretStore, SecretString,
     };
     use camdeck_core::source::SourceDescriptor;
-    use camdeck_core::traits::{Device, DeviceSpec};
+    use camdeck_core::traits::DeviceSpec;
     use secrecy::ExposeSecret;
 
     use super::{LanDevice, analytics_token, audio_caps, check_host, stored_secret};
