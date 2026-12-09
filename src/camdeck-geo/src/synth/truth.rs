@@ -113,10 +113,10 @@ impl Grid {
     }
 
     fn centre(&self, idx: usize) -> [f32; 2] {
-        let (ix, iy) = (idx % self.nx, idx / self.nx);
+        let (col, row) = (idx % self.nx, idx / self.nx);
         [
-            self.min[0] + (ix as f32 + 0.5) * CELL_M,
-            self.min[1] + (iy as f32 + 0.5) * CELL_M,
+            self.min[0] + (col as f32 + 0.5) * CELL_M,
+            self.min[1] + (row as f32 + 0.5) * CELL_M,
         ]
     }
 
