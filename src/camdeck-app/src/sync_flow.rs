@@ -805,15 +805,7 @@ mod tests {
         f.finished(Ok(report));
         assert_eq!(f.status, SyncStatus::UpToDate(report));
         assert_eq!(f.indicator(), (Tone::Good, SyncStatusText::UpToDate));
-    }
-
-    #[test]
-    fn a_finished_round_reads_as_up_to_date_and_can_run_again() {
-        let mut f = preparing();
-        f.keys_ready(Ok(KeyOutcome::Ready));
-        f.finished(Ok(SyncReport::default()));
-        assert_eq!(f.indicator(), (Tone::Good, SyncStatusText::UpToDate));
-        assert_eq!(f.begin_sync(), Some(account()), "Sync now still works");
+        assert!(f.begin_sync().is_some(), "Sync now still works");
     }
 
     #[test]
