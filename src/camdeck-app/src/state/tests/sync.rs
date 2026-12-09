@@ -1,0 +1,319 @@
+//! Reducer tests: Cloud sync: sign-in, keys, device list and cloud-off.
+
+use super::*;
+
+fn sync_account() -> Account {
+    Account {
+        email: "a@b.c".into(),
+    }
+}
+
+/// Signed in, keys ready, first sync running.
+fn signed_in_state() -> AppState {
+    let mut st = plain_state();
+    update(
+        &mut st,
+        Msg::SyncRestored {
+            available: true,
+            account: Some(sync_account()),
+        },
+    );
+    update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+    st
+}
+
+#[test]
+fn the_app_start_asks_the_service_and_a_left_over_account_syncs_at_once() {
+    let mut st = plain_state();
+    assert!(matches!(
+        update(&mut st, Msg::SyncStart).as_slice(),
+        [Effect::SyncRestore]
+    ));
+    let fx = update(
+        &mut st,
+        Msg::SyncRestored {
+            available: true,
+            account: Some(sync_account()),
+        },
+    );
+    assert!(
+        matches!(fx.as_slice(), [Effect::SyncKeys(a)] if *a == sync_account()),
+        "the keys come first"
+    );
+    assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::Syncing);
+    let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+    assert!(matches!(
+        fx.as_slice(),
+        [Effect::SyncRun(a), Effect::SyncKeyView(b)] if *a == sync_account() && *b == sync_account()
+    ));
+}
+
+#[test]
+fn a_build_without_sync_does_nothing_on_start() {
+    let mut st = plain_state();
+    let fx = update(
+        &mut st,
+        Msg::SyncRestored {
+            available: false,
+            account: None,
+        },
+    );
+    assert!(fx.is_empty());
+    assert!(!st.sync.available);
+}
+
+#[test]
+fn cloud_off_is_saved_and_turning_it_back_on_asks_the_service() {
+    let mut st = plain_state();
+    assert!(!st.settings.cloud_off);
+    let fx = update(&mut st, Msg::SetCloudOff(true));
+    assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+    assert!(st.settings.cloud_off);
+    assert!(st.to_config().sync.cloud_off);
+    assert!(
+        update(&mut st, Msg::SetCloudOff(true)).is_empty(),
+        "no change"
+    );
+    let fx = update(&mut st, Msg::SetCloudOff(false));
+    assert!(matches!(
+        fx.as_slice(),
+        [Effect::SaveConfig, Effect::SyncRestore]
+    ));
+    assert!(!st.to_config().sync.cloud_off);
+}
+
+#[test]
+fn cloud_off_is_refused_while_signed_in() {
+    let mut st = signed_in_state();
+    assert!(update(&mut st, Msg::SetCloudOff(true)).is_empty());
+    assert!(!st.settings.cloud_off);
+}
+
+#[test]
+fn with_cloud_off_nothing_asks_the_service() {
+    let mut st = plain_state();
+    update(&mut st, Msg::SetCloudOff(true));
+    assert!(
+        update(&mut st, Msg::SyncStart).is_empty(),
+        "no session restore"
+    );
+    assert!(update(&mut st, Msg::SyncSignIn).is_empty(), "no sign-in");
+    // Even a service that answers with an account does not sign anyone in.
+    let fx = update(
+        &mut st,
+        Msg::SyncRestored {
+            available: true,
+            account: Some(sync_account()),
+        },
+    );
+    assert!(fx.is_empty());
+    assert!(st.sync.account.is_none());
+    assert!(update(&mut st, Msg::SyncNow).is_empty());
+}
+
+#[test]
+fn signing_in_syncs_without_another_click() {
+    let mut st = plain_state();
+    update(
+        &mut st,
+        Msg::SyncRestored {
+            available: true,
+            account: None,
+        },
+    );
+    let fx = update(&mut st, Msg::SyncSignIn);
+    assert!(matches!(fx.as_slice(), [Effect::SyncSignIn]));
+    assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SigningIn);
+    assert!(matches!(
+        update(&mut st, Msg::SyncCancelSignIn).as_slice(),
+        [Effect::SyncCancelSignIn]
+    ));
+    assert_eq!(
+        st.sync.status,
+        crate::sync_flow::SyncStatus::SigningIn,
+        "the running sign-in answers Cancelled by itself"
+    );
+    let preview = Preview {
+        cameras: 2,
+        accounts: 1,
+        preferences: 6,
+    };
+    let fx = update(&mut st, Msg::SyncSignedIn(Ok((sync_account(), preview))));
+    assert!(matches!(fx.as_slice(), [Effect::SyncKeys(_)]));
+    assert_eq!(st.sync.preview, Some(preview));
+    let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+    assert!(matches!(
+        fx.as_slice(),
+        [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+    ));
+    let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
+    assert!(
+        matches!(fx.as_slice(), [Effect::SyncKeyView(_)]),
+        "the device list is refreshed after each sync"
+    );
+    assert!(matches!(
+        st.sync.status,
+        crate::sync_flow::SyncStatus::UpToDate(_)
+    ));
+}
+
+#[test]
+fn a_second_sign_in_while_busy_or_signed_in_is_ignored() {
+    let mut st = signed_in_state();
+    assert!(update(&mut st, Msg::SyncSignIn).is_empty());
+    assert!(
+        update(&mut st, Msg::SyncCancelSignIn).is_empty(),
+        "nothing to cancel once signed in"
+    );
+}
+
+#[test]
+fn a_failed_sync_is_retried_with_sync_now_and_never_twice_at_once() {
+    let mut st = signed_in_state();
+    update(&mut st, Msg::SyncFinished(Err(SyncError::Network)));
+    assert_eq!(
+        st.sync.status,
+        crate::sync_flow::SyncStatus::Failed(SyncError::Network)
+    );
+    assert!(matches!(
+        update(&mut st, Msg::SyncNow).as_slice(),
+        [Effect::SyncRun(_)]
+    ));
+    assert!(update(&mut st, Msg::SyncNow).is_empty(), "already syncing");
+}
+
+#[test]
+fn signing_out_forgets_the_account_and_a_late_result_is_dropped() {
+    let mut st = signed_in_state();
+    assert!(matches!(
+        update(&mut st, Msg::SyncSignOut { forget_data: false }).as_slice(),
+        [Effect::SyncSignOut { forget_data: false }]
+    ));
+    assert!(update(&mut st, Msg::SyncSignOut { forget_data: false }).is_empty());
+    assert!(
+        matches!(
+            update(&mut st, Msg::SyncSignOut { forget_data: true }).as_slice(),
+            [Effect::SyncForgetLocal]
+        ),
+        "signed out, forget only cleans up this PC"
+    );
+    update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
+    assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SignedOut);
+    assert!(update(&mut st, Msg::SyncNow).is_empty());
+}
+
+/// Signed in and stopped at the key step with `outcome`.
+fn keys_waiting(outcome: KeyOutcome) -> AppState {
+    let mut st = plain_state();
+    update(
+        &mut st,
+        Msg::SyncRestored {
+            available: true,
+            account: Some(sync_account()),
+        },
+    );
+    assert!(update(&mut st, Msg::SyncKeysReady(Ok(outcome))).is_empty());
+    st
+}
+
+#[test]
+fn the_first_sync_waits_until_the_recovery_code_is_saved() {
+    use crate::sync_flow::RecoveryText;
+    let mut st = keys_waiting(KeyOutcome::NewRecovery(RecoveryText::new("C".into())));
+    assert!(update(&mut st, Msg::SyncNow).is_empty());
+    assert!(matches!(
+        update(&mut st, Msg::SyncRecoverySaved).as_slice(),
+        [Effect::SyncRun(_)]
+    ));
+    assert_eq!(st.sync.keys, crate::sync_flow::KeyPhase::Ready);
+}
+
+#[test]
+fn checking_for_approval_runs_the_key_step_again() {
+    let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+        code: Some("A".into()),
+        confirmed: false,
+    });
+    assert!(matches!(
+        update(&mut st, Msg::SyncCheckApproval).as_slice(),
+        [Effect::SyncKeys(_)]
+    ));
+}
+
+#[test]
+fn confirming_the_codes_checks_for_the_approval_at_once() {
+    let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+        code: Some("A".into()),
+        confirmed: false,
+    });
+    assert!(matches!(
+        update(&mut st, Msg::SyncKeyAction(KeyAction::ConfirmPairing)).as_slice(),
+        [Effect::SyncKeyAction(_, KeyAction::ConfirmPairing)]
+    ));
+    assert!(matches!(
+        update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::PairingConfirmed))).as_slice(),
+        [Effect::SyncKeys(_)]
+    ));
+    assert_eq!(
+        st.sync.keys,
+        crate::sync_flow::KeyPhase::AwaitingApproval {
+            code: Some("A".into()),
+            confirmed: true
+        }
+    );
+}
+
+#[test]
+fn a_recovery_code_unlocks_then_syncs_and_lists_the_devices() {
+    let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+        code: Some("A".into()),
+        confirmed: false,
+    });
+    let fx = update(
+        &mut st,
+        Msg::SyncKeyAction(KeyAction::Recover(SecretString::from("x".to_owned()))),
+    );
+    assert!(matches!(
+        fx.as_slice(),
+        [Effect::SyncKeyAction(a, KeyAction::Recover(_))] if *a == sync_account()
+    ));
+    assert!(
+        update(&mut st, Msg::SyncKeyAction(KeyAction::RegenerateRecovery)).is_empty(),
+        "one key action at a time"
+    );
+    let fx = update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::Recovered)));
+    assert!(matches!(
+        fx.as_slice(),
+        [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+    ));
+}
+
+#[test]
+fn a_device_action_refreshes_the_device_list() {
+    let mut st = signed_in_state();
+    update(&mut st, Msg::SyncKeyAction(KeyAction::Approve("d2".into())));
+    assert!(matches!(
+        update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::Approved))).as_slice(),
+        [Effect::SyncKeyView(_)]
+    ));
+    update(&mut st, Msg::SyncKeyAction(KeyAction::Remove("d1".into())));
+    update(&mut st, Msg::SyncKeyDone(Err(SyncError::LastDevice)));
+    assert_eq!(st.sync.key_error, Some(SyncError::LastDevice));
+}
+
+#[test]
+fn check_again_on_a_request_refetches_the_device_list() {
+    let mut st = signed_in_state();
+    assert!(matches!(
+        update(&mut st, Msg::SyncRefreshDevices).as_slice(),
+        [Effect::SyncKeyView(a)] if *a == sync_account()
+    ));
+}
+
+#[test]
+fn no_key_action_runs_when_signed_out() {
+    let mut st = plain_state();
+    assert!(update(&mut st, Msg::SyncKeyAction(KeyAction::RegenerateRecovery)).is_empty());
+    assert!(update(&mut st, Msg::SyncRecoverySaved).is_empty());
+    assert!(update(&mut st, Msg::SyncCheckApproval).is_empty());
+}
