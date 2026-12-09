@@ -18,6 +18,7 @@ impl CovOf for [f32; 2] {
 
 /// How an estimate was obtained.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Source {
     /// Measured automatically by the given method.
     Auto(Method),
@@ -29,6 +30,7 @@ pub enum Source {
 
 /// Automatic measurement methods.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Method {
     /// Vanishing points of straight lines in the scene.
     VanishingPoint,
@@ -43,7 +45,18 @@ pub enum Method {
 }
 
 /// A value with its covariance and source.
+///
+/// With the `serde` feature the covariance type is bounded explicitly because it is an associated
+/// type (`T::Cov`), which the derive cannot infer.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "T: serde::Serialize, T::Cov: serde::Serialize",
+        deserialize = "T: serde::Deserialize<'de>, T::Cov: serde::Deserialize<'de>"
+    ))
+)]
 pub struct Estimate<T: CovOf> {
     /// Best estimate.
     pub value: T,
@@ -55,6 +68,7 @@ pub struct Estimate<T: CovOf> {
 
 /// Coarse confidence shown to the owner instead of numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ConfidenceLabel {
     /// Relative error above 30 %.
     Rough,
@@ -139,5 +153,18 @@ mod tests {
             source: Source::Auto(Method::Transit),
         };
         assert_eq!(e, e);
+    }
+
+    /// The types the site files store implement both serde traits (compile-time check; the
+    /// covariance of a point is an array of arrays).
+    #[cfg(feature = "serde")]
+    #[test]
+    fn estimates_are_serde_types() {
+        fn both<T: serde::Serialize + serde::de::DeserializeOwned>() {}
+        both::<Estimate<f32>>();
+        both::<Estimate<[f32; 2]>>();
+        both::<Source>();
+        both::<Method>();
+        both::<ConfidenceLabel>();
     }
 }
