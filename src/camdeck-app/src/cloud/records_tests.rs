@@ -84,7 +84,9 @@ fn older_or_equal_stamps_are_not_written() {
 #[test]
 fn listing_pages_and_filters_by_stamp() {
     let (mock, t) = setup();
-    let rows: Vec<_> = (0..LIST_PAGE + 20).map(|n| row(n, NOW + n as u64, None)).collect();
+    let rows: Vec<_> = (0..LIST_PAGE + 20)
+        .map(|n| row(n, NOW + n as u64, None))
+        .collect();
     for chunk in rows.chunks(100) {
         assert_eq!(t.put(chunk), Ok(chunk.len()));
     }
@@ -93,7 +95,10 @@ fn listing_pages_and_filters_by_stamp() {
     assert_eq!(record_gets(&mock) - before, 2);
     let since = stamp(NOW + LIST_PAGE as u64 + 17);
     assert_eq!(t.list(Some(&since)), Ok(rows[LIST_PAGE + 18..].to_vec()));
-    assert_eq!(t.list(Some("x&deleted=eq.true")), Err(TransportError::Rejected));
+    assert_eq!(
+        t.list(Some("x&deleted=eq.true")),
+        Err(TransportError::Rejected)
+    );
 }
 
 #[test]

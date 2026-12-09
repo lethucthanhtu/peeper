@@ -125,7 +125,10 @@ pub fn sync_secrets(
     if default_home {
         let moved = adopt_global(inner.as_ref(), &scoped);
         if moved > 0 {
-            tracing::info!(moved, "sync credentials moved to this data folder's profile");
+            tracing::info!(
+                moved,
+                "sync credentials moved to this data folder's profile"
+            );
         }
     }
     Ok(Arc::new(scoped))

@@ -40,7 +40,10 @@ fn two_data_folders_do_not_share_a_session() {
 
     sign_in(&mock, first.clone());
     assert!(restores(&mock, first.clone()));
-    assert!(!restores(&mock, second), "the other folder starts signed out");
+    assert!(
+        !restores(&mock, second),
+        "the other folder starts signed out"
+    );
     assert!(
         matches!(os.get(&r(SESSION_REF)), Err(SecretError::NotFound)),
         "nothing is written under the global name"
@@ -76,7 +79,8 @@ fn a_damaged_profile_id_is_an_error_not_a_new_profile() {
 fn only_sync_credentials_are_kept_per_profile() {
     let os: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
     let p = ProfileSecrets::new(os.clone(), "p1".to_owned());
-    p.set(&r("camdeck-sync/sync/keyring"), &secret("k")).expect("set");
+    p.set(&r("camdeck-sync/sync/keyring"), &secret("k"))
+        .expect("set");
     p.set(&r("lan/cam-1"), &secret("pw")).expect("set");
     let held = |name: &str| os.get(&r(name)).map(|s| s.expose_secret().to_owned());
     assert_eq!(held("camdeck-sync/p1/sync/keyring").as_deref(), Ok("k"));
@@ -98,7 +102,10 @@ fn the_default_folder_takes_over_the_old_global_entries_once() {
 
     let isolated = sync_secrets(os.clone(), other.path(), false).expect("isolated");
     assert!(!restores(&mock, isolated), "a separate folder never adopts");
-    assert!(os.get(&r(SESSION_REF)).is_ok(), "and leaves the old entry alone");
+    assert!(
+        os.get(&r(SESSION_REF)).is_ok(),
+        "and leaves the old entry alone"
+    );
 
     let default = sync_secrets(os.clone(), home.path(), true).expect("default");
     assert!(restores(&mock, default.clone()));

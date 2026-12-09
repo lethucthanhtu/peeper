@@ -25,7 +25,10 @@ fn answer(status: u16, body: Value) -> ApiResponse {
 }
 
 fn refuse(status: u16) -> ApiResponse {
-    answer(status, json!({ "code": format!("PT{status}"), "message": "refused" }))
+    answer(
+        status,
+        json!({ "code": format!("PT{status}"), "message": "refused" }),
+    )
 }
 
 fn is_lower_uuid(s: &str) -> bool {
@@ -134,9 +137,10 @@ impl RecordStore {
             rows = match (name.as_str(), value.as_str()) {
                 ("select" | "order" | "limit" | "offset", _) => rows,
                 ("deleted", "eq.false") => rows.into_iter().filter(|r| !r.deleted).collect(),
-                ("hlc", v) if v.starts_with("gt.") => {
-                    rows.into_iter().filter(|r| r.hlc.as_str() > &v[3..]).collect()
-                }
+                ("hlc", v) if v.starts_with("gt.") => rows
+                    .into_iter()
+                    .filter(|r| r.hlc.as_str() > &v[3..])
+                    .collect(),
                 ("record_id", v) if v.starts_with("in.(") && v.ends_with(')') => {
                     let ids: Vec<&str> = v[4..v.len() - 1].split(',').collect();
                     rows.into_iter()
@@ -261,9 +265,17 @@ mod tests {
     #[test]
     fn upserts_only_newer_stamps_and_counts_them() {
         let mut s = RecordStore::default();
-        let r = put(&mut s, U, vec![wire(1, NOW, Some(b"a")), wire(2, NOW, None)]);
+        let r = put(
+            &mut s,
+            U,
+            vec![wire(1, NOW, Some(b"a")), wire(2, NOW, None)],
+        );
         assert_eq!((r.status, r.body.as_str()), (200, "2"));
-        let r = put(&mut s, U, vec![wire(1, NOW, Some(b"old")), wire(2, NOW + 1, None)]);
+        let r = put(
+            &mut s,
+            U,
+            vec![wire(1, NOW, Some(b"old")), wire(2, NOW + 1, None)],
+        );
         assert_eq!((r.status, r.body.as_str()), (200, "1"));
         assert_eq!(s.of(U)[0].envelope.as_deref(), Some(&b"a"[..]));
     }
@@ -276,7 +288,10 @@ mod tests {
         let mut upper = wire(1, NOW, None);
         upper["hlc"] = json!(format!("{NOW:013}-000000-{}", U.to_uppercase()));
         assert_eq!(put(&mut s, U, vec![upper]).status, 400);
-        assert_eq!(put(&mut s, U, vec![wire(1, NOW + DAY_MS + 1, None)]).status, 400);
+        assert_eq!(
+            put(&mut s, U, vec![wire(1, NOW + DAY_MS + 1, None)]).status,
+            400
+        );
         let mut live_without = wire(1, NOW, None);
         live_without["deleted"] = json!(false);
         assert_eq!(put(&mut s, U, vec![live_without]).status, 400);
@@ -294,10 +309,16 @@ mod tests {
             quota_bytes: 4,
             ..RecordStore::default()
         };
-        assert_eq!(put(&mut s, U, vec![wire(1, NOW, Some(b"abcd"))]).status, 200);
+        assert_eq!(
+            put(&mut s, U, vec![wire(1, NOW, Some(b"abcd"))]).status,
+            200
+        );
         assert_eq!(put(&mut s, U, vec![wire(2, NOW, Some(b"e"))]).status, 413);
         s.quota_bytes = 1;
-        assert_eq!(put(&mut s, U, vec![wire(1, NOW + 1, Some(b"ab"))]).status, 200);
+        assert_eq!(
+            put(&mut s, U, vec![wire(1, NOW + 1, Some(b"ab"))]).status,
+            200
+        );
     }
 
     #[test]
@@ -314,7 +335,11 @@ mod tests {
     #[test]
     fn reads_are_owner_only_and_filtered() {
         let mut s = RecordStore::default();
-        put(&mut s, U, vec![wire(1, NOW, Some(b"a")), wire(2, NOW + 5, None)]);
+        put(
+            &mut s,
+            U,
+            vec![wire(1, NOW, Some(b"a")), wire(2, NOW + 5, None)],
+        );
         put(&mut s, OTHER, vec![wire(3, NOW, Some(b"b"))]);
         let body = |r: ApiResponse| serde_json::from_str::<Value>(&r.body).expect("json");
         let all = body(s.select(U, "select=record_id,hlc&order=record_id.asc"));

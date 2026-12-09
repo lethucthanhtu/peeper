@@ -13,8 +13,8 @@ use camdeck_sync::records::Row;
 use camdeck_sync::recovery::RecoveryRecipient;
 use serde_json::{Value, json};
 
-use super::mock_records::RecordStore;
 use super::http::{ApiHttp, ApiRequest, ApiResponse, DB_SCHEMA, Method, NetError};
+use super::mock_records::RecordStore;
 use super::pkce::challenge_of;
 use super::wire::{bytea, from_bytea, from_bytea_n, parse_query, single};
 
@@ -343,8 +343,7 @@ impl MockSupabase {
                 return lock(&self.state).records.select(&user, query);
             }
             (Method::Post, "/rest/v1/rpc/put_records") => {
-                let Some(Ok(args)) = req.body.as_deref().map(serde_json::from_str::<Value>)
-                else {
+                let Some(Ok(args)) = req.body.as_deref().map(serde_json::from_str::<Value>) else {
                     return bad();
                 };
                 let mut s = lock(&self.state);

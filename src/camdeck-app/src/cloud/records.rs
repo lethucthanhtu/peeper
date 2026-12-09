@@ -149,8 +149,7 @@ impl SupabaseRecords {
 
     fn rows(&self, path: &str) -> Result<Vec<Row>, TransportError> {
         let body = self.call(&ApiRequest::rest_get(path))?;
-        let rows: Vec<WireRow> =
-            serde_json::from_str(&body).map_err(|_| TransportError::Server)?;
+        let rows: Vec<WireRow> = serde_json::from_str(&body).map_err(|_| TransportError::Server)?;
         rows.into_iter().map(WireRow::into_row).collect()
     }
 }
