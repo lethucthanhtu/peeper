@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::mem::discriminant;
 
-use camdeck_geo::grid::{BlindSpot, PackedGrid};
+use camdeck_geo::grid::{BlindSpot, OccupancyGrid, PackedGrid};
 use camdeck_geo::{Estimate, Source};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -148,8 +148,15 @@ impl SiteFile {
     }
 
     /// Open a file; a newer version opens read-only.
+    ///
+    /// # Errors
+    /// [`FileError::Malformed`] also when the grid is over the size limit or its planes do not
+    /// match its size, so the map never draws from a grid that could not be rebuilt.
     pub fn from_bytes(bytes: &[u8]) -> Result<Opened<Self>, FileError> {
-        file::decode(bytes)
+        let opened = file::decode::<Self>(bytes)?;
+        OccupancyGrid::try_from(&opened.file.grid)
+            .map_err(|e| FileError::Malformed(e.to_string()))?;
+        Ok(opened)
     }
 
     /// Record an owner edit for `view` and apply it now. An earlier edit of the same kind is

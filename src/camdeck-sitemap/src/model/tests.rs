@@ -140,6 +140,23 @@ fn roundtrip_v1() {
 }
 
 #[test]
+fn a_grid_that_is_too_big_or_does_not_add_up_is_not_opened() {
+    let bytes = site().to_bytes().expect("encodes");
+    for (field, value) in [("w", json!(4_000_000_000u32)), ("h", json!(9999))] {
+        let bad = with_json(&bytes, |v| v["grid"][field] = value.clone());
+        assert!(
+            matches!(SiteFile::from_bytes(&bad), Err(FileError::Malformed(_))),
+            "{field}"
+        );
+    }
+    let short = with_json(&bytes, |v| v["grid"]["kinds"] = json!([0]));
+    assert!(matches!(
+        SiteFile::from_bytes(&short),
+        Err(FileError::Malformed(_))
+    ));
+}
+
+#[test]
 fn unknown_fields_are_kept_on_roundtrip() {
     let bytes = with_json(&site().to_bytes().expect("encodes"), |v| {
         v["future_top"] = json!({"a": [1, 2]});

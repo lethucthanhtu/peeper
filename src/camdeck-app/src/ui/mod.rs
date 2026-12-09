@@ -502,7 +502,7 @@ pub fn draw(
     } else {
         ui_state.focus_sidebar_toggle = false;
     }
-        story_card::window(ui.ctx(), state, &mut ui_state.grid.detect);
+    story_card::window(ui.ctx(), state, &mut ui_state.grid.detect);
 
     if chrome.list {
         egui::Panel::left("camdeck.list")
