@@ -43,6 +43,7 @@ pub mod keyring;
 pub mod keys;
 #[cfg(any(test, feature = "test-support"))]
 pub mod memory;
+pub mod records;
 pub mod recovery;
 
 pub use device::{
@@ -57,7 +58,10 @@ pub use recovery::{KdfParams, RecoveryCode, RecoveryRecipient, recovery_secret, 
 ///
 /// There is deliberately no secret kind: camera passwords, verification codes and vendor tokens
 /// are never synced and are re-entered on each device (ADR-0051, owner decision Q-11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum RecordKind {
     /// A camera's connection and display settings.
     Camera,
@@ -85,6 +89,21 @@ impl RecordKind {
             RecordKind::Schedule => "schedule",
         }
     }
+
+    /// The kind with wire name `text`, if any.
+    pub fn parse(text: &str) -> Option<RecordKind> {
+        RecordKind::ALL.into_iter().find(|k| k.as_str() == text)
+    }
+
+    /// Every kind.
+    pub const ALL: [RecordKind; 6] = [
+        RecordKind::Camera,
+        RecordKind::CameraPrefs,
+        RecordKind::BridgeAccount,
+        RecordKind::Prefs,
+        RecordKind::Layout,
+        RecordKind::Schedule,
+    ];
 }
 
 /// Associated data that binds a ciphertext to its record: `"peeper-sync/v1" 0x00 kind 0x00 id`.
@@ -144,14 +163,11 @@ mod tests {
 
     #[test]
     fn every_record_kind_has_a_distinct_wire_name() {
-        let kinds = [
-            RecordKind::Camera,
-            RecordKind::CameraPrefs,
-            RecordKind::BridgeAccount,
-            RecordKind::Prefs,
-            RecordKind::Layout,
-            RecordKind::Schedule,
-        ];
+        let kinds = RecordKind::ALL;
+        for kind in kinds {
+            assert_eq!(RecordKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(RecordKind::parse("secret"), None);
         let mut names: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
         names.sort_unstable();
         names.dedup();
