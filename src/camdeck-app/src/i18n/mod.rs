@@ -1363,6 +1363,9 @@ define_keys! {
     SyncRegenerateHint,
     SyncRegenerateAsk,
     SyncRegenerateConfirm,
+
+    // --- lane 3 ---
+    SettingsDirOnSystemDrive,
 }
 
 /// Looks up `key` in a specific language.

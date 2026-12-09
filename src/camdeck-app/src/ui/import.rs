@@ -960,17 +960,14 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn photo_dir_on_c_is_skipped_and_other_drive_accepted() {
+    fn photo_dir_on_c_and_other_drive_are_accepted() {
         let with = |p: &str| ImportResult {
             photo_path: Some(PathBuf::from(p)),
             ..ImportResult::default()
         };
         assert_eq!(
             photo_dir(&with(r"C:\Users\x\Pictures")),
-            PhotoDir::Skipped(
-                PathBuf::from(r"C:\Users\x\Pictures"),
-                DirRejected::SystemDrive
-            )
+            PhotoDir::Accepted(PathBuf::from(r"C:\Users\x\Pictures"))
         );
         assert_eq!(
             photo_dir(&with(r"E:\Photos")),

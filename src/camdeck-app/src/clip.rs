@@ -394,9 +394,10 @@ mod tests {
             default_dir(Some(Path::new(r"E:\Last")), None, fb),
             PathBuf::from(r"E:\Last")
         );
+        // Drive C: is accepted now (UX-06).
         assert_eq!(
             default_dir(None, Some(Path::new(r"C:\Users\x\Videos")), fb),
-            fb.to_path_buf()
+            PathBuf::from(r"C:\Users\x\Videos")
         );
         assert_eq!(
             default_dir(Some(Path::new("rel")), Some(Path::new(r"D:\Videos")), fb),
@@ -453,11 +454,12 @@ mod tests {
             Some(ClipInputError::BadTime)
         );
         st.update(ClipMsg::SetTo("00:02:00".into()));
-        st.update(ClipMsg::SetDir(r"C:\Users\x\Videos".into()));
+        // Drive C: is accepted now (UX-06); a relative folder is still refused.
+        st.update(ClipMsg::SetDir("Videos".into()));
         st.update(ClipMsg::Confirm);
         assert_eq!(
             st.dialog.as_ref().unwrap().error,
-            Some(ClipInputError::Folder(DirRejected::SystemDrive))
+            Some(ClipInputError::Folder(DirRejected::NotAbsolute))
         );
         assert!(!st.busy());
     }

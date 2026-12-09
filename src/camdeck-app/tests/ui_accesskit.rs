@@ -1580,22 +1580,25 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     harness.run();
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
 
-    // 6. Entering a path on C: is rejected with an accessible error message and leaves state
-    // unchanged. C: is rejected on every machine (whatever `%SystemDrive%` says), and the check
-    // never touches the disk, so this literal needs no particular drive layout.
+    // 6. A path on C: is saved (UX-06) and the field shows an accessible warning about the
+    // system drive. C: counts as the system drive on every machine, and the check never touches
+    // the disk, so this literal needs no particular drive layout.
     {
         let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
         input.focus();
-        input.set_text_value_accesskit(r"C:\ForbiddenSnaps");
+        input.set_text_value_accesskit(r"C:\SystemSnaps");
     }
     harness.run();
+    let _ = harness.get_by_label(i18n::t(Key::SettingsDirOnSystemDrive));
     let apply_buttons: Vec<_> = harness
         .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
         .collect();
     apply_buttons[0].click();
     harness.run();
-    assert_eq!(harness.state().state.settings.snapshot_dir, None);
-    let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
+    assert_eq!(
+        harness.state().state.settings.snapshot_dir,
+        Some(PathBuf::from(r"C:\SystemSnaps"))
+    );
 }
 
 #[test]

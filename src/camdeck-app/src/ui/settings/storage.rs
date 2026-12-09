@@ -12,9 +12,13 @@ use crate::state::{AppState, Msg};
 use crate::ui::folder_picker::{self, FolderPicker, PickSlot};
 use crate::ui::theme::{self, space, text};
 
+/// Why a typed folder cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirRejected {
+    /// No longer returned by [`accept_dir`]: a folder on drive C: is allowed and Settings warns
+    /// instead (UX-06). Kept until the callers that still match on it drop it.
     SystemDrive,
+    /// The path is relative or empty.
     NotAbsolute,
 }
 
@@ -36,16 +40,23 @@ pub(super) fn is_system_drive(d: u8) -> bool {
     d.eq_ignore_ascii_case(&b'C') || env_letter.is_some_and(|e| d.eq_ignore_ascii_case(&e))
 }
 
-/// A folder CamDeck may write to: absolute and not on the system drive (C:).
+/// Whether `path` sits on the Windows system drive (C: or `%SystemDrive%`).
+///
+/// Local stand-in with the exact signature of `crate::storage_drive::is_on_system_drive`; the
+/// call sites switch to that one when it lands.
+pub(super) fn is_on_system_drive(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(d) | Prefix::VerbatimDisk(d) if is_system_drive(d))
+    )
+}
+
+/// A folder CamDeck may write to: any absolute path. A folder on drive C: is allowed; Settings
+/// shows [`Key::SettingsDirOnSystemDrive`] under it.
 pub fn accept_dir(p: &Path) -> Result<PathBuf, DirRejected> {
     if !p.is_absolute() {
         return Err(DirRejected::NotAbsolute);
-    }
-    if let Some(Component::Prefix(prefix)) = p.components().next()
-        && let Prefix::Disk(d) | Prefix::VerbatimDisk(d) = prefix.kind()
-        && is_system_drive(d)
-    {
-        return Err(DirRejected::SystemDrive);
     }
     Ok(camdeck_config::paths::collapse_separators(p))
 }
@@ -188,14 +199,22 @@ pub(super) fn folder_field(
     }
 }
 
-pub(super) fn error_line(ui: &mut egui::Ui, error: Option<DirRejected>) {
-    if let Some(e) = error {
-        ui.label(
-            RichText::new(rejected_text(e))
-                .font(theme::font(text::CAPTION))
-                .color(theme::palette().error),
-        );
-    }
+/// The line under a folder field: the error of the last Apply, else a warning while the typed
+/// folder is on the system drive.
+pub(super) fn field_status(ui: &mut egui::Ui, input: &str, error: Option<DirRejected>) {
+    let p = theme::palette();
+    let (line, color) = match error {
+        Some(e) => (rejected_text(e), p.error),
+        None if is_on_system_drive(Path::new(input.trim())) => {
+            (i18n::t(Key::SettingsDirOnSystemDrive), p.warning)
+        }
+        None => return,
+    };
+    ui.label(
+        RichText::new(line)
+            .font(theme::font(text::CAPTION))
+            .color(color),
+    );
 }
 
 /// The recordings folder row. Enter only submits from its own field, so it never steals the
@@ -239,7 +258,7 @@ pub(super) fn record_dir_row(
             field.loaded = false;
             msg = Some(Msg::SetRecordDir(None));
         }
-        error_line(ui, field.error);
+        field_status(ui, &field.input, field.error);
     });
     msg
 }
@@ -285,7 +304,7 @@ pub(super) fn storage_section(
             mem.loaded = false;
             msgs.push(Msg::SetSnapshotDir(None));
         }
-        error_line(ui, mem.error);
+        field_status(ui, &mem.input, mem.error);
 
         theme::settings_divider(ui);
         msgs.extend(record_dir_row(

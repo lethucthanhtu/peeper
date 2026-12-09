@@ -16,16 +16,16 @@ fn the_settings_pane_pads_28_when_wide_and_18_when_narrow() {
     assert_eq!(settings_pane_pad_x(539.0), 18);
 }
 
+/// Drive C: is allowed now (UX-06); Settings warns instead of refusing it.
 #[cfg(windows)]
 #[test]
-fn photo_path_on_c_is_skipped() {
+fn photo_path_on_c_is_accepted_and_flagged() {
     for p in [r"C:\Users\x\Pictures", r"c:\x", r"\\?\C:\x"] {
-        assert_eq!(
-            accept_dir(Path::new(p)),
-            Err(DirRejected::SystemDrive),
-            "{p}"
-        );
+        assert!(accept_dir(Path::new(p)).is_ok(), "{p}");
+        assert!(is_on_system_drive(Path::new(p)), "{p}");
     }
+    assert!(!is_on_system_drive(Path::new(r"E:\Photos")));
+    assert!(!is_on_system_drive(Path::new(r"\\server\share\x")));
     assert_eq!(
         accept_dir(Path::new("photos")),
         Err(DirRejected::NotAbsolute)
@@ -34,6 +34,35 @@ fn photo_path_on_c_is_skipped() {
         accept_dir(Path::new(r"E:\Photos")),
         Ok(PathBuf::from(r"E:\Photos"))
     );
+}
+
+/// A folder on drive C: is saved, and its field says why another drive is better (UX-06).
+#[cfg(windows)]
+#[test]
+fn a_folder_on_drive_c_shows_a_warning_under_its_own_field_only() {
+    let (mut state, _home) = empty_state();
+    state.settings.snapshot_dir = Some(PathBuf::from(r"C:\Pictures"));
+    state.settings.record_dir = Some(PathBuf::from(r"E:\Rec"));
+    let warn = i18n::t(Key::SettingsDirOnSystemDrive);
+    let painted = paint_section(&state, SettingsSection::Storage);
+    let warnings: Vec<_> = painted
+        .text_colors
+        .iter()
+        .filter(|(t, _)| t == warn)
+        .collect();
+    assert_eq!(warnings.len(), 1, "one warning for the C: folder");
+    assert_eq!(warnings[0].1, theme::palette().warning);
+    let snap = text_rect(&painted, i18n::t(Key::SettingsSnapshotsDir));
+    let rec = text_rect(&painted, i18n::record_dir());
+    let at = text_rect(&painted, warn);
+    assert!(
+        snap.top() < at.top() && at.top() < rec.top(),
+        "under the snapshot field"
+    );
+
+    state.settings.snapshot_dir = Some(PathBuf::from(r"E:\Pictures"));
+    let painted = paint_section(&state, SettingsSection::Storage);
+    assert!(painted.texts.iter().all(|(t, _)| t != warn));
 }
 
 /// A folder pasted with escaped backslashes is applied with single ones.
@@ -65,24 +94,20 @@ fn empty_input_is_not_absolute() {
 
 #[cfg(windows)]
 #[test]
-fn snapshot_dir_msg_accepts_trimmed_path_and_rejects_c() {
+fn snapshot_dir_msg_accepts_trimmed_path_and_c() {
     let msg = snapshot_dir_msg(r"  E:\Photos ").unwrap();
     assert!(matches!(msg, Msg::SetSnapshotDir(Some(p)) if p == Path::new(r"E:\Photos")));
-    assert_eq!(
-        snapshot_dir_msg(r"C:\Pictures").unwrap_err(),
-        DirRejected::SystemDrive
-    );
+    let msg = snapshot_dir_msg(r"C:\Pictures").unwrap();
+    assert!(matches!(msg, Msg::SetSnapshotDir(Some(p)) if p == Path::new(r"C:\Pictures")));
 }
 
 #[cfg(windows)]
 #[test]
-fn record_dir_msg_accepts_trimmed_path_and_rejects_c() {
+fn record_dir_msg_accepts_trimmed_path_and_c() {
     let msg = record_dir_msg(r"  E:\Videos ").unwrap();
     assert!(matches!(msg, Msg::SetRecordDir(Some(p)) if p == Path::new(r"E:\Videos")));
-    assert_eq!(
-        record_dir_msg(r"C:\Videos").unwrap_err(),
-        DirRejected::SystemDrive
-    );
+    let msg = record_dir_msg(r"C:\Videos").unwrap();
+    assert!(matches!(msg, Msg::SetRecordDir(Some(p)) if p == Path::new(r"C:\Videos")));
     assert_eq!(record_dir_msg(" ").unwrap_err(), DirRejected::NotAbsolute);
 }
 

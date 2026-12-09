@@ -1486,5 +1486,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncRegenerateHint => "Mất mã khôi phục? Tạo mã mới. Mã cũ sẽ không dùng được nữa.",
         Key::SyncRegenerateAsk => "Tạo mã khôi phục mới? Mã cũ sẽ không dùng được nữa.",
         Key::SyncRegenerateConfirm => "Tạo mã mới",
+
+        // --- lane 3 ---
+        Key::SettingsDirOnSystemDrive => {
+            "Thư mục này nằm trên ổ C:. Bản ghi có thể làm đầy ổ hệ thống và làm Windows chậm đi."
+        }
     }
 }

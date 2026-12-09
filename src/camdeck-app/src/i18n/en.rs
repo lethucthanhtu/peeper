@@ -1508,5 +1508,10 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncRegenerateAsk => "Make a new recovery code? The old one stops working.",
         Key::SyncRegenerateConfirm => "Make a new code",
+
+        // --- lane 3 ---
+        Key::SettingsDirOnSystemDrive => {
+            "This folder is on drive C:. Recordings can fill the system drive and slow Windows down."
+        }
     }
 }
