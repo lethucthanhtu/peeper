@@ -14,7 +14,7 @@ struct PeeperApp: App {
         WindowGroup {
             RootTabView()
                 .environmentObject(store)
-                .tint(Hearth.accent)
+                .tint(Hearth.accentFill)
                 .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.colorScheme)
                 // Cameras and notices may have changed while the app was in the background.
                 .onChange(of: scenePhase) { phase in

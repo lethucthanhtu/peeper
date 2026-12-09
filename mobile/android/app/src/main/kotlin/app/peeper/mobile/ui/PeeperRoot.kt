@@ -252,7 +252,7 @@ private fun RowScope.TabItem(
             BadgedBox(
                 badge = {
                     if (badge > 0) {
-                        Badge(containerColor = colors.accent, contentColor = colors.onAccent) {
+                        Badge(containerColor = colors.accentFill, contentColor = colors.onAccent) {
                             Text(if (badge > 99) "99+" else badge.toString())
                         }
                     }
