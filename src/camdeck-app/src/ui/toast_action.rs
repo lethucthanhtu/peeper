@@ -9,6 +9,8 @@
 //! Send one with [`super::toast::Notice`]:
 //! `Notice::new(kind, text).with_action(label, ToastAction::...).send(ctx)`.
 
+use std::path::PathBuf;
+
 use camdeck_core::ids::DeviceId;
 
 use crate::state::Msg;
@@ -22,6 +24,8 @@ pub enum ToastAction {
         slot: usize,
         device: DeviceId,
     },
+    /// Shows the folder of a file that was just saved (UX-45, lane 2). `path` is the file.
+    OpenFolder { path: PathBuf },
 }
 
 /// Turns a pressed toast button into the messages that carry it out.
@@ -32,6 +36,7 @@ pub fn handle(action: ToastAction) -> Vec<Msg> {
             slot,
             device: Some(device),
         }],
+        ToastAction::OpenFolder { path } => vec![Msg::OpenFolderOf(path)],
     }
 }
 
@@ -60,6 +65,13 @@ mod tests {
             msgs.as_slice(),
             [Msg::AssignTile { page: 1, slot: 2, device: Some(d) }] if *d == DeviceId::lan("cam-1")
         ));
+    }
+
+    #[test]
+    fn open_folder_asks_for_the_folder_of_the_saved_file() {
+        let path = PathBuf::from(r"E:\Videos\cam.mp4");
+        let msgs = handle(ToastAction::OpenFolder { path: path.clone() });
+        assert!(matches!(msgs.as_slice(), [Msg::OpenFolderOf(p)] if *p == path));
     }
 
     #[test]

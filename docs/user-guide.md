@@ -637,8 +637,8 @@ preset `#1`, `17:00` to preset `#3`).
 - **Record** starts recording the tile's live video. It changes to **Stop recording**.
 
 Both go to folders you can set in [Settings](#settings). By default snapshots go to
-`<data folder>\snapshots`, and recordings go to the snapshot folder. Folders must be full
-paths and may not be on drive C:.
+`<data folder>\snapshots` and recordings go to `<data folder>\recordings`. Folders must be
+full paths. A folder on drive C: is allowed, with a warning.
 
 ## Playback and clips
 
@@ -1159,7 +1159,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
-| | **Recordings** | Same rules. Empty means the snapshot folder. |
+| | **Recordings** | Same rules. Empty means `<data folder>\recordings`. |
 | **Notifications** | See [Notifications](#notifications). | |
 | **Gamepad** | See [Gamepad](#gamepad). | |
 | **Shortcuts** | See [Keyboard shortcuts](#keyboard-shortcuts). | |
@@ -1411,6 +1411,7 @@ You can see the active path in **Settings > Advanced > Data folder**.
   preset-thumbs\     local JPEG preview thumbnails for PTZ presets (bounded, pruned automatically)
   notify-seen        when Peeper last ran, for the startup summary
   snapshots\         default snapshot folder
+  recordings\        default recording folder
 ```
 
 Passwords, verification codes, session tokens and app secrets are not in these files. They

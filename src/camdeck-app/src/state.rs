@@ -336,6 +336,8 @@ pub struct SettingsView {
     pub map_cameras: BTreeMap<String, MapPoint>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
+    /// `DataDir::recordings_default()`, used when `record_dir` is `None`.
+    pub recordings_default: PathBuf,
     /// `DataDir::detect_gpu_marker()`: the GPU crash marker of the detection worker.
     pub detect_gpu_marker: PathBuf,
 }
@@ -764,6 +766,10 @@ pub enum Msg {
     BridgeAccount(String, String, AccountOp),
     BridgeRetry(String),
     Banner(Banner),
+    /// A file was saved: raises the success banner and keeps the path for **Open folder**.
+    FileSaved(String, PathBuf),
+    /// Opens the folder of this file (or the folder itself, when the path is one).
+    OpenFolderOf(PathBuf),
     /// Index into `AppState::banners`.
     DismissBanner(usize),
     ShellActivate,
@@ -1238,6 +1244,8 @@ pub struct AppState {
     /// Fullscreen slot on the current page.
     pub fullscreen: Option<usize>,
     pub banners: Vec<Banner>,
+    /// The file behind each "saved" banner, for the toast's **Open folder** button (UX-45).
+    pub saved_paths: crate::saved_folder::SavedPaths,
     pub tiles: HashMap<DeviceId, TileView>,
     /// Hardware GPUs found at startup (empty until [`Msg::GpuAdaptersFound`] arrives, and on
     /// machines without one). The Settings picker shows when there are two or more.
@@ -1363,6 +1371,7 @@ impl AppState {
             page: 0,
             fullscreen: None,
             banners: Vec::new(),
+            saved_paths: Default::default(),
             tiles: HashMap::new(),
             gpu_adapters: Vec::new(),
             dialogs: Dialogs::default(),
@@ -1410,6 +1419,7 @@ impl AppState {
                     .filter_map(|(k, v)| v.sanitize().map(|p| (k.clone(), p)))
                     .collect(),
                 snapshots_default: dir.snapshots_default(),
+                recordings_default: dir.recordings_default(),
                 detect_gpu_marker: dir.detect_gpu_marker(),
             },
             chosen: HashMap::new(),
@@ -2041,12 +2051,12 @@ impl AppState {
             .unwrap_or_else(|| self.settings.snapshots_default.clone())
     }
 
-    /// The recording folder: the setting, else the snapshot folder.
+    /// The recording folder: the setting, else `<data folder>\recordings`.
     pub fn record_dir(&self) -> PathBuf {
         self.settings
             .record_dir
             .clone()
-            .unwrap_or_else(|| self.snapshot_dir())
+            .unwrap_or_else(|| self.settings.recordings_default.clone())
     }
 
     /// The folder offered for a new clip: the last one, else Videos, else the recording
@@ -2976,7 +2986,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
                 RecordEvent::Saved(path) => {
                     state.recordings.remove(&id);
-                    path.map(|p| (BannerKind::Success, crate::i18n::recording_saved(&p)))
+                    path.map(|p| {
+                        let text = crate::i18n::recording_saved(&p);
+                        state.saved_paths.remember(text.clone(), p);
+                        (BannerKind::Success, text)
+                    })
                 }
                 RecordEvent::Failed(e) => {
                     state.recordings.remove(&id);
@@ -3699,6 +3713,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::FileSaved(text, path) => {
+            state.saved_paths.remember(text.clone(), path);
+            push_banner(state, BannerKind::Success, text);
+            Vec::new()
+        }
+        Msg::OpenFolderOf(path) => crate::saved_folder::folder_effects(&path),
         Msg::DismissBanner(i) => {
             if i < state.banners.len() {
                 state.banners.remove(i);
@@ -6909,7 +6929,7 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::StartRecording(_, _, d)] if d == &dir));
 
         update(&mut st, Msg::SetRecordDir(None));
-        assert_eq!(st.record_dir(), st.snapshot_dir());
+        assert_eq!(st.record_dir(), st.settings.recordings_default);
         assert_eq!(st.to_config().recordings.dir, None);
     }
 

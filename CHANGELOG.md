@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The EZVIZ Studio import now ends with a summary ("8 added, 2 skipped") and says why each skipped camera was left out, instead of dropping it silently. Skip is remembered, so the offer does not come back on every start. A Studio photo folder on drive C: is kept and shown with a warning.
 - The clip dialog has a **Browse…** button next to **Folder**, and each field (Start, End, Folder) now has a visible label that screen readers read too. A clip folder on drive C: is allowed, with a warning under the field (UX-40, UX-06).
 - Playback lists only the sources the camera has: a camera with an SD card only no longer shows a dead **Cloud** chip (UX-39).
+- Recordings now go to their own folder, `<data folder>\recordings`, until you pick another, instead of sharing the snapshot folder. Existing choices are kept (UX-45).
 
 ## [0.5.31] - 2026-12-09
 
