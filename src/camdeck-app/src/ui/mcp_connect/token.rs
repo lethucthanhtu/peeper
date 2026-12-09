@@ -89,14 +89,14 @@ fn regenerate_ask_id() -> egui::Id {
 }
 
 /// Marks a label as a live region: a screen reader reads it out when it appears.
-fn live(ui: &egui::Ui, resp: &egui::Response, mode: egui::accesskit::Live) {
+pub(super) fn live(ui: &egui::Ui, resp: &egui::Response, mode: egui::accesskit::Live) {
     ui.ctx().accesskit_node_builder(resp.id, |node| {
         node.set_live(mode);
     });
 }
 
 /// Gives a widget an accessible description, read after its name.
-fn describe(ui: &egui::Ui, resp: &egui::Response, description: &str) {
+pub(super) fn describe(ui: &egui::Ui, resp: &egui::Response, description: &str) {
     ui.ctx().accesskit_node_builder(resp.id, |node| {
         node.set_description(description);
     });
@@ -155,8 +155,12 @@ fn regenerate(ui: &mut egui::Ui) -> bool {
             ask.asking = false;
             ask.focus_regenerate = true;
         }
-        let confirm =
-            theme::add_button(ui, theme::ButtonKind::Primary, i18n::t(Key::Confirm), true);
+        let confirm = theme::add_button(
+            ui,
+            theme::ButtonKind::DangerSolid,
+            i18n::t(Key::Confirm),
+            true,
+        );
         describe(ui, &confirm, i18n::t(Key::McpHttpRegenerateAsk));
         if confirm.clicked() {
             ask.asking = false;
@@ -404,5 +408,55 @@ mod tests {
             regenerate_toast(false),
             (ToastKind::Error, Key::McpHttpRegenerateFailed)
         );
+    }
+
+    /// Draws the open Regenerate question and returns what it painted.
+    fn asking_frame() -> (egui::Context, egui::FullOutput) {
+        let ctx = crate::ui::mcp_connect::test_support::app_ctx();
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                regenerate_ask_id(),
+                RegenerateAsk {
+                    asking: true,
+                    ..RegenerateAsk::default()
+                },
+            );
+        });
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            regenerate(ui);
+        });
+        out.textures_delta.clear();
+        (ctx, out)
+    }
+
+    #[test]
+    fn the_regenerate_confirm_is_the_solid_danger_button() {
+        let (_ctx, out) = asking_frame();
+        let danger = theme::palette().danger_fill;
+        let solid = crate::ui::mcp_connect::test_support::filled_rects(&out)
+            .into_iter()
+            .filter(|(fill, _)| *fill == danger)
+            .count();
+        assert_eq!(solid, 1, "only Confirm is solid danger; Cancel is not");
+    }
+
+    #[test]
+    fn the_regenerate_question_offers_cancel_and_confirm_by_name() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = crate::ui::mcp_connect::test_support::app_harness(|ui| {
+            ui.data_mut(|d| {
+                d.insert_temp(
+                    regenerate_ask_id(),
+                    RegenerateAsk {
+                        asking: true,
+                        ..RegenerateAsk::default()
+                    },
+                );
+            });
+            regenerate(ui);
+        });
+        harness.run();
+        assert!(harness.query_by_label(i18n::t(Key::Cancel)).is_some());
+        assert!(harness.query_by_label(i18n::t(Key::Confirm)).is_some());
     }
 }

@@ -12,6 +12,8 @@
 mod desktop;
 mod http_panel;
 mod setup;
+#[cfg(test)]
+pub(crate) mod test_support;
 mod token;
 
 pub use desktop::{DesktopInstall, Opener, ShellOpener, mcpb_path};

@@ -303,7 +303,7 @@ fn reset_all(ui: &mut egui::Ui, map: &mut Keymap, panel: &mut ShortcutPanel) {
             panel.confirm_reset_all = false;
             panel.focus_reset_all = true;
         }
-        let confirm = theme::add_button(ui, ButtonKind::Primary, i18n::t(Key::Confirm), true);
+        let confirm = theme::add_button(ui, ButtonKind::DangerSolid, i18n::t(Key::Confirm), true);
         if confirm.clicked() {
             map.reset_all();
             panel.confirm_reset_all = false;
@@ -311,6 +311,19 @@ fn reset_all(ui: &mut egui::Ui, map: &mut Keymap, panel: &mut ShortcutPanel) {
             panel.focus_change = Category::ALL.into_iter().flat_map(category_actions).next();
         }
     });
+}
+
+/// A warning line: the warning glyph first, so colour is not the only cue, then what `content` draws.
+fn warning_row(
+    ui: &mut egui::Ui,
+    content: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) -> egui::Response {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::SM;
+        icons::glyph(ui, Icon::Warning, 16.0, theme::palette().warning);
+        content(ui)
+    })
+    .inner
 }
 
 /// What sits under an action's row: the capture prompt and a reserved note, or a conflict.
@@ -321,8 +334,11 @@ fn notes(ui: &mut egui::Ui, a: ActionId, map: &mut Keymap, panel: &mut ShortcutP
         let prompt = muted(ui, &i18n::shortcut_press(name), p.text_muted);
         live(ui, &prompt, Live::Polite);
         if let Some(Note::Reserved(c)) = panel.note {
-            let why = muted(ui, &i18n::shortcut_reserved(&c.label()), p.warning);
-            live(ui, &why, Live::Polite);
+            warning_row(ui, |ui| {
+                let why = muted(ui, &i18n::shortcut_reserved(&c.label()), p.warning);
+                live(ui, &why, Live::Polite);
+                why
+            });
         }
         ui.add_space(space::SM);
     }
@@ -364,11 +380,10 @@ fn conflict(
     };
     job.append(&format!("{used_by}\n"), 0.0, format(p.warning));
     job.append(&hint, 0.0, format(p.text_muted));
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = space::SM;
-        icons::glyph(ui, Icon::Warning, 16.0, p.warning);
+    warning_row(ui, |ui| {
         let note = ui.label(job);
         live(ui, &note, Live::Assertive);
+        note
     });
     ui.add_space(space::XS);
     ui.horizontal_wrapped(|ui| {
@@ -751,5 +766,60 @@ mod tests {
         assert_eq!(panel.note, None);
         assert_eq!(panel.focus_change, None);
         assert!(!panel.focus_note && !panel.focus_confirm && !panel.focus_reset_all);
+    }
+
+    #[test]
+    fn the_reset_all_confirm_is_the_solid_danger_button() {
+        let ctx = crate::ui::mcp_connect::test_support::app_ctx();
+        let mut map = Keymap::default();
+        let mut panel = ShortcutPanel::asking_reset_all();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            reset_all(ui, &mut map, &mut panel);
+        });
+        out.textures_delta.clear();
+        let danger = theme::palette().danger_fill;
+        let solid = crate::ui::mcp_connect::test_support::filled_rects(&out)
+            .into_iter()
+            .filter(|(fill, _)| *fill == danger)
+            .count();
+        assert_eq!(solid, 1, "only Confirm is solid danger; Cancel is not");
+    }
+
+    #[test]
+    fn the_reset_all_question_offers_cancel_and_confirm_by_name() {
+        use egui_kittest::kittest::Queryable;
+        let mut map = Keymap::default();
+        let mut panel = ShortcutPanel::asking_reset_all();
+        let mut harness = crate::ui::mcp_connect::test_support::app_harness(|ui| {
+            reset_all(ui, &mut map, &mut panel);
+        });
+        harness.run();
+        assert!(harness.query_by_label(i18n::t(Key::Cancel)).is_some());
+        assert!(harness.query_by_label(i18n::t(Key::Confirm)).is_some());
+    }
+
+    #[test]
+    fn the_reserved_key_note_starts_with_an_icon() {
+        use egui_kittest::kittest::Queryable;
+        let a = ActionId::Record;
+        let chord = Chord::key(K::Enter);
+        let mut map = Keymap::default();
+        let mut panel = ShortcutPanel::reserved(a, chord);
+        let mut harness = crate::ui::mcp_connect::test_support::app_harness(|ui| {
+            notes(ui, a, &mut map, &mut panel);
+        });
+        harness.run();
+        let prompt = harness
+            .get_by_label(&i18n::shortcut_press(i18n::t(a.label())))
+            .rect();
+        let why = harness
+            .get_by_label(&i18n::shortcut_reserved(&chord.label()))
+            .rect();
+        assert!(
+            why.left() >= prompt.left() + 16.0,
+            "the note sits after a 16 pt icon: prompt at {}, note at {}",
+            prompt.left(),
+            why.left()
+        );
     }
 }
