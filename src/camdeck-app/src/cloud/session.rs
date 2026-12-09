@@ -108,6 +108,11 @@ impl Sessions {
         })
     }
 
+    /// The signed-in account's id, if any.
+    pub fn user_id(&self) -> Option<String> {
+        lock(&self.current).as_ref().map(|t| t.user_id.clone())
+    }
+
     /// Loads the stored session and renews it. A refused refresh (revoked, or used elsewhere)
     /// forgets it; when the server cannot be reached, the account stays signed in and the
     /// refresh is retried on the next call.

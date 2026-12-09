@@ -9,9 +9,11 @@ use camdeck_core::sync::lock;
 use camdeck_sync::device::{DevicePublic, WrappedKeyring};
 use camdeck_sync::keys::{Commit, DeviceId, DeviceInfo, DirError, KeyDirectory, PairResponse};
 use camdeck_sync::memory::MemoryDirectory;
+use camdeck_sync::records::Row;
 use camdeck_sync::recovery::RecoveryRecipient;
 use serde_json::{Value, json};
 
+use super::mock_records::RecordStore;
 use super::http::{ApiHttp, ApiRequest, ApiResponse, DB_SCHEMA, Method, NetError};
 use super::pkce::challenge_of;
 use super::wire::{bytea, from_bytea, from_bytea_n, parse_query, single};
@@ -19,16 +21,20 @@ use super::wire::{bytea, from_bytea, from_bytea_n, parse_query, single};
 #[derive(Default)]
 struct State {
     next: u64,
-    /// Auth code → the S256 challenge it was issued for.
-    codes: HashMap<String, String>,
+    /// Auth code → the S256 challenge it was issued for and the account it signs in.
+    codes: HashMap<String, (String, String)>,
     refresh: HashSet<String>,
+    /// Refresh token → the account of that session.
+    owners: HashMap<String, String>,
     /// Access token → the refresh token of the same session.
     access: HashMap<String, String>,
     refreshes: usize,
     logouts: usize,
     fail_next: Option<u16>,
     offline_next: bool,
-    records: Vec<String>,
+    records: RecordStore,
+    /// Server clock (ms since the epoch) for the stamp check; the system clock when unset.
+    now_ms: Option<u64>,
     log: Vec<String>,
 }
 
@@ -80,6 +86,12 @@ fn names_schema(req: &ApiRequest) -> bool {
 
 fn has_profile(req: &ApiRequest) -> bool {
     req.header("Accept-Profile").is_some() || req.header("Content-Profile").is_some()
+}
+
+fn system_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 fn bad() -> ApiResponse {
@@ -141,7 +153,8 @@ fn commit_of(v: &Value) -> Option<(u64, Commit)> {
 
 impl MockSupabase {
     pub const EMAIL: &'static str = "someone@example.com";
-    const USER: &'static str = "8d0e6a57-2c55-4b1d-9a3a-6f1b2a9c0e11";
+    /// The account [`MockSupabase::issue_code`] signs in.
+    pub const USER: &'static str = "8d0e6a57-2c55-4b1d-9a3a-6f1b2a9c0e11";
 
     pub fn new() -> MockSupabase {
         MockSupabase {
@@ -168,9 +181,15 @@ impl MockSupabase {
 
     /// An auth code bound to an S256 `challenge`.
     pub fn issue_code_for_challenge(&self, challenge: &str) -> String {
+        self.issue_code_as(challenge, Self::USER)
+    }
+
+    /// An auth code bound to an S256 `challenge` that signs in account `user`.
+    pub fn issue_code_as(&self, challenge: &str, user: &str) -> String {
         let mut s = lock(&self.state);
         let code = Self::token(&mut s, "code");
-        s.codes.insert(code.clone(), challenge.to_owned());
+        s.codes
+            .insert(code.clone(), (challenge.to_owned(), user.to_owned()));
         code
     }
 
@@ -202,9 +221,34 @@ impl MockSupabase {
         lock(&self.state).offline_next = true;
     }
 
-    /// The live records the account holds, by kind.
+    /// Gives [`Self::USER`] one live record of each kind (envelopes are junk).
     pub fn set_records(&self, kinds: &[&str]) {
-        lock(&self.state).records = kinds.iter().map(|k| (*k).to_owned()).collect();
+        let mut s = lock(&self.state);
+        for (n, kind) in kinds.iter().enumerate() {
+            let row = Row {
+                record_id: format!("00000000-0000-4000-8000-{n:012}"),
+                kind: (*kind).to_owned(),
+                hlc: format!("{:013}-000000-{}", 1, Self::USER),
+                deleted: false,
+                envelope: Some(vec![0; 8]),
+            };
+            s.records.insert(Self::USER, row);
+        }
+    }
+
+    /// Every row account `user` holds.
+    pub fn records_of(&self, user: &str) -> Vec<Row> {
+        lock(&self.state).records.of(user)
+    }
+
+    /// Sets the server clock (ms since the epoch).
+    pub fn set_now_ms(&self, ms: u64) {
+        lock(&self.state).now_ms = Some(ms);
+    }
+
+    /// Sets every account's storage quota (bytes of envelopes).
+    pub fn set_quota_bytes(&self, bytes: usize) {
+        lock(&self.state).records.quota_bytes = bytes;
     }
 
     /// Method and path of every request so far (no headers or bodies).
@@ -212,17 +256,18 @@ impl MockSupabase {
         lock(&self.state).log.clone()
     }
 
-    fn session(s: &mut State) -> Value {
+    fn session(s: &mut State, user: &str) -> Value {
         let access = Self::token(s, "access");
         let refresh = Self::token(s, "refresh");
         s.refresh.insert(refresh.clone());
+        s.owners.insert(refresh.clone(), user.to_owned());
         s.access.insert(access.clone(), refresh.clone());
         json!({
             "access_token": access,
             "token_type": "bearer",
             "expires_in": 3600,
             "refresh_token": refresh,
-            "user": { "id": Self::USER, "email": Self::EMAIL },
+            "user": { "id": user, "email": Self::EMAIL },
         })
     }
 
@@ -241,7 +286,9 @@ impl MockSupabase {
                 };
                 // Single use, whatever the outcome.
                 match s.codes.remove(code) {
-                    Some(ch) if ch == challenge_of(verifier) => answer(200, Self::session(&mut s)),
+                    Some((ch, user)) if ch == challenge_of(verifier) => {
+                        answer(200, Self::session(&mut s, &user))
+                    }
                     _ => answer(400, json!({ "error_code": "flow_state_not_found" })),
                 }
             }
@@ -254,7 +301,8 @@ impl MockSupabase {
                 }
                 s.refreshes += 1;
                 s.access.retain(|_, r| r != old);
-                answer(200, Self::session(&mut s))
+                let user = s.owners.remove(old).unwrap_or_default();
+                answer(200, Self::session(&mut s, &user))
             }
             "/auth/v1/logout?scope=local" => {
                 let Some(refresh) = Self::bearer(&s, req) else {
@@ -279,17 +327,32 @@ impl MockSupabase {
     }
 
     fn rest(&self, req: &ApiRequest) -> ApiResponse {
-        let records = {
+        let user = {
             let s = lock(&self.state);
-            if Self::bearer(&s, req).is_none() {
+            let Some(refresh) = Self::bearer(&s, req) else {
                 return answer(401, json!({ "message": "JWT expired" }));
-            }
-            s.records.clone()
+            };
+            s.owners.get(&refresh).cloned().unwrap_or_default()
         };
         let (path, query) = req
             .path_and_query
             .split_once('?')
             .unwrap_or((&req.path_and_query, ""));
+        match (req.method, path) {
+            (Method::Get, "/rest/v1/records") => {
+                return lock(&self.state).records.select(&user, query);
+            }
+            (Method::Post, "/rest/v1/rpc/put_records") => {
+                let Some(Ok(args)) = req.body.as_deref().map(serde_json::from_str::<Value>)
+                else {
+                    return bad();
+                };
+                let mut s = lock(&self.state);
+                let now = s.now_ms.unwrap_or_else(system_ms);
+                return s.records.put(&user, &args, now);
+            }
+            _ => {}
+        }
         let d = &self.dir;
         match (req.method, path) {
             (Method::Get, "/rest/v1/account_epoch") => done(d.epoch(), |e| {
@@ -341,10 +404,6 @@ impl MockSupabase {
                         .collect(),
                 )
             }),
-            (Method::Get, "/rest/v1/records") => answer(
-                200,
-                Value::Array(records.iter().map(|k| json!({ "kind": k })).collect()),
-            ),
             (Method::Post, p) if p.starts_with("/rest/v1/rpc/") => {
                 let args: Value = match req.body.as_deref().map(serde_json::from_str) {
                     Some(Ok(v)) => v,
