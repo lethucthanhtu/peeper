@@ -1,7 +1,8 @@
 //! When the next record round runs by itself (ADR-0063, "Pacing").
 //!
 //! The app ticks this every [`TICK_SECS`] seconds. After a good round the next one runs
-//! [`EVERY_SECS`] later; a local edit brings it forward to [`SOON_SECS`]. While offline the wait
+//! [`EVERY_SECS`] later; a local edit brings it forward to [`SOON_SECS`], and an edit saved while
+//! a round runs makes the round after it come [`SOON_SECS`] later. While offline the wait
 //! doubles up to the backoff maximum and edits do not shorten it. After any other error nothing
 //! runs by itself: the user has to act ("Try again", sign in, free space).
 
@@ -23,6 +24,8 @@ pub struct AutoSync {
     wait: Option<u64>,
     /// Failed rounds in a row while offline.
     attempt: u32,
+    /// An edit came while no round was planned (one was running); the next one runs soon.
+    edited: bool,
 }
 
 fn ticks(secs: u64) -> u64 {
@@ -42,7 +45,9 @@ impl AutoSync {
         match result {
             Ok(_) => {
                 self.attempt = 0;
-                self.wait = Some(ticks(EVERY_SECS));
+                let secs = if self.edited { SOON_SECS } else { EVERY_SECS };
+                self.edited = false;
+                self.wait = Some(ticks(secs));
             }
             Err(SyncError::Network) => {
                 let delay = backoff_delay(self.attempt, jitter());
@@ -55,10 +60,12 @@ impl AutoSync {
 
     /// The synced config changed here: run soon, unless the app waits out an outage or an error.
     pub fn soon(&mut self) {
-        if self.attempt == 0
-            && let Some(w) = &mut self.wait
-        {
-            *w = (*w).min(ticks(SOON_SECS));
+        if self.attempt != 0 {
+            return;
+        }
+        match &mut self.wait {
+            Some(w) => *w = (*w).min(ticks(SOON_SECS)),
+            None => self.edited = true,
         }
     }
 
@@ -105,14 +112,31 @@ mod tests {
     fn a_good_round_plans_the_next_and_an_edit_brings_it_forward() {
         let mut a = AutoSync::default();
         assert!(!a.tick(), "nothing planned before the first round");
-        a.soon();
-        assert!(!a.planned(), "an edit alone does not start sync");
         a.finished(&Ok(SyncReport::default()));
         assert_eq!(run_until_due(&mut a), ticks(EVERY_SECS));
         assert!(!a.planned(), "due once");
         a.finished(&Ok(SyncReport::default()));
         a.soon();
         assert_eq!(run_until_due(&mut a), ticks(SOON_SECS));
+    }
+
+    #[test]
+    fn an_edit_during_a_round_brings_the_next_one_forward() {
+        let mut a = AutoSync::default();
+        a.soon();
+        assert!(!a.planned(), "an edit alone does not start sync");
+        a.finished(&Ok(SyncReport::default()));
+        assert_eq!(run_until_due(&mut a), ticks(SOON_SECS));
+        a.finished(&Ok(SyncReport::default()));
+        assert_eq!(run_until_due(&mut a), ticks(EVERY_SECS), "only once");
+        a.soon();
+        a.stop();
+        a.finished(&Ok(SyncReport::default()));
+        assert_eq!(
+            run_until_due(&mut a),
+            ticks(EVERY_SECS),
+            "a sign-out drops it"
+        );
     }
 
     #[test]
