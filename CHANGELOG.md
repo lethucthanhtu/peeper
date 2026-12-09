@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.29] - 2026-12-09
+
 ### Changed
 
 - **Sign-in page in the browser.** After Google sign-in, the page you land on now looks like
