@@ -178,3 +178,44 @@ fn clicking_a_segment_still_picks_it() {
     h.run();
     assert_eq!(h.state().current, Some(2));
 }
+
+#[test]
+fn two_arrows_in_back_to_back_frames_move_two_segments() {
+    let mut h = harness(Some(0));
+    focus(&mut h, "Alpha");
+    // One frame per press, with no settling frame between them.
+    h.key_press(Key::ArrowRight);
+    h.step();
+    h.key_press(Key::ArrowRight);
+    h.step();
+    h.run();
+    assert_eq!(h.state().current, Some(2));
+    assert_eq!(focused_label(&h).as_deref(), Some("Gamma"));
+    assert_eq!(h.state().picks, [1, 2], "one pick per key");
+}
+
+#[test]
+fn keys_held_with_a_modifier_leave_the_choice_alone() {
+    let mods = [
+        ("Shift", egui::Modifiers::SHIFT),
+        ("Alt", egui::Modifiers::ALT),
+        ("Ctrl", egui::Modifiers::COMMAND),
+    ];
+    for (name, m) in mods {
+        for key in [
+            Key::ArrowRight,
+            Key::ArrowLeft,
+            Key::ArrowDown,
+            Key::Home,
+            Key::End,
+        ] {
+            let mut h = harness(Some(1));
+            focus(&mut h, "Beta");
+            h.key_press_modifiers(m, key);
+            h.run();
+            assert_eq!(h.state().current, Some(1), "{name}+{key:?}");
+            assert!(h.state().picks.is_empty(), "{name}+{key:?} picks nothing");
+            assert_eq!(focused_label(&h).as_deref(), Some("Beta"), "{name}+{key:?}");
+        }
+    }
+}

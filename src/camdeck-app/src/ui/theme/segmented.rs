@@ -122,7 +122,9 @@ fn segments<T: Copy + PartialEq>(
     picked
 }
 
-/// The first arrow / Home / End key pressed this frame, consumed so nothing else reacts to it.
+/// The first plain arrow / Home / End key pressed this frame, consumed so nothing else reacts
+/// to it. A key held with Shift, Alt or Ctrl is left alone: `consume_key` would also take it,
+/// as it ignores Shift and Alt when matching.
 fn pressed_navigation_key(input: &mut egui::InputState) -> Option<Key> {
     const KEYS: [Key; 6] = [
         Key::ArrowLeft,
@@ -132,8 +134,20 @@ fn pressed_navigation_key(input: &mut egui::InputState) -> Option<Key> {
         Key::Home,
         Key::End,
     ];
-    KEYS.into_iter()
-        .find(|k| input.consume_key(egui::Modifiers::NONE, *k))
+    let mut found = None;
+    input.events.retain(|event| match event {
+        egui::Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } if found.is_none() && modifiers.is_none() && KEYS.contains(key) => {
+            found = Some(*key);
+            false
+        }
+        _ => true,
+    });
+    found
 }
 
 /// The segment `key` moves to from `from` among `len`: the previous / next one (wrapping round),
