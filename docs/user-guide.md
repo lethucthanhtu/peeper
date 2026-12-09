@@ -721,10 +721,13 @@ folder.
   bar: each notch changes it by 5%, and up is louder. Right-click the button to see the
   **Volume NN%** heading, the mute switch and the volume slider. The **More** menu shows the
   same heading, switch and slider. The volume belongs to each camera.
-- **Hold to talk** is two-way audio. The button appears only when the camera advertises
-  talk support. Hold the mic button, or hold the talk key (`Space` by default; change it
-  in Settings > Shortcuts) while the tile is focused and you are not typing in a text field. Talk
-  is off during playback.
+- **Talk** is two-way audio. The button appears only when the camera advertises talk support.
+  Click the mic button once to start talking and click it again to stop; its label says which
+  ("Talking. Click to stop"). Or hold the mic button, or hold the talk key (`Space` by default;
+  change it in Settings > Shortcuts) while the tile is focused and you are not typing in a text
+  field: talk stops when you let go. Talk that you started with a click also stops by itself when
+  the window loses focus, when the camera cannot take it, when another camera starts talking, or
+  when you press the talk key. Talk is off during playback.
 - While you talk, you hear the camera: the talking tile plays its sound even if it was muted,
   and other tiles are muted. When you let go, every tile goes back to the sound and volume it
   had before. Press **Mute** while talking to silence the camera for that talk only.

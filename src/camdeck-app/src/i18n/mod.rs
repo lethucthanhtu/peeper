@@ -1397,6 +1397,9 @@ pub fn tr(lang: Lang, key: Key) -> &'static str {
     }
 }
 
+    TalkToggleIdle,
+    TalkToggleHeld,
+    TalkToggleOn,
 /// Looks up `key` in the active language.
 pub fn t(key: Key) -> &'static str {
     tr(current(), key)

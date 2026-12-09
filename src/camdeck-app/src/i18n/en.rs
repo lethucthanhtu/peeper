@@ -1544,3 +1544,6 @@ pub fn lookup(key: Key) -> &'static str {
         }
     }
 }
+        Key::TalkToggleIdle => "Talk. Click to start, or hold to talk",
+        Key::TalkToggleHeld => "Talking. Release to stop",
+        Key::TalkToggleOn => "Talking. Click to stop",

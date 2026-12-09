@@ -1522,3 +1522,6 @@ pub fn lookup(key: Key) -> &'static str {
         }
     }
 }
+        Key::TalkToggleIdle => "Nói. Bấm để bắt đầu, hoặc giữ để nói",
+        Key::TalkToggleHeld => "Đang nói. Thả ra để dừng",
+        Key::TalkToggleOn => "Đang nói. Bấm để dừng",
