@@ -1513,7 +1513,9 @@ pub fn lookup(key: Key) -> &'static str {
             "This folder is on drive C:, where Windows is installed. Peeper can save here, but a full drive C: slows Windows down. Pick another drive if you have one."
         }
         // --- lane 2: ptz ---
-        Key::PtzPresetDeleteAsk => "Delete {preset}? The preset schedule moves the camera there at:",
+        Key::PtzPresetDeleteAsk => {
+            "Delete {preset}? The preset schedule moves the camera there at:"
+        }
         Key::PtzPresetDeleteYes => "Delete position",
         Key::PtzPresetDeleteKeep => "Keep position",
         Key::PresetScheduleSave => "Save schedule",
@@ -1532,20 +1534,32 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::PtzFailedOther => "The move on {camera} failed. Try again in a moment.",
         Key::PtzNotResponding => "Not responding. Retry",
-        Key::PtzNotRespondingHint => "The camera did not take the last move. Click to send it again.",
-        Key::PtzPresetDeletedUndoable => "Deleted {preset}. Undo puts back its name and detection area.",
+        Key::PtzNotRespondingHint => {
+            "The camera did not take the last move. Click to send it again."
+        }
+        Key::PtzPresetDeletedUndoable => {
+            "Deleted {preset}. Undo puts back its name and detection area."
+        }
         Key::PtzPresetUndo => "Undo",
         // --- lane 2: add camera and import ---
-        Key::ImportSkipNoSerial => "No serial number in the Studio list, so it cannot be matched to a camera on your network.",
+        Key::ImportSkipNoSerial => {
+            "No serial number in the Studio list, so it cannot be matched to a camera on your network."
+        }
         Key::ImportSkipNoAddress => "No address: not found on your network and none typed.",
         Key::ImportSkipDuplicate => "Same serial number as another camera in the list.",
         Key::ImportSummaryAdded => "{added} added",
         Key::ImportSummaryAddedSkipped => "{added} added, {skipped} skipped",
         Key::ImportSummarySkippedHeading => "Skipped cameras",
-        Key::ImportSummaryNeedPassword => "Imported cameras still need their password. Open a camera's settings to enter it once; you can reuse it for the other imported cameras.",
-        Key::AddCamDeleteAsk => "Delete {name}? It is removed from the grid, its areas and its schedules. This cannot be undone.",
+        Key::ImportSummaryNeedPassword => {
+            "Imported cameras still need their password. Open a camera's settings to enter it once; you can reuse it for the other imported cameras."
+        }
+        Key::AddCamDeleteAsk => {
+            "Delete {name}? It is removed from the grid, its areas and its schedules. This cannot be undone."
+        }
         Key::AddCamDeleteYes => "Delete camera",
-        Key::AddCamClearAsk => "Clear the saved password? It is deleted from this PC and cannot be restored, so the camera will ask for a password again.",
+        Key::AddCamClearAsk => {
+            "Clear the saved password? It is deleted from this PC and cannot be restored, so the camera will ask for a password again."
+        }
         Key::AddCamTestFailedTitle => "Connection test failed",
         Key::AddCamTestFailedHint => "You can still add the camera and fix the details later.",
         Key::AddCamBrandEzviz => "EZVIZ",
@@ -1554,9 +1568,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamScanTipsHeading => "If your camera does not appear:",
         Key::AddCamScanTipNetwork => "Your PC and the camera must be on the same Wi-Fi or network.",
         Key::AddCamScanTipPower => "Check that the camera is powered on and has finished starting.",
-        Key::AddCamScanTipOnvif => "Some cameras do not answer scans. Turn on ONVIF or LAN access in the camera app, or add the camera by its IP address.",
-        Key::AddCamScanTipVpn => "A VPN or firewall on this PC can block the scan. Pause it and scan again.",
-        Key::AddCamUseForAll => "Also use this password for the other cameras that need one ({count})",
+        Key::AddCamScanTipOnvif => {
+            "Some cameras do not answer scans. Turn on ONVIF or LAN access in the camera app, or add the camera by its IP address."
+        }
+        Key::AddCamScanTipVpn => {
+            "A VPN or firewall on this PC can block the scan. Pause it and scan again."
+        }
+        Key::AddCamUseForAll => {
+            "Also use this password for the other cameras that need one ({count})"
+        }
         Key::AddCamPasswordSavedFor => "Password saved for {count} cameras.",
         // --- lane 2: playback ---
         Key::PlaybackZoomReset => "Whole day",
@@ -1573,7 +1593,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaDiscardAsk => "Discard changes? Your edits to the detection area are not saved.",
         Key::AreaDiscard => "Discard",
         Key::AreaKeepEditing => "Keep editing",
-        Key::MapHelpLine => "A sketch of where your cameras are. Click a camera to open it, drag to place it.",
+        Key::MapHelpLine => {
+            "A sketch of where your cameras are. Click a camera to open it, drag to place it."
+        }
         Key::MapHelpKeys => {
             "With a camera or area selected: arrow keys move it, Shift+arrows resize an area, F2 renames an area."
         }

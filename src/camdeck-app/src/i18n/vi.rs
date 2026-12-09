@@ -1491,7 +1491,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Thư mục này nằm trên ổ C:, nơi cài Windows. Peeper vẫn lưu được ở đây, nhưng ổ C: đầy sẽ làm Windows chậm đi. Hãy chọn ổ khác nếu có."
         }
         // --- lane 2: ptz ---
-        Key::PtzPresetDeleteAsk => "Xóa {preset}? Lịch vị trí đặt sẵn đưa camera tới vị trí này lúc:",
+        Key::PtzPresetDeleteAsk => {
+            "Xóa {preset}? Lịch vị trí đặt sẵn đưa camera tới vị trí này lúc:"
+        }
         Key::PtzPresetDeleteYes => "Xóa vị trí",
         Key::PtzPresetDeleteKeep => "Giữ vị trí",
         Key::PresetScheduleSave => "Lưu lịch",
@@ -1508,22 +1510,34 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzFailedRefused => {
             "{camera} từ chối lệnh xoay. Có thể camera không hỗ trợ lệnh này. Hãy thử lệnh khác."
         }
-        Key::PtzFailedOther => "Lệnh xoay trên {camera} không thành công. Hãy thử lại sau giây lát.",
+        Key::PtzFailedOther => {
+            "Lệnh xoay trên {camera} không thành công. Hãy thử lại sau giây lát."
+        }
         Key::PtzNotResponding => "Không phản hồi. Thử lại",
         Key::PtzNotRespondingHint => "Camera chưa nhận lệnh vừa rồi. Bấm để gửi lại.",
-        Key::PtzPresetDeletedUndoable => "Đã xóa {preset}. Bấm Hoàn tác để lấy lại tên và vùng phát hiện.",
+        Key::PtzPresetDeletedUndoable => {
+            "Đã xóa {preset}. Bấm Hoàn tác để lấy lại tên và vùng phát hiện."
+        }
         Key::PtzPresetUndo => "Hoàn tác",
         // --- lane 2: add camera and import ---
-        Key::ImportSkipNoSerial => "Danh sách Studio không có số sê-ri nên không ghép được với camera trong mạng.",
+        Key::ImportSkipNoSerial => {
+            "Danh sách Studio không có số sê-ri nên không ghép được với camera trong mạng."
+        }
         Key::ImportSkipNoAddress => "Chưa có địa chỉ: không thấy trong mạng và bạn chưa nhập.",
         Key::ImportSkipDuplicate => "Trùng số sê-ri với một camera khác trong danh sách.",
         Key::ImportSummaryAdded => "Đã thêm {added}",
         Key::ImportSummaryAddedSkipped => "Đã thêm {added}, bỏ qua {skipped}",
         Key::ImportSummarySkippedHeading => "Camera bị bỏ qua",
-        Key::ImportSummaryNeedPassword => "Camera đã nhập vẫn cần mật khẩu. Mở cài đặt của camera để nhập một lần; bạn có thể dùng lại cho các camera đã nhập còn lại.",
-        Key::AddCamDeleteAsk => "Xóa {name}? Camera sẽ bị gỡ khỏi lưới, các khu vực và lịch. Không hoàn tác được.",
+        Key::ImportSummaryNeedPassword => {
+            "Camera đã nhập vẫn cần mật khẩu. Mở cài đặt của camera để nhập một lần; bạn có thể dùng lại cho các camera đã nhập còn lại."
+        }
+        Key::AddCamDeleteAsk => {
+            "Xóa {name}? Camera sẽ bị gỡ khỏi lưới, các khu vực và lịch. Không hoàn tác được."
+        }
         Key::AddCamDeleteYes => "Xóa camera",
-        Key::AddCamClearAsk => "Xóa mật khẩu đã lưu? Mật khẩu bị xóa khỏi máy này và không khôi phục được, nên camera sẽ hỏi lại mật khẩu.",
+        Key::AddCamClearAsk => {
+            "Xóa mật khẩu đã lưu? Mật khẩu bị xóa khỏi máy này và không khôi phục được, nên camera sẽ hỏi lại mật khẩu."
+        }
         Key::AddCamTestFailedTitle => "Thử kết nối không thành công",
         Key::AddCamTestFailedHint => "Bạn vẫn có thể thêm camera và sửa thông tin sau.",
         Key::AddCamBrandEzviz => "EZVIZ",
@@ -1532,9 +1546,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamScanTipsHeading => "Nếu không thấy camera:",
         Key::AddCamScanTipNetwork => "Máy tính và camera phải dùng cùng Wi-Fi hoặc cùng mạng.",
         Key::AddCamScanTipPower => "Kiểm tra camera đã cấp nguồn và khởi động xong.",
-        Key::AddCamScanTipOnvif => "Một số camera không trả lời khi quét. Bật ONVIF hoặc truy cập LAN trong ứng dụng của camera, hoặc thêm camera bằng địa chỉ IP.",
-        Key::AddCamScanTipVpn => "VPN hoặc tường lửa trên máy này có thể chặn việc quét. Tạm tắt rồi quét lại.",
-        Key::AddCamUseForAll => "Dùng mật khẩu này cho cả các camera khác đang cần mật khẩu ({count})",
+        Key::AddCamScanTipOnvif => {
+            "Một số camera không trả lời khi quét. Bật ONVIF hoặc truy cập LAN trong ứng dụng của camera, hoặc thêm camera bằng địa chỉ IP."
+        }
+        Key::AddCamScanTipVpn => {
+            "VPN hoặc tường lửa trên máy này có thể chặn việc quét. Tạm tắt rồi quét lại."
+        }
+        Key::AddCamUseForAll => {
+            "Dùng mật khẩu này cho cả các camera khác đang cần mật khẩu ({count})"
+        }
         Key::AddCamPasswordSavedFor => "Đã lưu mật khẩu cho {count} camera.",
         // --- lane 2: playback ---
         Key::PlaybackZoomReset => "Cả ngày",

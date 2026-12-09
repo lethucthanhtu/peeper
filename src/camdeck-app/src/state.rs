@@ -4502,7 +4502,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             *state.ptz_moves.entry(device).or_default() += 1;
             Vec::new()
         }
-        Msg::PtzFailed(device, cmd, reason) => crate::ptz_failure::failed(state, device, cmd, reason),
+        Msg::PtzFailed(device, cmd, reason) => {
+            crate::ptz_failure::failed(state, device, cmd, reason)
+        }
         Msg::PtzOk(device) => crate::ptz_failure::succeeded(state, &device),
         Msg::PtzFailureAnnounced(device) => crate::ptz_failure::announced(state, &device),
         Msg::RetryPtz(device) => crate::ptz_failure::retry(state, device),

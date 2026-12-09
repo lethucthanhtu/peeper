@@ -20,7 +20,7 @@ use std::time::Duration;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, Layout, Margin, Sense, Stroke};
 
 use super::icons::{self, Icon};
-use super::theme::{self, radius, size, space, text, ButtonKind};
+use super::theme::{self, ButtonKind, radius, size, space, text};
 use super::toast_action::ToastAction;
 use crate::i18n;
 
@@ -304,7 +304,11 @@ impl ToastHost {
 
     /// Draws the stack and advances the countdowns. Reports the banner-backed toasts that were
     /// closed or ran out and the buttons that were pressed this frame.
-    pub fn show(&mut self, ctx: &egui::Context, banners: &[(ToastKind, &str, bool)]) -> ToastEvents {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        banners: &[(ToastKind, &str, bool)],
+    ) -> ToastEvents {
         let now = ctx.input(|i| i.time);
         let step = self
             .last_time
@@ -421,7 +425,11 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
             let galley = ui.painter().layout_job(job);
             // Size the row before laying it out: a growing horizontal row centres each item on
             // the height it had so far, which left the glyph above a two-line message.
-            let button_h = if caption.is_some() { size::MIN_HIT } else { 0.0 };
+            let button_h = if caption.is_some() {
+                size::MIN_HIT
+            } else {
+                0.0
+            };
             let row_h = galley
                 .size()
                 .y
