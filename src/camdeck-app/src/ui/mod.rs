@@ -1044,7 +1044,10 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
     indexes.sort_unstable_by(|a, b| b.cmp(a));
     indexes.dedup();
     let dismissed = indexes.into_iter().map(Msg::DismissBanner);
-    let pressed = events.actions.into_iter().flat_map(|a| toast_action::handle(state, a));
+    let pressed = events
+        .actions
+        .into_iter()
+        .flat_map(|a| toast_action::handle(state, a));
     dismissed.chain(pressed).collect()
 }
 
