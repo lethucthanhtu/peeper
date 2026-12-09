@@ -1,0 +1,158 @@
+//! Reducer tests: Camera groups, the group dialog and removing a camera.
+
+use super::*;
+
+#[test]
+fn a_group_name_is_trimmed_folded_and_capped_and_blank_means_none() {
+    assert_eq!(clean_group("  Trong   nhà 	"), Some("Trong nhà".into()));
+    assert_eq!(clean_group(" 	 "), None);
+    assert_eq!(clean_group(""), None);
+    let long = "x".repeat(GROUP_MAX_CHARS + 5);
+    assert_eq!(clean_group(&long).unwrap().chars().count(), GROUP_MAX_CHARS);
+}
+
+#[test]
+fn set_camera_group_saves_survives_edit_and_is_dropped_with_the_camera() {
+    let id = DeviceId::lan("a");
+    let mut st = state_with(&id);
+    assert_eq!(st.group(&id), None);
+
+    let fx = update(
+        &mut st,
+        Msg::SetCameraGroup(id.clone(), " Ngoài trời ".into()),
+    );
+    assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+    assert_eq!(st.group(&id), Some("Ngoài trời"));
+    // The same group again changes nothing and saves nothing.
+    assert!(
+        update(
+            &mut st,
+            Msg::SetCameraGroup(id.clone(), "Ngoài trời".into())
+        )
+        .is_empty()
+    );
+    // An unknown camera is ignored.
+    assert!(
+        update(
+            &mut st,
+            Msg::SetCameraGroup(DeviceId::lan("zz"), "X".into())
+        )
+        .is_empty()
+    );
+
+    // Saved with the camera, and read back.
+    let cfg = st.to_config();
+    assert_eq!(cfg.camera[0].group, "Ngoài trời");
+    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let back = AppState::new(&dir, &cfg, Layout::default());
+    assert_eq!(back.group(&id), Some("Ngoài trời"));
+
+    // Editing the connection (the form has no group) keeps the group.
+    let mut edited = CameraConfig::from(st.camera(&id).unwrap());
+    edited.host = "192.0.2.11".into();
+    update(&mut st, Msg::EditCamera(edited));
+    assert_eq!(st.group(&id), Some("Ngoài trời"));
+
+    // A blank name takes the camera out of its group.
+    let fx = update(&mut st, Msg::SetCameraGroup(id.clone(), "  ".into()));
+    assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+    assert_eq!(st.group(&id), None);
+    assert_eq!(st.to_config().camera[0].group, "");
+
+    update(&mut st, Msg::SetCameraGroup(id.clone(), "Sân".into()));
+    update(&mut st, Msg::RemoveCamera(id.clone()));
+    assert!(st.groups.is_empty());
+}
+
+#[test]
+fn group_names_lists_each_group_once_in_order() {
+    let (a, b, c) = (DeviceId::lan("a"), DeviceId::lan("b"), DeviceId::lan("c"));
+    let mut st = state_with(&a);
+    for id in [&b, &c] {
+        st.cameras.push(st.cameras[0].clone());
+        st.cameras.last_mut().unwrap().id = id.clone();
+    }
+    update(&mut st, Msg::SetCameraGroup(a, "Trong nhà".into()));
+    update(&mut st, Msg::SetCameraGroup(b, "Ngoài trời".into()));
+    // Another case of a group in use joins that group, spelt as it already is.
+    update(&mut st, Msg::SetCameraGroup(c.clone(), "trong NHÀ".into()));
+    assert_eq!(st.group(&c), Some("Trong nhà"));
+    assert_eq!(
+        st.group_names(),
+        vec!["Ngoài trời".to_owned(), "Trong nhà".to_owned()]
+    );
+}
+
+#[test]
+fn groups_differing_only_in_case_join_on_load_spelt_as_first_seen() {
+    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let mut cfg = Config::default();
+    for (i, group) in ["Trong nh\u{e0}", "trong NH\u{c0}", "Garden", "garden"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut cam = CameraConfig::new(
+            DeviceId::lan(&format!("c{i}")),
+            "Cam",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        );
+        cam.group = group.into();
+        cfg.camera.push(cam);
+    }
+    let st = AppState::new(&dir, &cfg, Layout::default());
+    assert_eq!(st.group(&DeviceId::lan("c1")), Some("Trong nh\u{e0}"));
+    assert_eq!(st.group(&DeviceId::lan("c3")), Some("Garden"));
+    assert_eq!(
+        st.group_names(),
+        vec!["Garden".to_owned(), "Trong nh\u{e0}".to_owned()]
+    );
+}
+
+#[test]
+fn the_group_dialog_opens_for_a_known_camera_and_closes_on_save_or_removal() {
+    let id = DeviceId::lan("a");
+    let mut st = state_with(&id);
+    update(&mut st, Msg::OpenCameraGroup(DeviceId::lan("zz")));
+    assert_eq!(st.dialogs.open, None);
+
+    update(&mut st, Msg::OpenCameraGroup(id.clone()));
+    assert_eq!(st.dialogs.open, Some(Dialog::CameraGroup(id.clone())));
+    // Saving the same (empty) group still closes the dialog, with nothing to save.
+    assert!(update(&mut st, Msg::SetCameraGroup(id.clone(), String::new())).is_empty());
+    assert_eq!(st.dialogs.open, None);
+
+    update(&mut st, Msg::OpenCameraGroup(id.clone()));
+    update(&mut st, Msg::RemoveCamera(id));
+    assert_eq!(st.dialogs.open, None);
+}
+
+#[test]
+fn remove_camera_closes_its_playback_and_verify_code_dialog() {
+    let id = DeviceId::lan("a");
+    let mut st = state_with(&id);
+    update(
+        &mut st,
+        Msg::OpenPlayback {
+            device: id.clone(),
+            day: (2026, 11, 24),
+            day_start_unix: 1_700_000_000,
+        },
+    );
+    let fx = update(&mut st, Msg::RemoveCamera(id.clone()));
+    assert!(st.playback.is_none());
+    assert!(fx.iter().any(|e| matches!(e, Effect::PlaybackStop)));
+
+    update(&mut st, Msg::OpenVerifyCode(id.clone()));
+    assert_eq!(st.dialogs.open, Some(Dialog::VerifyCode(id.clone())));
+    let fx = update(
+        &mut st,
+        Msg::SubmitVerificationCode(id.clone(), SecretString::from("FAKE-CODE")),
+    );
+    assert_eq!(st.dialogs.open, None);
+    assert!(matches!(
+        fx.as_slice(),
+        [Effect::SetVerificationCode(d, _)] if d == &id
+    ));
+}

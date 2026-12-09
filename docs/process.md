@@ -23,7 +23,7 @@ level that can catch the bug.
 | Unit | Pure logic, parsing, state machines | next to the code (`#[cfg(test)]`) | `cargo nextest run` |
 | Integration over I/O boundaries | Bridge supervision, ONVIF SOAP, RTSP, config files, with fakes instead of real cameras | `tests/` (`camdeck-tests`), `camdeck-bridge-testkit` (`camdeck-bridge-fake`), WireMock in `camdeck-lan` | `cargo nextest run` |
 | UI state | What the egui state does for a given event, without a window | tests in `camdeck-app` | `cargo nextest run` |
-| Conformance | A real bridge binary answers the 16 protocol checks from [bridge-protocol.md](bridge-protocol.md) | `camdeck-bridge-conformance` with each bridge's `fixtures/fake.json` | `check.ps1`, steps 9 and 10 |
+| Conformance | A real bridge binary answers the 16 protocol checks from [bridge-protocol.md](bridge-protocol.md) | `camdeck-bridge-conformance` with each bridge's `fixtures/fake.json` | `check.ps1`, steps 10 and 11 |
 | Installer smoke | The MSI installs, shows the right shortcut and Apps entry, and uninstalls leaving only `data\` | `scripts\installer-smoke.ps1` | before a release, and in the release workflow |
 | Manual, real camera | Live view, PTZ, playback, talk and recording on a real EZVIZ, Imou and ONVIF camera | the checklist below | before a release, by a person |
 
@@ -115,6 +115,7 @@ in the pull request which of them ran. "Not applicable" is a valid answer.
 
 | Rule | Enforced by | Kind |
 |------|-------------|------|
+| No `.rs` file over 800 lines; larger legacy files may not grow | `scripts\check-file-size.ps1` against `scripts\file-size-baseline.txt` (ratchet: `-Update` after a shrink) | Automated, required |
 | Formatting, no lint warnings, spelling, no unused dependencies | `scripts\check.ps1`: fmt, clippy `-D warnings`, typos, machete | Automated, required |
 | Behaviour is tested | `scripts\check.ps1`: nextest steps | Automated, required. That a change has a test is review only. |
 | A bridge speaks the bridge protocol and masks secrets | Conformance step per bridge in `scripts\check.ps1` | Automated, required |
