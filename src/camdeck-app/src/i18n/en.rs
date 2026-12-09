@@ -1508,5 +1508,13 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncRegenerateAsk => "Make a new recovery code? The old one stops working.",
         Key::SyncRegenerateConfirm => "Make a new code",
+        // --- lane 2 ---
+        Key::StorageSystemDriveWarning => {
+            "This folder is on drive C:, where Windows is installed. Peeper can save here, but a full drive C: slows Windows down. Pick another drive if you have one."
+        }
+        // --- lane 2: ptz ---
+        // --- lane 2: add camera and import ---
+        // --- lane 2: playback ---
+        // --- lane 2: detection, talk and map ---
     }
 }

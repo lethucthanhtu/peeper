@@ -52,6 +52,7 @@ pub mod single_instance;
 #[allow(unsafe_code)]
 pub mod snap_layouts;
 pub mod state;
+pub mod storage_dir;
 pub mod sync_flow;
 pub mod sync_keys;
 pub mod talk;

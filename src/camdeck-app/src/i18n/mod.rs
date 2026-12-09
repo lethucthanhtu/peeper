@@ -1363,6 +1363,12 @@ define_keys! {
     SyncRegenerateHint,
     SyncRegenerateAsk,
     SyncRegenerateConfirm,
+    // --- lane 2 ---
+    StorageSystemDriveWarning,
+    // --- lane 2: ptz ---
+    // --- lane 2: add camera and import ---
+    // --- lane 2: playback ---
+    // --- lane 2: detection, talk and map ---
 }
 
 /// Looks up `key` in a specific language.
