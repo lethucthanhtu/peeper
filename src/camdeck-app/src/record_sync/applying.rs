@@ -7,9 +7,9 @@
 //!
 //! So [`start`](super::round::start) saves a marker next to the old state before it hands out the
 //! changes: the state the merge reached, and what each changed item must look like once applied.
-//! The next round resolves it against the live config. It carries on from the merged state only
-//! when every change is visibly in the config; in any other case (not applied, applied and then
-//! edited) it falls back to the old state, which is the plain last-writer-wins path.
+//! The next round resolves it against the live config, item by item: an item that looks the way
+//! its change left it carries on from the merged state, and any other (not applied, applied and
+//! then edited) falls back to its old entry, which is the plain last-writer-wins path.
 
 use camdeck_config::model::Config;
 use camdeck_sync::RecordKind;
@@ -72,14 +72,27 @@ impl ApplyMarker {
         }
     }
 
-    /// The state to carry on from: the merged one when `items` show every change applied,
-    /// otherwise `committed`, the state saved before the pull.
+    /// The state to carry on from: `merged`, except that every item whose change `items` do not
+    /// show goes back to its entry in `committed`, the state saved before the pull. The pull
+    /// cursor then goes back too, so the remote versions of those items are listed again.
     pub fn resolve(self, committed: SyncState, items: &[LocalItem]) -> SyncState {
-        if self.expect.iter().all(|e| e.holds(items)) {
-            self.merged
-        } else {
-            committed
+        let mut state = self.merged;
+        let mut reverted = false;
+        for e in self.expect.iter().filter(|e| !e.holds(items)) {
+            let ids = [&committed, &state]
+                .map(|s| s.record_for(e.kind, &e.local_id).map(str::to_owned));
+            for id in ids.into_iter().flatten() {
+                match committed.records.get(&id) {
+                    Some(old) => state.records.insert(id, old.clone()),
+                    None => state.records.remove(&id),
+                };
+            }
+            reverted = true;
         }
+        if reverted {
+            state.cursor = committed.cursor;
+        }
+        state
     }
 }
 

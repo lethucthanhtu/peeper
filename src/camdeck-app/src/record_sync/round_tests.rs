@@ -439,3 +439,38 @@ fn only_the_item_edited_during_the_pull_is_kept() {
     assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
     assert_eq!(b.camera("lan:bb").map(|c| c.name.as_str()), Some("Yard"));
 }
+
+#[test]
+fn after_a_crash_only_the_item_edited_since_is_a_local_edit() {
+    let (mock, keyring, mut a, mut b) = setup();
+    let mut c = Device::new(&mock);
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    let mut garden = cam("lan:bb", "Garden");
+    garden.host = "192.0.2.11".to_owned();
+    a.cfg.camera.push(garden);
+    a.sync(&keyring, NOW).expect("a");
+    b.sync(&keyring, NOW + 1_000).expect("b");
+    c.sync(&keyring, NOW + 1_500).expect("c");
+
+    rename(&mut a.cfg, "lan:aa", "Porch");
+    rename(&mut a.cfg, "lan:bb", "Yard");
+    a.sync(&keyring, NOW + 2_000).expect("a edit");
+
+    // B applies both edits and dies before saving; then its user renames one camera.
+    b.crash_after_apply(&keyring, NOW + 3_000);
+    rename(&mut b.cfg, "lan:aa", "Mine");
+
+    // Meanwhile a third PC renames the other one.
+    c.sync(&keyring, NOW + 3_500).expect("c pull");
+    rename(&mut c.cfg, "lan:bb", "Gate");
+    assert_eq!(c.sync(&keyring, NOW + 4_000).expect("c edit").pushed, 1);
+
+    // Only B's own edit goes out; the untouched pulled camera takes the newer remote name.
+    let out = b.sync(&keyring, NOW + 5_000).expect("b restart");
+    assert_eq!(out.pushed, 1, "only the edited camera is a local edit");
+    assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
+    assert_eq!(b.camera("lan:bb").map(|c| c.name.as_str()), Some("Gate"));
+    c.sync(&keyring, NOW + 6_000).expect("c");
+    assert_eq!(c.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
+    assert_eq!(c.camera("lan:bb").map(|c| c.name.as_str()), Some("Gate"));
+}
