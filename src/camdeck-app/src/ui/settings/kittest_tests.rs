@@ -220,3 +220,50 @@ fn start_minimized_says_why_it_is_off_while_run_on_startup_is_off() {
     );
     h.get_by_label(i18n::t(Key::SettingsStartMinimizedHint));
 }
+
+#[test]
+fn each_quiet_hours_field_is_named_for_screen_readers() {
+    let h = open(SettingsSection::Notifications, |s| {
+        s.settings.notifications.enabled = true;
+        s.settings.notifications.dnd = Some(camdeck_config::model::DndSchedule {
+            start: (22, 5),
+            end: (7, 45),
+        });
+    });
+    for row in [
+        Key::SettingsNotificationsDndStart,
+        Key::SettingsNotificationsDndEnd,
+    ] {
+        for unit in [
+            Key::SettingsNotificationsHour,
+            Key::SettingsNotificationsMinute,
+        ] {
+            let name = format!("{}, {}", i18n::t(row), i18n::t(unit));
+            h.get_by_role_and_label(Role::SpinButton, &name);
+        }
+    }
+}
+
+#[test]
+fn notification_settings_are_disabled_with_a_reason_while_notifications_are_off() {
+    let h = open(SettingsSection::Notifications, |s| {
+        s.settings.notifications.enabled = false
+    });
+    // `open` sets English, so read the texts after it.
+    let smoke = i18n::event_kind_label(&camdeck_core::caps::EventKind::Smoke);
+    let reason = i18n::t(Key::SettingsNotificationsOffReason);
+    h.get_by_label(reason);
+    let kind = h.get_by_role_and_label(Role::Switch, smoke);
+    assert!(kind.accesskit_node().data().is_disabled());
+    let dnd = h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsNotificationsDnd));
+    assert!(dnd.accesskit_node().data().is_disabled());
+    let master = h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsNotificationsEnabled));
+    assert!(!master.accesskit_node().data().is_disabled());
+
+    let h = open(SettingsSection::Notifications, |s| {
+        s.settings.notifications.enabled = true
+    });
+    assert!(h.query_by_label(reason).is_none());
+    let kind = h.get_by_role_and_label(Role::Switch, smoke);
+    assert!(!kind.accesskit_node().data().is_disabled());
+}

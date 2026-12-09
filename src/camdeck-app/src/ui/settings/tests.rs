@@ -1206,7 +1206,7 @@ fn every_event_kind_sits_in_exactly_one_notification_group() {
 }
 
 #[test]
-fn the_do_not_disturb_range_sits_at_the_right_edge() {
+fn the_do_not_disturb_range_is_two_rows_at_the_right_edge() {
     let _restore = RestoreVi;
     crate::i18n::set_lang(crate::i18n::Lang::En);
     let (mut state, _home) = empty_state();
@@ -1217,18 +1217,23 @@ fn the_do_not_disturb_range_sits_at_the_right_edge() {
     });
     let painted = paint_section(&state, SettingsSection::Notifications);
     let right = card_content_right(&painted);
-    let start_h = text_rect(&painted, "22");
+    let start_m = text_rect(&painted, "05");
     let end_m = text_rect(&painted, "45");
     // The digits sit one button padding (14 px) plus the rim inside the drag field.
+    for (name, minute) in [("start", start_m), ("end", end_m)] {
+        assert!(
+            right - minute.right() < 18.0,
+            "the {name} time ends {} px short of the row's right edge",
+            right - minute.right()
+        );
+    }
+    let start_label = text_rect(&painted, i18n::t(Key::SettingsNotificationsDndStart));
+    let end_label = text_rect(&painted, i18n::t(Key::SettingsNotificationsDndEnd));
     assert!(
-        right - end_m.right() < 18.0,
-        "the range ends {} px short of the row's right edge",
-        right - end_m.right()
+        start_label.bottom() <= end_label.top(),
+        "the start row sits above the end row"
     );
-    assert!(
-        start_h.right() < end_m.left(),
-        "the range reads start then end, left to right"
-    );
+    assert!(start_m.bottom() <= end_m.top(), "start above end");
 }
 
 #[test]
