@@ -154,11 +154,24 @@ clocks (tests in `composition/ptz_observer.rs` and `ui/detect_overlay.rs`):
 - **Still suppressed while moving.** While travelling, frames are refused as before.
 - **A scheduled goto travels until observed.** On `ScheduledPresetReached` an observed camera
   starts travelling again, and reads of other presets are ignored while the schedule waits.
-- **The newest move wins.** While travelling, a read of a preset other than the target is ignored,
-  so an older move's result never replaces a newer target. The rule holds only within the 30 s
-  own-move window (`OWN_MOVE_WINDOW`): if the camera never reaches the target (rejected goto, or
-  moved in the EZVIZ app meanwhile), a later read of another preset is taken as the truth.
-- **Not changed.** The P3 camera push stays async (`SETTLE` 1.5 s, `COOLDOWN` 30 s). The tile
-  overlay shows the camera-side area, so it follows only after that push (or never, if the push is
-  off); local detection does not wait for it. Frame admission to the worker is still rate-limited,
-  which can add one analysis interval.
+- **The newest move wins.** While travelling, a read of a preset other than the target, or of no
+  preset, is ignored, so an older move's result never replaces a newer target. The wait ends at
+  the first of: the observer confirms the target (then any later move is news again at once), the
+  goto fails (`PtzFailed`, `PresetScheduleFailed`), or the 30 s own-move window
+  (`OWN_MOVE_WINDOW`, also the observer's `MOVE_WINDOW`) runs out. After that, if the camera never
+  reached the target (rejected goto, or moved in the EZVIZ app meanwhile), a read of another
+  preset is taken as the truth.
+- **The P3 camera push follows the arrival.** The push stays async, but it no longer waits a
+  fixed time after the move (`area_sync`):
+  - an arrival the observer confirms pushes at once (delay zero);
+  - an own trip the observer is following schedules only a fallback push after
+    `OWN_MOVE_WINDOW`, for an arrival that is never seen; the arrival itself pushes at once;
+  - with no observer (or an outside move it did not confirm), the push waits `SETTLE` (1.5 s),
+    so quick preset hopping pushes only for the preset the camera stops at.
+  `COOLDOWN` (30 s) no longer delays a new area: it only skips pushing the area the camera
+  already got, and caps a camera flapping between presets at `BURST` (3) pushes per window; a
+  push over the cap waits for the oldest one to leave the window. A failed push may be retried
+  at once. One push per camera is in flight at a time. The device forces no extra delay.
+- **Not changed.** The tile overlay shows the camera-side area, so it follows only after that
+  push (or never, if the push is off); local detection does not wait for it. Frame admission to
+  the worker is still rate-limited, which can add one analysis interval.
