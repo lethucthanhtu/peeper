@@ -214,6 +214,11 @@ impl Tracker {
         &self.assignments
     }
 
+    /// Ids of the live tracks.
+    pub fn ids(&self) -> impl Iterator<Item = TrackId> + '_ {
+        self.tracks.iter().map(|tr| tr.id)
+    }
+
     /// Number of live tracks.
     pub fn len(&self) -> usize {
         self.tracks.len()
@@ -225,9 +230,12 @@ impl Tracker {
     }
 }
 
-/// Whether a detection has a usable box: finite and with positive area.
+/// Normalised coordinates may overshoot the frame a little (boxes clipped by the edge), not more.
+const COORD_RANGE: std::ops::RangeInclusive<f32> = -0.5..=1.5;
+
+/// Whether a detection has a usable box: finite, near the frame and with positive area.
 fn valid(d: &Det) -> bool {
-    d.rect.iter().all(|v| v.is_finite()) && d.rect[2] > d.rect[0] && d.rect[3] > d.rect[1]
+    d.rect.iter().all(|v| COORD_RANGE.contains(v)) && d.rect[2] > d.rect[0] && d.rect[3] > d.rect[1]
 }
 
 impl Default for Tracker {

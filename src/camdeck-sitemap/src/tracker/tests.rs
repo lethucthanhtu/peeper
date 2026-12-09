@@ -148,3 +148,38 @@ fn tracks_wiped_after_10_minutes() {
     tr.update(&[], t0 + Duration::from_secs(601));
     assert!(tr.is_empty(), "nothing older than 10 minutes is kept");
 }
+
+#[test]
+fn boxes_far_outside_the_frame_never_start_a_track() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let far = |rect: [f32; 4]| Det {
+        rect,
+        class: Class::Person,
+        score: 0.9,
+    };
+    let boxes = [
+        far([10.0, 10.0, 11.0, 11.0]),
+        far([-5.0, -5.0, -4.0, -4.0]),
+        far([0.2, 0.2, 1.6, 0.9]),
+        far([-0.6, 0.2, 0.3, 0.9]),
+    ];
+    for f in 0..4 {
+        assert!(tr.update(&boxes, at(t0, f)).is_empty());
+        assert!(tr.assignments().is_empty());
+        assert!(tr.is_empty());
+    }
+}
+
+#[test]
+fn boxes_slightly_past_the_edge_are_still_tracked() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let edge = Det {
+        rect: [-0.1, 0.5, 0.05, 0.9],
+        class: Class::Person,
+        score: 0.9,
+    };
+    tr.update(&[edge], at(t0, 0));
+    assert_eq!(tr.len(), 1);
+}
