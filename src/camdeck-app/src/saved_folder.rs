@@ -1,13 +1,18 @@
 //! Saved files and the folder they are in (audit UX-45).
 //!
 //! A banner says "Snapshot saved: <path>" or "Recording saved: <path>". The path is kept next to
-//! the banner text in [`SavedPaths`], so the toast can offer **Open folder** and the button comes
-//! back as [`crate::state::Msg::OpenFolderOf`]. [`folder_effects`] turns that path into the
-//! existing [`Effect::OpenFolder`], so there is no second way to open Explorer.
+//! the banner text in [`SavedPaths`], so the toast can offer **Open folder**
+//! (`ui::toast_action::open_folder_button`) and the button comes back as
+//! [`crate::state::Msg::OpenFolderOf`]. [`folder_effects`] turns that path into the existing
+//! [`Effect::OpenFolder`], so there is no second way to open Explorer. Snapshots and saved alarm
+//! pictures report through [`snapshot_done`]; recordings remember their path when they stop. A
+//! clip export has its own notice with the same button (`crate::clip`).
 
 use std::path::{Path, PathBuf};
 
-use crate::state::Effect;
+use camdeck_core::error::Error;
+
+use crate::state::{Banner, BannerKind, Effect, Msg};
 
 /// How many saved paths are kept. A banner that was closed has no use for its path, and few
 /// banners are on screen at once.
@@ -28,6 +33,18 @@ pub fn folder_effects(path: &Path) -> Vec<Effect> {
         .map(|dir| Effect::OpenFolder(dir.to_path_buf()))
         .into_iter()
         .collect()
+}
+
+/// What a snapshot (live or playback) or a saved alarm picture reports: the saved file, which
+/// raises the banner and keeps its path for **Open folder**, or why it failed.
+pub fn snapshot_done(result: Result<PathBuf, Error>) -> Msg {
+    match result {
+        Ok(path) => Msg::FileSaved(crate::i18n::snapshot_saved(&path), path),
+        Err(e) => Msg::Banner(Banner {
+            kind: BannerKind::Error,
+            text: crate::i18n::snapshot_failed(&e),
+        }),
+    }
 }
 
 /// The file behind each "saved" banner, by banner text, newest last.
@@ -60,7 +77,7 @@ mod tests {
     use camdeck_core::ids::DeviceId;
 
     use super::*;
-    use crate::state::{AppState, BannerKind, Msg, RecordEvent, update};
+    use crate::state::{AppState, RecordEvent, update};
 
     fn state() -> AppState {
         let dir = DataDir::resolve(Some(r"E:\data".into()), Path::new(r"E:\unused"));
@@ -149,6 +166,27 @@ mod tests {
         );
         let text = st.banners[0].text.clone();
         assert_eq!(st.saved_paths.path_of(&text), Some(path.as_path()));
+    }
+
+    #[test]
+    fn a_saved_snapshot_keeps_its_path_next_to_its_banner() {
+        let mut st = state();
+        let path = PathBuf::from(r"E:\s\Porch.jpg");
+        update(&mut st, snapshot_done(Ok(path.clone())));
+        assert_eq!(st.banners[0].kind, BannerKind::Success);
+        assert_eq!(st.banners[0].text, crate::i18n::snapshot_saved(&path));
+        assert_eq!(
+            st.saved_paths.path_of(&st.banners[0].text),
+            Some(path.as_path())
+        );
+    }
+
+    #[test]
+    fn a_failed_snapshot_is_an_error_banner_with_no_path() {
+        let mut st = state();
+        update(&mut st, snapshot_done(Err(Error::Io("disk full".into()))));
+        assert_eq!(st.banners[0].kind, BannerKind::Error);
+        assert_eq!(st.saved_paths.path_of(&st.banners[0].text), None);
     }
 
     #[test]

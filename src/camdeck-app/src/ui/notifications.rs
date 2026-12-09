@@ -17,7 +17,7 @@ use super::modal::{self, PanelSpec};
 use super::theme::{self, ButtonKind, radius, space, text};
 use crate::i18n::{self, Key};
 use crate::picture_cache::PictureCache;
-use crate::state::{AlarmView, AppState, Banner, BannerKind, Msg, ThumbState};
+use crate::state::{AlarmView, AppState, Msg, ThumbState};
 
 /// Width and 16:9 height of a notification card picture (Hearth).
 const CARD_PIC_W: f32 = 164.0;
@@ -774,16 +774,11 @@ fn show_lightbox(
                         .clicked()
                             && let Some(img) = maybe_img
                         {
-                            match save_alarm_picture(&state.snapshot_dir(), alarm_meta, img) {
-                                Ok(path) => msgs.push(Msg::Banner(Banner {
-                                    kind: BannerKind::Info,
-                                    text: i18n::snapshot_saved(&path),
-                                })),
-                                Err(err) => msgs.push(Msg::Banner(Banner {
-                                    kind: BannerKind::Error,
-                                    text: i18n::snapshot_failed(&err),
-                                })),
-                            }
+                            msgs.push(crate::saved_folder::snapshot_done(save_alarm_picture(
+                                &state.snapshot_dir(),
+                                alarm_meta,
+                                img,
+                            )));
                         }
                     });
                 });

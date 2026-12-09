@@ -13,6 +13,8 @@ use std::path::PathBuf;
 
 use camdeck_core::ids::DeviceId;
 
+use super::toast::ToastButton;
+use crate::saved_folder::SavedPaths;
 use crate::state::Msg;
 
 /// What a toast button does once pressed. Variants hold plain data only.
@@ -31,6 +33,17 @@ pub enum ToastAction {
     /// Keeps the preset just deleted: its delete is held until this toast goes (UX-05,
     /// `crate::preset_undo`).
     UndoDeletePreset { device: DeviceId },
+}
+
+/// The **Open folder** button of a "saved" banner (snapshot, alarm picture, recording), or `None`
+/// for a banner with no saved file behind it.
+pub fn open_folder_button(saved: &SavedPaths, text: &str) -> Option<ToastButton> {
+    Some(ToastButton {
+        label: crate::i18n::clip_open_folder().to_owned(),
+        action: ToastAction::OpenFolder {
+            path: saved.path_of(text)?.to_path_buf(),
+        },
+    })
 }
 
 /// What happens when a toast goes away with its button not pressed. Only a held preset delete
@@ -104,7 +117,12 @@ mod tests {
             matches!(msgs.as_slice(), [Msg::CommitPresetDelete(d)] if *d == DeviceId::lan("cam-1"))
         );
         assert!(lapse(restore()).is_empty());
-        assert!(lapse(ToastAction::RetryPtz { device: DeviceId::lan("cam-1") }).is_empty());
+        assert!(
+            lapse(ToastAction::RetryPtz {
+                device: DeviceId::lan("cam-1")
+            })
+            .is_empty()
+        );
     }
 
     #[test]
@@ -112,6 +130,33 @@ mod tests {
         let path = PathBuf::from(r"E:\Videos\cam.mp4");
         let msgs = handle(ToastAction::OpenFolder { path: path.clone() });
         assert!(matches!(msgs.as_slice(), [Msg::OpenFolderOf(p)] if *p == path));
+    }
+
+    #[test]
+    fn a_saved_banner_gets_open_folder_and_any_other_banner_gets_none() {
+        let mut saved = SavedPaths::default();
+        let path = PathBuf::from(r"E:\Videos\cam.mp4");
+        saved.remember("Recording saved".to_owned(), path.clone());
+        let button = open_folder_button(&saved, "Recording saved").expect("a button");
+        assert_eq!(button.label, crate::i18n::clip_open_folder());
+        assert_eq!(button.action, ToastAction::OpenFolder { path });
+        assert_eq!(open_folder_button(&saved, "Camera offline"), None);
+    }
+
+    #[test]
+    fn a_saved_banner_toast_carries_its_open_folder_button() {
+        let mut saved = SavedPaths::default();
+        saved.remember("Snapshot saved".to_owned(), PathBuf::from(r"E:\s\a.jpg"));
+        let mut q = ToastQueue::default();
+        q.sync_banners_with(
+            &[
+                (ToastKind::Success, "Snapshot saved", false),
+                (ToastKind::Info, "Hello", false),
+            ],
+            &|text| open_folder_button(&saved, text),
+        );
+        let buttons: Vec<_> = q.visible().map(|t| t.button.is_some()).collect();
+        assert_eq!(buttons, [false, true], "newest first: only the saved one");
     }
 
     #[test]

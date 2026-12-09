@@ -899,10 +899,9 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             };
             let name = state.display_name(&id);
             rt.handle.spawn(async move {
-                match snapshot(&h, &name, &dir).await {
-                    Ok(path) => n.banner(BannerKind::Success, i18n::snapshot_saved(&path)),
-                    Err(e) => n.banner(BannerKind::Error, i18n::snapshot_failed(&e)),
-                }
+                n.send(crate::saved_folder::snapshot_done(
+                    snapshot(&h, &name, &dir).await,
+                ));
             });
         }
         Effect::ResumeAll => {
@@ -1184,10 +1183,9 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             let h = pb.handle.clone();
             let name = state.display_name(&pb.device);
             rt.handle.spawn(async move {
-                match snapshot(&h, &name, &dir).await {
-                    Ok(path) => n.banner(BannerKind::Success, i18n::snapshot_saved(&path)),
-                    Err(e) => n.banner(BannerKind::Error, i18n::snapshot_failed(&e)),
-                }
+                n.send(crate::saved_folder::snapshot_done(
+                    snapshot(&h, &name, &dir).await,
+                ));
             });
         }
         Effect::ClipStart {

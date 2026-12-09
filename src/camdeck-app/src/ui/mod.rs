@@ -1238,7 +1238,9 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
             )
         })
         .collect();
-    let events = host.show(ctx, &banners);
+    let events = host.show_with(ctx, &banners, &|text| {
+        toast_action::open_folder_button(&state.saved_paths, text)
+    });
     let mut indexes: Vec<usize> = events
         .gone_banners
         .iter()
