@@ -48,13 +48,19 @@ pub fn on_bar(state: &AppState, menu: &MoreMenu) -> Vec<ActionId> {
         .collect()
 }
 
-/// How many of `pins` pinned buttons fit on a bar that also holds `fixed` buttons, on a tile
-/// `tile_w` points wide. The bar is inset on both sides of the tile; pins that do not fit stay
-/// in More, the fixed buttons never drop.
-pub fn fit(fixed: usize, pins: usize, tile_w: f32, button: f32, gap: f32, pad: f32) -> usize {
+/// How many buttons of side `button` with `gap` between them fit side by side on a bar with
+/// `pad` inside its pill, on a tile `tile_w` points wide. The bar is inset on both sides of the
+/// tile.
+pub fn slots(tile_w: f32, button: f32, gap: f32, pad: f32) -> usize {
     let room = tile_w - 2.0 * super::tile::ACTIONS_INSET - 2.0 * pad + gap;
-    let max = (room / (button + gap)).floor().max(0.0) as usize;
-    pins.min(max.saturating_sub(fixed))
+    (room / (button + gap)).floor().max(0.0) as usize
+}
+
+/// How many of `pins` pinned buttons fit on a bar that also holds `fixed` buttons, on a tile
+/// `tile_w` points wide. Pins that do not fit stay in More; the bar drops its own buttons into
+/// an overflow menu before it gets this tight (`tile_bar`).
+pub fn fit(fixed: usize, pins: usize, tile_w: f32, button: f32, gap: f32, pad: f32) -> usize {
+    pins.min(slots(tile_w, button, gap, pad).saturating_sub(fixed))
 }
 
 /// The label of `a` in the More menu's pin section and in the pinned button's tooltip.
