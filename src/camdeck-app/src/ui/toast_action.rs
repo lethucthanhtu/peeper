@@ -179,10 +179,17 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            actions.extend(frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events).0.actions);
+            actions.extend(
+                frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events)
+                    .0
+                    .actions,
+            );
         }
         assert_eq!(actions, [restore()]);
-        assert!(host.queue().is_empty(), "pressing the button closes the toast");
+        assert!(
+            host.queue().is_empty(),
+            "pressing the button closes the toast"
+        );
     }
 
     #[test]
@@ -199,7 +206,11 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            actions.extend(frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events).0.actions);
+            actions.extend(
+                frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events)
+                    .0
+                    .actions,
+            );
         }
         assert_eq!(actions, [restore()]);
     }

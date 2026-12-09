@@ -1539,9 +1539,13 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ShortcutSheetTitle => "Keyboard shortcuts",
         Key::ShortcutSheetClose => "Close",
         Key::ShortcutSheetHint => "Press ? to open this list and Esc to close it.",
-        Key::ShortcutSheetSingleOff => "Single-key shortcuts are off, so the keys listed without Ctrl or Alt do nothing. Turn them on in Settings, Shortcuts.",
+        Key::ShortcutSheetSingleOff => {
+            "Single-key shortcuts are off, so the keys listed without Ctrl or Alt do nothing. Turn them on in Settings, Shortcuts."
+        }
         Key::ShortcutSingleKeys => "Single-key shortcuts",
-        Key::ShortcutSingleKeysHint => "Letters, digits and punctuation that act without Ctrl or Alt. Off, only shortcuts with Ctrl or Alt, the arrows, Space and the ? help sheet work. They never act while you type.",
+        Key::ShortcutSingleKeysHint => {
+            "Letters, digits and punctuation that act without Ctrl or Alt. Off, only shortcuts with Ctrl or Alt, the arrows, Space and the ? help sheet work. They never act while you type."
+        }
         Key::TrayAlertsOn => "Alerts: On",
         Key::TrayAlertsOff => "Alerts: Off",
         Key::TraySnapshotAll => "Snapshot all cameras",

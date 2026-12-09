@@ -1517,9 +1517,13 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ShortcutSheetTitle => "Phím tắt",
         Key::ShortcutSheetClose => "Đóng",
         Key::ShortcutSheetHint => "Bấm ? để mở danh sách này, Esc để đóng.",
-        Key::ShortcutSheetSingleOff => "Phím tắt một phím đang tắt, nên các phím không kèm Ctrl hoặc Alt trong danh sách không có tác dụng. Bật lại trong Cài đặt, Phím tắt.",
+        Key::ShortcutSheetSingleOff => {
+            "Phím tắt một phím đang tắt, nên các phím không kèm Ctrl hoặc Alt trong danh sách không có tác dụng. Bật lại trong Cài đặt, Phím tắt."
+        }
         Key::ShortcutSingleKeys => "Phím tắt một phím",
-        Key::ShortcutSingleKeysHint => "Chữ, số và dấu câu có tác dụng mà không cần Ctrl hoặc Alt. Khi tắt, chỉ phím tắt có Ctrl hoặc Alt, phím mũi tên, Space và bảng trợ giúp ? còn hoạt động. Chúng không bao giờ chạy khi bạn đang gõ.",
+        Key::ShortcutSingleKeysHint => {
+            "Chữ, số và dấu câu có tác dụng mà không cần Ctrl hoặc Alt. Khi tắt, chỉ phím tắt có Ctrl hoặc Alt, phím mũi tên, Space và bảng trợ giúp ? còn hoạt động. Chúng không bao giờ chạy khi bạn đang gõ."
+        }
         Key::TrayAlertsOn => "Thông báo: bật",
         Key::TrayAlertsOff => "Thông báo: tắt",
         Key::TraySnapshotAll => "Chụp ảnh mọi camera",
