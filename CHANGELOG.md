@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A second Peeper profile on the same PC (a different `CAMDECK_HOME`) no longer opens signed in to the first profile's sync account. Each data folder now keeps its own sign-in and sync keys. After the upgrade, the default data folder keeps the existing sign-in; other profiles start signed out.
+
 ## [0.5.28] - 2026-12-09
 
 ### Added

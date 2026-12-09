@@ -195,11 +195,20 @@ fn run(
 
     rt.run_key = Arc::new(camdeck_app::autostart::RegistryRunKey::run());
     rt.http = Arc::new(camdeck_app::update::WinHttpClient::new());
-    if let Some(cfg) = camdeck_app::cloud::config::from_build() {
+    // Each data folder keeps its own sync account (ADR-0063); a folder whose profile id cannot be
+    // read keeps sync off rather than falling back to a shared entry.
+    let default_home = std::env::var_os("CAMDECK_HOME").is_none_or(|h| h.is_empty());
+    let sync = camdeck_app::cloud::config::from_build().and_then(|cfg| {
+        camdeck_app::cloud::profile::sync_secrets(secrets.clone(), dir.root(), default_home)
+            .inspect_err(|e| tracing::warn!(kind = ?e.kind(), "sync profile unavailable"))
+            .ok()
+            .map(|s| (cfg, s))
+    });
+    if let Some((cfg, sync_secrets)) = sync {
         use camdeck_app::cloud::{directory, service, session};
         let base = cfg.base();
         let http = Arc::new(camdeck_app::cloud::WinHttpApi::new(cfg));
-        let sessions = Arc::new(session::Sessions::new(http, secrets.clone()));
+        let sessions = Arc::new(session::Sessions::new(http, sync_secrets.clone()));
         rt.sync = Arc::new(service::SupabaseSync::new(
             sessions.clone(),
             base,
@@ -207,9 +216,7 @@ fn run(
         ));
         rt.sync_keys = Arc::new(camdeck_app::sync_keys::DirectoryKeys::new(
             Arc::new(directory::SupabaseDirectory::new(sessions)),
-            Arc::new(camdeck_app::sync_keys::SecretStoreKeys::new(
-                secrets.clone(),
-            )),
+            Arc::new(camdeck_app::sync_keys::SecretStoreKeys::new(sync_secrets)),
             camdeck_app::sync_keys::this_device_name(),
             camdeck_sync::recovery::KdfParams::DEFAULT,
         ));

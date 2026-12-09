@@ -53,6 +53,13 @@ and records what changed from it.
 11. **Sign-out** stops rounds and keeps the per-user state, so signing in again resumes without
     duplicates; "remove sync data from this PC" also deletes it. **Local mode** never runs a round.
 12. **Mobile** is not in this lane; `camdeck-mobile` has no key step yet.
+13. **One account per data folder.** The OS credential store is shared by every Peeper profile of
+    a Windows user, so each data folder (`CAMDECK_HOME`) gets a random profile id in its
+    `sync-profile-id` file and every `camdeck-sync/` credential (session, device key, keyring, PIN,
+    pairing state) is filed under `camdeck-sync/<profile id>/` (`cloud/profile.rs`). A second
+    profile starts signed out. On upgrade, only the default data folder (no `CAMDECK_HOME`) takes
+    over the old global entries, once; it never overwrites an entry it already has. A damaged id
+    file turns sync off instead of creating a new profile.
 
 ## What never syncs
 
@@ -76,6 +83,10 @@ see names, hosts, usernames, paths or any setting value.
   known limit). Rows are re-sealed under the current key when next written.
 - The client never logs payloads or decrypted rows, only counts.
 - HLCs reveal when a device edits. Accepted.
+- Profiles on one PC are separated by the profile id, not by the folder path: the id is random,
+  is never derived from or logged with the path, and never leaves the device. Anyone who can copy
+  a data folder can already read that Windows user's credential store, so a copied folder sharing
+  the account is not a new exposure. Other credentials (camera passwords, MCP token) are unchanged.
 
 ## Consequences
 
