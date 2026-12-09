@@ -43,6 +43,7 @@ pub mod preset_schedule;
 pub mod preset_thumbs;
 pub mod ptz_observe;
 pub mod quick;
+pub mod record_sync;
 #[allow(unsafe_code)]
 pub mod single_instance;
 #[allow(unsafe_code)]

@@ -1,0 +1,211 @@
+//! Contract tests of a round against the mock backend: two devices on one account.
+
+use std::sync::Arc;
+
+use camdeck_config::model::{CameraConfig, LanguagePref};
+use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+use camdeck_core::secret::InMemorySecretStore;
+
+use super::*;
+use crate::cloud::auth;
+use crate::cloud::mock::MockSupabase;
+use crate::cloud::pkce::challenge_of;
+use crate::cloud::records::SupabaseRecords;
+use crate::cloud::session::Sessions;
+use crate::record_sync::mapper;
+
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const NOW: u64 = 1_800_000_000_000;
+
+fn signed_in(mock: &Arc<MockSupabase>) -> SupabaseRecords {
+    let s = Arc::new(Sessions::new(
+        mock.clone(),
+        Arc::new(InMemorySecretStore::new()),
+    ));
+    let code = mock.issue_code_as(&challenge_of(VERIFIER), MockSupabase::USER);
+    let t = auth::exchange(s.http(), &code, VERIFIER, s.now()).expect("exchange");
+    s.begin(t).expect("begin");
+    SupabaseRecords::new(s)
+}
+
+/// One PC: its config, its state file and its own session on the shared account.
+struct Device {
+    cfg: Config,
+    file: StateFile,
+    t: SupabaseRecords,
+    first: bool,
+    _dir: tempfile::TempDir,
+}
+
+impl Device {
+    fn new(mock: &Arc<MockSupabase>) -> Device {
+        let dir = tempfile::tempdir().expect("dir");
+        Device {
+            cfg: Config::default(),
+            file: StateFile::in_home(dir.path()),
+            t: signed_in(mock),
+            first: true,
+            _dir: dir,
+        }
+    }
+
+    fn sync(&mut self, keyring: &Keyring, now: u64) -> Result<Outcome, RoundError> {
+        let started = start(&self.t, keyring, &self.file, &self.cfg, now, self.first)?;
+        mapper::apply(&mut self.cfg, &started.changes);
+        let out = finish(
+            &self.t,
+            keyring,
+            &self.file,
+            started.pending,
+            &self.cfg,
+            now,
+        )?;
+        self.first = false;
+        Ok(out)
+    }
+
+    fn camera(&self, id: &str) -> Option<&CameraConfig> {
+        self.cfg.camera.iter().find(|c| c.id.as_str() == id)
+    }
+}
+
+fn cam(id: &str, name: &str) -> CameraConfig {
+    let mut c = CameraConfig::new(
+        DeviceId::new(id),
+        name,
+        ProviderId::new("lan"),
+        PresetKey::new("generic"),
+        "192.0.2.10",
+    );
+    c.group = "Outside".to_owned();
+    c
+}
+
+fn setup() -> (Arc<MockSupabase>, Keyring, Device, Device) {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let keyring = Keyring::generate().expect("keyring");
+    let a = Device::new(&mock);
+    let b = Device::new(&mock);
+    (mock, keyring, a, b)
+}
+
+#[test]
+fn two_devices_converge() {
+    let (_mock, keyring, mut a, mut b) = setup();
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    a.cfg.ui.language = LanguagePref::Vi;
+    let first = a.sync(&keyring, NOW).expect("a");
+    assert_eq!(first.pushed, 2, "one camera and the prefs");
+
+    // B starts empty; A's camera and prefs win because B has never edited anything.
+    b.sync(&keyring, NOW + 1_000).expect("b");
+    let got = b.camera("lan:aa").expect("camera arrived");
+    assert_eq!(got.name, "Front door");
+    assert!(
+        got.needs_secret,
+        "a camera from another PC asks for its password"
+    );
+    assert_eq!(b.cfg.ui.language, LanguagePref::Vi);
+
+    // An edit on B comes back to A.
+    b.cfg.camera[0].name = "Gate".to_owned();
+    let out = b.sync(&keyring, NOW + 2_000).expect("b edit");
+    assert_eq!(out.pushed, 1);
+    let out = a.sync(&keyring, NOW + 3_000).expect("a pull");
+    assert_eq!(out.pulled, 1);
+    assert_eq!(a.camera("lan:aa").map(|c| c.name.as_str()), Some("Gate"));
+    assert!(
+        !a.cfg.camera[0].needs_secret,
+        "A keeps its own password switch"
+    );
+    assert_eq!(
+        mapper::items(&a.cfg)
+            .into_iter()
+            .map(|i| i.payload)
+            .collect::<Vec<_>>(),
+        mapper::items(&b.cfg)
+            .into_iter()
+            .map(|i| i.payload)
+            .collect::<Vec<_>>(),
+    );
+
+    // Nothing left to do on either side.
+    assert_eq!(
+        a.sync(&keyring, NOW + 4_000).expect("a"),
+        Outcome::default()
+    );
+    assert_eq!(
+        b.sync(&keyring, NOW + 5_000).expect("b"),
+        Outcome::default()
+    );
+}
+
+#[test]
+fn offline_edits_go_out_after_reconnecting() {
+    let (mock, keyring, mut a, mut b) = setup();
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    a.sync(&keyring, NOW).expect("a");
+    b.sync(&keyring, NOW + 1_000).expect("b");
+
+    a.cfg.camera[0].name = "Porch".to_owned();
+    mock.offline_next();
+    let err = a.sync(&keyring, NOW + 2_000).expect_err("offline");
+    assert!(matches!(
+        err,
+        RoundError::Transport(TransportError::Offline)
+    ));
+
+    a.sync(&keyring, NOW + 3_000).expect("reconnected");
+    b.sync(&keyring, NOW + 4_000).expect("b");
+    assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Porch"));
+}
+
+#[test]
+fn a_delete_on_one_device_removes_the_camera_on_the_other() {
+    let (mock, keyring, mut a, mut b) = setup();
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    a.cfg.camera.push(cam("lan:bb", "Garden"));
+    a.cfg.camera[1].host = "192.0.2.11".to_owned();
+    a.sync(&keyring, NOW).expect("a");
+    b.sync(&keyring, NOW + 1_000).expect("b");
+    assert_eq!(b.cfg.camera.len(), 2);
+
+    a.cfg.camera.retain(|c| c.id.as_str() != "lan:aa");
+    a.sync(&keyring, NOW + 2_000).expect("a delete");
+    b.sync(&keyring, NOW + 3_000).expect("b");
+    assert!(b.camera("lan:aa").is_none());
+    assert!(b.camera("lan:bb").is_some());
+    let live = mock
+        .records_of(MockSupabase::USER)
+        .into_iter()
+        .filter(|r| !r.deleted)
+        .count();
+    assert_eq!(
+        live, 2,
+        "one camera and the prefs stay live; the server keeps a tombstone"
+    );
+}
+
+#[test]
+fn a_failed_round_saves_nothing() {
+    let (mock, keyring, mut a, _b) = setup();
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    mock.offline_next();
+    assert!(a.sync(&keyring, NOW).is_err());
+    assert!(a.file.load(MockSupabase::USER).is_none());
+    assert!(mock.records_of(MockSupabase::USER).is_empty());
+}
+
+#[test]
+fn payloads_reach_the_server_sealed() {
+    let (mock, keyring, mut a, _b) = setup();
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    a.sync(&keyring, NOW).expect("a");
+    for row in mock.records_of(MockSupabase::USER) {
+        let env = String::from_utf8_lossy(row.envelope.as_deref().unwrap_or_default()).into_owned();
+        for plain in ["Front door", "192.0.2.10", "lan:aa", "Outside"] {
+            assert!(!env.contains(plain), "{plain} visible to the server");
+        }
+    }
+}
