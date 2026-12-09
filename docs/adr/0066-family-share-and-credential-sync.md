@@ -1,6 +1,6 @@
 # ADR-0066: Family share and opt-in credential sync
 
-- Status: Proposed (amends ADR-0051 and ADR-0063)
+- Status: Accepted 2026-12-09 by the owner after three security reviews (amends ADR-0051 and ADR-0063)
 - Date: 2026-12-09 (revised the same day after security review 1)
 - Design: [family share design](../superpowers/specs/2026-12-09-family-share-design.md)
 - Plan: [family share plan](../superpowers/plans/2026-12-09-family-share.md)
