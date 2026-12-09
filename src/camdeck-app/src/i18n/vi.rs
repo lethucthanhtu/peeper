@@ -1709,5 +1709,66 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsReduceMotionHint => {
             "Không có hiệu ứng mờ dần hay vòng xoay. Peeper cũng giảm chuyển động khi Windows tắt hiệu ứng hoạt ảnh."
         }
+        // --- lane mapp0b ---
+        Key::SettingsStoryTrackingHint => {
+            "Theo dõi người đi qua các camera. Dữ liệu chỉ nằm trong RAM và tự xóa sau 10 phút."
+        }
+        Key::SmTitle => "Bản đồ khu vực",
+        Key::SmTabsA11y => "Kiểu bản đồ",
+        Key::SmEmptyTitle => "Chưa có bản đồ khu vực.",
+        Key::SmEmptyBody => {
+            "Peeper có thể vẽ bản đồ từ các camera của bạn. Không camera nào bị di chuyển và không có gì rời khỏi máy tính này."
+        }
+        Key::SmEmptyHint => "Hiệu quả nhất sau khi vài người đã đi qua lại giữa các camera.",
+        Key::SmNoCameras => "Hãy thêm ít nhất một camera để dựng bản đồ.",
+        Key::SmBuild => "Dựng bản đồ",
+        Key::SmRebuild => "Dựng lại",
+        Key::SmBuildingTitle => "Đang dựng bản đồ khu vực",
+        Key::SmCapturing => "Đang lấy ảnh từ các camera...",
+        Key::SmFinding => "Đang tìm mặt đất... xong {done}/{n}",
+        Key::SmPlacing => "Đang đặt các camera và vẽ bản đồ...",
+        Key::SmFailed => "Không thể dựng bản đồ. Hãy thử lại sau ít phút.",
+        Key::SmConfidence => "Độ tin cậy: {word}",
+        Key::SmRough => "Sơ bộ",
+        Key::SmFair => "Tạm được",
+        Key::SmGood => "Tốt",
+        Key::SmRange => "{word}, khoảng {value}{unit}, ±{spread}{unit}",
+        Key::SmSetByYou => "Do bạn đặt, {value}{unit}",
+        Key::SmHeightLine => "Độ cao: {range}",
+        Key::SmHeadingLine => "Hướng: {range}",
+        Key::SmScaleLine => "Tỷ lệ: {word}",
+        Key::SmCanvasA11y => "Bản đồ khu vực. Số camera: {cams}. Số điểm mù: {spots}.",
+        Key::SmCameraLabel => "Camera {camera}",
+        Key::SmBlindSpot => "Điểm mù \"{name}\"",
+        Key::SmBlindSpotN => "Điểm mù {n}",
+        Key::SmBlindDesc => "Không camera nào quan sát được, khoảng {area} m²",
+        Key::SmBlindSpots => "Điểm mù",
+        Key::SmNoBlindSpots => "Không tìm thấy điểm mù nào.",
+        Key::SmBlindNameHint => "Đặt tên cho điểm này",
+        Key::SmBlindNameA11y => "Tên của điểm mù {n}",
+        Key::SmQuestionHeight => {
+            "Một câu hỏi: {camera} có cao khoảng {guess} m so với mặt đất không?"
+        }
+        Key::SmQuestionDistance => "Một câu hỏi: {a} và {b} có cách nhau khoảng {guess} m không?",
+        Key::SmYes => "Đúng",
+        Key::SmItsValue => "Là ___ m",
+        Key::SmValueA11y => "Giá trị tính bằng mét",
+        Key::SmSetValue => "Đặt",
+        Key::SmEdit => "Sửa {camera}",
+        Key::SmEditHint => "Kéo camera để di chuyển, hoặc chọn camera rồi dùng phím mũi tên.",
+        Key::SmHeightField => "Độ cao (m)",
+        Key::SmHeadingField => "Hướng (độ)",
+        Key::SmDistanceTo => "Khoảng cách đã biết tới",
+        Key::SmDistanceField => "Khoảng cách (m)",
+        Key::SmReadOnly => {
+            "Bản đồ này do bản Peeper mới hơn tạo. Bạn có thể xem, nhưng các thay đổi không được lưu."
+        }
+        Key::SmUnlinked => {
+            "{n} chưa liên kết được với các camera khác nên tạm xếp thành hàng. Hãy đi bộ từ camera này sang camera kế tiếp, hoặc đặt khoảng cách để xếp đúng chỗ."
+        }
+        Key::SmUnreadable => {
+            "Không đọc được bản đồ đã lưu nên giữ nguyên tệp đó và không dựng bản đồ mới."
+        }
+        Key::SmStoriesTitle => "Theo dõi đang diễn ra",
     }
 }

@@ -1,0 +1,243 @@
+//! The owner's edit tools in the side panel: the open camera's height and heading, the distance
+//! to another camera, and the names of blind spots. Every change is a message; nothing here moves
+//! a real camera.
+
+use eframe::egui::{self, RichText};
+
+use camdeck_sitemap::model::OwnerEdit;
+use camdeck_sitemap::{CameraKey, ViewKey};
+
+use super::markers::{Ctx, set_a11y};
+use super::panels::heading;
+use super::{ViewState, words};
+use crate::i18n::{self, Key};
+use crate::sitemap::SitemapMsg;
+use crate::state::Msg;
+use crate::ui::story_card::text::fill;
+use crate::ui::theme::{self, space};
+
+/// Typed values that differ by less than this from the shown one are not a change.
+const SAME: f32 = 1e-3;
+/// Width of a one-number field, pixels.
+const NUMBER_W: f32 = 80.0;
+
+/// A positive number typed by a person ("4.5" or "4,5"), or `None`.
+pub fn parse_positive(text: &str) -> Option<f32> {
+    let v = text.trim().replace(',', ".").parse::<f32>().ok()?;
+    (v.is_finite() && v > 0.0).then_some(v)
+}
+
+/// A heading typed in degrees, folded into 0..360, or `None`.
+fn parse_degrees(text: &str) -> Option<f32> {
+    let v = text.trim().replace(',', ".").parse::<f32>().ok()?;
+    v.is_finite().then(|| v.rem_euclid(360.0))
+}
+
+fn send(msgs: &mut Vec<Msg>, m: SitemapMsg) {
+    msgs.push(Msg::Sitemap(m));
+}
+
+/// The camera view whose editor is open: the selected one, else the first on the map.
+fn open_view(cx: &Ctx, mem: &ViewState) -> Option<ViewKey> {
+    mem.selected
+        .clone()
+        .filter(|v| cx.site.cameras.contains_key(v))
+        .or_else(|| cx.site.cameras.keys().next().cloned())
+}
+
+/// A labelled one-number field. The buffer shows `current` until the field is used; the typed
+/// text comes back when the field loses focus without Escape.
+fn number_field(
+    ui: &mut egui::Ui,
+    label: &str,
+    buf: &mut String,
+    current: f32,
+    editable: bool,
+) -> Option<String> {
+    let name = ui.label(label);
+    let resp = ui
+        .add_enabled(
+            editable,
+            egui::TextEdit::singleline(buf).desired_width(NUMBER_W),
+        )
+        .labelled_by(name.id);
+    let typed =
+        (resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape))).then(|| buf.clone());
+    if !resp.has_focus() {
+        *buf = words::num(current);
+    }
+    typed.filter(|t| parse_positive(t).is_some() || parse_degrees(t).is_some())
+}
+
+/// The open camera: how sure its height and heading are, and fields to set them.
+pub fn camera(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
+    let Some(view) = open_view(cx, mem) else {
+        return;
+    };
+    let Some(pose) = cx.site.cameras.get(&view) else {
+        return;
+    };
+    let editable = !cx.state.sitemap.read_only;
+    heading(
+        ui,
+        &fill(Key::SmEdit, &[("camera", &cx.name(&view.camera))]),
+    );
+    ui.label(words::height_line(&pose.height_m));
+    if let Some(text) = number_field(
+        ui,
+        i18n::t(Key::SmHeightField),
+        &mut mem.height,
+        pose.height_m.value,
+        editable,
+    ) && let Some(v) = parse_positive(&text)
+        && (v - pose.height_m.value).abs() > SAME
+    {
+        send(
+            msgs,
+            SitemapMsg::Edit(view.clone(), OwnerEdit::CameraHeight(v)),
+        );
+    }
+    ui.add_space(space::XS);
+    ui.label(words::heading_line(&pose.yaw_deg));
+    if let Some(text) = number_field(
+        ui,
+        i18n::t(Key::SmHeadingField),
+        &mut mem.yaw,
+        pose.yaw_deg.value,
+        editable,
+    ) && let Some(v) = parse_degrees(&text)
+        && (v - pose.yaw_deg.value.rem_euclid(360.0)).abs() > SAME
+    {
+        send(
+            msgs,
+            SitemapMsg::Edit(view.clone(), OwnerEdit::CameraYaw(v)),
+        );
+    }
+    known_distance(ui, cx, mem, &view.camera, editable, msgs);
+}
+
+/// "Known distance to [camera] [metres]": the other camera moves to that distance.
+fn known_distance(
+    ui: &mut egui::Ui,
+    cx: &Ctx,
+    mem: &mut ViewState,
+    this: &CameraKey,
+    editable: bool,
+    msgs: &mut Vec<Msg>,
+) {
+    let mut others: Vec<(CameraKey, String)> = cx
+        .site
+        .cameras
+        .keys()
+        .map(|v| &v.camera)
+        .filter(|k| *k != this)
+        .map(|k| (k.clone(), cx.name(k)))
+        .collect();
+    others.sort_by(|a, b| a.1.cmp(&b.1));
+    others.dedup_by(|a, b| a.0 == b.0);
+    if others.is_empty() {
+        return;
+    }
+    if !mem
+        .dist_to
+        .as_ref()
+        .is_some_and(|k| others.iter().any(|o| o.0 == *k))
+    {
+        mem.dist_to = None;
+    }
+    ui.add_space(space::SM);
+    let name = ui.label(i18n::t(Key::SmDistanceTo));
+    let shown = mem
+        .dist_to
+        .as_ref()
+        .and_then(|k| others.iter().find(|o| o.0 == *k))
+        .map(|o| o.1.clone())
+        .unwrap_or_default();
+    let combo = ui
+        .add_enabled_ui(editable, |ui| {
+            egui::ComboBox::from_id_salt("camdeck.sitemap.dist_to")
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (key, label) in &others {
+                        ui.selectable_value(&mut mem.dist_to, Some(key.clone()), label);
+                    }
+                })
+        })
+        .inner;
+    combo.response.labelled_by(name.id);
+    let Some(other) = mem.dist_to.clone() else {
+        return;
+    };
+    let field = ui.label(i18n::t(Key::SmDistanceField));
+    let resp = ui
+        .add_enabled(
+            editable,
+            egui::TextEdit::singleline(&mut mem.dist).desired_width(NUMBER_W),
+        )
+        .labelled_by(field.id);
+    let typed = resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if typed && let Some(metres) = parse_positive(&mem.dist) {
+        send(
+            msgs,
+            SitemapMsg::SetKnownDistance {
+                a: this.clone(),
+                b: other,
+                metres,
+            },
+        );
+        mem.dist.clear();
+    }
+}
+
+/// The blind spots: a name field for each, so "the gap behind the shed" can be said out loud.
+pub fn blind_spots(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
+    let p = theme::palette();
+    heading(ui, i18n::t(Key::SmBlindSpots));
+    if cx.site.blind_spots.is_empty() {
+        ui.label(RichText::new(i18n::t(Key::SmNoBlindSpots)).color(p.text_muted));
+        return;
+    }
+    let editable = !cx.state.sitemap.read_only;
+    for (i, entry) in cx.site.blind_spots.iter().enumerate() {
+        let n = i + 1;
+        let on = mem.spot == Some(entry.key);
+        let title = RichText::new(words::blind_name(entry, n))
+            .font(theme::font_semibold(theme::text::BODY_SM));
+        ui.label(if on { title.color(p.accent) } else { title });
+        let area = words::num(entry.spot.area_m2);
+        ui.label(
+            RichText::new(fill(Key::SmBlindDesc, &[("area", &area)]))
+                .size(theme::text::CAPTION)
+                .color(p.text_muted),
+        );
+        let buf = mem
+            .names
+            .entry(entry.key)
+            .or_insert_with(|| entry.name.clone().unwrap_or_default());
+        let resp = ui.add_enabled(
+            editable,
+            egui::TextEdit::singleline(buf)
+                .hint_text(i18n::t(Key::SmBlindNameHint))
+                .desired_width(ui.available_width()),
+        );
+        let label = fill(Key::SmBlindNameA11y, &[("n", &n.to_string())]);
+        set_a11y(ui, &resp, egui::Role::TextInput, &label, None);
+        let typed = (resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)))
+            .then(|| buf.trim().to_owned());
+        if let Some(name) = typed
+            && name != entry.name.as_deref().unwrap_or_default().trim()
+        {
+            send(
+                msgs,
+                SitemapMsg::RenameBlindSpot {
+                    key: entry.key,
+                    name: (!name.is_empty()).then_some(name),
+                },
+            );
+        }
+        if !resp.has_focus() {
+            mem.names.remove(&entry.key);
+        }
+        ui.add_space(space::SM);
+    }
+}

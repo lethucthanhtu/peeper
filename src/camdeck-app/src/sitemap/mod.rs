@@ -1,0 +1,173 @@
+//! App side of the spatial site map (ADR-0064, spec 2026-12-09-spatial-map-design).
+//!
+//! The pure logic lives in `camdeck-geo` and `camdeck-sitemap`; this module only wires it into
+//! the app's reducer:
+//! - [`update`] is the sub-reducer for [`SitemapMsg`]; it forwards the build messages to
+//!   `camdeck_sitemap::build::update` and turns its effects into [`SitemapEffect`]s that the
+//!   composition root runs (`composition::sitemap`);
+//! - [`observe`] watches the effects the app is about to run and tells the pose tracker when a
+//!   camera was moved, so its stored pose stops applying.
+//!
+//! The map never commands a camera: it only reacts to moves somebody else made. No
+//! [`SitemapEffect`] can move a camera (the test `no_sitemap_effect_moves_a_camera` matches every
+//! variant), and the site file holds no tracks, appearance data or per-crossing timestamps.
+
+use std::collections::BTreeMap;
+
+use camdeck_geo::{Estimate, Method};
+use camdeck_sitemap::build::{Answer, Build, Confirmed, Frames};
+use camdeck_sitemap::model::SiteFile;
+use camdeck_sitemap::pose::PoseState;
+use camdeck_sitemap::{CameraKey, ViewKey};
+
+mod analysis;
+mod edit;
+mod grid;
+mod layout;
+mod pairs;
+mod update;
+
+#[cfg(test)]
+mod tests;
+
+pub use analysis::{CameraAnalysis, Sighting};
+pub use edit::{clean_edit, distance_edit};
+pub use grid::{reach_m, regrid};
+pub use layout::build_site;
+pub use pairs::{MIN_INLIER_SHARE, inlier_share};
+pub(crate) use update::key_of;
+pub use update::{observe, observe_at, update};
+
+/// Which map the map panel shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// The detection areas (the existing 2D map).
+    #[default]
+    Areas,
+    /// The site map: cameras, blind spots and live stories on the ground plane.
+    SiteMap,
+}
+
+/// Everything the site map keeps in the app state.
+#[derive(Clone, Debug, Default)]
+pub struct SitemapState {
+    /// The tab the map panel shows.
+    pub mode: Mode,
+    /// The Build-map state machine.
+    pub build: Build,
+    /// The map, once built or loaded.
+    pub site: Option<SiteFile>,
+    /// The file on disk is from a newer version or could not be opened: show what there is,
+    /// never write the file.
+    pub read_only: bool,
+    /// Whether each camera view's pose still applies (a PTZ move makes it stale).
+    pub poses: BTreeMap<ViewKey, PoseState>,
+    /// Per-camera results of the running build, waiting for the solver.
+    pub(crate) analyses: BTreeMap<CameraKey, CameraAnalysis>,
+}
+
+/// Input to [`update`].
+#[derive(Clone, Debug)]
+pub enum SitemapMsg {
+    /// Startup: read `site.json`.
+    Load,
+    /// The result of reading `site.json` (`None` when there is no usable file).
+    Loaded(Option<Box<camdeck_sitemap::model::Opened<SiteFile>>>),
+    /// `site.json` exists but could not be opened (broken, or unreadable right now). The file is
+    /// kept as it is: the map is locked read-only so a build or an edit cannot overwrite it.
+    Unreadable,
+    /// The owner switched between the Areas and Site map tabs.
+    SetMode(Mode),
+    /// The owner pressed "Build map".
+    StartBuild,
+    /// The owner pressed Cancel.
+    CancelBuild,
+    /// The owner answered the question card.
+    Answer(Answer),
+    /// The stills of one camera are in (or could not be taken).
+    Grabbed {
+        /// The canonical camera.
+        cam: CameraKey,
+        /// What the stills are.
+        frames: Frames,
+    },
+    /// One camera's analysis finished; `None` when no ground could be found.
+    Analysed {
+        /// The canonical camera.
+        cam: CameraKey,
+        /// What was found.
+        analysis: Option<Box<CameraAnalysis>>,
+    },
+    /// The solver placed the cameras and filled the grid.
+    Solved(Box<SiteFile>),
+    /// Something outside the machine failed (disk, helper); the text is shown.
+    Failed(String),
+    /// The owner changed a camera: dragged it, or set its height or heading.
+    Edit(ViewKey, camdeck_sitemap::model::OwnerEdit),
+    /// The owner named (or cleared the name of) a blind spot.
+    RenameBlindSpot {
+        /// The stable blind-spot key.
+        key: u32,
+        /// The new name; `None` or blank clears it.
+        name: Option<String>,
+    },
+    /// The owner knows the distance between two cameras.
+    SetKnownDistance {
+        /// One camera.
+        a: CameraKey,
+        /// The other camera; it is the one that moves.
+        b: CameraKey,
+        /// The distance, metres.
+        metres: f32,
+    },
+}
+
+/// Work for the composition root. None of these moves a camera: they read pictures the cameras
+/// already produce, compute, and read or write files under `<DataDir>/sitemap`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SitemapEffect {
+    /// Read `site.json`; answers with [`SitemapMsg::Loaded`].
+    Load,
+    /// Grab main-stream stills; answers with [`SitemapMsg::Grabbed`].
+    GrabStills {
+        /// The canonical camera.
+        cam: CameraKey,
+        /// How many stills.
+        n: u8,
+        /// Seconds between stills.
+        spacing_s: u16,
+    },
+    /// Analyse the stills of one camera; answers with [`SitemapMsg::Analysed`].
+    Analyse(CameraKey),
+    /// Place the cameras and fill the grid; answers with [`SitemapMsg::Solved`].
+    Solve {
+        /// What each camera's analysis found.
+        analyses: Vec<CameraAnalysis>,
+        /// A value the owner just confirmed.
+        confirmed: Option<Confirmed>,
+        /// The map as it is now, so the owner's edits and blind-spot names carry over.
+        previous: Option<Box<SiteFile>>,
+    },
+    /// Write the site file atomically.
+    Save(Box<SiteFile>),
+    /// Delete every temporary still of the build.
+    DeleteStills,
+}
+
+/// A default value that is not measured: wide enough to read as Rough.
+pub(crate) fn default_estimate(value: f32, sigma: f32) -> Estimate<f32> {
+    Estimate {
+        value,
+        cov: sigma * sigma,
+        source: camdeck_geo::Source::Default,
+    }
+}
+
+/// A value measured from evidence in the pictures.
+pub(crate) fn measured(value: f32, cov: f32, method: Method) -> Estimate<f32> {
+    Estimate {
+        value,
+        cov,
+        source: camdeck_geo::Source::Auto(method),
+    }
+}

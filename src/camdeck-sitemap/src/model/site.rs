@@ -1,0 +1,199 @@
+//! `site.json`: the derived map. Rebuilt by Build map; owner edits and names are carried over.
+
+use std::collections::BTreeMap;
+use std::mem::discriminant;
+
+use camdeck_geo::grid::{BlindSpot, OccupancyGrid, PackedGrid};
+use camdeck_geo::{Estimate, Source};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::file::{self, FileError, Opened, Versioned, pairs, rekey_map};
+use crate::key::{CameraKey, ViewKey};
+use crate::pose::CameraPose;
+
+/// Version of the site file written by this build.
+pub const SITE_VERSION: u32 = 1;
+
+/// The camera that sits at `(0, 0)`; +y runs along its home yaw.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    /// The origin camera.
+    pub camera: CameraKey,
+}
+
+/// A value the owner set by hand. It beats the automatic estimate and stays after a rebuild.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum OwnerEdit {
+    /// Lens height above the ground, metres.
+    CameraHeight(f32),
+    /// Position on the ground plane in site metres.
+    CameraPosition([f32; 2]),
+    /// Heading in the site frame, degrees.
+    CameraYaw(f32),
+}
+
+impl OwnerEdit {
+    /// Write the value into `pose` as an owner-set estimate with no uncertainty.
+    pub(super) fn apply(self, pose: &mut CameraPose) {
+        let exact = |value: f32| Estimate {
+            value,
+            cov: 0.0,
+            source: Source::OwnerSet,
+        };
+        match self {
+            Self::CameraHeight(m) => pose.height_m = exact(m),
+            Self::CameraYaw(deg) => pose.yaw_deg = exact(deg),
+            Self::CameraPosition(xy) => {
+                pose.xy = Estimate {
+                    value: xy,
+                    cov: [[0.0; 2]; 2],
+                    source: Source::OwnerSet,
+                };
+            }
+        }
+    }
+
+    /// True when both edits set the same kind of value.
+    pub(super) fn same_kind(self, other: Self) -> bool {
+        discriminant(&self) == discriminant(&other)
+    }
+}
+
+/// A blind spot with the name the owner gave it. The `key` is stable across rebuilds (the
+/// grid's own `id` is not), so a rename survives.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BlindSpotEntry {
+    /// Stable key; never reused by another spot.
+    pub key: u32,
+    /// The owner's name, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The region as found by the last build.
+    pub spot: BlindSpot,
+    /// Fields written by a newer version, kept so they are not lost.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The derived map of the site.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SiteFile {
+    /// Format version; a value above [`SITE_VERSION`] means the file is read-only.
+    pub version: u32,
+    /// The camera at `(0, 0)`.
+    pub origin: Origin,
+    /// Pose of every camera view, with the owner's edits already applied.
+    #[serde(with = "pairs")]
+    pub cameras: BTreeMap<ViewKey, CameraPose>,
+    /// The owner's edits per view, applied again after every rebuild.
+    #[serde(default, with = "pairs")]
+    pub edits: BTreeMap<ViewKey, Vec<OwnerEdit>>,
+    /// Ground and obstacle cells with the cameras that see each.
+    pub grid: PackedGrid,
+    /// Regions no camera sees, between covered areas.
+    #[serde(default)]
+    pub blind_spots: Vec<BlindSpotEntry>,
+    /// Metres per site unit: how sure the build is of the overall scale.
+    pub scale: Estimate<f32>,
+    /// When the map was built, seconds since the Unix epoch.
+    pub built_at: u64,
+    /// Fields written by a newer version, kept so they are not lost.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Versioned for SiteFile {
+    const VERSION: u32 = SITE_VERSION;
+}
+
+impl SiteFile {
+    /// A fresh build result. Blind spots take the grid's `id` as their key and have no name.
+    pub fn new(
+        origin: Origin,
+        cameras: BTreeMap<ViewKey, CameraPose>,
+        grid: PackedGrid,
+        blind_spots: Vec<BlindSpot>,
+        scale: Estimate<f32>,
+        built_at: u64,
+    ) -> Self {
+        let blind_spots = blind_spots
+            .into_iter()
+            .map(|spot| BlindSpotEntry {
+                key: spot.id,
+                name: None,
+                spot,
+                extra: Map::new(),
+            })
+            .collect();
+        Self {
+            version: SITE_VERSION,
+            origin,
+            cameras,
+            edits: BTreeMap::new(),
+            grid,
+            blind_spots,
+            scale,
+            built_at,
+            extra: Map::new(),
+        }
+    }
+
+    /// The file as JSON bytes.
+    ///
+    /// # Errors
+    /// [`FileError::Encode`] when serialisation fails; nothing should be written then.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, FileError> {
+        file::encode(self)
+    }
+
+    /// Open a file; a newer version opens read-only.
+    ///
+    /// # Errors
+    /// [`FileError::Malformed`] also when the grid is over the size limit or its planes do not
+    /// match its size, so the map never draws from a grid that could not be rebuilt.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Opened<Self>, FileError> {
+        let opened = file::decode::<Self>(bytes)?;
+        OccupancyGrid::try_from(&opened.file.grid)
+            .map_err(|e| FileError::Malformed(e.to_string()))?;
+        Ok(opened)
+    }
+
+    /// Record an owner edit for `view` and apply it now. An earlier edit of the same kind is
+    /// replaced. The edit is kept even when the view has no pose yet.
+    pub fn set_edit(&mut self, view: ViewKey, edit: OwnerEdit) {
+        if let Some(pose) = self.cameras.get_mut(&view) {
+            edit.apply(pose);
+        }
+        let list = self.edits.entry(view).or_default();
+        list.retain(|e| !e.same_kind(edit));
+        list.push(edit);
+    }
+
+    /// Give a blind spot a name (`None` clears it). False when no spot has that key.
+    pub fn rename_blind_spot(&mut self, key: u32, name: Option<String>) -> bool {
+        match self.blind_spots.iter_mut().find(|s| s.key == key) {
+            Some(entry) => {
+                entry.name = name;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The canonical key of a camera changed (twin groups): move its views, edits and the origin
+    /// to `new`. Where `new` already has a view, its pose and edits win over the old ones.
+    pub fn rekey(&mut self, old: &CameraKey, new: &CameraKey) {
+        if self.origin.camera == *old {
+            self.origin.camera = new.clone();
+        }
+        rekey_map(&mut self.cameras, old, new, |_kept, _moved| {});
+        rekey_map(&mut self.edits, old, new, |kept, moved| {
+            for edit in moved {
+                if !kept.iter().any(|e| e.same_kind(edit)) {
+                    kept.push(edit);
+                }
+            }
+        });
+    }
+}

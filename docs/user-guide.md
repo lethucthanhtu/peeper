@@ -37,7 +37,7 @@ switch to English under [Settings](#settings).
 - [Gamepad](#gamepad)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Local detection](#local-detection)
-  - [Tracking story (preview)](#tracking-story-preview)
+  - [Tracking story](#tracking-story)
 - [Eco mode](#eco-mode)
 - [Tray icon](#tray-icon)
 - [AI agents (MCP)](#ai-agents-mcp)
@@ -45,6 +45,7 @@ switch to English under [Settings](#settings).
 - [Settings](#settings)
   - [Search settings](#search-settings)
   - [Screen readers](#screen-readers)
+  - [Site map](#site-map)
 - [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
 - [Troubleshooting](#troubleshooting)
@@ -1175,13 +1176,13 @@ each picture takes a few milliseconds and the CPU stays mostly free. If Peeper f
 check that **Detection device** is not set to **CPU**, lower **Cameras at once** or switch
 some cameras to **Motion**.
 
-### Tracking story (preview)
+### Tracking story
 
-Preview builds only: this window is missing from the normal download.
+The tracking story is part of the normal download and is off until you turn it on.
 
 Peeper can follow a person, vehicle or animal that leaves one camera and say where they are
-likely to turn up next. Tracking is off until you add `story_tracking = true` under
-`[detection]` in the config file; turning it off again forgets everything it learned. Open it
+likely to turn up next. Tracking is off until you turn on **Tracking story** in **Settings > Detection**;
+turning it off again forgets everything it learned. Open it
 with the **Tracking story** button in the rail; it never opens by itself. Detection must be on and the cameras set to **Motion** or **Objects** (see above).
 Objects are followed even when that camera only alerts on other classes or outside its preset
 area.
@@ -1381,6 +1382,57 @@ shortcuts.
   **Auto-arrange** to return all areas and cameras to the automatic layout. Click **Back to grid**
   (or the **Grid** rail button, or press `Esc`, which returns focus to **Area map** in the sidebar)
   to return to the camera grid.
+
+### Site map
+
+The site map draws your cameras on a flat ground plan. It shows where each camera sits, what it
+can see, and which places no camera covers (blind spots). Open it from the 2D area map: the top
+of the map has two tabs, **Areas** and **Site map**. Click **Site map** to switch.
+
+- **Before you build a map:** The tab says "No site map yet." Peeper needs at least one camera.
+  Click **Build map**. It works best after a few people have walked between cameras.
+- **What Build map does:** Peeper takes five still pictures from each camera, about 20 seconds
+  apart. It skips a camera whose pictures are night or infrared. It then looks for the ground in
+  each picture and estimates where each camera stands, how high it is and where it points. A
+  progress card shows the step, and **Cancel** stops the build. When the build ends, fails or is
+  cancelled, Peeper deletes the stills. A build only reads pictures: it never moves a camera.
+- **What you see:** A grid of 0.25 m cells shows the ground. Each camera has a cone that shows
+  where it looks. Blind spots are the gaps between covered areas, with their size in square
+  metres. Click **Build again** to make a new map. Your own edits and blind spot names stay after
+  a rebuild.
+- **Rough, Fair and Good:** Peeper never shows a percentage. Each size or position carries a word
+  and a range, for example "Rough, ~3 m, ±1 m". **Rough** means a wide range and **Good** a narrow
+  one. A value you set yourself shows as "Set by you".
+- **One question:** After a build, Peeper may ask one question about the value it is least sure of,
+  for example "is this camera about 3 m above the ground?" Answer **Yes** to confirm the value,
+  **It's ___ m** to type the right value, or **Skip** to keep the estimate. Peeper never asks about
+  a value that is already Good or that you set.
+- **Edit the map:** Drag a camera to move it, or select it and use the arrow keys. In the edit
+  panel you can set its **Height**, its **Heading** and a **Known distance** to another camera.
+  Type a name in the blind spots list to name a blind spot. The name stays with that spot after a
+  rebuild.
+- **Moved cameras:** When a PTZ camera moves, its place on the map no longer applies. The camera
+  turns grey and says "moved, waiting to re-locate". Peeper does not yet find its place again by
+  itself: click **Build again** to place it again. The note is kept in memory only, so it also
+  clears when you restart Peeper.
+- **Live stories:** A **Live stories** list under the map shows the stories that are running now,
+  as the same cards as the Tracking story window. Stories appear only when **Tracking story** is
+  on in **Settings > Detection**. See [Tracking story](#tracking-story).
+- **Newer or damaged map file:** If a newer Peeper made the map, you can look at it but changes
+  are not saved. If Peeper cannot read the map file at all, the map is locked: **Build again** is
+  off and the file is left as it is.
+- **Privacy:** The site map file stays on this PC. It holds camera poses, the grid and blind spot
+  names. It holds no tracks, no appearance data and no per-crossing times.
+- **How Build map decides:** In each still Peeper looks for upright lines (poles, door frames) to
+  work out the camera angle, and for standing people to work out the camera height. When the same
+  person shows up in the stills of two cameras at the same moment, in at least three stills and
+  across at least 1 m of ground, Peeper links the two cameras and places one next to the other.
+  A link that the numbers do not agree on is dropped. This needs the person detector model
+  (`yolox_nano.onnx`) to be installed.
+- **This version gives a rough estimate:** A camera without enough evidence gets a default height
+  of 3 m and a default angle. A camera with no link to the others sits in a row, 6 m apart, and the
+  panel says "not linked to the others yet, so placed in a row". Sizes stay **Rough** until you set
+  a known distance. Read the map as a rough sketch and use the edit panel to correct it.
 
 ### Sharper zoom
 

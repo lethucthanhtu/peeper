@@ -715,11 +715,10 @@ Session ids issued by the old bridge process are stale: the core never sends
 a new source (drop, stall, expiry, stream end); if the bridge is still down at that moment,
 the tile goes to `ProviderUnavailable`.
 
-### 4.10 Tracking story (preview, ADR-0064)
+### 4.10 Tracking story (ADR-0064)
 
-The cross-camera tracking story is built only with the cargo feature `story-preview` (off by
-default); without it `story/off.rs` makes the hub and the tap no-ops and `camdeck-sitemap`
-is not linked.
+The cross-camera tracking story ships in the default build (one code path, no cargo
+feature); it stays inert until `detection.story_tracking` is turned on.
 
 - **Tap** (`camdeck-app/src/story/tap.rs`): the detection worker hands every object detection
   of a frame to the tap *before* the class and preset-area filters, so a person is followed
@@ -728,7 +727,7 @@ is not linked.
 - **Hub** (`story/hub.rs`): one per-camera tracker per `CameraKey` (LAN and cloud twins share
   a key), the zone and transit model, and the `StoryEngine` from `camdeck-sitemap`. It marks a
   camera *slow* under 2 fps and *moved* while it is off its preset. It learns only while
-  `detection.story_tracking` is on (default off, config file only for now); the detection
+  `detection.story_tracking` is on (default off, switch in Settings > Detection); the detection
   poll follows the setting every frame, and turning it off drops trackers, zones, routes,
   appearance and stories at once. Per-track histograms are capped at 64 per camera, kept only
   for live tracks and dropped after 10 minutes or while the camera is paused. The tap keeps
@@ -746,6 +745,67 @@ exposed to MCP (a test checks the MCP sources). `detection.story_alerts` exists 
 but is off by default, has no effect unless `story_tracking` is on, and nothing raises a
 notification yet: an overdue story only changes
 colour on its card.
+
+### 4.11 Spatial site map (ADR-0064)
+
+The site map is a ground-plane plan of the cameras: poses, an occupancy grid, camera cones and
+blind spots. It is built on demand by **Build map**; nothing builds or moves a camera on its own.
+It ships in the default build.
+
+- **`camdeck-geo`** (pure, no I/O): `homography` and `ransac` (plane maths), `calib` (tilt and roll
+  from vertical lines, height from people), `grid` (0.25 m `CELL_M` occupancy grid, per-cell camera
+  bitmask, blind spots) and `solve` (pairwise placement). `Estimate { value, cov, source }` carries
+  every uncertain number; the UI maps it to Rough, Fair or Good, never a percentage. `synth`
+  (synthetic yards, behind feature `synth`) is used by tests and `map_eval` only.
+- **`camdeck-sitemap`** (pure, shared with 4.10): `pose` and `pose_watch` hold `PoseState`
+  (`Known`, `Settling`, `Unknown`) and react to PTZ moves. `build` is the Build-map state machine
+  (`Idle`, `Capturing`, `Analysing`, `Draft`, `Asking`, `Ready`, `Failed`). It returns
+  `BuildEffect`s (`GrabStills`, `Analyse`, `Solve`, `Save`, `DeleteStills`, `Ask`); none of them
+  can move a camera. It asks at most one question per build. `model` has `SiteFile`
+  (`site.json`) and `LearnedFile` (zones, transit histograms, height sums); both are versioned,
+  keep unknown fields, and a newer version opens read-only. The grid size is checked on open. `SiteFile::rebuilt` carries owner
+  edits and blind-spot names over a new build.
+- **App wiring** (`camdeck-app/src/sitemap/`): `Msg::Sitemap(SitemapMsg)` and
+  `Effect::Sitemap(SitemapEffect)` follow the usual reducer path. `sitemap::observe` reads PTZ
+  effects (`Effect::Ptz`, `Effect::ScheduledGotoPreset`) before they run and calls
+  `pose_watch::on_ptz` for every view of that camera. It only reads; it produces no effect.
+- **Composition** (`composition/sitemap/`): the traits `StillSource`, `Evidence`, `SiteStore` and
+  `StillStore` isolate the camera, the detector and the disk, so tests use fakes. `FsSiteStore`
+  writes `<DataDir>/sitemap/site.json` through `camdeck_config::atomic::write_atomic` and refuses
+  empty bytes. Saves carry an ordered ticket, so an older save never overwrites a newer one. A
+  file that cannot be read locks the map read-only instead of being treated as missing. `FsStillStore` keeps stills under `<DataDir>/sitemap/stills` and clears them when
+  the build ends, fails or is cancelled. Night and infrared stills are skipped.
+- **UI** (`ui/sitemap_view`): the `[Areas] [Site map]` tabs, canvas, camera and blind-spot
+  markers, the question card, the edit panel and the live-story list. A camera whose pose is not
+  `Known` is drawn greyed with the `StoryMoved` text.
+- **Dev tool**: `map_eval` (`camdeck-app/src/bin/map_eval/`, feature `dev-eval`, not shipped) runs
+  the real tracker, story engine, `solve_poses`, `calib` and `grid` on synthetic yards and prints
+  the error against the truth. `--clips` is not implemented yet.
+
+Privacy limits: `site.json` has poses, the grid and blind-spot names. `learned.json` holds
+aggregates only. Neither has tracks, appearance data or per-crossing times.
+
+Known gaps in this version:
+
+- Re-matching after a PTZ move settles is not wired. `pose_watch::ready_to_match` and `on_settled`
+  exist but the app never calls them, so a moved camera stays greyed until a rebuild or a
+  restart. `pose_watch::sync_story` is not called either, so a moved pose does not
+  pause the story engine.
+- Production `Evidence` is `ImageEvidence` (`composition/sitemap/`): `lines.rs` finds near-vertical
+  segments for `calib::tilt_roll_from_lines`, and `people.rs` runs the shipped `yolox_nano` model
+  (`detect::model`, CPU) on each still for foot and head points that feed
+  `calib::height_from_people`. A still with exactly one person also keeps a `Sighting`.
+  Without the model file the finders return nothing and Analyse uses defaults (height 3 m, tilt
+  30 degrees, field of view 90 degrees). `sitemap/pairs.rs` matches sightings by still number
+  across cameras (all cameras grab still `n` at the same time), projects the feet to the ground and
+  emits `PairEvidence::SharedPoints` when there are at least 3 pairs spread over at least 1 m. A
+  pair is kept only if a 2-camera `solve_poses` gives a shared-feature placement with at least half
+  of the points within 1 m (the same gate `map_eval` uses). `sitemap/layout.rs` feeds the result to
+  `camdeck_geo::solve::solve_poses`. A camera with no evidence chain back to camera 0 keeps the
+  fallback: camera 0 at the origin and the others in a row 6 m apart, with the `SmUnlinked` note.
+  Transit evidence is not available at build time because it needs `pose_watch::sync_story`. The
+  overall scale stays Rough.
+- The app reads and writes `site.json` only; `LearnedFile` is not stored yet.
 
 ---
 

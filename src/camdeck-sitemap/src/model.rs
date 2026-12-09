@@ -1,0 +1,26 @@
+//! Site and learned file formats: versioned, unknown-field tolerant (task M1).
+//!
+//! Two JSON files describe what the map knows; this module only turns them into bytes and back
+//! (the atomic write and the folder are the app's job):
+//! - [`SiteFile`] is derived by Build map: camera poses, the occupancy grid and the blind spots.
+//!   The owner's edits and the names of blind spots live in it too and are carried over by
+//!   [`SiteFile::rebuilt`], anchored to a [`ViewKey`] or a stable blind-spot key.
+//! - [`LearnedFile`] keeps aggregates across rebuilds: entry/exit zones, transit-time histograms
+//!   and running height sums. It holds no tracks, no appearance data and no per-crossing
+//!   timestamps.
+//!
+//! A file with a newer `version` than this build knows opens read-only and keeps every field it
+//! does not understand; the same goes for unknown fields at the top level of a file of the
+//! current version.
+
+mod file;
+mod inputs;
+mod learned;
+mod rebuild;
+mod site;
+#[cfg(test)]
+mod tests;
+
+pub use file::{FileError, Opened};
+pub use learned::{HeightAgg, LEARNED_VERSION, LearnedFile};
+pub use site::{BlindSpotEntry, Origin, OwnerEdit, SITE_VERSION, SiteFile};

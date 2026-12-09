@@ -378,6 +378,7 @@ fn show_section(
                 &mem.detect_status,
                 mem.detect_backend,
             ));
+            msgs.extend(super::settings_story::show(ui, state));
         }
         SettingsSection::Startup => {
             msgs.extend(startup_section(ui, state));

@@ -232,7 +232,7 @@ pub(super) fn view_of(state: &AppState, id: &DeviceId) -> Option<View> {
 }
 
 /// A preset's slot number: the number itself when the id is one, else a stable hash of it.
-fn preset_slot(id: &str) -> u8 {
+pub(crate) fn preset_slot(id: &str) -> u8 {
     id.parse::<u8>().unwrap_or_else(|_| {
         id.bytes()
             .fold(0x811c_9dc5u32, |h, b| {

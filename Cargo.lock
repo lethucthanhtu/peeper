@@ -848,6 +848,7 @@ dependencies = [
  "camdeck-bridge",
  "camdeck-config",
  "camdeck-core",
+ "camdeck-geo",
  "camdeck-lan",
  "camdeck-mcp-proto",
  "camdeck-media",
@@ -1017,6 +1018,9 @@ dependencies = [
 [[package]]
 name = "camdeck-geo"
 version = "0.5.36"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "camdeck-lan"
@@ -1100,9 +1104,11 @@ dependencies = [
 name = "camdeck-sitemap"
 version = "0.5.36"
 dependencies = [
+ "camdeck-geo",
  "serde",
  "serde_json",
  "static_assertions",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

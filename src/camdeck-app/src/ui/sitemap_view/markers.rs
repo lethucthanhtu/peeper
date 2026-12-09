@@ -1,0 +1,266 @@
+//! What you can touch on the map: the cameras (focus, click, drag, arrow keys) and the blind
+//! spots (focus, click). Each has an AccessKit label, so a screen reader hears the same map.
+
+use std::collections::HashMap;
+
+use eframe::egui::{self, Key, Rect, Role, Sense, Vec2};
+
+use camdeck_geo::grid::CELL_M;
+use camdeck_sitemap::model::{OwnerEdit, SiteFile};
+use camdeck_sitemap::pose::PoseState;
+use camdeck_sitemap::{CameraKey, ViewKey};
+
+use super::canvas::{self, Frame};
+use super::{ViewState, words};
+use crate::i18n::{self, Key as Text};
+use crate::sitemap::SitemapMsg;
+use crate::state::{AppState, Msg};
+use crate::story::site::Site;
+use crate::ui::story_card::text::fill;
+use crate::ui::theme::{self, radius};
+
+/// The side of the area a camera or a blind spot can be hit in, pixels.
+const HIT_PX: f32 = 26.0;
+/// Radius of a camera dot, pixels.
+const DOT_PX: f32 = 7.0;
+
+/// What the markers need to know: the app state, the map and the camera names.
+pub struct Ctx<'a> {
+    /// The app state (poses, read-only flag, camera names).
+    pub state: &'a AppState,
+    /// The map being shown.
+    pub site: &'a SiteFile,
+    /// The display name of each camera.
+    pub names: &'a HashMap<CameraKey, String>,
+}
+
+impl Ctx<'_> {
+    /// Whether the pose of `view` still applies (a missing entry counts as known).
+    pub fn known(&self, view: &ViewKey) -> bool {
+        self.state
+            .sitemap
+            .poses
+            .get(view)
+            .is_none_or(PoseState::is_known)
+    }
+
+    /// The name of camera `key`, or the key itself when it has no name.
+    pub fn name(&self, key: &CameraKey) -> String {
+        self.names
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| key.0.clone())
+    }
+}
+
+/// Sets the role and label (and a description) of a widget for a screen reader.
+pub fn set_a11y(ui: &egui::Ui, resp: &egui::Response, role: Role, label: &str, desc: Option<&str>) {
+    if role == Role::Button {
+        resp.widget_info(|| egui::WidgetInfo::labeled(role, true, label));
+    }
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_role(role);
+        node.set_label(label.to_owned());
+        if let Some(d) = desc {
+            node.set_description(d.to_owned());
+        }
+    });
+}
+
+/// The canvas: the painted ground plane and, on top of it, the blind spots and the cameras.
+pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+    let (min, max) = canvas::bounds(cx.site);
+    let frame = Frame::fit(rect, min, max);
+    let label = group_label(cx);
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .accessibility_role(Role::Group)
+            .accessibility_label(label),
+        |ui| {
+            let painter = ui.painter_at(rect);
+            canvas::paint(&painter, &frame, cx.site, |v| cx.known(v), stories);
+            blind_spots(ui, cx, &frame, mem);
+            msgs.extend(cameras(ui, cx, &frame, mem));
+        },
+    );
+    msgs
+}
+
+/// "Site map. Cameras: Gate, Shed, Yard. Blind spots: 2."
+fn group_label(cx: &Ctx) -> String {
+    let mut names: Vec<String> = cx
+        .site
+        .cameras
+        .keys()
+        .map(|view| cx.name(&view.camera))
+        .collect();
+    names.sort();
+    names.dedup();
+    fill(
+        Text::SmCanvasA11y,
+        &[
+            ("cams", &names.join(", ")),
+            ("spots", &cx.site.blind_spots.len().to_string()),
+        ],
+    )
+}
+
+/// One focusable, clickable box per blind spot, with a name and a size for a screen reader.
+fn blind_spots(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) {
+    for (i, entry) in cx.site.blind_spots.iter().enumerate() {
+        let Some(rect) = spot_rect(frame, &entry.spot.cells) else {
+            continue;
+        };
+        let id = ui.scope_id().with(("sitemap.spot", entry.key));
+        let resp = ui.interact(rect, id, Sense::click());
+        set_a11y(
+            ui,
+            &resp,
+            Role::Button,
+            &words::blind_label(entry, i + 1),
+            None,
+        );
+        if resp.clicked() {
+            mem.spot = Some(entry.key);
+        }
+        if mem.spot == Some(entry.key) {
+            ui.painter().rect_stroke(
+                rect,
+                radius::MD,
+                egui::Stroke::new(2.0, theme::palette().warning),
+                egui::StrokeKind::Inside,
+            );
+        }
+        theme::paint_focus_ring(ui, &resp, radius::MD);
+    }
+}
+
+/// The screen box around `cells`, never smaller than a finger.
+fn spot_rect(frame: &Frame, cells: &[(i32, i32)]) -> Option<Rect> {
+    let mut it = cells.iter();
+    let &(x, y) = it.next()?;
+    let mut rect = cell_box(frame, x, y);
+    for &(x, y) in it {
+        rect = rect.union(cell_box(frame, x, y));
+    }
+    let grow = Vec2::splat((HIT_PX - rect.width().min(rect.height())).max(0.0) * 0.5);
+    Some(rect.expand2(grow))
+}
+
+fn cell_box(frame: &Frame, x: i32, y: i32) -> Rect {
+    let a = frame.to_screen(canvas::cell_corner(x, y));
+    let b = frame.to_screen(canvas::cell_corner(x + 1, y + 1));
+    Rect::from_two_pos(a, b)
+}
+
+/// One dot per camera view: focusable, selectable, draggable and movable with the arrow keys.
+fn cameras(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) -> Vec<Msg> {
+    let mut msgs = Vec::new();
+    let p = theme::palette();
+    let editable = !cx.state.sitemap.read_only;
+    for (view, pose) in &cx.site.cameras {
+        let known = cx.known(view);
+        let at = match &mem.drag {
+            Some((v, m)) if v == view => *m,
+            _ => pose.xy.value,
+        };
+        let centre = frame.to_screen(at);
+        let rect = Rect::from_center_size(centre, Vec2::splat(HIT_PX));
+        let sense = if editable {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
+        let resp = ui.interact(rect, ui.scope_id().with(("sitemap.camera", view)), sense);
+        let name = cx.name(&view.camera);
+        let hint = editable.then(|| i18n::t(Text::SmEditHint));
+        set_a11y(
+            ui,
+            &resp,
+            Role::Button,
+            &words::camera_label(&name, known),
+            hint,
+        );
+        if resp.clicked() || resp.drag_started() || resp.gained_focus() {
+            mem.selected = Some(view.clone());
+        }
+        if editable {
+            msgs.extend(drag(ui, &resp, frame, view, mem));
+            msgs.extend(arrow_keys(ui, &resp, view, at));
+        }
+        let colour = canvas::camera_colour(known);
+        let painter = ui.painter();
+        painter.circle_filled(centre, DOT_PX, colour);
+        painter.circle_stroke(centre, DOT_PX, egui::Stroke::new(1.5, p.bg_panel));
+        if mem.selected.as_ref() == Some(view) {
+            painter.circle_stroke(centre, DOT_PX + 4.0, egui::Stroke::new(2.0, colour));
+        }
+        painter.text(
+            centre + Vec2::new(DOT_PX + 6.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            &name,
+            theme::font(theme::text::CAPTION),
+            if known { p.text } else { p.text_faint },
+        );
+        theme::paint_focus_ring(ui, &resp, radius::MD);
+    }
+    msgs
+}
+
+/// Follows the pointer while a camera is dragged and sends the new place when it is let go.
+fn drag(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    frame: &Frame,
+    view: &ViewKey,
+    mem: &mut ViewState,
+) -> Option<Msg> {
+    if resp.dragged() {
+        if let Some(pointer) = resp.interact_pointer_pos() {
+            mem.drag = Some((view.clone(), frame.to_site(pointer)));
+        }
+        ui.ctx().request_repaint();
+    }
+    if resp.drag_stopped() {
+        let (_, to) = mem.drag.take()?;
+        return Some(edit_position(view, to));
+    }
+    None
+}
+
+/// With a camera focused, an arrow key moves it by one grid cell (up is +y).
+fn arrow_keys(ui: &egui::Ui, resp: &egui::Response, view: &ViewKey, at: [f32; 2]) -> Option<Msg> {
+    if !resp.has_focus() {
+        return None;
+    }
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            resp.id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            },
+        );
+    });
+    let step = |key: Key| ui.input(|i| i.key_pressed(key));
+    let dx = f32::from(step(Key::ArrowRight)) - f32::from(step(Key::ArrowLeft));
+    let dy = f32::from(step(Key::ArrowUp)) - f32::from(step(Key::ArrowDown));
+    if dx == 0.0 && dy == 0.0 {
+        return None;
+    }
+    Some(edit_position(
+        view,
+        [at[0] + dx * CELL_M, at[1] + dy * CELL_M],
+    ))
+}
+
+fn edit_position(view: &ViewKey, to: [f32; 2]) -> Msg {
+    Msg::Sitemap(SitemapMsg::Edit(
+        view.clone(),
+        OwnerEdit::CameraPosition(to),
+    ))
+}

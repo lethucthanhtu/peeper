@@ -8,3 +8,12 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Serialize/Deserialize for the types the site files store (Estimate, PackedGrid).
+serde = ["dep:serde"]
+# Synthetic yard generator for tests and the map_eval binary (no pixels, no real-site data).
+synth = []
+
+[dependencies]
+serde = { workspace = true, optional = true }

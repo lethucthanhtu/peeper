@@ -405,7 +405,6 @@ impl DetectUi {
     }
 
     /// The tracking story hub, for the story window.
-    #[cfg(feature = "story-preview")]
     pub fn story(&mut self) -> &mut crate::story::Hub {
         &mut self.story
     }

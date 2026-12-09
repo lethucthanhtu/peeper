@@ -53,6 +53,7 @@ pub mod record_sync;
 pub mod saved_folder;
 #[allow(unsafe_code)]
 pub mod single_instance;
+pub mod sitemap;
 #[allow(unsafe_code)]
 pub mod snap_layouts;
 pub mod state;

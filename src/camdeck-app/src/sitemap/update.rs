@@ -1,0 +1,250 @@
+//! The sub-reducer of the site map and the PTZ observer.
+
+use std::time::Instant;
+
+use camdeck_sitemap::build::{self, BuildEffect, BuildMsg, BuildState};
+use camdeck_sitemap::model::{OwnerEdit, SiteFile};
+use camdeck_sitemap::pose::PoseState;
+use camdeck_sitemap::pose_watch::{MoveCause, on_ptz};
+use camdeck_sitemap::{CameraKey, ViewKey};
+
+use super::{SitemapEffect, SitemapMsg, SitemapState, distance_edit, regrid};
+use crate::state::{AppState, Effect, PtzCmd};
+use crate::story::preset_slot;
+
+/// The canonical key of the physical camera `id` belongs to (ADR-0060).
+pub(crate) fn key_of(state: &AppState, id: &camdeck_core::ids::DeviceId) -> CameraKey {
+    CameraKey(state.area_group(id).0.as_str().to_owned())
+}
+
+fn wrap(effects: impl IntoIterator<Item = SitemapEffect>) -> Vec<Effect> {
+    effects.into_iter().map(Effect::Sitemap).collect()
+}
+
+/// Applies one [`SitemapMsg`]. Every effect it returns is an [`Effect::Sitemap`]; none moves a
+/// camera.
+pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
+    match m {
+        SitemapMsg::Load => wrap([SitemapEffect::Load]),
+        SitemapMsg::Loaded(opened) => {
+            if let Some(opened) = opened {
+                let site = opened.file;
+                state.sitemap.read_only = opened.read_only;
+                keep_moved(&mut state.sitemap, &site);
+                state.sitemap.site = Some(site);
+            }
+            Vec::new()
+        }
+        SitemapMsg::Unreadable => {
+            state.sitemap.read_only = true;
+            Vec::new()
+        }
+        SitemapMsg::SetMode(mode) => {
+            state.sitemap.mode = mode;
+            Vec::new()
+        }
+        SitemapMsg::StartBuild => start(state),
+        SitemapMsg::CancelBuild => forward(&mut state.sitemap, BuildMsg::Cancel),
+        SitemapMsg::Answer(a) => forward(&mut state.sitemap, BuildMsg::Answered(a)),
+        SitemapMsg::Grabbed { cam, frames } => {
+            forward(&mut state.sitemap, BuildMsg::Grabbed { cam, frames })
+        }
+        SitemapMsg::Analysed { cam, analysis } => {
+            let ok = analysis.is_some();
+            if let Some(a) = analysis {
+                state.sitemap.analyses.insert(cam.clone(), *a);
+            }
+            forward(&mut state.sitemap, BuildMsg::Analysed { cam, ok })
+        }
+        SitemapMsg::Solved(site) => solved(&mut state.sitemap, *site),
+        SitemapMsg::Failed(why) => forward(&mut state.sitemap, BuildMsg::Failed(why)),
+        SitemapMsg::Edit(view, edit) => edit_camera(&mut state.sitemap, view, edit),
+        SitemapMsg::RenameBlindSpot { key, name } => {
+            let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+            let renamed =
+                writable(&mut state.sitemap).is_some_and(|site| site.rename_blind_spot(key, name));
+            if renamed {
+                save(&state.sitemap)
+            } else {
+                Vec::new()
+            }
+        }
+        SitemapMsg::SetKnownDistance { a, b, metres } => {
+            let edit = state
+                .sitemap
+                .site
+                .as_ref()
+                .and_then(|site| distance_edit(site, &a, &b, metres));
+            match edit {
+                Some((view, edit)) => edit_camera(&mut state.sitemap, view, edit),
+                None => Vec::new(),
+            }
+        }
+    }
+}
+
+/// The site, unless there is none or it came from a newer version (shown, never written).
+fn writable(s: &mut SitemapState) -> Option<&mut SiteFile> {
+    if s.read_only { None } else { s.site.as_mut() }
+}
+
+fn save(s: &SitemapState) -> Vec<Effect> {
+    match (&s.site, s.read_only) {
+        (Some(site), false) => wrap([SitemapEffect::Save(Box::new(site.clone()))]),
+        _ => Vec::new(),
+    }
+}
+
+fn start(state: &mut AppState) -> Vec<Effect> {
+    if state.sitemap.read_only {
+        return Vec::new();
+    }
+    let cams: Vec<CameraKey> = state
+        .canonical_cameras()
+        .iter()
+        .map(|id| CameraKey(id.as_str().to_owned()))
+        .collect();
+    state.sitemap.analyses.clear();
+    forward(&mut state.sitemap, BuildMsg::Start { cams })
+}
+
+/// Runs one message through the build machine and turns its effects into app effects.
+fn forward(s: &mut SitemapState, m: BuildMsg) -> Vec<Effect> {
+    let effects = build::update(&mut s.build, m);
+    let out = effects
+        .into_iter()
+        .flat_map(|e| to_effects(s, e))
+        .collect::<Vec<_>>();
+    if matches!(
+        s.build.state(),
+        BuildState::Idle | BuildState::Ready | BuildState::Failed(_)
+    ) {
+        s.analyses.clear();
+    }
+    out
+}
+
+fn to_effects(s: &SitemapState, e: BuildEffect) -> Vec<Effect> {
+    match e {
+        BuildEffect::GrabStills { cam, n, spacing_s } => {
+            wrap([SitemapEffect::GrabStills { cam, n, spacing_s }])
+        }
+        BuildEffect::Analyse(cam) => wrap([SitemapEffect::Analyse(cam)]),
+        BuildEffect::Solve(confirmed) => wrap([SitemapEffect::Solve {
+            analyses: s.analyses.values().cloned().collect(),
+            confirmed,
+            previous: s.site.clone().map(Box::new),
+        }]),
+        BuildEffect::Save => save(s),
+        BuildEffect::DeleteStills => wrap([SitemapEffect::DeleteStills]),
+        BuildEffect::Ask(_) => Vec::new(),
+    }
+}
+
+fn solved(s: &mut SitemapState, site: SiteFile) -> Vec<Effect> {
+    if *s.build.state() != BuildState::Draft {
+        return Vec::new();
+    }
+    let inputs = site.question_inputs();
+    mark_known(s, &site);
+    s.site = Some(site);
+    forward(s, BuildMsg::Solved(inputs))
+}
+
+/// A freshly solved map was built from what the cameras show now: every view is where it says,
+/// even one that moved before the build started.
+fn mark_known(s: &mut SitemapState, site: &SiteFile) {
+    for (view, pose) in &site.cameras {
+        s.poses.insert(view.clone(), known(view, pose));
+    }
+}
+
+/// A map loaded from disk may be older than a move made since: a view with a recorded move keeps
+/// its Settling/Unknown state, the rest are where the map says.
+fn keep_moved(s: &mut SitemapState, site: &SiteFile) {
+    for (view, pose) in &site.cameras {
+        let moved = s
+            .poses
+            .get(view)
+            .is_some_and(|p| !matches!(p, PoseState::Known { .. }));
+        if !moved {
+            s.poses.insert(view.clone(), known(view, pose));
+        }
+    }
+}
+
+fn known(view: &ViewKey, pose: &camdeck_sitemap::pose::CameraPose) -> PoseState {
+    PoseState::Known {
+        view: view.view,
+        pose: pose.clone(),
+    }
+}
+
+fn edit_camera(s: &mut SitemapState, view: ViewKey, edit: OwnerEdit) -> Vec<Effect> {
+    let Some(edit) = super::clean_edit(edit) else {
+        return Vec::new();
+    };
+    let Some(site) = writable(s) else {
+        return Vec::new();
+    };
+    if !site.cameras.contains_key(&view) {
+        return Vec::new();
+    }
+    site.set_edit(view.clone(), edit);
+    regrid(site);
+    if let (Some(site), Some(PoseState::Known { pose, .. })) =
+        (s.site.as_ref(), s.poses.get_mut(&view))
+        && let Some(new) = site.cameras.get(&view)
+    {
+        *pose = new.clone();
+    }
+    save(s)
+}
+
+/// Tells the pose tracker about a PTZ move that is about to run. See [`observe_at`].
+pub fn observe(state: &mut AppState, effect: &Effect) {
+    observe_at(state, effect, Instant::now());
+}
+
+/// A move of a PTZ camera (a velocity move, pointing at the picture, a preset recall or a
+/// scheduled preset) makes the stored pose of every view of that camera stale: the camera is
+/// "settling" until the map can match what it sees again. Stop, Save, Delete and Rename move
+/// nothing and change nothing. This only reads the effect; it never produces one.
+pub fn observe_at(state: &mut AppState, effect: &Effect, now: Instant) {
+    let (id, cause) = match effect {
+        Effect::Ptz(id, cmd) => match cause_of(cmd) {
+            Some(cause) => (id, cause),
+            None => return,
+        },
+        Effect::ScheduledGotoPreset {
+            device,
+            preset_number,
+            ..
+        } => (
+            device,
+            MoveCause::ScheduledPreset(preset_slot(&preset_number.to_string())),
+        ),
+        _ => return,
+    };
+    let cam = key_of(state, id);
+    for (view, pose) in &mut state.sitemap.poses {
+        if view.camera == cam {
+            on_ptz(pose, cause, now);
+        }
+    }
+}
+
+fn cause_of(cmd: &PtzCmd) -> Option<MoveCause> {
+    match cmd {
+        PtzCmd::Move(v) if *v != camdeck_core::traits::PtzVelocity::default() => {
+            Some(MoveCause::Manual)
+        }
+        PtzCmd::Point { .. } => Some(MoveCause::TapToPoint),
+        PtzCmd::Goto(p) => Some(MoveCause::ScheduledPreset(preset_slot(p.as_str()))),
+        PtzCmd::Move(_)
+        | PtzCmd::Stop
+        | PtzCmd::SavePreset(_)
+        | PtzCmd::RenamePreset { .. }
+        | PtzCmd::DeletePreset(_) => None,
+    }
+}
