@@ -1408,6 +1408,9 @@ define_keys! {
     SettingsMcpControlAskYes,
     NotificationsEmptyHint,
     NotificationsEmptyFiltered,
+    SettingsSearchHint,
+    SettingsSearchResults,
+    SettingsSearchNone,
 }
 
 /// Looks up `key` in a specific language.

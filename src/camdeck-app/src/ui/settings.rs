@@ -25,6 +25,7 @@ mod advanced;
 mod ai_assistants;
 mod appearance;
 mod notifications;
+mod search;
 mod startup;
 mod status_line;
 mod storage;
@@ -34,6 +35,7 @@ use accounts::accounts_section;
 use advanced::advanced_section;
 use appearance::appearance_section;
 use notifications::notifications_section;
+use search::SearchState;
 use startup::startup_section;
 pub use storage::{DirRejected, accept_dir};
 use storage::{PickerHandle, RecordDirField, apply_finished_picks, storage_section};
@@ -123,6 +125,8 @@ pub struct SettingsState {
     desktop: mcp_connect::DesktopInstall,
     /// The "Let AI agents control Peeper?" question under Advanced, while it is open.
     control_ask: ai_assistants::ControlAsk,
+    /// What the search box above the tab list holds (UX-11).
+    search: SearchState,
     /// The sign-in form of the Peeper account group (ADR-0061).
     pub sync: super::sync_settings::SyncForm,
     pub pad: super::pad_settings::PadPanel,
@@ -235,6 +239,10 @@ pub fn show_body(
                 .show(ui, |ui| {
                     ui.set_min_height((avail_h - 24.0).max(0.0));
                     ui.spacing_mut().item_spacing.y = 2.0;
+                    if let Some(sec) = mem.search.show_box(ui) {
+                        mem.section = sec;
+                    }
+                    ui.add_space(space::SM);
                     for sec in SettingsSection::ALL {
                         if theme::nav_item(ui, Some(sec.icon()), sec.label(), mem.section == sec)
                             .clicked()
@@ -271,7 +279,12 @@ pub fn show_body(
                             let inner_w =
                                 (content_w - 2.0 * f32::from(pane_pad_x)).clamp(160.0, 620.0);
                             ui.set_width(inner_w);
-                            let title = mem.section.label();
+                            let searching = mem.search.is_active();
+                            let title = if searching {
+                                i18n::t(Key::SettingsSearchResults)
+                            } else {
+                                mem.section.label()
+                            };
                             let heading = ui.label(
                                 RichText::new(title)
                                     .font(theme::font(text::HEADING))
@@ -279,7 +292,7 @@ pub fn show_body(
                                     .strong(),
                             );
                             theme::mark_heading(ui.ctx(), heading.id, 1, title);
-                            if mem.section == SettingsSection::Detection {
+                            if mem.section == SettingsSection::Detection && !searching {
                                 ui.add_space(4.0);
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -298,59 +311,12 @@ pub fn show_body(
                             if mem.section != SettingsSection::Areas {
                                 mem.areas.clear();
                             }
-                            match mem.section {
-                                SettingsSection::Appearance => {
-                                    appearance_section(ui, state, &mut msgs);
+                            if searching {
+                                if let Some(sec) = mem.search.show_results(ui) {
+                                    mem.section = sec;
                                 }
-                                SettingsSection::Areas => {
-                                    msgs.extend(super::area_settings::show(
-                                        ui,
-                                        state,
-                                        &mut mem.areas,
-                                    ));
-                                }
-                                SettingsSection::Storage => {
-                                    storage_section(
-                                        ui,
-                                        state,
-                                        dialogs.data_dir.root(),
-                                        mem,
-                                        &mut msgs,
-                                    );
-                                }
-                                SettingsSection::Notifications => {
-                                    notifications_section(ui, state, &mut msgs);
-                                }
-                                SettingsSection::Gamepad => {
-                                    msgs.extend(super::pad_settings::show(ui, state, &mut mem.pad));
-                                }
-                                SettingsSection::Shortcuts => {
-                                    msgs.extend(super::shortcut_settings::show(
-                                        ui,
-                                        state,
-                                        &mut mem.shortcuts,
-                                    ));
-                                }
-                                SettingsSection::Detection => {
-                                    msgs.extend(super::detect_overlay::settings_section(
-                                        ui,
-                                        state,
-                                        &mem.detect_status,
-                                        mem.detect_backend,
-                                    ));
-                                }
-                                SettingsSection::Startup => {
-                                    msgs.extend(startup_section(ui, state));
-                                }
-                                SettingsSection::Accounts => {
-                                    accounts_section(ui, state, &mut mem.sync, &mut msgs);
-                                }
-                                SettingsSection::Video => {
-                                    video_section(ui, state, &mut msgs);
-                                }
-                                SettingsSection::Advanced => {
-                                    advanced_section(ui, state, dialogs, mem, &mut msgs);
-                                }
+                            } else {
+                                show_section(ui, state, dialogs, mem, &mut msgs);
                             }
                         });
                 });
@@ -359,10 +325,66 @@ pub fn show_body(
     msgs
 }
 
+/// The page of the open tab.
+fn show_section(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    dialogs: &DialogContext<'_>,
+    mem: &mut SettingsState,
+    msgs: &mut Vec<Msg>,
+) {
+    match mem.section {
+        SettingsSection::Appearance => {
+            appearance_section(ui, state, msgs);
+        }
+        SettingsSection::Areas => {
+            msgs.extend(super::area_settings::show(ui, state, &mut mem.areas));
+        }
+        SettingsSection::Storage => {
+            storage_section(ui, state, dialogs.data_dir.root(), mem, msgs);
+        }
+        SettingsSection::Notifications => {
+            notifications_section(ui, state, msgs);
+        }
+        SettingsSection::Gamepad => {
+            msgs.extend(super::pad_settings::show(ui, state, &mut mem.pad));
+        }
+        SettingsSection::Shortcuts => {
+            msgs.extend(super::shortcut_settings::show(
+                ui,
+                state,
+                &mut mem.shortcuts,
+            ));
+        }
+        SettingsSection::Detection => {
+            msgs.extend(super::detect_overlay::settings_section(
+                ui,
+                state,
+                &mem.detect_status,
+                mem.detect_backend,
+            ));
+        }
+        SettingsSection::Startup => {
+            msgs.extend(startup_section(ui, state));
+        }
+        SettingsSection::Accounts => {
+            accounts_section(ui, state, &mut mem.sync, msgs);
+        }
+        SettingsSection::Video => {
+            video_section(ui, state, msgs);
+        }
+        SettingsSection::Advanced => {
+            advanced_section(ui, state, dialogs, mem, msgs);
+        }
+    }
+}
+
 #[cfg(test)]
 mod kittest_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod search_tests;
 
 #[cfg(test)]
 mod tests;

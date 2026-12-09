@@ -1555,5 +1555,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpControlAskYes => "Bật",
         Key::NotificationsEmptyHint => "Cảnh báo từ camera sẽ hiện ở đây khi có sự kiện.",
         Key::NotificationsEmptyFiltered => "Không có thông báo nào khớp với bộ lọc này.",
+        Key::SettingsSearchHint => "Tìm trong cài đặt",
+        Key::SettingsSearchResults => "Kết quả tìm kiếm",
+        Key::SettingsSearchNone => "Không có cài đặt nào khớp với từ khóa.",
     }
 }

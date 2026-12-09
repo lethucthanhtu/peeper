@@ -1579,5 +1579,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpControlAskYes => "Turn on",
         Key::NotificationsEmptyHint => "Alarms from your cameras show up here when they happen.",
         Key::NotificationsEmptyFiltered => "No notifications match this filter.",
+        Key::SettingsSearchHint => "Search settings",
+        Key::SettingsSearchResults => "Search results",
+        Key::SettingsSearchNone => "No setting matches your search.",
     }
 }
