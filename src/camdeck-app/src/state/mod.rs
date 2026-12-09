@@ -29,7 +29,7 @@ use crate::detection_area::{AreaMsg, AreaOut};
 use crate::maintenance::{MaintMsg, MaintOut};
 
 use crate::quick::{QuickMsg, QuickOut};
-use crate::sync_flow::{Account, KeyDone, SyncFlow};
+use crate::sync_flow::SyncFlow;
 use crate::update::{CheckOutcome, Release, UpdateError};
 
 mod effect;
@@ -68,6 +68,8 @@ pub use ptz::{PtzCmd, PtzObservation};
 mod recording;
 
 pub use recording::RecordEvent;
+
+mod sync;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaybackListError {
@@ -1340,24 +1342,6 @@ fn receive_alarm(
     }
 }
 
-/// The step after the sync flow handed back `account`: the keys first when they are not usable
-/// yet on this PC, else the sync itself.
-fn sync_next(sync: &SyncFlow, account: Option<Account>) -> Vec<Effect> {
-    match account {
-        Some(a) if sync.needs_keys() => vec![Effect::SyncKeys(a)],
-        Some(a) => vec![Effect::SyncRun(a)],
-        None => Vec::new(),
-    }
-}
-
-/// Fetches the device list again when the keys are usable here.
-fn refresh_key_view(sync: &SyncFlow) -> Vec<Effect> {
-    match &sync.account {
-        Some(a) if !sync.needs_keys() => vec![Effect::SyncKeyView(a.clone())],
-        _ => Vec::new(),
-    }
-}
-
 /// The fallback of every feature reducer. [`update`] routes each message to the one
 /// reducer that handles it, so this only runs after a routing mistake: it fails debug
 /// builds and logs in release builds. It never logs the message, which may hold a secret.
@@ -1468,111 +1452,26 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::SetGamepadConfig(..)
         | Msg::SetShortcuts(..)
         | Msg::RememberPopupRect(..)) => prefs::reduce(state, m),
-        // Local mode: no session restore, even when a token is stored.
-        Msg::SyncStart if state.settings.cloud_off => Vec::new(),
-        Msg::SyncStart => vec![Effect::SyncRestore],
-        Msg::SyncRestored { available, account } => {
-            // Local mode never has an account, whatever a service answers.
-            let account = account.filter(|_| !state.settings.cloud_off);
-            let next = state.sync.restored(available, account);
-            sync_next(&state.sync, next)
-        }
-        Msg::SetCloudOff(on) => {
-            let refused = on && (state.sync.account.is_some() || state.sync.busy());
-            if state.settings.cloud_off == on || refused {
-                return Vec::new();
-            }
-            state.settings.cloud_off = on;
-            if on {
-                vec![Effect::SaveConfig]
-            } else {
-                // Sync is back on: ask the service who is signed in, like at start-up.
-                vec![Effect::SaveConfig, Effect::SyncRestore]
-            }
-        }
-        Msg::SyncSignIn if state.settings.cloud_off => Vec::new(),
-        Msg::SyncSignIn => {
-            if state.sync.begin_sign_in() {
-                vec![Effect::SyncSignIn]
-            } else {
-                Vec::new()
-            }
-        }
-        Msg::SyncCancelSignIn => {
-            if state.sync.status == crate::sync_flow::SyncStatus::SigningIn {
-                vec![Effect::SyncCancelSignIn]
-            } else {
-                Vec::new()
-            }
-        }
-        // Signing in is followed by the keys and the first sync without another click.
-        Msg::SyncSignedIn(result) => {
-            let next = state.sync.signed_in(result);
-            sync_next(&state.sync, next)
-        }
-        Msg::SyncNow => {
-            let next = state.sync.begin_sync();
-            sync_next(&state.sync, next)
-        }
-        Msg::SyncFinished(result) => {
-            crate::record_sync::apply::round_finished(state, result);
-            refresh_key_view(&state.sync)
-        }
-        Msg::SyncPulled(result) => crate::record_sync::apply::pulled(state, result),
-        Msg::SyncTick => crate::record_sync::apply::tick(state).into_iter().collect(),
-        Msg::SyncSoon => {
-            state.sync_auto.soon();
-            Vec::new()
-        }
-        Msg::SyncKeysReady(result) => match state.sync.keys_ready(result) {
-            Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
-            None => Vec::new(),
-        },
-        Msg::SyncRecoverySaved => {
-            let next = state.sync.recovery_saved();
-            sync_next(&state.sync, next)
-        }
-        Msg::SyncCheckApproval => {
-            let next = state.sync.check_approval();
-            sync_next(&state.sync, next)
-        }
-        Msg::SyncKeyAction(action) => match state.sync.account.clone() {
-            Some(a) if state.sync.begin_key_action() => vec![Effect::SyncKeyAction(a, action)],
-            _ => Vec::new(),
-        },
-        Msg::SyncKeyDone(result) => {
-            let confirmed = matches!(result, Ok(KeyDone::PairingConfirmed));
-            match state.sync.key_done(result) {
-                Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
-                // Confirmed: the other device may have approved already, so look at once.
-                None if confirmed => {
-                    let next = state.sync.check_approval();
-                    sync_next(&state.sync, next)
-                }
-                None => refresh_key_view(&state.sync),
-            }
-        }
-        Msg::SyncDeviceNoticeSeen => {
-            state.sync.device_notice_seen();
-            Vec::new()
-        }
-        Msg::SyncKeyView(result) => {
-            state.sync.key_view_ready(result);
-            Vec::new()
-        }
-        Msg::SyncRefreshDevices => refresh_key_view(&state.sync),
-        Msg::SyncSignOut { forget_data } => {
-            if state.sync.account.is_none() {
-                return if forget_data {
-                    vec![Effect::SyncForgetLocal]
-                } else {
-                    Vec::new()
-                };
-            }
-            state.sync.sign_out();
-            state.sync_auto.stop();
-            vec![Effect::SyncSignOut { forget_data }]
-        }
+        m @ (Msg::SyncStart
+        | Msg::SyncRestored { .. }
+        | Msg::SetCloudOff(..)
+        | Msg::SyncSignIn
+        | Msg::SyncCancelSignIn
+        | Msg::SyncSignedIn(..)
+        | Msg::SyncNow
+        | Msg::SyncFinished(..)
+        | Msg::SyncPulled(..)
+        | Msg::SyncTick
+        | Msg::SyncSoon
+        | Msg::SyncKeysReady(..)
+        | Msg::SyncRecoverySaved
+        | Msg::SyncCheckApproval
+        | Msg::SyncKeyAction(..)
+        | Msg::SyncKeyDone(..)
+        | Msg::SyncDeviceNoticeSeen
+        | Msg::SyncKeyView(..)
+        | Msg::SyncRefreshDevices
+        | Msg::SyncSignOut { .. }) => sync::reduce(state, m),
         Msg::CheckForUpdates => {
             if busy(&state.update) {
                 return Vec::new();
