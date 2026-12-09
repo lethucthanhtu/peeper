@@ -1,0 +1,181 @@
+//! [`Records`] against the mock backend.
+
+use camdeck_config::model::{CameraConfig, LanguagePref};
+use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+use camdeck_core::secret::InMemorySecretStore;
+
+use super::*;
+use crate::cloud::auth;
+use crate::cloud::mock::MockSupabase;
+use crate::cloud::pkce::challenge_of;
+use crate::cloud::records::SupabaseRecords;
+use crate::cloud::session::Sessions;
+use crate::record_sync::mapper;
+
+const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const NOW: u64 = 1_800_000_000_000;
+
+struct Fixed(Keyring);
+
+impl KeyringSource for Fixed {
+    fn keyring(&self) -> Result<Keyring, SyncError> {
+        Ok(self.0.clone())
+    }
+}
+
+struct Locked;
+
+impl KeyringSource for Locked {
+    fn keyring(&self) -> Result<Keyring, SyncError> {
+        Err(SyncError::Key)
+    }
+}
+
+fn transport(mock: &Arc<MockSupabase>) -> Arc<SupabaseRecords> {
+    let s = Arc::new(Sessions::new(
+        mock.clone(),
+        Arc::new(InMemorySecretStore::new()),
+    ));
+    let code = mock.issue_code_as(&challenge_of(VERIFIER), MockSupabase::USER);
+    let t = auth::exchange(s.http(), &code, VERIFIER, s.now()).expect("exchange");
+    s.begin(t).expect("begin");
+    Arc::new(SupabaseRecords::new(s))
+}
+
+fn records(
+    mock: &Arc<MockSupabase>,
+    keys: Arc<dyn KeyringSource>,
+    dir: &tempfile::TempDir,
+) -> Records {
+    Records::with_clock(
+        transport(mock),
+        keys,
+        StateFile::in_home(dir.path()),
+        Box::new(|| NOW),
+    )
+}
+
+fn cam(id: &str) -> CameraConfig {
+    CameraConfig::new(
+        DeviceId::new(id),
+        "Front door",
+        ProviderId::new("lan"),
+        PresetKey::new("generic"),
+        "192.0.2.10",
+    )
+}
+
+/// One full round the way the app runs it.
+fn round(r: &Records, cfg: &mut Config) -> Result<SyncReport, SyncError> {
+    let changes = r.pull(cfg)?;
+    mapper::apply(cfg, &changes);
+    r.push(cfg)
+}
+
+#[test]
+fn a_round_moves_a_camera_between_two_pcs() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let keys: Arc<dyn KeyringSource> = Arc::new(Fixed(Keyring::generate().expect("keyring")));
+    let (da, db) = (
+        tempfile::tempdir().expect("dir"),
+        tempfile::tempdir().expect("dir"),
+    );
+    let (a, b) = (records(&mock, keys.clone(), &da), records(&mock, keys, &db));
+    let mut ca = Config::default();
+    ca.camera.push(cam("lan:aa"));
+    ca.ui.language = LanguagePref::Vi;
+    let report = round(&a, &mut ca).expect("a");
+    assert_eq!(report.pushed, 2);
+    assert_eq!(report.at, i64::try_from(NOW / 1000).expect("secs"));
+
+    let mut cb = Config::default();
+    let changes = b.pull(&cb).expect("pull");
+    assert_eq!(changes.len(), 2);
+    mapper::apply(&mut cb, &changes);
+    b.push(&cb).expect("push");
+    assert_eq!(cb.camera.len(), 1);
+    assert_eq!(cb.ui.language, LanguagePref::Vi);
+}
+
+#[test]
+fn a_push_without_a_pull_is_refused() {
+    let mock = Arc::new(MockSupabase::new());
+    let dir = tempfile::tempdir().expect("dir");
+    let r = records(
+        &mock,
+        Arc::new(Fixed(Keyring::generate().expect("keyring"))),
+        &dir,
+    );
+    assert_eq!(r.push(&Config::default()), Err(SyncError::Cancelled));
+}
+
+#[test]
+fn dirty_follows_synced_fields_only() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let dir = tempfile::tempdir().expect("dir");
+    let r = records(
+        &mock,
+        Arc::new(Fixed(Keyring::generate().expect("keyring"))),
+        &dir,
+    );
+    let mut cfg = Config::default();
+    assert!(r.dirty(&cfg), "nothing pushed yet");
+    round(&r, &mut cfg).expect("round");
+    assert!(!r.dirty(&cfg));
+    cfg.ui.close_to_tray = !cfg.ui.close_to_tray;
+    assert!(!r.dirty(&cfg), "a local-only field does not count");
+    cfg.camera.push(cam("lan:aa"));
+    assert!(r.dirty(&cfg));
+}
+
+#[test]
+fn forget_drops_the_round_and_the_state_file() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let dir = tempfile::tempdir().expect("dir");
+    let r = records(
+        &mock,
+        Arc::new(Fixed(Keyring::generate().expect("keyring"))),
+        &dir,
+    );
+    let mut cfg = Config::default();
+    round(&r, &mut cfg).expect("round");
+    assert!(
+        dir.path()
+            .join(super::super::state_file::STATE_FILE)
+            .exists()
+    );
+    r.pull(&cfg).expect("pull");
+    r.forget();
+    assert_eq!(r.push(&cfg), Err(SyncError::Cancelled));
+    assert!(
+        !dir.path()
+            .join(super::super::state_file::STATE_FILE)
+            .exists()
+    );
+    assert!(r.dirty(&cfg));
+}
+
+#[test]
+fn errors_map_to_what_the_user_can_do() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let dir = tempfile::tempdir().expect("dir");
+    let locked = records(&mock, Arc::new(Locked), &dir);
+    assert_eq!(locked.pull(&Config::default()).err(), Some(SyncError::Key));
+
+    let r = records(
+        &mock,
+        Arc::new(Fixed(Keyring::generate().expect("keyring"))),
+        &dir,
+    );
+    mock.offline_next();
+    assert_eq!(r.pull(&Config::default()).err(), Some(SyncError::Network));
+    assert_eq!(
+        NoRecords.pull(&Config::default()).err(),
+        Some(SyncError::Unavailable)
+    );
+    assert!(!NoRecords.dirty(&Config::default()));
+}

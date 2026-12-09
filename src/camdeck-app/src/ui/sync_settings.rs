@@ -23,8 +23,8 @@ use super::theme::{self, StatusTone, space, text};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 use crate::sync_flow::{
-    DeviceNotice, KeyAction, KeyPhase, KeyView, RecoveryText, SyncError, SyncFlow, SyncStatus,
-    SyncStatusText, Tone,
+    DeviceNotice, KeyAction, KeyPhase, KeyView, RecoveryText, SyncError, SyncFlow, SyncReport,
+    SyncStatus, SyncStatusText, Tone,
 };
 
 /// What the group holds between frames. The typed recovery code is cleared on submit.
@@ -126,7 +126,7 @@ pub fn status_text(text: SyncStatusText) -> &'static str {
         SyncStatusText::SigningIn => Key::SyncStatusSigningIn,
         SyncStatusText::Syncing => Key::SyncStatusSyncing,
         SyncStatusText::UpToDate => Key::SyncStatusUpToDate,
-        SyncStatusText::KeysOnly => Key::SyncStatusKeysOnly,
+        SyncStatusText::Offline => Key::SyncStatusOffline,
         SyncStatusText::NeedsKey => Key::SyncStatusNeedsKey,
         SyncStatusText::Failed => Key::SyncStatusFailed,
     })
@@ -142,6 +142,10 @@ pub fn error_text(e: SyncError) -> &'static str {
         SyncError::Key => Key::SyncErrorKey,
         SyncError::BadRecoveryCode => Key::SyncErrorBadRecoveryCode,
         SyncError::LastDevice => Key::SyncErrorLastDevice,
+        SyncError::StorageFull => Key::SyncErrorStorageFull,
+        SyncError::Refused => Key::SyncErrorRefused,
+        SyncError::Clock => Key::SyncErrorClock,
+        SyncError::Disk => Key::SyncErrorDisk,
     })
 }
 
@@ -156,16 +160,17 @@ pub fn tone(t: Tone) -> StatusTone {
 }
 
 /// The icon of a status, so the state reads from its shape and not only its colour: a check when
-/// up to date, a link when the account is connected but records do not sync yet, arrows while signing in or syncing, a lock when the keys need the user, a warning
-/// on failure, a crossed-out cloud when signed out or unavailable.
+/// up to date, arrows while signing in or syncing, a lock when the keys need the user, a warning
+/// on failure, a crossed-out cloud when offline, signed out or unavailable.
 pub fn status_icon(text: SyncStatusText) -> Icon {
     match text {
         SyncStatusText::UpToDate => Icon::Check,
-        SyncStatusText::KeysOnly => Icon::Link,
         SyncStatusText::SigningIn | SyncStatusText::Syncing => Icon::Refresh,
         SyncStatusText::NeedsKey => Icon::Lock,
         SyncStatusText::Failed => Icon::Warning,
-        SyncStatusText::SignedOut | SyncStatusText::Unavailable => Icon::CloudOff,
+        SyncStatusText::Offline | SyncStatusText::SignedOut | SyncStatusText::Unavailable => {
+            Icon::CloudOff
+        }
     }
 }
 
@@ -513,6 +518,9 @@ fn signed_in(
         theme::error_notice(ui, error_text(e));
         ui.add_space(space::SM);
     }
+    if let SyncStatus::UpToDate(report) = &sync.status {
+        last_round(ui, report);
+    }
     let failed = matches!(sync.status, SyncStatus::Failed(_));
     let label = if failed {
         i18n::t(Key::SyncRetry)
@@ -529,6 +537,27 @@ fn signed_in(
         msgs.push(Msg::SyncNow);
     }
     ui.add_space(space::SM);
+}
+
+/// When the last good round ran, and what it could not settle quietly.
+fn last_round(ui: &mut egui::Ui, report: &SyncReport) {
+    if let Ok(secs) = u64::try_from(report.at)
+        && secs > 0
+    {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        hint(ui, &i18n::sync_last_synced(&i18n::format_relative_time(at)));
+        ui.add_space(space::SM);
+    }
+    // Settled by itself, so a plain line, not a red box.
+    if report.conflicts > 0 {
+        hint(ui, &i18n::sync_conflict_notice(report.conflicts));
+        ui.add_space(space::SM);
+    }
+    let skipped = report.unreadable + report.too_large;
+    if skipped > 0 {
+        theme::error_notice(ui, &i18n::sync_skipped_notice(skipped));
+        ui.add_space(space::SM);
+    }
 }
 
 /// The key part of the group: whatever the keys need from the user right now.
@@ -1093,7 +1122,7 @@ mod tests {
             SyncStatusText::SigningIn,
             SyncStatusText::Syncing,
             SyncStatusText::UpToDate,
-            SyncStatusText::KeysOnly,
+            SyncStatusText::Offline,
             SyncStatusText::NeedsKey,
             SyncStatusText::Failed,
         ] {
@@ -1107,6 +1136,10 @@ mod tests {
             SyncError::Key,
             SyncError::BadRecoveryCode,
             SyncError::LastDevice,
+            SyncError::StorageFull,
+            SyncError::Refused,
+            SyncError::Clock,
+            SyncError::Disk,
         ] {
             assert!(!error_text(e).is_empty());
         }

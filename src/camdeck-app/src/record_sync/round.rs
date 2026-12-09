@@ -18,6 +18,7 @@ use thiserror::Error;
 use super::mapper::{ConfigCodec, KINDS, items};
 use super::state_file::StateFile;
 use crate::cloud::records::{RecordTransport, TransportError};
+use crate::sync_flow::SyncReport;
 
 /// Why a round stopped.
 #[derive(Debug, Error)]
@@ -39,28 +40,13 @@ pub enum RoundError {
     AccountChanged,
 }
 
-/// What a round did, in counts only.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Outcome {
-    /// Remote versions taken in.
-    pub pulled: usize,
-    /// Rows the server stored.
-    pub pushed: usize,
-    /// Local edits replaced by a newer edit from another device before they were pushed.
-    pub conflicts: usize,
-    /// Records this device cannot open (newer app, or a key it does not have).
-    pub unreadable: usize,
-    /// Items too large to sync.
-    pub too_large: usize,
-}
-
 /// A round between its two phases. Holds counts and stamps, no payloads.
 pub struct Pending {
     user_id: String,
     state: SyncState,
     clock: HlcClock,
     full: bool,
-    outcome: Outcome,
+    outcome: SyncReport,
 }
 
 /// The result of [`start`]: changes for the app to apply, then pass `pending` to [`finish`].
@@ -106,11 +92,11 @@ pub fn start(
     };
     let opened = open_rows(keyring, &user_id, &rows, KINDS);
     let plan = merge(&mut state, &local, opened, &ConfigCodec, &mut clock, now_ms);
-    let outcome = Outcome {
+    let outcome = SyncReport {
         pulled: plan.applied,
         conflicts: plan.conflicts,
         unreadable: plan.unreadable,
-        ..Outcome::default()
+        ..SyncReport::default()
     };
     Ok(Started {
         changes: plan.changes,
@@ -133,7 +119,7 @@ pub fn finish(
     pending: Pending,
     cfg: &Config,
     now_ms: u64,
-) -> Result<Outcome, RoundError> {
+) -> Result<SyncReport, RoundError> {
     let Pending {
         user_id,
         mut state,

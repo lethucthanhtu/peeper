@@ -1,9 +1,8 @@
 //! [`SyncService`] on Supabase: Google sign-in through the system browser (PKCE with a loopback
 //! redirect), the stored session, and what the account holds.
 //!
-//! Records (cameras, accounts, preferences) are not pushed or pulled yet: [`SyncService::sync`]
-//! checks that the account answers and returns [`SyncReport::KeysOnly`], never a "synced"
-//! result (ADR-0051, record sync is the next step).
+//! Records move through [`crate::record_sync`] (ADR-0063); [`SyncService::check`] only confirms
+//! that the account still answers before a round.
 
 use std::io;
 use std::sync::Arc;
@@ -17,7 +16,7 @@ use super::directory::SupabaseDirectory;
 use super::loopback::{CallbackError, Loopback};
 use super::pkce::{Pkce, random_state};
 use super::session::Sessions;
-use crate::sync_flow::{Account, Preview, SyncError, SyncReport, SyncService};
+use crate::sync_flow::{Account, Preview, SyncError, SyncService};
 
 /// How long the browser sign-in may take.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(180);
@@ -175,9 +174,9 @@ impl SyncService for SupabaseSync {
         Ok(p)
     }
 
-    fn sync(&self, _account: &Account) -> Result<SyncReport, SyncError> {
+    fn check(&self, _account: &Account) -> Result<(), SyncError> {
         self.directory.epoch().map_err(|_| self.call_error())?;
-        Ok(SyncReport::KeysOnly)
+        Ok(())
     }
 }
 
@@ -351,12 +350,12 @@ mod tests {
     }
 
     #[test]
-    fn sync_says_keys_only_never_synced() {
+    fn check_needs_a_reachable_account() {
         let s = setup(Act::Approve);
         let account = s.sync.sign_in().unwrap();
-        assert_eq!(s.sync.sync(&account).unwrap(), SyncReport::KeysOnly);
+        assert_eq!(s.sync.check(&account), Ok(()));
         s.mock.fail_next(503);
-        assert_eq!(s.sync.sync(&account).unwrap_err(), SyncError::Network);
+        assert_eq!(s.sync.check(&account).unwrap_err(), SyncError::Network);
     }
 
     #[test]
@@ -366,7 +365,7 @@ mod tests {
         s.mock.revoke_refresh();
         s.mock.expire_access();
         assert_eq!(
-            s.sync.sync(&account).unwrap_err(),
+            s.sync.check(&account).unwrap_err(),
             SyncError::BadCredentials
         );
         assert_eq!(s.sync.session(), None);

@@ -283,6 +283,7 @@ impl CamDeckApp {
         crate::update::helper::clear_stale(&updates, crate::update::Version::current());
         self.rt.start_update_ticker();
         self.rt.start_preset_scheduler();
+        self.rt.start_sync_ticker();
         // Sync on start: a signed-in account syncs without a click (ADR-0061).
         self.dispatch(vec![Msg::SyncStart]);
     }
@@ -315,6 +316,7 @@ impl CamDeckApp {
         }
         self.rt
             .set_schedules_active(self.state.has_enabled_preset_schedule());
+        self.rt.set_sync_planned(self.state.sync_auto.planned());
         crate::wiring::sync_ptz_observers(&self.state, &mut self.rt);
         self.rt.eco.store(
             self.state.settings.eco,

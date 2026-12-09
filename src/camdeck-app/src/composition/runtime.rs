@@ -135,6 +135,12 @@ pub struct Runtime {
     /// The account key on this PC: setup, device approval and recovery (ADR-0051). The default
     /// is off, like [`Runtime::sync`].
     pub sync_keys: Arc<dyn crate::sync_flow::SyncKeys>,
+    /// Camera and settings record sync (ADR-0063). The default has no backend.
+    pub records: Arc<dyn crate::record_sync::runner::RecordSync>,
+    /// Whether an automatic record round is planned; the sync timer is silent while false.
+    pub(super) sync_planned: Arc<AtomicBool>,
+    /// Periodic task that sends [`Msg::SyncTick`].
+    pub(super) sync_task: Option<tokio::task::AbortHandle>,
     msgs_tx: Sender<Msg>,
     msgs_rx: Receiver<Msg>,
     pub(super) logins: Arc<Mutex<HashMap<String, PendingLogin>>>,
@@ -238,6 +244,9 @@ impl Runtime {
             quit: None,
             sync: Arc::new(crate::sync_flow::DisabledSyncService),
             sync_keys: Arc::new(crate::sync_flow::NoKeys),
+            records: Arc::new(crate::record_sync::runner::NoRecords),
+            sync_planned: Arc::new(AtomicBool::new(false)),
+            sync_task: None,
             msgs_tx,
             msgs_rx,
             logins: Arc::new(Mutex::new(HashMap::new())),
@@ -515,6 +524,9 @@ impl Runtime {
             task.abort();
         }
         if let Some(task) = self.update_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.sync_task.take() {
             task.abort();
         }
         self.ptz_observers.shutdown();

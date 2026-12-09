@@ -39,6 +39,7 @@ mod ptz_fallback;
 mod ptz_observer;
 pub(crate) mod ptz_routing;
 mod quick;
+mod records;
 mod runtime;
 mod talk;
 mod tiles;
@@ -481,7 +482,8 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             | Effect::SyncKeys(_)
             | Effect::SyncKeyView(_)
             | Effect::SyncKeyAction(..)
-            | Effect::SyncRun(_) => return,
+            | Effect::SyncRun(_)
+            | Effect::SyncPushRecords => return,
             Effect::SyncSignIn => {
                 n.send(Msg::SyncSignedIn(Err(
                     crate::sync_flow::SyncError::Unavailable,
@@ -538,13 +540,12 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                 n.send(Msg::SyncKeyDone(keys.act(&account, &action)));
             });
         }
-        Effect::SyncRun(account) => {
-            let service = rt.sync.clone();
-            rt.handle.spawn_blocking(move || {
-                n.send(Msg::SyncFinished(service.sync(&account)));
-            });
-        }
+        Effect::SyncRun(account) => records::run(state, rt, account),
+        Effect::SyncPushRecords => records::push(state, rt),
         Effect::SyncSignOut { forget_data } => {
+            if forget_data {
+                records::forget(rt);
+            }
             let service = rt.sync.clone();
             let keys = rt.sync_keys.clone();
             rt.handle.spawn_blocking(move || {
@@ -557,12 +558,14 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             });
         }
         Effect::SyncForgetLocal => {
+            records::forget(rt);
             let keys = rt.sync_keys.clone();
             rt.handle.spawn_blocking(move || keys.forget_all_local());
         }
         Effect::SaveConfig => {
             save_config(state, rt, &n);
             rt.sync_lan(state);
+            records::saved(state, rt);
         }
         Effect::SaveLayout => {
             if let Err(e) = rt.config.save_layout(&state.layout) {
@@ -2555,7 +2558,13 @@ mod startup_update_tests {
             &f.state,
             &mut f.rt,
         );
-        assert!(matches!(next_msg(&f), Msg::SyncFinished(Ok(_))));
+        // Phase one answers with the pull; the fixture has no record backend.
+        assert!(matches!(
+            next_msg(&f),
+            Msg::SyncPulled(Err(crate::sync_flow::SyncError::Unavailable))
+        ));
+        apply(Effect::SyncPushRecords, &f.state, &mut f.rt);
+        assert!(matches!(next_msg(&f), Msg::SyncFinished(Err(_))));
         apply(
             Effect::SyncSignOut { forget_data: false },
             &f.state,

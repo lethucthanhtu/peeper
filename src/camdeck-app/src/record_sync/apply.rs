@@ -1,0 +1,147 @@
+//! The UI-thread half of a record round (ADR-0063, "Applying pulled changes").
+//!
+//! Pulled changes go through the app's own messages ([`Msg::AddCamera`], [`Msg::SetTheme`], …),
+//! so tiles, the layout and the saved config react exactly as they do to a local edit. Then the
+//! round goes on with [`Effect::SyncPushRecords`].
+
+use std::fmt;
+
+use camdeck_config::model::{CameraConfig, Config};
+use camdeck_sync::records::merge::Change;
+
+use super::mapper;
+use crate::state::{AppState, Effect, Msg, clean_group, update};
+use crate::sync_flow::{SyncError, SyncReport, SyncStatus};
+
+/// Changes pulled by phase one. Its `Debug` shows only the count: payloads are plaintext.
+pub struct Pulled(pub Vec<Change>);
+
+impl fmt::Debug for Pulled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Pulled({} changes)", self.0.len())
+    }
+}
+
+/// Whether a round result still belongs to the running round (not to a signed-out account).
+fn live(state: &AppState) -> bool {
+    state.sync.account.is_some() && state.sync.status == SyncStatus::Syncing
+}
+
+/// Phase one answered: apply the changes and go on to phase two, or end the round.
+pub fn pulled(state: &mut AppState, result: Result<Pulled, SyncError>) -> Vec<Effect> {
+    if !live(state) {
+        return Vec::new();
+    }
+    match result {
+        Ok(Pulled(changes)) => {
+            let mut fx = apply_changes(state, &changes);
+            fx.push(Effect::SyncPushRecords);
+            fx
+        }
+        Err(e) => round_finished(state, Err(e)),
+    }
+}
+
+/// A round ended: show the result and plan the next automatic round.
+pub fn round_finished(state: &mut AppState, result: Result<SyncReport, SyncError>) -> Vec<Effect> {
+    if live(state) {
+        state.sync_auto.finished(&result);
+    }
+    state.sync.finished(result);
+    Vec::new()
+}
+
+/// One timer tick: start a round when one is due and none runs.
+pub fn tick(state: &mut AppState) -> Option<Effect> {
+    if !state.sync_auto.tick() {
+        return None;
+    }
+    let account = state.sync.begin_sync()?;
+    Some(if state.sync.needs_keys() {
+        Effect::SyncKeys(account)
+    } else {
+        Effect::SyncRun(account)
+    })
+}
+
+/// The camera without its group, to tell a group move from an edit.
+fn without_group(c: &CameraConfig) -> CameraConfig {
+    CameraConfig {
+        group: String::new(),
+        ..c.clone()
+    }
+}
+
+/// Applies `changes` to the app through its messages. Returns their effects, with one
+/// [`Effect::SaveConfig`] at most.
+fn apply_changes(state: &mut AppState, changes: &[Change]) -> Vec<Effect> {
+    let before = state.to_config();
+    let mut after = before.clone();
+    if mapper::apply(&mut after, changes) == 0 {
+        return Vec::new();
+    }
+    let mut fx = Vec::new();
+    for old in &before.camera {
+        if !after.camera.iter().any(|c| c.id == old.id) {
+            fx.extend(update(state, Msg::RemoveCamera(old.id.clone())));
+        }
+    }
+    let mut regrouped = false;
+    for cam in &after.camera {
+        match before.camera.iter().find(|c| c.id == cam.id) {
+            None => fx.extend(update(state, Msg::AddCamera(cam.clone()))),
+            Some(old) if old == cam => {}
+            Some(old) => {
+                if without_group(old) != without_group(cam) {
+                    fx.extend(update(state, Msg::EditCamera(cam.clone())));
+                }
+                if old.group != cam.group {
+                    // Not `Msg::SetCameraGroup`: that one closes the group dialog.
+                    match clean_group(&cam.group) {
+                        Some(g) => state.groups.insert(cam.id.clone(), g),
+                        None => state.groups.remove(&cam.id),
+                    };
+                    regrouped = true;
+                }
+            }
+        }
+    }
+    fx.extend(apply_prefs(state, &before, &after));
+    let mut saved = false;
+    fx.retain(|e| !matches!(e, Effect::SaveConfig) || !std::mem::replace(&mut saved, true));
+    if regrouped && !saved {
+        fx.push(Effect::SaveConfig);
+    }
+    fx
+}
+
+fn apply_prefs(state: &mut AppState, before: &Config, after: &Config) -> Vec<Effect> {
+    let (b, a) = (&before.ui, &after.ui);
+    let mut msgs = Vec::new();
+    if b.language != a.language {
+        msgs.push(Msg::SetLanguage(a.language));
+    }
+    if b.theme != a.theme {
+        msgs.push(Msg::SetTheme(a.theme));
+    }
+    if b.accent != a.accent {
+        msgs.push(Msg::SetAccent(a.accent));
+    }
+    if b.list_mode != a.list_mode {
+        msgs.push(Msg::SetListMode(a.list_mode));
+    }
+    if b.preset_view_mode != a.preset_view_mode {
+        msgs.push(Msg::SetPresetViewMode(a.preset_view_mode));
+    }
+    if before.notifications != after.notifications {
+        msgs.push(Msg::SetNotificationConfig(after.notifications.clone()));
+    }
+    if before.detection != after.detection {
+        msgs.push(Msg::SetDetectionConfig(after.detection.clone()));
+    }
+    msgs.into_iter().flat_map(|m| update(state, m)).collect()
+}
+
+#[cfg(test)]
+#[path = "apply_tests.rs"]
+mod tests;

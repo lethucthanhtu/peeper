@@ -3277,8 +3277,9 @@ fn google_sign_in_is_a_keyboard_button_and_signing_in_can_be_cancelled() {
 }
 
 #[test]
-fn a_keys_only_sync_says_honestly_that_cameras_do_not_sync_yet() {
+fn a_good_round_shows_when_it_ran_and_its_notices() {
     use camdeck_app::sync_flow::{Account, KeyOutcome, SyncReport};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     for mode in [ThemeMode::Dark, ThemeMode::Light] {
         let _restore = setup_english_dark();
@@ -3296,21 +3297,62 @@ fn a_keys_only_sync_says_honestly_that_cameras_do_not_sync_yet() {
             }),
         );
         state.sync.keys_ready(Ok(KeyOutcome::Ready));
-        state.sync.finished(Ok(SyncReport::KeysOnly));
+        let at = SystemTime::now() - Duration::from_secs(3 * 3600);
+        let secs = at.duration_since(UNIX_EPOCH).expect("after 1970").as_secs();
+        state.sync.finished(Ok(SyncReport {
+            pulled: 1,
+            pushed: 2,
+            conflicts: 1,
+            unreadable: 1,
+            too_large: 1,
+            at: i64::try_from(secs).expect("secs"),
+        }));
         let harness = sync_harness(state, home.path(), &rt);
         harness.check_accessibility();
-        let _ = harness.get_by_label(&i18n::sync_signed_in_as("a@b.c"));
-        let status = harness.get_by_label(i18n::t(Key::SyncStatusKeysOnly));
+        let status = harness.get_by_label(i18n::t(Key::SyncStatusUpToDate));
         assert_eq!(status.accesskit_node().live(), Live::Polite);
-        assert!(
-            harness
-                .query_by_label(i18n::t(Key::SyncStatusUpToDate))
-                .is_none(),
-            "a keys-only sync never reads as up to date"
-        );
-        let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut));
+        let when = i18n::format_relative_time(UNIX_EPOCH + Duration::from_secs(secs));
+        let _ = harness.get_by_label(&i18n::sync_last_synced(&when));
+        let _ = harness.get_by_label(&i18n::sync_conflict_notice(1));
+        let _ = harness.get_by_label(&i18n::sync_skipped_notice(2));
         let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncNow));
     }
+}
+
+#[test]
+fn offline_says_it_retries_by_itself_and_never_reads_as_up_to_date() {
+    use camdeck_app::sync_flow::{Account, KeyOutcome, SyncError};
+    use camdeck_app::ui::sync_settings;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut state = sync_state(home.path(), true);
+    state.sync.restored(
+        true,
+        Some(Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    state.sync.keys_ready(Ok(KeyOutcome::Ready));
+    state.sync.finished(Err(SyncError::Network));
+    let harness = sync_harness(state, home.path(), &rt);
+    harness.check_accessibility();
+    let (_, words) = harness.state().state.sync.indicator();
+    assert_eq!(
+        i18n::t(Key::SyncStatusOffline),
+        sync_settings::status_text(words)
+    );
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::SyncStatusUpToDate))
+            .is_none(),
+        "offline never reads as up to date"
+    );
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRetry));
 }
 
 #[test]
@@ -3330,7 +3372,7 @@ fn a_failed_sync_is_announced_and_try_again_is_reachable_by_keyboard() {
             email: "a@b.c".into(),
         }),
     );
-    state.sync.finished(Err(SyncError::Network));
+    state.sync.finished(Err(SyncError::Refused));
     let mut harness = sync_harness(state, home.path(), &rt);
 
     let status = harness.get_by_label(i18n::t(Key::SyncStatusFailed));
@@ -3339,7 +3381,7 @@ fn a_failed_sync_is_announced_and_try_again_is_reachable_by_keyboard() {
         Live::Polite,
         "the status is a live region"
     );
-    let _ = harness.get_by_label(i18n::t(Key::SyncErrorNetwork));
+    let _ = harness.get_by_label(i18n::t(Key::SyncErrorRefused));
 
     let retry = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRetry));
     retry.focus();
@@ -3450,10 +3492,7 @@ fn the_title_bar_sync_state_reads_from_an_icon_and_a_status_not_only_a_colour() 
     state
         .sync
         .keys_ready(Ok(camdeck_app::sync_flow::KeyOutcome::Ready));
-    state.sync.finished(Ok(SyncReport::Synced {
-        pulled: 1,
-        pushed: 0,
-    }));
+    state.sync.finished(Ok(SyncReport::default()));
     let mut harness = whole_window(&env, state);
     harness.run();
 
@@ -7568,10 +7607,7 @@ fn a_new_pc_shows_its_approval_code_and_can_unlock_with_the_recovery_code() {
 fn devices_state(dir: &Path) -> AppState {
     use camdeck_app::sync_flow::{DeviceRow, KeyOutcome, KeyView, PendingRow, SyncReport};
     let mut state = keys_state(dir, KeyOutcome::Ready);
-    state.sync.finished(Ok(SyncReport::Synced {
-        pulled: 0,
-        pushed: 0,
-    }));
+    state.sync.finished(Ok(SyncReport::default()));
     state.sync.key_view_ready(Ok(KeyView {
         devices: vec![
             DeviceRow {

@@ -49,7 +49,7 @@ impl Device {
         }
     }
 
-    fn sync(&mut self, keyring: &Keyring, now: u64) -> Result<Outcome, RoundError> {
+    fn sync(&mut self, keyring: &Keyring, now: u64) -> Result<SyncReport, RoundError> {
         let started = start(&self.t, keyring, &self.file, &self.cfg, now, self.first)?;
         mapper::apply(&mut self.cfg, &started.changes);
         let out = finish(
@@ -133,11 +133,11 @@ fn two_devices_converge() {
     // Nothing left to do on either side.
     assert_eq!(
         a.sync(&keyring, NOW + 4_000).expect("a"),
-        Outcome::default()
+        SyncReport::default()
     );
     assert_eq!(
         b.sync(&keyring, NOW + 5_000).expect("b"),
-        Outcome::default()
+        SyncReport::default()
     );
 }
 

@@ -1347,7 +1347,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncStatusSigningIn => "Đang đăng nhập…",
         Key::SyncStatusSyncing => "Đang đồng bộ…",
         Key::SyncStatusUpToDate => "Đã cập nhật",
-        Key::SyncStatusKeysOnly => "Đã kết nối. Khoá đã sẵn sàng; camera và cài đặt chưa đồng bộ.",
+        Key::SyncStatusOffline => "Đang ngoại tuyến. Peeper sẽ tự thử lại.",
         Key::SyncStatusFailed => "Đồng bộ lỗi",
         Key::SyncSignedInAs => "Đã đăng nhập: {email}",
         Key::SyncErrorBadCredentials => "Đăng nhập bị từ chối hoặc đã hết hạn. Hãy đăng nhập lại.",
@@ -1366,6 +1366,23 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncErrorBadRecoveryCode => "Mã khôi phục chưa đúng. Kiểm tra rồi thử lại.",
         Key::SyncErrorLastDevice => {
             "Đây là thiết bị duy nhất của tài khoản nên không gỡ được. Hãy đăng xuất."
+        }
+        Key::SyncErrorStorageFull => {
+            "Bộ nhớ đồng bộ đã đầy. Xoá các camera không dùng nữa rồi thử lại."
+        }
+        Key::SyncErrorRefused => {
+            "Dịch vụ đồng bộ từ chối thay đổi này. Hãy cập nhật Peeper rồi thử lại."
+        }
+        Key::SyncErrorClock => "Đồng hồ của máy có vẻ sai. Chỉnh ngày giờ rồi thử lại.",
+        Key::SyncErrorDisk => {
+            "Peeper không lưu được trạng thái đồng bộ trên máy này. Kiểm tra dung lượng đĩa rồi thử lại."
+        }
+        Key::SyncLastSynced => "Đồng bộ lần cuối: {time}",
+        Key::SyncConflictNotice => {
+            "{n} thay đổi được sửa cùng lúc trên hai thiết bị; Peeper giữ bản mới nhất."
+        }
+        Key::SyncSkippedNotice => {
+            "{n} mục đồng bộ không dùng được trên máy này. Hãy cập nhật Peeper trên mọi thiết bị."
         }
         Key::SyncRecoveryTitle => "Mã khôi phục của bạn",
         Key::SyncRecoveryHint => {

@@ -30,15 +30,29 @@ pub struct Preview {
     pub preferences: usize,
 }
 
-/// What one finished sync came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SyncReport {
-    /// Records moved both ways.
-    Synced { pulled: usize, pushed: usize },
-    /// The account is connected and the keys are set up, but this build does not sync cameras
-    /// and settings yet (record push/pull is the next step of ADR-0051). Never shown as "up to
-    /// date": nothing was synced.
-    KeysOnly,
+/// What one finished sync round came to, in counts only (ADR-0063).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    /// Remote versions taken in.
+    pub pulled: usize,
+    /// Rows the server stored.
+    pub pushed: usize,
+    /// Local edits replaced by a newer edit from another device before they were pushed.
+    pub conflicts: usize,
+    /// Records this device cannot open (a newer app, or a key it does not have).
+    pub unreadable: usize,
+    /// Items too large to sync.
+    pub too_large: usize,
+    /// When the round finished, in Unix seconds; 0 when unknown.
+    pub at: i64,
+}
+
+impl SyncReport {
+    /// Whether the user should see a notice: an edit lost to another device, or items that
+    /// could not be synced.
+    pub fn has_notice(&self) -> bool {
+        self.conflicts > 0 || self.unreadable > 0 || self.too_large > 0
+    }
 }
 
 /// Why a sign-in or a sync failed. The UI maps each to a sentence.
@@ -58,6 +72,14 @@ pub enum SyncError {
     BadRecoveryCode,
     /// This is the last device on the account; removing it would lock the data out for good.
     LastDevice,
+    /// The account's sync storage is full.
+    StorageFull,
+    /// The service refused the data this PC sent.
+    Refused,
+    /// This PC's clock is far off, or the saved sync clock is damaged.
+    Clock,
+    /// The sync state could not be saved on this PC.
+    Disk,
 }
 
 /// The account and sync service. Calls block, so the app runs them off the UI thread.
@@ -75,7 +97,10 @@ pub trait SyncService: Send + Sync {
     fn sign_out(&self);
     /// What a first sync of `account` would bring down.
     fn preview(&self, account: &Account) -> Result<Preview, SyncError>;
-    fn sync(&self, account: &Account) -> Result<SyncReport, SyncError>;
+    /// Checks that `account` still answers before a record round (the session is live and the
+    /// key directory is reachable). The records themselves move through
+    /// [`crate::record_sync::runner::RecordSync`].
+    fn check(&self, account: &Account) -> Result<(), SyncError>;
 }
 
 /// A one-time recovery code, kept only until the user confirms they saved it. Its `Debug` never
@@ -272,7 +297,7 @@ impl SyncService for DisabledSyncService {
     fn preview(&self, _: &Account) -> Result<Preview, SyncError> {
         Err(SyncError::Unavailable)
     }
-    fn sync(&self, _: &Account) -> Result<SyncReport, SyncError> {
+    fn check(&self, _: &Account) -> Result<(), SyncError> {
         Err(SyncError::Unavailable)
     }
 }
@@ -283,7 +308,6 @@ impl SyncService for DisabledSyncService {
 pub struct FakeSyncService {
     email: String,
     pub preview_data: Preview,
-    pub report: SyncReport,
     inner: Mutex<FakeInner>,
 }
 
@@ -308,10 +332,6 @@ impl FakeSyncService {
                 cameras: 2,
                 accounts: 1,
                 preferences: 6,
-            },
-            report: SyncReport::Synced {
-                pulled: 9,
-                pushed: 0,
             },
             inner: Mutex::new(FakeInner::default()),
         }
@@ -372,11 +392,11 @@ impl SyncService for FakeSyncService {
         lock(&self.inner).calls.push("preview");
         Ok(self.preview_data)
     }
-    fn sync(&self, _: &Account) -> Result<SyncReport, SyncError> {
+    fn check(&self, _: &Account) -> Result<(), SyncError> {
         let mut i = lock(&self.inner);
-        i.calls.push("sync");
+        i.calls.push("check");
         if i.sync_errors.is_empty() {
-            Ok(self.report)
+            Ok(())
         } else {
             Err(i.sync_errors.remove(0))
         }
@@ -693,11 +713,10 @@ impl SyncFlow {
             SyncStatus::SignedOut => (Tone::Idle, SyncStatusText::SignedOut),
             SyncStatus::SigningIn => (Tone::Warn, SyncStatusText::SigningIn),
             SyncStatus::Syncing => (Tone::Warn, SyncStatusText::Syncing),
-            SyncStatus::UpToDate(SyncReport::Synced { .. }) => {
-                (Tone::Good, SyncStatusText::UpToDate)
-            }
-            SyncStatus::UpToDate(SyncReport::KeysOnly) => (Tone::Idle, SyncStatusText::KeysOnly),
+            SyncStatus::UpToDate(_) => (Tone::Good, SyncStatusText::UpToDate),
             SyncStatus::NeedsKey => (Tone::Warn, SyncStatusText::NeedsKey),
+            // Offline is a pause, not a fault: the app tries again by itself.
+            SyncStatus::Failed(SyncError::Network) => (Tone::Warn, SyncStatusText::Offline),
             SyncStatus::Failed(_) => (Tone::Bad, SyncStatusText::Failed),
         }
     }
@@ -711,8 +730,8 @@ pub enum SyncStatusText {
     SigningIn,
     Syncing,
     UpToDate,
-    /// Connected and the keys are set up; cameras and settings do not sync yet.
-    KeysOnly,
+    /// The service could not be reached; the app tries again by itself.
+    Offline,
     NeedsKey,
     Failed,
 }
@@ -787,28 +806,49 @@ mod tests {
         assert_eq!(next, Some(account));
         assert_eq!(f.status, SyncStatus::Syncing);
         assert_eq!(f.preview, Some(preview));
-        f.finished(Ok(SyncReport::Synced {
+        let report = SyncReport {
             pulled: 9,
-            pushed: 0,
-        }));
-        assert_eq!(
-            f.status,
-            SyncStatus::UpToDate(SyncReport::Synced {
-                pulled: 9,
-                pushed: 0
-            })
-        );
+            ..SyncReport::default()
+        };
+        f.finished(Ok(report));
+        assert_eq!(f.status, SyncStatus::UpToDate(report));
         assert_eq!(f.indicator(), (Tone::Good, SyncStatusText::UpToDate));
     }
 
     #[test]
-    fn a_keys_only_sync_never_reads_as_up_to_date() {
+    fn a_finished_round_reads_as_up_to_date_and_can_run_again() {
         let mut f = preparing();
         f.keys_ready(Ok(KeyOutcome::Ready));
-        f.finished(Ok(SyncReport::KeysOnly));
-        assert_eq!(f.status, SyncStatus::UpToDate(SyncReport::KeysOnly));
-        assert_eq!(f.indicator(), (Tone::Idle, SyncStatusText::KeysOnly));
+        f.finished(Ok(SyncReport::default()));
+        assert_eq!(f.indicator(), (Tone::Good, SyncStatusText::UpToDate));
         assert_eq!(f.begin_sync(), Some(account()), "Sync now still works");
+    }
+
+    #[test]
+    fn only_lost_edits_or_skipped_items_raise_a_notice() {
+        let quiet = SyncReport {
+            pulled: 3,
+            pushed: 2,
+            at: 1,
+            ..SyncReport::default()
+        };
+        assert!(!quiet.has_notice());
+        for r in [
+            SyncReport {
+                conflicts: 1,
+                ..quiet
+            },
+            SyncReport {
+                unreadable: 1,
+                ..quiet
+            },
+            SyncReport {
+                too_large: 1,
+                ..quiet
+            },
+        ] {
+            assert!(r.has_notice());
+        }
     }
 
     #[test]
@@ -831,7 +871,7 @@ mod tests {
         f.restored(true, Some(account.clone()));
         f.finished(Err(SyncError::Network));
         assert_eq!(f.status, SyncStatus::Failed(SyncError::Network));
-        assert_eq!(f.indicator(), (Tone::Bad, SyncStatusText::Failed));
+        assert_eq!(f.indicator(), (Tone::Warn, SyncStatusText::Offline));
         assert_eq!(f.begin_sync(), Some(account));
         assert_eq!(f.status, SyncStatus::Syncing);
         assert_eq!(f.begin_sync(), None, "already syncing");
@@ -867,7 +907,7 @@ mod tests {
             }),
         );
         f.sign_out();
-        f.finished(Ok(SyncReport::KeysOnly));
+        f.finished(Ok(SyncReport::default()));
         assert_eq!(f.status, SyncStatus::SignedOut);
         assert_eq!(f.preview, None);
     }
@@ -879,8 +919,8 @@ mod tests {
             email: "a@b.c".into(),
         };
         svc.fail_next_sync(SyncError::Network);
-        assert_eq!(svc.sync(&account), Err(SyncError::Network));
-        assert_eq!(svc.sync(&account), Ok(svc.report));
+        assert_eq!(svc.check(&account), Err(SyncError::Network));
+        assert_eq!(svc.check(&account), Ok(()));
     }
 
     fn account() -> Account {
@@ -1014,7 +1054,7 @@ mod tests {
     fn a_regenerated_recovery_code_is_shown_without_stopping_the_sync() {
         let mut f = preparing();
         f.keys_ready(Ok(KeyOutcome::Ready));
-        f.finished(Ok(SyncReport::KeysOnly));
+        f.finished(Ok(SyncReport::default()));
         assert!(f.begin_key_action());
         let code = RecoveryText::new("NEW".into());
         assert_eq!(f.key_done(Ok(KeyDone::NewRecovery(code.clone()))), None);
