@@ -366,3 +366,32 @@ fn the_video_and_sound_page_titles_its_two_groups() {
     }
     h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsEco));
 }
+
+#[test]
+fn the_reduce_motion_switch_sits_in_appearance_and_sends_its_message() {
+    let mut h = open(SettingsSection::Appearance, |_| {});
+    let switch = h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsReduceMotion));
+    assert_eq!(
+        switch.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+    switch.click();
+    h.run();
+    assert!(
+        h.state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::SetReduceMotion(true)))
+    );
+}
+
+#[test]
+fn reduce_motion_is_kept_and_saved_once() {
+    let env = Env::new();
+    let mut state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let fx = crate::state::update(&mut state, Msg::SetReduceMotion(true));
+    assert!(state.settings.reduce_motion);
+    assert!(matches!(fx.as_slice(), [crate::state::Effect::SaveConfig]));
+    assert!(crate::state::update(&mut state, Msg::SetReduceMotion(true)).is_empty());
+    assert!(state.to_config().ui.reduce_motion);
+}

@@ -20,6 +20,7 @@ pub(super) const INDEX: &[(SettingsSection, Key)] = &[
     (SettingsSection::Appearance, Key::SettingsAccent),
     (SettingsSection::Appearance, Key::SettingsSystemTitleBar),
     (SettingsSection::Appearance, Key::SettingsPopupsOnTop),
+    (SettingsSection::Appearance, Key::SettingsReduceMotion),
     (SettingsSection::Accounts, Key::SyncCloudSwitchTitle),
     (SettingsSection::Accounts, Key::SettingsAdvancedBridges),
     (SettingsSection::Areas, Key::SettingsAreas),

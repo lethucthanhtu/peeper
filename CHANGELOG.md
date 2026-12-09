@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A Reduce motion switch** in **Settings > Appearance**. It turns off fades and spinners, and Settings search finds it. Peeper still calms motion while Windows animations are off.
+
 ## [0.5.34] - 2026-12-09
 
 ### Added

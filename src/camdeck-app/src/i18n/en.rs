@@ -1651,5 +1651,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TrayStatusMany => "{n} cameras, {live} live",
         // lane 1: motion
         Key::FsPtz => "PTZ controls",
+        Key::SettingsReduceMotion => "Reduce motion",
+        Key::SettingsReduceMotionHint => {
+            "No fades or spinners. Peeper also calms motion while Windows animations are off."
+        }
     }
 }

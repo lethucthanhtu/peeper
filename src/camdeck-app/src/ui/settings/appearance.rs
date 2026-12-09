@@ -1,4 +1,4 @@
-//! Settings > Appearance: theme, accent, language and window chrome.
+//! Settings > Appearance: theme, accent, language, window chrome and motion.
 
 use eframe::egui::{self, RichText};
 
@@ -148,6 +148,18 @@ pub(super) fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut
         .changed()
         {
             msgs.push(Msg::SetPopupsOnTop(popups_on_top));
+        }
+        theme::settings_divider(ui);
+        let mut reduce_motion = state.settings.reduce_motion;
+        if theme::toggle_row(
+            ui,
+            i18n::t(Key::SettingsReduceMotion),
+            Some(i18n::t(Key::SettingsReduceMotionHint)),
+            &mut reduce_motion,
+        )
+        .changed()
+        {
+            msgs.push(Msg::SetReduceMotion(reduce_motion));
         }
     });
 }

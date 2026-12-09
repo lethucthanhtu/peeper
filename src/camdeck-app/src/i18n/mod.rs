@@ -1476,6 +1476,8 @@ define_keys! {
     TrayStatusMany,
     // lane 1: motion
     FsPtz,
+    SettingsReduceMotion,
+    SettingsReduceMotionHint,
 }
 
 /// Looks up `key` in a specific language.

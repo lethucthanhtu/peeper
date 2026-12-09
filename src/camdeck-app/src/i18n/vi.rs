@@ -1627,5 +1627,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TrayStatusMany => "{n} camera, {live} đang phát",
         // lane 1: motion
         Key::FsPtz => "Điều khiển PTZ",
+        Key::SettingsReduceMotion => "Giảm chuyển động",
+        Key::SettingsReduceMotionHint => {
+            "Không có hiệu ứng mờ dần hay vòng xoay. Peeper cũng giảm chuyển động khi Windows tắt hiệu ứng hoạt ảnh."
+        }
     }
 }

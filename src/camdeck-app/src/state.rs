@@ -682,6 +682,8 @@ pub enum Msg {
     SetSystemTitleBar(bool),
     SetPopupsOnTop(bool),
     SetCloseToTray(bool),
+    /// Calm the interface (`[ui] reduce_motion`): no fades or spinners.
+    SetReduceMotion(bool),
     SetStartMinimized(bool),
     /// Turn Eco mode on or off (ADR-0034). Takes effect at once.
     SetEco(bool),
@@ -3355,6 +3357,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             state.settings.close_to_tray = on;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetReduceMotion(on) => {
+            if state.settings.reduce_motion == on {
+                return Vec::new();
+            }
+            state.settings.reduce_motion = on;
             vec![Effect::SaveConfig]
         }
         Msg::SetStartMinimized(on) => {
