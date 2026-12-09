@@ -6,7 +6,8 @@ use secrecy::SecretString;
 use super::super::icons::Icon;
 use super::super::theme::{self, space};
 use super::form::SyncForm;
-use super::widgets::{code_text, heading, hint, polite};
+use super::save_code::SaveResult;
+use super::widgets::{code_text, describe, heading, hint, polite};
 use crate::i18n::{self, Key};
 use crate::state::Msg;
 use crate::sync_flow::RecoveryText;
@@ -47,6 +48,18 @@ pub(super) fn recovery_card(
         {
             form.copy_failed = !copy_secret(code);
         }
+        let save = theme::icon_text_button(
+            ui,
+            theme::ButtonKind::Secondary,
+            Some(Icon::Disk),
+            i18n::t(Key::SyncRecoverySaveFile),
+            true,
+            !form.save.busy(),
+        );
+        describe(ui, &save, i18n::t(Key::SyncRecoverySaveFileHint));
+        if save.clicked() {
+            form.save.begin(ui.ctx());
+        }
         if theme::icon_text_button(
             ui,
             theme::ButtonKind::Primary,
@@ -61,6 +74,21 @@ pub(super) fn recovery_card(
             msgs.push(Msg::SyncRecoverySaved);
         }
     });
+    form.save.poll(code);
+    ui.add_space(space::XS);
+    hint(ui, i18n::t(Key::SyncRecoverySaveFileHint));
+    match form.save.result {
+        SaveResult::Idle => {}
+        SaveResult::Saved => {
+            ui.add_space(space::XS);
+            let saved = hint(ui, i18n::t(Key::SyncRecoveryFileSaved));
+            polite(ui, &saved);
+        }
+        SaveResult::Failed => {
+            ui.add_space(space::SM);
+            theme::error_alert(ui, i18n::t(Key::SyncRecoveryFileFailed));
+        }
+    }
     if form.copy_failed {
         ui.add_space(space::SM);
         theme::error_alert(ui, i18n::t(Key::SyncRecoveryCopyFailed));

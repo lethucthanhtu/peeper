@@ -29,7 +29,7 @@ pub(super) fn heading(ui: &mut egui::Ui, words: &str) -> egui::Response {
     )
 }
 
-pub(super) fn hint(ui: &mut egui::Ui, words: &str) {
+pub(super) fn hint(ui: &mut egui::Ui, words: &str) -> egui::Response {
     let p = theme::palette();
     ui.add(
         egui::Label::new(
@@ -38,7 +38,7 @@ pub(super) fn hint(ui: &mut egui::Ui, words: &str) {
                 .color(p.text_muted),
         )
         .wrap(),
-    );
+    )
 }
 
 /// A code the user reads or copies: large monospace, spoken as `spoken`.

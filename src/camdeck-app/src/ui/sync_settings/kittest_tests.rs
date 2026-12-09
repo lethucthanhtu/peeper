@@ -157,3 +157,206 @@ fn a_ready_account_shows_no_attention_note() {
             .is_none()
     );
 }
+
+// --- UX-48: the approval card, the Deny question, the Remove note, "Save to file" ---
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::super::folder_picker::{FolderPicker, Owner};
+use super::save_code::{CodeWriter, FsCodeWriter, SaveCode, SaveResult};
+use crate::sync_flow::{DeviceRow, KeyOutcome, KeyView, PendingRow, RecoveryText};
+
+/// A folder picker that answers at once: the folder it was given, or a cancel.
+struct FakePicker(Option<PathBuf>);
+
+impl FolderPicker for FakePicker {
+    fn pick(&self, _start: Option<&Path>, _owner: Option<Owner>) -> Option<PathBuf> {
+        self.0.clone()
+    }
+}
+
+/// A disk that is always full.
+struct FailingWriter;
+
+impl CodeWriter for FailingWriter {
+    fn write(&self, _dir: &Path, _text: &str) -> std::io::Result<()> {
+        Err(std::io::Error::other("disk full"))
+    }
+}
+
+/// A form whose "Save to file" uses the given fakes.
+fn form_with_save(folder: Option<PathBuf>, writer: Arc<dyn CodeWriter>) -> SyncForm {
+    SyncForm {
+        save: SaveCode::with(Arc::new(FakePicker(folder)), writer),
+        ..SyncForm::default()
+    }
+}
+
+/// An account that is ready, with `pending` devices waiting and one other device that syncs.
+fn ready_with_pending(state: &mut AppState, pending: Vec<PendingRow>) {
+    keys_state(state, KeyOutcome::Ready);
+    state.sync.key_view = Some(KeyView {
+        devices: vec![
+            DeviceRow {
+                id: "d1".into(),
+                name: "This PC".into(),
+                this_device: true,
+            },
+            DeviceRow {
+                id: "d2".into(),
+                name: "Old laptop".into(),
+                this_device: false,
+            },
+        ],
+        pending,
+    });
+}
+
+fn one_pending() -> Vec<PendingRow> {
+    vec![PendingRow {
+        id: "d3".into(),
+        name: "New phone".into(),
+        code: Some("123456".into()),
+    }]
+}
+
+/// Runs frames until the save has an answer (the folder dialog answers on a worker thread).
+fn wait_for_save(h: &mut Harness<'static, Hs>) {
+    for _ in 0..200 {
+        h.run();
+        if h.state().form.save.result != SaveResult::Idle {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn the_approval_card_keeps_both_actions_reachable_by_name() {
+    // The kind of each button is checked in `approval::tests`; here both are on screen and named.
+    let h = open(|s| {
+        keys_state(
+            s,
+            KeyOutcome::AwaitingApproval {
+                code: Some("123456".into()),
+                confirmed: false,
+            },
+        )
+    });
+    let _ = h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncCodesMatch));
+    let _ = h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoverButton));
+}
+
+#[test]
+fn deny_asks_first_and_sends_only_after_the_answer() {
+    let mut h = open(|s| ready_with_pending(s, one_pending()));
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncDeny))
+        .click();
+    h.run();
+    assert!(h.state().sent.is_empty(), "the click alone denies nothing");
+    let _ = h.get_by_label(i18n::t(Key::SyncDenyAsk));
+    // The question has its own "Deny" button, after the one in the row.
+    let denies = h.get_all_by_role_and_label(Role::Button, i18n::t(Key::SyncDeny));
+    assert_eq!(denies.count(), 2);
+    h.get_all_by_role_and_label(Role::Button, i18n::t(Key::SyncDeny))
+        .last()
+        .expect("the confirming button")
+        .click();
+    h.run();
+    assert_eq!(
+        h.state().sent,
+        vec![r#"SyncKeyAction(Deny("d3"))"#.to_owned()]
+    );
+    assert!(h.query_by_label(i18n::t(Key::SyncDenyAsk)).is_none());
+}
+
+#[test]
+fn cancelling_the_deny_question_sends_nothing() {
+    let mut h = open(|s| ready_with_pending(s, one_pending()));
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncDeny))
+        .click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+        .click();
+    h.run();
+    assert!(h.state().sent.is_empty());
+    assert!(h.query_by_label(i18n::t(Key::SyncDenyAsk)).is_none());
+}
+
+#[test]
+fn the_device_list_says_removing_makes_a_new_recovery_code() {
+    let h = open(|s| ready_with_pending(s, Vec::new()));
+    let _ = h.get_by_label(i18n::t(Key::SyncDevicesRemoveNote));
+}
+
+#[test]
+fn save_to_file_writes_the_code_into_the_chosen_folder() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let form = form_with_save(Some(dir.path().to_owned()), Arc::new(FsCodeWriter));
+    let mut h = open_with(form, |s| {
+        keys_state(
+            s,
+            KeyOutcome::NewRecovery(RecoveryText::new("ABCD-EFGH".into())),
+        )
+    });
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoverySaveFile))
+        .click();
+    wait_for_save(&mut h);
+    assert_eq!(h.state().form.save.result, SaveResult::Saved);
+    let _ = h.get_by_label(i18n::t(Key::SyncRecoveryFileSaved));
+    let text = std::fs::read_to_string(dir.path().join("peeper-recovery-code.txt"));
+    assert_eq!(text.expect("the file"), "ABCD-EFGH\n");
+    assert!(
+        h.state().sent.is_empty(),
+        "saving a file sends no message, and the code is in none"
+    );
+}
+
+#[test]
+fn save_to_file_says_so_when_the_file_cannot_be_written() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let form = form_with_save(Some(dir.path().to_owned()), Arc::new(FailingWriter));
+    let mut h = open_with(form, |s| {
+        keys_state(
+            s,
+            KeyOutcome::NewRecovery(RecoveryText::new("ABCD-EFGH".into())),
+        )
+    });
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoverySaveFile))
+        .click();
+    wait_for_save(&mut h);
+    assert_eq!(h.state().form.save.result, SaveResult::Failed);
+    let alert = h.get_by_role(Role::Alert);
+    assert_eq!(
+        alert.accesskit_node().value().as_deref(),
+        Some(i18n::t(Key::SyncRecoveryFileFailed))
+    );
+    assert!(
+        h.query_by_label(i18n::t(Key::SyncRecoveryFileSaved))
+            .is_none()
+    );
+}
+
+#[test]
+fn a_cancelled_folder_dialog_changes_nothing() {
+    let form = form_with_save(None, Arc::new(FailingWriter));
+    let mut h = open_with(form, |s| {
+        keys_state(
+            s,
+            KeyOutcome::NewRecovery(RecoveryText::new("ABCD-EFGH".into())),
+        )
+    });
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoverySaveFile))
+        .click();
+    for _ in 0..30 {
+        h.run();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(h.state().form.save.result, SaveResult::Idle);
+    assert!(!h.state().form.save.busy(), "the button is usable again");
+    assert!(
+        h.query_by_role(Role::Alert).is_none(),
+        "a cancel is not an error"
+    );
+}

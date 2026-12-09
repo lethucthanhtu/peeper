@@ -10,6 +10,20 @@ use crate::i18n::{self, Key};
 use crate::state::Msg;
 use crate::sync_flow::{KeyAction, SyncFlow};
 
+/// "Codes match" is on the card: there is a code to compare and the user has not said yes yet.
+fn shows_codes_match(code: Option<&str>, confirmed: bool) -> bool {
+    code.is_some() && !confirmed
+}
+
+/// One primary button per card: "Codes match" leads while it is on screen, "Unlock" steps back.
+fn unlock_kind(codes_match_shown: bool) -> theme::ButtonKind {
+    if codes_match_shown {
+        theme::ButtonKind::Secondary
+    } else {
+        theme::ButtonKind::Primary
+    }
+}
+
 /// This PC waits for another device to approve it; or the user types the recovery code.
 pub(super) fn approval_card(
     ui: &mut egui::Ui,
@@ -24,6 +38,7 @@ pub(super) fn approval_card(
     let title = heading(ui, i18n::t(Key::SyncApprovalTitle));
     polite(ui, &title);
     ui.add_space(space::XS);
+    let matched_shown = shows_codes_match(code, confirmed);
     match code {
         // The code exists only once the other device has answered the request.
         Some(code) => {
@@ -59,7 +74,9 @@ pub(super) fn approval_card(
                 }
             }
         }
-        None => hint(ui, i18n::t(Key::SyncApprovalWaiting)),
+        None => {
+            hint(ui, i18n::t(Key::SyncApprovalWaiting));
+        }
     }
     ui.add_space(space::SM);
     if theme::icon_text_button(
@@ -83,7 +100,7 @@ pub(super) fn approval_card(
     let enter = theme::text_edit_enter(ui, &field) && !sync.key_busy;
     let clicked = theme::icon_text_button(
         ui,
-        theme::ButtonKind::Primary,
+        unlock_kind(matched_shown),
         Some(Icon::Lock),
         i18n::t(Key::SyncRecoverButton),
         true,
@@ -96,4 +113,23 @@ pub(super) fn approval_card(
         msgs.push(msg);
     }
     ui.add_space(space::SM);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_never_has_two_primary_buttons() {
+        for (code, confirmed) in [
+            (None, false),
+            (Some("123456"), false),
+            (Some("123456"), true),
+        ] {
+            let shown = shows_codes_match(code, confirmed);
+            let primaries =
+                usize::from(shown) + usize::from(unlock_kind(shown) == theme::ButtonKind::Primary);
+            assert_eq!(primaries, 1, "code {code:?}, confirmed {confirmed}");
+        }
+    }
 }

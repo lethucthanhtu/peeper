@@ -2,6 +2,7 @@
 
 use secrecy::SecretString;
 
+use super::save_code::SaveCode;
 use crate::state::Msg;
 use crate::sync_flow::KeyAction;
 
@@ -12,6 +13,8 @@ pub struct SyncForm {
     pub(super) recovery: String,
     /// The device whose removal waits for "Remove" or "Cancel".
     pub(super) confirm_remove: Option<String>,
+    /// The pending device whose "Deny" waits for "Deny" or "Cancel".
+    pub(super) confirm_deny: Option<String>,
     /// "Make a new code" waits for an answer.
     pub(super) confirm_regenerate: bool,
     /// "Sign out" waits for an answer.
@@ -24,6 +27,8 @@ pub struct SyncForm {
     pub(super) focus_cancel: bool,
     /// The recovery code could not be copied safely; the card says so.
     pub(super) copy_failed: bool,
+    /// "Save to file" for the recovery code: the folder dialog and the file it writes.
+    pub(super) save: SaveCode,
 }
 
 impl std::fmt::Debug for SyncForm {
@@ -31,6 +36,7 @@ impl std::fmt::Debug for SyncForm {
         f.debug_struct("SyncForm")
             .field("recovery", &"<redacted>")
             .field("confirm_remove", &self.confirm_remove)
+            .field("confirm_deny", &self.confirm_deny)
             .field("confirm_regenerate", &self.confirm_regenerate)
             .field("confirm_sign_out", &self.confirm_sign_out)
             .field("confirm_forget", &self.confirm_forget)
@@ -62,6 +68,13 @@ impl SyncForm {
         self.focus_cancel = true;
     }
 
+    /// Opens the "Deny this device?" question, with Cancel focused.
+    pub(super) fn ask_deny(&mut self, id: &str) {
+        self.close_questions();
+        self.confirm_deny = Some(id.to_owned());
+        self.focus_cancel = true;
+    }
+
     pub(super) fn ask_regenerate(&mut self) {
         self.close_questions();
         self.confirm_regenerate = true;
@@ -90,6 +103,7 @@ impl SyncForm {
 
     pub(super) fn close_questions(&mut self) {
         self.confirm_remove = None;
+        self.confirm_deny = None;
         self.confirm_regenerate = false;
         self.confirm_forget = false;
         self.close_sign_out();
@@ -128,6 +142,18 @@ mod tests {
         assert_eq!(f.confirm_remove, None);
         f.ask_regenerate();
         assert!(!f.confirm_sign_out);
+    }
+
+    #[test]
+    fn denying_a_device_is_a_question_that_closes_the_others() {
+        let mut f = SyncForm::default();
+        f.ask_remove("d2");
+        f.ask_deny("d3");
+        assert_eq!(f.confirm_deny.as_deref(), Some("d3"));
+        assert_eq!(f.confirm_remove, None, "one question at a time");
+        assert!(f.focus_cancel, "Cancel gets the focus");
+        f.ask_regenerate();
+        assert_eq!(f.confirm_deny, None);
     }
 
     #[test]

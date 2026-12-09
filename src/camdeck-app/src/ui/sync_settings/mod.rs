@@ -21,6 +21,7 @@ mod form;
 #[cfg(test)]
 mod kittest_tests;
 mod recovery;
+mod save_code;
 mod status;
 mod widgets;
 
@@ -308,6 +309,10 @@ fn last_round(ui: &mut egui::Ui, report: &SyncReport) {
 
 /// The key part of the group: whatever the keys need from the user right now.
 fn keys(ui: &mut egui::Ui, sync: &SyncFlow, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
+    if !matches!(sync.keys, KeyPhase::ShowRecovery { .. }) {
+        // The code is off the screen: a folder answer that comes late must not write it.
+        form.save.reset();
+    }
     match &sync.keys {
         KeyPhase::ShowRecovery { code, replaced } => {
             recovery_card(ui, code, *replaced, form, msgs);

@@ -5,7 +5,7 @@ use eframe::egui::{self, RichText};
 use super::super::icons::Icon;
 use super::super::theme::{self, space, text};
 use super::form::SyncForm;
-use super::widgets::{confirm, describe, polite};
+use super::widgets::{confirm, describe, hint, polite};
 use crate::i18n::{self, Key};
 use crate::state::Msg;
 use crate::sync_flow::{DeviceNotice, KeyAction, KeyView, SyncFlow};
@@ -62,9 +62,25 @@ pub(super) fn devices(
             );
             describe(ui, &deny, &title);
             if deny.clicked() {
-                msgs.push(Msg::SyncKeyAction(KeyAction::Deny(pending.id.clone())));
+                form.ask_deny(&pending.id);
             }
         });
+        if form.confirm_deny.as_deref() == Some(pending.id.as_str()) {
+            match confirm(
+                ui,
+                &mut form.focus_cancel,
+                i18n::t(Key::SyncDenyAsk),
+                i18n::t(Key::SyncDeny),
+                |_| {},
+            ) {
+                Some(true) => {
+                    form.confirm_deny = None;
+                    msgs.push(Msg::SyncKeyAction(KeyAction::Deny(pending.id.clone())));
+                }
+                Some(false) => form.confirm_deny = None,
+                None => {}
+            }
+        }
     }
     theme::settings_divider(ui);
     theme::settings_row(
@@ -73,6 +89,8 @@ pub(super) fn devices(
         Some(i18n::t(Key::SyncDevicesHint)),
         |_| {},
     );
+    // Removing a device is not only a removal: the others get a new recovery code.
+    hint(ui, i18n::t(Key::SyncDevicesRemoveNote));
     for device in &view.devices {
         if device.this_device {
             theme::settings_row(ui, &i18n::sync_this_device(&device.name), None, |_| {});
