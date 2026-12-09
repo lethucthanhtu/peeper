@@ -1,0 +1,262 @@
+//! Drives the real `Tracker` and `StoryEngine` over a scenario the way the app's story hub does
+//! and records what they did, with the truth walker of every track.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, Instant};
+
+use camdeck_geo::synth::SynthDetection;
+use camdeck_sitemap::{
+    CameraKey, Class, Det, StoryEngine, StoryId, StoryState, TrackEvent, TrackId, Tracker, View,
+    ViewKey,
+};
+
+use crate::scenario::{IMAGE_PX, Scenario};
+
+/// Seconds simulated after the last detection so that the last tracks end.
+const TAIL_S: f32 = 10.0;
+
+/// One track of one camera.
+#[derive(Debug)]
+pub struct TrackRec {
+    /// Camera index.
+    pub cam: usize,
+    /// How many frames each truth walker was assigned to the track.
+    votes: BTreeMap<u32, u32>,
+    /// Time of the first assigned detection, seconds.
+    pub first_t: f32,
+    /// Time of the last assigned detection, seconds.
+    pub last_t: f32,
+    /// Time of the `Started` event, if the track was confirmed.
+    pub started: Option<f32>,
+    /// Time of the `Ended` event, if it ended.
+    pub ended: Option<f32>,
+    /// Foot pixel at each assigned detection.
+    pub obs: Vec<(f32, [f32; 2])>,
+}
+
+impl TrackRec {
+    /// The walker most of the detections belong to (the lowest id on a tie).
+    pub fn walker(&self) -> Option<u32> {
+        let mut best: Option<(u32, u32)> = None;
+        for (&w, &n) in &self.votes {
+            if best.is_none_or(|(_, m)| n > m) {
+                best = Some((w, n));
+            }
+        }
+        best.map(|(w, _)| w)
+    }
+}
+
+/// One story the engine opened.
+#[derive(Debug)]
+pub struct StoryRec {
+    /// Index of the track that ended.
+    pub track: usize,
+    /// Camera it ended in.
+    pub cam: usize,
+    /// Time the story opened (the `Ended` event), seconds.
+    pub opened: f32,
+    /// The state from each time it changed on.
+    pub states: Vec<(f32, StoryState)>,
+    /// First time the story said "overdue".
+    pub first_overdue: Option<f32>,
+}
+
+impl StoryRec {
+    /// The state just before time `t`.
+    pub fn state_before(&self, t: f32) -> Option<StoryState> {
+        self.states
+            .iter()
+            .rev()
+            .find(|(at, _)| *at < t)
+            .map(|(_, s)| *s)
+    }
+}
+
+/// An arrival the engine linked to an open story.
+#[derive(Debug)]
+pub struct Link {
+    /// Index of the story.
+    pub story: usize,
+    /// Index of the track that arrived.
+    pub to_track: usize,
+}
+
+/// Everything the engine did over the scenario.
+#[derive(Debug, Default)]
+pub struct Run {
+    /// Tracks of all cameras in order of first appearance.
+    pub tracks: Vec<TrackRec>,
+    /// Stories in order of opening.
+    pub stories: Vec<StoryRec>,
+    /// Links in order of time.
+    pub links: Vec<Link>,
+    /// Transits learned per zone pair at the end of the run.
+    pub pair_counts: Vec<u32>,
+}
+
+impl Run {
+    /// Tracks the tracker confirmed, with their index.
+    pub fn confirmed(&self) -> impl Iterator<Item = (usize, &TrackRec)> {
+        self.tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.started.is_some())
+    }
+}
+
+/// Runs the engine over `scenario`.
+pub fn run(scenario: &Scenario) -> Run {
+    let mut d = Driver::new(scenario.cameras());
+    let tail = (TAIL_S * scenario.fps).ceil() as usize;
+    for f in 0..scenario.frames() + tail {
+        let dets = if f < scenario.frames() {
+            scenario.frame(f)
+        } else {
+            &[]
+        };
+        d.step(scenario.time(f), dets);
+    }
+    d.run.pair_counts = d.engine.transit().stats().iter().map(|s| s.count).collect();
+    d.run
+}
+
+struct Driver {
+    keys: Vec<ViewKey>,
+    trackers: Vec<Tracker>,
+    engine: StoryEngine,
+    base: Instant,
+    run: Run,
+    track_ix: HashMap<TrackId, usize>,
+    story_ix: HashMap<StoryId, usize>,
+}
+
+impl Driver {
+    fn new(cameras: usize) -> Self {
+        let mut engine = StoryEngine::new();
+        engine.appearance_mut().enabled = false;
+        Self {
+            keys: (0..cameras)
+                .map(|c| ViewKey {
+                    camera: CameraKey(format!("cam{c}")),
+                    view: View::Home,
+                })
+                .collect(),
+            trackers: (0..cameras).map(|_| Tracker::new()).collect(),
+            engine,
+            base: Instant::now(),
+            run: Run::default(),
+            track_ix: HashMap::new(),
+            story_ix: HashMap::new(),
+        }
+    }
+
+    /// One frame: every camera's tracker, then the engine's clock.
+    fn step(&mut self, t_s: f32, frame: &[SynthDetection]) {
+        let now = self.base + Duration::from_secs_f32(t_s);
+        for cam in 0..self.trackers.len() {
+            let mine: Vec<&SynthDetection> = frame.iter().filter(|d| d.cam == cam).collect();
+            let dets: Vec<Det> = mine.iter().map(|d| det_of(d)).collect();
+            let events = self.trackers[cam].update(&dets, now);
+            self.assign(cam, t_s, &mine);
+            for ev in &events {
+                self.event(cam, t_s, now, ev);
+            }
+        }
+        self.tick(t_s, now);
+    }
+
+    /// Records which truth walker every assigned detection belongs to.
+    fn assign(&mut self, cam: usize, t_s: f32, mine: &[&SynthDetection]) {
+        let pairs: Vec<(usize, TrackId)> = self.trackers[cam].assignments().to_vec();
+        for (di, id) in pairs {
+            let Some(det) = mine.get(di) else { continue };
+            let ix = *self.track_ix.entry(id).or_insert_with(|| {
+                self.run.tracks.push(TrackRec {
+                    cam,
+                    votes: BTreeMap::new(),
+                    first_t: t_s,
+                    last_t: t_s,
+                    started: None,
+                    ended: None,
+                    obs: Vec::new(),
+                });
+                self.run.tracks.len() - 1
+            });
+            let rec = &mut self.run.tracks[ix];
+            *rec.votes.entry(det.track_truth).or_insert(0) += 1;
+            rec.last_t = t_s;
+            rec.obs.push((t_s, foot(det)));
+        }
+    }
+
+    fn event(&mut self, cam: usize, t_s: f32, now: Instant, ev: &TrackEvent) {
+        let key = &self.keys[cam];
+        match ev {
+            TrackEvent::Started { id, .. } => {
+                let Some(&ti) = self.track_ix.get(id) else {
+                    return;
+                };
+                self.run.tracks[ti].started = Some(t_s);
+                let linked = self.engine.on_start(key, ev, None, now);
+                if let Some(&si) = linked.and_then(|(sid, _)| self.story_ix.get(&sid)) {
+                    self.run.links.push(Link {
+                        story: si,
+                        to_track: ti,
+                    });
+                }
+            }
+            TrackEvent::Ended { id, .. } => {
+                let Some(&ti) = self.track_ix.get(id) else {
+                    return;
+                };
+                self.run.tracks[ti].ended = Some(t_s);
+                if let Some(sid) = self.engine.on_end(key, ev, None, now) {
+                    self.story_ix.insert(sid, self.run.stories.len());
+                    self.run.stories.push(StoryRec {
+                        track: ti,
+                        cam,
+                        opened: t_s,
+                        states: Vec::new(),
+                        first_overdue: None,
+                    });
+                }
+            }
+        }
+    }
+
+    fn tick(&mut self, t_s: f32, now: Instant) {
+        for story in self.engine.tick(now) {
+            let Some(&si) = self.story_ix.get(&story.id) else {
+                continue;
+            };
+            let rec = &mut self.run.stories[si];
+            if rec.states.last().is_none_or(|(_, s)| *s != story.state) {
+                rec.states.push((t_s, story.state));
+            }
+            if story.state == StoryState::Overdue && rec.first_overdue.is_none() {
+                rec.first_overdue = Some(t_s);
+            }
+        }
+    }
+}
+
+/// The detection as the tracker takes it: normalised corners.
+fn det_of(d: &SynthDetection) -> Det {
+    let [x, y, w, h] = d.rect;
+    Det {
+        rect: [
+            x / IMAGE_PX[0],
+            y / IMAGE_PX[1],
+            (x + w) / IMAGE_PX[0],
+            (y + h) / IMAGE_PX[1],
+        ],
+        class: Class::Person,
+        score: 0.9,
+    }
+}
+
+/// The foot pixel of a detection box.
+pub fn foot(d: &SynthDetection) -> [f32; 2] {
+    [d.rect[0] + d.rect[2] / 2.0, d.rect[1] + d.rect[3]]
+}

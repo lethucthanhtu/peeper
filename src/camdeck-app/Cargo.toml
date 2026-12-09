@@ -27,6 +27,16 @@ path = "src/lib.rs"
 name = "peeper"
 path = "src/main.rs"
 
+# Evaluation of the spatial-map estimators on synthetic yards (development tool, not shipped).
+[[bin]]
+name = "map_eval"
+path = "src/bin/map_eval/main.rs"
+required-features = ["dev-eval"]
+
+[features]
+# Builds the map_eval binary: camdeck-geo synthetic yards, walkers and truth.
+dev-eval = ["camdeck-geo/synth"]
+
 [dependencies]
 camdeck-bridge = { workspace = true, features = ["host"] }
 camdeck-config.workspace = true
