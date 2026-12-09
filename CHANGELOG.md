@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Tracking story (preview builds only, behind the `story-preview` build feature).** A **Tracking story** rail button opens a small window that follows a person, vehicle or animal from one camera to the next: "Person left Gate", "Expected at Yard in 8–15 s", "Not seen at Yard in the usual time", and the likely places as words ("likely", "possible"), never percentages. A schematic camera graph shows which camera pairs are linked or still learning. Stories, tracks and appearance data stay in memory only, are cleared after 10 minutes and are never saved, synced, logged, sent to notifications or to AI agents (ADR-0064). The normal build is unchanged.
+
 ## [0.5.31] - 2026-12-09
 
 ### Added
