@@ -11,6 +11,8 @@ use camdeck_core::frame::CropRect;
 use camdeck_core::ids::DeviceId;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 
+use crate::i18n;
+
 /// Minimum digital zoom factor (unzoomed full frame).
 pub const MIN_ZOOM: f32 = 1.0;
 /// Maximum digital zoom factor.
@@ -154,7 +156,10 @@ impl TileZoom {
 
     /// Compact indicator text (for example `"2.5×"`).
     pub fn label(self) -> String {
-        format!("{:.1}\u{00D7}", self.scale.clamp(MIN_ZOOM, MAX_ZOOM))
+        format!(
+            "{}\u{00D7}",
+            i18n::number(f64::from(self.scale.clamp(MIN_ZOOM, MAX_ZOOM)), 1)
+        )
     }
 }
 
@@ -776,7 +781,10 @@ mod tests {
         assert!(!zs.get(&a).is_zoomed());
         zs.get_mut(&a).scale = 2.5;
         zs.get_mut(&b).scale = 3.0;
+        i18n::set_lang(i18n::Lang::En);
         assert_eq!(zs.get(&a).label(), "2.5\u{00D7}");
+        i18n::set_lang(i18n::Lang::Vi);
+        assert_eq!(zs.get(&a).label(), "2,5\u{00D7}");
         zs.reset(&a);
         assert!(!zs.get(&a).is_zoomed());
         assert!(zs.get(&b).is_zoomed());

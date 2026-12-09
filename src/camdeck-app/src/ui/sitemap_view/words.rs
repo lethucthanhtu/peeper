@@ -30,9 +30,9 @@ pub fn num(value: f32) -> String {
     }
     let tenths = (value * 10.0).round();
     if tenths % 10.0 == 0.0 {
-        format!("{:.0}", tenths / 10.0)
+        i18n::number(f64::from(tenths / 10.0), 0)
     } else {
-        format!("{:.1}", tenths / 10.0)
+        i18n::number(f64::from(tenths / 10.0), 1)
     }
 }
 
@@ -144,7 +144,10 @@ mod tests {
     #[test]
     fn numbers_drop_a_trailing_zero_decimal() {
         assert_eq!(num(3.0), "3");
+        i18n::set_lang(i18n::Lang::En);
         assert_eq!(num(1.5), "1.5");
+        i18n::set_lang(i18n::Lang::Vi);
+        assert_eq!(num(1.5), "1,5");
         assert_eq!(num(2.96), "3");
         assert_eq!(num(f32::NAN), "?");
     }

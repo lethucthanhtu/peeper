@@ -5,7 +5,13 @@
 //! checked exhaustively at compile time.
 
 mod en;
+mod format;
 mod vi;
+
+pub use format::{
+    alarm_day_heading, date_text, decimal, format_clock_hhmm, format_datetime_at,
+    format_local_datetime, localize_decimal, number,
+};
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -2388,15 +2394,15 @@ pub fn update_subtitle(running: &str, size: u64) -> String {
 fn megabytes(bytes: u64) -> String {
     let mb = bytes as f64 / (1024.0 * 1024.0);
     if mb < 10.0 {
-        format!("{mb:.1}")
+        number(mb, 1)
     } else {
-        format!("{mb:.0}")
+        number(mb, 0)
     }
 }
 
 /// "<done> of <total> MB" for the download progress.
 pub fn update_progress(done: u64, total: u64) -> String {
-    let mb = |b: u64| format!("{:.1}", b as f64 / (1024.0 * 1024.0));
+    let mb = |b: u64| number(b as f64 / (1024.0 * 1024.0), 1);
     fmt2(
         current(),
         Key::UpdateProgress,
@@ -3258,57 +3264,6 @@ pub fn accent_short_label(pref: camdeck_config::model::AccentPref) -> &'static s
     })
 }
 
-/// Formats a `SystemTime` as local 24-hour `HH:MM` for picture timestamps and lightbox captions.
-pub fn format_clock_hhmm(at: std::time::SystemTime) -> String {
-    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-    let dt = time::OffsetDateTime::from(at).to_offset(offset);
-    format!("{:02}:{:02}", dt.hour(), dt.minute())
-}
-
-/// An RFC 3339 timestamp as local `DD/MM/YYYY HH:MM`, the way the rest of the app writes dates.
-/// Text that is not a timestamp comes back unchanged, so nothing is lost.
-pub fn format_local_datetime(rfc3339: &str) -> String {
-    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-    format_datetime_at(rfc3339, offset)
-}
-
-/// [`format_local_datetime`] for a given UTC offset.
-pub fn format_datetime_at(rfc3339: &str, offset: time::UtcOffset) -> String {
-    let parsed = time::OffsetDateTime::parse(
-        rfc3339.trim(),
-        &time::format_description::well_known::Rfc3339,
-    );
-    match parsed {
-        Ok(at) => {
-            let at = at.to_offset(offset);
-            format!(
-                "{:02}/{:02}/{} {:02}:{:02}",
-                at.day(),
-                at.month() as u8,
-                at.year(),
-                at.hour(),
-                at.minute()
-            )
-        }
-        Err(_) => rfc3339.to_owned(),
-    }
-}
-
-/// Formats the day group heading for an alarm: `TODAY` / `HÔM NAY`, `YESTERDAY` / `HÔM QUA`,
-/// or `DD/MM/YYYY` for older dates.
-pub fn alarm_day_heading(at: std::time::SystemTime, now: std::time::SystemTime) -> String {
-    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-    let dt = time::OffsetDateTime::from(at).to_offset(offset).date();
-    let today = time::OffsetDateTime::from(now).to_offset(offset).date();
-    if dt == today {
-        t(Key::NotifDayToday).to_uppercase()
-    } else if Some(dt) == today.previous_day() {
-        t(Key::NotifDayYesterday).to_uppercase()
-    } else {
-        format!("{:02}/{:02}/{}", dt.day(), dt.month() as u8, dt.year())
-    }
-}
-
 pub fn cameras() -> &'static str {
     t(Key::Cameras)
 }
@@ -4032,28 +3987,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stored_timestamp_reads_as_local_date_and_time() {
-        let plus7 = time::UtcOffset::from_hms(7, 0, 0).unwrap();
-        // The raw form the import writes, 7 fraction digits and a Z.
-        assert_eq!(
-            format_datetime_at("2026-11-22T10:05:41.1234567Z", plus7),
-            "22/11/2026 17:05"
-        );
-        // The local day can differ from the UTC day.
-        assert_eq!(
-            format_datetime_at("2026-11-22T20:30:00Z", plus7),
-            "23/11/2026 03:30"
-        );
-        assert_eq!(
-            format_datetime_at("2026-11-22T10:00:00+02:00", time::UtcOffset::UTC),
-            "22/11/2026 08:00"
-        );
-        // Not a timestamp: shown as stored.
-        assert_eq!(format_datetime_at("last Tuesday", plus7), "last Tuesday");
-        assert_eq!(format_datetime_at("", plus7), "");
-    }
-
-    #[test]
     fn the_found_count_names_the_network() {
         set_lang(Lang::En);
         assert_eq!(import_found_devices(0), "Found 0 on the network");
@@ -4123,7 +4056,7 @@ mod tests {
     #[test]
     fn the_update_subtitle_shows_the_package_size_in_megabytes() {
         assert_eq!(megabytes(69_206_016), "66");
-        assert_eq!(megabytes(2 * 1024 * 1024 + 512 * 1024), "2.5");
+        assert_eq!(megabytes(2 * 1024 * 1024 + 512 * 1024), "2,5");
         let text = |lang| {
             tr(lang, Key::UpdateSubtitle)
                 .replace("{current}", "0.3.0")
