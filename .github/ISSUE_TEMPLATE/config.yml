@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/lethucthanhtu/peeper/security/advisories/new
+    about: Privately report a security issue, vulnerability, or secret leak via GitHub Security Advisories.
+  - name: Documentation and user guide
+    url: https://github.com/lethucthanhtu/peeper/blob/main/docs/README.md
+    about: Read the Peeper guides, setup instructions, and architecture notes.
+  - name: Privacy policy
+    url: https://github.com/lethucthanhtu/peeper/blob/main/PRIVACY.md
+    about: See what Peeper stores locally, what it sends over the network, and how to delete your data.
+  - name: Release notes and changelog
+    url: https://github.com/lethucthanhtu/peeper/releases
+    about: Browse published releases, download installers, and read release notes.

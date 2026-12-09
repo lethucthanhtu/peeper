@@ -23,21 +23,15 @@ pub struct State {
     focused: Option<u64>,
 }
 
+/// The agent's self-reported name without control or bidi characters, or a neutral fallback.
 pub fn plain_client(value: &str) -> String {
-    let clean: String = value
-        .chars()
-        .filter(|c| {
-            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-        .take(80)
-        .collect();
-    if clean.trim().is_empty() {
+    let clean = clean(value);
+    if clean.is_empty() {
         "AI agent".into()
     } else {
         clean
     }
 }
-
 pub fn show(ctx: &egui::Context, state: &mut State) {
     let Some(prompt) = state.prompts.first() else {
         state.choice = None;

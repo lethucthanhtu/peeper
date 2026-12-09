@@ -471,6 +471,7 @@ fn the_areas_section_fits_with_areas_suggestions_and_inline_states() {
         id: "area:1".into(),
         name: "Sân trước".into(),
         cameras: vec![DeviceId::new("lan:p1")],
+        map_rect: None,
     });
     let state = AppState::new(&data_dir, &cfg, Layout::default());
     let s = Setup {

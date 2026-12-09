@@ -333,17 +333,6 @@ fn hello(allowed: bool, control: bool) -> Reply {
     }
 }
 
-pub(crate) fn confirmation_required(
-    mode: camdeck_config::model::McpConfirmation,
-    call: &Call,
-) -> bool {
-    match mode {
-        camdeck_config::model::McpConfirmation::Never => false,
-        camdeck_config::model::McpConfirmation::Control => call.needs_control(),
-        camdeck_config::model::McpConfirmation::All => !call.is_hello(),
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // The handler (UI thread)
 
@@ -985,25 +974,6 @@ mod tests {
     use camdeck_core::traits::Preset;
     use camdeck_mcp_proto::Outcome;
 
-    #[test]
-    fn confirmation_modes_classify_read_only_and_control_calls() {
-        use camdeck_config::model::McpConfirmation;
-        let read = Call::AppStatus;
-        let control = Call::SetEco { on: true };
-        assert!(!confirmation_required(McpConfirmation::Never, &read));
-        assert!(!confirmation_required(McpConfirmation::Never, &control));
-        assert!(!confirmation_required(McpConfirmation::Control, &read));
-        assert!(confirmation_required(McpConfirmation::Control, &control));
-        assert!(confirmation_required(McpConfirmation::All, &read));
-        assert!(confirmation_required(McpConfirmation::All, &control));
-        assert!(!confirmation_required(
-            McpConfirmation::All,
-            &Call::Hello {
-                client: "x".into(),
-                protocol: PROTOCOL
-            }
-        ));
-    }
     use camdeck_media::path::TileView;
 
     use super::*;
@@ -1066,6 +1036,7 @@ mod tests {
             TileView {
                 state: StateKind::Live,
                 path: None,
+                decoder: None,
                 hint: None,
                 stream: camdeck_core::caps::StreamId::Main,
                 retry: None,
@@ -1722,6 +1693,7 @@ mod tests {
             TileView {
                 state: StateKind::Paused,
                 path: None,
+                decoder: None,
                 hint: None,
                 stream: camdeck_core::caps::StreamId::Main,
                 retry: None,

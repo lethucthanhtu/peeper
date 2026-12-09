@@ -308,6 +308,13 @@ define_keys! {
     PtzPointMode,
     PtzPointTip,
     ZoomResetTip,
+    ZoomMenuReset,
+    SharpChipOn,
+    SharpChipOnTip,
+    SharpChipDecodeOnly,
+    SharpChipDecodeOnlyTip,
+    SharpChipUnavailable,
+    SharpChipUnavailableTip,
     PtzPreset,
     PtzPresetNumbered,
     PtzNoPresets,
@@ -322,6 +329,26 @@ define_keys! {
     PtzPresetRenameFailed,
     PtzPresetRenameLocalOnly,
     PtzPresetNoPreview,
+    PtzPresetViewCards,
+    PtzPresetViewList,
+    PtzPresetViewTable,
+    PtzPresetGo,
+    PtzPresetSelect,
+    PtzPresetColIndex,
+    PtzPresetColName,
+    PtzPresetColSource,
+    PtzPresetColSchedule,
+    PtzPresetColActions,
+    PtzPresetSourceCamera,
+    PtzPresetSourceCloud,
+    PtzPresetSourceLocal,
+    PtzPresetSourceNone,
+    PtzPresetSourceCameraTip,
+    PtzPresetSourceCloudTip,
+    PtzPresetSourceLocalTip,
+    PtzPresetSourceNoneTip,
+    PtzPresetSchedulePaused,
+    PtzPresetScheduleNone,
 
     // Window chrome
     WindowMinimize,
@@ -616,6 +643,23 @@ define_keys! {
     SettingsDecodeAuto,
     SettingsDecodeCpu,
     SettingsDecodeTooltip,
+    SettingsDecodeGpu,
+    SettingsDecodeAdapter,
+    SettingsDecodeAdapterDefault,
+    SettingsDecodeAdapterMissing,
+    DecodeNowGpuAll,
+    DecodeNowGpuOne,
+    DecodeNowMixed,
+    DecodeNowCpu,
+    DecodeNowNone,
+    DecodeReasonModeCpu,
+    DecodeReasonEnvOverride,
+    DecodeReasonNoHardwareGpu,
+    DecodeReasonSoftwareAdapter,
+    DecodeReasonUnsupported,
+    DecodeReasonOpenFailed,
+    DecodeReasonNoFirstFrame,
+    DecodeReasonDeviceLost,
     SettingsSharperZoom,
     SettingsSharperZoomAuto,
     SettingsSharperZoomOff,
@@ -815,9 +859,6 @@ define_keys! {
     AboutTitle,
     AboutVersion,
     AboutMadeBy,
-    AboutEmail,
-    AboutWebsite,
-    AboutGithub,
     AboutLicense,
     AboutNotices,
     AboutNoticesFailed,
@@ -844,6 +885,10 @@ define_keys! {
     UpdateErrHash,
     UpdateErrIo,
     UpdateErrWrongPackage,
+    UpdateErrMissingSignature,
+    UpdateErrBadSignature,
+    UpdateErrNoReleaseKey,
+    UpdateOpenReleasePage,
     UpdateTitle,
     UpdateReady,
     UpdateVerified,
@@ -1117,6 +1162,16 @@ define_keys! {
     AboutBuiltWith,
     AboutFooterPrivacy,
     AboutLicenseShort,
+    AboutCopyVersionInfo,
+    AboutSectionProject,
+    AboutSectionLegal,
+    AboutRepository,
+    AboutDocumentation,
+    AboutReleaseNotes,
+    AboutReportBug,
+    AboutRequestFeature,
+    AboutSecurityPolicy,
+    AboutPrivacy,
     // Settings > Areas (ADR-0060)
     SettingsAreas,
     AreasIntro,
@@ -1157,12 +1212,59 @@ define_keys! {
     AreasMoveUpA11y,
     AreasMoveDownA11y,
     AreasRemoveCamA11y,
+    AreasSuggestReasonGroup,
+    AreasSuggestReasonName,
+    AreasSuggestReasonNetwork,
+    AreasSuggestReasonAccount,
+    AreasOpenMap,
+    AreasOpenMapHint,
+    MapTitle,
+    MapSummary,
+    MapAreaCountOne,
+    MapAreaCountMany,
+    MapBackToGrid,
+    MapManageAreas,
+    MapAutoArrange,
+    MapAutoArrangeTip,
+    MapNewArea,
+    MapUnassignedBand,
+    MapEmptyCameras,
+    MapEmptyAreasTitle,
+    MapEmptyAreasDesc,
+    MapEmptyAreasSuggestHint,
+    MapEmptyCreateArea,
+    MapFooterHelp,
+    MapAreaA11y,
+    MapAreaDesc,
+    MapResizeA11y,
+    MapResizeDesc,
+    MapCameraInAreaA11y,
+    MapCameraUnassignedA11y,
+    MapCameraDesc,
+    MapDropInArea,
+    MapDropUnassigned,
+    MapStatusMovedCamIn,
+    MapStatusMovedCamOut,
+    MapStatusMovedArea,
+    MapStatusResizedArea,
+    MapStatusRenamedArea,
+    SidebarAreaMap,
     SyncAccount,
     SyncAccountHint,
-    SyncUnavailableHint,
-    SyncEmail,
-    SyncPassword,
-    SyncSignIn,
+    SyncLocalMode,
+    SyncLocalModeHint,
+    SyncCloudOffTitle,
+    SyncCloudOffHint,
+    SyncSignOutAsk,
+    SyncForgetData,
+    SyncForgetDataHint,
+    SyncForgetLocal,
+    SyncForgetLocalAsk,
+    SyncForgetLocalButton,
+    SyncSignInGoogle,
+    SyncSignInBrowserHint,
+    SyncWaitingForBrowser,
+    SyncCancelSignIn,
     SyncSignOut,
     SyncNow,
     SyncRetry,
@@ -1171,15 +1273,54 @@ define_keys! {
     SyncStatusSigningIn,
     SyncStatusSyncing,
     SyncStatusUpToDate,
+    SyncStatusKeysOnly,
     SyncStatusFailed,
     SyncSignedInAs,
     SyncErrorBadCredentials,
+    SyncErrorCancelled,
     SyncErrorNetwork,
     SyncErrorKey,
     SyncErrorUnavailable,
     SyncPreviewTitle,
     SyncPreviewCounts,
     SyncIndicatorTip,
+    SyncStatusNeedsKey,
+    SyncErrorBadRecoveryCode,
+    SyncErrorLastDevice,
+    SyncRecoveryTitle,
+    SyncRecoveryHint,
+    SyncRecoveryCopy,
+    SyncRecoveryCopyFailed,
+    SyncRecoverySaved,
+    SyncRecoveryReplaced,
+    SyncApprovalTitle,
+    SyncApprovalHint,
+    SyncApprovalCode,
+    SyncApprovalCheck,
+    SyncApprovalWaiting,
+    SyncCodesMatch,
+    SyncCodesMatchHint,
+    SyncCodesConfirmed,
+    SyncDevicesRemoved,
+    SyncDevicesAdded,
+    SyncNoticeSeen,
+    SyncRecoverTitle,
+    SyncRecoverField,
+    SyncRecoverButton,
+    SyncPendingTitle,
+    SyncPendingHint,
+    SyncPendingWaiting,
+    SyncApprove,
+    SyncDeny,
+    SyncDevicesTitle,
+    SyncDevicesHint,
+    SyncThisDevice,
+    SyncRemoveDevice,
+    SyncRemoveAsk,
+    SyncRegenerate,
+    SyncRegenerateHint,
+    SyncRegenerateAsk,
+    SyncRegenerateConfirm,
 }
 
 /// Looks up `key` in a specific language.
@@ -1296,6 +1437,97 @@ pub fn areas_remove_cam_a11y(camera: &str, area: &str) -> String {
         "{area}",
         area,
     )
+}
+
+pub fn areas_suggestion_reason(reason: camdeck_config::areas::SuggestionReason) -> &'static str {
+    use camdeck_config::areas::SuggestionReason;
+    t(match reason {
+        SuggestionReason::LegacyGroup => Key::AreasSuggestReasonGroup,
+        SuggestionReason::CameraName => Key::AreasSuggestReasonName,
+        SuggestionReason::LocalNetwork => Key::AreasSuggestReasonNetwork,
+        SuggestionReason::SharedAccount => Key::AreasSuggestReasonAccount,
+    })
+}
+
+pub fn map_area_count(n: usize) -> String {
+    if n == 1 {
+        t(Key::MapAreaCountOne).to_owned()
+    } else {
+        fmt1(current(), Key::MapAreaCountMany, "{n}", &n.to_string())
+    }
+}
+
+pub fn map_summary(areas: usize, cameras: usize) -> String {
+    fmt2(
+        current(),
+        Key::MapSummary,
+        "{areas}",
+        &map_area_count(areas),
+        "{cameras}",
+        &areas_camera_count(cameras),
+    )
+}
+
+pub fn map_area_a11y(name: &str, count: usize) -> String {
+    fmt2(
+        current(),
+        Key::MapAreaA11y,
+        "{name}",
+        name,
+        "{count}",
+        &areas_camera_count(count),
+    )
+}
+
+pub fn map_resize_a11y(name: &str) -> String {
+    fmt1(current(), Key::MapResizeA11y, "{name}", name)
+}
+
+pub fn map_camera_a11y(camera: &str, state: &str, area: Option<&str>) -> String {
+    match area {
+        Some(a) => tr(current(), Key::MapCameraInAreaA11y)
+            .replace("{camera}", camera)
+            .replace("{state}", state)
+            .replace("{area}", a),
+        None => fmt2(
+            current(),
+            Key::MapCameraUnassignedA11y,
+            "{camera}",
+            camera,
+            "{state}",
+            state,
+        ),
+    }
+}
+
+pub fn map_drop_in_area(area: &str) -> String {
+    fmt1(current(), Key::MapDropInArea, "{area}", area)
+}
+
+pub fn map_status_moved_cam(camera: &str, area: Option<&str>) -> String {
+    match area {
+        Some(a) => fmt2(
+            current(),
+            Key::MapStatusMovedCamIn,
+            "{camera}",
+            camera,
+            "{area}",
+            a,
+        ),
+        None => fmt1(current(), Key::MapStatusMovedCamOut, "{camera}", camera),
+    }
+}
+
+pub fn map_status_moved_area(area: &str) -> String {
+    fmt1(current(), Key::MapStatusMovedArea, "{area}", area)
+}
+
+pub fn map_status_resized_area(area: &str) -> String {
+    fmt1(current(), Key::MapStatusResizedArea, "{area}", area)
+}
+
+pub fn map_status_renamed_area(area: &str) -> String {
+    fmt1(current(), Key::MapStatusRenamedArea, "{area}", area)
 }
 
 /// The text shown over a tile. Empty while the video plays.
@@ -1976,6 +2208,9 @@ pub fn update_failed(e: &crate::update::UpdateError) -> String {
         E::SizeMismatch => t(Key::UpdateErrSize).to_owned(),
         E::HashMismatch => t(Key::UpdateErrHash).to_owned(),
         E::WrongPackage => t(Key::UpdateErrWrongPackage).to_owned(),
+        E::MissingSignature => t(Key::UpdateErrMissingSignature).to_owned(),
+        E::BadSignature => t(Key::UpdateErrBadSignature).to_owned(),
+        E::NoReleaseKey => t(Key::UpdateErrNoReleaseKey).to_owned(),
         E::Io(detail) => fmt1(current(), Key::UpdateErrIo, "{detail}", detail),
     };
     fmt1(current(), Key::UpdateFailed, "{reason}", &reason)
@@ -2684,6 +2919,34 @@ pub fn sync_preview_counts(cameras: usize, accounts: usize, preferences: usize) 
 
 pub fn sync_indicator_tip(status: &str) -> String {
     fmt1(current(), Key::SyncIndicatorTip, "{status}", status)
+}
+
+pub fn sync_approval_code(code: &str) -> String {
+    fmt1(current(), Key::SyncApprovalCode, "{code}", code)
+}
+
+pub fn sync_pending_title(name: &str) -> String {
+    fmt1(current(), Key::SyncPendingTitle, "{name}", name)
+}
+
+pub fn sync_pending_hint(code: &str) -> String {
+    fmt1(current(), Key::SyncPendingHint, "{code}", code)
+}
+
+pub fn sync_this_device(name: &str) -> String {
+    fmt1(current(), Key::SyncThisDevice, "{name}", name)
+}
+
+pub fn sync_remove_ask(name: &str) -> String {
+    fmt1(current(), Key::SyncRemoveAsk, "{name}", name)
+}
+
+pub fn sync_devices_removed(names: &str) -> String {
+    fmt1(current(), Key::SyncDevicesRemoved, "{names}", names)
+}
+
+pub fn sync_devices_added(names: &str) -> String {
+    fmt1(current(), Key::SyncDevicesAdded, "{names}", names)
 }
 
 /// Short label displayed directly beneath each round accent swatch in Settings > Appearance.
@@ -3687,6 +3950,7 @@ mod tests {
         let make = |state, hint| TileView {
             state,
             path: None,
+            decoder: None,
             hint: Some(hint),
             stream: camdeck_core::caps::StreamId::Main,
             retry: None,
@@ -3712,6 +3976,7 @@ mod tests {
         let make = |state, hint| TileView {
             state,
             path: None,
+            decoder: None,
             hint: Some(hint),
             stream: camdeck_core::caps::StreamId::Main,
             retry: None,

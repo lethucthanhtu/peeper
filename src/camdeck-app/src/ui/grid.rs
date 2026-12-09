@@ -611,11 +611,25 @@ pub fn show_with(
         if zoom_val != zoom_before {
             mem.zoom_focus = Some(id.clone());
         }
+        let detecting = super::detect_overlay::detecting(&state.settings.detection, &id);
+        // The "Sharp" chip goes under the zoom pill, which shows over a picture only, and
+        // only past the 1.25x threshold (any tile: the shader runs on every zoomed tile).
+        let past = mem
+            .crops
+            .entry(id.clone())
+            .or_default()
+            .past_threshold(zoom_val);
+        let chip = super::sharp_chip::SharpChip::of(
+            state.settings.sharper_zoom,
+            past,
+            crate::gl_sharp::available(),
+            detecting,
+        )
+        .filter(|_| picture && !has_card);
         {
             // Crop-aware decode only while local detection is off: detection needs the full
             // frame and there is one decode per tile (ADR-0053).
-            let crop_ok = state.settings.sharper_zoom == SharperZoom::Auto
-                && !super::detect_overlay::detecting(&state.settings.detection, &id);
+            let crop_ok = state.settings.sharper_zoom == SharperZoom::Auto && !detecting;
             let focused = state.fullscreen.is_some() || mem.zoom_focus.as_ref() == Some(&id);
             let dc = mem.crops.entry(id.clone()).or_default();
             if let Some((crop, sharp)) = dc.update(zoom_val, crop_ok, focused, now) {
@@ -679,6 +693,7 @@ pub fn show_with(
             speaker: tile::Speaker::of(super::audio::speaker_button(state, &id, tiles.audio(&id))),
             zoom: zoom_val,
             sharp: crate::gl_sharp::wants(state.settings.sharper_zoom, zoom_val),
+            sharp_chip: chip,
             detection_area: state.area.overlay(&id),
             alarm,
             focused: ctx_tile.focused,
@@ -712,12 +727,19 @@ pub fn show_with(
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
         }
-        if zoom_val.is_zoomed()
-            && picture
-            && !has_card
-            && zoom_indicator(ui, ctx_tile.rect, &id, zoom_val)
-        {
-            mem.zooms.reset(&id);
+        if zoom_val.is_zoomed() && picture && !has_card {
+            let out = zoom_indicator(
+                ui,
+                ctx_tile.rect,
+                &id,
+                zoom_val,
+                state.settings.sharper_zoom,
+                chip,
+            );
+            if out.reset {
+                mem.zooms.reset(&id);
+            }
+            msgs.extend(out.msg);
         }
         msgs.extend(overlay(ui, &id, &ctx_tile, caps.as_ref()));
     }
@@ -795,9 +817,27 @@ pub fn chrome_rect(tile: egui::Rect, fs: Option<super::fullscreen::Parts>) -> eg
     fs.map_or(tile, |p| p.safe.intersect(tile))
 }
 
-/// Compact digital-zoom indicator pill at top-right below the tile name bar.
-/// Clicking resets zoom back to 1×.
-fn zoom_indicator(ui: &mut egui::Ui, tile_rect: egui::Rect, id: &DeviceId, zoom: TileZoom) -> bool {
+/// What the zoom pill, its menu and the "Sharp" chip asked for this frame.
+#[derive(Debug, Default)]
+struct ZoomPillOut {
+    /// Reset the zoom back to 1×.
+    reset: bool,
+    /// A Sharper zoom change.
+    msg: Option<Msg>,
+}
+
+/// Compact digital-zoom indicator pill at top-right below the tile name bar, with the "Sharp"
+/// chip under it. Clicking the pill resets zoom back to 1×; its right-click menu resets the zoom
+/// or turns Sharper zoom on and off. Clicking the chip turns Sharper zoom off.
+fn zoom_indicator(
+    ui: &mut egui::Ui,
+    tile_rect: egui::Rect,
+    id: &DeviceId,
+    zoom: TileZoom,
+    setting: SharperZoom,
+    chip: Option<super::sharp_chip::SharpChip>,
+) -> ZoomPillOut {
+    let mut out = ZoomPillOut::default();
     let painter = ui.painter_at(tile_rect);
     let label = zoom.label();
     let galley = painter.layout_no_wrap(label, theme::font(text::CAPTION), color::TEXT);
@@ -810,12 +850,9 @@ fn zoom_indicator(ui: &mut egui::Ui, tile_rect: egui::Rect, id: &DeviceId, zoom:
         galley.size() + pad,
     );
     let tip = i18n::zoom_reset_tip();
+    let pill_id = ui.scope_id().with(("camdeck.tile.zoom", id));
     let resp = ui
-        .interact(
-            pill,
-            ui.scope_id().with(("camdeck.tile.zoom", id)),
-            egui::Sense::click(),
-        )
+        .interact(pill, pill_id, egui::Sense::click())
         .on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
@@ -835,7 +872,53 @@ fn zoom_indicator(ui: &mut egui::Ui, tile_rect: egui::Rect, id: &DeviceId, zoom:
         );
     }
     painter.galley(pill.min + pad * 0.5, galley, color::TEXT);
-    resp.clicked()
+    out.reset = resp.clicked();
+    let ctx = ui.ctx().clone();
+    super::menu::list(
+        egui::Popup::context_menu(&resp),
+        &ctx,
+        ("camdeck.tile.zoom.menu", id),
+        |ui| {
+            let z = zoom_menu(ui, setting);
+            out.reset |= z.reset;
+            out.msg = out.msg.take().or(z.msg);
+        },
+    );
+    if let Some(chip) = chip {
+        let chip_id = ui.scope_id().with(("camdeck.tile.sharp", id));
+        // A clear gap under the pill: the chip's 24 px click target reaches 2 px above it.
+        let top = pill.max.y + space::SM;
+        let c = super::sharp_chip::show(ui, tile_rect, pill.max.x, top, chip_id, chip);
+        if c.clicked() {
+            out.msg = Some(Msg::SetSharperZoom(SharperZoom::Off));
+            // The chip goes away with Off: keep a keyboard user's focus on the zoom pill
+            // instead of losing it.
+            if c.has_focus() {
+                ui.memory_mut(|m| m.request_focus(pill_id));
+            }
+        }
+    }
+    out
+}
+
+/// Right-click menu of the zoom pill: reset the zoom, or turn Sharper zoom on or off.
+fn zoom_menu(ui: &mut egui::Ui, setting: SharperZoom) -> ZoomPillOut {
+    use super::icons::Icon;
+    let mut out = ZoomPillOut::default();
+    if super::menu::action(ui, Icon::Refresh, i18n::t(i18n::Key::ZoomMenuReset)).clicked() {
+        out.reset = true;
+    }
+    let on = setting == SharperZoom::Auto;
+    let label = i18n::t(i18n::Key::SettingsSharperZoom);
+    if super::menu::choice_action(ui, Icon::Eye, label, on).clicked() {
+        let next = if on {
+            SharperZoom::Off
+        } else {
+            SharperZoom::Auto
+        };
+        out.msg = Some(Msg::SetSharperZoom(next));
+    }
+    out
 }
 
 /// Right-click menu of a filled tile: "Gỡ khỏi lưới" empties the slot and keeps the camera.
@@ -1583,5 +1666,145 @@ pub(crate) mod tests {
             sub_path: None,
             needs_secret: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod zoom_pill_tests {
+    use egui::accesskit::Role;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    use super::super::sharp_chip::SharpChip;
+    use super::*;
+
+    /// What the pill harness keeps: the setting, whether the shader works and every reset.
+    struct Pill {
+        setting: SharperZoom,
+        shader_ok: bool,
+        resets: usize,
+    }
+
+    fn pill_harness(setting: SharperZoom, shader_ok: bool) -> Harness<'static, Pill> {
+        i18n::set_lang(i18n::Lang::En);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(480.0, 320.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(
+                |ui, p: &mut Pill| {
+                    let id = DeviceId::lan("cam-1");
+                    let zoom = TileZoom {
+                        scale: 2.0,
+                        ..TileZoom::default()
+                    };
+                    let chip = SharpChip::of(p.setting, zoom.is_zoomed(), p.shader_ok, false);
+                    let tile =
+                        egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(400.0, 240.0));
+                    let out = zoom_indicator(ui, tile, &id, zoom, p.setting, chip);
+                    p.resets += usize::from(out.reset);
+                    if let Some(Msg::SetSharperZoom(mode)) = out.msg {
+                        p.setting = mode;
+                    }
+                },
+                Pill {
+                    setting,
+                    shader_ok,
+                    resets: 0,
+                },
+            );
+        h.run();
+        h
+    }
+
+    fn sharp() -> &'static str {
+        SharpChip::On.label()
+    }
+
+    #[test]
+    fn the_sharp_chip_shows_with_auto_and_a_click_turns_it_off() {
+        let mut h = pill_harness(SharperZoom::Auto, true);
+        let chip = h.get_by_role_and_label(Role::Button, sharp());
+        let pill = h
+            .get_by_role_and_label(Role::Button, i18n::zoom_reset_tip())
+            .rect();
+        let r = chip.rect();
+        assert!(r.min.y >= pill.max.y, "chip under the pill: {r:?} {pill:?}");
+        assert!(r.height() >= 24.0, "24 px click target: {r:?}");
+        assert!(
+            (r.max.x - pill.max.x).abs() < 0.5,
+            "right-aligned: {r:?} {pill:?}"
+        );
+        chip.click();
+        h.run();
+        assert_eq!(h.state().setting, SharperZoom::Off);
+        assert!(h.query_by_label(sharp()).is_none(), "chip hides once Off");
+        assert_eq!(h.state().resets, 0, "the chip does not reset the zoom");
+    }
+
+    #[test]
+    fn no_chip_while_off_and_the_pill_menu_turns_it_back_on() {
+        let mut h = pill_harness(SharperZoom::Off, true);
+        assert!(h.query_by_label(sharp()).is_none());
+        h.get_by_role_and_label(Role::Button, i18n::zoom_reset_tip())
+            .click_secondary();
+        h.run();
+        let item = h.get_by_role_and_label(
+            Role::MenuItemCheckBox,
+            i18n::t(i18n::Key::SettingsSharperZoom),
+        );
+        assert_eq!(
+            item.accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::False)
+        );
+        item.click();
+        h.run();
+        assert_eq!(h.state().setting, SharperZoom::Auto);
+        h.run();
+        h.get_by_role_and_label(Role::Button, sharp());
+    }
+
+    #[test]
+    fn the_pill_menu_resets_the_zoom() {
+        let mut h = pill_harness(SharperZoom::Auto, true);
+        h.get_by_role_and_label(Role::Button, i18n::zoom_reset_tip())
+            .click_secondary();
+        h.run();
+        h.get_by_role_and_label(Role::MenuItem, i18n::t(i18n::Key::ZoomMenuReset))
+            .click();
+        h.run();
+        assert_eq!(h.state().resets, 1);
+        assert_eq!(h.state().setting, SharperZoom::Auto);
+    }
+
+    #[test]
+    fn a_failed_shader_says_so_on_the_chip() {
+        let h = pill_harness(SharperZoom::Auto, false);
+        assert!(h.query_by_label(sharp()).is_none());
+        h.get_by_role_and_label(Role::Button, SharpChip::DecodeOnly.label());
+    }
+
+    #[test]
+    fn the_chip_is_reachable_from_the_keyboard() {
+        let mut h = pill_harness(SharperZoom::Auto, true);
+        for _ in 0..2 {
+            h.key_press(egui::Key::Tab);
+            h.run();
+        }
+        let focused = h
+            .query_all_by_role(Role::Button)
+            .find(|n| n.accesskit_node().is_focused())
+            .and_then(|n| n.accesskit_node().label());
+        assert_eq!(focused.as_deref(), Some(sharp()));
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(h.state().setting, SharperZoom::Off);
+        assert!(
+            h.get_by_role_and_label(Role::Button, i18n::zoom_reset_tip())
+                .is_focused(),
+            "the focus stays on the zoom pill once the chip is gone"
+        );
     }
 }

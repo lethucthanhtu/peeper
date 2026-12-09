@@ -413,7 +413,7 @@ fn save_alarm_picture(
 
 /// What a click on an alarm card does: mark it read, then open its recording at the alarm time
 /// (which starts playing on its own), or the picture when the camera has no playback.
-fn open_alarm_msgs(state: &AppState, alarm: &AlarmView, has_playback: bool) -> Vec<Msg> {
+pub(crate) fn open_alarm_msgs(state: &AppState, alarm: &AlarmView, has_playback: bool) -> Vec<Msg> {
     if alarm.detail.is_some() {
         return vec![Msg::MarkAlarmRead(alarm.id.clone())];
     }
@@ -432,6 +432,17 @@ fn open_alarm_msgs(state: &AppState, alarm: &AlarmView, has_playback: bool) -> V
     } else {
         vec![Msg::MarkAlarmRead(alarm.id.clone())]
     }
+}
+
+/// What a toast click does for an alarm: what a card click opens, and the camera itself when
+/// there is nothing to open (no playback, no picture, or a status entry), so the click always
+/// brings something up.
+pub(crate) fn toast_open_msgs(state: &AppState, alarm: &AlarmView, has_playback: bool) -> Vec<Msg> {
+    let mut msgs = open_alarm_msgs(state, alarm, has_playback);
+    if msgs.iter().all(|m| matches!(m, Msg::MarkAlarmRead(_))) {
+        msgs.push(Msg::ToastActivated(alarm.device_id.clone()));
+    }
+    msgs
 }
 
 /// What a click on the preview inside an alarm card does: mark it read and open the lightbox,
@@ -1621,6 +1632,23 @@ mod tests {
             state.notifications.alarms.push(a);
         }
         (state, tiles, home)
+    }
+
+    #[test]
+    fn a_toast_click_with_nothing_to_open_still_focuses_the_camera() {
+        let (mut state, _tiles, _home) = linked_state();
+        let mut a = state.notifications.alarms[0].clone();
+        a.has_picture = false;
+        a.detail = None;
+        state.notifications.alarms[0] = a.clone();
+        let msgs = toast_open_msgs(&state, &a, false);
+        assert!(matches!(
+            msgs.as_slice(),
+            [Msg::MarkAlarmRead(_), Msg::ToastActivated(d)] if d == &a.device_id
+        ));
+        // With playback the event opens and no extra focus is added.
+        let msgs = toast_open_msgs(&state, &a, true);
+        assert!(matches!(msgs.last(), Some(Msg::OpenPlaybackAt(..))));
     }
 
     #[test]

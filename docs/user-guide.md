@@ -16,6 +16,8 @@ switch to English under [Settings](#settings).
 - [Add a LAN camera](#add-a-lan-camera)
 - [Sign in to a cloud account](#sign-in-to-a-cloud-account)
 - [Peeper account and sync](#peeper-account-and-sync)
+  - [Local mode (no account)](#local-mode-no-account)
+  - [Sign in and sync](#sign-in-and-sync)
 - [Import from EZVIZ Studio](#import-from-ezviz-studio)
 - [The grid](#the-grid)
 - [Pan, tilt, zoom and presets](#pan-tilt-zoom-and-presets)
@@ -228,31 +230,129 @@ The camera list no longer shows bridge rows under the cameras.
 
 ## Peeper account and sync
 
-> **Preview.** This version has the screens and the flow, but no sync service is connected
-> yet. **Settings > Accounts & bridges > Peeper account** says "Sign-in is not available in
-> this version", and everything stays on this PC. The steps below describe how it will work
-> once a service is switched on.
+> **Local mode is the default.** You do not need an account to use Peeper. Without one, Peeper
+> runs in **Local mode**: every feature works, and everything stays on this PC. Sign-in works only
+> in a build that was set up with a sync service; in other builds, **Settings > Accounts &
+> bridges > Peeper account** shows "Local mode" and no sign-in button. This version sets up your
+> keys; your cameras and settings do not sync yet (see [Sign in and sync](#sign-in-and-sync)).
 
-Signing in to your Peeper account is the only step. After it, your cameras and settings come
-down to this PC by themselves. There is no "sync" button to press and nothing to set up first.
+An account is optional. If you want one, signing in is the only step you must take. There is no
+password to make and no passphrase: you sign in with Google, and Peeper makes the encryption keys
+and keeps them in the Windows secret store.
 
-1. Open **Settings > Accounts & bridges**. In **Peeper account**, type your **E-mail** and
-   **Password** and click **Sign in** (or press Enter).
-2. The first sync starts at once. When it ends, the group lists what came down: how many
-   cameras, cloud accounts and settings.
-3. From then on Peeper syncs when it starts, with no click.
+### Local mode (no account)
 
-The state shows as a coloured dot and a word: **Signing in…**, **Syncing…**, **Up to date** or
-**Sync failed**. A small dot next to the app name in the title bar shows the same while you are
-signed in; hover it to read the state.
+Local mode is how Peeper works until you sign in, and how it works again after you sign out. It is
+the default and it has every feature: cameras, grid, PTZ, recording, alarms, areas and settings.
+Nothing is lost by staying in it.
 
-- **Sync now** is there for when you do not want to wait. You never need it.
-- If a sync fails, a notice says why (wrong e-mail or password, no connection, or the data
-  could not be unlocked on this PC) and **Try again** takes the place of **Sync now**.
-- **Sign out** forgets the account on this PC. Your cameras and settings stay as they are.
+- **No traffic.** In Local mode Peeper sends nothing to the sync service. With no saved session it
+  does not even contact it at start.
+- **See it.** **Settings > Accounts & bridges > Peeper account** says "Local mode", and the title-bar
+  status reads "Local mode". **Sign in with Google** is a quiet option below it, in builds that
+  have a sync service.
+- **Turn off cloud sync completely.** While you are signed out, this switch makes Local mode
+  permanent on this PC. The sign-in button disappears, Peeper never calls the sync service, and at
+  start it does not try to restore an old session. Turn the switch off again to bring sign-in
+  back; a session saved before is restored then. The switch is not offered while you are signed
+  in: sign out first. It is off by default.
+- **Sign out.** **Sign out** asks you to confirm. Your cameras and settings stay as they are. The
+  box **Also forget sync data on this device** is not ticked by default; tick it to also delete the
+  device id and the sync keys that Peeper saved on this PC. Choose **Cancel** and nothing changes.
+  Signing out without the box keeps the keys, so signing in again on this PC needs no new approval.
+- **Forget sync data while signed out.** In Local mode, **Forget sync data on this device**
+  deletes the sync keys and device id that Peeper saved on this PC, for example after a sign-out
+  without the box. It asks you to confirm, works with cloud sync turned off, and sends nothing.
+- **Phones.** The Android and iOS apps have no account and no sync. They are always in Local mode.
 
-The whole page works from the keyboard: Tab moves between the fields and buttons, and a screen
-reader reads the state when it changes.
+### Sign in and sync
+
+After this section you are signed in, your keys are ready, and you know what Peeper does and does
+not sync today.
+
+1. Open **Settings > Accounts & bridges**. In **Peeper account**, click **Sign in with Google**.
+   The hint under the button says "Opens your browser. Peeper never sees your Google password."
+2. Your browser opens on a Google page. Choose your Google account and allow access to your name
+   and e-mail address. Peeper asks for nothing else.
+3. The browser shows a page that says you can close the tab. Close it and come back to Peeper.
+   While you wait, Peeper says "Finish signing in in your browser, then come back here." Click
+   **Cancel sign-in** to stop. Peeper also stops waiting by itself after 3 minutes.
+4. Peeper shows **Signed in as** your e-mail address, and gets the keys ready (see
+   [Keys and devices](#keys-and-devices)). On your first device this shows a recovery code once; on
+   a new PC it asks you to approve it from a device you already use.
+5. Under **Stored in your account**, Peeper shows how many cameras, cloud accounts and settings
+   your account already holds.
+6. From then on Peeper signs you in again when it starts, with no click.
+
+**What works today: keys only.** Once the keys are ready, the group says "Connected. Keys are
+set up; cameras and settings don't sync yet." **Sync now** checks the connection and the keys. It
+does not copy cameras or settings between your PCs yet; that comes in a later version. Until then,
+add your cameras on each PC.
+
+Click **Sign out** to return to [Local mode](#local-mode-no-account). Peeper asks you to confirm.
+Your cameras and settings stay as they are. Signing out also ends the session at the sync
+service, if there is a connection. Tick **Also forget sync data on this device** to delete the
+saved sync keys and device id on this PC as well.
+
+Your account has a storage limit. When it is full, a new PC cannot join it: approving the new PC
+is refused until you make room, by removing a device you no longer use.
+
+If something goes wrong:
+
+- **There is no sign-in button; Peeper says "Local mode".** Either this build has no sync service
+  (install a build from the project releases that has one), or **Turn off cloud sync completely**
+  is on (turn it off in the same group).
+- **The browser page says the sign-in failed, or nothing happens.** Click **Cancel sign-in** and try
+  again. Check that your PC can open the sign-in page in the browser.
+- **Peeper signed you out after a while.** The sync service refused to renew your session, for
+  example because you removed Peeper's access in your Google account. Sign in again.
+- **Peeper says there is no connection.** The service is unreachable or paused. Your cameras and
+  settings keep working from this PC.
+
+The state shows as an icon and a word: **Signing in…**, **Syncing…**, **Up to date**,
+**Needs your attention** or **Sync failed**. A small icon next to the app name in the title bar
+shows the same while you are signed in, with a different shape for each state; hover it to read
+the state.
+
+- If a sync fails, a notice says why (no connection, or the data could not be unlocked on this PC)
+  and **Try again** takes the place of **Sync now**.
+
+The whole page works from the keyboard: Tab moves between the buttons, and a screen reader reads
+the state when it changes and reads errors at once.
+
+### What syncs
+
+Once camera and settings sync ships, it covers your camera list, names, areas, layouts,
+settings and schedules. Today only the keys are set up. **Camera passwords,
+verification codes and cloud sign-ins do not sync.** Enter them again on each device; the
+**Devices that sync** list says so too. They give direct access to your cameras, so they stay on
+the device where you typed them.
+
+### Keys and devices
+
+Everything that syncs is encrypted on your device. Only your own devices hold the key.
+
+- **First device: the recovery code.** When you sign in for the first time, Peeper shows
+  **Your recovery code** once. Write it down or keep it in a password manager (**Copy** puts it
+  on the clipboard), then click **I saved it**. The first sync waits for this click. If you
+  close Peeper before it, the code is gone; make a new one later with **New recovery code**.
+- **A new PC: approve it.** Sign in on the new PC. It shows **Approve this PC on another
+  device** and a code such as `ABCD-EFGH`. On a device that is already signed in, open
+  **Settings > Accounts & bridges**: the request says "<name> wants to sync" with a code. Click
+  **Approve** only if the codes match, else **Deny**. Then click **Check again** on the new PC.
+- **No other device left: use the recovery code.** On the new PC, type it under **No other
+  device? Use your recovery code** and click **Unlock**.
+- **Remove a device.** In **Devices that sync**, click **Remove** next to it and confirm. It
+  stops syncing and has to be approved again to come back. Peeper changes the key at the same
+  time. The device you are on, if it is the only one, cannot be removed; sign out instead.
+- **New recovery code.** Lost the code? Click **New recovery code** and confirm. Peeper shows the
+  new code once, and the old one stops working.
+- **Sign out** removes this PC's copy of the key. If the PC is still in the device list, signing
+  in again brings it back without a new approval. To shut a PC out for good, remove it from
+  another device.
+
+If you lose every device and the recovery code, the synced copy cannot be opened by anyone,
+including us. The cameras and settings on each PC stay as they are.
 
 ## Import from EZVIZ Studio
 
@@ -290,14 +390,16 @@ The main window shows your cameras as tiles.
   (see [Providers in the rail](#providers-in-the-rail)).
 - **List or cards.** Two buttons in the list header, **List view** and **Card view**, switch
   how the list shows each camera. See [List and card view](#list-and-card-view).
-- **Camera areas and groups.** Once you create areas in **Settings > Areas**, the camera list
-  (in both **List view** and **Card view**) groups cameras by area: unassigned cameras appear first,
-  then each area in your chosen order with its camera count after the name. Click an area header
-  (or press `Enter` or `Space` on it) to fold or open it; renaming an area keeps its folded state,
-  and searching opens every matching area. Right-click a camera row or card (or press `Shift+F10`)
-  for **Move to area** (pick any area, or **Remove from area**). When you have not created any
-  areas yet, the older **Set group…** menu and per-camera groups keep working as before. Point at
-  a camera to see whether it is a LAN or cloud camera.
+- **Camera areas and 2D area map.** An **Area map** button sits at the top of the camera list at
+  all times (even before you create any areas) and opens the
+  [2D area sketch map](#2d-area-sketch-map). Once you create areas in **Settings > Areas** or on
+  the map, the camera list (in both **List view** and **Card view**) groups cameras by area:
+  unassigned cameras appear first, then each area in your chosen order with its camera count after
+  the name. Click an area header (or press `Enter` or `Space` on it) to fold or open it; renaming
+  an area keeps its folded state, and searching opens every matching area. Right-click a camera row
+  or card (or press `Shift+F10`) for **Move to area** (pick any area, or **Remove from area**).
+  When you have not created any areas yet, the older **Set group…** menu and per-camera groups keep
+  working as before. Point at a camera to see whether it is a LAN or cloud camera.
 - **Header buttons.** Right of the layout switch are three buttons:
   - the **Eco** leaf turns [Eco mode](#eco-mode) on or off (outlined when off, filled when on;
     `Ctrl+E` does the same);
@@ -406,11 +508,15 @@ available the tile says **PTZ unavailable**.
 
 ### Presets
 
-Open **Presets** to see a two-column grid of saved positions, each with a preview thumbnail and a name (**Position {n}**, or **No presets** when none are saved yet).
+Open **Presets** to view your camera's saved positions (**Position {n}**, or **No presets** when none are saved yet). Three view buttons in the picker header switch how positions are shown — **Preset cards** (default), **Preset list**, and **Preset table** — and Peeper remembers your choice across restarts (saved in `config.toml` as `[ui] preset_view_mode = "cards" | "list" | "table"`):
 
+- **Preset cards:** a two-column grid of saved positions, each with a preview thumbnail and name.
+- **Preset list:** compact single-line rows showing the position number, name (long names shorten with an ellipsis and show in full on hover), an explicit **Go to position** button, and **Rename** / **Delete position** buttons.
+- **Preset table:** five structured columns — **#**, **Name**, **Source** (**Camera**, **Cloud** for bridge or EZVIZ cloud-borrowed names, **Peeper** for local-only names, or **Default**), **Schedule** (active run times or **Paused** when scheduled), and **Actions** (**Go to position**, **Rename**, **Delete position**). Narrow popups scroll the table horizontally so every column stays readable.
+- **Keyboard:** use `Arrow` keys (`Home` / `End` jump to the first or last position) to move between positions without panning the camera, and press `Enter` to move the camera to the focused position.
 - **Save position** stores where the camera points now (with an optional name) and captures a preview thumbnail from the live video.
-- Click a preset card to move the camera there. After the camera arrives and settles, Peeper refreshes that preset's preview thumbnail automatically from the live stream — no cloud calls are made.
-- Click the **Rename** (pencil) button on a card to edit its name inline (`Enter` or the check button saves; `Esc` or the cross button cancels editing without closing the preset picker). Names supplied by the camera or bridge are shown first; a name saved only in Peeper is a fallback when the provider has no name. Imou cameras also get the new name in the Imou cloud, unless two positions share a name (the cloud cannot tell them apart, so Peeper refuses and says so). EZVIZ cameras show only names saved in Peeper: the EZVIZ H8c does not report its EZVIZ app names over the local network, and reading them from the EZVIZ cloud is still switched off while it is checked. ONVIF rename is unsupported because it could change the saved camera position. ONVIF cameras do receive the name when you save a new position.
+- Click a preset card, row, name cell, or **Go to position** button to move the camera there. After the camera arrives and settles, Peeper refreshes that preset's preview thumbnail automatically from the live stream — no cloud calls are made.
+- Click the **Rename** (pencil) button on a card to edit its name inline (`Enter` or the check button saves; `Esc` or the cross button cancels editing without closing the preset picker). Names supplied by the camera or bridge are shown first; a name saved only in Peeper is a fallback when the provider has no name. Imou cameras also get the new name in the Imou cloud, unless two positions share a name (the cloud cannot tell them apart, so Peeper refuses and says so). EZVIZ cameras added on the local network show the names from the EZVIZ app when the same camera is also in an added EZVIZ account: the camera itself reports no names, so Peeper reads the list from the EZVIZ cloud (read only, at most every 10 minutes) and keeps a name saved in Peeper only for positions the EZVIZ app has not named. Renaming in Peeper does not change the name in the EZVIZ app. Names are matched by position number (the camera's number = the EZVIZ app's number); this was checked on one camera model only. If a name sits on the wrong position, rename the positions in the EZVIZ app: a name from the EZVIZ app is shown before a name saved in Peeper. ONVIF rename is unsupported because it could change the saved camera position. ONVIF cameras do receive the name when you save a new position.
 - Click **Delete position** (trash) to remove a preset along with its cached thumbnail.
 - For LAN cameras that report PTZ position, Peeper updates the active preset area when the camera is moved from another app. On those cameras, a large scene change that Peeper did not cause clears the area until the next position check recognizes a preset. Scene changes within 30 seconds of Peeper's own preset move are ignored, and on cameras whose position is not read the area is never cleared this way.
 
@@ -425,11 +531,11 @@ preset `#1`, `17:00` to preset `#3`).
   choose which days of the week it applies to (defaults to every day), and toggle each row on
   or off.
 - The **Preset** button shows the preset's number and name (for example, `#3 Door`). Click it,
-  or focus it and press Enter, to open the same grid of preset cards, names and preview
-  pictures as the tile's **Presets** panel, then pick a card. A preset without a name shows as
-  **Position N**. The schedule stores the preset's number, so renaming a preset later does not
-  change which position runs. For a linked camera, the picker lists the presets of the camera
-  that moves.
+  or focus it and press Enter, to open the same **Presets** picker (with the shared **Cards / List /
+  Table** view toggle) as the tile's **Presets** panel, then pick a position. A preset without a
+  name shows as **Position N**. The schedule stores the preset's number, so renaming a preset later
+  does not change which position runs. For a linked camera, the picker lists the presets of the
+  camera that moves.
 - If a row's preset was deleted on the camera, the button reads **#N Missing preset** with a
   red outline and a hint, and **Run now** is off. The row keeps its number until you pick
   another preset.
@@ -721,6 +827,8 @@ cloud, or for local detection the frame that was analysed. Peeper keeps these pi
 your PC in the `toast-cache` folder of the data folder, at most 300 of them and none older
 than 7 days. With no picture you get the text toast.
 
+Clicking a toast brings Peeper forward and opens that event, as a click on its card in the notification panel does: the recording at the event time (starting a few seconds before it) when the camera has playback, otherwise the event picture.
+
 Peeper never replays old events as toasts when it starts. An event is *old* when it
 happened before Peeper started; old events only fill the notification panel. While it runs,
 Peeper writes the time to the file `notify-seen` every 10 seconds and when it closes. Old
@@ -929,6 +1037,22 @@ app is open. EZVIZ cloud live video is not on the phone; use the camera's LAN ad
 video. A LAN camera that answers RTSP but not ONVIF plays when you enter its RTSP path, and a
 camera without a password plays when the password is left empty. How to build, install and re-sign them is in [mobile.md](mobile.md).
 
+The phone apps show how they decode video in **Settings**:
+
+- **Android** has a choice: **Auto**, **Hardware** or **Software**. **Auto** and **Hardware** use
+  the phone's video chip when it has one for the stream. **Software** uses a software decoder,
+  which works on every phone but uses more battery. If the decoder you chose cannot open, Peeper
+  plays with the other kind and says why. The line under the choice shows the decoder in use,
+  and changing the choice restarts the picture you are watching.
+- **iPhone and iPad** show the row read-only. iOS picks the decoder itself (VideoToolbox), so
+  there is nothing to choose.
+
+To zoom a camera on the phone, pinch the picture. Drag to move around and double-tap to zoom
+back out. On Android, while the picture is zoomed in, a **Sharp** chip shows that Peeper sharpens
+it; tap the chip to turn the extra sharpening off or on. The same choice is in **Settings > Sharper
+zoom**. The sharpening needs Android 13 or later. iOS does not sharpen the zoomed picture, so it
+has no chip or setting.
+
 ## Settings
 
 Open **Settings** from the toolbar. The left sidebar lists the tabs in this order:
@@ -943,9 +1067,9 @@ selected tab shows grouped cards and toggles on the right.
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
-| **Accounts & bridges** | **Peeper account** | Sign in once and your cameras and settings sync by themselves. Not available in this version. See [Peeper account and sync](#peeper-account-and-sync). |
+| **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it sets up your account keys, but cameras and settings do not sync yet. **Turn off cloud sync completely** keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
-| **Areas** | **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard). Create, rename or delete areas, assign and reorder cameras, or accept/ignore suggestions built from camera names. Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
+| **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
 | **Notifications** | See [Notifications](#notifications). | |
@@ -963,10 +1087,44 @@ selected tab shows grouped cards and toggles on the right.
 | | **Let AI agents control Peeper** | Off by default; needs the switch above. Lets an AI app change things in Peeper. |
 | | **Connect an AI app** | Ready-to-copy setup for Claude Code, Codex, Cursor, VS Code, Gemini CLI and Orca, and **Install in Claude Desktop**. For Orca, paste the setup with its `Authorization` header; the URL alone does not work. See [Peeper and AI agents](mcp.md). |
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
-| | **Decoding** | **Auto** or **CPU**. "Auto prefers GPU; switch to CPU if video glitches." |
+| | **Decoding** | **Auto** (default), **GPU** or **CPU**; see [Decoding](#decoding). Changing it restarts the live pictures. |
+| | **Decoding GPU** | Shown only when the PC has two or more graphics cards, and hidden in CPU mode. **System default** (default) or a card by name. See [Decoding](#decoding). |
 | | **Log level** | **Default**, or a level. "Applies after restart." |
 | | **Sharper zoom** | **Auto** (default) or **Off**. "Sharpens a zoomed-in camera. Off uses the plain picture and the least CPU." See [Sharper zoom](#sharper-zoom). |
 | | **Data folder** | Shows where Peeper keeps its data. |
+
+### 2D area sketch map
+
+Open the 2D sketch map at any time from the **Area map** button at the top of the camera sidebar
+(always visible, even before you create any areas), or from **Settings > Areas > Open 2D map**.
+
+- **Before you have areas:** When no areas exist yet, the map opens a getting-started screen that
+  explains areas and offers **Create area** (plus **Add camera** when no cameras exist yet). Any
+  local suggested areas appear above with **Accept** and **Ignore** buttons — nothing is applied
+  until you choose.
+- **Areas and cameras:** Each area appears as a labelled rounded region with its cameras placed
+  automatically inside it. Unassigned cameras sit in a quiet **Unassigned** strip at the bottom.
+- **Suggestions:** When Peeper spots unassigned cameras that share a saved group, place words in
+  their names, the same local network, or the same cloud account, a suggestion strip offers to
+  **Accept** or **Ignore** each group. Nothing is applied until you accept, and Peeper never calls
+  the cloud or compares camera images to build suggestions.
+- **Open a camera:** Click any camera marker on the map (or focus it and press `Enter` or `Space`)
+  to leave the map and open that camera in focus view.
+- **Arrange with the mouse:** Drag a camera marker to reposition it inside its area, drop it into
+  another area to move it there, or drop it outside all areas to unassign it. Drag an area's title
+  bar to move the area (its cameras move with it), drag the bottom-right corner handle to resize
+  the area, and click the pencil icon (or double-click the title) to rename an area inline.
+- **Arrange with the keyboard:** Focus a camera marker and press the `Arrow` keys (`Shift+Arrow`
+  for small steps, `Ctrl+Arrow` for larger jumps across areas) to move it (arrow moves stop at the
+  area edge and never silently unassign a camera), or `Enter` to open it. Focus an area region and
+  use `Arrow` keys to move it, `Shift+Arrow` to resize it, or `Enter`, `Space`, or `F2` to rename it
+  inline (`Enter` saves, `Esc` cancels without closing the map).
+- **Persistence and reset:** Area sizes and camera positions are saved automatically in
+  `config.toml` (schema v2; if you ever open a v2 config with an older Peeper build, that older
+  build loads your cameras best-effort and opens the file read-only without overwriting it). Click
+  **Auto-arrange** to return all areas and cameras to the automatic layout. Click **Back to grid**
+  (or the **Grid** rail button, or press `Esc`, which returns focus to **Area map** in the sidebar)
+  to return to the camera grid.
 
 ### Sharper zoom
 
@@ -986,6 +1144,13 @@ Recordings and snapshots always keep the whole picture.
 
 An unzoomed tile costs nothing extra. Choose **Off** to use the plain picture and the least
 CPU.
+
+A zoomed tile shows its zoom level at the top right. Under it, a **Sharp** chip says Sharper
+zoom is working on that tile. If the sharpening filter cannot run on your graphics card, the
+chip says **Sharp: decode only** (only the zoomed decode helps) or **Sharp unavailable** (Local
+detection is on, so nothing sharpens). Click the chip to turn Sharper zoom off. To turn it back
+on, right-click the zoom level and tick **Sharper zoom**, or use **Settings > Advanced**. Click
+the zoom level, or choose **Reset zoom** in its right-click menu, to zoom back out.
 
 A folder you enter or pick must be a full path such as `E:\Peeper`. Peeper rejects relative
 paths ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").
@@ -1014,12 +1179,46 @@ shows a full serial, ID or IP address in these lists.
 This applies to **Notify for cameras** in **Settings > Notifications**, **Settings > Areas**, and to the camera list in
 **Preset schedule**.
 
+### Decoding
+
+**Settings > Advanced > Decoding** chooses which part of the PC turns the camera stream into a
+picture.
+
+- **Auto** (default) uses the graphics card (GPU) when it can decode the stream, and the CPU
+  otherwise. It switches without a warning.
+- **GPU** always tries the graphics card. If the card cannot decode a stream (for example the
+  codec is not supported, or the driver fails), that camera plays on the CPU so you still see
+  video, and the status line says why in a warning colour. Peeper tries the card again the next
+  time the stream opens, for example after a reconnect.
+- **CPU** never uses the graphics card. Use it if video glitches or the colours are wrong.
+
+**Decoding GPU** appears only when the PC has two or more graphics cards, and it is hidden when
+**Decoding** is **CPU**. **System default** (the default) lets Peeper pick the first graphics
+card, as before. Pick a card by name to use it instead. The choice is kept across restarts. If
+that card is not there any more (for example you removed it), Peeper uses the default card and
+the line says "Chosen GPU not found".
+
+The line under the setting starts with "Now:" and shows what is really in use, for example
+"Now: GPU (NVIDIA GeForce RTX 3060) on all 4 cameras". When some cameras are on the CPU it says
+how many and why, for example "Now: GPU (...) on 3 of 4 cameras; 1 on CPU: H.265 Main 10 not
+supported by this GPU". Press `F3` over the grid to see the decoder of each tile in its debug
+overlay: the card name when it uses the GPU, or **CPU** and the reason.
+
+Changing **Decoding** or **Decoding GPU** restarts the live pictures so the change applies at
+once. A camera that is recording or talking keeps its decoder until its picture opens again,
+so the recording is not cut.
+
 ## About and updates
 
-**Settings > Start-up and updates > About Peeper...** shows the logo, the version, who made Peeper (Le Thuc Thanh Tu,
-with email, website and GitHub links that open in your browser), the licence
-(MIT OR Apache-2.0) and the third-party notices (`THIRD_PARTY_NOTICES.md`, next to
-`peeper.exe`).
+Open **About Peeper** from the **About** button at the bottom of the navigation rail or from
+**Settings > Start-up and updates > About Peeper...**. It shows the logo, app name, version,
+licence (`MIT OR Apache-2.0`), and a **Copy version info** button that copies the app version,
+OS/architecture and build type (with no personal data or file paths) for bug reports.
+
+Under **Project** and **Policies and licences**, Peeper links to its official GitHub pages
+(**Repository**, **Documentation**, **Release notes**, **Report a bug**, **Request a feature**,
+**Security policy**, **Privacy**, and **Licence** — opened over HTTPS only in your browser) and
+**Third-party licences** (opens `THIRD_PARTY_NOTICES.md`, next to `peeper.exe`).
 
 **Check for updates** asks GitHub for the newest release of Peeper. When **Check for updates
 automatically** is on, Peeper also checks when it starts and every 6 hours; that automatic check
@@ -1029,8 +1228,9 @@ When an automatic check finds a newer version and **Download updates in the back
 Peeper downloads the installer into `<data folder>\updates` without asking. It does not do this
 in [Eco mode](#eco-mode) or on a metered connection (a phone hotspot or a data plan); then it
 shows a notice and you download it from the update dialog. An interrupted download carries on
-where it stopped. Before Peeper keeps the file it checks the SHA-256 published with the release
-and that the file is a Peeper installer; anything else is deleted.
+where it stopped. Before Peeper keeps the file it checks the SHA-256 published with the release,
+that the file is a Peeper installer, and its signature (see
+[The signature check](#the-signature-check)); anything else is deleted.
 
 When the download is ready, a notice, a dot on the **About** button and a Windows notification
 say **Peeper X.Y.Z is ready to install**. Click any of them to open the update dialog: it shows
@@ -1048,6 +1248,44 @@ choices.
 
 A developer build (one built from the source code) never installs updates by itself. Its update
 dialog says so and has a **Download** link to the release page instead.
+
+### The signature check
+
+Once the maintainer's key is in place, every Peeper release is signed by its maker with a minisign
+key. Peeper then has the matching public key built in, and it installs an update only when the installer's signature (the `.minisig` file
+of the release) verifies with that key and names that exact installer. The SHA-256 is checked as
+well, but it only shows that the download is whole; the signature shows that the file comes from
+the maker of Peeper and not from someone who got into the download page. Until the key is in
+place, Peeper has no key built in and installs no update by itself: the update dialog says so and
+links the release page.
+
+When the check fails, Peeper installs nothing, deletes the file and says why in the update
+dialog, with an **Open the release page** link:
+
+- **This release has no signature, so it was not installed.** The release has no `.minisig` file.
+- **The installer's signature is not valid, so it was deleted and not installed.** The signature
+  is damaged, was made with another key, is for another file, or the installer was changed.
+- **This build cannot check release signatures, so it does not install updates.** This copy of
+  Peeper has no release key built in (a build made before the key was set).
+
+**Open the release page** opens the release on GitHub in your browser, so you can download the
+installer yourself. Check it first, as below, before you run it. If the signature of an official
+release is reported as not valid, do not install it by hand either; report it as described in
+`SECURITY.md`.
+
+To check a download by hand, install [minisign](https://jedisct1.github.io/minisign/), put the
+installer and its `.minisig` file in one folder and run:
+
+```
+minisign -Vm Peeper-<version>-x64.msi -P RWTZj7ck4moMkVp5vfICFI8mbvaEfrBzpPVbGx6gXHXmI7yLdnHFbB/H
+```
+
+The key after `-P` is the owner's public key. Compare it with the one printed in `SECURITY.md` in the
+Peeper repository on GitHub before you trust it. minisign must say `Signature and comment signature verified`, and the trusted
+comment it prints must contain `file:Peeper-<version>-x64.msi`, the name of your file. The
+`.sha256` file is not a proof of origin: it is on the same page as the installer.
+
+### Results of a manual check
 
 The results of a manual check:
 
@@ -1111,7 +1349,9 @@ use the per-user MSI default or set `CAMDECK_HOME`.
 
 ### Video glitches or colours are wrong
 
-Open **Settings > Advanced** and switch **Decoding** to **CPU**.
+Open **Settings > Advanced** and switch **Decoding** to **CPU**. If you have more than one graphics
+card, you can first try another card with **Decoding GPU**. The line under **Decoding** says what
+Peeper is using now and, when a camera is on the CPU, why. See [Decoding](#decoding).
 
 ### "FFmpeg missing"
 

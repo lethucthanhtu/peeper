@@ -3148,6 +3148,11 @@ struct SyncUi {
 
 /// The Accounts page of Settings. Messages the page sends are applied to the state, like the app
 /// does, and their names kept for the test to read.
+/// The alert whose text is `words` (not the text run inside it).
+fn alert<'a, S>(harness: &'a Harness<'_, S>, words: &'a str) -> egui_kittest::Node<'a> {
+    harness.get_by(move |n| n.role() == Role::Alert && n.value().as_deref() == Some(words))
+}
+
 fn sync_harness(
     state: AppState,
     dir: &Path,
@@ -3199,63 +3204,113 @@ fn sync_state(dir: &Path, available: bool) -> AppState {
 }
 
 #[test]
-fn the_sign_in_form_is_labelled_and_signing_in_syncs_by_itself() {
+fn google_sign_in_is_a_keyboard_button_and_signing_in_can_be_cancelled() {
     use camdeck_app::sync_flow::{Account, Preview, SyncStatus};
 
-    let _restore = setup_english_dark();
-    let home = tempfile::tempdir().expect("tempdir");
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime");
-    let mut harness = sync_harness(sync_state(home.path(), true), home.path(), &rt);
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let _restore = setup_english_dark();
+        theme::set_mode(mode);
+        let home = tempfile::tempdir().expect("tempdir");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let mut harness = sync_harness(sync_state(home.path(), true), home.path(), &rt);
+        harness.check_accessibility();
 
-    let email = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::SyncEmail));
-    email.focus();
-    email.set_text_value_accesskit("a@b.c");
-    harness.run();
-    let password = harness.get_by_label(i18n::t(Key::SyncPassword));
-    password.focus();
-    password.set_text_value_accesskit("pw");
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn))
-        .click();
-    harness.run();
-    assert!(
-        harness
-            .state()
-            .sent
-            .iter()
-            .any(|m| m.starts_with("SyncSignIn") && m.contains("a@b.c") && !m.contains("pw")),
-        "Sign in sends the e-mail and never prints the password: {:?}",
-        harness.state().sent
-    );
-    assert_eq!(harness.state().state.sync.status, SyncStatus::SigningIn);
+        // Keyboard only: focus the Google button and press Enter.
+        let button = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
+        button.focus();
+        harness.run();
+        harness.key_press(EguiKey::Enter);
+        harness.run();
+        assert!(
+            harness.state().sent.iter().any(|m| m == "SyncSignIn"),
+            "Enter on the Google button starts the sign-in: {:?}",
+            harness.state().sent
+        );
+        assert_eq!(harness.state().state.sync.status, SyncStatus::SigningIn);
 
-    // The service answers: the account is set and the first sync starts without another click.
-    let fx = update(
-        &mut harness.state_mut().state,
-        Msg::SyncSignedIn(Ok((
-            Account {
+        // While the browser is open the page says so and offers a way out.
+        let _ = harness.get_by_label(i18n::t(Key::SyncWaitingForBrowser));
+        let cancel = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncCancelSignIn));
+        cancel.focus();
+        harness.run();
+        harness.key_press(EguiKey::Enter);
+        harness.run();
+        assert!(
+            harness.state().sent.iter().any(|m| m == "SyncCancelSignIn"),
+            "Enter on Cancel stops the wait: {:?}",
+            harness.state().sent
+        );
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle))
+                .is_none(),
+            "no second sign-in while one waits"
+        );
+
+        // The service answers: the account is set and the first sync starts without another click.
+        let fx = update(
+            &mut harness.state_mut().state,
+            Msg::SyncSignedIn(Ok((
+                Account {
+                    email: "a@b.c".into(),
+                },
+                Preview {
+                    cameras: 2,
+                    accounts: 1,
+                    preferences: 6,
+                },
+            ))),
+        );
+        assert_eq!(fx.len(), 1, "the first sync starts by itself");
+        harness.run();
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle))
+                .is_none(),
+            "the button is gone once signed in"
+        );
+        let _ = harness.get_by_label(&i18n::sync_preview_counts(2, 1, 6));
+    }
+}
+
+#[test]
+fn a_keys_only_sync_says_honestly_that_cameras_do_not_sync_yet() {
+    use camdeck_app::sync_flow::{Account, KeyOutcome, SyncReport};
+
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let _restore = setup_english_dark();
+        theme::set_mode(mode);
+        let home = tempfile::tempdir().expect("tempdir");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let mut state = sync_state(home.path(), true);
+        state.sync.restored(
+            true,
+            Some(Account {
                 email: "a@b.c".into(),
-            },
-            Preview {
-                cameras: 2,
-                accounts: 1,
-                preferences: 6,
-            },
-        ))),
-    );
-    assert_eq!(fx.len(), 1, "the first sync starts by itself");
-    harness.run();
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn))
-            .is_none(),
-        "the form is gone once signed in"
-    );
-    let _ = harness.get_by_label(&i18n::sync_preview_counts(2, 1, 6));
+            }),
+        );
+        state.sync.keys_ready(Ok(KeyOutcome::Ready));
+        state.sync.finished(Ok(SyncReport::KeysOnly));
+        let harness = sync_harness(state, home.path(), &rt);
+        harness.check_accessibility();
+        let _ = harness.get_by_label(&i18n::sync_signed_in_as("a@b.c"));
+        let status = harness.get_by_label(i18n::t(Key::SyncStatusKeysOnly));
+        assert_eq!(status.accesskit_node().live(), Live::Polite);
+        assert!(
+            harness
+                .query_by_label(i18n::t(Key::SyncStatusUpToDate))
+                .is_none(),
+            "a keys-only sync never reads as up to date"
+        );
+        let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut));
+        let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncNow));
+    }
 }
 
 #[test]
@@ -3320,15 +3375,112 @@ fn sign_out_returns_to_the_form_and_the_page_has_no_sign_in_without_a_service() 
         .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
         .click();
     harness.run();
+    // Signing out asks first; nothing is sent until the question is answered.
+    assert!(
+        harness.state().sent.is_empty(),
+        "{:?}",
+        harness.state().sent
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncSignOutAsk));
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
     assert_eq!(harness.state().state.sync.status, SyncStatus::SignedOut);
-    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn));
+    // The service is asked once, without forgetting the sync data.
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.contains("SyncSignOut") && m.contains("false")),
+        "{:?}",
+        harness.state().sent
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncLocalMode));
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
 
     let off = sync_harness(sync_state(home.path(), false), home.path(), &rt);
     assert!(
-        off.query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignIn))
+        off.query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle))
             .is_none()
     );
-    let _ = off.get_by_label(i18n::t(Key::SyncUnavailableHint));
+    let _ = off.get_by_label(i18n::t(Key::SyncLocalMode));
+}
+
+#[test]
+fn a_failed_sign_in_is_an_assertive_alert() {
+    use camdeck_app::sync_flow::{SyncError, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut state = sync_state(home.path(), true);
+    state.sync.status = SyncStatus::Failed(SyncError::BadCredentials);
+    let harness = sync_harness(state, home.path(), &rt);
+
+    let error = alert(&harness, i18n::t(Key::SyncErrorBadCredentials));
+    let node = error.accesskit_node();
+    assert_eq!(node.role(), Role::Alert, "the error is an alert");
+    assert_eq!(
+        node.live(),
+        Live::Assertive,
+        "a screen reader hears the error as soon as it appears"
+    );
+}
+
+#[test]
+fn the_title_bar_sync_state_reads_from_an_icon_and_a_status_not_only_a_colour() {
+    use camdeck_app::sync_flow::{Account, SyncError, SyncReport};
+    use camdeck_app::ui::{sync_settings, theme::size};
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, _) = state_with_camera(env.data_dir.root());
+    state.sync.available = true;
+    state.sync.restored(
+        true,
+        Some(Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    state
+        .sync
+        .keys_ready(Ok(camdeck_app::sync_flow::KeyOutcome::Ready));
+    state.sync.finished(Ok(SyncReport::Synced {
+        pulled: 1,
+        pushed: 0,
+    }));
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let (_, words) = harness.state().state.sync.indicator();
+    let tip = i18n::sync_indicator_tip(sync_settings::status_text(words));
+    let node = harness.get_by_label(&tip);
+    assert_eq!(node.accesskit_node().role(), Role::Status);
+    assert_eq!(node.accesskit_node().live(), Live::Polite);
+    assert!(
+        node.rect().center().y < size::TOOLBAR_H,
+        "the indicator is in the title bar"
+    );
+
+    // A failure changes the words a screen reader hears, and the icon's shape (tested per tone in
+    // sync_settings), not only the colour.
+    harness.state_mut().state.sync.begin_sync();
+    harness
+        .state_mut()
+        .state
+        .sync
+        .finished(Err(SyncError::Network));
+    harness.run();
+    let (_, failed) = harness.state().state.sync.indicator();
+    assert_ne!(failed, words);
+    let _ = harness.get_by_label(&i18n::sync_indicator_tip(sync_settings::status_text(
+        failed,
+    )));
 }
 
 // ---- w4-settings: copy button and regenerate confirm ----
@@ -4970,6 +5122,412 @@ fn preset_thumbnail_picker_inline_rename_and_actions_work_via_accesskit() {
     }
 }
 
+/// PTZ preset positions view modes (Cards / List / Table): segmented mode toggle persists in
+/// config, List and Table render with full AccessKit semantics (List/ListItem and
+/// Grid/Row/ColumnHeader/GridCell), cloud/camera source and schedule columns show accurately,
+/// untrusted names strip invisible chars, and ArrowDown + Enter dispatches Goto on a fake PTZ.
+#[test]
+fn preset_view_modes_persist_render_list_and_table_and_keyboard_goto_works() {
+    use camdeck_config::model::{
+        CameraPresetSchedule, PresetScheduleEntry, PresetViewMode, ScheduleTime, Weekday,
+    };
+
+    let _restore = setup_english_dark();
+    for (mode, accent) in [
+        (ThemeMode::Dark, AccentPref::Blue),
+        (ThemeMode::Light, AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let env = Env::new();
+        let (mut state, id) = one_up_state(env.data_dir.root());
+        // Include an untrusted preset name with invisible/bidi chars + a cloud-borrowed name +
+        // a scheduled preset so Table columns are exercised end to end.
+        let _ = update(
+            &mut state,
+            Msg::PresetsLoaded(
+                id.clone(),
+                vec![
+                    Preset {
+                        id: PresetId::new("1"),
+                        name: "Driveway\u{200B}\u{202E} Main Entrance Very Long Camera Label"
+                            .into(),
+                        position: None,
+                    },
+                    Preset {
+                        id: PresetId::new("2"),
+                        name: "Porch".into(),
+                        position: None,
+                    },
+                ],
+            ),
+        );
+        let _ = update(
+            &mut state,
+            Msg::PresetCloudNames(
+                id.clone(),
+                std::collections::HashSet::from([PresetId::new("2")]),
+            ),
+        );
+        let _ = update(
+            &mut state,
+            Msg::SavePresetSchedule {
+                device: id.clone(),
+                schedule: CameraPresetSchedule {
+                    enabled: true,
+                    entries: vec![PresetScheduleEntry {
+                        time: ScheduleTime::new(7, 0).expect("time"),
+                        days: vec![Weekday::Mon, Weekday::Wed],
+                        preset: 2,
+                        enabled: true,
+                    }],
+                },
+            },
+        );
+
+        let clean_first = "Driveway Main Entrance Very Long Camera Label";
+        let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+        harness.hover_at(egui::pos2(600.0, 360.0));
+        harness.run();
+
+        // Open preset picker: default mode is Cards.
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+            .click();
+        harness.run();
+        let cards_btn = i18n::t(Key::PtzPresetViewCards);
+        let list_btn = i18n::t(Key::PtzPresetViewList);
+        let table_btn = i18n::t(Key::PtzPresetViewTable);
+        assert_eq!(
+            harness
+                .get_by_role_and_label(Role::Button, cards_btn)
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+
+        // Toggle to List view and verify persistence + List/ListItem AccessKit + Go button.
+        harness.state_mut().msgs.clear();
+        harness
+            .get_by_role_and_label(Role::Button, list_btn)
+            .click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::SetPresetViewMode(PresetViewMode::List)))
+        );
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness.state().state.to_config().ui.preset_view_mode,
+            PresetViewMode::List
+        );
+        assert_eq!(
+            harness
+                .get_by_role_and_label(Role::Button, list_btn)
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+        let _ = harness.get_by_role_and_label(Role::List, i18n::ptz_preset());
+        let first_item = harness.get_by_role_and_label(Role::ListItem, clean_first);
+        assert!(
+            !first_item
+                .accesskit_node()
+                .label()
+                .unwrap_or_default()
+                .contains('\u{200B}'),
+            "invisible characters must be stripped from preset names"
+        );
+        let go_porch = i18n::ptz_preset_action_for(i18n::t(Key::PtzPresetGo), "Porch");
+        let go_rect = harness
+            .get_by_role_and_label(Role::Button, &go_porch)
+            .rect();
+        assert!(
+            go_rect.width() >= 28.0 && go_rect.height() >= 28.0,
+            "Go button hit target too small: {go_rect:?}"
+        );
+
+        // Keyboard navigation in List: focus first item, ArrowDown -> Porch, Enter -> Goto(2).
+        first_item.focus();
+        harness.run();
+        harness.state_mut().msgs.clear();
+        harness.key_press(EguiKey::ArrowDown);
+        harness.run();
+        assert!(
+            !harness
+                .state()
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::Ptz(_, PtzCmd::Move(_)))),
+            "ArrowDown inside preset list must not pan camera"
+        );
+        assert!(
+            harness
+                .get_by_role_and_label(Role::ListItem, "Porch")
+                .is_focused()
+        );
+        harness.key_press(EguiKey::Enter);
+        harness.run();
+        assert!(
+            harness.state().msgs.iter().any(|m| matches!(
+                m,
+                Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+            )),
+            "Enter in List view must dispatch Goto(2) ({mode:?}/{accent:?})"
+        );
+        apply_msgs(&mut harness);
+        harness.run();
+
+        // Reopen picker and toggle to Table view: Grid semantics, 5 headers, Source + Schedule.
+        harness
+            .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+            .click();
+        harness.run();
+        harness.state_mut().msgs.clear();
+        harness
+            .get_by_role_and_label(Role::Button, table_btn)
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness.state().state.to_config().ui.preset_view_mode,
+            PresetViewMode::Table
+        );
+        let _ = harness.get_by_role_and_label(Role::Grid, i18n::ptz_preset());
+        for col in [
+            Key::PtzPresetColIndex,
+            Key::PtzPresetColName,
+            Key::PtzPresetColSource,
+            Key::PtzPresetColSchedule,
+            Key::PtzPresetColActions,
+        ] {
+            let _ = harness.get_by_role_and_label(Role::ColumnHeader, i18n::t(col));
+        }
+        let _ = harness.get_by_role_and_label(Role::GridCell, i18n::t(Key::PtzPresetSourceCamera));
+        let _ = harness.get_by_role_and_label(Role::GridCell, i18n::t(Key::PtzPresetSourceCloud));
+        let _ = harness.get_by_role_and_label(Role::GridCell, "07:00");
+
+        // Keyboard navigation in Table: Name cell is a GridCell containing an actionable Button
+        // with Click action; focus first Button, ArrowDown -> Porch, Enter -> Goto(2).
+        let first_table_btn = harness.get_by_role_and_label(Role::Button, clean_first);
+        assert!(
+            first_table_btn
+                .accesskit_node()
+                .data()
+                .supports_action(egui::accesskit::Action::Click),
+            "table row go-to control must expose Click action"
+        );
+        assert_eq!(
+            first_table_btn.parent().map(|p| p.accesskit_node().role()),
+            Some(Role::GridCell),
+            "table row go-to Button must be inside a GridCell"
+        );
+        first_table_btn.focus();
+        harness.run();
+        harness.state_mut().msgs.clear();
+        harness.key_press(EguiKey::ArrowDown);
+        harness.run();
+        let porch_btn = harness.get_by_role_and_label(Role::Button, "Porch");
+        assert!(porch_btn.is_focused());
+        assert!(
+            porch_btn
+                .accesskit_node()
+                .data()
+                .supports_action(egui::accesskit::Action::Click)
+        );
+        harness.key_press(EguiKey::Enter);
+        harness.run();
+        assert!(
+            harness.state().msgs.iter().any(|m| matches!(
+                m,
+                Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+            )),
+            "Enter in Table view must dispatch Goto(2) ({mode:?}/{accent:?})"
+        );
+    }
+}
+
+/// Regression test for Cards mode keyboard navigation: arrow keys (Right/Left/Down/Up, Home/End)
+/// move focus between cards in the two-column grid without panning the camera, and Enter sends
+/// Goto to the focused preset via the fake PTZ tile.
+#[test]
+fn preset_cards_mode_keyboard_arrows_and_enter_goto_works() {
+    use camdeck_config::model::PresetViewMode;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, id) = one_up_state(env.data_dir.root());
+    assert_eq!(state.settings.preset_view_mode, PresetViewMode::Cards);
+    let _ = update(
+        &mut state,
+        Msg::PresetsLoaded(
+            id.clone(),
+            vec![
+                Preset {
+                    id: PresetId::new("1"),
+                    name: "Driveway".into(),
+                    position: None,
+                },
+                Preset {
+                    id: PresetId::new("2"),
+                    name: "Porch".into(),
+                    position: None,
+                },
+                Preset {
+                    id: PresetId::new("3"),
+                    name: "Backyard".into(),
+                    position: None,
+                },
+            ],
+        ),
+    );
+
+    let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+    harness.hover_at(egui::pos2(600.0, 360.0));
+    harness.run();
+
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::ptz_preset())
+        .click();
+    harness.run();
+
+    // Two-column Cards layout: row 0 = [Driveway, Porch], row 1 = [Backyard].
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Driveway")
+            .is_focused(),
+        "opening Cards picker should focus the first card"
+    );
+
+    harness.state_mut().msgs.clear();
+    for (key, expected) in [
+        (EguiKey::ArrowRight, "Porch"),
+        (EguiKey::ArrowLeft, "Driveway"),
+        (EguiKey::ArrowDown, "Backyard"),
+        (EguiKey::ArrowUp, "Driveway"),
+        (EguiKey::End, "Backyard"),
+        (EguiKey::Home, "Driveway"),
+        (EguiKey::ArrowRight, "Porch"),
+    ] {
+        harness.key_press(key);
+        harness.run();
+        assert!(
+            harness
+                .get_by_role_and_label(Role::Button, expected)
+                .is_focused(),
+            "after {key:?}, expected focus on {expected}"
+        );
+    }
+    assert!(
+        !harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::Ptz(_, PtzCmd::Move(_)))),
+        "arrow navigation in Cards mode must not pan the PTZ camera: {:?}",
+        harness.state().msgs
+    );
+
+    // Pressing Enter dispatches Goto for Porch (#2) and closes the popup.
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    assert!(
+        harness.state().msgs.iter().any(|m| matches!(
+            m,
+            Msg::Ptz(d, PtzCmd::Goto(p)) if d == &id && p == &PresetId::new("2")
+        )),
+        "Enter on focused card must emit Goto(2): {:?}",
+        harness.state().msgs
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Porch")
+            .is_none(),
+        "preset picker should close after Enter"
+    );
+}
+
+/// The preset schedule dialog shares the same persisted Cards / List / Table toggle and renders
+/// Table mode cleanly even inside a narrow schedule viewport.
+#[test]
+fn preset_schedule_picker_shares_view_mode_toggle_and_renders_table_narrow() {
+    use camdeck_config::model::PresetViewMode;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let (state, id) = state_with_camera(home.path());
+    let mut mem = ScheduleEditorState::default();
+    mem.load(id.clone(), &state.preset_schedule_for(&id));
+    mem.add_row();
+    mem.rows[0].preset = 1;
+
+    struct NarrowSchedHs {
+        state: AppState,
+        device: DeviceId,
+        mem: ScheduleEditorState,
+    }
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(520.0, 560.0))
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut NarrowSchedHs| {
+                let emitted = camdeck_app::ui::preset_schedule::show_body(
+                    ui,
+                    &hs.state,
+                    &hs.device,
+                    &mut hs.mem,
+                    Some((Weekday::Mon, 8 * 60)),
+                );
+                for m in emitted {
+                    let _ = update(&mut hs.state, m);
+                }
+            },
+            NarrowSchedHs {
+                state,
+                device: id,
+                mem,
+            },
+        );
+    harness.run_steps(2);
+
+    // Open the row's preset picker and switch to Table mode.
+    harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(Key::PresetSchedulePreset))
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::PtzPresetViewTable))
+        .click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.settings.preset_view_mode,
+        PresetViewMode::Table
+    );
+    let _ = harness.get_by_role_and_label(Role::Grid, i18n::ptz_preset());
+    let _ = harness.get_by_role_and_label(Role::ColumnHeader, i18n::t(Key::PtzPresetColSource));
+
+    // Picking Porch in Table mode (actionable Button inside GridCell) stores preset #2.
+    let porch_btn = harness.get_by_role_and_label(Role::Button, "Porch");
+    assert_eq!(
+        porch_btn.parent().map(|p| p.accesskit_node().role()),
+        Some(Role::GridCell)
+    );
+    assert!(
+        porch_btn
+            .accesskit_node()
+            .data()
+            .supports_action(egui::accesskit::Action::Click)
+    );
+    porch_btn.click();
+    harness.run();
+    assert_eq!(harness.state().mem.rows[0].preset, 2);
+}
+
 // =============================================================================================
 // Tile hover bar: one talk control, never under the PTZ pad (owner wave 6 item #2).
 // =============================================================================================
@@ -5563,11 +6121,13 @@ fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
                 id: "area:garden".into(),
                 name: "Garden".into(),
                 cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+                map_rect: None,
             },
             Area {
                 id: "area:front".into(),
                 name: "Front".into(),
                 cameras: vec![],
+                map_rect: None,
             },
         ];
         let mut harness = whole_window(&env, state);
@@ -5693,4 +6253,2298 @@ fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
             "Remove from area must unassign Porch in {mode:?}"
         );
     }
+}
+
+#[test]
+fn areas_page_ignoring_suggestions_restores_focus_across_remaining_and_last() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut cfg = Config::default();
+    for (id, name) in [
+        ("garden-1", "Garden 1"),
+        ("garden-2", "Garden 2"),
+        ("porch-1", "Porch 1"),
+        ("porch-2", "Porch 2"),
+    ] {
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::lan(id),
+            name,
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.0.2.10",
+        ));
+    }
+    let state = AppState::new(&env.data_dir, &cfg, Layout::default());
+    let mut harness = areas_dialog(&env, state);
+
+    // Ignoring the first of two suggestions moves focus to the next remaining Ignore button.
+    harness
+        .get_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Ignore suggestion: Garden")
+            .is_none(),
+        "ignored Garden suggestion must disappear"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Ignore suggestion: Porch")
+            .is_focused(),
+        "focus must move to the next remaining suggestion's Ignore button"
+    );
+
+    // Ignoring the last remaining suggestion hides the card and moves focus to the New area input.
+    harness
+        .get_by_role_and_label(Role::Button, "Ignore suggestion: Porch")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Ignore suggestion: Porch")
+            .is_none(),
+        "ignored Porch suggestion must disappear"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel))
+            .is_focused(),
+        "focus must move to New area input after ignoring the last suggestion"
+    );
+    assert!(harness.state().state.areas().is_empty());
+}
+
+#[test]
+fn sidebar_shift_f10_opens_move_to_area_context_menu_in_list_and_card_modes() {
+    use camdeck_config::areas::Area;
+    use camdeck_config::model::ListMode;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for mode in [ListMode::List, ListMode::Cards] {
+        let mut state = state_for_areas(&env.data_dir);
+        state.settings.list_mode = mode;
+        state.settings.areas = vec![
+            Area {
+                id: "area:garden".into(),
+                name: "Garden".into(),
+                cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+                map_rect: None,
+            },
+            Area {
+                id: "area:front".into(),
+                name: "Front".into(),
+                cameras: vec![],
+                map_rect: None,
+            },
+        ];
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Focus Porch and press Shift+F10 to open the Move to area menu from the keyboard.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible")
+            .focus();
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, EguiKey::F10);
+        harness.run();
+
+        let front_item = harness.get_by_role_and_label(Role::MenuItemCheckBox, "Front");
+        assert_eq!(front_item.accesskit_node().toggled(), Some(Toggled::False));
+        front_item.click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .map(|a| a.id.as_str()),
+            Some("area:front"),
+            "Shift+F10 Move to area must assign Porch to Front in {mode:?}"
+        );
+
+        // Open Shift+F10 again on Porch: Front is checked and Remove from area unassigns it.
+        harness
+            .query_all_by_role(Role::ListItem)
+            .find(|n| {
+                n.accesskit_node()
+                    .label()
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Porch, ")
+            })
+            .expect("Porch item visible under Front")
+            .focus();
+        harness.run();
+        harness.key_press_modifiers(egui::Modifiers::SHIFT, EguiKey::F10);
+        harness.run();
+        assert_eq!(
+            harness
+                .get_by_role_and_label(Role::MenuItemCheckBox, "Front")
+                .accesskit_node()
+                .toggled(),
+            Some(Toggled::True)
+        );
+        harness
+            .get_by_role_and_label(Role::MenuItem, i18n::t(Key::ListRemoveFromArea))
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .state
+                .area_of(&DeviceId::lan("porch-1"))
+                .is_none(),
+            "Shift+F10 Remove from area must unassign Porch in {mode:?}"
+        );
+    }
+}
+
+#[test]
+fn map2d_reachable_from_settings_and_sidebar_with_keyboard_moves_f2_rename_and_open() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    // 1. Settings > Areas has an "Open 2D map" button that opens the map.
+    let state = state_for_areas(&env.data_dir);
+    let mut settings_harness = areas_dialog(&env, state);
+    settings_harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::AreasOpenMap))
+        .click();
+    settings_harness.run();
+    assert!(
+        settings_harness.state().state.map_open,
+        "clicking Open 2D map in Settings > Areas must open the map"
+    );
+
+    // 2. Main window: sidebar areas section has "Area map" button that opens the 2D sketch map.
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![
+        Area {
+            id: "area:garden".into(),
+            name: "Garden".into(),
+            cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+            map_rect: None,
+        },
+        Area {
+            id: "area:front".into(),
+            name: "Front".into(),
+            cameras: vec![],
+            map_rect: None,
+        },
+    ];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(
+        harness.state().state.map_open,
+        "clicking Area map in the sidebar areas section must open the 2D map"
+    );
+
+    // Areas and cameras expose accessible names on the 2D sketch map.
+    let garden_label = i18n::map_area_a11y("Garden", 2);
+    let front_label = i18n::map_area_a11y("Front", 0);
+    let garden_before = harness
+        .state()
+        .state
+        .map_layout()
+        .areas
+        .into_iter()
+        .find(|a| a.id == "area:garden")
+        .unwrap()
+        .rect;
+
+    // 3. Keyboard arrow key moves focused area and persists map_rect.
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let garden_moved = harness.state().state.areas()[0]
+        .map_rect
+        .expect("area map_rect persisted after arrow move");
+    assert!(
+        garden_moved.x > garden_before.x,
+        "ArrowRight must move area right: before={garden_before:?}, after={garden_moved:?}"
+    );
+
+    // 4. Shift+ArrowRight resizes focused area and persists width change.
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let garden_resized = harness.state().state.areas()[0]
+        .map_rect
+        .expect("area map_rect persisted after Shift+Arrow resize");
+    assert!(
+        garden_resized.w > garden_moved.w,
+        "Shift+ArrowRight must widen area: before={garden_moved:?}, after={garden_resized:?}"
+    );
+
+    // 5. F2 opens inline rename on focused area; Esc cancels without closing map; Save renames.
+    harness
+        .get_by_role_and_label(Role::Button, &front_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::F2);
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Front")
+            .is_some(),
+        "F2 must open inline rename input"
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(
+        harness.state().state.map_open,
+        "Esc during inline rename must cancel rename without closing the map"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Front")
+            .is_none()
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, &front_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::F2);
+    harness.run();
+    let ren = harness.get_by_role_and_label(Role::TextInput, "Rename area: Front");
+    ren.focus();
+    ren.set_text_value_accesskit("Courtyard");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Save))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert_eq!(harness.state().state.areas()[1].name, "Courtyard");
+
+    // 6. Keyboard arrow key moves focused camera marker and persists map_cameras.
+    let porch_before = harness
+        .state()
+        .state
+        .map_layout()
+        .cameras
+        .into_iter()
+        .find(|c| c.id == DeviceId::lan("porch-1"))
+        .unwrap()
+        .pos;
+    let porch_label = harness
+        .query_all_by_role(Role::Button)
+        .find_map(|n| {
+            let lbl = n.accesskit_node().label()?.to_owned();
+            lbl.starts_with("Porch, ").then_some(lbl)
+        })
+        .expect("Porch marker button visible");
+    harness
+        .get_by_role_and_label(Role::Button, &porch_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::ArrowUp);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let porch_after = *harness
+        .state()
+        .state
+        .settings
+        .map_cameras
+        .get(DeviceId::lan("porch-1").as_str())
+        .expect("Porch position persisted after arrow move");
+    assert!(
+        porch_after.y < porch_before.y,
+        "ArrowUp must move camera marker upward: before={porch_before:?}, after={porch_after:?}"
+    );
+
+    // 7. Pressing Enter on a focused camera marker opens it and leaves the map.
+    let garden1_label = harness
+        .query_all_by_role(Role::Button)
+        .find_map(|n| {
+            let lbl = n.accesskit_node().label()?.to_owned();
+            lbl.starts_with("Garden 1, ").then_some(lbl)
+        })
+        .expect("Garden 1 marker button visible");
+    harness
+        .get_by_role_and_label(Role::Button, &garden1_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(
+        !harness.state().state.map_open,
+        "Enter on a camera marker must close the map and open the camera"
+    );
+    assert!(
+        harness.state().state.fullscreen.is_some(),
+        "opening a camera from the map must focus its tile"
+    );
+}
+
+#[test]
+fn map2d_renders_in_light_dark_and_rose_accent_and_accepts_suggestions() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    for (mode, accent) in [
+        (ThemeMode::Dark, camdeck_config::model::AccentPref::Blue),
+        (ThemeMode::Light, camdeck_config::model::AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let mut state = state_for_areas(&env.data_dir);
+        state.map_open = true;
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Suggestion strip appears on the map; accepting creates the area and places it on map.
+        harness
+            .get_by_role_and_label(Role::Button, "Accept suggestion: Garden")
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert_eq!(harness.state().state.areas().len(), 1);
+        assert_eq!(harness.state().state.areas()[0].name, "Garden");
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &i18n::map_area_a11y("Garden", 2))
+                .is_some(),
+            "accepted suggestion must immediately appear as a region on the 2D map ({mode:?}, {accent:?})"
+        );
+    }
+}
+
+#[test]
+fn map2d_pointer_drag_camera_into_area_and_click_to_open() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![
+        Area {
+            id: "area:garden".into(),
+            name: "Garden".into(),
+            cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+            map_rect: None,
+        },
+        Area {
+            id: "area:front".into(),
+            name: "Front".into(),
+            cameras: vec![],
+            map_rect: None,
+        },
+    ];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Drag unassigned Porch camera marker into the Front area region.
+    let porch_pos = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Porch, ")
+        })
+        .expect("Porch marker visible")
+        .rect()
+        .center();
+    let front_header = harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Front", 0))
+        .rect();
+    // Target comfortably below the Front area's header inside the Front region.
+    let drop_target = egui::pos2(front_header.center().x, front_header.bottom() + 60.0);
+
+    harness.hover_at(porch_pos);
+    harness.run();
+    harness.drag_at(porch_pos);
+    harness.run();
+    harness.hover_at(drop_target);
+    harness.run();
+    harness.drop_at(drop_target);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+
+    assert_eq!(
+        harness
+            .state()
+            .state
+            .area_of(&DeviceId::lan("porch-1"))
+            .map(|a| a.id.as_str()),
+        Some("area:front"),
+        "dragging Porch into Front must assign it to Front and persist its position"
+    );
+    assert!(
+        harness
+            .state()
+            .state
+            .settings
+            .map_cameras
+            .contains_key(DeviceId::lan("porch-1").as_str())
+    );
+
+    // Plain click on Porch opens it and closes the map.
+    harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Porch, ")
+        })
+        .expect("Porch marker visible inside Front")
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(harness.state().state.fullscreen.is_some());
+}
+
+#[test]
+fn map2d_arrow_keys_keep_focus_locked_across_repeated_moves() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1"), DeviceId::lan("garden-2")],
+        map_rect: None,
+    }];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Focus Garden 1 ONCE and press ArrowRight twice without re-focusing.
+    let g1_id = DeviceId::lan("garden-1");
+    let x0 = harness
+        .state()
+        .state
+        .map_layout()
+        .cameras
+        .into_iter()
+        .find(|c| c.id == g1_id)
+        .unwrap()
+        .pos
+        .x;
+    let g1_label = harness
+        .query_all_by_role(Role::Button)
+        .find_map(|n| {
+            let lbl = n.accesskit_node().label()?.to_owned();
+            lbl.starts_with("Garden 1, ").then_some(lbl)
+        })
+        .expect("Garden 1 marker button visible");
+    harness
+        .get_by_role_and_label(Role::Button, &g1_label)
+        .focus();
+    harness.run();
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let x1 = harness.state().state.settings.map_cameras[g1_id.as_str()].x;
+    assert!(
+        x1 > x0,
+        "first ArrowRight must move marker right: {x0} -> {x1}"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, &g1_label)
+            .is_focused(),
+        "marker must retain keyboard focus after first ArrowRight"
+    );
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let x2 = harness.state().state.settings.map_cameras[g1_id.as_str()].x;
+    assert!(
+        x2 > x1,
+        "second ArrowRight without re-focusing must move marker right again: {x1} -> {x2}"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, &g1_label)
+            .is_focused(),
+        "marker must retain keyboard focus after second ArrowRight"
+    );
+}
+
+#[test]
+fn map2d_inline_rename_error_uses_assertive_live_label_outside_canvas() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![
+        Area {
+            id: "area:garden".into(),
+            name: "Garden".into(),
+            cameras: vec![DeviceId::lan("garden-1")],
+            map_rect: None,
+        },
+        Area {
+            id: "area:front".into(),
+            name: "Front".into(),
+            cameras: vec![],
+            map_rect: None,
+        },
+    ];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Open inline rename on Front via F2 and submit duplicate name "Garden".
+    let front_label = i18n::map_area_a11y("Front", 0);
+    let g1_rect = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Garden 1, ")
+        })
+        .expect("Garden 1 visible")
+        .rect();
+    harness
+        .get_by_role_and_label(Role::Button, &front_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::F2);
+    harness.run();
+    let ren = harness.get_by_role_and_label(Role::TextInput, "Rename area: Front");
+    ren.focus();
+    ren.set_text_value_accesskit("Garden");
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+
+    let err = harness.get_by_label(i18n::t(Key::AreasNameDuplicate));
+    assert_eq!(
+        err.accesskit_node().live(),
+        Live::Assertive,
+        "inline rename validation error must be an assertive live region"
+    );
+    let g1_live = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node()
+                .label()
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Garden 1, ")
+        })
+        .expect("Garden 1 visible")
+        .rect();
+    assert!(
+        !err.rect().intersects(g1_live) && err.rect().top() > g1_live.bottom(),
+        "inline rename error {:?} must sit below canvas marker {:?} (before={:?})",
+        err.rect(),
+        g1_live,
+        g1_rect
+    );
+}
+
+#[test]
+fn map2d_arrow_move_stops_at_area_edge_and_never_silently_unassigns() {
+    use camdeck_config::areas::{Area, MapRect};
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    let garden_rect = MapRect {
+        x: 200.0,
+        y: 120.0,
+        w: 220.0,
+        h: 180.0,
+    };
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: Some(garden_rect),
+    }];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let g1_id = DeviceId::lan("garden-1");
+    let g1_label = harness
+        .query_all_by_role(Role::Button)
+        .find_map(|n| {
+            let lbl = n.accesskit_node().label()?.to_owned();
+            lbl.starts_with("Garden 1, ").then_some(lbl)
+        })
+        .expect("Garden 1 visible");
+    harness
+        .get_by_role_and_label(Role::Button, &g1_label)
+        .focus();
+    harness.run();
+
+    // Press ArrowLeft repeatedly past the left edge of Garden (into empty canvas space).
+    for _ in 0..10 {
+        harness.key_press(EguiKey::ArrowLeft);
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+    }
+
+    assert_eq!(
+        harness.state().state.area_of(&g1_id).map(|a| a.id.as_str()),
+        Some("area:garden"),
+        "repeated ArrowLeft past area edge must never silently unassign camera"
+    );
+    let pos = harness.state().state.settings.map_cameras[g1_id.as_str()];
+    assert!(
+        garden_rect.contains(pos),
+        "camera must stop at Garden's inner edge ({garden_rect:?}), got {pos:?}"
+    );
+}
+
+#[test]
+fn map2d_a11y_live_region_escape_focus_and_roles() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Open map via sidebar "Area map" button.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    // 1. Polite live status region exists on frame 1 BEFORE any announcement is set.
+    let initial_status = harness
+        .query_all_by_role(Role::Status)
+        .find(|n| n.accesskit_node().live() == Live::Polite)
+        .expect("polite Role::Status live region must exist before first announcement");
+    assert_eq!(
+        initial_status
+            .accesskit_node()
+            .label()
+            .as_deref()
+            .unwrap_or(""),
+        ""
+    );
+
+    // 2. Resize handle is Role::Button (reliable 2D corner grip on Windows UIA) with clear
+    //    keyboard/drag description, and acts on AccessKit Click as well as Enter/Space/Arrows.
+    let resize_label = i18n::map_resize_a11y("Garden");
+    {
+        let resize_btn = harness.get_by_role_and_label(Role::Button, &resize_label);
+        assert_eq!(
+            resize_btn.accesskit_node().description().as_deref(),
+            Some(i18n::t(Key::MapResizeDesc))
+        );
+    }
+    let rect_before = harness.state().state.map_layout().areas[0].rect;
+    harness
+        .get_by_role_and_label(Role::Button, &resize_label)
+        .click_accesskit();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let rect_after_click = harness.state().state.map_layout().areas[0].rect;
+    assert!(
+        rect_after_click.w != rect_before.w || rect_after_click.h != rect_before.h,
+        "AccessKit Click on resize handle Role::Button must resize the area: {rect_before:?} -> {rect_after_click:?}"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, &resize_label)
+        .focus();
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    let rect_after_enter = harness.state().state.map_layout().areas[0].rect;
+    assert!(
+        rect_after_enter.w != rect_after_click.w || rect_after_enter.h != rect_after_click.h,
+        "Enter on focused resize handle Role::Button must resize the area: {rect_after_click:?} -> {rect_after_enter:?}"
+    );
+
+    // 3. Repeated identical ArrowRight moves announce, clear, and re-announce distinctly.
+    let garden_label = i18n::map_area_a11y("Garden", 1);
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .focus();
+    harness.run();
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.step();
+    let first_msg = harness
+        .query_all_by_role(Role::Status)
+        .find(|n| n.accesskit_node().live() == Live::Polite)
+        .and_then(|n| n.accesskit_node().label())
+        .expect("first move announced");
+    assert_eq!(
+        first_msg.trim_end_matches('\u{200B}'),
+        i18n::map_status_moved_area("Garden")
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(
+        harness.state().ui.map2d.status_announcement.is_empty(),
+        "status_announcement must clear after the frame it was announced"
+    );
+
+    harness.key_press(EguiKey::ArrowRight);
+    harness.step();
+    let second_msg = harness
+        .query_all_by_role(Role::Status)
+        .find(|n| n.accesskit_node().live() == Live::Polite)
+        .and_then(|n| n.accesskit_node().label())
+        .expect("second identical move re-announced");
+    assert_eq!(
+        second_msg.trim_end_matches('\u{200B}'),
+        i18n::map_status_moved_area("Garden")
+    );
+    assert_ne!(
+        first_msg, second_msg,
+        "repeated identical announcements must carry distinct text so screen readers re-announce"
+    );
+    apply_msgs(&mut harness);
+    harness.run();
+
+    // 4. Area header (Role::Button) activates inline rename on Enter; Esc cancels rename only.
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Garden")
+            .is_some(),
+        "Enter on area header Role::Button must open inline rename"
+    );
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    // 5. Escape when idle closes the map and returns focus to sidebar "Area map" button.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "Escape closing the map must return keyboard focus to sidebar Area map button"
+    );
+}
+
+#[test]
+fn map2d_area_header_accesskit_click_opens_inline_rename() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    state.map_open = true;
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let garden_label = i18n::map_area_a11y("Garden", 1);
+
+    // A plain single pointer click does not unexpectedly open inline rename (keeps header
+    // drag-friendly), while AccessKit default action (Action::Click) activates inline rename.
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, "Rename area: Garden")
+            .is_none(),
+        "single pointer click on area header must not open inline rename"
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, &garden_label)
+        .click_accesskit();
+    harness.run();
+    let rename = harness.get_by_role_and_label(Role::TextInput, "Rename area: Garden");
+    assert!(
+        rename.is_focused(),
+        "AccessKit Click default action on area header Role::Button must open and focus inline rename"
+    );
+}
+
+#[test]
+fn map2d_escape_with_collapsed_sidebar_focuses_toggle_and_does_not_steal_on_reopen() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // Open the map from the sidebar, then collapse the sidebar while the map is open.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+        .click();
+    harness.run();
+    assert!(!harness.state().ui.sidebar_open);
+
+    // Move focus onto a canvas area so Escape is pressed from inside the map.
+    harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Garden", 1))
+        .focus();
+    harness.run();
+
+    // Press Escape: closes map, lands focus on the visible sidebar toggle, and does NOT leave a
+    // stale `focus_area_map` request behind.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        !harness.state().ui.list.focus_area_map,
+        "closing map with collapsed sidebar must not leave focus_area_map set"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+            .is_focused(),
+        "closing map with collapsed sidebar must land focus on the visible sidebar toggle"
+    );
+
+    // Reopen the sidebar: focus must stay on the toggle button and never be stolen by "Area map".
+    harness.key_press(EguiKey::Space);
+    harness.run();
+    assert!(harness.state().ui.sidebar_open);
+    assert!(
+        !harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "reopening the sidebar must not steal focus onto Area map"
+    );
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+            .is_focused(),
+        "focus must remain on the sidebar toggle button after reopening the sidebar"
+    );
+}
+
+#[test]
+fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
+    use camdeck_config::areas::Area;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = state_for_areas(&env.data_dir);
+    state.settings.areas = vec![Area {
+        id: "area:garden".into(),
+        name: "Garden".into(),
+        cameras: vec![DeviceId::lan("garden-1")],
+        map_rect: None,
+    }];
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    // 1. Sidebar open: clicking "Back to grid" returns focus to sidebar "Area map" button.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapBackToGrid))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "Back to grid with visible sidebar must return focus to sidebar Area map button"
+    );
+
+    // 2. Sidebar collapsed: clicking "Back to grid" returns focus to the visible sidebar toggle
+    //    and leaves no stale `focus_area_map` request.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+        .click();
+    harness.run();
+    assert!(!harness.state().ui.sidebar_open);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapBackToGrid))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(!harness.state().ui.list.focus_area_map);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::toggle_sidebar())
+            .is_focused(),
+        "Back to grid with collapsed sidebar must return focus to sidebar toggle button"
+    );
+}
+
+#[test]
+fn map2d_sidebar_button_visible_with_zero_areas_and_opens_empty_state() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    // 1. With cameras and zero areas: sidebar Area map button is visible, opens empty state with
+    //    explanation, Create area CTA, and ADR-0060 suggestions (never applied silently).
+    let state = state_for_areas(&env.data_dir);
+    assert!(state.areas().is_empty());
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let map_btn = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap));
+    assert_eq!(map_btn.accesskit_node().toggled(), Some(Toggled::False));
+    map_btn.click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(harness.state().state.map_open);
+    assert!(
+        harness.state().state.areas().is_empty(),
+        "opening the map must never apply area suggestions silently"
+    );
+
+    // Empty state explains areas and shows both Create area and ADR-0060 suggestion buttons.
+    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle));
+    let _ = harness.get_by_role_and_label(Role::Button, "Accept suggestion: Garden");
+    let _ = harness.get_by_role_and_label(Role::Button, "Ignore suggestion: Garden");
+
+    // Closing the map while zero areas exist still returns focus to the visible sidebar Area map.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert!(!harness.state().state.map_open);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .is_focused(),
+        "Escape from zero-area map must return focus to sidebar Area map button"
+    );
+
+    // Reopen and click Create area from the empty state card: opens & focuses the inline input,
+    // creating an area immediately leaves the empty state and renders the 2D canvas.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .click();
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapEmptyCreateArea))
+        .click();
+    harness.run();
+    let input = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel));
+    assert!(
+        input.is_focused(),
+        "Create area button must focus the new-area input"
+    );
+    input.type_text("Backyard");
+    harness.run();
+    harness.key_press(EguiKey::Enter);
+    harness.run();
+    apply_msgs(&mut harness);
+    harness.run();
+    assert_eq!(harness.state().state.areas().len(), 1);
+    assert_eq!(harness.state().state.areas()[0].name, "Backyard");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle))
+            .is_none(),
+        "creating the first area must leave the empty state"
+    );
+    let _ = harness.get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Backyard", 0));
+}
+
+#[test]
+fn map2d_empty_state_with_zero_cameras_renders_in_dark_and_light_modes() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    for (mode, accent) in [
+        (ThemeMode::Dark, AccentPref::Blue),
+        (ThemeMode::Light, AccentPref::Rose),
+    ] {
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+        assert!(state.cameras.is_empty() && state.areas().is_empty());
+        let mut harness = whole_window(&env, state);
+        harness.run();
+
+        // Sidebar Area map button is visible even with zero cameras and zero areas.
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .click();
+        harness.run();
+        apply_msgs(&mut harness);
+        harness.run();
+        assert!(harness.state().state.map_open);
+
+        let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle));
+        let create_rect = harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::MapEmptyCreateArea))
+            .rect();
+        // Empty-state Add camera sits in the central pane right beside Create area (distinct from
+        // the rail/sidebar Add camera buttons).
+        let add_in_card = harness
+            .query_all_by_role_and_label(Role::Button, i18n::add_camera())
+            .find(|n| n.rect().min.x >= create_rect.max.x - 1.0)
+            .expect("empty-state Add camera button should sit beside Create area");
+        add_in_card.click();
+        harness.run();
+        assert!(
+            harness
+                .state()
+                .msgs
+                .iter()
+                .any(|m| matches!(m, Msg::OpenAddCamera)),
+            "clicking Add camera in empty map state must open Add camera ({mode:?}, {accent:?})"
+        );
+    }
+}
+
+// ---- w10-claude-sync: account keys (ADR-0051, decision A) ----
+
+fn sync_account() -> camdeck_app::sync_flow::Account {
+    camdeck_app::sync_flow::Account {
+        email: "a@b.c".into(),
+    }
+}
+
+/// Signed in; the key step answered `outcome`.
+fn keys_state(dir: &Path, outcome: camdeck_app::sync_flow::KeyOutcome) -> AppState {
+    let mut state = sync_state(dir, true);
+    state.sync.restored(true, Some(sync_account()));
+    state.sync.keys_ready(Ok(outcome));
+    state
+}
+
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+fn new_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+}
+
+#[test]
+fn the_recovery_code_is_shown_once_and_saving_it_starts_the_first_sync() {
+    use camdeck_app::sync_flow::{KeyOutcome, KeyPhase, RecoveryText, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let code = "ABCD-EFGH-JKMN-PQRS-TVWX-YZ23";
+    let state = keys_state(
+        home.path(),
+        KeyOutcome::NewRecovery(RecoveryText::new(code.into())),
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let title = harness.get_by_label(i18n::t(Key::SyncRecoveryTitle));
+    assert_eq!(
+        title.accesskit_node().live(),
+        Live::Polite,
+        "a screen reader hears the card appear"
+    );
+    let _ = harness.get_by_label(code);
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoveryCopy));
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::SyncRecoveryReplaced))
+            .is_none(),
+        "a first code replaces nothing"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncNow))
+            .is_none(),
+        "no sync before the code is saved"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoverySaved))
+        .click();
+    harness.run();
+    let sent = &harness.state().sent;
+    assert!(sent.iter().any(|m| m == "SyncRecoverySaved"), "{sent:?}");
+    assert!(
+        sent.iter().all(|m| !m.contains("ABCD")),
+        "the code is never printed"
+    );
+    assert_eq!(harness.state().state.sync.keys, KeyPhase::Ready);
+    assert_eq!(harness.state().state.sync.status, SyncStatus::Syncing);
+    assert!(
+        harness.query_by_label(code).is_none(),
+        "the code is gone for good"
+    );
+}
+
+#[test]
+fn a_replacement_recovery_code_says_the_old_one_no_longer_works() {
+    use camdeck_app::sync_flow::{KeyOutcome, KeyPhase, RecoveryText};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let code = "ABCD-EFGH-JKMN-PQRS-TVWX-YZ23";
+    let mut state = keys_state(home.path(), KeyOutcome::Ready);
+    state.sync.keys = KeyPhase::ShowRecovery {
+        code: RecoveryText::new(code.into()),
+        replaced: true,
+    };
+    let harness = sync_harness(state, home.path(), &rt);
+
+    let _ = harness.get_by_label(code);
+    let _ = harness.get_by_label(i18n::t(Key::SyncRecoveryReplaced));
+}
+
+#[test]
+fn a_new_pc_shows_its_approval_code_and_can_unlock_with_the_recovery_code() {
+    use camdeck_app::sync_flow::KeyOutcome;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let state = keys_state(
+        home.path(),
+        KeyOutcome::AwaitingApproval {
+            code: Some("ABCD-EFGH".into()),
+            confirmed: false,
+        },
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let title = harness.get_by_label(i18n::t(Key::SyncApprovalTitle));
+    assert_eq!(title.accesskit_node().live(), Live::Polite);
+    let code = harness.get_by_role_and_label(Role::Label, "ABCD-EFGH");
+    assert_eq!(
+        code.accesskit_node().label().as_deref(),
+        Some(i18n::sync_approval_code("ABCD-EFGH").as_str()),
+        "a screen reader says what the letters are for"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprovalCheck))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncCheckApproval"),
+        "{:?}",
+        harness.state().sent
+    );
+    // The answer: still waiting.
+    harness
+        .state_mut()
+        .state
+        .sync
+        .keys_ready(Ok(KeyOutcome::AwaitingApproval {
+            code: Some("ABCD-EFGH".into()),
+            confirmed: false,
+        }));
+    harness.run();
+
+    let field = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::SyncRecoverField));
+    field.focus();
+    field.set_text_value_accesskit("WXYZ-2345");
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoverButton))
+        .click();
+    harness.run();
+    let sent = &harness.state().sent;
+    assert!(
+        sent.iter()
+            .any(|m| m.starts_with("SyncKeyAction(Recover") && !m.contains("WXYZ")),
+        "the code is sent but never printed: {sent:?}"
+    );
+    assert!(harness.state().state.sync.key_busy);
+}
+
+fn devices_state(dir: &Path) -> AppState {
+    use camdeck_app::sync_flow::{DeviceRow, KeyOutcome, KeyView, PendingRow, SyncReport};
+    let mut state = keys_state(dir, KeyOutcome::Ready);
+    state.sync.finished(Ok(SyncReport::Synced {
+        pulled: 0,
+        pushed: 0,
+    }));
+    state.sync.key_view_ready(Ok(KeyView {
+        devices: vec![
+            DeviceRow {
+                id: "d1".into(),
+                name: "desk".into(),
+                this_device: true,
+            },
+            DeviceRow {
+                id: "d3".into(),
+                name: "laptop".into(),
+                this_device: false,
+            },
+        ],
+        pending: vec![PendingRow {
+            id: "d2".into(),
+            name: "tablet".into(),
+            code: Some("ABCD-EFGH".into()),
+        }],
+    }));
+    state
+}
+
+#[test]
+fn a_waiting_device_is_approved_with_its_code_in_the_description() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut harness = sync_harness(devices_state(home.path()), home.path(), &rt);
+
+    let _ = harness.get_by_label(&i18n::sync_this_device("desk"));
+    let approve = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprove));
+    let words = approve
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        words.contains("tablet") && words.contains("ABCD-EFGH"),
+        "the button says who and which code: {words}"
+    );
+    approve.click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncKeyAction(Approve(\"d2\"))"),
+        "{:?}",
+        harness.state().sent
+    );
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncDeny));
+}
+
+#[test]
+fn a_new_pc_without_a_code_yet_says_it_waits_for_the_other_device() {
+    use camdeck_app::sync_flow::KeyOutcome;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let state = keys_state(
+        home.path(),
+        KeyOutcome::AwaitingApproval {
+            code: None,
+            confirmed: false,
+        },
+    );
+    let harness = sync_harness(state, home.path(), &rt);
+
+    let _ = harness.get_by_label(i18n::t(Key::SyncApprovalWaiting));
+    assert!(
+        harness
+            .query_by_label(i18n::t(Key::SyncApprovalHint))
+            .is_none(),
+        "no code to match yet"
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncCodesMatch))
+            .is_none(),
+        "nothing to confirm without a code"
+    );
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprovalCheck));
+}
+
+#[test]
+fn a_new_pc_confirms_the_codes_match_by_keyboard_before_it_trusts_the_other_device() {
+    use camdeck_app::sync_flow::{KeyDone, KeyOutcome, KeyPhase};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let state = keys_state(
+        home.path(),
+        KeyOutcome::AwaitingApproval {
+            code: Some("ABCD-EFGH".into()),
+            confirmed: false,
+        },
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let _ = harness.get_by_label(i18n::t(Key::SyncCodesMatchHint));
+    let button = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncCodesMatch));
+    let words = button
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        words.contains("ABCD-EFGH"),
+        "the button says which code it confirms: {words}"
+    );
+    button.focus();
+    harness.run_steps(2);
+    harness.key_press(EguiKey::Enter);
+    harness.run_steps(2);
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncKeyAction(ConfirmPairing)"),
+        "{:?}",
+        harness.state().sent
+    );
+    assert!(harness.state().state.sync.key_busy);
+
+    // Confirmed: the button is gone and the page says what is left to do.
+    harness
+        .state_mut()
+        .state
+        .sync
+        .key_done(Ok(KeyDone::PairingConfirmed));
+    harness.run();
+    assert_eq!(
+        harness.state().state.sync.keys,
+        KeyPhase::AwaitingApproval {
+            code: Some("ABCD-EFGH".into()),
+            confirmed: true
+        }
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncCodesMatch))
+            .is_none()
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncCodesConfirmed));
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprovalCheck));
+}
+
+#[test]
+fn a_changed_device_list_is_announced_until_the_user_has_seen_it() {
+    use camdeck_app::sync_flow::{DeviceRow, KeyView};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut state = devices_state(home.path());
+    state.sync.key_view_ready(Ok(KeyView {
+        devices: vec![DeviceRow {
+            id: "d1".into(),
+            name: "desk".into(),
+            this_device: true,
+        }],
+        pending: Vec::new(),
+    }));
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let words = i18n::sync_devices_removed("laptop");
+    let notice = harness.get_by_label(&words);
+    assert_eq!(notice.accesskit_node().live(), Live::Polite);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncNoticeSeen))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncDeviceNoticeSeen"),
+        "{:?}",
+        harness.state().sent
+    );
+    assert!(harness.query_by_label(&words).is_none(), "seen: gone");
+}
+
+#[test]
+fn a_request_without_a_code_cannot_be_approved_and_can_be_checked_again() {
+    use camdeck_app::sync_flow::PendingRow;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut state = devices_state(home.path());
+    let mut view = state.sync.key_view.clone().expect("a device list");
+    view.pending = vec![PendingRow {
+        id: "d2".into(),
+        name: "tablet".into(),
+        code: None,
+    }];
+    state.sync.key_view_ready(Ok(view));
+    let mut harness = sync_harness(state, home.path(), &rt);
+
+    let approve = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprove));
+    assert!(
+        approve.accesskit_node().is_disabled(),
+        "nothing to match, nothing to approve"
+    );
+    let words = approve
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        words.contains(i18n::t(Key::SyncPendingWaiting)),
+        "the button says why: {words}"
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprovalCheck))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncRefreshDevices"),
+        "{:?}",
+        harness.state().sent
+    );
+}
+
+/// The button labelled `label` whose description is `description`.
+fn button_described<'a>(
+    harness: &'a Harness<'_, SyncUi>,
+    label: &'a str,
+    description: &str,
+) -> egui_kittest::Node<'a> {
+    harness
+        .query_all_by_role_and_label(Role::Button, label)
+        .find(|n| n.accesskit_node().description().as_deref() == Some(description))
+        .unwrap_or_else(|| panic!("no {label} button described as {description}"))
+}
+
+#[test]
+fn removing_a_device_asks_first_with_cancel_focused() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut harness = sync_harness(devices_state(home.path()), home.path(), &rt);
+    let remove = i18n::t(Key::SyncRemoveDevice);
+    let ask = i18n::sync_remove_ask("laptop");
+
+    assert_eq!(
+        harness
+            .query_all_by_role_and_label(Role::Button, remove)
+            .count(),
+        1,
+        "this PC has no Remove button"
+    );
+    button_described(&harness, remove, "laptop").click();
+    harness.run();
+    harness.run();
+    let question = harness.get_by_label(&ask);
+    assert_eq!(question.accesskit_node().live(), Live::Polite);
+    assert!(
+        button_described(&harness, i18n::t(Key::Cancel), &ask).is_focused(),
+        "Cancel takes focus (ui-dna §3.7)"
+    );
+    assert!(
+        !harness.state().sent.iter().any(|m| m.contains("Remove")),
+        "nothing is removed before the confirm"
+    );
+    button_described(&harness, remove, &ask).click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncKeyAction(Remove(\"d3\"))"),
+        "{:?}",
+        harness.state().sent
+    );
+    assert!(
+        harness.query_by_label(&ask).is_none(),
+        "the question closes"
+    );
+}
+
+#[test]
+fn regenerating_the_recovery_code_asks_first_and_cancel_keeps_the_old_one() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut harness = sync_harness(devices_state(home.path()), home.path(), &rt);
+    let ask = i18n::t(Key::SyncRegenerateAsk);
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncRegenerate))
+        .click();
+    harness.run();
+    harness.run();
+    assert!(button_described(&harness, i18n::t(Key::Cancel), ask).is_focused());
+    button_described(&harness, i18n::t(Key::Cancel), ask).click();
+    harness.run();
+    assert!(harness.query_by_label(ask).is_none());
+    assert!(
+        !harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.contains("Regenerate")),
+        "{:?}",
+        harness.state().sent
+    );
+
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncRegenerate))
+        .click();
+    harness.run();
+    button_described(&harness, i18n::t(Key::SyncRegenerateConfirm), ask).click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m == "SyncKeyAction(RegenerateRecovery)"),
+        "{:?}",
+        harness.state().sent
+    );
+}
+
+#[test]
+fn a_failed_key_action_is_an_assertive_alert() {
+    use camdeck_app::sync_flow::SyncError;
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = new_runtime();
+    let mut state = devices_state(home.path());
+    state.sync.key_error = Some(SyncError::LastDevice);
+    let harness = sync_harness(state, home.path(), &rt);
+
+    let error = alert(&harness, i18n::t(Key::SyncErrorLastDevice));
+    assert_eq!(error.accesskit_node().role(), Role::Alert);
+    assert_eq!(error.accesskit_node().live(), Live::Assertive);
+}
+
+#[test]
+fn the_title_bar_says_when_the_keys_wait_for_the_user() {
+    use camdeck_app::sync_flow::{KeyOutcome, SyncStatusText};
+    use camdeck_app::ui::sync_settings;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (mut state, _) = state_with_camera(env.data_dir.root());
+    state.sync.available = true;
+    state.sync.restored(true, Some(sync_account()));
+    state.sync.keys_ready(Ok(KeyOutcome::AwaitingApproval {
+        code: Some("ABCD-EFGH".into()),
+        confirmed: false,
+    }));
+    let mut harness = whole_window(&env, state);
+    harness.run();
+
+    let (_, words) = harness.state().state.sync.indicator();
+    assert_eq!(words, SyncStatusText::NeedsKey);
+    let tip = i18n::sync_indicator_tip(sync_settings::status_text(words));
+    let node = harness.get_by_label(&tip);
+    assert_eq!(node.accesskit_node().role(), Role::Status);
+}
+
+// ============================================================================
+// About dialog (Q-05): links, safe HTTPS opener, copy version info, keyboard,
+// light/dark + accent, and Vietnamese localization.
+// ============================================================================
+
+struct AboutHs {
+    state: AppState,
+    mem: camdeck_app::ui::about::AboutState,
+    popups: PopupManager,
+    open: bool,
+    msgs: Vec<Msg>,
+}
+
+fn about_body_harness(state: AppState) -> Harness<'static, AboutHs> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(440.0, 960.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut AboutHs| {
+                let emitted = camdeck_app::ui::about::show_body(ui, &hs.state, &mut hs.mem);
+                hs.msgs.extend(emitted);
+            },
+            AboutHs {
+                state,
+                mem: Default::default(),
+                popups: PopupManager::default(),
+                open: true,
+                msgs: Vec::new(),
+            },
+        );
+    harness.run();
+    harness
+}
+
+fn about_dialog_harness(state: AppState) -> Harness<'static, AboutHs> {
+    let mut popups = PopupManager::default();
+    popups.set_embed_fallback(true);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(520.0, 980.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut AboutHs| {
+                if !hs.open {
+                    return;
+                }
+                let spec = ModalSpec::new(
+                    egui::Id::unique(("camdeck.dialog", "about")),
+                    "about",
+                    i18n::t(Key::AboutTitle),
+                )
+                .widths(380.0, 460.0)
+                .default_size(440.0, 900.0)
+                .min_size(380.0, 420.0)
+                .resizable(true)
+                .show_footer(false);
+                let (emitted, closed) = camdeck_app::ui::about::show(
+                    ui.ctx(),
+                    &mut hs.popups,
+                    spec,
+                    &hs.state,
+                    &mut hs.mem,
+                );
+                hs.msgs.extend(emitted);
+                if closed {
+                    hs.open = false;
+                }
+            },
+            AboutHs {
+                state,
+                mem: Default::default(),
+                popups,
+                open: true,
+                msgs: Vec::new(),
+            },
+        );
+    harness.run();
+    harness
+}
+
+#[test]
+fn about_dialog_exposes_every_required_link_with_link_role_and_opens_safe_https_urls() {
+    use camdeck_app::links::{self, ProjectLink};
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = about_body_harness(state);
+
+    let expected_web_links = [
+        (Key::AboutRepository, ProjectLink::Repository),
+        (Key::AboutDocumentation, ProjectLink::Documentation),
+        (Key::AboutReleaseNotes, ProjectLink::Releases),
+        (Key::AboutReportBug, ProjectLink::ReportBug),
+        (Key::AboutRequestFeature, ProjectLink::RequestFeature),
+        (Key::AboutSecurityPolicy, ProjectLink::SecurityPolicy),
+        (Key::AboutPrivacy, ProjectLink::PrivacyPolicy),
+        (Key::AboutLicenseShort, ProjectLink::License),
+    ];
+
+    for (key, target) in expected_web_links {
+        let label = i18n::t(key);
+        let node = harness.get_by_role_and_label(Role::Link, label);
+        let rect = node.rect();
+        assert!(
+            rect.height() >= 28.0 && rect.width() >= 28.0,
+            "link {label:?} target size too small: {rect:?}"
+        );
+        node.click();
+        harness.step();
+        let opened: Vec<String> = harness
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            opened,
+            vec![target.url().to_owned()],
+            "clicking {label:?} should open {}",
+            target.url()
+        );
+        assert!(
+            links::is_safe_https_url(target.url()),
+            "URL constant must be valid https: {}",
+            target.url()
+        );
+        harness.run();
+    }
+
+    // Third-party licences opens the local notices file via Msg::OpenNotices.
+    let notices_label = i18n::t(Key::AboutNotices);
+    let notices_node = harness.get_by_role_and_label(Role::Link, notices_label);
+    let notices_rect = notices_node.rect();
+    assert!(
+        notices_rect.height() >= 28.0 && notices_rect.width() >= 28.0,
+        "notices link target size too small: {notices_rect:?}"
+    );
+    notices_node.click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::OpenNotices)),
+        "expected Msg::OpenNotices, got {:?}",
+        harness.state().msgs
+    );
+}
+
+#[test]
+fn about_copy_version_info_copies_sanitized_text_and_shows_copied_feedback() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = about_body_harness(state);
+
+    let copy_label = i18n::t(Key::AboutCopyVersionInfo);
+    let copy_btn = harness.get_by_role_and_label(Role::Button, copy_label);
+    let rect = copy_btn.rect();
+    assert!(
+        rect.height() >= 28.0 && rect.width() >= 28.0,
+        "copy button target size too small: {rect:?}"
+    );
+    copy_btn.click();
+    harness.step();
+    let copied: Vec<String> = harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(copied.len(), 1, "expected one CopyText command: {copied:?}");
+    let text = &copied[0];
+    assert!(text.contains(camdeck_app::brand::APP_NAME), "{text}");
+    assert!(text.contains(env!("CARGO_PKG_VERSION")), "{text}");
+    assert!(text.contains("OS:"), "{text}");
+    assert!(text.contains("Build:"), "{text}");
+    assert!(
+        !text.contains('@')
+            && !text.contains('\\')
+            && !text.contains(":/")
+            && !text.contains("/Users/")
+            && !text.contains("/home/"),
+        "copied version info must not contain user paths or email: {text}"
+    );
+    if let Ok(profile) = std::env::var("USERPROFILE")
+        && !profile.is_empty()
+    {
+        assert!(
+            !text
+                .to_ascii_lowercase()
+                .contains(&profile.to_ascii_lowercase()),
+            "copied version info leaked USERPROFILE: {text}"
+        );
+    }
+
+    harness.run();
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SettingsMcpCopied));
+}
+
+#[test]
+fn about_check_for_updates_emits_message_and_disables_while_busy() {
+    use camdeck_app::state::UpdateStatus;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = about_body_harness(state);
+
+    let check_label = i18n::t(Key::UpdateCheck);
+    harness
+        .get_by_role_and_label(Role::Button, check_label)
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .msgs
+            .iter()
+            .any(|m| matches!(m, Msg::CheckForUpdates)),
+        "expected Msg::CheckForUpdates, got {:?}",
+        harness.state().msgs
+    );
+
+    harness.state_mut().state.update = UpdateStatus::Checking;
+    harness.run();
+    let btn = harness.get_by_role_and_label(Role::Button, check_label);
+    assert!(
+        btn.accesskit_node().is_disabled(),
+        "Check for updates must be disabled while checking"
+    );
+}
+
+#[test]
+fn about_dialog_keyboard_tab_order_enter_activation_and_escape_close() {
+    use camdeck_app::links;
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = about_dialog_harness(state);
+
+    // Tab forward until focus lands on Copy version info, then Check for updates, then Repository.
+    let copy_label = i18n::t(Key::AboutCopyVersionInfo);
+    let check_label = i18n::t(Key::UpdateCheck);
+    let repo_label = i18n::t(Key::AboutRepository);
+
+    let mut reached_copy = false;
+    let mut reached_check = false;
+    let mut reached_repo = false;
+    for _ in 0..16 {
+        harness.key_press(EguiKey::Tab);
+        harness.run();
+        if harness
+            .get_by_role_and_label(Role::Button, copy_label)
+            .is_focused()
+        {
+            reached_copy = true;
+        } else if reached_copy
+            && harness
+                .get_by_role_and_label(Role::Button, check_label)
+                .is_focused()
+        {
+            reached_check = true;
+        } else if reached_check
+            && harness
+                .get_by_role_and_label(Role::Link, repo_label)
+                .is_focused()
+        {
+            reached_repo = true;
+            break;
+        }
+    }
+    assert!(reached_copy, "Tab did not reach Copy version info");
+    assert!(
+        reached_check,
+        "Tab did not move from Copy version info to Check for updates"
+    );
+    assert!(
+        reached_repo,
+        "Tab did not move from Check for updates to Repository link"
+    );
+
+    // Pressing Enter on the focused Repository link opens the HTTPS repository URL.
+    // `key_press` runs both KeyDown (where egui triggers link activation) and KeyUp (which clears
+    // commands on the next frame), so dispatch KeyDown first to inspect the emitted OpenUrl.
+    harness.key_down(EguiKey::Enter);
+    harness.step();
+    let opened: Vec<String> = harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, vec![links::REPOSITORY.to_owned()]);
+    harness.key_up(EguiKey::Enter);
+    harness.run();
+
+    // Pressing Escape closes the About dialog.
+    harness.key_press(EguiKey::Escape);
+    harness.run();
+    assert!(
+        !harness.state().open,
+        "Escape should close the About dialog"
+    );
+}
+
+#[test]
+fn about_dialog_renders_in_light_dark_rose_accent_and_vietnamese() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+
+    for (lang, mode, accent) in [
+        (Lang::En, ThemeMode::Dark, AccentPref::default()),
+        (Lang::En, ThemeMode::Light, AccentPref::default()),
+        (Lang::En, ThemeMode::Light, AccentPref::Rose),
+        (Lang::Vi, ThemeMode::Dark, AccentPref::default()),
+    ] {
+        i18n::set_lang(lang);
+        theme::set_mode(mode);
+        theme::set_accent(accent);
+        let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+        let harness = about_body_harness(state);
+
+        let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::AboutCopyVersionInfo));
+        let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::UpdateCheck));
+        for key in [
+            Key::AboutRepository,
+            Key::AboutDocumentation,
+            Key::AboutReleaseNotes,
+            Key::AboutReportBug,
+            Key::AboutRequestFeature,
+            Key::AboutSecurityPolicy,
+            Key::AboutPrivacy,
+            Key::AboutLicenseShort,
+            Key::AboutNotices,
+        ] {
+            let label = i18n::t(key);
+            let _ = harness.get_by_role_and_label(Role::Link, label);
+            assert!(!label.contains('@'), "link label contains @: {label}");
+        }
+    }
+}
+
+#[test]
+fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
+    use camdeck_app::state::UpdateStatus;
+    use camdeck_app::update::{Asset, Release, UpdateError, Version};
+
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    state.update = UpdateStatus::UpToDate;
+    let mut harness = about_body_harness(state);
+
+    // Decorative brand mark must not expose an unnamed Role::Image (WCAG 1.1.1).
+    let unnamed_images = harness
+        .query_all_by_role(Role::Image)
+        .filter(|n| n.accesskit_node().label().is_none_or(|l| l.is_empty()))
+        .count();
+    assert_eq!(unnamed_images, 0, "found unnamed Role::Image in About");
+
+    // Semantic heading structure (WCAG 1.3.1).
+    let _ = harness.get_by_role_and_label(Role::Heading, camdeck_app::brand::APP_NAME);
+    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::AboutSectionProject));
+    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::AboutSectionLegal));
+    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::AboutBuiltWith));
+
+    // UpToDate status chip is exposed as a polite status live region (WCAG 4.1.3).
+    let up_to_date = harness.get_by_role_and_label(Role::Status, i18n::t(Key::AboutUpToDateChip));
+    assert_eq!(up_to_date.accesskit_node().live(), Live::Polite);
+
+    // Built-with stack chips are exposed to AccessKit.
+    for tech in ["egui", "tract", "YOLOX-nano", "FFmpeg", "Rust"] {
+        let _ =
+            harness.get_by(move |n| n.role() == Role::Label && n.value().as_deref() == Some(tech));
+    }
+
+    // NoReleases uses a wrapping polite status region.
+    harness.state_mut().state.update = UpdateStatus::NoReleases;
+    harness.run();
+    let no_rel = harness.get_by_role_and_label(Role::Status, i18n::t(Key::UpdateNoReleases));
+    assert_eq!(no_rel.accesskit_node().live(), Live::Polite);
+
+    // Failed update uses an assertive Alert live region (WCAG 4.1.3).
+    harness.state_mut().state.update = UpdateStatus::Failed(UpdateError::Offline);
+    harness.run();
+    let fail_text = i18n::update_failed(&UpdateError::Offline);
+    let alert_node = alert(&harness, &fail_text);
+    assert_eq!(alert_node.accesskit_node().live(), Live::Assertive);
+
+    // Available update exposes a polite heading and a safe HTTPS Release page link.
+    let release_url = "https://github.com/lethucthanhtu/peeper/releases/tag/v0.6.0".to_owned();
+    harness.state_mut().state.update = UpdateStatus::Available(Release {
+        version: Version {
+            major: 0,
+            minor: 6,
+            patch: 0,
+        },
+        notes: "Release highlights.".into(),
+        page_url: release_url.clone(),
+        msi: Asset {
+            name: "Peeper-0.6.0-x64.msi".into(),
+            url: "https://github.com/lethucthanhtu/peeper/releases/download/v0.6.0/Peeper-0.6.0-x64.msi"
+                .into(),
+            size: 1024,
+        },
+        sha256: Asset {
+            name: "Peeper-0.6.0-x64.msi.sha256".into(),
+            url: "https://github.com/lethucthanhtu/peeper/releases/download/v0.6.0/Peeper-0.6.0-x64.msi.sha256"
+                .into(),
+            size: 64,
+        },
+    });
+    harness.run();
+    let rel_link = harness.get_by_role_and_label(Role::Link, i18n::t(Key::UpdateReleasePage));
+    rel_link.click();
+    harness.step();
+    let opened: Vec<String> = harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, vec![release_url]);
+}
+
+#[test]
+fn about_dialog_works_at_minimum_width_and_tabs_through_all_links() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(380.0, 960.0))
+        .allow_missing_glyphs()
+        .with_context_setup(install_app_look)
+        .build_ui_state(
+            |ui, hs: &mut AboutHs| {
+                let emitted = camdeck_app::ui::about::show_body(ui, &hs.state, &mut hs.mem);
+                hs.msgs.extend(emitted);
+            },
+            AboutHs {
+                state,
+                mem: Default::default(),
+                popups: PopupManager::default(),
+                open: true,
+                msgs: Vec::new(),
+            },
+        );
+    harness.run();
+
+    let expected_order = [
+        (Role::Button, i18n::t(Key::AboutCopyVersionInfo)),
+        (Role::Button, i18n::t(Key::UpdateCheck)),
+        (Role::Link, i18n::t(Key::AboutRepository)),
+        (Role::Link, i18n::t(Key::AboutDocumentation)),
+        (Role::Link, i18n::t(Key::AboutReleaseNotes)),
+        (Role::Link, i18n::t(Key::AboutReportBug)),
+        (Role::Link, i18n::t(Key::AboutRequestFeature)),
+        (Role::Link, i18n::t(Key::AboutSecurityPolicy)),
+        (Role::Link, i18n::t(Key::AboutPrivacy)),
+        (Role::Link, i18n::t(Key::AboutLicenseShort)),
+        (Role::Link, i18n::t(Key::AboutNotices)),
+    ];
+
+    let mut next_idx = 0usize;
+    for _ in 0..24 {
+        harness.key_press(EguiKey::Tab);
+        harness.run();
+        if let Some(&(role, label)) = expected_order.get(next_idx)
+            && harness.get_by_role_and_label(role, label).is_focused()
+        {
+            next_idx += 1;
+            if next_idx == expected_order.len() {
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        next_idx,
+        expected_order.len(),
+        "Tab order stopped before {:?}",
+        expected_order.get(next_idx)
+    );
+}
+
+#[test]
+fn sign_out_can_also_forget_the_sync_data_and_cancel_keeps_everything() {
+    use camdeck_app::sync_flow::{Account, SyncStatus};
+
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut state = sync_state(home.path(), true);
+    state.sync.restored(
+        true,
+        Some(Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    let mut harness = sync_harness(state, home.path(), &rt);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
+    harness.check_accessibility();
+    let ask = harness.get_by_label(i18n::t(Key::SyncSignOutAsk));
+    assert_eq!(ask.accesskit_node().live(), Live::Polite);
+    let tick = harness.get_by_role_and_label(Role::CheckBox, i18n::t(Key::SyncForgetData));
+    tick.click();
+    harness.run();
+
+    // Cancel keeps the account and drops the tick.
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::Cancel))
+        .click();
+    harness.run();
+    assert!(
+        harness.state().sent.is_empty(),
+        "{:?}",
+        harness.state().sent
+    );
+    assert_ne!(harness.state().state.sync.status, SyncStatus::SignedOut);
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignOut))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.contains("SyncSignOut") && m.contains("false")),
+        "a new question starts unticked: {:?}",
+        harness.state().sent
+    );
+}
+
+#[test]
+fn cloud_sync_can_be_turned_off_only_while_signed_out_and_hides_sign_in() {
+    let _restore = setup_english_dark();
+    let home = tempfile::tempdir().expect("tempdir");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let mut harness = sync_harness(sync_state(home.path(), true), home.path(), &rt);
+    harness.check_accessibility();
+    let _ = harness.get_by_label(i18n::t(Key::SyncLocalModeHint));
+    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
+
+    harness
+        .get_by_role_and_label(Role::Switch, i18n::t(Key::SyncCloudOffTitle))
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .sent
+            .iter()
+            .any(|m| m.contains("SetCloudOff(true)")),
+        "{:?}",
+        harness.state().sent
+    );
+    assert!(harness.state().state.settings.cloud_off);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle))
+            .is_none(),
+        "sign-in is hidden once cloud sync is off"
+    );
+    let _ = harness.get_by_label(i18n::t(Key::SyncLocalMode));
+    harness.check_accessibility();
 }

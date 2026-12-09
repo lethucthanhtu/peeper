@@ -567,7 +567,7 @@ mod tests {
         assert_eq!((c.rtsp_port, c.onvif_port), (554, 80));
         assert_eq!(c.username, None);
         assert!(!c.needs_secret);
-        assert_eq!(o.value.version, 1);
+        assert_eq!(o.value.version, crate::migrate::CURRENT);
     }
 
     #[test]
@@ -800,6 +800,69 @@ list_mode = {bad}
     }
 
     #[test]
+    fn ui_preset_view_mode_defaults_to_cards_roundtrips_and_unknown_value_falls_back() {
+        use crate::model::{PresetViewMode, ThemePref, UiConfig};
+
+        let (_t, s) = store();
+        // An old v1 config without the key migrates cleanly and defaults to Cards.
+        std::fs::write(
+            s.data_dir().config(),
+            "version = 1
+
+[ui]
+theme = \"dark\"
+",
+        )
+        .unwrap();
+        let old = s.load_config();
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+        assert_eq!(old.value.ui.preset_view_mode, PresetViewMode::Cards);
+
+        for mode in [
+            PresetViewMode::Cards,
+            PresetViewMode::List,
+            PresetViewMode::Table,
+        ] {
+            let c = Config {
+                ui: UiConfig {
+                    preset_view_mode: mode,
+                    ..UiConfig::default()
+                },
+                ..Config::default()
+            };
+            s.save_config(&c).unwrap();
+            let loaded = s.load_config();
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.value.ui.preset_view_mode, mode);
+        }
+
+        // Unknown tokens and non-strings fall back to Cards and keep the rest of [ui].
+        for bad in ["\"grid\"", "5", "true", "[\"table\"]"] {
+            std::fs::write(
+                s.data_dir().config(),
+                format!(
+                    "version = 2
+
+[ui]
+theme = \"light\"
+preset_view_mode = {bad}
+"
+                ),
+            )
+            .unwrap();
+            let loaded = s.load_config();
+            assert!(loaded.warnings.is_empty(), "{bad}: {:?}", loaded.warnings);
+            assert!(loaded.backup.is_none(), "{bad}: config was set aside");
+            assert_eq!(
+                loaded.value.ui.preset_view_mode,
+                PresetViewMode::Cards,
+                "{bad}"
+            );
+            assert_eq!(loaded.value.ui.theme, ThemePref::Light, "{bad}");
+        }
+    }
+
+    #[test]
     fn ui_accent_that_is_not_a_string_falls_back_to_blue_and_keeps_the_rest() {
         use crate::model::{AccentPref, LanguagePref, ThemePref};
 
@@ -1026,22 +1089,105 @@ group = "Outside"
 
     #[test]
     fn areas_save_and_reload_without_unknown_key_warnings() {
+        use crate::areas::{Area, MapPoint, MapRect};
+
         let (_t, s) = store();
         let mut cfg = Config::default();
-        cfg.areas.push(crate::areas::Area {
+        assert_eq!(cfg.version, 2);
+        cfg.areas.push(Area {
             id: "area:garden".into(),
             name: "Sân vườn".into(),
             cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+            map_rect: Some(MapRect {
+                x: 48.0,
+                y: 48.0,
+                w: 360.0,
+                h: 240.0,
+            }),
         });
-        cfg.areas.push(crate::areas::Area {
+        cfg.areas.push(Area {
             id: "area:empty".into(),
             name: "Porch".into(),
             cameras: vec![],
+            map_rect: None,
         });
+        cfg.map_cameras
+            .insert("lan:1".into(), MapPoint { x: 140.0, y: 150.0 });
         s.save_config(&cfg).unwrap();
         let loaded = s.load_config();
         assert!(loaded.backup.is_none() && !loaded.read_only);
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        assert_eq!(loaded.value.version, 2);
         assert_eq!(loaded.value.areas, cfg.areas);
+        assert_eq!(loaded.value.map_cameras, cfg.map_cameras);
+    }
+
+    #[test]
+    fn v1_config_with_areas_and_v1_layout_migrate_cleanly_to_v2() {
+        use crate::areas::{Area, MapPoint, MapRect};
+
+        let (_t, s) = store();
+        std::fs::write(
+            s.data_dir().config(),
+            r#"version = 1
+
+[[camera]]
+id = "lan:1"
+name = "Garden 1"
+provider = "lan"
+preset = "ezviz-h8c"
+host = "192.168.1.20"
+
+[[areas]]
+id = "area:garden"
+name = "Garden"
+cameras = ["lan:1"]
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            s.data_dir().layout(),
+            "version = 1\ngrid = 4\npages = [[\"lan:1\", \"\", \"\", \"\"]]\n",
+        )
+        .unwrap();
+
+        let cfg = s.load_config();
+        assert!(cfg.backup.is_none() && !cfg.read_only);
+        assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
+        assert_eq!(cfg.value.version, 2);
+        assert_eq!(
+            cfg.value.areas,
+            vec![Area {
+                id: "area:garden".into(),
+                name: "Garden".into(),
+                cameras: vec![DeviceId::new("lan:1")],
+                map_rect: None,
+            }]
+        );
+        assert!(cfg.value.map_cameras.is_empty());
+
+        let lay = s.load_layout();
+        assert!(lay.backup.is_none() && !lay.read_only);
+        assert!(lay.warnings.is_empty(), "{:?}", lay.warnings);
+        assert_eq!(lay.value.version, 2);
+        assert_eq!(lay.value.pages[0][0], Some(DeviceId::new("lan:1")));
+
+        // Saving after adding 2D map positions writes schema version 2 and reloads cleanly.
+        let mut updated = cfg.value;
+        updated.areas[0].map_rect = Some(MapRect {
+            x: 64.0,
+            y: 64.0,
+            w: 320.0,
+            h: 220.0,
+        });
+        updated
+            .map_cameras
+            .insert("lan:1".into(), MapPoint { x: 180.0, y: 160.0 });
+        s.save_config(&updated).unwrap();
+        let reloaded = s.load_config();
+        assert!(reloaded.warnings.is_empty(), "{:?}", reloaded.warnings);
+        assert_eq!(reloaded.value.version, 2);
+        assert_eq!(reloaded.value.areas, updated.areas);
+        assert_eq!(reloaded.value.map_cameras, updated.map_cameras);
     }
 }

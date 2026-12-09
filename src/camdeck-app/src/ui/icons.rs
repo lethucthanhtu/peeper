@@ -145,6 +145,8 @@ pub enum Icon {
     ListRows,
     /// Two stacked cards with a picture band: the camera list's card view.
     Cards,
+    /// Structured header and rows: the PTZ preset picker's table view.
+    Table,
     /// Three stacked layers: every provider at once (the rail's "All cameras").
     Stack,
 }
@@ -930,6 +932,17 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, fg: Color32) {
                 // The picture band on the card's left.
                 painter.rect_filled(Rect::from_min_max(p(1.5, top), p(6.5, bottom)), 1.5 * s, fg);
             }
+        }
+        Icon::Table => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(1.5, 2.0), p(14.5, 14.0)),
+                1.5 * s,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            line(&[(1.5, 5.75), (14.5, 5.75)]);
+            line(&[(1.5, 9.75), (14.5, 9.75)]);
+            line(&[(6.0, 5.75), (6.0, 14.0)]);
         }
         Icon::Stack => {
             line(&[(8.0, 1.5), (14.5, 5.0), (8.0, 8.5), (1.5, 5.0), (8.0, 1.5)]);

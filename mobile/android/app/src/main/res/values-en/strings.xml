@@ -41,6 +41,8 @@
     <string name="notif_low_battery">Low battery</string>
     <string name="notif_offline">Lost connection</string>
     <string name="notif_other">Other event</string>
+    <string name="sharp_chip_on">Sharp</string>
+    <string name="sharp_chip_off">Sharp off</string>
 
     <!-- Camera grid -->
     <string name="cameras_title">Cameras</string>
@@ -132,4 +134,44 @@
     <string name="settings_engine_version">Engine %1$s</string>
     <string name="settings_licences">Licences</string>
     <string name="settings_licences_body">Peeper: MIT or Apache-2.0.\nUniFFI: MPL-2.0.\nJNA: Apache-2.0.\nAndroidX, Jetpack Compose, Kotlin: Apache-2.0.</string>
+
+    <!-- Video decoding -->
+    <string name="settings_decoding">Video decoding</string>
+    <string name="decoder_hint">Choose the decoder for live pictures. Auto uses the phone\'s hardware chip when it has one. Changing it restarts the picture you are watching.</string>
+    <string name="decoder_auto">Auto</string>
+    <string name="decoder_hardware">Hardware</string>
+    <string name="decoder_software">Software</string>
+    <string name="decoder_auto_desc">Prefers hardware and switches to software if it cannot</string>
+    <string name="decoder_hardware_desc">Always tries hardware, and falls back to software with a reason</string>
+    <string name="decoder_software_desc">Software decoder only, which uses more battery</string>
+    <string name="decoder_option_desc">%1$s. %2$s</string>
+    <string name="decoder_now">Now: %1$s</string>
+    <string name="decoder_last">Last played: %1$s</string>
+    <string name="decoder_none">Now: no camera is playing</string>
+    <string name="decoder_hw">Hardware (%1$s)</string>
+    <string name="decoder_sw">Software (%1$s)</string>
+    <string name="decoder_with_reason">%1$s · %2$s</string>
+    <string name="decoder_why_no_hardware">this phone has no hardware decoder for this stream</string>
+    <string name="decoder_why_hardware_failed">the hardware decoder would not open or failed while playing</string>
+    <string name="decoder_why_no_software">this phone has no software decoder</string>
+    <string name="decoder_why_software_failed">the software decoder would not open or failed while playing</string>
+    <string name="camera_decoder">Decoding: %1$s</string>
+
+    <!-- Zoom -->
+    <string name="sharp_chip_state_on">On</string>
+    <string name="sharp_chip_state_off">Off</string>
+    <string name="sharp_chip_turn_off">Turn off sharpening</string>
+    <string name="sharp_chip_turn_on">Turn on sharpening</string>
+    <string name="zoom_level_desc">Zoom %1$s</string>
+    <string name="zoom_picture_hint">Pinch to zoom, drag to move, double-tap to reset.</string>
+    <string name="zoom_reset_action">Reset zoom</string>
+    <string name="zoom_pan_left">Move view left</string>
+    <string name="zoom_pan_right">Move view right</string>
+    <string name="zoom_pan_up">Move view up</string>
+    <string name="zoom_pan_down">Move view down</string>
+    <string name="settings_sharper_zoom">Sharper zoom</string>
+    <string name="settings_sharper_zoom_auto">Auto</string>
+    <string name="settings_sharper_zoom_off">Off</string>
+    <string name="settings_sharper_zoom_body">Above 1.25x the zoomed picture is lightly sharpened. Needs Android 13 or newer.</string>
+    <string name="settings_sharper_zoom_unavailable">This phone runs Android older than 13, so the zoomed picture is not sharpened and no Sharp chip shows.</string>
 </resources>

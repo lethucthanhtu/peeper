@@ -71,6 +71,13 @@
 "camera.zoom.in" = "Phóng to";
 "camera.zoom.out" = "Thu nhỏ";
 "camera.video.accessibility" = "Video trực tiếp của %@";
+"camera.zoom.level" = "Mức phóng %@";
+"camera.zoom.hint" = "Chụm hai ngón để phóng to, kéo để di chuyển, nhấn đúp để về mức gốc. Với VoiceOver, vuốt lên hoặc xuống để phóng to.";
+"camera.zoom.reset" = "Đặt lại mức phóng";
+"camera.zoom.pan.left" = "Dịch khung nhìn sang trái";
+"camera.zoom.pan.right" = "Dịch khung nhìn sang phải";
+"camera.zoom.pan.up" = "Dịch khung nhìn lên";
+"camera.zoom.pan.down" = "Dịch khung nhìn xuống";
 
 /* Why a stream ended (StreamEndKind.messageKey) */
 "stream.end.stopped" = "Đã dừng.";
@@ -151,3 +158,7 @@
 "settings.licences" = "Giấy phép";
 "settings.licences.body" = "Peeper: MIT hoặc Apache-2.0.\nUniFFI: MPL-2.0.\nDanh sách đầy đủ nằm trong THIRD_PARTY_NOTICES.md của mã nguồn.";
 "settings.sideload" = "Bản cài thủ công: chữ ký hết hạn sau 7 ngày với Apple ID miễn phí. Cảnh báo chỉ đến khi ứng dụng đang mở.";
+"settings.decoding" = "Giải mã video";
+"settings.decoding.label" = "Giải mã";
+"settings.decoding.value" = "Phần cứng (hệ thống, VideoToolbox)";
+"settings.decoding.footer" = "iPhone và iPad tự chọn bộ giải mã cho video H.264 và H.265 qua VideoToolbox, nên không có tùy chọn phần mềm ở đây.";

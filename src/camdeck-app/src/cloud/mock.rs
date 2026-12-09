@@ -1,0 +1,478 @@
+//! An in-process stand-in for the Supabase project, for tests only: GoTrue's PKCE exchange,
+//! refresh and logout, and the PostgREST/RPC contract of `docs/sync-backend.md` over a
+//! [`MemoryDirectory`]. No socket is opened; it answers [`ApiRequest`]s directly.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+
+use camdeck_core::sync::lock;
+use camdeck_sync::device::{DevicePublic, WrappedKeyring};
+use camdeck_sync::keys::{Commit, DeviceId, DeviceInfo, DirError, KeyDirectory, PairResponse};
+use camdeck_sync::memory::MemoryDirectory;
+use camdeck_sync::recovery::RecoveryRecipient;
+use serde_json::{Value, json};
+
+use super::http::{ApiHttp, ApiRequest, ApiResponse, DB_SCHEMA, Method, NetError};
+use super::pkce::challenge_of;
+use super::wire::{bytea, from_bytea, from_bytea_n, parse_query, single};
+
+#[derive(Default)]
+struct State {
+    next: u64,
+    /// Auth code → the S256 challenge it was issued for.
+    codes: HashMap<String, String>,
+    refresh: HashSet<String>,
+    /// Access token → the refresh token of the same session.
+    access: HashMap<String, String>,
+    refreshes: usize,
+    logouts: usize,
+    fail_next: Option<u16>,
+    offline_next: bool,
+    records: Vec<String>,
+    log: Vec<String>,
+}
+
+pub struct MockSupabase {
+    state: Mutex<State>,
+    dir: MemoryDirectory,
+}
+
+fn answer(status: u16, body: Value) -> ApiResponse {
+    ApiResponse {
+        status,
+        body: body.to_string(),
+    }
+}
+
+fn dir_status(e: DirError) -> u16 {
+    match e {
+        DirError::NotFound => 404,
+        DirError::Conflict => 409,
+        DirError::Limited => 429,
+        DirError::Network => 503,
+    }
+}
+
+fn done<T>(r: Result<T, DirError>, ok: impl FnOnce(T) -> Value) -> ApiResponse {
+    match r {
+        Ok(v) => answer(200, ok(v)),
+        Err(e) => answer(dir_status(e), json!({ "message": "error" })),
+    }
+}
+
+/// PostgREST's answer to a request for a schema it does not serve. Without a profile header
+/// a real project would fall back to its default schema, where Peeper's tables do not exist.
+fn wrong_schema() -> ApiResponse {
+    answer(
+        406,
+        json!({ "code": "PGRST106", "message": "The schema must be one of the following: peeper" }),
+    )
+}
+
+/// Whether `req` names [`DB_SCHEMA`] with the profile header its method needs, and only that one.
+fn names_schema(req: &ApiRequest) -> bool {
+    let (wanted, other) = match req.method {
+        Method::Get => ("Accept-Profile", "Content-Profile"),
+        Method::Post => ("Content-Profile", "Accept-Profile"),
+    };
+    req.header(wanted) == Some(DB_SCHEMA) && req.header(other).is_none()
+}
+
+fn has_profile(req: &ApiRequest) -> bool {
+    req.header("Accept-Profile").is_some() || req.header("Content-Profile").is_some()
+}
+
+fn bad() -> ApiResponse {
+    answer(400, json!({ "message": "bad request" }))
+}
+
+fn uuid_of(v: &Value) -> Option<DeviceId> {
+    let s = v.as_str()?;
+    uuid::Uuid::try_parse(s).ok()?;
+    Some(DeviceId(s.to_owned()))
+}
+
+fn bytes_n<const N: usize>(v: &Value) -> Option<[u8; N]> {
+    from_bytea_n::<N>(v.as_str()?)
+}
+
+fn info_of(v: &Value) -> Option<DeviceInfo> {
+    Some(DeviceInfo {
+        id: uuid_of(&v["device_id"])?,
+        name: v["name"].as_str()?.to_owned(),
+        public: DevicePublic(bytes_n::<32>(&v["public_key"])?),
+    })
+}
+
+fn commit_of(v: &Value) -> Option<(u64, Commit)> {
+    let expected = v["expected_epoch"].as_u64()?;
+    let add = match &v["add"] {
+        Value::Null => None,
+        a => Some(info_of(a)?),
+    };
+    let remove = match &v["remove"] {
+        Value::Null => None,
+        r => Some(uuid_of(r)?),
+    };
+    let mut wraps = Vec::new();
+    for w in v["wraps"].as_array()? {
+        wraps.push((
+            uuid_of(&w["device_id"])?,
+            WrappedKeyring(from_bytea(w["wrapped"].as_str()?)?),
+        ));
+    }
+    let recovery = match &v["recovery"] {
+        Value::Null => None,
+        r => Some((
+            RecoveryRecipient::from_bytes(&from_bytea(r["recipient"].as_str()?)?).ok()?,
+            WrappedKeyring(from_bytea(r["wrapped"].as_str()?)?),
+        )),
+    };
+    Some((
+        expected,
+        Commit {
+            add,
+            remove,
+            wraps,
+            recovery,
+        },
+    ))
+}
+
+impl MockSupabase {
+    pub const EMAIL: &'static str = "someone@example.com";
+    const USER: &'static str = "8d0e6a57-2c55-4b1d-9a3a-6f1b2a9c0e11";
+
+    pub fn new() -> MockSupabase {
+        MockSupabase {
+            state: Mutex::new(State::default()),
+            dir: MemoryDirectory::new(),
+        }
+    }
+
+    /// The directory behind the REST endpoints, for clock and fault hooks.
+    pub fn dir(&self) -> &MemoryDirectory {
+        &self.dir
+    }
+
+    fn token(s: &mut State, kind: &str) -> String {
+        s.next += 1;
+        format!("{kind}-{}", s.next)
+    }
+
+    /// An auth code for the sign-in that holds `verifier`, as Google and Supabase would send
+    /// to the redirect.
+    pub fn issue_code(&self, verifier: &str) -> String {
+        self.issue_code_for_challenge(&challenge_of(verifier))
+    }
+
+    /// An auth code bound to an S256 `challenge`.
+    pub fn issue_code_for_challenge(&self, challenge: &str) -> String {
+        let mut s = lock(&self.state);
+        let code = Self::token(&mut s, "code");
+        s.codes.insert(code.clone(), challenge.to_owned());
+        code
+    }
+
+    pub fn refreshes(&self) -> usize {
+        lock(&self.state).refreshes
+    }
+
+    pub fn logouts(&self) -> usize {
+        lock(&self.state).logouts
+    }
+
+    /// Every access token stops working (as if it expired early).
+    pub fn expire_access(&self) {
+        lock(&self.state).access.clear();
+    }
+
+    /// Every refresh token stops working (revoked elsewhere).
+    pub fn revoke_refresh(&self) {
+        lock(&self.state).refresh.clear();
+    }
+
+    /// The next request gets `status` and an empty object.
+    pub fn fail_next(&self, status: u16) {
+        lock(&self.state).fail_next = Some(status);
+    }
+
+    /// The next request gets no answer at all.
+    pub fn offline_next(&self) {
+        lock(&self.state).offline_next = true;
+    }
+
+    /// The live records the account holds, by kind.
+    pub fn set_records(&self, kinds: &[&str]) {
+        lock(&self.state).records = kinds.iter().map(|k| (*k).to_owned()).collect();
+    }
+
+    /// Method and path of every request so far (no headers or bodies).
+    pub fn log(&self) -> Vec<String> {
+        lock(&self.state).log.clone()
+    }
+
+    fn session(s: &mut State) -> Value {
+        let access = Self::token(s, "access");
+        let refresh = Self::token(s, "refresh");
+        s.refresh.insert(refresh.clone());
+        s.access.insert(access.clone(), refresh.clone());
+        json!({
+            "access_token": access,
+            "token_type": "bearer",
+            "expires_in": 3600,
+            "refresh_token": refresh,
+            "user": { "id": Self::USER, "email": Self::EMAIL },
+        })
+    }
+
+    fn auth(&self, path: &str, req: &ApiRequest) -> ApiResponse {
+        let body: Value = match req.body.as_deref().map(serde_json::from_str) {
+            Some(Ok(v)) => v,
+            _ => return bad(),
+        };
+        let mut s = lock(&self.state);
+        match path {
+            "/auth/v1/token?grant_type=pkce" => {
+                let (Some(code), Some(verifier)) =
+                    (body["auth_code"].as_str(), body["code_verifier"].as_str())
+                else {
+                    return bad();
+                };
+                // Single use, whatever the outcome.
+                match s.codes.remove(code) {
+                    Some(ch) if ch == challenge_of(verifier) => answer(200, Self::session(&mut s)),
+                    _ => answer(400, json!({ "error_code": "flow_state_not_found" })),
+                }
+            }
+            "/auth/v1/token?grant_type=refresh_token" => {
+                let Some(old) = body["refresh_token"].as_str() else {
+                    return bad();
+                };
+                if !s.refresh.remove(old) {
+                    return answer(400, json!({ "error_code": "refresh_token_not_found" }));
+                }
+                s.refreshes += 1;
+                s.access.retain(|_, r| r != old);
+                answer(200, Self::session(&mut s))
+            }
+            "/auth/v1/logout?scope=local" => {
+                let Some(refresh) = Self::bearer(&s, req) else {
+                    return answer(401, json!({}));
+                };
+                s.logouts += 1;
+                s.refresh.remove(&refresh);
+                s.access.retain(|_, r| *r != refresh);
+                ApiResponse {
+                    status: 204,
+                    body: String::new(),
+                }
+            }
+            _ => answer(404, json!({})),
+        }
+    }
+
+    /// The session's refresh token if the request carries a live access token.
+    fn bearer(s: &State, req: &ApiRequest) -> Option<String> {
+        let token = req.header("Authorization")?.strip_prefix("Bearer ")?;
+        s.access.get(token).cloned()
+    }
+
+    fn rest(&self, req: &ApiRequest) -> ApiResponse {
+        let records = {
+            let s = lock(&self.state);
+            if Self::bearer(&s, req).is_none() {
+                return answer(401, json!({ "message": "JWT expired" }));
+            }
+            s.records.clone()
+        };
+        let (path, query) = req
+            .path_and_query
+            .split_once('?')
+            .unwrap_or((&req.path_and_query, ""));
+        let d = &self.dir;
+        match (req.method, path) {
+            (Method::Get, "/rest/v1/account_epoch") => done(d.epoch(), |e| {
+                if e == 0 {
+                    json!([])
+                } else {
+                    json!([{ "epoch": e }])
+                }
+            }),
+            (Method::Get, "/rest/v1/devices") => done(d.devices(), |list| {
+                Value::Array(
+                    list.iter()
+                        .map(|x| {
+                            json!({ "device_id": x.id.0, "name": x.name,
+                                    "public_key": bytea(&x.public.0) })
+                        })
+                        .collect(),
+                )
+            }),
+            (Method::Get, "/rest/v1/wrapped_keyrings") => {
+                let Some(id) = parse_query(query)
+                    .and_then(|q| single(&q, "device_id").map(str::to_owned))
+                    .and_then(|v| v.strip_prefix("eq.").map(str::to_owned))
+                    .and_then(|v| uuid_of(&Value::from(v)))
+                else {
+                    return bad();
+                };
+                done(d.wrapped_for(&id), |w| match w {
+                    Some(w) => json!([{ "wrapped": bytea(&w.0) }]),
+                    None => json!([]),
+                })
+            }
+            (Method::Get, "/rest/v1/approval_requests") => done(d.pending(), |list| {
+                Value::Array(
+                    list.iter()
+                        .map(|r| {
+                            let resp = r.response.as_ref();
+                            json!({
+                                "device_id": r.device.id.0,
+                                "name": r.device.name,
+                                "public_key": bytea(&r.device.public.0),
+                                "commitment": bytea(&r.commit),
+                                "approver_id": resp.map(|p| p.approver.0.clone()),
+                                "approver_key": resp.map(|p| bytea(&p.public.0)),
+                                "approver_nonce": resp.map(|p| bytea(&p.nonce)),
+                                "revealed_nonce": r.reveal.map(|n| bytea(&n)),
+                            })
+                        })
+                        .collect(),
+                )
+            }),
+            (Method::Get, "/rest/v1/records") => answer(
+                200,
+                Value::Array(records.iter().map(|k| json!({ "kind": k })).collect()),
+            ),
+            (Method::Post, p) if p.starts_with("/rest/v1/rpc/") => {
+                let args: Value = match req.body.as_deref().map(serde_json::from_str) {
+                    Some(Ok(v)) => v,
+                    _ => return bad(),
+                };
+                self.rpc(&p["/rest/v1/rpc/".len()..], &args)
+                    .unwrap_or_else(bad)
+            }
+            _ => answer(404, json!({})),
+        }
+    }
+
+    /// `None` is a malformed call (400).
+    fn rpc(&self, name: &str, a: &Value) -> Option<ApiResponse> {
+        let d = &self.dir;
+        Some(match name {
+            "has_account_key" => done(d.has_account_key(), Value::from),
+            "read_recovery" => done(d.recovery(), |r| match r {
+                Some((rec, w)) => {
+                    json!([{ "recipient": bytea(&rec.to_bytes()), "wrapped": bytea(&w.0) }])
+                }
+                None => json!([]),
+            }),
+            "commit" => {
+                let (expected, c) = commit_of(a)?;
+                done(d.commit(expected, c), Value::from)
+            }
+            "request_approval" => {
+                let info = info_of(a)?;
+                let commit = bytes_n::<32>(&a["commitment"])?;
+                done(d.request_approval(info, commit), |()| Value::Null)
+            }
+            "respond_pairing" => {
+                let id = uuid_of(&a["device_id"])?;
+                let r = PairResponse {
+                    approver: uuid_of(&a["approver_id"])?,
+                    public: DevicePublic(bytes_n::<32>(&a["approver_key"])?),
+                    nonce: bytes_n::<16>(&a["approver_nonce"])?,
+                };
+                done(d.respond(&id, r), |()| Value::Null)
+            }
+            "reveal_pairing" => {
+                let id = uuid_of(&a["device_id"])?;
+                let nonce = bytes_n::<16>(&a["nonce"])?;
+                done(d.reveal(&id, nonce), |()| Value::Null)
+            }
+            "deny_pairing" => {
+                let id = uuid_of(&a["device_id"])?;
+                done(d.deny(&id), |()| Value::Null)
+            }
+            _ => answer(404, json!({})),
+        })
+    }
+}
+
+impl ApiHttp for MockSupabase {
+    fn send(&self, req: &ApiRequest) -> Result<ApiResponse, NetError> {
+        {
+            let mut s = lock(&self.state);
+            let line = format!("{} {}", req.method.as_str(), req.path_and_query);
+            s.log.push(line);
+            if std::mem::take(&mut s.offline_next) {
+                return Err(NetError::Offline);
+            }
+            if let Some(status) = s.fail_next.take() {
+                return Ok(answer(status, json!({})));
+            }
+        }
+        let path = req.path_and_query.as_str();
+        if path.starts_with("/auth/v1/") {
+            // GoTrue is not PostgREST: a profile header there means a request was built wrong.
+            if has_profile(req) {
+                return Ok(bad());
+            }
+            Ok(self.auth(path, req))
+        } else if path.starts_with("/rest/v1/") {
+            if !names_schema(req) {
+                return Ok(wrong_schema());
+            }
+            Ok(self.rest(req))
+        } else {
+            Ok(answer(404, json!({})))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signed_in(mock: &MockSupabase) -> String {
+        let code = mock.issue_code("v".repeat(43).as_str());
+        let body = json!({ "auth_code": code, "code_verifier": "v".repeat(43) }).to_string();
+        let res = mock
+            .send(&ApiRequest::post("/auth/v1/token?grant_type=pkce", body))
+            .unwrap();
+        assert_eq!(res.status, 200, "{}", res.body);
+        let v: Value = serde_json::from_str(&res.body).unwrap();
+        v["access_token"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn rest_requests_without_the_peeper_profile_are_refused() {
+        let mock = MockSupabase::new();
+        let token = signed_in(&mock);
+
+        let bare = ApiRequest::get("/rest/v1/account_epoch?select=epoch").bearer(&token);
+        assert_eq!(mock.send(&bare).unwrap().status, 406);
+        let mut wrong = ApiRequest::get("/rest/v1/account_epoch?select=epoch").bearer(&token);
+        wrong.headers.push(("Accept-Profile", "public".into()));
+        assert_eq!(mock.send(&wrong).unwrap().status, 406);
+        let mut swapped = ApiRequest::get("/rest/v1/account_epoch?select=epoch").bearer(&token);
+        swapped.headers.push(("Content-Profile", DB_SCHEMA.into()));
+        assert_eq!(mock.send(&swapped).unwrap().status, 406);
+        let rpc = ApiRequest::post("/rest/v1/rpc/has_account_key", "{}".into()).bearer(&token);
+        assert_eq!(mock.send(&rpc).unwrap().status, 406);
+
+        let good = ApiRequest::rest_get("account_epoch?select=epoch").bearer(&token);
+        assert_eq!(mock.send(&good).unwrap().status, 200);
+        let good = ApiRequest::rpc("has_account_key", "{}".into()).bearer(&token);
+        assert_eq!(mock.send(&good).unwrap().status, 200);
+    }
+
+    #[test]
+    fn auth_requests_with_a_profile_header_are_refused() {
+        let mock = MockSupabase::new();
+        let mut req = ApiRequest::post("/auth/v1/token?grant_type=refresh_token", "{}".into());
+        req.headers.push(("Content-Profile", DB_SCHEMA.into()));
+        assert_eq!(mock.send(&req).unwrap().status, 400);
+    }
+}

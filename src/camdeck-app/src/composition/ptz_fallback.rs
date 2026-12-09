@@ -7,9 +7,11 @@ use camdeck_core::error::Error;
 use camdeck_core::ids::DeviceId;
 use camdeck_lan::device::LanDevice;
 
+#[cfg(test)]
+use super::fetch_named_presets;
 use super::runtime::Notifier;
-use super::tiles::{TileDevice, preset_device_of, ptz_device_of};
-use super::{CloudDevices, PTZ_TIMEOUT, fetch_presets};
+use super::tiles::{TileDevice, preset_device_of, preset_names_of, ptz_device_of};
+use super::{CloudDevices, PTZ_TIMEOUT, fetch_named_presets_tracked};
 use crate::i18n;
 use crate::state::{Msg, PtzCmd};
 
@@ -76,8 +78,13 @@ pub(super) async fn ptz(
         warn_failed("PTZ command failed", &e, "cloud");
     }
     // The PTZ hint, and the presets if the cloud device has them, now come from the cloud.
-    match fetch_presets(preset_device_of(&fb.lan, &fb.tile, &fb.cloud)).await {
-        Some(list) => fb.n.send(Msg::PresetsLoaded(fb.id, list)),
+    let names = preset_names_of(&fb.lan, &fb.tile, &fb.cloud);
+    let dev = preset_device_of(&fb.lan, &fb.tile, &fb.cloud);
+    match fetch_named_presets_tracked(dev, names).await {
+        Some((list, cloud_named)) => {
+            fb.n.send(Msg::PresetsLoaded(fb.id.clone(), list));
+            fb.n.send(Msg::PresetCloudNames(fb.id, cloud_named));
+        }
         None => (fb.n.repaint)(),
     }
 }
@@ -233,6 +240,8 @@ mod tests {
         /// The real EZVIZ cloud API reports no presets.
         presets: bool,
         tap_to_point: bool,
+        /// The EZVIZ cloud lists preset names without the gated preset writes.
+        preset_names: bool,
     }
 
     fn twin(presets: bool) -> Arc<CloudTwin> {
@@ -246,6 +255,7 @@ mod tests {
             points: Mutex::new(Vec::new()),
             presets,
             tap_to_point,
+            preset_names: false,
         })
     }
 
@@ -270,6 +280,7 @@ mod tests {
                     continuous: true,
                     presets: self.presets,
                     tap_to_point: self.tap_to_point,
+                    preset_names: self.preset_names,
                     ..PtzCaps::default()
                 }),
                 ..Capabilities::default()
@@ -298,11 +309,18 @@ mod tests {
         }
         fn presets(&self) -> BoxFuture<'_, Result<Vec<Preset>, Error>> {
             Box::pin(async {
-                Ok(vec![Preset {
-                    id: PresetId::new("cloud-1"),
-                    name: "Cổng".into(),
-                    position: None,
-                }])
+                Ok(vec![
+                    Preset {
+                        id: PresetId::new("cloud-1"),
+                        name: "Cổng".into(),
+                        position: None,
+                    },
+                    Preset {
+                        id: PresetId::new("3"),
+                        name: "Porch".into(),
+                        position: None,
+                    },
+                ])
             })
         }
         fn goto_preset<'a>(&'a self, _id: &'a PresetId) -> BoxFuture<'a, Result<(), Error>> {
@@ -539,6 +557,48 @@ mod tests {
                 Arc::ptr_eq(&fetch, &own),
                 "presets are read from the camera"
             );
+        });
+    }
+
+    /// Q-13: the H8c reports preset 3 over ONVIF with a blank name; the EZVIZ cloud twin,
+    /// which lists names but has no preset writes, names index 3. The tile shows the cloud
+    /// name, keeps the names the camera reports, and the presets still go to the camera.
+    #[test]
+    fn lan_tile_borrows_blank_preset_names_from_its_cloud_twin() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let server = MockServer::start().await;
+            mount_rejecting_h8c(&server).await;
+            let names_twin = Arc::new(CloudTwin {
+                preset_names: true,
+                ..Arc::into_inner(twin_with(false, false)).expect("sole owner")
+            });
+            let (tiles, id, _lan) = rejecting_h8c_tile(&server, &names_twin).await;
+            let own = tiles.devices.get(&id).cloned().expect("tile");
+            let dev = tiles.preset_device(&id).expect("device");
+            assert!(Arc::ptr_eq(&dev, &own), "presets are read from the camera");
+            let names = tiles.preset_names(&id);
+            assert!(names.is_some(), "the serial-matched twin lends names");
+            let list = fetch_named_presets(dev, names).await.expect("presets");
+            let got: Vec<(&str, &str)> = list
+                .iter()
+                .map(|p| (p.id.as_str(), p.name.as_str()))
+                .collect();
+            assert_eq!(
+                got,
+                [("1", "Cổng trước"), ("2", "Garage & yard"), ("3", "Porch")]
+            );
+            assert!(
+                lock(&names_twin.cmds).is_empty(),
+                "nothing is sent to the twin"
+            );
+
+            // Without the twin in the cloud list, nothing is borrowed.
+            tiles.cloud.set("ezviz", vec![]);
+            assert!(tiles.preset_names(&id).is_none(), "no twin, no names");
         });
     }
 

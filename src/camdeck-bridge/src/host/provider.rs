@@ -1065,6 +1065,7 @@ fn map_caps(d: &WireDevice) -> Capabilities {
             absolute: p.absolute,
             relative: p.relative,
             tap_to_point: p.tap_to_point,
+            preset_names: p.preset_names,
         }),
         snapshot: c.snapshot.then_some(SnapshotCaps { device_side: true }),
         audio: c.audio.as_ref().map(|a| AudioCaps {
@@ -2440,6 +2441,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(map_caps(&old).audio, None);
+    }
+
+    #[test]
+    fn preset_names_flag_is_mapped_and_absent_stays_false() {
+        let w: WireDevice = serde_json::from_str(
+            r#"{"id":"x:C1","accountId":"a","name":"Cam","online":true,"capabilities":{"ptz":{"continuous":true,"presetNames":true}}}"#,
+        )
+        .unwrap();
+        let ptz = map_caps(&w).ptz.unwrap();
+        assert!(ptz.preset_names && !ptz.presets);
+        let w: WireDevice = serde_json::from_str(
+            r#"{"id":"x:C1","accountId":"a","name":"Cam","online":true,"capabilities":{"ptz":{"continuous":true,"presets":true}}}"#,
+        )
+        .unwrap();
+        let ptz = map_caps(&w).ptz.unwrap();
+        assert!(ptz.presets && !ptz.preset_names);
     }
 
     #[test]

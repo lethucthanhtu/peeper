@@ -578,7 +578,7 @@ Semibold 600 `BODY` label.
     |---|---|---|
     | Appearance | `Sun` | Theme and accent colour |
     | Accounts & bridges | `Link` | One row: Bridges, with a Secondary "Manage" button that opens the bridges dialog |
-    | Areas | `Areas` | Create, rename and delete camera areas, assign/reorder cameras, accept or ignore name-based suggestions |
+    | Areas | `Areas` | Open the 2D area sketch map, create, rename and delete camera areas, assign/reorder cameras, accept or ignore local multi-signal suggestions |
     | Storage | `Disk` | Snapshot and recording folders |
     | Notifications | `Bell` | Notification kinds and cameras |
     | Gamepad | `Gamepad` | Pad bindings |
@@ -605,6 +605,19 @@ Semibold 600 `BODY` label.
   - Segments: 28 high, `BODY_SM`, Role::RadioButton.
   - Selected segment: `bg_panel` with a 1 px border and `text` colour. Hover: `bg_active`.
     Rest: `text_muted`.
+- Decoding rows (Settings > Advanced, `decoding_rows`):
+  - Row 1: label "Decoding" with its tooltip as the subtitle, and a three-segment
+    `segmented_control` `Auto | GPU | CPU` (named group "Decoding"). Same shape as Detection device.
+  - Row 2, the GPU picker: only with two or more hardware GPUs and never in CPU mode (the CPU never
+    touches a GPU). A 220 wide ComboBox named "Decoding GPU": "System default" first, then each GPU
+    by name, `#2` on identical names. When the saved GPU is gone, the row's subtitle says so
+    ("Chosen GPU not found, using {name}").
+  - Status line under the rows: `CAPTION`, `text_muted`, a polite live `Role::Status` so a screen
+    reader hears it change. It takes the `warning` colour only when the GPU was asked for and a
+    camera fell back, and the text names the reason, so colour is never the only cue. With one GPU
+    there is no picker, so a missing saved GPU is shown as its own warning line.
+  - Segmented cells are Tab stops (arrow keys: see the gap below). The F3 tile overlay shows the
+    same fact per tile: `HW <adapter>` or `CPU (<short reason>)`.
 
 | Do | Don't |
 |---|---|
@@ -683,6 +696,98 @@ Semibold 600 `BODY` label.
 | Let the body scroll and keep the header and footer fixed | Let the dialog grow past 85% of the viewport |
 | Keep video live under the scrim | Pause streams while a dialog is open |
 
+### 3.10 2D area sketch map (`ui/map2d.rs`, ADR-0060 addendum)
+
+A calm, central-pane 2D sketch map always reachable from the **Area map** button at the top of the
+camera sidebar (shown even when `state.areas()` is empty) and **Settings > Areas** (**Open 2D
+map**). Live tiles hide while the map is open (same as Playback).
+
+- **Empty state (zero areas):** When `state.areas()` is empty, the map renders a centred
+  `settings_group` card inside a vertical scroll area with `Icon::Areas`, a `Role::Heading` title
+  (**No areas yet**), a plain-language explanation of areas, and a **Create area** button that opens
+  and focuses the inline new-area bar (plus **Add camera** as Primary when no cameras exist yet).
+  Any ADR-0060 local suggestions strip still appears above with explicit **Accept** / **Ignore**
+  buttons and is never applied silently. Closing the map with `Esc` or **Back to grid** returns
+  focus to the visible sidebar **Area map** button even when zero areas exist.
+
+- **Three-surface elevation (palette tokens only, zero literals):**
+  - Canvas: `bg_panel` fill, 1 px `border` hairline, radius `TILE` 12, with a subtle 50-unit dot
+    grid (`border` minor dots, `border_strong` at 35% alpha every 4 steps).
+  - Unassigned strip (shown only when auto-placed unassigned cameras exist): `bg_app` fill, 1 px
+    `border`, radius `CONTROL` 10, `CAPTION` `text_muted` heading.
+  - Area regions: `bg_card` fill, 1 px `border_strong`, radius `MODAL` 16, top header separated by
+    a 1 px `border` hairline with `BODY` semibold name, `CAPTION` camera count, and a 24 px
+    `Icon::Edit` rename button. Hovered: `bg_hover` + 1.5 px `border_strong`. Active drag, keyboard
+    focus, or camera drop target: `accent_soft` fill + 2 px `accent` stroke. Bottom-right corner
+    holds a 24×24 resize grip (`text_muted`, `accent` on hover/focus).
+  - Camera markers: 34 px tall rounded pills (width 104–176 px, radius `CONTROL` 10), `bg_raised`
+    fill + 1 px `border_strong` (`bg_hover` on hover, `accent_soft` + 2 px `accent` when focused or
+    dragged). Each marker pairs status shape + colour (`success` filled dot for live, `warning`
+    open ring for connecting/waking, `danger` filled dot for failed/alarm, `offline` open ring for
+    offline/paused) with `Icon::Camera` and a truncated `BODY_SM` semibold name plus full tooltip.
+- **Suggestions strip:** Shown above the canvas only when local suggestions exist; `bg_card` fill,
+  1 px `border`, radius `CONTROL` 10, naming the local signal (`From camera names`, `From saved
+  group`, `Same local network`, `Same account`) alongside **Ignore** (Ghost) and **Accept**
+  (Secondary). Never applied silently.
+- **Full keyboard & AccessKit parity:** Every area header (`Role::Button`, `"Area: {name}, {count}"`),
+  resize handle (`Role::Button`, `"Resize area: {name}"`, description `"Arrow keys or drag to
+  resize; Enter or Space expands."`, chosen over 1D `Role::Splitter` for reliable Windows UIA
+  exposure of a 2D corner grip), and camera marker (`Role::Button`, `"{camera}, {state}, in {area}"` /
+  `unassigned`) draws the 2 px `accent` focus ring and locks arrow keys via `set_focus_lock_filter`
+  while focused so unmodified arrows move/resize instead of shifting focus away. Arrows move
+  cameras/areas (stopping at the area edge so arrow moves never silently unassign), `Shift+Arrows`
+  resize areas, `Enter`/`Space`/AccessKit `Click` expand via the resize handle or open inline rename
+  on an area header (`F2` also renames), `Enter`/`Space` open a camera, and `Esc` (cancelling drag →
+  inline rename → new-area draft first) or **Back to grid** closes the map and returns focus to the
+  sidebar **Area map** button when visible (or to the rail sidebar toggle when collapsed). Inline-rename
+  validation errors render as a real `Live::Assertive` label strip below the canvas where markers
+  cannot cover them, and an always-mounted polite `Role::Status` live region in the footer
+  re-announces repeated moves and clears after announcement. Zero idle repaints.
+
+| Do | Don't |
+|---|---|
+| Layer canvas (`bg_panel`), areas (`bg_card`), and markers (`bg_raised`) with tokens | Hard-code map colours or shadows |
+| Pair marker status colour with shape and accessible state words | Show camera state by dot colour alone |
+| Keep every drag/resize/rename action reachable from the keyboard | Ship pointer-only canvas interactions |
+| Keep idle repaints at zero | Animate drop targets or pulsing camera dots |
+
+### 3.11 PTZ preset picker views (`ui/ptz.rs`, `ui/preset_schedule.rs`, ADR-0056 / ADR-0059)
+
+Both the tile PTZ **Presets** popup and the **Preset schedule** row picker share one persisted view
+mode (`[ui] preset_view_mode = "cards" | "list" | "table"`, defaulting to `"cards"` so ADR-0056
+thumbnail cards stay unchanged for existing users; unknown values fall back to `"cards"`).
+
+- **Header view toggle:** A fixed-height 26 px header row pairs the muted `CAPTION` title on the
+  left with three 26 px icon toggle buttons on the right (`Icon::Cards` **Preset cards**,
+  `Icon::ListRows` **Preset list**, `Icon::Table` **Preset table**), matching the camera sidebar's
+  `view_toggle` component (3.2.2) with `accent_soft` fill + `accent` icon when active, `bg_hover` on
+  hover, 2 px gap, and left-to-right Tab order. Switching modes persists `Msg::SetPresetViewMode`
+  and keeps the popup open.
+- **Cards mode (default):** Unchanged ADR-0056 two-column thumbnail card grid (`348 px` popup width;
+  1 column below `224 px`), plus keyboard arrow navigation (`Arrow` keys + `Home` / `End`).
+- **List mode:** Compact `34 px` rows inside `Role::List`. Each row has a focusable `Role::ListItem`
+  (active `Icon::Check` + `accent_soft` fill + `1.5 px` `accent` border when selected, monospace
+  `#N`, single-line ellipsized name with full tooltip), an explicit `28 px` **Go to position** /
+  **Select position** icon button (`Icon::ArrowRight`), and (in the tile picker) `28 px` **Rename**
+  and **Delete position** icon buttons. Inline rename swaps the row to `TextEdit` + Save + Cancel.
+- **Table mode:** Structured 5-column grid (`480 px` preferred popup width, clamped to viewport and
+  wrapped in a horizontal `ScrollArea` so narrow popups keep all columns readable without overlap):
+  - AccessKit hierarchy: `Role::Grid` → `Role::Row` → `Role::ColumnHeader` (`#`, `Name`, `Source`,
+    `Schedule`, `Actions`) and `Role::GridCell` data cells with row/column indices; the `Name`
+    `GridCell` holds an actionable `Role::Button` child (exposing `Action::Click` and `selected`)
+    so screen readers announce the row go-to control as clickable.
+  - `bg_rail` header row (`28 px`, `CAPTION` semibold `text_muted`, never uppercase) over `bg_panel`
+    `34 px` rows separated by 1 px `border` hairlines (`accent_soft` + `Icon::Check` on the active
+    preset).
+  - **Source** displays `Camera`, `Cloud` (cloud bridge or EZVIZ cloud-borrowed LAN names from
+    0.5.22), `Peeper` (local-only fallback), or `Default`, with explanatory tooltips. **Schedule**
+    shows compact scheduled times, `Paused`, or `—`, with full day/time details on hover.
+- **Untrusted text & keyboard safety:** All preset names strip control and invisible characters
+  (`camdeck_bridge::text::is_invisible`), collapse whitespace runs, and render as plain text (no
+  markup). While the presets popup is open, arrow keys lock to preset navigation (`ArrowUp` /
+  `ArrowDown` / `Home` / `End`; `Enter` goes to the focused preset) and continuous PTZ keyboard
+  panning is suppressed. Zero idle repaints.
+
 ## 4. Motion
 
 - **One motion:** 0.12 s fades (`tile::FADE_SECS` for tile chrome, and the toggle knob). Use ease-out.
@@ -712,8 +817,8 @@ Semibold 600 `BODY` label.
 - **Tab order** matches the visual order. Create widgets left to right and top to bottom. Never
   reorder Tab with `focus` tricks.
   The rail goes: sidebar toggle, grid, add camera, All cameras, the providers (or **+N**),
-  settings, about. The sidebar then goes: List view, Card view, search, cameras, Accounts &
-  bridges, Add camera.
+  settings, about. The sidebar then goes: List view, Card view, search, Area map, cameras,
+  Accounts & bridges, Add camera.
 - **Keys:**
   - Esc closes the top popup, menu, toast or dialog. A pending answer inside the dialog (a key
     capture, a shortcut conflict, the reset-all question, the regenerate-token question) takes the Esc first and cancels
@@ -738,6 +843,9 @@ Semibold 600 `BODY` label.
 | **All cameras**, **+N** | Button | Label ("All cameras", "{n} more bridges"), selected while active |
 | List / Card view toggles | Button | "List view" / "Card view", selected for the current mode |
 | Camera cards | ListItem | "{name}, {status}", selected |
+| Preset picker view toggles | Button | "Preset cards" / "Preset list" / "Preset table", selected for the current mode |
+| Preset list items | List / ListItem | Preset name, selected; paired with explicit Go/Select, Rename, Delete buttons |
+| Preset table | Grid / Row / ColumnHeader / GridCell | Columns `#`, `Name`, `Source`, `Schedule`, `Actions`; `Name` `GridCell` contains an actionable `Button` (`Click`, selected) |
 | Toast | Alert (error) / Status | Text, live region assertive / polite |
 | Copy button | Button | Caller name ("Copy token", "Copy: <caption>"; "Copy" by default), then "Copied" for 2 s |
 | Shortcut Change / Reset | Button | "Change: {action} ({keys in words})", "Reset: {action}" |

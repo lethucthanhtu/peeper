@@ -85,3 +85,55 @@ A broader site-map feature (auto-detection and spatial placement) is deferred pe
 
 - **Positive**: Users can organize cameras into ordered areas immediately with optional zero-cost suggestions from camera names, linked twins never double-count, and `AppState` exposes a clean read-only seam ready for the sidebar camera list.
 - **Trade-offs**: Ignored suggestions are dismissed per Settings session (reopening Settings re-evaluates unassigned camera names rather than persisting a separate ignore list in `config.toml`). Legacy `camera.group` remains as a fallback only while no areas exist; once any area is defined, the sidebar displays areas instead of legacy groups.
+
+---
+
+## Addendum (2026-12-08): 2D area sketch map and multi-signal local auto-grouping (Q-12)
+
+### Scope decision (owner Q-12)
+
+The owner confirmed that a **2D sketch map** is sufficient for now and **3D visualization / 3D scanning is explicitly out of scope** for this phase. The accepted user workflow is: Peeper automatically proposes camera groups from local signals and lays them out on a calm 2D sketch map; the user accepts or ignores suggestions, renames areas inline (e.g. `"Garden"` = `camA`, `camB`), and drags or resizes to adjust mistakes.
+
+### 1. Multi-signal local auto-grouping (`suggest_areas_from_signals`)
+
+Area suggestions remain pure, deterministic, local-only heuristics with **zero cloud calls** and **zero image comparison** (visual scene similarity / camera overlap analysis is explicitly deferred as a future option). Suggestions are **never applied silently**: every suggestion requires explicit **Accept** or **Ignore** in **Settings > Areas** or on the 2D sketch map strip, and displays the local signal that produced it (`SuggestionReason`).
+
+Unassigned canonical cameras (with linked LAN + cloud twins collapsed so signals from either twin apply to the physical camera) are greedily grouped in four priority passes, claiming each camera at most once and requiring at least two cameras per suggestion:
+
+1. **Saved legacy group (`SuggestionReason::LegacyGroup`)**: ≥2 unassigned cameras sharing a non-empty legacy `[[camera]] group` label (case-insensitive).
+2. **Camera name prefix (`SuggestionReason::CameraName`)**: ADR-0060 longest shared valid place-word prefix (e.g. `"Garden 1"` + `"Garden 2"` → `"Garden"`), with Vietnamese diacritic support and generic camera/vendor words stripped.
+3. **Same private local network (`SuggestionReason::LocalNetwork`)**: ≥2 remaining unassigned cameras sharing the same private/link-local LAN subnet (RFC 1918 / link-local IPv4 `/24`, ULA / link-local IPv6 `/64`; excluding loopback, public IPs, hostnames, and RFC 5737 test ranges). The raw subnet/IP is used only as an opaque bucket key and is **never shown in UI or logs**; the suggested name is `"Local network"` (disambiguated as `"Local network 2"`, … if needed).
+4. **Same cloud account / home (`SuggestionReason::SharedAccount`)**: ≥2 remaining unassigned cameras on the same configured bridge account. When a bridge has one account, the suggested name uses a friendly provider label (e.g. `"EZVIZ home"`). When a bridge has **multiple accounts**, cameras are matched per account via local `credential_refs` / `username` and grouped separately under neutral numbered labels (e.g. `"EZVIZ account 1"`, `"EZVIZ account 2"`) so cameras from different accounts are never merged; cameras whose owning account cannot be determined unambiguously are skipped. Email addresses and raw account IDs are **never shown in suggested names**.
+
+### 2. Config schema v2 and 2D sketch map persistence (`camdeck-config`)
+
+- **Schema version bump (`migrate::CURRENT = 2`)**: `migrate::migrate` runs the minimal, sequential `migrate_v1_to_v2` step on `version = 1` config and layout files, updating `version` to `2` while preserving every existing v1 field (`[[camera]]`, `[[areas]]`, `pages`, etc.) losslessly with zero unknown-key warnings (and leaving the chain clean for future `v2 -> v3` steps such as sync).
+  - **Downgrade / older-version behaviour**: if an older Peeper build (supporting only schema v1) opens a v2 `config.toml` or `layout.toml`, it follows the existing `MigrateError::Newer` contract from `store.rs`: it detects `version = 2 > 1`, parses known fields best-effort so cameras and existing settings still load, logs a warning, and opens the file **read-only** (`SaveError::ReadOnly`), refusing to overwrite or corrupt it. Likewise, this build opens `version > 2` files read-only.
+- **Persisted 2D map coordinates** (in resolution-independent logical world units `1000 × 650`):
+  - `Area.map_rect: Option<MapRect>` (`{ x, y, w, h }`, omitted when absent) stores an area's custom position and size.
+  - `Config.map_cameras: BTreeMap<String, MapPoint>` (`device_id -> { x, y }`, omitted when empty, deserialized via `lenient_map_cameras` logging only numeric entry indices) stores custom camera marker positions.
+  - Non-finite values (`NaN`, `inf`) are dropped on load and coordinates are clamped inside canvas bounds and minimum area dimensions (`160 × 112`).
+- **Deterministic auto-layout (`compute_map_layout`)**: Any area without `map_rect` is placed on an even, non-overlapping grid inside the logical canvas (reserving a bottom `"Unassigned"` band when auto-placed unassigned cameras exist). Any camera without a saved `MapPoint` is deterministically placed on an even sub-grid inside its area below the title header, or evenly along the unassigned band. Identical inputs always yield identical positions across runs and window sizes.
+- **Twin and mutation invariants**:
+  - Moving an area (`Msg::MoveArea`) shifts saved member camera markers by the same delta and clamps them inside the area.
+  - Resizing an area (`Msg::ResizeArea`) clamps saved member camera markers inside the new bounds.
+  - Dragging a camera (`Msg::MoveCameraOnMap`) atomically updates both its saved `MapPoint` (clamped strictly inside its target area when assigned) and its area membership (`Some(area_id)` when dropped inside an area, `None` when dropped outside all areas). Keyboard arrow moves inside an area stop cleanly at the area edge and never silently unassign the camera.
+  - Removing a camera (`Msg::RemoveCamera`) hands its saved `map_cameras` entry to any surviving linked twin.
+  - Reassigning a camera via Settings/sidebar or deleting its area clears its stale `map_cameras` entry so it auto-places cleanly in its new region or the unassigned band.
+
+### 3. 2D sketch map view (`ui/map2d.rs`)
+
+- **Where it lives**: Opens in the main window's central pane (hiding live grid tiles while open, like Playback) and is reachable from both the **sidebar areas section** (**Area map** button shown when areas exist) and **Settings > Areas** (**Open 2D map** button). Clicking the **Grid** rail button, **Back to grid**, or pressing `Esc` (when no drag or inline edit is active) returns to the camera grid.
+- **Visual design & accessibility**: Follows `docs/design/ui-dna.md` and `DESIGN.md` with palette tokens only (three-surface elevation `bg_panel` canvas → `bg_card` area regions → `bg_raised` camera markers; `accent_soft` + 2 px `accent` highlight for drop targets and focus; Not-Colour-Alone camera status indicators; zero idle repaints). Supports Dark, Light, and all 8 accent presets.
+- **Pointer and full keyboard parity**:
+  - Click a camera marker (or press `Enter` / `Space` when focused) to close the map, place the camera if unplaced, and open it in focus view (`Msg::OpenCameraFromMap`).
+  - Drag a camera marker to move it within or across areas, or focus it and use `Arrow` keys (`Shift+Arrow` fine step, `Ctrl+Arrow` coarse jump across areas; arrow moves lock focus so arrows never jump focus away, and stop at the current area edge instead of silently unassigning).
+  - Drag an area header to move the area, drag the bottom-right corner handle to resize it, or focus the area and use `Arrow` keys to move and `Shift+Arrow` to resize (or focus the `Role::Button` resize handle and use `Arrow` keys, or `Enter`/`Space`/AccessKit `Click` to step-expand).
+  - Rename an area inline via its **Edit** button, double-clicking the area header, AccessKit `Click`, or pressing `Enter`, `Space`, or `F2` while focused (`Enter` saves, `Esc` cancels without closing the map; validation errors appear in an assertive live label strip below the canvas where markers cannot cover it).
+  - Pressing `Esc` while idle or clicking **Back to grid** closes the map and returns keyboard focus to the sidebar **Area map** button when the sidebar is open (or to the visible sidebar toggle button in the rail when collapsed, never leaving a stale focus flag behind).
+  - Every area header (`Role::Button`), resize handle (`Role::Button` with keyboard/drag description and `Enter`/`Space`/`Click` resize action, chosen over 1D `Role::Splitter` for reliable Windows UIA exposure of a 2D corner grip), and camera marker (`Role::Button`) exposes unique AccessKit names and descriptions, paired with an always-mounted polite `Role::Status` live region that re-announces repeated identical moves and clears after announcement.
+
+### Future options (out of scope here)
+
+- **Visual / image similarity grouping**: Optional local frame comparison to suggest cameras watching overlapping scenes.
+- **3D view / wall & FOV coverage editor**: Deferred per owner Q-12 (earlier design mockups remain in `docs/design/site-map/`).

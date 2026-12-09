@@ -24,6 +24,7 @@ what you want to do.
 | [Process](process.md) | Branch per task, the test pyramid, the review loop, CI gates, release steps and the Definition of Done. |
 | [Threat model](security/threat-model.md) | Assets, trust boundaries, threats, mitigations and open security gaps. |
 | [Legal review needed](legal/review-needed.md) | Open legal questions for the owner and a lawyer. |
+| [Sync service setup](sync-setup.md) | Owner guide: the Supabase project, Google sign-in, the GitHub repository variables, a dev setup and a live-check list. |
 | [Tooling inventory](tooling.md) | Every tool the build, checks, installer and CI use: version, location, official source, purpose. |
 | [Architecture](architecture.md) | Module boundaries, provider contracts and data flow. Parts of its crate table predate the Peeper rename and the Imou bridge; the workspace `Cargo.toml` files are authoritative. |
 | [Bridge protocol](bridge-protocol.md) | The `camdeck-bridge/1` wire protocol (JSON-RPC 2.0 over stdio), capabilities, errors and the conformance checks. |

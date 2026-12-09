@@ -1,32 +1,95 @@
 //! UI: About Peeper and the update check.
 //!
-//! Hearth centred layout: 72 px brand mark, wordmark, version + live status chip, tagline,
-//! centred update/notices/licence actions, subtle author links, "Built with" technology chips,
-//! and local-privacy footer. The state of the update check lives in [`AppState::update`]; this
-//! module only draws it and turns clicks into [`Msg`]s. Every user-visible string goes through
-//! [`crate::i18n`].
+//! Hearth layout: centred hero (72 px decorative brand mark, wordmark, version + copy version info
+//! button + live update status, licence name, tagline, Check for updates action), grouped project
+//! and policy link cards (all external URLs live in [`crate::links`] and open through the
+//! HTTPS-only opener), "Built with" technology chips, and local-privacy footer. The state of the
+//! update check lives in [`AppState::update`]; this module only draws it and turns clicks into
+//! [`Msg`]s. Every user-visible string goes through [`crate::i18n`].
 
 use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 
+use super::copy_button;
 use super::icons::{self, Icon};
 use super::{modal, theme};
 use crate::brand;
 use crate::i18n::{self, Key};
+use crate::links::{self, ProjectLink};
 use crate::state::{AppState, Msg, UpdateStatus};
 
-pub const AUTHOR_EMAIL: &str = "lethucthanhtu@gmail.com";
-pub const AUTHOR_WEBSITE: &str = "https://lttt.dev";
-pub const AUTHOR_GITHUB: &str = "https://github.com/lethucthanhtu";
-/// The licence text on the SPDX site (the repository has no LICENSE file yet).
-pub const LICENSE_URL: &str = "https://spdx.org/licenses/MIT.html";
+/// SPDX licence expression declared in the workspace manifest.
+pub const LICENCE_NAME: &str = env!("CARGO_PKG_LICENSE");
 
+/// Brand mark size in the About hero (Hearth design spec).
 const LOGO_SIZE: f32 = 72.0;
+/// Cap on the scrollable release-notes area inside the Update Available card.
 const NOTES_MAX_HEIGHT: f32 = 150.0;
+/// Maximum text measure for the centred hero tagline so lines stay readable.
+const TAGLINE_MAX_W: f32 = 340.0;
+/// Full-width link row height: matches `DIALOG_BUTTON_H` (34 px), exceeding WCAG 2.5.8 (24 px)
+/// and UI DNA (28 px).
+const LINK_ROW_H: f32 = theme::size::DIALOG_BUTTON_H;
+/// Minimum width reserved for a link row label before hiding its optional trailing hint.
+const MIN_LINK_LABEL_W: f32 = 96.0;
+/// Trailing navigation chevron size inside a link row (matches `close_icon_button` glyph).
+const ROW_CHEVRON_SIDE: f32 = 12.0;
+/// Height of `theme::static_chip` (`theme.rs`).
+const STATIC_CHIP_H: f32 = 26.0;
+/// Horizontal padding (`10 * 2`) of `theme::static_chip` (`theme.rs`).
+const STATIC_CHIP_PAD_X2: f32 = 20.0;
+/// Leading icon slot (`13 + 5`) of `theme::static_chip` (`theme.rs`).
+const STATIC_CHIP_ICON_W: f32 = 18.0;
+/// Horizontal padding (`14 * 2`) + icon slot (`15 + 6`) of regular `theme::icon_text_button`.
+const ICON_BTN_CHROME_W: f32 = 49.0;
+
 const STACK_CHIPS: [&str; 5] = ["egui", "tract", "YOLOX-nano", "FFmpeg", "Rust"];
 
-/// The `mailto:` link of the author.
-pub fn mailto() -> String {
-    format!("mailto:{AUTHOR_EMAIL}")
+/// "Third-party licences" opens the local notices file: an info glyph.
+const NOTICES_ICON: Icon = Icon::Info;
+/// "Licence" opens the licence overview on the web: the link glyph.
+const LICENCE_ICON: Icon = Icon::Link;
+
+/// Plain-text version summary copied by the "Copy version info" button for bug reports.
+///
+/// Includes only version, OS/architecture, build profile, and optional compile-time commit/date
+/// metadata. Never includes user paths, usernames, hostnames, IP addresses, or secrets.
+pub fn version_info_text() -> String {
+    let os = match std::env::consts::OS {
+        "windows" => "Windows",
+        other => other,
+    };
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    let mut lines = vec![
+        format!("{} {}", brand::APP_NAME, env!("CARGO_PKG_VERSION")),
+        format!("OS: {os} ({})", std::env::consts::ARCH),
+        format!("Build: {profile}"),
+    ];
+    if let Some(commit) = option_env!("PEEPER_GIT_SHA").filter(|s| !s.is_empty()) {
+        lines.push(format!("Commit: {commit}"));
+    }
+    if let Some(date) = option_env!("PEEPER_BUILD_DATE").filter(|s| !s.is_empty()) {
+        lines.push(format!("Build date: {date}"));
+    }
+    lines.join("\n")
+}
+
+/// Human-readable version line shown under the wordmark, including compile-time commit or build
+/// date when provided.
+pub fn display_version() -> String {
+    let mut text = i18n::about_version(env!("CARGO_PKG_VERSION"));
+    let commit = option_env!("PEEPER_GIT_SHA").filter(|s| !s.is_empty());
+    let date = option_env!("PEEPER_BUILD_DATE").filter(|s| !s.is_empty());
+    match (commit, date) {
+        (Some(c), Some(d)) => text.push_str(&format!(" ({c}, {d})")),
+        (Some(c), None) => text.push_str(&format!(" ({c})")),
+        (None, Some(d)) => text.push_str(&format!(" ({d})")),
+        (None, None) => {}
+    }
+    text
 }
 
 /// The logo texture, made on first use.
@@ -63,29 +126,54 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut AboutState) -> V
     let p = theme::palette();
 
     ui.vertical_centered(|ui| {
-        ui.add_space(theme::space::MD);
+        ui.add_space(theme::space::SM);
         if let Some(logo) = &mem.logo {
-            ui.add(
+            // Painted decoratively so AccessKit does not expose an unnamed Role::Image directly
+            // above the "Peeper" heading (WCAG 1.1.1).
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(LOGO_SIZE, LOGO_SIZE), egui::Sense::hover());
+            if ui.is_rect_visible(rect) {
                 egui::Image::new(logo)
-                    .fit_to_exact_size(egui::vec2(LOGO_SIZE, LOGO_SIZE))
-                    .corner_radius(CornerRadius::same(16)),
-            );
+                    .corner_radius(CornerRadius::same(theme::radius::MODAL))
+                    .paint_at(ui, rect);
+            }
         }
         ui.add_space(theme::space::MD);
-        ui.label(
+        let title_resp = ui.label(
             RichText::new(brand::APP_NAME)
-                .font(theme::font(26.0))
-                .strong()
+                .font(theme::font_semibold(theme::text::DISPLAY))
                 .color(p.text),
         );
+        set_heading(ui.ctx(), title_resp.id, 0, brand::APP_NAME);
         ui.add_space(theme::space::XS);
 
-        // Version + status chip row.
+        // Version + copy version info button + concise live status chip row.
         version_row(ui, state);
 
-        ui.add_space(theme::space::MD);
+        // Longer update status sentences wrap cleanly under the version row and announce politely.
+        if let Some(status_line) = long_update_status(state) {
+            ui.add_space(theme::space::XS);
+            let resp = ui.add(
+                egui::Label::new(
+                    RichText::new(&status_line)
+                        .font(theme::font(theme::text::BODY_SM))
+                        .color(p.text_muted),
+                )
+                .wrap(),
+            );
+            set_polite_status(ui.ctx(), resp.id, &status_line);
+        }
+
+        ui.add_space(theme::space::XS);
+        ui.label(
+            RichText::new(i18n::t(Key::AboutLicense))
+                .font(theme::font(theme::text::BODY_SM))
+                .color(p.text_muted),
+        );
+
+        ui.add_space(theme::space::SM);
         ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width().min(330.0), 0.0),
+            egui::vec2(ui.available_width().min(TAGLINE_MAX_W), 0.0),
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
                 ui.label(
@@ -96,24 +184,27 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut AboutState) -> V
             },
         );
 
-        ui.add_space(theme::space::LG);
-        action_rows(ui, state, &mut msgs);
+        ui.add_space(theme::space::MD);
+        check_updates_row(ui, state, &mut msgs);
     });
 
-    // Inline update-available or failure detail card when relevant.
+    // Inline update-available, ready, or failure detail card when relevant.
     update_details(ui, state, &mut msgs);
+
+    ui.add_space(theme::space::LG);
+    link_sections(ui, &mut msgs);
 
     ui.add_space(theme::space::LG);
     theme::settings_divider(ui);
     ui.add_space(theme::space::MD);
 
     ui.vertical_centered(|ui| {
-        ui.label(
-            RichText::new(i18n::t(Key::AboutBuiltWith).to_uppercase())
-                .font(theme::font(theme::text::CAPTION))
-                .strong()
+        let built_resp = ui.label(
+            RichText::new(i18n::t(Key::AboutBuiltWith))
+                .font(theme::font_semibold(theme::text::CAPTION))
                 .color(p.text_muted),
         );
+        set_heading(ui.ctx(), built_resp.id, 1, i18n::t(Key::AboutBuiltWith));
         ui.add_space(theme::space::SM);
         centered_stack_chips(ui);
 
@@ -124,41 +215,78 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut AboutState) -> V
                 .color(p.text_muted),
         );
 
-        ui.add_space(theme::space::SM);
+        ui.add_space(theme::space::XS);
         ui.label(
             RichText::new(i18n::t(Key::AboutMadeBy))
                 .font(theme::font(theme::text::CAPTION))
                 .color(p.text_faint),
         );
-        ui.add_space(2.0);
-        centered_author_links(ui);
         ui.add_space(theme::space::SM);
     });
 
     msgs
 }
 
+fn set_heading(ctx: &egui::Context, id: egui::Id, level: usize, label: &str) {
+    ctx.accesskit_node_builder(id, |node| {
+        node.set_role(egui::accesskit::Role::Heading);
+        node.set_level(level);
+        node.set_label(label.to_owned());
+    });
+}
+
+fn set_polite_status(ctx: &egui::Context, id: egui::Id, label: &str) {
+    ctx.accesskit_node_builder(id, |node| {
+        node.set_role(egui::accesskit::Role::Status);
+        node.set_label(label.to_owned());
+        node.set_live(egui::accesskit::Live::Polite);
+    });
+}
+
+fn long_update_status(state: &AppState) -> Option<String> {
+    match &state.update {
+        UpdateStatus::NoReleases => Some(i18n::t(Key::UpdateNoReleases).to_owned()),
+        UpdateStatus::Downloading { release, .. } => {
+            Some(i18n::update_downloading(&release.version.to_string()))
+        }
+        UpdateStatus::Installing => Some(i18n::t(Key::UpdateInstalling).to_owned()),
+        UpdateStatus::Idle
+        | UpdateStatus::Checking
+        | UpdateStatus::UpToDate
+        | UpdateStatus::Available(_)
+        | UpdateStatus::Ready(..)
+        | UpdateStatus::Failed(_) => None,
+    }
+}
+
+fn measure_static_chip(ui: &egui::Ui, icon: Option<Icon>, label: &str) -> f32 {
+    let p = theme::palette();
+    let g =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), theme::font(theme::text::BODY_SM), p.text);
+    let ic_w = if icon.is_some() {
+        STATIC_CHIP_ICON_W
+    } else {
+        0.0
+    };
+    (STATIC_CHIP_PAD_X2 + ic_w + g.size().x).ceil()
+}
+
 fn version_row(ui: &mut egui::Ui, state: &AppState) {
     let p = theme::palette();
-    let version = i18n::about_version(env!("CARGO_PKG_VERSION"));
-    let busy = matches!(
-        state.update,
-        UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Installing
-    );
+    let version = display_version();
     let chip_text: Option<(Option<Icon>, String)> = match &state.update {
         UpdateStatus::UpToDate => Some((
             Some(Icon::Check),
             i18n::t(Key::AboutUpToDateChip).to_owned(),
         )),
         UpdateStatus::Checking => Some((None, i18n::t(Key::UpdateChecking).to_owned())),
-        UpdateStatus::NoReleases => Some((None, i18n::t(Key::UpdateNoReleases).to_owned())),
-        UpdateStatus::Downloading { release, .. } => {
-            Some((None, i18n::update_downloading(&release.version.to_string())))
-        }
-        UpdateStatus::Installing => Some((None, i18n::t(Key::UpdateInstalling).to_owned())),
         UpdateStatus::Idle
+        | UpdateStatus::NoReleases
         | UpdateStatus::Available(_)
+        | UpdateStatus::Downloading { .. }
         | UpdateStatus::Ready(..)
+        | UpdateStatus::Installing
         | UpdateStatus::Failed(_) => None,
     };
 
@@ -167,71 +295,74 @@ fn version_row(ui: &mut egui::Ui, state: &AppState) {
         theme::font(theme::text::BODY),
         p.text_muted,
     );
+    let copy_w = theme::space::SM + theme::size::ICON_BUTTON;
     let chip_w = chip_text.as_ref().map_or(0.0, |(ic, t)| {
-        let g = ui
-            .painter()
-            .layout_no_wrap(t.clone(), theme::font(theme::text::CAPTION), p.text);
-        let ic_w = if ic.is_some() { 18.0 } else { 0.0 };
-        let spin_w = if busy { 18.0 } else { 0.0 };
-        theme::space::SM + 20.0 + ic_w + spin_w + g.size().x
+        theme::space::SM + measure_static_chip(ui, *ic, t)
     });
-    let total_w = (ver_galley.size().x + chip_w).min(ui.available_width());
+    let total_w = ver_galley.size().x + copy_w + chip_w;
 
-    ui.allocate_ui_with_layout(
-        egui::vec2(total_w, 26.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = theme::space::SM;
-            ui.label(
-                RichText::new(&version)
-                    .font(theme::font(theme::text::BODY))
-                    .color(p.text_muted),
-            );
-            if busy {
-                ui.spinner();
-            }
-            if let Some((ic, text)) = chip_text {
-                theme::static_chip(ui, ic, &text, false);
-            }
-        },
-    );
+    let draw_items = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing.x = theme::space::SM;
+        ui.label(
+            RichText::new(&version)
+                .font(theme::font(theme::text::BODY))
+                .color(p.text_muted),
+        );
+        let ctx = ui.ctx().clone();
+        copy_button::show(
+            ui,
+            "about.version_info",
+            Some(i18n::t(Key::AboutCopyVersionInfo)),
+            || {
+                ctx.copy_text(version_info_text());
+                true
+            },
+        );
+        if let Some((ic, text)) = chip_text {
+            let chip_resp = theme::static_chip(ui, ic, &text, false);
+            set_polite_status(ui.ctx(), chip_resp.id, &text);
+        }
+    };
+
+    if total_w <= ui.available_width() {
+        ui.allocate_ui_with_layout(
+            egui::vec2(total_w, theme::size::ICON_BUTTON),
+            egui::Layout::left_to_right(egui::Align::Center),
+            draw_items,
+        );
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(theme::space::SM, theme::space::XS);
+            draw_items(ui);
+        });
+    }
 }
 
-fn action_rows(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+fn check_updates_row(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     let p = theme::palette();
     let busy = matches!(
         state.update,
         UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Installing
     );
-
-    // Measure first row: "Check for updates" button + "Third-party notices" link.
     let btn_label = i18n::t(Key::UpdateCheck);
-    let notices_label = i18n::t(Key::AboutNotices);
-    let license_label = i18n::t(Key::AboutLicenseShort);
-
-    let btn_w = ui
-        .painter()
-        .layout_no_wrap(btn_label.to_owned(), theme::font(theme::text::BODY), p.text)
-        .size()
-        .x
-        + 42.0;
-    let notices_w = ui
+    let btn_w = (ui
         .painter()
         .layout_no_wrap(
-            notices_label.to_owned(),
-            theme::font(theme::text::BODY),
-            p.accent,
+            btn_label.to_owned(),
+            theme::font_semibold(theme::text::BODY),
+            p.text,
         )
         .size()
         .x
-        + 24.0;
-    let row1_w = (btn_w + theme::space::MD + notices_w).min(ui.available_width());
-
+        + ICON_BTN_CHROME_W)
+        .ceil();
     ui.allocate_ui_with_layout(
-        egui::vec2(row1_w, theme::size::DIALOG_BUTTON_H),
+        egui::vec2(
+            btn_w.min(ui.available_width()),
+            theme::size::DIALOG_BUTTON_H,
+        ),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.spacing_mut().item_spacing.x = theme::space::MD;
             if theme::icon_text_button(
                 ui,
                 theme::ButtonKind::Secondary,
@@ -244,77 +375,249 @@ fn action_rows(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
             {
                 msgs.push(Msg::CheckForUpdates);
             }
-            if icon_link(ui, NOTICES_ICON, notices_label).clicked() {
-                msgs.push(Msg::OpenNotices);
-            }
-        },
-    );
-
-    ui.add_space(theme::space::SM);
-    let license_w = ui
-        .painter()
-        .layout_no_wrap(
-            license_label.to_owned(),
-            theme::font(theme::text::BODY),
-            p.accent,
-        )
-        .size()
-        .x
-        + 24.0;
-    ui.allocate_ui_with_layout(
-        egui::vec2(license_w.min(ui.available_width()), 22.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            if icon_link(ui, LICENCE_ICON, license_label).clicked() {
-                ui.ctx()
-                    .open_url(egui::OpenUrl::new_tab(LICENSE_URL.to_owned()));
-            }
         },
     );
 }
 
-/// "Third-party notices" opens a local file: an info glyph.
-const NOTICES_ICON: Icon = Icon::Info;
-/// "Licences" opens the licence page on the web: the link glyph.
-const LICENCE_ICON: Icon = Icon::Link;
-
-fn icon_link(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+fn section_heading(ui: &mut egui::Ui, label: &str) {
     let p = theme::palette();
+    ui.horizontal(|ui| {
+        ui.add_space(theme::space::XS);
+        let resp = ui.label(
+            RichText::new(label)
+                .font(theme::font_semibold(theme::text::CAPTION))
+                .color(p.text_muted),
+        );
+        set_heading(ui.ctx(), resp.id, 1, label);
+    });
+    ui.add_space(theme::space::S6);
+}
+
+fn link_sections(ui: &mut egui::Ui, msgs: &mut Vec<Msg>) {
+    section_heading(ui, i18n::t(Key::AboutSectionProject));
+    theme::settings_group(ui, |ui| {
+        let project_rows = [
+            (Icon::Stack, Key::AboutRepository, ProjectLink::Repository),
+            (
+                Icon::Info,
+                Key::AboutDocumentation,
+                ProjectLink::Documentation,
+            ),
+            (
+                Icon::ListRows,
+                Key::AboutReleaseNotes,
+                ProjectLink::Releases,
+            ),
+            (Icon::Warning, Key::AboutReportBug, ProjectLink::ReportBug),
+            (
+                Icon::Bulb,
+                Key::AboutRequestFeature,
+                ProjectLink::RequestFeature,
+            ),
+        ];
+        for (idx, (icon, key, target)) in project_rows.into_iter().enumerate() {
+            if idx > 0 {
+                theme::settings_divider(ui);
+            }
+            if link_row(ui, icon, i18n::t(key), None, Some(target.url())).clicked() {
+                links::open_project_link(ui.ctx(), target);
+            }
+        }
+    });
+
+    ui.add_space(theme::space::MD);
+    section_heading(ui, i18n::t(Key::AboutSectionLegal));
+    theme::settings_group(ui, |ui| {
+        if link_row(
+            ui,
+            Icon::Shield,
+            i18n::t(Key::AboutSecurityPolicy),
+            None,
+            Some(ProjectLink::SecurityPolicy.url()),
+        )
+        .clicked()
+        {
+            links::open_project_link(ui.ctx(), ProjectLink::SecurityPolicy);
+        }
+        theme::settings_divider(ui);
+        if link_row(
+            ui,
+            Icon::Lock,
+            i18n::t(Key::AboutPrivacy),
+            None,
+            Some(ProjectLink::PrivacyPolicy.url()),
+        )
+        .clicked()
+        {
+            links::open_project_link(ui.ctx(), ProjectLink::PrivacyPolicy);
+        }
+        theme::settings_divider(ui);
+        if link_row(
+            ui,
+            LICENCE_ICON,
+            i18n::t(Key::AboutLicenseShort),
+            Some(LICENCE_NAME),
+            Some(ProjectLink::License.url()),
+        )
+        .clicked()
+        {
+            links::open_project_link(ui.ctx(), ProjectLink::License);
+        }
+        theme::settings_divider(ui);
+        if link_row(ui, NOTICES_ICON, i18n::t(Key::AboutNotices), None, None).clicked() {
+            msgs.push(Msg::OpenNotices);
+        }
+    });
+}
+
+/// Full-width accessible link row inside a Hearth card.
+///
+/// Height is [`LINK_ROW_H`] (34 px), exceeding WCAG 2.5.8 (24 px) and UI DNA (28 px). Announced
+/// to AccessKit as [`egui::Role::Link`] with `label` as its accessible name and any trailing
+/// hint/destination URL as its description, painted with palette tokens only and
+/// [`theme::paint_focus_ring`] on keyboard focus.
+fn link_row(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    trailing_hint: Option<&str>,
+    url_tip: Option<&str>,
+) -> egui::Response {
+    let p = theme::palette();
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, LINK_ROW_H), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
+    let description = match (trailing_hint, url_tip) {
+        (Some(hint), Some(url)) => Some(format!("{hint} — {url}")),
+        (Some(hint), None) => Some(hint.to_owned()),
+        (None, Some(url)) => Some(url.to_owned()),
+        (None, None) => None,
+    };
+    if let Some(desc) = description {
+        ui.ctx().accesskit_node_builder(resp.id, |node| {
+            node.set_description(desc);
+        });
+    }
+
+    let active = resp.hovered() || resp.has_focus();
+    let mut truncated = false;
+
+    if ui.is_rect_visible(rect) {
+        if resp.is_pointer_button_down_on() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(theme::radius::MD), p.bg_active);
+        } else if active {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(theme::radius::MD), p.bg_hover);
+        }
+
+        let inset = theme::space::SM;
+        let icon_side = theme::size::MENU_ICON;
+        let ic_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + inset + icon_side / 2.0, rect.center().y),
+            egui::vec2(icon_side, icon_side),
+        );
+        let icon_fg = if active { p.text } else { p.text_muted };
+        icons::paint(ui.painter(), ic_rect, icon, icon_fg);
+
+        let chevron_rect = egui::Rect::from_center_size(
+            egui::pos2(
+                rect.right() - inset - ROW_CHEVRON_SIDE / 2.0,
+                rect.center().y,
+            ),
+            egui::vec2(ROW_CHEVRON_SIDE, ROW_CHEVRON_SIDE),
+        );
+        let chevron_fg = if active { p.text_muted } else { p.text_faint };
+        icons::paint(ui.painter(), chevron_rect, Icon::ChevronRight, chevron_fg);
+
+        let text_left = rect.left() + inset + icon_side + theme::space::SM;
+        let mut text_right = chevron_rect.left() - theme::space::SM;
+
+        if let Some(hint) = trailing_hint {
+            let hint_galley = ui.painter().layout_no_wrap(
+                hint.to_owned(),
+                theme::font(theme::text::CAPTION),
+                p.text_muted,
+            );
+            if text_right - hint_galley.size().x - theme::space::SM - text_left >= MIN_LINK_LABEL_W
+            {
+                let hint_pos = egui::pos2(
+                    text_right - hint_galley.size().x,
+                    rect.center().y - hint_galley.size().y / 2.0,
+                );
+                ui.painter()
+                    .galley(hint_pos, hint_galley.clone(), p.text_muted);
+                text_right -= hint_galley.size().x + theme::space::SM;
+            }
+        }
+
+        let max_label_w = (text_right - text_left).max(0.0);
+        let mut job = egui::text::LayoutJob::single_section(
+            label.to_owned(),
+            egui::TextFormat::simple(theme::font(theme::text::BODY), p.text),
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: max_label_w,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        };
+        let galley = ui.painter().layout_job(job);
+        truncated = galley.elided;
+        let text_pos = egui::pos2(text_left, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(text_pos, galley, p.text);
+
+        theme::paint_focus_ring(ui, &resp, theme::radius::MD);
+    }
+
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    match (truncated, url_tip) {
+        (true, Some(url)) => resp.on_hover_text(format!("{label}\n{url}")),
+        (true, None) => resp.on_hover_text(label),
+        (false, Some(url)) => resp.on_hover_text(url),
+        (false, None) => resp,
+    }
+}
+
+fn inline_https_link(ui: &mut egui::Ui, label: &str, url: &str) {
+    let p = theme::palette();
+    // Always use `p.accent` (never `accent_fill*` as text); underline stays visible at rest and
+    // on hover/focus so link affordance never relies on colour alone.
     let galley =
         ui.painter()
             .layout_no_wrap(label.to_owned(), theme::font(theme::text::BODY), p.accent);
     let size = egui::vec2(
-        14.0 + 6.0 + galley.size().x + 4.0,
-        galley.size().y.max(20.0),
+        galley.size().x + theme::space::SM,
+        galley.size().y.max(theme::size::BUTTON_H_SM),
     );
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
+    ui.ctx().accesskit_node_builder(resp.id, |node| {
+        node.set_description(url.to_owned());
+    });
     if ui.is_rect_visible(rect) {
-        let fg = if resp.hovered() {
-            p.accent_fill_hover
-        } else {
-            p.accent
-        };
-        let ic_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 7.0, rect.center().y),
-            egui::vec2(13.0, 13.0),
+        let text_pos = egui::pos2(
+            rect.left() + theme::space::XS,
+            rect.center().y - galley.size().y / 2.0,
         );
-        icons::paint(ui.painter(), ic_rect, icon, fg);
-        let text_pos = egui::pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0);
-        ui.painter().galley(text_pos, galley, fg);
-        if resp.hovered() {
-            let y = rect.bottom() - 1.0;
-            ui.painter().line_segment(
-                [
-                    egui::pos2(rect.left() + 20.0, y),
-                    egui::pos2(rect.right() - 4.0, y),
-                ],
-                Stroke::new(1.0, fg),
-            );
-        }
-        theme::paint_focus_ring(ui, &resp, theme::radius::CONTROL);
+        let text_w = galley.size().x;
+        let y = (text_pos.y + galley.size().y).min(rect.bottom() - theme::space::XS);
+        ui.painter().galley(text_pos, galley, p.accent);
+        ui.painter().line_segment(
+            [
+                egui::pos2(text_pos.x, y),
+                egui::pos2(text_pos.x + text_w, y),
+            ],
+            Stroke::new(1.0, p.accent),
+        );
+        theme::paint_focus_ring(ui, &resp, theme::radius::MD);
     }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let resp = resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(url);
+    if resp.clicked() {
+        links::open_https(ui.ctx(), url);
+    }
 }
 
 fn update_details(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
@@ -323,21 +626,29 @@ fn update_details(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
         UpdateStatus::Available(r) => {
             ui.add_space(theme::space::MD);
             egui::Frame::new()
-                .fill(p.bg_rail)
+                .fill(p.bg_card)
                 .stroke(Stroke::new(1.0, p.border))
                 .corner_radius(theme::radius::MODAL)
-                .inner_margin(Margin::same(12))
+                .inner_margin(Margin::same(theme::space::MD as i8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new(i18n::update_available(&r.version.to_string()))
-                            .font(theme::font(theme::text::TITLE))
-                            .strong()
+                    let title = i18n::update_available(&r.version.to_string());
+                    let title_resp = ui.label(
+                        RichText::new(&title)
+                            .font(theme::font_semibold(theme::text::TITLE))
                             .color(p.text),
                     );
+                    ui.ctx().accesskit_node_builder(title_resp.id, |node| {
+                        node.set_role(egui::accesskit::Role::Heading);
+                        node.set_level(1);
+                        node.set_label(title.clone());
+                        node.set_live(egui::accesskit::Live::Polite);
+                    });
                     notes(ui, &r.notes);
                     ui.add_space(theme::space::SM);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing =
+                            egui::vec2(theme::space::SM, theme::space::XS);
                         if theme::add_button(
                             ui,
                             theme::ButtonKind::Primary,
@@ -348,26 +659,31 @@ fn update_details(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
                         {
                             msgs.push(Msg::DownloadUpdate);
                         }
-                        ui.add_space(theme::space::SM);
-                        ui.hyperlink_to(i18n::t(Key::UpdateReleasePage), &r.page_url);
+                        inline_https_link(ui, i18n::t(Key::UpdateReleasePage), &r.page_url);
                     });
                 });
         }
         UpdateStatus::Ready(r, _) => {
             ui.add_space(theme::space::MD);
             egui::Frame::new()
-                .fill(p.bg_rail)
+                .fill(p.bg_card)
                 .stroke(Stroke::new(1.0, p.border))
                 .corner_radius(theme::radius::MODAL)
-                .inner_margin(Margin::same(12))
+                .inner_margin(Margin::same(theme::space::MD as i8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new(i18n::update_ready(&r.version.to_string()))
-                            .font(theme::font(theme::text::TITLE))
-                            .strong()
+                    let title = i18n::update_ready(&r.version.to_string());
+                    let title_resp = ui.label(
+                        RichText::new(&title)
+                            .font(theme::font_semibold(theme::text::TITLE))
                             .color(p.text),
                     );
+                    ui.ctx().accesskit_node_builder(title_resp.id, |node| {
+                        node.set_role(egui::accesskit::Role::Heading);
+                        node.set_level(1);
+                        node.set_label(title.clone());
+                        node.set_live(egui::accesskit::Live::Polite);
+                    });
                     ui.add_space(theme::space::SM);
                     if theme::add_button(
                         ui,
@@ -383,43 +699,23 @@ fn update_details(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
         }
         UpdateStatus::Failed(e) => {
             ui.add_space(theme::space::MD);
-            egui::Frame::new()
-                .fill(p.danger_bg)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(theme::radius::CONTROL)
-                .inner_margin(Margin::symmetric(12, 8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new(i18n::update_failed(e))
-                            .font(theme::font(theme::text::CAPTION))
-                            .color(p.danger),
-                    );
-                });
+            theme::error_alert(ui, &i18n::update_failed(e));
         }
         _ => {}
     }
 }
 
 fn centered_stack_chips(ui: &mut egui::Ui) {
-    let p = theme::palette();
-    let gap = 6.0;
+    let gap = theme::space::S6;
     let total_w: f32 = STACK_CHIPS
         .iter()
-        .map(|tech| {
-            let g = ui.painter().layout_no_wrap(
-                (*tech).to_owned(),
-                theme::font(theme::text::CAPTION),
-                p.text,
-            );
-            (g.size().x + 20.0).ceil()
-        })
+        .map(|tech| measure_static_chip(ui, None, tech))
         .sum::<f32>()
         + gap * (STACK_CHIPS.len().saturating_sub(1) as f32);
 
     if total_w <= ui.available_width() {
         ui.allocate_ui_with_layout(
-            egui::vec2(total_w, 26.0),
+            egui::vec2(total_w, STATIC_CHIP_H),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -436,64 +732,6 @@ fn centered_stack_chips(ui: &mut egui::Ui) {
             }
         });
     }
-}
-
-fn centered_author_links(ui: &mut egui::Ui) {
-    let p = theme::palette();
-    let items = [
-        (i18n::t(Key::AboutEmail), mailto()),
-        (i18n::t(Key::AboutWebsite), AUTHOR_WEBSITE.to_owned()),
-        (i18n::t(Key::AboutGithub), AUTHOR_GITHUB.to_owned()),
-    ];
-    let sep = " · ";
-    let sep_w = ui
-        .painter()
-        .layout_no_wrap(
-            sep.to_owned(),
-            theme::font(theme::text::CAPTION),
-            p.text_faint,
-        )
-        .size()
-        .x;
-    let total_w: f32 = items
-        .iter()
-        .map(|(label, _)| {
-            ui.painter()
-                .layout_no_wrap(
-                    (*label).to_owned(),
-                    theme::font(theme::text::CAPTION),
-                    p.accent,
-                )
-                .size()
-                .x
-                + 2.0
-        })
-        .sum::<f32>()
-        + sep_w * 2.0
-        + 12.0;
-
-    ui.allocate_ui_with_layout(
-        egui::vec2(total_w.min(ui.available_width()), 20.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (i, (label, url)) in items.iter().enumerate() {
-                if i > 0 {
-                    ui.label(
-                        RichText::new(sep)
-                            .font(theme::font(theme::text::CAPTION))
-                            .color(p.text_faint),
-                    );
-                }
-                ui.hyperlink_to(
-                    RichText::new(*label)
-                        .font(theme::font(theme::text::CAPTION))
-                        .color(p.accent),
-                    url,
-                );
-            }
-        },
-    );
 }
 
 fn notes(ui: &mut egui::Ui, text: &str) {
@@ -514,7 +752,7 @@ fn notes(ui: &mut egui::Ui, text: &str) {
         });
 }
 
-/// The About dialog as a modal window. `ModalSpec` comes from the caller.
+/// The About dialog window. `ModalSpec` comes from the caller.
 pub fn show(
     ctx: &egui::Context,
     popups: &mut modal::PopupManager,
@@ -549,16 +787,45 @@ mod tests {
     }
 
     #[test]
-    fn the_credit_links_are_the_ones_the_owner_gave() {
-        assert_eq!(mailto(), "mailto:lethucthanhtu@gmail.com");
-        assert_eq!(AUTHOR_WEBSITE, "https://lttt.dev");
-        assert_eq!(AUTHOR_GITHUB, "https://github.com/lethucthanhtu");
-    }
-
-    #[test]
     fn the_credit_is_in_both_languages() {
         for lang in [i18n::Lang::En, i18n::Lang::Vi] {
             assert!(i18n::tr(lang, Key::AboutMadeBy).contains("Le Thuc Thanh Tu"));
+        }
+    }
+
+    #[test]
+    fn version_info_contains_version_os_build_and_no_personal_data() {
+        let info = version_info_text();
+        assert!(info.contains(brand::APP_NAME), "missing app name: {info}");
+        assert!(
+            info.contains(env!("CARGO_PKG_VERSION")),
+            "missing version: {info}"
+        );
+        assert!(info.contains("OS:"), "missing OS line: {info}");
+        assert!(
+            info.contains(std::env::consts::ARCH),
+            "missing arch: {info}"
+        );
+        assert!(info.contains("Build:"), "missing Build line: {info}");
+        assert!(
+            !info.contains('@')
+                && !info.contains('\\')
+                && !info.contains(":/")
+                && !info.contains("/Users/")
+                && !info.contains("/home/"),
+            "version info must not contain emails or paths: {info}"
+        );
+        for env_key in ["USERNAME", "USER", "USERPROFILE", "HOME", "COMPUTERNAME"] {
+            if let Ok(val) = std::env::var(env_key)
+                && val.len() >= 3
+            {
+                assert!(
+                    !info
+                        .to_ascii_lowercase()
+                        .contains(&val.to_ascii_lowercase()),
+                    "version info leaked {env_key}: {info}"
+                );
+            }
         }
     }
 
@@ -572,6 +839,7 @@ mod tests {
         let mut state = AppState::new(&dir, &Config::default(), Layout::default());
         state.update = status;
         let ctx = egui::Context::default();
+        i18n::install_fonts(&ctx);
         theme::install(&ctx);
         let mut mem = AboutState::default();
         let mut msgs = Vec::new();
@@ -599,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn about_renders_hearth_chips_and_up_to_date_badge() {
+    fn about_renders_hearth_chips_licence_and_up_to_date_badge_without_email() {
         use std::path::Path;
 
         use camdeck_config::model::{Config, Layout};
@@ -609,12 +877,13 @@ mod tests {
         let mut state = AppState::new(&dir, &Config::default(), Layout::default());
         state.update = UpdateStatus::UpToDate;
         let ctx = egui::Context::default();
+        i18n::install_fonts(&ctx);
         theme::install(&ctx);
         let mut mem = AboutState::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(440.0, 580.0),
+                egui::vec2(440.0, 1200.0),
             )),
             ..Default::default()
         };
@@ -637,6 +906,14 @@ mod tests {
         assert!(
             texts.iter().any(|t| t == i18n::t(Key::AboutUpToDateChip)),
             "expected up-to-date chip in {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains(LICENCE_NAME)),
+            "expected licence name {LICENCE_NAME:?} in {texts:?}"
+        );
+        assert!(
+            texts.iter().all(|t| !t.contains('@')),
+            "About page must not publish any email address: {texts:?}"
         );
     }
 }

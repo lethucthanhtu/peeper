@@ -9,11 +9,10 @@
 //! [`CamDeckApp::offer_import`]. Dialog services are passed explicitly per frame via
 //! [`ui::DialogContext`].
 
-use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use eframe::egui;
 
@@ -23,6 +22,7 @@ use camdeck_core::traits::Discovery;
 
 use crate::eco;
 use crate::i18n;
+use crate::mcp_confirm::{Admission, Confirmation, PromptQueue};
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
 use crate::tray::{self, CloseAction, CloseRequest, MenuLabels, TrayIcon, TrayOutcome};
@@ -68,9 +68,8 @@ pub struct CamDeckApp {
     mcp_http_regenerated: Option<bool>,
     /// A tool call panicked: agents are refused and the HTTP server stays off until restart.
     mcp_broken: bool,
-    mcp_pending: HashMap<u64, PendingMcp>,
-    mcp_session_allows: HashSet<u64>,
-    mcp_next_prompt: u64,
+    /// Calls waiting for the user's answer, and the sessions allowed to skip the question.
+    mcp_confirm: Box<dyn Confirmation>,
     /// Windows notification-area icon; `None` in headless tests or if creation failed.
     tray: Option<TrayIcon>,
     /// True once a tray icon is attached; without one the window never hides to the tray.
@@ -82,11 +81,6 @@ pub struct CamDeckApp {
     seen_minimized: bool,
     /// True once an explicit quit (tray menu, update installer, perf report) was requested.
     explicit_quit: Arc<AtomicBool>,
-}
-
-struct PendingMcp {
-    job: crate::mcp::Job,
-    deadline: Instant,
 }
 
 impl CamDeckApp {
@@ -117,9 +111,7 @@ impl CamDeckApp {
             mcp_http_epoch_seen: 0,
             mcp_http_regenerated: None,
             mcp_broken: false,
-            mcp_pending: HashMap::new(),
-            mcp_session_allows: HashSet::new(),
-            mcp_next_prompt: 0,
+            mcp_confirm: Box::<PromptQueue>::default(),
             tray: None,
             tray_available: false,
             hidden_to_tray: Arc::new(AtomicBool::new(false)),
@@ -206,35 +198,23 @@ impl CamDeckApp {
 
     /// Runs the tool calls AI agents sent since the last frame.
     fn serve_agents(&mut self) {
-        let closed = self.mcp.take_closed_sessions();
-        for session in closed {
-            self.mcp_session_allows.remove(&session);
-            let gone: Vec<_> = self
-                .mcp_pending
-                .iter()
-                .filter_map(|(id, pending)| (pending.job.session == session).then_some(*id))
-                .collect();
-            for id in gone {
-                self.mcp_pending.remove(&id);
-                self.ui
-                    .mcp_confirmation
-                    .prompts
-                    .retain(|prompt| prompt.id != id);
-            }
+        for session in self.mcp.take_closed_sessions() {
+            self.mcp_confirm.close_session(session);
         }
         let jobs = self.mcp.take_jobs();
         self.run_agent_jobs(jobs, crate::mcp::handle);
         self.state.mcp_agents = self.mcp.shared.agents();
+        self.sync_mcp_prompts();
     }
 
     /// Runs `jobs` with `run`, each guarded. After a panic the app may be half changed, so every
     /// later call is refused and the HTTP server is stopped (without waiting) until restart.
+    /// Calls the confirmation mode asks about wait in `mcp_confirm` (ADR-0062).
     fn run_agent_jobs(
         &mut self,
         jobs: Vec<crate::mcp::Job>,
         mut run: impl FnMut(&mut CamDeckApp, crate::mcp::Job),
     ) {
-        let handle = self.rt.handle.clone();
         for job in jobs {
             if self.mcp_broken {
                 crate::mcp::refuse(job);
@@ -247,104 +227,60 @@ impl CamDeckApp {
                 let _ = job.reply.send(Err(failure));
                 continue;
             }
-            let mode = self.state.settings.mcp_confirmation;
-            let needs_prompt = crate::mcp::confirmation_required(mode, &job.call);
-            if needs_prompt && !self.mcp_session_allows.contains(&job.session) {
-                self.mcp_next_prompt = self.mcp_next_prompt.wrapping_add(1).max(1);
-                self.ui
-                    .mcp_confirmation
-                    .prompts
-                    .push(crate::ui::mcp_confirmation::Prompt {
-                        id: self.mcp_next_prompt,
-                        client: job.client.clone(),
-                        action: crate::ui::mcp_confirmation::action(&job.call, &self.state),
-                    });
-                self.mcp_pending.insert(
-                    self.mcp_next_prompt,
-                    PendingMcp {
-                        job,
-                        deadline: Instant::now() + Duration::from_secs(60),
-                    },
-                );
-                continue;
-            }
-            if crate::mcp::guarded(self, &handle, job, &mut run) {
-                self.mcp_broken = true;
-                self.sync_mcp_gates();
-                for (_, pending) in self.mcp_pending.drain() {
-                    crate::mcp::refuse(pending.job);
-                }
-                self.ui.mcp_confirmation.prompts.clear();
+            let state = &self.state;
+            let admission = self.mcp_confirm.admit(
+                state.settings.mcp_confirmation,
+                job,
+                &|call| crate::ui::mcp_confirmation::action(call, state),
+                Instant::now(),
+            );
+            if let Admission::Run(job) = admission {
+                self.run_guarded(job, &mut run);
             }
         }
-        self.expire_mcp_prompts();
+        self.mcp_confirm.expire(Instant::now());
+        self.sync_mcp_prompts();
     }
 
-    fn expire_mcp_prompts(&mut self) {
-        let now = Instant::now();
-        let expired: Vec<_> = self
-            .mcp_pending
-            .iter()
-            .filter_map(|(id, pending)| (pending.deadline <= now).then_some(*id))
-            .collect();
-        for id in expired {
-            if let Some(pending) = self.mcp_pending.remove(&id) {
-                let _ = pending.job.reply.send(Err(camdeck_mcp_proto::Failure::new(
-                    camdeck_mcp_proto::ErrorCode::Timeout,
-                    "The AI agent request timed out while waiting for confirmation.",
-                )));
-            }
-            self.ui.mcp_confirmation.prompts.retain(|p| p.id != id);
-        }
-    }
-
-    fn resolve_mcp_prompt(&mut self) {
-        use crate::ui::mcp_confirmation::Choice;
-        let Some((id, choice)) = self.ui.mcp_confirmation.choice.take() else {
-            return;
-        };
-        self.ui.mcp_confirmation.prompts.retain(|p| p.id != id);
-        let Some(pending) = self.mcp_pending.remove(&id) else {
-            return;
-        };
-        if self.mcp_broken {
-            crate::mcp::refuse(pending.job);
-            return;
-        }
-        if let Err(failure) = pending.job.call.check_gate(
-            self.state.settings.mcp_allow,
-            self.state.settings.mcp_control,
-        ) {
-            let _ = pending.job.reply.send(Err(failure));
-            return;
-        }
-        match choice {
-            Choice::Deny => {
-                let _ = pending.job.reply.send(Err(camdeck_mcp_proto::Failure::new(
-                    camdeck_mcp_proto::ErrorCode::Disabled,
-                    "The AI agent request was denied by the user.",
-                )));
-            }
-            Choice::Session => {
-                self.mcp_session_allows.insert(pending.job.session);
-                self.execute_mcp_job(pending.job);
-            }
-            Choice::Once => self.execute_mcp_job(pending.job),
-        }
-    }
-
-    fn execute_mcp_job(&mut self, job: crate::mcp::Job) {
+    fn run_guarded(
+        &mut self,
+        job: crate::mcp::Job,
+        run: impl FnOnce(&mut CamDeckApp, crate::mcp::Job),
+    ) {
         let handle = self.rt.handle.clone();
-        if crate::mcp::guarded(self, &handle, job, crate::mcp::handle) {
+        if crate::mcp::guarded(self, &handle, job, run) {
             self.mcp_broken = true;
             self.sync_mcp_gates();
-            for (_, pending) in self.mcp_pending.drain() {
-                crate::mcp::refuse(pending.job);
+            for job in self.mcp_confirm.drain() {
+                crate::mcp::refuse(job);
             }
-            self.ui.mcp_confirmation.prompts.clear();
         }
     }
 
+    /// Applies the user's answer to the prompt on screen, then expires old prompts.
+    fn resolve_mcp_prompt(&mut self) {
+        if let Some((id, choice)) = self.ui.mcp_confirmation.choice.take()
+            && let Some(job) = self.mcp_confirm.answer(id, choice)
+        {
+            // The switches and the panic latch may have changed while the prompt was open.
+            if self.mcp_broken {
+                crate::mcp::refuse(job);
+            } else if let Err(failure) = job.call.check_gate(
+                self.state.settings.mcp_allow,
+                self.state.settings.mcp_control,
+            ) {
+                let _ = job.reply.send(Err(failure));
+            } else {
+                self.run_guarded(job, crate::mcp::handle);
+            }
+        }
+        self.mcp_confirm.expire(Instant::now());
+        self.sync_mcp_prompts();
+    }
+
+    fn sync_mcp_prompts(&mut self) {
+        self.ui.mcp_confirmation.prompts = self.mcp_confirm.prompts();
+    }
     /// Borrows the explicit services context passed to dialog renderers.
     pub fn dialog_context(&self) -> DialogContext<'_> {
         DialogContext {
@@ -373,6 +309,7 @@ impl CamDeckApp {
                     tracing::error!("FFmpeg DLLs are missing next to peeper.exe");
                 }
                 self.rt.sync_lan(&self.state);
+                self.rt.enumerate_gpus();
                 self.rt.start_all(&self.state);
                 self.phase = Phase::TilesStarted;
             }
@@ -490,6 +427,9 @@ impl CamDeckApp {
         if self.state.notifications.open {
             msgs.push(Msg::CloseNotificationCenter);
         }
+        if self.state.dialogs.open.is_some() || self.state.notifications.open {
+            self.ui.popups.suppress_handoff();
+        }
         self.dispatch(msgs);
         // Minimise first so eframe's `ViewportInfo::visible()` becomes `false` and skips `App::ui`
         // and GL rendering, then hide so the window leaves the taskbar.
@@ -551,7 +491,12 @@ fn toast_activation(launch: String) -> Msg {
     match from_toast_launch(&launch) {
         // Open rather than toggle: the click must never close a centre that is already open.
         Some(ActionId::Notifications) => Msg::OpenNotificationCenter,
-        _ => Msg::ToastActivated(DeviceId::new(launch)),
+        _ => match crate::notify_toast::parse_event_launch(&launch) {
+            Some((dev, alarm)) => {
+                Msg::ToastEventActivated(DeviceId::new(dev), camdeck_core::ids::AlarmId::new(alarm))
+            }
+            None => Msg::ToastActivated(DeviceId::new(launch)),
+        },
     }
 }
 
@@ -657,7 +602,6 @@ impl eframe::App for CamDeckApp {
         );
         self.dispatch(msgs);
         self.resolve_mcp_prompt();
-        self.expire_mcp_prompts();
         if first {
             // The skeleton is painted first; then tiles, then bridges on the next frame.
             self.startup();
@@ -713,6 +657,21 @@ mod tests {
                 Msg::ToastActivated(d) if d == DeviceId::new(cam)
             ));
         }
+    }
+
+    #[test]
+    fn an_event_toast_opens_that_event() {
+        let launch = crate::notify_toast::event_launch("cam-1", "al-7");
+        assert!(matches!(
+            toast_activation(launch),
+            Msg::ToastEventActivated(d, a)
+                if d == DeviceId::new("cam-1") && a.as_str() == "al-7"
+        ));
+        // A malformed event launch is only a camera id: it focuses, never opens an event.
+        assert!(matches!(
+            toast_activation("peeper:event:cam-1".to_string()),
+            Msg::ToastActivated(_)
+        ));
     }
 
     fn runtime(tokio: &tokio::runtime::Runtime, home: &Path) -> Runtime {
@@ -897,27 +856,6 @@ mod tests {
         };
         app.run_agent_jobs(vec![other], crate::mcp::handle);
         assert_eq!(app.ui.mcp_confirmation.prompts.len(), 1);
-    }
-
-    #[test]
-    fn confirmation_expiry_returns_an_explicit_timeout_failure() {
-        use camdeck_mcp_proto::{Call, ErrorCode};
-        let tokio = tokio_rt();
-        let home = tempfile::tempdir().unwrap();
-        let mut app = app(&tokio, home.path());
-        app.state.settings.mcp_allow = true;
-        app.state.settings.mcp_control = true;
-        app.state.settings.mcp_confirmation = camdeck_config::model::McpConfirmation::Control;
-        app.sync_mcp_gates();
-        let (job, answer) = agent_job(Call::SetEco { on: true });
-        app.run_agent_jobs(vec![job], crate::mcp::handle);
-        let pending = app.mcp_pending.get_mut(&1).unwrap();
-        pending.deadline = Instant::now() - Duration::from_millis(1);
-        app.expire_mcp_prompts();
-        let failure = tokio.block_on(answer).unwrap().unwrap_err();
-        assert_eq!(failure.code, ErrorCode::Timeout);
-        assert!(failure.message.contains("waiting for confirmation"));
-        assert!(app.ui.mcp_confirmation.prompts.is_empty());
     }
 
     #[test]

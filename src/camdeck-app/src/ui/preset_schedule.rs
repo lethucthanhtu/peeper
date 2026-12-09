@@ -13,14 +13,14 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
 
-use camdeck_config::model::Weekday;
-use camdeck_core::ids::DeviceId;
+use camdeck_config::model::{PresetViewMode, Weekday};
+use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::traits::Preset;
 
 use super::icons::{self, Icon};
 use super::menu;
 use super::ptz::{
-    GridCard, PRESET_GRID_W, PresetAction, TriggerStyle, preset_grid, preset_trigger_styled,
+    GridCard, PresetAction, TriggerStyle, preset_grid, preset_popup_width, preset_trigger_styled,
     resolve_preset_name,
 };
 use super::theme::{self, ButtonKind, DialogAction, Palette, radius, size, space, text};
@@ -209,8 +209,9 @@ struct RowPresets<'a> {
     names: Option<&'a BTreeMap<String, String>>,
 }
 
-/// The row's preset picker: a combo box showing "#N Name" that opens the shared thumbnail grid
-/// (ADR-0056). Picking a card stores its number; the id never changes shape on disk.
+/// The row's preset picker: a combo box showing "#N Name" that opens the shared preset picker
+/// (Cards / List / Table, sharing `state.settings.preset_view_mode`). Picking a preset stores its
+/// number; the id never changes shape on disk. Returns any view-mode change to persist.
 fn preset_picker(
     ui: &mut egui::Ui,
     idx: usize,
@@ -218,7 +219,7 @@ fn preset_picker(
     src: RowPresets<'_>,
     width: f32,
     invalid: bool,
-) -> egui::Response {
+) -> (egui::Response, Option<PresetViewMode>) {
     let p = theme::palette();
     let popup_id = ui.make_persistent_id(("preset_schedule_picker", idx));
     let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
@@ -244,7 +245,10 @@ fn preset_picker(
         });
     }
 
-    let picked = menu::anchored_wide(&trigger, popup_id, PRESET_GRID_W, |ui| {
+    let focus_id = ui.make_persistent_id(("preset_schedule_focus", idx));
+    let popup_w = preset_popup_width(src.state.settings.preset_view_mode);
+    let mut mode_change = None;
+    let picked = menu::anchored_wide(&trigger, popup_id, popup_w, |ui| {
         let cards = schedule_cards(src.presets, src.names);
         let chosen = run_now_target(src.presets, row);
         // On opening, keyboard focus lands on the stored preset, else the first card.
@@ -260,7 +264,9 @@ fn preset_picker(
         let mut thumbs = ui
             .data_mut(|d| d.remove_temp::<PresetThumbCache>(cache_id))
             .unwrap_or_default();
-        let mut no_restore = None;
+        let mut restore_focus = ui
+            .data_mut(|d| d.remove_temp::<Option<PresetId>>(focus_id))
+            .flatten();
         let action = preset_grid(
             ui,
             src.state,
@@ -270,20 +276,30 @@ fn preset_picker(
             focus.as_ref(),
             &mut thumbs,
             None,
-            &mut no_restore,
+            &mut restore_focus,
         );
         ui.data_mut(|d| d.insert_temp(cache_id, thumbs));
+        if restore_focus.is_some() {
+            ui.data_mut(|d| d.insert_temp(focus_id, restore_focus));
+        }
         match action {
-            Some(PresetAction::Goto(preset)) => schedulable_number(preset),
-            _ => None,
+            Some(PresetAction::Goto(preset)) => (schedulable_number(preset), None),
+            Some(PresetAction::SetViewMode(m)) => (None, Some(m)),
+            _ => (None, None),
         }
     });
-    if let Some(Some(n)) = picked {
-        row.preset = n;
-        // Focus goes back to the closed picker so keyboard users keep their place.
-        trigger.request_focus();
+    if picked.is_none() {
+        ui.data_mut(|d| d.remove::<Option<PresetId>>(focus_id));
     }
-    trigger
+    if let Some((num, mode)) = picked {
+        if let Some(n) = num {
+            row.preset = n;
+            // Focus goes back to the closed picker so keyboard users keep their place.
+            trigger.request_focus();
+        }
+        mode_change = mode;
+    }
+    (trigger, mode_change)
 }
 
 /// "#3 Door", or "#3" when the camera has no such preset.
@@ -978,6 +994,7 @@ fn day_chips(ui: &mut egui::Ui, row: &mut EditorRow) {
 enum RowAction {
     Remove,
     RunNow(camdeck_core::ids::PresetId),
+    SetPresetViewMode(PresetViewMode),
 }
 
 /// Circles `resp` in the 2 px danger border: the field holds a value that cannot be saved.
@@ -1102,7 +1119,11 @@ fn schedule_row(
                             + if single { days_w() + space::SM } else { 0.0 };
                         let picker_w = (ui.available_width() - trailing - space::SM)
                             .clamp(PRESET_MIN_W, PRESET_MAX_W);
-                        preset_picker(ui, idx, row, src, picker_w, !preset_ok || missing);
+                        let (_, mode_change) =
+                            preset_picker(ui, idx, row, src, picker_w, !preset_ok || missing);
+                        if let Some(mode) = mode_change {
+                            action = Some(RowAction::SetPresetViewMode(mode));
+                        }
                         let slack = (ui.available_width() - trailing).max(0.0);
                         if slack > 0.0 {
                             ui.add_space(slack);
@@ -1336,6 +1357,9 @@ fn editor_pane(
                     Some(RowAction::Remove) => remove_idx = Some(idx),
                     Some(RowAction::RunNow(id)) => {
                         msgs.push(Msg::Ptz(run_now_device.clone(), PtzCmd::Goto(id)));
+                    }
+                    Some(RowAction::SetPresetViewMode(mode)) => {
+                        msgs.push(Msg::SetPresetViewMode(mode));
                     }
                     None => {}
                 }

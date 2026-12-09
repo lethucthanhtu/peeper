@@ -63,7 +63,7 @@ to copy the camera list. It does this only when you start the import.
 | Destination | When | What is sent |
 |-------------|------|--------------|
 | Your cameras on the local network | When you add a camera, open it, or search the network | Normal camera protocol traffic (WS-Discovery, ONVIF, RTSP) and the camera's password. Many cameras only support these protocols without encryption, so others on the same network may be able to see this traffic. |
-| EZVIZ cloud (servers under `ezvizlife.com` and `ezvizru.com`) | Only after you add an EZVIZ account | Your sign-in details and the requests needed to list cameras, play video and control them. EZVIZ handles this data under its own privacy policy. |
+| EZVIZ cloud (servers under `ezvizlife.com` and `ezvizru.com`) | Only after you add an EZVIZ account | Your sign-in details and the requests needed to list cameras, play video and control them. For a PTZ camera that you also added on the local network, Peeper reads its saved preset list from EZVIZ to fill in blank preset names. This read is on by default (there is no switch for it): it sends the camera's serial number and your EZVIZ session to EZVIZ, happens only while a preset name is blank, and at most every 10 minutes per camera (a failed read is not retried sooner). Only the names are kept. A camera added only through the EZVIZ account does not have its presets read, unless the test setting `CAMDECK_EZVIZ_CLOUD_PRESETS` is turned on. EZVIZ handles this data under its own privacy policy. |
 | Imou cloud (`openapi.easy4ip.com`) | Only after you add an Imou account | Your own Imou Open Platform app id, and the requests needed to list cameras, play video and control them. The app secret itself is not sent: Peeper uses it to sign each request. Imou handles this data under its own privacy policy. |
 | GitHub (`api.github.com`, `github.com`, `*.githubusercontent.com`) | At most every 6 hours (at start and while Peeper runs), if **Check for updates automatically** is on (it is on by default) | A normal web request for the latest release. It contains Peeper's version in the user agent. GitHub sees your IP address, like for any web request. If an update is found and **Download updates in the background** is on, the installer is downloaded too. |
 | An AI app on the same PC (MCP) | Only if you turn on **Allow AI agents (MCP)**, which also starts the local server. Both MCP switches are off by default | Camera names, status, snapshots and alarm pictures that the AI app asks for. The server listens only on `127.0.0.1`, so other devices cannot reach it. The AI app may send what it gets to its own provider; that is under the AI app's terms. See [docs/mcp.md](docs/mcp.md). |
@@ -74,6 +74,24 @@ clouds.
 
 Nothing else is sent. Peeper does not download anything at run time except updates. Fonts
 come from your system, and the detection model is part of the install.
+
+## Peeper account sync (not available yet)
+
+This version contains the screens and the encryption code for a Peeper account that syncs
+between your devices ([ADR-0051](docs/adr/0051-account-and-e2e-sync.md)), but no sync service is
+connected. Signing in is switched off, and nothing is sent. When a service is switched on, this
+page will be updated first. The design is:
+
+- **What would sync:** your camera list, names, areas, layouts, settings and schedules,
+  encrypted on your device with a key only your devices hold. The service would store only the
+  encrypted data, your e-mail address, and a list of your devices with a name and a random id
+  that Peeper makes up (not a serial number or hardware id).
+- **What never syncs:** camera passwords, verification codes, cloud sign-in tokens and app
+  secrets. You enter them again on each device. Also never synced: file paths, window positions,
+  per-PC hardware choices, the MCP section and logs.
+- **Keys:** each device keeps its key in the system secret store. A new device is approved from
+  one you already use by comparing a short code. A recovery code is shown once when you set up
+  the account; Peeper does not keep it.
 
 ## Your choices
 

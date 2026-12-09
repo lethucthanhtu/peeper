@@ -222,12 +222,35 @@ from `<folder of peeper.exe>\bridges\<id>\`.
 | `CAMDECK_TARGET_DIR` | Override `CARGO_TARGET_DIR`. |
 | `CAMDECK_CI` | `1` = CI mode, set by the GitHub workflows. `env.ps1`, `fetch-tools.ps1`, `fetch-wix.ps1` and `installer-smoke.ps1` then use the runner's own rustup/cargo homes, a target folder inside the checkout and the runner's LLVM instead of E: paths. Unset locally; local behaviour is unchanged. |
 | `CAMDECK_WIX` | Folder with the unpacked WiX 6 files (`installer.ps1` and `fetch-wix.ps1`). Default `E:\Applications\WiX\6.0.2`. |
+| `PEEPER_SYNC_URL`, `PEEPER_SYNC_ANON_KEY` | Sync service URL and public anon key. Compile-time for every build, and also read at run time by debug builds. See [Sync service (optional)](#sync-service-optional). |
 | `CAMDECK_REQUIRE_HELPER` | `1` = run tests that need `ezviz-cas`. |
 | `CAMDECK_REQUIRE_MODEL` | `1` = fail, instead of printing `SKIPPED`, when `models\yolox_nano.onnx` is absent (not set by `check.ps1`; nextest shows the line only with `--no-capture`). |
 | `CAMDECK_REQUIRE_CONFORMANCE` | `1` = run bridge conformance inside nextest. |
 | `FFMPEG_DIR` | FFmpeg bin folder (set by `env.ps1`). |
 | `LIBCLANG_PATH` | libclang for bindgen (set by `env.ps1`). |
 | `CARGO_INCREMENTAL` | `0` by default (set by `env.ps1`). |
+
+## Sync service (optional)
+
+The Peeper account (ADR-0051) signs in with Google through a Supabase project. A build has it only
+if it knows two values:
+
+| Variable | Value |
+|----------|-------|
+| `PEEPER_SYNC_URL` | `https://<project-ref>.supabase.co`. Must be `https`. |
+| `PEEPER_SYNC_ANON_KEY` | The project's public anon key. |
+
+- They are read at compile time with `option_env!`. An empty value counts as unset. Set both
+  before `cargo build` or `scripts\package.ps1` to get a build with sync.
+- A debug build also reads the same two names from the runtime environment, and they override the
+  compiled values. A release build ignores the runtime environment.
+- Without both values the app uses `DisabledSyncService` and Settings says sign-in is not
+  available. Tests never need them: they use the fake service and an in-process mock server.
+- Never commit the values. CI reads them from the GitHub repository variables of the same names
+  (`.github/workflows/release.yml`).
+
+To create the Supabase project and the Google client, follow [sync-setup.md](sync-setup.md). The
+request contract is in [sync-backend.md](sync-backend.md).
 
 ## Internationalization
 

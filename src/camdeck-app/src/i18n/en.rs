@@ -232,6 +232,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPointMode => "Tap to point",
         Key::PtzPointTip => "Click video to centre camera",
         Key::ZoomResetTip => "Reset zoom (double-click)",
+        Key::ZoomMenuReset => "Reset zoom",
+        Key::SharpChipOn => "Sharp",
+        Key::SharpChipOnTip => {
+            "Sharper zoom is on: the zoomed picture is upscaled and sharpened. Click to turn it off; turn it on again in Settings."
+        }
+        Key::SharpChipDecodeOnly => "Sharp: decode only",
+        Key::SharpChipDecodeOnlyTip => {
+            "The sharpening shader is not available on this graphics card, so only the zoomed part is decoded at full detail. Click to turn Sharper zoom off; turn it on again in Settings."
+        }
+        Key::SharpChipUnavailable => "Sharp unavailable",
+        Key::SharpChipUnavailableTip => {
+            "The sharpening shader is not available on this graphics card and detection needs the full picture, so the zoom is not sharpened. Click to turn Sharper zoom off; turn it on again in Settings."
+        }
         Key::PtzPreset => "Presets",
         Key::PtzPresetNumbered => "Position {n}",
         Key::PtzNoPresets => "No presets",
@@ -250,6 +263,26 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetRenameLocalOnly => {
             "This camera cannot store preset names, so the name is saved only in Peeper."
         }
+        Key::PtzPresetViewCards => "Preset cards",
+        Key::PtzPresetViewList => "Preset list",
+        Key::PtzPresetViewTable => "Preset table",
+        Key::PtzPresetGo => "Go to position",
+        Key::PtzPresetSelect => "Select position",
+        Key::PtzPresetColIndex => "#",
+        Key::PtzPresetColName => "Name",
+        Key::PtzPresetColSource => "Source",
+        Key::PtzPresetColSchedule => "Schedule",
+        Key::PtzPresetColActions => "Actions",
+        Key::PtzPresetSourceCamera => "Camera",
+        Key::PtzPresetSourceCloud => "Cloud",
+        Key::PtzPresetSourceLocal => "Peeper",
+        Key::PtzPresetSourceNone => "Default",
+        Key::PtzPresetSourceCameraTip => "Name reported by the camera",
+        Key::PtzPresetSourceCloudTip => "Name from the cloud account",
+        Key::PtzPresetSourceLocalTip => "Name saved locally in Peeper",
+        Key::PtzPresetSourceNoneTip => "No custom name; numbered by position",
+        Key::PtzPresetSchedulePaused => "Paused",
+        Key::PtzPresetScheduleNone => "None",
 
         // Window chrome
         Key::WindowMinimize => "Minimize",
@@ -613,7 +646,28 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecode => "Decoding",
         Key::SettingsDecodeAuto => "Auto",
         Key::SettingsDecodeCpu => "CPU",
-        Key::SettingsDecodeTooltip => "Auto prefers GPU; switch to CPU if video glitches.",
+        Key::SettingsDecodeTooltip => {
+            "Auto uses the GPU when it can, otherwise the CPU. GPU always tries the GPU. CPU never uses it."
+        }
+        Key::SettingsDecodeGpu => "GPU",
+        Key::SettingsDecodeAdapter => "Decoding GPU",
+        Key::SettingsDecodeAdapterDefault => "System default",
+        Key::SettingsDecodeAdapterMissing => "Chosen GPU not found, using {name}",
+        Key::DecodeNowGpuAll => "Now: GPU ({adapter}) on all {n} cameras",
+        Key::DecodeNowGpuOne => "Now: GPU ({adapter}) on 1 camera",
+        Key::DecodeNowMixed => {
+            "Now: GPU ({adapter}) on {gpu} of {total} cameras; {cpu} on CPU: {reason}"
+        }
+        Key::DecodeNowCpu => "Now: CPU ({reason})",
+        Key::DecodeNowNone => "Now: no camera is playing",
+        Key::DecodeReasonModeCpu => "Decoding is set to CPU",
+        Key::DecodeReasonEnvOverride => "forced by CAMDECK_DECODE",
+        Key::DecodeReasonNoHardwareGpu => "no hardware GPU found",
+        Key::DecodeReasonSoftwareAdapter => "the graphics adapter is software only",
+        Key::DecodeReasonUnsupported => "{what} not supported by this GPU",
+        Key::DecodeReasonOpenFailed => "the GPU decoder could not start",
+        Key::DecodeReasonNoFirstFrame => "the GPU decoder showed no picture",
+        Key::DecodeReasonDeviceLost => "the GPU stopped responding",
         Key::SettingsSharperZoom => "Sharper zoom",
         Key::SettingsSharperZoomAuto => "Auto",
         Key::SettingsSharperZoomOff => "Off",
@@ -829,11 +883,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AboutTitle => "About Peeper",
         Key::AboutVersion => "Version {version}",
         Key::AboutMadeBy => "Made by Le Thuc Thanh Tu",
-        Key::AboutEmail => "Email",
-        Key::AboutWebsite => "Website",
-        Key::AboutGithub => "GitHub",
-        Key::AboutLicense => "License: MIT OR Apache-2.0",
-        Key::AboutNotices => "Third-party notices",
+        Key::AboutLicense => "Licence: MIT OR Apache-2.0",
+        Key::AboutNotices => "Third-party licences",
         Key::AboutNoticesFailed => "Could not open THIRD_PARTY_NOTICES.md.",
         Key::UpdateCheck => "Check for updates",
         Key::UpdateChecking => "Checking for updates...",
@@ -864,9 +915,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrWrongPackage => {
             "The downloaded file is not a Peeper installer and was deleted."
         }
+        Key::UpdateErrMissingSignature => {
+            "This release has no signature, so it was not installed. Download it from the release page instead."
+        }
+        Key::UpdateErrBadSignature => {
+            "The installer's signature is not valid, so it was deleted and not installed."
+        }
+        Key::UpdateErrNoReleaseKey => {
+            "This build cannot check release signatures, so it does not install updates. Download the update from the release page."
+        }
+        Key::UpdateOpenReleasePage => "Open the release page",
         Key::UpdateTitle => "Update Peeper",
         Key::UpdateReady => "Peeper {version} is ready to install",
-        Key::UpdateVerified => "The installer is checked with SHA-256 before it runs.",
+        Key::UpdateVerified => "The installer's signature and SHA-256 are checked before it runs.",
         Key::UpdateInstallRestart => "Install and restart",
         Key::UpdateLater => "Later",
         Key::UpdateSkip => "Skip this version",
@@ -1176,7 +1237,17 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AboutUpToDateChip => "Up to date",
         Key::AboutBuiltWith => "Built with",
         Key::AboutFooterPrivacy => "© 2026 Peeper. Every picture stays on your computer.",
-        Key::AboutLicenseShort => "Licences",
+        Key::AboutLicenseShort => "Licence",
+        Key::AboutCopyVersionInfo => "Copy version info",
+        Key::AboutSectionProject => "Project",
+        Key::AboutSectionLegal => "Policies and licences",
+        Key::AboutRepository => "Repository",
+        Key::AboutDocumentation => "Documentation",
+        Key::AboutReleaseNotes => "Release notes",
+        Key::AboutReportBug => "Report a bug",
+        Key::AboutRequestFeature => "Request a feature",
+        Key::AboutSecurityPolicy => "Security policy",
+        Key::AboutPrivacy => "Privacy",
         Key::SettingsAreas => "Areas",
         Key::AreasIntro => {
             "Group cameras by place, such as Garden or Front yard. Each camera belongs to at most one area, and linked LAN and cloud cameras count as one."
@@ -1189,7 +1260,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasNameEmpty => "Enter an area name.",
         Key::AreasSuggestionsTitle => "Suggested areas",
         Key::AreasSuggestionsHint => {
-            "Suggested from camera names. Accept to create the area, or ignore."
+            "Suggested from camera names, saved groups, local network, or account. Nothing is applied until you accept."
         }
         Key::AreasAccept => "Accept",
         Key::AreasIgnore => "Ignore",
@@ -1222,38 +1293,164 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasMoveUpA11y => "Move {camera} up in {area}",
         Key::AreasMoveDownA11y => "Move {camera} down in {area}",
         Key::AreasRemoveCamA11y => "Remove {camera} from {area}",
+        Key::AreasSuggestReasonGroup => "From saved group",
+        Key::AreasSuggestReasonName => "From camera names",
+        Key::AreasSuggestReasonNetwork => "Same local network",
+        Key::AreasSuggestReasonAccount => "Same account",
+        Key::AreasOpenMap => "Open 2D map",
+        Key::AreasOpenMapHint => {
+            "Arrange areas and cameras on a 2D sketch map. Click a camera to open it."
+        }
+        Key::MapTitle => "Area map",
+        Key::MapSummary => "{areas} · {cameras}",
+        Key::MapAreaCountOne => "1 area",
+        Key::MapAreaCountMany => "{n} areas",
+        Key::MapBackToGrid => "Back to grid",
+        Key::MapManageAreas => "Manage areas",
+        Key::MapAutoArrange => "Auto-arrange",
+        Key::MapAutoArrangeTip => "Reset saved positions to the automatic layout",
+        Key::MapNewArea => "New area",
+        Key::MapUnassignedBand => "Unassigned",
+        Key::MapEmptyCameras => "Add cameras to place them on the 2D sketch map.",
+        Key::MapEmptyAreasTitle => "No areas yet",
+        Key::MapEmptyAreasDesc => {
+            "Areas group cameras by place — like Garden or Front door — so you can arrange them on this 2D sketch map and open any camera in one click."
+        }
+        Key::MapEmptyAreasSuggestHint => {
+            "Create an area below or accept a suggested area above. Nothing is applied until you choose."
+        }
+        Key::MapEmptyCreateArea => "Create area",
+        Key::MapFooterHelp => {
+            "Click a camera to open · Drag to move · Arrow keys move · Shift+Arrows resize area · F2 renames area"
+        }
+        Key::MapAreaA11y => "Area: {name}, {count}",
+        Key::MapAreaDesc => "Enter or F2 renames, arrow keys move, Shift plus arrows resize.",
+        Key::MapResizeA11y => "Resize area: {name}",
+        Key::MapResizeDesc => "Arrow keys or drag to resize; Enter or Space expands.",
+        Key::MapCameraInAreaA11y => "{camera}, {state}, in {area}",
+        Key::MapCameraUnassignedA11y => "{camera}, {state}, unassigned",
+        Key::MapCameraDesc => "Press Enter to open, arrow keys to move.",
+        Key::MapDropInArea => "Drop in {area}",
+        Key::MapDropUnassigned => "Drop outside areas (unassigned)",
+        Key::MapStatusMovedCamIn => "Moved {camera} to {area}",
+        Key::MapStatusMovedCamOut => "Moved {camera} to unassigned",
+        Key::MapStatusMovedArea => "Moved area {area}",
+        Key::MapStatusResizedArea => "Resized area {area}",
+        Key::MapStatusRenamedArea => "Renamed area to {area}",
+        Key::SidebarAreaMap => "Area map",
         Key::SyncAccount => "Peeper account",
         Key::SyncAccountHint => {
-            "Sign in once and your cameras and settings come down by themselves."
+            "Optional. Sign in with Google to connect this PC to your Peeper account."
         }
-        Key::SyncUnavailableHint => {
-            "Sign-in is not available in this version. Everything stays on this PC."
+        Key::SyncLocalMode => "Local mode",
+        Key::SyncLocalModeHint => "Your data stays on this device. No account is needed.",
+        Key::SyncCloudOffTitle => "Turn off cloud sync completely",
+        Key::SyncCloudOffHint => {
+            "Hides sign-in and never contacts the sync service. Everything stays on this PC."
         }
-        Key::SyncEmail => "E-mail",
-        Key::SyncPassword => "Password",
-        Key::SyncSignIn => "Sign in",
+        Key::SyncSignOutAsk => {
+            "Sign out of your Peeper account on this PC? Your cameras, layouts and settings stay here."
+        }
+        Key::SyncForgetData => "Also forget sync data on this device",
+        Key::SyncForgetDataHint => {
+            "Removes this PC's sync keys. To connect it again you need approval from another device or your recovery code."
+        }
+        Key::SyncForgetLocal => "Forget sync data on this device",
+        Key::SyncForgetLocalAsk => {
+            "Forget this PC's sync keys and device id? Your cameras and settings stay. Nothing is sent."
+        }
+        Key::SyncForgetLocalButton => "Forget",
+        Key::SyncSignInGoogle => "Sign in with Google",
+        Key::SyncSignInBrowserHint => "Opens your browser. Peeper never sees your Google password.",
+        Key::SyncWaitingForBrowser => "Finish signing in in your browser, then come back here.",
+        Key::SyncCancelSignIn => "Cancel sign-in",
         Key::SyncSignOut => "Sign out",
         Key::SyncNow => "Sync now",
         Key::SyncRetry => "Try again",
-        Key::SyncStatusUnavailable => "Not available",
-        Key::SyncStatusSignedOut => "Signed out",
+        Key::SyncStatusUnavailable => "Local mode",
+        Key::SyncStatusSignedOut => "Local mode",
         Key::SyncStatusSigningIn => "Signing in…",
         Key::SyncStatusSyncing => "Syncing…",
         Key::SyncStatusUpToDate => "Up to date",
+        Key::SyncStatusKeysOnly => {
+            "Connected. Keys are set up; cameras and settings don't sync yet."
+        }
         Key::SyncStatusFailed => "Sync failed",
         Key::SyncSignedInAs => "Signed in as {email}",
-        Key::SyncErrorBadCredentials => {
-            "The e-mail or password is not right. Check them and try again."
-        }
+        Key::SyncErrorBadCredentials => "The sign-in was refused or has ended. Sign in again.",
+        Key::SyncErrorCancelled => "Sign-in was cancelled.",
         Key::SyncErrorNetwork => {
             "Peeper could not reach the sync service. Check your connection and try again."
         }
         Key::SyncErrorKey => "The synced data could not be unlocked on this PC.",
         Key::SyncErrorUnavailable => "Sign-in is not available in this version.",
-        Key::SyncPreviewTitle => "Brought down when you signed in",
+        Key::SyncPreviewTitle => "Stored in your account",
         Key::SyncPreviewCounts => {
             "Cameras: {cameras} · Cloud accounts: {accounts} · Settings: {preferences}"
         }
         Key::SyncIndicatorTip => "Sync: {status}",
+        Key::SyncStatusNeedsKey => "Needs your attention",
+        Key::SyncErrorBadRecoveryCode => {
+            "That recovery code does not match. Check it and try again."
+        }
+        Key::SyncErrorLastDevice => {
+            "This is the only device on your account, so it cannot be removed. Sign out instead."
+        }
+        Key::SyncRecoveryTitle => "Your recovery code",
+        Key::SyncRecoveryHint => {
+            "Write it down or keep it in a password manager. It is shown only this once. You need it to sync again if you lose all your devices."
+        }
+        Key::SyncRecoveryCopy => "Copy",
+        Key::SyncRecoveryCopyFailed => "Could not copy the code safely. Write it down instead.",
+        Key::SyncRecoverySaved => "I saved it",
+        Key::SyncRecoveryReplaced => {
+            "Your old recovery code no longer works. Destroy the paper copy and delete any saved copy of it."
+        }
+        Key::SyncApprovalTitle => "Approve this PC on another device",
+        Key::SyncApprovalHint => {
+            "On a device that is already signed in, open Settings > Accounts & bridges and approve the request that shows this code."
+        }
+        Key::SyncApprovalCode => "Code: {code}",
+        Key::SyncApprovalCheck => "Check again",
+        Key::SyncApprovalWaiting => {
+            "Waiting for your other device to see this request. Open Settings > Accounts & bridges there, then press Check again here to get the code."
+        }
+        Key::SyncCodesMatch => "Codes match",
+        Key::SyncCodesMatchHint => {
+            "Check that your other device shows exactly this code, then press Codes match. If your other device shows no code or a different one, do not press this."
+        }
+        Key::SyncCodesConfirmed => {
+            "Codes confirmed. Approve this PC on your other device, then press Check again."
+        }
+        Key::SyncDevicesRemoved => {
+            "Devices changed: {names} removed. If you did not do this, check your other devices."
+        }
+        Key::SyncDevicesAdded => "Devices changed: {names} added.",
+        Key::SyncNoticeSeen => "Got it",
+        Key::SyncRecoverTitle => "No other device? Use your recovery code",
+        Key::SyncRecoverField => "Recovery code",
+        Key::SyncRecoverButton => "Unlock",
+        Key::SyncPendingTitle => "{name} wants to sync",
+        Key::SyncPendingHint => "Approve only if that device shows the code {code}.",
+        Key::SyncPendingWaiting => {
+            "Waiting for that device to show its code. Press Check again there, then Check again here."
+        }
+        Key::SyncApprove => "Approve",
+        Key::SyncDeny => "Deny",
+        Key::SyncDevicesTitle => "Devices that sync",
+        Key::SyncDevicesHint => {
+            "Camera passwords and verification codes are not synced. Enter them again on each device."
+        }
+        Key::SyncThisDevice => "{name} (this PC)",
+        Key::SyncRemoveDevice => "Remove",
+        Key::SyncRemoveAsk => {
+            "Remove {name}? It stops syncing and has to be approved again to come back. You get a new recovery code and the old one stops working."
+        }
+        Key::SyncRegenerate => "New recovery code",
+        Key::SyncRegenerateHint => {
+            "Lost your recovery code? Make a new one. The old code stops working."
+        }
+        Key::SyncRegenerateAsk => "Make a new recovery code? The old one stops working.",
+        Key::SyncRegenerateConfirm => "Make a new code",
     }
 }

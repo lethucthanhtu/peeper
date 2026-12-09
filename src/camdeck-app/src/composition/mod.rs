@@ -16,7 +16,7 @@ use camdeck_core::caps::{Capabilities, StreamId};
 use camdeck_core::error::Error;
 use camdeck_core::frame::FrameSlot;
 use camdeck_core::ids::{AlarmId, DeviceId, ProviderKind};
-use camdeck_core::secret::SecretError;
+use camdeck_core::secret::{SecretError, SecretString};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{
     Device, PlaybackSource, Preset, Provider, ProviderEvent, ProviderHealth, Snapshot, SourceOpener,
@@ -34,6 +34,7 @@ mod clip;
 mod cloud;
 mod detection_area;
 mod maintenance;
+mod preset_names;
 mod ptz_fallback;
 mod ptz_observer;
 pub(crate) mod ptz_routing;
@@ -43,12 +44,15 @@ mod talk;
 mod tiles;
 
 pub use cloud::CloudDevices;
+use preset_names::NameSource;
 use ptz_fallback::ptz;
 pub use ptz_observer::sync_ptz_observers;
 pub use runtime::{BridgeRt, Runtime, health_watch, lan_configs};
 use runtime::{LoginMaps, Notifier, on_login_step, on_login_submitted};
 pub use talk::{probe_device, probe_report};
-use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, preset_device_of};
+use tiles::{
+    DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback, preset_device_of, preset_names_of,
+};
 pub use tiles::{TileDevice, Tiles, ffmpeg_missing_view, opener_for};
 
 pub use ptz_routing::{
@@ -73,14 +77,39 @@ fn system_time_to_unix(t: SystemTime) -> i64 {
 }
 
 fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
+    start_tile_keeping(state, rt, id, None);
+}
+
+/// [`start_tile`], carrying `secret` (a password typed for this session) through the stop
+/// that clears the tile's session state, so a restart does not ask for it again.
+///
+/// If the tile does not start (unknown camera, no FFmpeg, its device or bridge not loaded),
+/// the password is dropped: it belongs to a running tile, and nothing else would clear it.
+pub(super) fn start_tile_keeping(
+    state: &AppState,
+    rt: &mut Runtime,
+    id: DeviceId,
+    secret: Option<SecretString>,
+) {
     rt.tiles.stop(&id);
+    if let Some(secret) = secret {
+        rt.tiles.ephemeral.insert(id.clone(), secret);
+    }
+    if !spawn_tile(state, rt, id.clone()) {
+        rt.tiles.ephemeral.remove(&id);
+    }
+}
+
+/// Opens the pipeline of tile `id`, which [`start_tile_keeping`] has just stopped. False when
+/// the tile did not start.
+fn spawn_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) -> bool {
     let Some(cam) = state.camera(&id) else {
         tracing::warn!("start requested for an unknown camera");
-        return;
+        return false;
     };
     if !rt.ffmpeg_ok {
         rt.tiles.mark_ffmpeg_missing(id);
-        return;
+        return false;
     }
     let kind = cam.provider.kind();
     let mut lan_dev = None;
@@ -88,7 +117,7 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
         if kind == Some(ProviderKind::Lan) {
             let Some(d) = rt.lan.device(&id) else {
                 tracing::warn!("LAN camera is not loaded");
-                return;
+                return false;
             };
             lan_dev = Some(d.clone());
             let d: Arc<dyn Device> = d;
@@ -110,10 +139,10 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
             )
         } else {
             // The bridge is not running (yet); `start_bridge` starts its tiles.
-            return;
+            return false;
         };
     let decode = state.settings.decode;
-    let gpu = rt.ensure_gpu(decode);
+    let gpu = rt.ensure_gpu(decode, state.settings.decode_adapter.as_deref());
     // Every tile opens on the main stream; a chosen sub stream is tried in the background.
     let chosen = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
     rt.tiles.devices.insert(id.clone(), dev.clone());
@@ -140,7 +169,7 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
         }
     }
     let Some(opener) = rt.tiles.opener(&id, StreamId::Main) else {
-        return;
+        return false;
     };
     let upgrade = (chosen != StreamId::Main)
         .then(|| rt.tiles.opener(&id, chosen.clone()))
@@ -166,6 +195,7 @@ fn start_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) {
     rt.tiles.watches.insert(id.clone(), handle.state());
     rt.tiles.slots.insert(id.clone(), slot);
     rt.tiles.handles.insert(id, Arc::new(handle));
+    true
 }
 
 /// `config.toml` from `state`, keeping the bridge accounts already on disk: bridges save
@@ -220,8 +250,12 @@ async fn probe_lan(
 ) {
     // A failed probe may still have set the PTZ-failed flag the route depends on.
     let _ = lan.probe().await;
-    if let Some(list) = fetch_presets(preset_device_of(&lan, &dev, &cloud)).await {
-        n.send(Msg::PresetsLoaded(id, list));
+    let names = preset_names_of(&lan, &dev, &cloud);
+    if let Some((list, cloud_named)) =
+        fetch_named_presets_tracked(preset_device_of(&lan, &dev, &cloud), names).await
+    {
+        n.send(Msg::PresetsLoaded(id.clone(), list));
+        n.send(Msg::PresetCloudNames(id, cloud_named));
         return;
     }
     // The tile reads capabilities and the PTZ hint each frame.
@@ -233,6 +267,7 @@ async fn probe_lan(
 async fn rename_preset_remote(
     id: DeviceId,
     dev: Arc<TileDevice>,
+    names: Option<NameSource>,
     preset: camdeck_core::ids::PresetId,
     name: String,
     n: Notifier,
@@ -247,8 +282,18 @@ async fn rename_preset_remote(
     .await;
     match res {
         Ok(()) => {
-            let list = fetch_presets(dev).await;
-            n.send(Msg::PresetRenamed { device: id, list });
+            let fetched = fetch_named_presets_tracked(dev, names).await;
+            let (list, cloud_named) = match fetched {
+                Some((list, cloud_named)) => (Some(list), Some(cloud_named)),
+                None => (None, None),
+            };
+            n.send(Msg::PresetRenamed {
+                device: id.clone(),
+                list,
+            });
+            if let Some(cloud_named) = cloud_named {
+                n.send(Msg::PresetCloudNames(id, cloud_named));
+            }
         }
         Err(Error::NotSupported { .. }) => {
             n.banner(BannerKind::Info, i18n::ptz_preset_rename_local_only());
@@ -258,6 +303,29 @@ async fn rename_preset_remote(
             n.banner(BannerKind::Warning, i18n::ptz_preset_rename_failed(&e));
         }
     }
+}
+
+/// The presets of a tile's device with blank names filled from its cloud twin `names`, plus
+/// the IDs whose names came from the cloud twin; `None` without the presets capability or on error.
+async fn fetch_named_presets_tracked(
+    dev: Arc<TileDevice>,
+    names: Option<NameSource>,
+) -> Option<(
+    Vec<Preset>,
+    std::collections::HashSet<camdeck_core::ids::PresetId>,
+)> {
+    let list = fetch_presets(dev).await?;
+    Some(preset_names::with_cloud_names_tracked(list, names.as_ref()).await)
+}
+
+#[cfg(test)]
+async fn fetch_named_presets(
+    dev: Arc<TileDevice>,
+    names: Option<NameSource>,
+) -> Option<Vec<Preset>> {
+    fetch_named_presets_tracked(dev, names)
+        .await
+        .map(|(l, _)| l)
 }
 
 /// The presets of a tile's device; `None` without the presets capability or on error.
@@ -335,11 +403,13 @@ async fn run_scheduled_goto(
 
 /// Downloads `release` into `dir` with retries, sends [`Msg::UpdateProgress`] about every
 /// percent, and checks that the file is a Peeper MSI (ADR-0039). A wrong package is deleted.
+/// The MSI must carry a minisign signature by `key` (ADR-0057).
 fn download_update(
     http: &dyn crate::update::Http,
     msi_api: &dyn crate::update::install::MsiApi,
     release: &crate::update::Release,
     dir: &Path,
+    key: &minisign_verify::PublicKey,
     send: &dyn Fn(Msg),
     pause: &dyn Fn(std::time::Duration),
 ) -> Result<crate::update::VerifiedMsi, crate::update::UpdateError> {
@@ -351,7 +421,7 @@ fn download_update(
             send(Msg::UpdateProgress(done));
         }
     };
-    let msi = crate::update::download_with_retry(http, release, dir, &mut progress, pause)?;
+    let msi = crate::update::download_with_retry(http, release, dir, key, &mut progress, pause)?;
     if let Err(e) = crate::update::install::verify_package(msi_api, &msi.path) {
         let _ = std::fs::remove_file(&msi.path);
         return Err(e);
@@ -379,6 +449,7 @@ fn start_install(
     let updates = crate::update::updates_dir(rt.data_dir().root());
     let plan = helper::Plan {
         msi: msi.path.clone(),
+        sig: crate::update::release_key::signature_path(&msi.path),
         folder,
         wait_pid: std::process::id(),
         log: rt.data_dir().logs().join(format!("update-{version}.log")),
@@ -401,6 +472,37 @@ fn unix_now() -> i64 {
 /// Executes one effect of [`crate::state::update`].
 pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
     let n = rt.notifier();
+    // Local mode ("Turn off cloud sync completely"): no sync effect reaches the service or the
+    // keys, so the client never calls the backend, whatever the state layer asked for.
+    if state.settings.cloud_off {
+        match effect {
+            Effect::SyncRestore
+            | Effect::SyncCancelSignIn
+            | Effect::SyncKeys(_)
+            | Effect::SyncKeyView(_)
+            | Effect::SyncKeyAction(..)
+            | Effect::SyncRun(_) => return,
+            Effect::SyncSignIn => {
+                n.send(Msg::SyncSignedIn(Err(
+                    crate::sync_flow::SyncError::Unavailable,
+                )));
+                return;
+            }
+            Effect::SyncSignOut { forget_data } => {
+                // Nothing to end on a server; only this PC's leftovers go.
+                if forget_data {
+                    apply_effect(Effect::SyncForgetLocal, state, rt, n);
+                }
+                return;
+            }
+            // `SyncForgetLocal` sends nothing, so it runs as usual.
+            other => return apply_effect(other, state, rt, n),
+        }
+    }
+    apply_effect(effect, state, rt, n);
+}
+
+fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier) {
     match effect {
         Effect::SyncRestore => {
             let service = rt.sync.clone();
@@ -411,13 +513,29 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 });
             });
         }
-        Effect::SyncSignIn { email, password } => {
+        Effect::SyncSignIn => {
             let service = rt.sync.clone();
-            let key = rt.sync_key.clone();
             rt.handle.spawn_blocking(move || {
-                n.send(Msg::SyncSignedIn(crate::sync_flow::run_sign_in(
-                    &*service, &*key, &email, &password,
-                )));
+                n.send(Msg::SyncSignedIn(crate::sync_flow::run_sign_in(&*service)));
+            });
+        }
+        Effect::SyncCancelSignIn => rt.sync.cancel_sign_in(),
+        Effect::SyncKeys(account) => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::SyncKeysReady(keys.prepare(&account)));
+            });
+        }
+        Effect::SyncKeyView(account) => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::SyncKeyView(keys.view(&account)));
+            });
+        }
+        Effect::SyncKeyAction(account, action) => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || {
+                n.send(Msg::SyncKeyDone(keys.act(&account, &action)));
             });
         }
         Effect::SyncRun(account) => {
@@ -426,9 +544,21 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 n.send(Msg::SyncFinished(service.sync(&account)));
             });
         }
-        Effect::SyncSignOut => {
+        Effect::SyncSignOut { forget_data } => {
             let service = rt.sync.clone();
-            rt.handle.spawn_blocking(move || service.sign_out());
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || {
+                service.sign_out();
+                if forget_data {
+                    keys.forget_all_local();
+                } else {
+                    keys.forget_local();
+                }
+            });
+        }
+        Effect::SyncForgetLocal => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || keys.forget_all_local());
         }
         Effect::SaveConfig => {
             save_config(state, rt, &n);
@@ -447,6 +577,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         }
         Effect::StartTile(id) => start_tile(state, rt, id),
         Effect::StopTile(id) => rt.tiles.stop(&id),
+        Effect::ApplyDecoder => rt.restart_tiles(state),
         Effect::SwitchStream(id, stream) => {
             if let (Some(h), Some(o)) = (
                 rt.tiles.handles.get(&id),
@@ -481,6 +612,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         Effect::Ptz(id, cmd) => match cmd {
             crate::state::PtzCmd::SavePreset(name) => {
                 if let Some(dev) = rt.tiles.preset_device(&id) {
+                    let names = rt.tiles.preset_names(&id);
                     rt.handle.spawn(async move {
                         let res = async {
                             let d = dev.get().await?;
@@ -492,13 +624,22 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         .await;
                         match res {
                             Ok(preset) => {
-                                let list = fetch_presets(dev).await;
+                                let (list, cloud_named) =
+                                    match fetch_named_presets_tracked(dev, names).await {
+                                        Some((list, cloud_named)) => {
+                                            (Some(list), Some(cloud_named))
+                                        }
+                                        None => (None, None),
+                                    };
                                 n.send(Msg::PresetSaved {
-                                    device: id,
+                                    device: id.clone(),
                                     preset,
                                     name,
                                     list,
                                 });
+                                if let Some(cloud_named) = cloud_named {
+                                    n.send(Msg::PresetCloudNames(id, cloud_named));
+                                }
                             }
                             Err(e) => {
                                 ptz_fallback::warn_failed(
@@ -514,12 +655,14 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             }
             crate::state::PtzCmd::RenamePreset { preset, name } => {
                 if let Some(dev) = rt.tiles.preset_device(&id) {
+                    let names = rt.tiles.preset_names(&id);
                     rt.handle
-                        .spawn(rename_preset_remote(id, dev, preset, name, n));
+                        .spawn(rename_preset_remote(id, dev, names, preset, name, n));
                 }
             }
             crate::state::PtzCmd::DeletePreset(preset) => {
                 if let Some(dev) = rt.tiles.preset_device(&id) {
+                    let names = rt.tiles.preset_names(&id);
                     rt.handle.spawn(async move {
                         let res = async {
                             let d = dev.get().await?;
@@ -531,12 +674,21 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                         .await;
                         match res {
                             Ok(()) => {
-                                let list = fetch_presets(dev).await;
+                                let (list, cloud_named) =
+                                    match fetch_named_presets_tracked(dev, names).await {
+                                        Some((list, cloud_named)) => {
+                                            (Some(list), Some(cloud_named))
+                                        }
+                                        None => (None, None),
+                                    };
                                 n.send(Msg::PresetDeleted {
-                                    device: id,
+                                    device: id.clone(),
                                     preset,
                                     list,
                                 });
+                                if let Some(cloud_named) = cloud_named {
+                                    n.send(Msg::PresetCloudNames(id, cloud_named));
+                                }
                             }
                             Err(e) => {
                                 ptz_fallback::warn_failed(
@@ -568,9 +720,12 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
         }
         Effect::FetchPresets(id) => {
             if let Some(dev) = rt.tiles.preset_device(&id) {
+                let names = rt.tiles.preset_names(&id);
                 rt.handle.spawn(async move {
-                    if let Some(list) = fetch_presets(dev).await {
-                        n.send(Msg::PresetsLoaded(id, list));
+                    if let Some((list, cloud_named)) = fetch_named_presets_tracked(dev, names).await
+                    {
+                        n.send(Msg::PresetsLoaded(id.clone(), list));
+                        n.send(Msg::PresetCloudNames(id, cloud_named));
                     }
                 });
             }
@@ -803,14 +958,19 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             let msi_api = rt.msi.clone();
             let dir = crate::update::updates_dir(rt.data_dir().root());
             rt.handle.spawn_blocking(move || {
-                n.send(Msg::UpdateDownloaded(download_update(
-                    &*http,
-                    &*msi_api,
-                    &release,
-                    &dir,
-                    &|m| n.send(m),
-                    &|d| std::thread::sleep(d),
-                )));
+                // No pinned release key means no install at all (fails closed, ADR-0057).
+                let result = crate::update::release_key::pinned().and_then(|key| {
+                    download_update(
+                        &*http,
+                        &*msi_api,
+                        &release,
+                        &dir,
+                        &key,
+                        &|m| n.send(m),
+                        &|d| std::thread::sleep(d),
+                    )
+                });
+                n.send(Msg::UpdateDownloaded(result));
             });
         }
         Effect::InstallUpdate(msi) => match start_install(rt, &msi) {
@@ -1144,15 +1304,17 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             time_label,
             picture_path,
             device_id,
+            alarm_id,
         } => {
+            let launch = toast_launch(&device_id, alarm_id.as_ref());
             let xml = crate::notify_toast::toast_xml_with_launch(
                 &camera_name,
                 &kind_label,
                 &time_label,
                 picture_path.as_deref(),
-                device_id.as_str(),
+                &launch,
             );
-            if let Err(e) = crate::notify_toast::show_toast(&xml, Some(device_id.as_str())) {
+            if let Err(e) = crate::notify_toast::show_toast(&xml, Some(&launch)) {
                 tracing::warn!(error = %e, "showing OS toast failed");
             }
         }
@@ -1193,14 +1355,15 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                     },
                     None => None,
                 };
+                let launch = toast_launch(&device_id, Some(&alarm_id));
                 let xml = crate::notify_toast::toast_xml_with_launch(
                     &camera_name,
                     &kind_label,
                     &time_label,
                     picture_path.as_deref(),
-                    device_id.as_str(),
+                    &launch,
                 );
-                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(device_id.as_str())) {
+                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(&launch)) {
                     tracing::warn!(error = %e, "showing OS toast failed");
                 }
                 // No Msg needed: the toast is shown as a side effect here.
@@ -1230,14 +1393,15 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 .await
                 .ok()
                 .flatten();
+                let launch = toast_launch(&device_id, Some(&alarm_id));
                 let xml = crate::notify_toast::toast_xml_with_launch(
                     &camera_name,
                     &kind_label,
                     &time_label,
                     picture_path.as_deref(),
-                    device_id.as_str(),
+                    &launch,
                 );
-                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(device_id.as_str())) {
+                if let Err(e) = crate::notify_toast::show_toast(&xml, Some(&launch)) {
                     tracing::warn!(error = %e, "showing OS toast failed");
                 }
             });
@@ -1360,6 +1524,27 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             });
             n.send(Msg::PlaybackAlarm(alarm_unix));
         }
+        Effect::OpenEvent(dev_id, alarm_id) => {
+            let has_playback = rt
+                .tiles
+                .capabilities(&dev_id)
+                .and_then(|c| c.playback)
+                .is_some();
+            let msgs = state
+                .notifications
+                .alarms
+                .iter()
+                .find(|a| a.id == alarm_id && a.device_id == dev_id)
+                .map(|a| crate::ui::notifications::toast_open_msgs(state, a, has_playback));
+            match msgs {
+                Some(msgs) => {
+                    for m in msgs {
+                        n.send(m);
+                    }
+                }
+                None => n.send(Msg::ToastActivated(dev_id)),
+            }
+        }
         Effect::FocusCamera(dev_id) => {
             if let Some(act) = &rt.activate {
                 act();
@@ -1373,6 +1558,14 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
                 }
             }
         }
+    }
+}
+
+/// The launch string a toast carries: the event it is about, or the bare camera id.
+fn toast_launch(device: &DeviceId, alarm: Option<&AlarmId>) -> String {
+    match alarm {
+        Some(a) => crate::notify_toast::event_launch(device.as_str(), a.as_str()),
+        None => device.as_str().to_owned(),
     }
 }
 
@@ -1436,7 +1629,7 @@ fn open_playback(
     let (dev, target_id) = playback_device_of(&device, &rt.tiles, &rt.bridges)?;
     let (health, events) = provider_channels_for(rt, &target_id);
     let decode = state.settings.decode;
-    let gpu = rt.ensure_gpu(decode);
+    let gpu = rt.ensure_gpu(decode, state.settings.decode_adapter.as_deref());
     let opener: Arc<dyn SourceOpener> = Arc::new(PlaybackOpener {
         dev,
         from: unix_to_system_time(from_unix),
@@ -1675,6 +1868,7 @@ mod ptz_login_tests {
         block_on(rename_preset_remote(
             cam.id.clone(),
             TileDevice::ready(cam),
+            None,
             PresetId::new("1"),
             "Gate".into(),
             n,
@@ -1802,7 +1996,8 @@ mod startup_update_tests {
     use camdeck_config::model::{Config, Layout};
     use camdeck_config::paths::DataDir;
     use camdeck_config::store::ConfigStore;
-    use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+    use camdeck_core::ids::CredentialRef;
+    use camdeck_core::secret::{InMemorySecretStore, SecretStore, SecretString};
     use camdeck_lan::provider::LanProvider;
 
     use super::*;
@@ -1859,6 +2054,388 @@ mod startup_update_tests {
             },
         );
         msg.unwrap()
+    }
+
+    /// Runs `msg` through the real reducer and applies every effect it asks for.
+    fn dispatch(f: &mut Fixture, msg: Msg) {
+        for effect in crate::state::update(&mut f.state, msg) {
+            apply(effect, &f.state, &mut f.rt);
+        }
+    }
+
+    /// A browser that must never be asked to open anything.
+    struct NoBrowser;
+    impl crate::cloud::service::Browser for NoBrowser {
+        fn open(&self, _: &str) -> std::io::Result<()> {
+            panic!("local mode opened a browser");
+        }
+    }
+
+    /// The real sync service and keys over the in-memory backend, with an empty secret store.
+    /// Returns the backend so a test can read its request log.
+    fn real_sync_over_mock(f: &mut Fixture) -> Arc<crate::cloud::mock::MockSupabase> {
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        real_sync_with(f, mock.clone(), secrets);
+        mock
+    }
+
+    /// The real sync service and keys over `mock` and `secrets`.
+    fn real_sync_with(
+        f: &mut Fixture,
+        mock: Arc<crate::cloud::mock::MockSupabase>,
+        secrets: Arc<dyn SecretStore>,
+    ) {
+        use crate::cloud::{
+            directory::SupabaseDirectory, service::SupabaseSync, session::Sessions,
+        };
+        use crate::sync_keys::{DirectoryKeys, SecretStoreKeys};
+
+        let sessions = Arc::new(Sessions::new(mock.clone(), secrets.clone()));
+        f.rt.sync = Arc::new(SupabaseSync::new(
+            sessions.clone(),
+            "https://project.example.test".into(),
+            Box::new(NoBrowser),
+        ));
+        f.rt.sync_keys = Arc::new(DirectoryKeys::new(
+            Arc::new(SupabaseDirectory::new(sessions)),
+            Arc::new(SecretStoreKeys::new(secrets)),
+            "test pc".into(),
+            camdeck_sync::KdfParams::FLOOR,
+        ));
+    }
+
+    /// A secret store that holds a session issued by `earlier` and some sync entries, as a PC
+    /// that signed in on an earlier run. Pass a backend of its own to leave the one under test
+    /// untouched.
+    fn store_of_a_signed_in_pc(
+        earlier: &Arc<crate::cloud::mock::MockSupabase>,
+    ) -> Arc<dyn SecretStore> {
+        use crate::cloud::{auth, session::Sessions};
+        const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let sessions = Sessions::new(earlier.clone(), store.clone());
+        let code = earlier.issue_code(VERIFIER);
+        let tokens = auth::exchange(sessions.http(), &code, VERIFIER, sessions.now()).unwrap();
+        sessions.begin(tokens).unwrap();
+        for name in SYNC_ENTRIES {
+            store
+                .set(&CredentialRef::new(*name), &SecretString::from("00"))
+                .unwrap();
+        }
+        store
+    }
+
+    /// Entries the key store keeps for the account, next to the session.
+    const SYNC_ENTRIES: &[&str] = &[
+        "camdeck-sync/sync/device-id",
+        "camdeck-sync/sync/device-key",
+        "camdeck-sync/sync/keyring",
+        "camdeck-sync/sync/account-pin",
+        "camdeck-sync/sync/pair-nonce",
+        "camdeck-sync/sync/pair-approver",
+        "camdeck-sync/sync/pair-confirmed",
+    ];
+
+    fn held(store: &Arc<dyn SecretStore>, name: &str) -> bool {
+        store.get(&CredentialRef::new(name)).is_ok()
+    }
+
+    #[test]
+    fn cloud_off_sends_no_backend_request_even_with_a_stored_session() {
+        let mut f = fixture();
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let earlier = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets = store_of_a_signed_in_pc(&earlier);
+        assert!(held(&secrets, crate::cloud::session::SESSION_REF));
+        real_sync_with(&mut f, mock.clone(), secrets.clone());
+
+        dispatch(&mut f, Msg::SetCloudOff(true));
+        assert!(f.state.settings.cloud_off);
+
+        // Start-up, a stray sign-in and every sync step: none reaches the backend.
+        dispatch(&mut f, Msg::SyncStart);
+        dispatch(&mut f, Msg::SyncSignIn);
+        dispatch(&mut f, Msg::SyncNow);
+        dispatch(&mut f, Msg::SyncRefreshDevices);
+        let account = crate::sync_flow::Account {
+            email: "a@b.c".into(),
+        };
+        // The effects themselves are guarded too, in case a state path ever asks for one.
+        for effect in [
+            Effect::SyncRestore,
+            Effect::SyncSignIn,
+            Effect::SyncCancelSignIn,
+            Effect::SyncKeys(account.clone()),
+            Effect::SyncKeyView(account.clone()),
+            Effect::SyncKeyAction(
+                account.clone(),
+                crate::sync_flow::KeyAction::RegenerateRecovery,
+            ),
+            Effect::SyncRun(account),
+            Effect::SyncSignOut { forget_data: false },
+        ] {
+            apply(effect, &f.state, &mut f.rt);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(mock.log(), Vec::<String>::new(), "cloud off is silent");
+        assert_eq!(mock.refreshes(), 0);
+        assert_eq!(mock.logouts(), 0);
+        assert!(f.state.sync.account.is_none());
+        assert!(
+            held(&secrets, crate::cloud::session::SESSION_REF),
+            "the stored session is left alone, not read"
+        );
+    }
+
+    #[test]
+    fn turning_cloud_off_back_on_restores_the_stored_session() {
+        let mut f = fixture();
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets = store_of_a_signed_in_pc(&mock);
+        real_sync_with(&mut f, mock.clone(), secrets);
+        dispatch(&mut f, Msg::SetCloudOff(true));
+        dispatch(&mut f, Msg::SetCloudOff(false));
+        match next_msg(&f) {
+            Msg::SyncRestored {
+                available: true,
+                account: Some(a),
+            } => assert_eq!(a.email, crate::cloud::mock::MockSupabase::EMAIL),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(
+            mock.refreshes() >= 1,
+            "the stored session is renewed once sync is on"
+        );
+    }
+
+    #[test]
+    fn sign_out_with_forget_deletes_every_sync_entry_and_the_session() {
+        let mut f = fixture();
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets = store_of_a_signed_in_pc(&mock);
+        real_sync_with(&mut f, mock.clone(), secrets.clone());
+        // Signed in, as after a restore, without the key and sync steps that would follow.
+        f.state.sync.restored(
+            true,
+            Some(crate::sync_flow::Account {
+                email: "a@b.c".into(),
+            }),
+        );
+
+        assert!(f.rt.sync.session().is_some(), "the stored session restores");
+
+        dispatch(&mut f, Msg::SyncSignOut { forget_data: true });
+        camdeck_core::test_support::wait_until(
+            "forgotten",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || {
+                !held(&secrets, crate::cloud::session::SESSION_REF)
+                    && !held(&secrets, SYNC_ENTRIES[0])
+            },
+        );
+        assert!(SYNC_ENTRIES.iter().all(|n| !held(&secrets, n)));
+        assert_eq!(mock.logouts(), 1, "the existing best-effort logout");
+        assert!(f.state.sync.account.is_none());
+    }
+
+    #[test]
+    fn forget_sync_data_works_signed_out_and_with_cloud_off_and_sends_nothing() {
+        for cloud_off in [false, true] {
+            let mut f = fixture();
+            let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+            let earlier = Arc::new(crate::cloud::mock::MockSupabase::new());
+            let secrets = store_of_a_signed_in_pc(&earlier);
+            real_sync_with(&mut f, mock.clone(), secrets.clone());
+            f.state.settings.cloud_off = cloud_off;
+            assert!(f.state.sync.account.is_none(), "signed out");
+            assert!(SYNC_ENTRIES.iter().any(|n| held(&secrets, n)));
+
+            dispatch(&mut f, Msg::SyncSignOut { forget_data: true });
+            camdeck_core::test_support::wait_until(
+                "forgotten",
+                Duration::from_secs(10),
+                Duration::from_millis(5),
+                || SYNC_ENTRIES.iter().all(|n| !held(&secrets, n)),
+            );
+            assert_eq!(
+                mock.log(),
+                Vec::<String>::new(),
+                "no request (cloud_off={cloud_off})"
+            );
+            assert_eq!(mock.refreshes(), 0);
+            assert_eq!(mock.logouts(), 0);
+        }
+    }
+
+    #[test]
+    fn plain_sign_out_keeps_the_device_id_and_secret() {
+        let mut f = fixture();
+        let mock = Arc::new(crate::cloud::mock::MockSupabase::new());
+        let secrets = store_of_a_signed_in_pc(&mock);
+        real_sync_with(&mut f, mock.clone(), secrets.clone());
+        f.state.sync.restored(
+            true,
+            Some(crate::sync_flow::Account {
+                email: "a@b.c".into(),
+            }),
+        );
+
+        dispatch(&mut f, Msg::SyncSignOut { forget_data: false });
+        camdeck_core::test_support::wait_until(
+            "signed out",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || {
+                !held(&secrets, crate::cloud::session::SESSION_REF)
+                    && !held(&secrets, "camdeck-sync/sync/keyring")
+            },
+        );
+        assert!(held(&secrets, "camdeck-sync/sync/device-id"));
+        assert!(held(&secrets, "camdeck-sync/sync/device-key"));
+        assert!(held(&secrets, "camdeck-sync/sync/account-pin"));
+    }
+
+    #[test]
+    fn local_mode_sends_no_backend_request() {
+        let mut f = fixture();
+        let mock = real_sync_over_mock(&mut f);
+
+        // Start-up: the app asks the service who is signed in. With nothing stored, no request.
+        dispatch(&mut f, Msg::SyncStart);
+        let restored = next_msg(&f);
+        assert!(matches!(
+            restored,
+            Msg::SyncRestored {
+                available: true,
+                account: None
+            }
+        ));
+        dispatch(&mut f, restored);
+        assert!(f.state.sync.account.is_none());
+
+        // A settings change is saved, and the idle timers tick.
+        dispatch(&mut f, Msg::SetEco(true));
+        apply(Effect::SaveConfig, &f.state, &mut f.rt);
+        dispatch(&mut f, Msg::AutoUpdateTick(1_000_000));
+        // Sync buttons that are not on screen while signed out do nothing if a stray message
+        // arrives.
+        dispatch(&mut f, Msg::SyncNow);
+        dispatch(&mut f, Msg::SyncRefreshDevices);
+
+        // Let any background work finish, then look at what the backend saw.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(mock.log(), Vec::<String>::new(), "local mode is silent");
+    }
+
+    /// A decoder change restarts the tile but keeps the password typed for this session
+    /// (QC blocker: `start_tile` stops the tile again, which cleared it). The camera is at a
+    /// documentation-only address, so nothing real is contacted.
+    #[test]
+    fn a_decoder_restart_keeps_the_session_password() {
+        use secrecy::ExposeSecret as _;
+        let mut f = fixture();
+        let id = DeviceId::lan("cam-restart");
+        let cam = camdeck_config::model::CameraConfig::new(
+            id.clone(),
+            "Porch",
+            camdeck_core::ids::ProviderId::lan(),
+            camdeck_core::ids::PresetKey::new("generic"),
+            "192.0.2.10",
+        );
+        let cfg = Config {
+            camera: vec![cam],
+            ..Config::default()
+        };
+        let dir = DataDir::resolve(
+            Some(f._home.path().join("data2").into()),
+            Path::new("E:/unused"),
+        );
+        f.state = AppState::new(&dir, &cfg, Layout::default());
+        f.rt.ffmpeg_ok = true;
+        f.rt.sync_lan(&f.state);
+        f.rt.start_all(&f.state);
+        assert!(f.rt.tiles.handles.contains_key(&id), "the tile started");
+        f.rt.tiles
+            .ephemeral
+            .insert(id.clone(), SecretString::from("FAKE-PASS-1"));
+        let before = f.rt.tiles.handles.get(&id).cloned().unwrap();
+
+        f.rt.restart_tiles(&f.state);
+
+        let after = f.rt.tiles.handles.get(&id).cloned().expect("restarted");
+        assert!(!Arc::ptr_eq(&before, &after), "a new pipeline was opened");
+        let kept =
+            f.rt.tiles
+                .ephemeral
+                .get(&id)
+                .expect("the password survived the restart");
+        assert_eq!(
+            kept.expose_secret(),
+            "FAKE-PASS-1",
+            "the same password was kept"
+        );
+
+        // A real stop after the restart still forgets it.
+        apply(Effect::StopTile(id.clone()), &f.state, &mut f.rt);
+        assert!(!f.rt.tiles.handles.contains_key(&id), "the tile stopped");
+        assert!(
+            !f.rt.tiles.ephemeral.contains_key(&id),
+            "stopping the tile deleted the session password"
+        );
+        f.rt.shutdown();
+    }
+
+    /// A tile that does not start does not keep the password handed to it: nothing would
+    /// clear it later, since the tile has no pipeline to stop.
+    #[test]
+    fn a_failed_start_drops_the_session_password() {
+        let mut f = fixture();
+        let unknown = DeviceId::lan("cam-gone");
+        start_tile_keeping(
+            &f.state,
+            &mut f.rt,
+            unknown.clone(),
+            Some(SecretString::from("FAKE-PASS-2")),
+        );
+        assert!(!f.rt.tiles.handles.contains_key(&unknown));
+        assert!(
+            !f.rt.tiles.ephemeral.contains_key(&unknown),
+            "an unknown camera keeps no password"
+        );
+
+        let id = DeviceId::lan("cam-no-ffmpeg");
+        let cam = camdeck_config::model::CameraConfig::new(
+            id.clone(),
+            "Gate",
+            camdeck_core::ids::ProviderId::lan(),
+            camdeck_core::ids::PresetKey::new("generic"),
+            "192.0.2.11",
+        );
+        let cfg = Config {
+            camera: vec![cam],
+            ..Config::default()
+        };
+        let dir = DataDir::resolve(
+            Some(f._home.path().join("data3").into()),
+            Path::new("E:/unused"),
+        );
+        f.state = AppState::new(&dir, &cfg, Layout::default());
+        f.rt.ffmpeg_ok = false;
+        start_tile_keeping(
+            &f.state,
+            &mut f.rt,
+            id.clone(),
+            Some(SecretString::from("FAKE-PASS-3")),
+        );
+        assert!(!f.rt.tiles.handles.contains_key(&id));
+        assert!(
+            !f.rt.tiles.ephemeral.contains_key(&id),
+            "a tile without FFmpeg keeps no password"
+        );
+        f.rt.shutdown();
     }
 
     #[test]
@@ -1930,19 +2507,33 @@ mod startup_update_tests {
     }
 
     #[test]
-    fn a_sign_in_effect_runs_the_service_and_answers_with_the_account_and_preview() {
-        use crate::sync_flow::{FakeSyncService, Preview};
+    fn the_default_runtime_has_no_sync_keys() {
         let mut f = fixture();
-        let fake = Arc::new(FakeSyncService::new("a@b.c", "pw"));
-        f.rt.sync = fake.clone();
+        let account = crate::sync_flow::Account {
+            email: "a@b.c".into(),
+        };
+        apply(Effect::SyncKeys(account.clone()), &f.state, &mut f.rt);
+        assert!(matches!(
+            next_msg(&f),
+            Msg::SyncKeysReady(Err(crate::sync_flow::SyncError::Unavailable))
+        ));
+        apply(Effect::SyncKeyView(account.clone()), &f.state, &mut f.rt);
+        assert!(matches!(next_msg(&f), Msg::SyncKeyView(Err(_))));
         apply(
-            Effect::SyncSignIn {
-                email: "a@b.c".into(),
-                password: camdeck_core::secret::SecretString::from("pw".to_owned()),
-            },
+            Effect::SyncKeyAction(account, crate::sync_flow::KeyAction::RegenerateRecovery),
             &f.state,
             &mut f.rt,
         );
+        assert!(matches!(next_msg(&f), Msg::SyncKeyDone(Err(_))));
+    }
+
+    #[test]
+    fn a_sign_in_effect_runs_the_service_and_answers_with_the_account_and_preview() {
+        use crate::sync_flow::{FakeSyncService, Preview};
+        let mut f = fixture();
+        let fake = Arc::new(FakeSyncService::new("a@b.c"));
+        f.rt.sync = fake.clone();
+        apply(Effect::SyncSignIn, &f.state, &mut f.rt);
         match next_msg(&f) {
             Msg::SyncSignedIn(Ok((account, preview))) => {
                 assert_eq!(account.email, "a@b.c");
@@ -1965,7 +2556,11 @@ mod startup_update_tests {
             &mut f.rt,
         );
         assert!(matches!(next_msg(&f), Msg::SyncFinished(Ok(_))));
-        apply(Effect::SyncSignOut, &f.state, &mut f.rt);
+        apply(
+            Effect::SyncSignOut { forget_data: false },
+            &f.state,
+            &mut f.rt,
+        );
         camdeck_core::test_support::wait_until(
             "sign out",
             Duration::from_secs(10),
@@ -2060,6 +2655,13 @@ mod startup_update_tests {
         assert_eq!(plans.len(), 1);
         let plan = &plans[0];
         assert_eq!(plan.msi, msi.path);
+        assert_eq!(
+            plan.sig,
+            msi.path.with_file_name(format!(
+                "{}.minisig",
+                msi.path.file_name().unwrap().to_string_lossy()
+            ))
+        );
         // The folder of the running exe wins over the registered one.
         assert_eq!(plan.folder, PathBuf::from(r"D:\Apps\Peeper"));
         assert_eq!(plan.wait_pid, std::process::id());
@@ -2140,12 +2742,22 @@ mod startup_update_tests {
         }
     }
 
-    fn served(r: &crate::update::Release, body: &[u8]) -> crate::update::fake::FakeHttp {
+    /// Serves the MSI, its `.sha256` and a `.minisig` made with the TEST-ONLY `key`.
+    fn served(
+        r: &crate::update::Release,
+        body: &[u8],
+        key: &crate::update::release_key::test_keys::TestKey,
+    ) -> crate::update::fake::FakeHttp {
         use sha2::Digest as _;
         let sha = hex::encode(sha2::Sha256::digest(body));
         crate::update::fake::FakeHttp::default()
             .on(&r.msi.url, 200, body)
             .on(&r.sha256.url, 200, sha.as_bytes())
+            .on(
+                &format!("{}.minisig", r.msi.url),
+                200,
+                key.sign(body, &r.msi.name).as_bytes(),
+            )
     }
 
     #[test]
@@ -2154,11 +2766,13 @@ mod startup_update_tests {
         let r = release(&body);
         let dir = tempfile::tempdir().unwrap();
         let sent = std::sync::Mutex::new(Vec::new());
+        let key = crate::update::release_key::test_keys::TestKey::new();
         let got = download_update(
-            &served(&r, &body),
+            &served(&r, &body, &key),
             &*peeper_msi(None),
             &r,
             dir.path(),
+            &key.public(),
             &|m| sent.lock().unwrap().push(m),
             &|_| {},
         )
@@ -2179,7 +2793,16 @@ mod startup_update_tests {
             name: "Other",
             registered: None,
         };
-        let got = download_update(&served(&r, &body), &other, &r, dir.path(), &|_| {}, &|_| {});
+        let key = crate::update::release_key::test_keys::TestKey::new();
+        let got = download_update(
+            &served(&r, &body, &key),
+            &other,
+            &r,
+            dir.path(),
+            &key.public(),
+            &|_| {},
+            &|_| {},
+        );
         assert_eq!(got, Err(crate::update::UpdateError::WrongPackage));
         assert!(!dir.path().join("Peeper-9.9.9-x64.msi").exists());
     }

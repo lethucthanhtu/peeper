@@ -30,7 +30,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::audio::AudioTap;
 use crate::device_manager::{DeviceManager, GpuStatus, HOUSEKEEPING_INTERVAL};
-use crate::path::{DecodePath, Retry, TileView};
+use crate::path::{CpuReason, DecodePath, DecoderInfo, Retry, TileView};
 use crate::pipeline::{Pipeline, PipelineEvent, PipelineHandle};
 use crate::recorder::{RecordError, RecordState, Recorder};
 use crate::session::{
@@ -166,6 +166,7 @@ impl TileRunner {
         let initial = TileView {
             state: StateKind::Opening,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,
@@ -407,6 +408,7 @@ struct Session {
     events: mpsc::Receiver<PipelineEvent>,
     events_open: bool,
     path: Option<DecodePath>,
+    decoder: Option<DecoderInfo>,
     expires_at: Option<SystemTime>,
     frames_seen: u64,
     last_progress: Instant,
@@ -965,9 +967,10 @@ impl Runner {
             return self.on_pending_event(e);
         }
         match e {
-            PipelineEvent::FirstFrame { path, .. } => {
+            PipelineEvent::FirstFrame { decoder, .. } => {
                 if let Some(s) = &mut self.cur {
-                    s.path = Some(path);
+                    s.path = Some(decoder.path());
+                    s.decoder = Some(decoder);
                 }
                 // Only an opening session goes live on its first frame; during a refresh the
                 // first frame that counts is the new session's.
@@ -975,9 +978,10 @@ impl Runner {
                     self.queue.push_back(Event::FirstFrame);
                 }
             }
-            PipelineEvent::HwFallback => {
+            PipelineEvent::HwFallback(reason) => {
                 if let Some(s) = &mut self.cur {
                     s.path = Some(DecodePath::Cpu);
+                    s.decoder = Some(DecoderInfo::Cpu(reason));
                 }
             }
             PipelineEvent::Error(m) => self.queue.push_back(Event::MediaError(m)),
@@ -990,9 +994,10 @@ impl Runner {
 
     fn on_pending_event(&mut self, e: PipelineEvent) {
         match e {
-            PipelineEvent::FirstFrame { path, .. } => {
+            PipelineEvent::FirstFrame { decoder, .. } => {
                 if let Some(p) = &mut self.pending {
-                    p.s.path = Some(path);
+                    p.s.path = Some(decoder.path());
+                    p.s.decoder = Some(decoder);
                 }
                 match self.pending.as_ref().map(|p| &p.kind) {
                     Some(PendingKind::Refresh) => self.queue.push_back(Event::FirstFrame),
@@ -1000,9 +1005,10 @@ impl Runner {
                     None => {}
                 }
             }
-            PipelineEvent::HwFallback => {
+            PipelineEvent::HwFallback(reason) => {
                 if let Some(p) = &mut self.pending {
                     p.s.path = Some(DecodePath::Cpu);
+                    p.s.decoder = Some(DecoderInfo::Cpu(reason));
                 }
             }
             PipelineEvent::Error(m) => self.pending_failed(Error::Media(m)),
@@ -1075,6 +1081,7 @@ impl Runner {
                 if self.state == State::DeviceLost {
                     if let Some(s) = &mut self.cur {
                         s.path = Some(DecodePath::Cpu);
+                        s.decoder = Some(DecoderInfo::Cpu(CpuReason::DeviceLost));
                     }
                     self.queue.push_back(Event::GpuRestored);
                 }
@@ -1344,6 +1351,7 @@ impl Runner {
             events: rx,
             events_open: true,
             path: None,
+            decoder: None,
             expires_at,
             frames_seen: 0,
             last_progress: Instant::now(),
@@ -1382,6 +1390,7 @@ impl Runner {
         let view = TileView {
             state,
             path: self.cur.as_ref().and_then(|s| s.path),
+            decoder: self.cur.as_ref().and_then(|s| s.decoder.clone()),
             hint: self.hint,
             stream: self.stream.clone(),
             retry: match self.state {

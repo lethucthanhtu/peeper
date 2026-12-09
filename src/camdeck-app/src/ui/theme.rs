@@ -1284,6 +1284,23 @@ pub fn status_chip(ui: &mut egui::Ui, tone: StatusTone, label: &str) -> egui::Re
 
 /// A red notice box with `message` wrapped inside, for a failure the user can read and act on.
 pub fn error_notice(ui: &mut egui::Ui, message: &str) {
+    error_notice_label(ui, message);
+}
+
+/// [`error_notice`] that a screen reader announces as soon as it appears: the message is an
+/// assertive live region with the alert role. For an error that follows a user action (sign-in),
+/// where nothing else tells a screen-reader user that the action failed.
+pub fn error_alert(ui: &mut egui::Ui, message: &str) -> egui::Response {
+    let label = error_notice_label(ui, message);
+    ui.ctx().accesskit_node_builder(label.id, |node| {
+        node.set_role(egui::accesskit::Role::Alert);
+        node.set_live(egui::accesskit::Live::Assertive);
+    });
+    label
+}
+
+/// Draws the notice box and returns the response of the message label inside it.
+fn error_notice_label(ui: &mut egui::Ui, message: &str) -> egui::Response {
     let p = palette();
     egui::Frame::new()
         .fill(p.danger_bg)
@@ -1299,8 +1316,9 @@ pub fn error_notice(ui: &mut egui::Ui, message: &str) {
                         .color(p.text),
                 )
                 .wrap(),
-            );
-        });
+            )
+        })
+        .inner
 }
 
 /// The label column of a settings row: the title and the optional muted subtitle. Both wrap at the
@@ -1554,6 +1572,7 @@ pub fn static_chip(
     let w = (pad_x * 2.0 + icon_w + galley.size().x).ceil();
     let h = 26.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label));
     if ui.is_rect_visible(rect) {
         let r = CornerRadius::same(radius::PILL);
         let bg = if accent { p.accent_soft } else { p.bg_rail };
@@ -2439,9 +2458,51 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     (hi + 0.05) / (lo + 0.05)
 }
 
+/// The colours of Google's "Sign in with Google" button: (fill, border, text), from Google's
+/// branding rules for the light and the dark theme. Only that button may use them.
+pub fn google_button_colors(mode: ThemeMode) -> (Color32, Color32, Color32) {
+    match mode {
+        ThemeMode::Light => (
+            Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            Color32::from_rgb(0x74, 0x77, 0x75),
+            Color32::from_rgb(0x1F, 0x1F, 0x1F),
+        ),
+        ThemeMode::Dark => (
+            Color32::from_rgb(0x13, 0x13, 0x14),
+            Color32::from_rgb(0x8E, 0x91, 0x8F),
+            Color32::from_rgb(0xE3, 0xE3, 0xE3),
+        ),
+    }
+}
+
+/// The four colours of Google's "G": blue, green, yellow, red.
+pub const GOOGLE_G: [Color32; 4] = [
+    Color32::from_rgb(0x42, 0x85, 0xF4),
+    Color32::from_rgb(0x34, 0xA8, 0x53),
+    Color32::from_rgb(0xFB, 0xBC, 0x05),
+    Color32::from_rgb(0xEA, 0x43, 0x35),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_google_button_follows_the_brand_colours_in_both_themes() {
+        let (fill, border, ink) = google_button_colors(ThemeMode::Light);
+        assert_eq!(fill, Color32::WHITE);
+        assert_eq!(border, Color32::from_rgb(0x74, 0x77, 0x75));
+        assert_eq!(ink, Color32::from_rgb(0x1F, 0x1F, 0x1F));
+        let (fill, border, ink) = google_button_colors(ThemeMode::Dark);
+        assert_eq!(fill, Color32::from_rgb(0x13, 0x13, 0x14));
+        assert_eq!(border, Color32::from_rgb(0x8E, 0x91, 0x8F));
+        assert_eq!(ink, Color32::from_rgb(0xE3, 0xE3, 0xE3));
+        // The text stays readable on the button.
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let (fill, _, ink) = google_button_colors(mode);
+            assert!(contrast(ink, fill) >= 4.5);
+        }
+    }
 
     #[test]
     fn the_cream_icon_button_raises_on_the_panel_and_darkens_on_hover() {

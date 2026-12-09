@@ -11,7 +11,7 @@ use camdeck_core::caps::{DecodeMode, LiveQuality};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::areas::{Area, sanitize_areas};
+use crate::areas::{Area, MapPoint, sanitize_areas};
 use crate::migrate::CURRENT;
 
 fn current_version() -> u32 {
@@ -40,6 +40,9 @@ pub struct Config {
     pub updates: UpdatesConfig,
     pub performance: PerformanceConfig,
     pub mcp: McpConfig,
+    /// Local mode switch of the Peeper account (ADR-0051). Absent means the default.
+    #[serde(skip_serializing_if = "SyncConfig::is_default")]
+    pub sync: SyncConfig,
     pub detection: DetectionConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
@@ -74,6 +77,14 @@ pub struct Config {
         deserialize_with = "lenient_areas"
     )]
     pub areas: Vec<Area>,
+    /// Saved 2D sketch map marker positions (`device_id` -> logical map coordinates, v2 schema,
+    /// ADR-0060 addendum). Cameras absent here use deterministic auto-placement inside their area.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "lenient_map_cameras"
+    )]
+    pub map_cameras: BTreeMap<String, MapPoint>,
 }
 
 impl Default for Config {
@@ -92,6 +103,7 @@ impl Default for Config {
             updates: UpdatesConfig::default(),
             performance: PerformanceConfig::default(),
             mcp: McpConfig::default(),
+            sync: SyncConfig::default(),
             detection: DetectionConfig::default(),
             bridges: BTreeMap::new(),
             preset_names: BTreeMap::new(),
@@ -100,6 +112,7 @@ impl Default for Config {
             preset_areas: BTreeMap::new(),
             preset_area_sync: BTreeSet::new(),
             areas: Vec::new(),
+            map_cameras: BTreeMap::new(),
         }
     }
 }
@@ -172,6 +185,24 @@ pub enum McpConfirmation {
     #[default]
     Control,
     All,
+}
+
+/// `[sync]`: how Peeper treats the optional account (ADR-0051). Local mode, with no account and no
+/// traffic to the sync backend, is what a new install already is; this only holds the one switch
+/// that makes it permanent. Written only when it is on, so a config that never used it is unchanged
+/// and an older Peeper simply ignores the table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncConfig {
+    /// "Turn off cloud sync completely": the sign-in is hidden and the sync client never contacts
+    /// the backend, not even to restore a stored session at start.
+    pub cloud_off: bool,
+}
+
+impl SyncConfig {
+    fn is_default(&self) -> bool {
+        *self == SyncConfig::default()
+    }
 }
 
 /// `[gamepad]`: game controller input (ADR-0022).
@@ -571,6 +602,28 @@ impl<'de> Deserialize<'de> for ListMode {
     }
 }
 
+/// How PTZ preset pickers display saved positions: thumbnail cards (`"cards"`, the default,
+/// ADR-0056), compact rows (`"list"`), or a structured table (`"table"`). An unknown value or a
+/// value that is not a string falls back to `Cards` instead of failing the whole config.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PresetViewMode {
+    #[default]
+    Cards,
+    List,
+    Table,
+}
+
+impl<'de> Deserialize<'de> for PresetViewMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match toml::Value::deserialize(deserializer)? {
+            toml::Value::String(token) if token == "list" => Self::List,
+            toml::Value::String(token) if token == "table" => Self::Table,
+            _ => Self::Cards,
+        })
+    }
+}
+
 /// `[ui]` appearance preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -592,6 +645,8 @@ pub struct UiConfig {
     pub start_minimized: bool,
     /// How the camera sidebar shows its cameras: rows or cards with a preview (ADR-0058).
     pub list_mode: ListMode,
+    /// How PTZ preset pickers show saved positions: thumbnail cards, compact list, or table.
+    pub preset_view_mode: PresetViewMode,
 }
 
 fn default_rtsp_port() -> u16 {
@@ -656,14 +711,69 @@ impl CameraConfig {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "MediaConfigDisk", into = "MediaConfigDisk")]
 pub struct MediaConfig {
+    /// In memory `Auto | Gpu | Cpu`. On disk `Gpu` is `decode = "auto"` plus
+    /// `decode_force_gpu = true`, so an older build (which knows only `auto` and `cpu`)
+    /// still reads the file (see [`MediaConfigDisk`]).
     pub decode: DecodeMode,
+    /// The GPU that decodes (and `Auto`/`Gpu` use): a stable id from `camdeck-media`'s
+    /// `adapter_id`. `None` = the system default (the first hardware adapter). Absent in
+    /// older files: `None`.
+    pub decode_adapter: Option<String>,
     /// Half duplex: mute the talking tile's live audio while talk is on (ADR-0017). Default
     /// `false`: the talking tile plays its live audio (full duplex, ADR-0054).
     pub mute_live_while_talking: bool,
     /// Sharper digital zoom (ADR-0053). Absent in older files: `Auto`.
     pub sharper_zoom: SharperZoom,
+}
+
+/// The `[media]` table as written to `config.toml`. A build that predates `DecodeMode::Gpu`
+/// fails on `decode = "gpu"` and would treat the whole file as corrupt, so the file keeps
+/// `decode` at `auto` or `cpu` and stores GPU mode as `decode = "auto"` with
+/// `decode_force_gpu = true`. Older builds only warn about the unknown keys. On read,
+/// `decode = "cpu"` wins over the flag; `decode = "gpu"` is still accepted but never written.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct MediaConfigDisk {
+    decode: DecodeMode,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    decode_force_gpu: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decode_adapter: Option<String>,
+    mute_live_while_talking: bool,
+    sharper_zoom: SharperZoom,
+}
+
+impl From<MediaConfigDisk> for MediaConfig {
+    fn from(d: MediaConfigDisk) -> Self {
+        let decode = match d.decode {
+            DecodeMode::Auto if d.decode_force_gpu => DecodeMode::Gpu,
+            mode => mode,
+        };
+        Self {
+            decode,
+            decode_adapter: d.decode_adapter,
+            mute_live_while_talking: d.mute_live_while_talking,
+            sharper_zoom: d.sharper_zoom,
+        }
+    }
+}
+
+impl From<MediaConfig> for MediaConfigDisk {
+    fn from(m: MediaConfig) -> Self {
+        let (decode, decode_force_gpu) = match m.decode {
+            DecodeMode::Gpu => (DecodeMode::Auto, true),
+            mode => (mode, false),
+        };
+        Self {
+            decode,
+            decode_force_gpu,
+            decode_adapter: m.decode_adapter,
+            mute_live_while_talking: m.mute_live_while_talking,
+            sharper_zoom: m.sharper_zoom,
+        }
+    }
 }
 
 /// Sharper digital zoom (ADR-0053): crop-aware decode, a sharper scaler for the focused
@@ -1086,6 +1196,37 @@ fn lenient_areas<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Area>, D::Error>
     Ok(sanitize_areas(parsed))
 }
 
+fn lenient_map_cameras<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<BTreeMap<String, MapPoint>, D::Error> {
+    let raw = toml::Value::deserialize(d)?;
+    let Some(table) = raw.as_table() else {
+        tracing::warn!("map_cameras ignored: expected a table");
+        return Ok(BTreeMap::new());
+    };
+    let mut out = BTreeMap::new();
+    for (index, (key, value)) in table.iter().enumerate() {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Device ids can contain vendor serials, so log only the numeric entry index.
+        match value.clone().try_into::<MapPoint>() {
+            Ok(point) => {
+                if let Some(clean) = point.sanitize() {
+                    out.insert(trimmed.to_owned(), clean);
+                } else {
+                    tracing::warn!(index, "map camera position ignored: non-finite coordinates");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(index, error = %e.message(), "map camera position ignored: invalid value");
+            }
+        }
+    }
+    Ok(out)
+}
+
 impl Default for CameraPresetSchedule {
     fn default() -> Self {
         CameraPresetSchedule {
@@ -1398,6 +1539,48 @@ pinned = [5, \"camera.mute\"]
         assert!(text.contains("[performance]"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
         assert!(back.performance.eco);
+    }
+
+    #[test]
+    fn cloud_sync_is_not_turned_off_by_default_and_the_switch_round_trips() {
+        // A config written before `[sync]` existed loads with cloud sync available.
+        let c: Config = toml::from_str(
+            "version = 1
+",
+        )
+        .unwrap();
+        assert_eq!(c.sync, SyncConfig::default());
+        assert!(!c.sync.cloud_off);
+        // The default writes nothing, so the file stays as it was.
+        let text = toml::to_string(&Config::default()).unwrap();
+        assert!(
+            !text.contains("[sync]") && !text.contains("cloud_off"),
+            "{text}"
+        );
+
+        let mut c = Config::default();
+        c.sync.cloud_off = true;
+        let text = toml::to_string(&c).unwrap();
+        assert!(
+            text.contains("[sync]") && text.contains("cloud_off = true"),
+            "{text}"
+        );
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.sync.cloud_off);
+        assert_eq!(back.version, CURRENT, "the schema version is untouched");
+    }
+
+    #[test]
+    fn a_sync_table_with_unknown_keys_still_loads() {
+        let c: Config = toml::from_str(
+            "version = 2
+[sync]
+cloud_off = true
+future = 1
+",
+        )
+        .unwrap();
+        assert!(c.sync.cloud_off);
     }
 
     #[test]
@@ -2048,6 +2231,143 @@ time = "06:00"
     }
 
     #[test]
+    fn decode_modes_round_trip_and_old_files_load_unchanged() {
+        // Old files only ever held `auto` or `cpu`; they load as before.
+        for (text, mode) in [("auto", DecodeMode::Auto), ("cpu", DecodeMode::Cpu)] {
+            let old: Config = toml::from_str(&format!("[media]\ndecode = \"{text}\"\n")).unwrap();
+            assert_eq!(old.media.decode, mode);
+            assert_eq!(old.media.decode_adapter, None);
+        }
+        let none: Config = toml::from_str("[media]\n").unwrap();
+        assert_eq!(none.media.decode, DecodeMode::Auto);
+
+        for mode in [DecodeMode::Auto, DecodeMode::Gpu, DecodeMode::Cpu] {
+            let mut cfg = Config::default();
+            cfg.media.decode = mode;
+            let saved = toml::to_string(&cfg).unwrap();
+            let back: Config = toml::from_str(&saved).unwrap();
+            assert_eq!(back.media.decode, mode, "{saved}");
+        }
+    }
+
+    #[test]
+    fn gpu_mode_is_written_as_auto_plus_a_flag_and_never_as_gpu() {
+        let mut cfg = Config::default();
+        cfg.media.decode = DecodeMode::Gpu;
+        let saved = toml::to_string(&cfg).unwrap();
+        assert!(saved.contains("decode = \"auto\""), "{saved}");
+        assert!(saved.contains("decode_force_gpu = true"), "{saved}");
+        assert!(!saved.contains("\"gpu\""), "{saved}");
+
+        // The flag is absent in the other two modes.
+        for mode in [DecodeMode::Auto, DecodeMode::Cpu] {
+            cfg.media.decode = mode;
+            let saved = toml::to_string(&cfg).unwrap();
+            assert!(!saved.contains("decode_force_gpu"), "{saved}");
+        }
+    }
+
+    #[test]
+    fn the_force_flag_only_counts_with_auto_and_a_plain_gpu_value_is_still_read() {
+        let read = |body: &str| -> DecodeMode {
+            toml::from_str::<Config>(&format!("[media]\n{body}"))
+                .unwrap()
+                .media
+                .decode
+        };
+        assert_eq!(read("decode_force_gpu = true\n"), DecodeMode::Gpu);
+        assert_eq!(
+            read("decode = \"auto\"\ndecode_force_gpu = true\n"),
+            DecodeMode::Gpu
+        );
+        assert_eq!(
+            read("decode = \"auto\"\ndecode_force_gpu = false\n"),
+            DecodeMode::Auto
+        );
+        // CPU wins over the flag.
+        assert_eq!(
+            read("decode = \"cpu\"\ndecode_force_gpu = true\n"),
+            DecodeMode::Cpu
+        );
+        // Robustness: a hand-edited `decode = "gpu"` still loads.
+        assert_eq!(read("decode = \"gpu\"\n"), DecodeMode::Gpu);
+    }
+
+    #[test]
+    fn a_gpu_mode_file_still_loads_under_the_previous_schema() {
+        // The schema of the build before `DecodeMode::Gpu`: only `auto | cpu`, and no
+        // `deny_unknown_fields`, so unknown keys are ignored (store.rs only warns about them).
+        #[derive(Debug, Deserialize, PartialEq, Eq)]
+        #[serde(rename_all = "lowercase")]
+        enum OldDecode {
+            Auto,
+            Cpu,
+        }
+        #[derive(Debug, Deserialize)]
+        #[serde(default)]
+        struct OldMedia {
+            decode: OldDecode,
+            mute_live_while_talking: bool,
+        }
+        impl Default for OldMedia {
+            fn default() -> Self {
+                Self {
+                    decode: OldDecode::Auto,
+                    mute_live_while_talking: false,
+                }
+            }
+        }
+        #[derive(Debug, Default, Deserialize)]
+        #[serde(default)]
+        struct OldConfig {
+            media: OldMedia,
+        }
+
+        // Parse the way store.rs does: text -> toml::Table -> Value -> try_into.
+        let old_load = |text: &str| -> OldConfig {
+            let table: toml::Table = toml::from_str(text).unwrap();
+            toml::Value::Table(table).try_into().unwrap()
+        };
+
+        let mut cfg = Config::default();
+        cfg.media.decode = DecodeMode::Gpu;
+        cfg.media.decode_adapter = Some("10de-2484-146b1458-a1".into());
+        cfg.media.mute_live_while_talking = true;
+        let saved = toml::to_string(&cfg).unwrap();
+        let old = old_load(&saved);
+        assert_eq!(old.media.decode, OldDecode::Auto, "{saved}");
+        assert!(old.media.mute_live_while_talking, "{saved}");
+
+        // CPU stays CPU for the old build.
+        cfg.media.decode = DecodeMode::Cpu;
+        let old = old_load(&toml::to_string(&cfg).unwrap());
+        assert_eq!(old.media.decode, OldDecode::Cpu);
+    }
+
+    #[test]
+    fn decode_adapter_is_absent_by_default_and_round_trips() {
+        let cfg = Config::default();
+        assert_eq!(cfg.media.decode_adapter, None);
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(!text.contains("decode_adapter"), "{text}");
+
+        let mut cfg = Config::default();
+        cfg.media.decode = DecodeMode::Gpu;
+        cfg.media.decode_adapter = Some("10de-2484-146b1458-a1#1".into());
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(
+            text.contains("decode_adapter = \"10de-2484-146b1458-a1#1\""),
+            "{text}"
+        );
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.media.decode, DecodeMode::Gpu);
+        assert_eq!(
+            back.media.decode_adapter.as_deref(),
+            Some("10de-2484-146b1458-a1#1")
+        );
+    }
+
+    #[test]
     fn sharper_zoom_defaults_to_auto_and_round_trips() {
         let old: Config = toml::from_str("[media]\ndecode = \"auto\"\n").unwrap();
         assert_eq!(old.media.sharper_zoom, SharperZoom::Auto);
@@ -2062,34 +2382,48 @@ time = "06:00"
 
     #[test]
     fn areas_default_empty_round_trip_and_sanitize_on_load() {
+        use crate::areas::MapRect;
+
         // Old config without `areas` migrates cleanly with no areas.
         let old: Config = toml::from_str("version = 1\n[ui]\nlanguage = \"en\"\n").unwrap();
         assert!(old.areas.is_empty());
+        assert!(old.map_cameras.is_empty());
 
+        let mut map_cameras = BTreeMap::new();
+        map_cameras.insert("lan:1".into(), MapPoint { x: 180.0, y: 140.0 });
         let cfg = Config {
             areas: vec![
                 Area {
                     id: "area:garden".into(),
                     name: "Sân vườn".into(),
                     cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                    map_rect: Some(MapRect {
+                        x: 40.0,
+                        y: 40.0,
+                        w: 320.0,
+                        h: 240.0,
+                    }),
                 },
                 Area {
                     id: "area:front".into(),
                     name: "Front".into(),
                     cameras: vec![],
+                    map_rect: None,
                 },
             ],
+            map_cameras,
             ..Config::default()
         };
         let text = toml::to_string(&cfg).unwrap();
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.areas, cfg.areas);
+        assert_eq!(back.map_cameras, cfg.map_cameras);
 
         // Malformed area entries and duplicate camera assignments are cleaned up leniently
         // without failing the rest of the config.
         let messy: Config = toml::from_str(
             r#"
-version = 1
+version = 2
 
 [[camera]]
 id = "lan:1"
@@ -2111,6 +2445,11 @@ name = 42
 id = "area:2"
 name = "Front"
 cameras = ["lan:2", "lan:3"]
+
+[map_cameras]
+"lan:1" = { x = 150.0, y = 210.0 }
+"lan:bad" = "nope"
+"lan:nan" = { x = nan, y = 10.0 }
 "#,
         )
         .unwrap();
@@ -2122,19 +2461,29 @@ cameras = ["lan:2", "lan:3"]
                     id: "area:1".into(),
                     name: "Garden".into(),
                     cameras: vec![DeviceId::new("lan:1"), DeviceId::new("lan:2")],
+                    map_rect: None,
                 },
                 Area {
                     id: "area:2".into(),
                     name: "Front".into(),
                     cameras: vec![DeviceId::new("lan:3")],
+                    map_rect: None,
                 },
             ]
         );
+        assert_eq!(
+            messy.map_cameras.get("lan:1"),
+            Some(&MapPoint { x: 150.0, y: 210.0 })
+        );
+        assert_eq!(messy.map_cameras.len(), 1);
     }
 
     #[test]
     fn areas_wrong_top_level_type_does_not_corrupt_config() {
-        let c: Config = toml::from_str("version = 1\nareas = \"not-a-list\"\n").unwrap();
+        let c: Config =
+            toml::from_str("version = 2\nareas = \"not-a-list\"\nmap_cameras = \"not-a-table\"\n")
+                .unwrap();
         assert!(c.areas.is_empty());
+        assert!(c.map_cameras.is_empty());
     }
 }

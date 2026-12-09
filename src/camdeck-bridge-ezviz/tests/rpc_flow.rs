@@ -390,6 +390,51 @@ async fn presets_list_and_goto() {
 }
 
 #[tokio::test]
+async fn preset_names_alone_allow_the_list_but_not_goto() {
+    let mut fixture = FakeFixture::standard();
+    let mut devices = camdeck_bridge_ezviz::api::fake::default_devices();
+    devices[0].presets_read_only = true;
+    fixture.devices = Some(devices);
+    let api = Arc::new(FakeApi::from_fixture(fixture));
+    let (mut c, _) = start(&api);
+    let done = c.sign_in().await;
+    c.connect(&done).await;
+
+    let list = c
+        .call(m::PTZ_PRESETS_LIST, json!({"deviceId": PTZ_CAM}))
+        .await
+        .expect("the read-only list succeeds");
+    assert!(
+        api.calls().contains(&FakeCall::Presets {
+            serial: "FAKE0000001".into()
+        }),
+        "the read-only list reaches the cloud"
+    );
+    let presets = list["presets"].as_array().expect("a preset array");
+    assert!(!presets.is_empty(), "the list is not empty");
+    for p in presets {
+        assert!(p["id"].as_str().is_some_and(|id| !id.is_empty()));
+        assert!(p["name"].as_str().is_some_and(|n| !n.is_empty()));
+        assert!(p.get("position").is_none_or(serde_json::Value::is_null));
+    }
+
+    let goto = c
+        .call(
+            m::PTZ_PRESETS_GOTO,
+            json!({"deviceId": PTZ_CAM, "presetId": "1"}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(goto.0, NOT_SUPPORTED);
+    assert!(
+        !api.calls()
+            .iter()
+            .any(|c| matches!(c, FakeCall::GotoPreset { .. })),
+        "goto is refused before any cloud call"
+    );
+}
+
+#[tokio::test]
 async fn presets_set_rename_and_remove_flow() {
     let api = Arc::new(FakeApi::from_fixture(FakeFixture::standard()));
     let (mut c, _) = start(&api);

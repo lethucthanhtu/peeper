@@ -87,6 +87,10 @@ pub struct FakeDevice {
     /// Presets; a camera with any supports presets.
     #[serde(default)]
     pub presets: Vec<FakePresetDef>,
+    /// The presets can only be listed, like the real cloud without the opt-in gate: the camera
+    /// reports `presetNames` but not `presets`.
+    #[serde(default)]
+    pub presets_read_only: bool,
     /// Switch rows the cloud lists, with their starting state.
     #[serde(default)]
     pub switches: Vec<FakeSwitchDef>,
@@ -292,6 +296,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
                     name: "Sân".into(),
                 },
             ],
+            presets_read_only: false,
             switches: vec![
                 FakeSwitchDef { kind: 7, on: false },
                 FakeSwitchDef {
@@ -338,6 +343,7 @@ pub fn default_devices() -> Vec<FakeDevice> {
             ptz: false,
             tap_to_point: None,
             presets: Vec::new(),
+            presets_read_only: false,
             switches: vec![FakeSwitchDef {
                 kind: 21,
                 on: false,
@@ -922,7 +928,7 @@ impl FakeApi {
                 online: d.online,
                 ptz: d.ptz,
                 tap_to_point: d.tap_to_point.unwrap_or(d.ptz),
-                presets: !d.presets.is_empty(),
+                presets: !d.presets.is_empty() && !d.presets_read_only,
                 local_ip: None,
                 wifi_signal: d.wifi_signal,
                 cloud_plan: d.cloud.is_some(),

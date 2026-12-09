@@ -30,7 +30,8 @@ keyboard-accessible choices. No answer within 60 seconds denies the call.
 
 - Calls that require approval pause until the user responds; timeout and denial are explicit MCP
   errors, and an unanswered prompt never runs the action.
-- Session approval avoids repeated prompts for a client during the current app session only.
+- Session approval avoids repeated prompts for one agent connection; it ends when that connection closes.
+- The policy, the prompt queue and the timeout live in mcp_confirm.rs behind the Confirmation trait; pp.rs only forwards jobs and runs what comes back.
 - New tool calls must retain their read/control classification so `control` mode cannot silently
   default a new action to a read.
 - The policy setting and its UI are separate from the existing access and control switches.

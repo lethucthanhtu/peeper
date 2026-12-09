@@ -3,20 +3,26 @@
 //!
 //! Peeper copies its own exe to the staging folder and starts the copy detached, then quits.
 //! The copy waits for the old process and for any process still running from the install
-//! folder (the bridges) to exit, hashes the MSI once more against the published SHA-256, runs
-//! `msiexec` (by its absolute path) silently with a log file, writes a one-line-per-field
-//! report for the next start, and launches `peeper.exe` from the install folder. A failed MSI
-//! rolls back, so the same path starts the old version, which shows the report.
+//! folder (the bridges) to exit, then opens the MSI with a handle that lets nobody write,
+//! rename or delete it, checks those bytes once more against the published SHA-256 and the
+//! pinned minisign key (ADR-0057), and runs `msiexec` (by its absolute path) silently with a log
+//! file while that handle stays open. It writes a one-line-per-field report for the next start
+//! and launches `peeper.exe` from the install folder. A failed MSI rolls back, so the same path
+//! starts the old version, which shows the report.
 //!
 //! The helper has no tracing subscriber, so whatever goes wrong is written into the report
 //! (`error=`) for the app to log.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::Version;
+use minisign_verify::PublicKey;
+use sha2::{Digest, Sha256};
+
+use super::{Version, release_key};
 
 /// The first argument that selects helper mode.
 pub const APPLY_UPDATE_ARG: &str = "--apply-update";
@@ -33,6 +39,8 @@ pub const WAIT_FOR_FOLDER: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub msi: PathBuf,
+    /// The MSI's `.minisig`, already verified by the app; the helper checks it again.
+    pub sig: PathBuf,
     /// The install folder (`INSTALLFOLDER`); `peeper.exe` is started from here afterwards.
     pub folder: PathBuf,
     /// The process id of the Peeper that is closing.
@@ -54,6 +62,7 @@ impl Plan {
             out.push(v.to_owned());
         };
         pair("--msi", self.msi.as_os_str());
+        pair("--sig", self.sig.as_os_str());
         pair("--folder", self.folder.as_os_str());
         pair("--pid", OsStr::new(&self.wait_pid.to_string()));
         pair("--log", self.log.as_os_str());
@@ -77,6 +86,7 @@ impl Plan {
         let text = |key: &str| get(key).and_then(|v| v.into_string().ok());
         Some(Plan {
             msi: get("--msi")?.into(),
+            sig: get("--sig")?.into(),
             folder: get("--folder")?.into(),
             wait_pid: text("--pid")?.parse().ok()?,
             log: get("--log")?.into(),
@@ -139,7 +149,7 @@ pub enum InstallResult {
     RestartNeeded,
     /// A process from the install folder (a bridge) did not exit; nothing was installed.
     FolderBusy,
-    /// The MSI no longer matches the published SHA-256 (or fails the signature check).
+    /// The MSI no longer matches the published SHA-256 or fails the minisign signature check.
     Unverified,
     /// The old Peeper did not exit in time; nothing was installed.
     StillRunning,
@@ -235,42 +245,66 @@ pub trait HelperOs {
     /// the old Peeper hold files there). Never kills anything; processes elsewhere, such as a
     /// MediaMTX outside the folder, are ignored. `Err` names what still runs after `timeout`.
     fn wait_folder_idle(&self, folder: &Path, timeout: Duration) -> Result<(), String>;
-    /// The lowercase hex SHA-256 of the file at `path`.
-    fn sha256_file(&self, path: &Path) -> Result<String, String>;
-    /// Checks the MSI's publisher signature. There is no code-signing certificate yet, so the
-    /// default accepts every file; once the MSI carries an Authenticode signature, the Windows
-    /// side enforces it here with `WinVerifyTrust` (ADR-0039, "Future: signature").
-    fn verify_signature(&self, _msi: &Path) -> Result<(), String> {
-        Ok(())
-    }
+    /// Opens the MSI for reading so that nobody can write, rename or delete it while the
+    /// returned reader lives (on Windows: share mode `FILE_SHARE_READ` only). The helper checks
+    /// these bytes and keeps the reader until `msiexec` has exited, so what runs is what was
+    /// checked.
+    fn open_msi<'a>(&'a self, path: &Path) -> Result<Box<dyn Read + 'a>, String>;
+    /// The text of the `.minisig` at `path`, at most [`release_key::MAX_SIG_BYTES`] long.
+    fn read_signature(&self, path: &Path) -> Result<String, String>;
     /// Runs `msiexec <cmdline>` (by its absolute path) and returns its exit code.
     fn run_msiexec(&self, cmdline: &str) -> Result<u32, String>;
     fn launch(&self, exe: &Path) -> Result<(), String>;
     fn write_report(&self, path: &Path, text: &str) -> Result<(), String>;
 }
 
-/// Every step up to `msiexec`; `Err` carries the result and why.
-fn install(plan: &Plan, os: &dyn HelperOs) -> Result<InstallResult, (InstallResult, String)> {
+/// Every step up to `msiexec`; `Err` carries the result and why. `key` is the pinned release key.
+fn install(
+    plan: &Plan,
+    os: &dyn HelperOs,
+    key: Option<&PublicKey>,
+) -> Result<InstallResult, (InstallResult, String)> {
+    let unverified = |e: String| (InstallResult::Unverified, e);
     os.wait_exit(plan.wait_pid, WAIT_FOR_EXIT)
         .map_err(|e| (InstallResult::StillRunning, e))?;
     os.wait_folder_idle(&plan.folder, WAIT_FOR_FOLDER)
         .map_err(|e| (InstallResult::FolderBusy, e))?;
-    // Hashed right before the run: the file sits in a user-writable folder.
-    let hash = os.sha256_file(&plan.msi).map_err(|e| {
-        (
-            InstallResult::Unverified,
-            format!("cannot hash the MSI: {e}"),
-        )
-    })?;
+    let key = key.ok_or_else(|| unverified("this build has no release signing key".into()))?;
+    let sig_text = os
+        .read_signature(&plan.sig)
+        .map_err(|e| unverified(format!("cannot read the MSI signature: {e}")))?;
+    let sig = release_key::decode(&sig_text)
+        .map_err(|_| unverified("the MSI signature file is not a minisign signature".into()))?;
+    let file_name = plan
+        .msi
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| unverified("the MSI path has no file name".into()))?;
+    // Checked right before the run, over the bytes of a handle that keeps the file from being
+    // changed until `msiexec` is done: it sits in a user-writable folder.
+    let mut msi = os
+        .open_msi(&plan.msi)
+        .map_err(|e| unverified(format!("cannot open the MSI: {e}")))?;
+    let mut hashing = HashingReader {
+        inner: &mut msi,
+        hasher: Sha256::new(),
+    };
+    let signature = release_key::verify_reader(key, &mut hashing, &sig, file_name);
+    // The signature check stops early on a bad signature; the hash still covers every byte.
+    io::copy(&mut hashing, &mut io::sink())
+        .map_err(|e| unverified(format!("cannot read the MSI: {e}")))?;
+    let hash = hex::encode(hashing.hasher.finalize());
     if !hash.eq_ignore_ascii_case(&plan.sha256) {
-        return Err((
-            InstallResult::Unverified,
+        return Err(unverified(
             "the MSI does not match the published SHA-256".into(),
         ));
     }
-    os.verify_signature(&plan.msi)
-        .map_err(|e| (InstallResult::Unverified, e))?;
-    match os.run_msiexec(&msiexec_cmdline(plan)) {
+    signature.map_err(|e| {
+        unverified(format!(
+            "the MSI signature does not verify with the release key: {e:?}"
+        ))
+    })?;
+    let result = match os.run_msiexec(&msiexec_cmdline(plan)) {
         Ok(0) => Ok(InstallResult::Installed),
         // 3010: installed, Windows must restart to finish.
         Ok(3010) => Ok(InstallResult::RestartNeeded),
@@ -279,12 +313,30 @@ fn install(plan: &Plan, os: &dyn HelperOs) -> Result<InstallResult, (InstallResu
             InstallResult::NotStarted,
             format!("cannot start msiexec: {e}"),
         )),
+    };
+    // Only now may the MSI change again.
+    drop(msi);
+    result
+}
+
+/// A reader that feeds every byte it passes on into a SHA-256.
+struct HashingReader<'a> {
+    inner: &'a mut dyn Read,
+    hasher: Sha256,
+}
+
+impl Read for HashingReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.hasher.update(&buf[..n]);
+        Ok(n)
     }
 }
 
-/// The helper's whole job. The report is written whatever happens.
-pub fn run(plan: &Plan, os: &dyn HelperOs) -> InstallResult {
-    let (result, error) = match install(plan, os) {
+/// The helper's whole job. The report is written whatever happens. `key` is the pinned release
+/// key ([`release_key::pinned`]); without one nothing is installed.
+pub fn run(plan: &Plan, os: &dyn HelperOs, key: Option<&PublicKey>) -> InstallResult {
+    let (result, error) = match install(plan, os, key) {
         Ok(r) => (r, None),
         Err((r, e)) => (r, Some(e)),
     };
@@ -331,7 +383,21 @@ pub fn clear_stale(updates_dir: &Path, current: Version) {
 mod tests {
     use std::cell::RefCell;
 
+    use super::release_key::test_keys::TestKey;
     use super::*;
+
+    const MSI: &[u8] = b"MSI bytes of 0.4.0";
+    const MSI_NAME: &str = "Peeper-0.4.0-x64.msi";
+
+    /// One TEST-ONLY key pair for these tests.
+    fn key() -> &'static TestKey {
+        static KEY: std::sync::OnceLock<TestKey> = std::sync::OnceLock::new();
+        KEY.get_or_init(TestKey::new)
+    }
+
+    fn sha_of(bytes: &[u8]) -> String {
+        hex::encode(Sha256::digest(bytes))
+    }
 
     fn v(text: &str) -> Version {
         Version::parse(text).unwrap().0
@@ -340,12 +406,13 @@ mod tests {
     fn plan() -> Plan {
         Plan {
             msi: r"D:\P\data\updates\Peeper-0.4.0-x64.msi".into(),
+            sig: r"D:\P\data\updates\Peeper-0.4.0-x64.msi.minisig".into(),
             folder: r"D:\My Apps\Peeper".into(),
             wait_pid: 4242,
             log: r"D:\P\data\logs\update-0.4.0.log".into(),
             report: r"D:\P\data\updates\install-result.txt".into(),
             version: v("0.4.0"),
-            sha256: "ab".repeat(32),
+            sha256: sha_of(MSI),
         }
     }
 
@@ -360,6 +427,12 @@ mod tests {
         let mut bad = plan();
         bad.sha256 = "not-a-hash".into();
         assert_eq!(Plan::parse(&bad.args()), None);
+        // So must the signature path.
+        let args: Vec<OsString> = plan().args();
+        let at = args.iter().position(|a| a == "--sig").unwrap();
+        let mut no_sig = args.clone();
+        no_sig.drain(at..at + 2);
+        assert_eq!(Plan::parse(&no_sig), None);
     }
 
     #[test]
@@ -391,15 +464,48 @@ mod tests {
         assert!(msiexec_cmdline(&root).ends_with(r"INSTALLFOLDER=E:\"));
     }
 
-    #[derive(Default)]
     struct FakeOs {
         exits: bool,
         busy: Option<String>,
-        hash: Option<String>,
-        unsigned: bool,
+        /// The bytes the locked MSI handle reads.
+        msi: Vec<u8>,
+        /// The `.minisig` text, or `None` when it cannot be read.
+        sig: Option<String>,
         code: Option<u32>,
         log: RefCell<Vec<String>>,
         report: RefCell<Option<String>>,
+    }
+
+    impl Default for FakeOs {
+        fn default() -> FakeOs {
+            FakeOs {
+                exits: true,
+                busy: None,
+                msi: MSI.to_vec(),
+                sig: Some(key().sign(MSI, MSI_NAME)),
+                code: Some(0),
+                log: RefCell::default(),
+                report: RefCell::default(),
+            }
+        }
+    }
+
+    /// The fake's locked MSI: logs "unlock" when the helper lets go of it.
+    struct Locked<'a> {
+        bytes: io::Cursor<Vec<u8>>,
+        log: &'a RefCell<Vec<String>>,
+    }
+
+    impl Read for Locked<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.bytes.read(buf)
+        }
+    }
+
+    impl Drop for Locked<'_> {
+        fn drop(&mut self) {
+            self.log.borrow_mut().push("unlock".into());
+        }
     }
 
     impl HelperOs for FakeOs {
@@ -419,17 +525,17 @@ mod tests {
             self.busy.clone().map_or(Ok(()), Err)
         }
 
-        fn sha256_file(&self, _path: &Path) -> Result<String, String> {
-            self.log.borrow_mut().push("hash".into());
-            Ok(self.hash.clone().unwrap_or_else(|| "AB".repeat(32)))
+        fn open_msi<'a>(&'a self, _path: &Path) -> Result<Box<dyn Read + 'a>, String> {
+            self.log.borrow_mut().push("lock".into());
+            Ok(Box::new(Locked {
+                bytes: io::Cursor::new(self.msi.clone()),
+                log: &self.log,
+            }))
         }
 
-        fn verify_signature(&self, _msi: &Path) -> Result<(), String> {
-            if self.unsigned {
-                Err("no valid signature".into())
-            } else {
-                Ok(())
-            }
+        fn read_signature(&self, path: &Path) -> Result<String, String> {
+            assert_eq!(path, plan().sig);
+            self.sig.clone().ok_or_else(|| "not found".to_owned())
         }
 
         fn run_msiexec(&self, _cmdline: &str) -> Result<u32, String> {
@@ -458,17 +564,39 @@ mod tests {
         }
     }
 
+    /// [`run`] with the test key pinned.
+    fn run_signed(fake: &FakeOs) -> InstallResult {
+        run(&plan(), fake, Some(&key().public()))
+    }
+
+    fn report_of(fake: &FakeOs) -> InstallReport {
+        InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap()
+    }
+
+    /// A refusal: Unverified, msiexec never ran, the old Peeper is started again.
+    fn assert_refused(fake: &FakeOs, result: InstallResult, error_has: &str) {
+        assert_eq!(result, InstallResult::Unverified);
+        assert!(!fake.log.borrow().iter().any(|l| l == "msiexec"));
+        assert!(fake.log.borrow().last().unwrap().starts_with("launch"));
+        let report = report_of(fake);
+        assert_eq!(report.result, InstallResult::Unverified);
+        let error = report.error.unwrap();
+        assert!(error.contains(error_has), "{error}");
+    }
+
     #[test]
     fn a_good_install_relaunches_and_reports_ok() {
         let fake = os(true, Some(0));
-        assert_eq!(run(&plan(), &fake), InstallResult::Installed);
+        assert_eq!(run_signed(&fake), InstallResult::Installed);
         assert_eq!(
             *fake.log.borrow(),
             [
                 "wait 4242",
                 r"idle D:\My Apps\Peeper",
-                "hash",
+                "lock",
                 "msiexec",
+                // The MSI stays locked until msiexec is done with it.
+                "unlock",
                 r"launch D:\My Apps\Peeper\peeper.exe"
             ]
         );
@@ -481,7 +609,7 @@ mod tests {
     #[test]
     fn exit_code_3010_reports_a_restart() {
         let fake = os(true, Some(3010));
-        assert_eq!(run(&plan(), &fake), InstallResult::RestartNeeded);
+        assert_eq!(run_signed(&fake), InstallResult::RestartNeeded);
         let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
         assert_eq!(report.result, InstallResult::RestartNeeded);
         assert!(fake.log.borrow().last().unwrap().starts_with("launch"));
@@ -493,7 +621,7 @@ mod tests {
             busy: Some(r"still running: D:\My Apps\Peeper\bridges\x.exe".into()),
             ..os(true, Some(0))
         };
-        assert_eq!(run(&plan(), &fake), InstallResult::FolderBusy);
+        assert_eq!(run_signed(&fake), InstallResult::FolderBusy);
         assert!(!fake.log.borrow().iter().any(|l| l == "msiexec"));
         let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
         assert_eq!(report.result, InstallResult::FolderBusy);
@@ -503,30 +631,65 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_or_unsigned_msi_is_not_run() {
+    fn a_changed_msi_is_not_run() {
+        // Changed after the app checked it, before the helper locked it.
         let changed = FakeOs {
-            hash: Some("cd".repeat(32)),
-            ..os(true, Some(0))
+            msi: b"MSI bytes of 0.4.0, changed".to_vec(),
+            ..FakeOs::default()
         };
-        assert_eq!(run(&plan(), &changed), InstallResult::Unverified);
-        assert!(!changed.log.borrow().iter().any(|l| l == "msiexec"));
-        let report = InstallReport::parse(changed.report.borrow().as_deref().unwrap()).unwrap();
-        assert_eq!(report.result, InstallResult::Unverified);
-        assert!(report.error.unwrap().contains("SHA-256"));
+        assert_refused(&changed, run_signed(&changed), "SHA-256");
+        // The lock is let go again.
+        assert!(changed.log.borrow().iter().any(|l| l == "unlock"));
+    }
 
-        let unsigned = FakeOs {
-            unsigned: true,
-            ..os(true, Some(0))
+    #[test]
+    fn a_bad_signature_is_unverified_and_msiexec_never_runs() {
+        // Signed by another key, though the bytes match the published SHA-256.
+        let other_key = FakeOs {
+            sig: Some(TestKey::new().sign(MSI, MSI_NAME)),
+            ..FakeOs::default()
         };
-        assert_eq!(run(&plan(), &unsigned), InstallResult::Unverified);
-        assert!(!unsigned.log.borrow().iter().any(|l| l == "msiexec"));
+        assert_refused(&other_key, run_signed(&other_key), "signature");
+
+        // A signature of other bytes.
+        let other_bytes = FakeOs {
+            sig: Some(key().sign(b"other bytes", MSI_NAME)),
+            ..FakeOs::default()
+        };
+        assert_refused(&other_bytes, run_signed(&other_bytes), "signature");
+
+        // A good signature of an older MSI, served under this name.
+        let renamed = FakeOs {
+            sig: Some(key().sign(MSI, "Peeper-0.3.0-x64.msi")),
+            ..FakeOs::default()
+        };
+        assert_refused(&renamed, run_signed(&renamed), "signature");
+
+        let garbage = FakeOs {
+            sig: Some("not a signature".into()),
+            ..FakeOs::default()
+        };
+        assert_refused(&garbage, run_signed(&garbage), "signature");
+
+        let missing = FakeOs {
+            sig: None,
+            ..FakeOs::default()
+        };
+        assert_refused(&missing, run_signed(&missing), "signature");
+    }
+
+    #[test]
+    fn without_a_pinned_key_nothing_is_installed() {
+        let fake = FakeOs::default();
+        let result = run(&plan(), &fake, None);
+        assert_refused(&fake, result, "signing key");
     }
 
     #[test]
     fn a_failed_install_still_relaunches_the_old_version_and_reports() {
         let fake = os(true, Some(1603));
-        assert_eq!(run(&plan(), &fake), InstallResult::Failed(1603));
-        assert_eq!(fake.log.borrow().len(), 5);
+        assert_eq!(run_signed(&fake), InstallResult::Failed(1603));
+        assert_eq!(fake.log.borrow().len(), 6);
         let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
         assert_eq!(report.result, InstallResult::Failed(1603));
         assert_eq!(
@@ -535,8 +698,8 @@ mod tests {
         );
 
         let fake = os(true, None);
-        assert_eq!(run(&plan(), &fake), InstallResult::NotStarted);
-        assert_eq!(fake.log.borrow().len(), 5);
+        assert_eq!(run_signed(&fake), InstallResult::NotStarted);
+        assert_eq!(fake.log.borrow().len(), 6);
         let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
         assert!(report.error.unwrap().contains("msiexec"));
     }
@@ -545,7 +708,7 @@ mod tests {
     fn a_peeper_that_never_closes_is_not_updated() {
         // Also when the old process cannot even be opened: that is not proof it exited.
         let fake = os(false, Some(0));
-        assert_eq!(run(&plan(), &fake), InstallResult::StillRunning);
+        assert_eq!(run_signed(&fake), InstallResult::StillRunning);
         assert_eq!(*fake.log.borrow(), ["wait 4242"]);
         let report = InstallReport::parse(fake.report.borrow().as_deref().unwrap()).unwrap();
         assert_eq!(report.result, InstallResult::StillRunning);
@@ -577,6 +740,8 @@ mod tests {
             "Peeper-0.3.0-x64.msi",
             "Peeper-0.4.0-x64.msi",
             "Peeper-0.5.0-x64.msi.part",
+            "Peeper-0.5.0-x64.msi.minisig",
+            "Peeper-0.3.0-x64.msi.minisig",
             HELPER_EXE,
             "junk.txt",
         ] {
@@ -588,7 +753,10 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, ["Peeper-0.5.0-x64.msi.part"]);
+        assert_eq!(
+            left,
+            ["Peeper-0.5.0-x64.msi.minisig", "Peeper-0.5.0-x64.msi.part"]
+        );
         clear_stale(&dir.path().join("missing"), v("0.4.0"));
     }
 }

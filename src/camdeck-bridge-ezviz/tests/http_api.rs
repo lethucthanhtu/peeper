@@ -740,12 +740,11 @@ async fn ptz_unreachable_device_maps_to_device_offline() {
 }
 
 #[tokio::test]
-async fn presets_are_not_supported_and_send_nothing() {
+async fn preset_writes_are_not_supported_by_default_and_send_nothing() {
+    // The read-only list is not gated; see `http_presets.rs`.
     let server = MockServer::start().await;
     let api = api(&server);
 
-    let err = expect_err(api.presets(&session(), "FAKE0001").await);
-    assert!(matches!(err, ApiError::NotSupported));
     let err = expect_err(api.goto_preset(&session(), "FAKE0001", 1).await);
     assert!(matches!(err, ApiError::NotSupported));
     let err = expect_err(api.set_preset(&session(), "FAKE0001", Some("Porch")).await);

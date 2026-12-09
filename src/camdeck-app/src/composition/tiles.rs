@@ -21,8 +21,11 @@ use camdeck_media::runner::TileHandle;
 use camdeck_media::session::{Hint, StateKind};
 use tokio::sync::watch;
 
+use super::preset_names::NameSource;
 use super::ptz_fallback::PtzFallback;
-use super::ptz_routing::{PtzPins, match_cloud_tap_to_point_by_serial, pin_ptz};
+use super::ptz_routing::{
+    PtzPins, match_cloud_preset_names_by_serial, match_cloud_tap_to_point_by_serial, pin_ptz,
+};
 use super::runtime::Notifier;
 use super::{CloudDevices, PtzRoute, match_cloud_playback_by_serial, ptz_route};
 use crate::state::{Msg, PtzCmd, RecordEvent};
@@ -71,6 +74,25 @@ pub(super) fn preset_device_of(
     } else {
         ptz
     }
+}
+
+/// Where LAN tile `dev` borrows blank preset names from: the serial-matched cloud twin that
+/// lists preset names, but only while the presets come from the camera itself. Presets read
+/// from the twin already carry its names.
+pub(super) fn preset_names_of(
+    lan: &LanDevice,
+    dev: &Arc<TileDevice>,
+    cloud: &CloudDevices,
+) -> Option<NameSource> {
+    if !Arc::ptr_eq(&preset_device_of(lan, dev, cloud), dev) {
+        return None;
+    }
+    let serial = lan.info().serial?;
+    let id = match_cloud_preset_names_by_serial(&serial, &cloud.candidates())?;
+    Some(NameSource {
+        twin: cloud.find(&id)?,
+        cache: cloud.preset_names(),
+    })
 }
 
 /// Where tap-to-point PTZ of a LAN tile goes: the tile's own device if it advertises
@@ -357,6 +379,7 @@ pub fn ffmpeg_missing_view() -> TileView {
     TileView {
         state: StateKind::Closed,
         path: None,
+        decoder: None,
         hint: Some(Hint::FfmpegMissing),
         stream: StreamId::Main,
         retry: None,
@@ -603,6 +626,11 @@ impl Tiles {
             Some(lan) => preset_device_of(lan, dev, &self.cloud),
             None => dev.clone(),
         })
+    }
+
+    /// The cloud twin tile `id` borrows blank preset names from, if any.
+    pub(super) fn preset_names(&self, id: &DeviceId) -> Option<NameSource> {
+        preset_names_of(self.lan.get(id)?, self.devices.get(id)?, &self.cloud)
     }
 
     /// The device tile `id`'s tap-to-point PTZ goes to, if supported directly or via a cloud twin.
@@ -1129,6 +1157,7 @@ mod tests {
         let (tx, rx) = watch::channel(TileView {
             state: StateKind::Opening,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,
@@ -1176,6 +1205,7 @@ mod tests {
         let (tx, rx) = watch::channel(TileView {
             state: StateKind::Live,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,

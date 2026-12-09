@@ -228,6 +228,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPointMode => "Chạm xoay",
         Key::PtzPointTip => "Bấm lên video để xoay vào điểm đó",
         Key::ZoomResetTip => "Đặt lại thu phóng (nhấp đúp)",
+        Key::ZoomMenuReset => "Đặt lại thu phóng",
+        Key::SharpChipOn => "Nét hơn",
+        Key::SharpChipOnTip => {
+            "Phóng to sắc nét đang bật: hình phóng to được nâng độ phân giải và làm nét. Nhấp để tắt; bật lại trong Cài đặt."
+        }
+        Key::SharpChipDecodeOnly => "Nét hơn: chỉ giải mã",
+        Key::SharpChipDecodeOnlyTip => {
+            "Card đồ hoạ này không chạy được bộ làm nét, nên chỉ phần đang phóng được giải mã đủ chi tiết. Nhấp để tắt Phóng to sắc nét; bật lại trong Cài đặt."
+        }
+        Key::SharpChipUnavailable => "Không làm nét được",
+        Key::SharpChipUnavailableTip => {
+            "Card đồ hoạ này không chạy được bộ làm nét và nhận diện cần cả khung hình, nên hình phóng to không được làm nét. Nhấp để tắt Phóng to sắc nét; bật lại trong Cài đặt."
+        }
         Key::PtzPreset => "Vị trí đặt sẵn",
         Key::PtzPresetNumbered => "Vị trí {n}",
         Key::PtzNoPresets => "Chưa có điểm đặt",
@@ -246,6 +259,26 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetRenameLocalOnly => {
             "Camera này không lưu được tên vị trí, nên tên chỉ được lưu trong Peeper."
         }
+        Key::PtzPresetViewCards => "Thẻ vị trí",
+        Key::PtzPresetViewList => "Danh sách vị trí",
+        Key::PtzPresetViewTable => "Bảng vị trí",
+        Key::PtzPresetGo => "Đi tới vị trí",
+        Key::PtzPresetSelect => "Chọn vị trí",
+        Key::PtzPresetColIndex => "#",
+        Key::PtzPresetColName => "Tên",
+        Key::PtzPresetColSource => "Nguồn",
+        Key::PtzPresetColSchedule => "Lịch",
+        Key::PtzPresetColActions => "Thao tác",
+        Key::PtzPresetSourceCamera => "Camera",
+        Key::PtzPresetSourceCloud => "Đám mây",
+        Key::PtzPresetSourceLocal => "Peeper",
+        Key::PtzPresetSourceNone => "Mặc định",
+        Key::PtzPresetSourceCameraTip => "Tên do camera trả về",
+        Key::PtzPresetSourceCloudTip => "Tên lấy từ tài khoản đám mây",
+        Key::PtzPresetSourceLocalTip => "Tên lưu cục bộ trong Peeper",
+        Key::PtzPresetSourceNoneTip => "Chưa đặt tên; đánh số theo vị trí",
+        Key::PtzPresetSchedulePaused => "Tạm dừng",
+        Key::PtzPresetScheduleNone => "Không có",
 
         // Window chrome
         Key::WindowMinimize => "Thu nhỏ",
@@ -607,7 +640,28 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDecode => "Giải mã",
         Key::SettingsDecodeAuto => "Tự động",
         Key::SettingsDecodeCpu => "CPU",
-        Key::SettingsDecodeTooltip => "Tự động ưu tiên GPU; chuyển CPU nếu gặp lỗi hiển thị.",
+        Key::SettingsDecodeTooltip => {
+            "Tự động dùng GPU nếu được, không thì dùng CPU. GPU luôn thử dùng GPU. CPU không dùng GPU."
+        }
+        Key::SettingsDecodeGpu => "GPU",
+        Key::SettingsDecodeAdapter => "GPU giải mã",
+        Key::SettingsDecodeAdapterDefault => "Mặc định của hệ thống",
+        Key::SettingsDecodeAdapterMissing => "Không tìm thấy GPU đã chọn, đang dùng {name}",
+        Key::DecodeNowGpuAll => "Hiện tại: GPU ({adapter}) cho cả {n} camera",
+        Key::DecodeNowGpuOne => "Hiện tại: GPU ({adapter}) cho 1 camera",
+        Key::DecodeNowMixed => {
+            "Hiện tại: GPU ({adapter}) cho {gpu}/{total} camera; {cpu} camera dùng CPU: {reason}"
+        }
+        Key::DecodeNowCpu => "Hiện tại: CPU ({reason})",
+        Key::DecodeNowNone => "Hiện tại: chưa có camera nào đang phát",
+        Key::DecodeReasonModeCpu => "Giải mã đang đặt là CPU",
+        Key::DecodeReasonEnvOverride => "bị ép bởi CAMDECK_DECODE",
+        Key::DecodeReasonNoHardwareGpu => "không tìm thấy GPU phần cứng",
+        Key::DecodeReasonSoftwareAdapter => "card đồ họa chỉ chạy bằng phần mềm",
+        Key::DecodeReasonUnsupported => "GPU này không hỗ trợ {what}",
+        Key::DecodeReasonOpenFailed => "bộ giải mã GPU không khởi động được",
+        Key::DecodeReasonNoFirstFrame => "bộ giải mã GPU không ra hình",
+        Key::DecodeReasonDeviceLost => "GPU ngừng phản hồi",
         Key::SettingsSharperZoom => "Phóng to sắc nét",
         Key::SettingsSharperZoomAuto => "Tự động",
         Key::SettingsSharperZoomOff => "Tắt",
@@ -819,11 +873,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AboutTitle => "Giới thiệu Peeper",
         Key::AboutVersion => "Phiên bản {version}",
         Key::AboutMadeBy => "Tác giả: Le Thuc Thanh Tu",
-        Key::AboutEmail => "Email",
-        Key::AboutWebsite => "Trang web",
-        Key::AboutGithub => "GitHub",
         Key::AboutLicense => "Giấy phép: MIT OR Apache-2.0",
-        Key::AboutNotices => "Thông báo về phần mềm bên thứ ba",
+        Key::AboutNotices => "Giấy phép bên thứ ba",
         Key::AboutNoticesFailed => "Không mở được THIRD_PARTY_NOTICES.md.",
         Key::UpdateCheck => "Kiểm tra cập nhật",
         Key::UpdateChecking => "Đang kiểm tra cập nhật...",
@@ -848,9 +899,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrHash => "Bộ cài tải về không khớp mã kiểm tra nên đã bị xóa.",
         Key::UpdateErrIo => "Không lưu hoặc không mở được bộ cài: {detail}",
         Key::UpdateErrWrongPackage => "Tệp tải về không phải bộ cài Peeper nên đã bị xóa.",
+        Key::UpdateErrMissingSignature => {
+            "Bản phát hành này không có chữ ký nên không được cài. Hãy tải về từ trang phát hành."
+        }
+        Key::UpdateErrBadSignature => {
+            "Chữ ký của bộ cài không hợp lệ nên bộ cài đã bị xóa và không được cài."
+        }
+        Key::UpdateErrNoReleaseKey => {
+            "Bản này không kiểm tra được chữ ký bản phát hành nên không tự cài cập nhật. Hãy tải bản cập nhật từ trang phát hành."
+        }
+        Key::UpdateOpenReleasePage => "Mở trang phát hành",
         Key::UpdateTitle => "Cập nhật Peeper",
         Key::UpdateReady => "Peeper {version} đã sẵn sàng để cài",
-        Key::UpdateVerified => "Gói cài đặt được kiểm tra SHA-256 trước khi chạy.",
+        Key::UpdateVerified => "Gói cài đặt được kiểm tra chữ ký và SHA-256 trước khi chạy.",
         Key::UpdateInstallRestart => "Cài đặt và khởi động lại",
         Key::UpdateLater => "Để sau",
         Key::UpdateSkip => "Bỏ qua phiên bản này",
@@ -1153,6 +1214,16 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AboutBuiltWith => "Xây dựng với",
         Key::AboutFooterPrivacy => "© 2026 Peeper. Mọi hình ảnh ở lại trên máy của bạn.",
         Key::AboutLicenseShort => "Giấy phép",
+        Key::AboutCopyVersionInfo => "Sao chép thông tin phiên bản",
+        Key::AboutSectionProject => "Dự án",
+        Key::AboutSectionLegal => "Chính sách và giấy phép",
+        Key::AboutRepository => "Kho mã nguồn",
+        Key::AboutDocumentation => "Tài liệu",
+        Key::AboutReleaseNotes => "Ghi chú phát hành",
+        Key::AboutReportBug => "Báo lỗi",
+        Key::AboutRequestFeature => "Đề xuất tính năng",
+        Key::AboutSecurityPolicy => "Chính sách bảo mật",
+        Key::AboutPrivacy => "Quyền riêng tư",
         Key::SettingsAreas => "Khu vực",
         Key::AreasIntro => {
             "Gom camera theo vị trí, ví dụ Sân vườn hay Cổng trước. Mỗi camera thuộc tối đa một khu vực, và camera LAN liên kết với đám mây được tính là một."
@@ -1164,7 +1235,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasNameDuplicate => "Đã có khu vực trùng tên này.",
         Key::AreasNameEmpty => "Hãy nhập tên khu vực.",
         Key::AreasSuggestionsTitle => "Khu vực gợi ý",
-        Key::AreasSuggestionsHint => "Gợi ý từ tên camera. Chấp nhận để tạo khu vực hoặc bỏ qua.",
+        Key::AreasSuggestionsHint => {
+            "Gợi ý từ tên camera, nhóm đã lưu, mạng nội bộ hoặc tài khoản. Không tự áp dụng cho đến khi bạn chấp nhận."
+        }
         Key::AreasAccept => "Chấp nhận",
         Key::AreasIgnore => "Bỏ qua",
         Key::AreasAcceptA11y => "Chấp nhận gợi ý: {name}",
@@ -1198,32 +1271,164 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasMoveUpA11y => "Đưa {camera} lên trong {area}",
         Key::AreasMoveDownA11y => "Đưa {camera} xuống trong {area}",
         Key::AreasRemoveCamA11y => "Gỡ {camera} khỏi {area}",
+        Key::AreasSuggestReasonGroup => "Từ nhóm đã lưu",
+        Key::AreasSuggestReasonName => "Từ tên camera",
+        Key::AreasSuggestReasonNetwork => "Cùng mạng nội bộ",
+        Key::AreasSuggestReasonAccount => "Cùng tài khoản",
+        Key::AreasOpenMap => "Mở sơ đồ 2D",
+        Key::AreasOpenMapHint => {
+            "Sắp xếp khu vực và camera trên sơ đồ 2D. Nhấn vào camera để mở xem."
+        }
+        Key::MapTitle => "Sơ đồ khu vực",
+        Key::MapSummary => "{areas} · {cameras}",
+        Key::MapAreaCountOne => "1 khu vực",
+        Key::MapAreaCountMany => "{n} khu vực",
+        Key::MapBackToGrid => "Về lưới camera",
+        Key::MapManageAreas => "Quản lý khu vực",
+        Key::MapAutoArrange => "Tự sắp xếp",
+        Key::MapAutoArrangeTip => "Đặt lại các vị trí đã lưu về bố cục tự động",
+        Key::MapNewArea => "Khu vực mới",
+        Key::MapUnassignedBand => "Chưa gán khu vực",
+        Key::MapEmptyCameras => "Hãy thêm camera để đặt lên sơ đồ 2D.",
+        Key::MapEmptyAreasTitle => "Chưa có khu vực nào",
+        Key::MapEmptyAreasDesc => {
+            "Khu vực nhóm camera theo vị trí — như Sân vườn hay Cổng trước — để bạn sắp xếp trên sơ đồ 2D này và mở xem chỉ với một nhấn."
+        }
+        Key::MapEmptyAreasSuggestHint => {
+            "Tạo khu vực mới bên dưới hoặc chấp nhận một gợi ý phía trên. Không có thay đổi nào được tự động áp dụng."
+        }
+        Key::MapEmptyCreateArea => "Tạo khu vực",
+        Key::MapFooterHelp => {
+            "Nhấn camera để mở · Kéo để di chuyển · Phím mũi tên để di chuyển · Shift+Mũi tên để đổi kích thước · F2 đổi tên khu vực"
+        }
+        Key::MapAreaA11y => "Khu vực: {name}, {count}",
+        Key::MapAreaDesc => {
+            "Enter hoặc F2 để đổi tên, phím mũi tên để di chuyển, Shift cộng mũi tên để đổi kích thước."
+        }
+        Key::MapResizeA11y => "Đổi kích thước khu vực: {name}",
+        Key::MapResizeDesc => {
+            "Phím mũi tên hoặc kéo để đổi kích thước; Enter hoặc Space để mở rộng."
+        }
+        Key::MapCameraInAreaA11y => "{camera}, {state}, thuộc {area}",
+        Key::MapCameraUnassignedA11y => "{camera}, {state}, chưa gán khu vực",
+        Key::MapCameraDesc => "Nhấn Enter để mở, phím mũi tên để di chuyển.",
+        Key::MapDropInArea => "Thả vào {area}",
+        Key::MapDropUnassigned => "Thả ngoài khu vực (chưa gán)",
+        Key::MapStatusMovedCamIn => "Đã chuyển {camera} sang {area}",
+        Key::MapStatusMovedCamOut => "Đã gỡ {camera} khỏi khu vực",
+        Key::MapStatusMovedArea => "Đã di chuyển khu vực {area}",
+        Key::MapStatusResizedArea => "Đã đổi kích thước khu vực {area}",
+        Key::MapStatusRenamedArea => "Đã đổi tên khu vực thành {area}",
+        Key::SidebarAreaMap => "Sơ đồ khu vực",
         Key::SyncAccount => "Tài khoản Peeper",
-        Key::SyncAccountHint => "Đăng nhập một lần, camera và cài đặt của bạn tự động về máy.",
-        Key::SyncUnavailableHint => "Phiên bản này chưa có đăng nhập. Mọi thứ vẫn ở trên máy này.",
-        Key::SyncEmail => "E-mail",
-        Key::SyncPassword => "Mật khẩu",
-        Key::SyncSignIn => "Đăng nhập",
+        Key::SyncAccountHint => {
+            "Tuỳ chọn. Đăng nhập bằng Google để kết nối máy này với tài khoản Peeper."
+        }
+        Key::SyncLocalMode => "Chế độ trên máy",
+        Key::SyncLocalModeHint => "Dữ liệu của bạn ở lại trên thiết bị này. Không cần tài khoản.",
+        Key::SyncCloudOffTitle => "Tắt hoàn toàn đồng bộ đám mây",
+        Key::SyncCloudOffHint => {
+            "Ẩn đăng nhập và không bao giờ kết nối dịch vụ đồng bộ. Mọi thứ vẫn ở trên máy này."
+        }
+        Key::SyncSignOutAsk => {
+            "Đăng xuất tài khoản Peeper khỏi máy này? Camera, bố cục và cài đặt vẫn ở lại trên máy."
+        }
+        Key::SyncForgetData => "Đồng thời xoá dữ liệu đồng bộ trên thiết bị này",
+        Key::SyncForgetDataHint => {
+            "Xoá khoá đồng bộ của máy này. Để kết nối lại, bạn cần thiết bị khác duyệt hoặc mã khôi phục."
+        }
+        Key::SyncForgetLocal => "Xoá dữ liệu đồng bộ trên thiết bị này",
+        Key::SyncForgetLocalAsk => {
+            "Xoá khoá đồng bộ và mã thiết bị của máy này? Camera và cài đặt vẫn giữ nguyên. Không gửi gì đi."
+        }
+        Key::SyncForgetLocalButton => "Xoá",
+        Key::SyncSignInGoogle => "Đăng nhập bằng Google",
+        Key::SyncSignInBrowserHint => {
+            "Mở trình duyệt của bạn. Peeper không bao giờ thấy mật khẩu Google của bạn."
+        }
+        Key::SyncWaitingForBrowser => "Hoàn tất đăng nhập trong trình duyệt rồi quay lại đây.",
+        Key::SyncCancelSignIn => "Huỷ đăng nhập",
         Key::SyncSignOut => "Đăng xuất",
         Key::SyncNow => "Đồng bộ ngay",
         Key::SyncRetry => "Thử lại",
-        Key::SyncStatusUnavailable => "Chưa có",
-        Key::SyncStatusSignedOut => "Chưa đăng nhập",
+        Key::SyncStatusUnavailable => "Chế độ trên máy",
+        Key::SyncStatusSignedOut => "Chế độ trên máy",
         Key::SyncStatusSigningIn => "Đang đăng nhập…",
         Key::SyncStatusSyncing => "Đang đồng bộ…",
         Key::SyncStatusUpToDate => "Đã cập nhật",
+        Key::SyncStatusKeysOnly => "Đã kết nối. Khoá đã sẵn sàng; camera và cài đặt chưa đồng bộ.",
         Key::SyncStatusFailed => "Đồng bộ lỗi",
         Key::SyncSignedInAs => "Đã đăng nhập: {email}",
-        Key::SyncErrorBadCredentials => "E-mail hoặc mật khẩu chưa đúng. Kiểm tra rồi thử lại.",
+        Key::SyncErrorBadCredentials => "Đăng nhập bị từ chối hoặc đã hết hạn. Hãy đăng nhập lại.",
+        Key::SyncErrorCancelled => "Đã huỷ đăng nhập.",
         Key::SyncErrorNetwork => {
             "Peeper không kết nối được dịch vụ đồng bộ. Kiểm tra mạng rồi thử lại."
         }
         Key::SyncErrorKey => "Không mở khoá được dữ liệu đồng bộ trên máy này.",
         Key::SyncErrorUnavailable => "Phiên bản này chưa có đăng nhập.",
-        Key::SyncPreviewTitle => "Đã tải về khi bạn đăng nhập",
+        Key::SyncPreviewTitle => "Đang lưu trong tài khoản",
         Key::SyncPreviewCounts => {
             "Camera: {cameras} · Tài khoản đám mây: {accounts} · Cài đặt: {preferences}"
         }
         Key::SyncIndicatorTip => "Đồng bộ: {status}",
+        Key::SyncStatusNeedsKey => "Cần bạn xác nhận",
+        Key::SyncErrorBadRecoveryCode => "Mã khôi phục chưa đúng. Kiểm tra rồi thử lại.",
+        Key::SyncErrorLastDevice => {
+            "Đây là thiết bị duy nhất của tài khoản nên không gỡ được. Hãy đăng xuất."
+        }
+        Key::SyncRecoveryTitle => "Mã khôi phục của bạn",
+        Key::SyncRecoveryHint => {
+            "Hãy ghi lại hoặc lưu vào trình quản lý mật khẩu. Mã chỉ hiện lần này. Bạn cần mã này để đồng bộ lại nếu mất hết thiết bị."
+        }
+        Key::SyncRecoveryCopy => "Sao chép",
+        Key::SyncRecoveryCopyFailed => "Không sao chép mã an toàn được. Hãy ghi mã ra giấy.",
+        Key::SyncRecoverySaved => "Tôi đã lưu",
+        Key::SyncRecoveryReplaced => {
+            "Mã khôi phục cũ không còn dùng được. Hãy hủy bản giấy và xóa mọi bản đã lưu của mã cũ."
+        }
+        Key::SyncApprovalTitle => "Duyệt máy này trên thiết bị khác",
+        Key::SyncApprovalHint => {
+            "Trên thiết bị đã đăng nhập, mở Cài đặt > Tài khoản & cầu nối rồi duyệt yêu cầu có mã này."
+        }
+        Key::SyncApprovalCode => "Mã: {code}",
+        Key::SyncApprovalCheck => "Kiểm tra lại",
+        Key::SyncApprovalWaiting => {
+            "Đang chờ thiết bị kia thấy yêu cầu này. Mở Cài đặt > Tài khoản & cầu nối trên thiết bị đó, rồi bấm Kiểm tra lại ở đây để lấy mã."
+        }
+        Key::SyncCodesMatch => "Mã khớp",
+        Key::SyncCodesMatchHint => {
+            "Kiểm tra thiết bị kia hiện đúng mã này, rồi bấm Mã khớp. Nếu thiết bị kia không hiện mã nào hoặc hiện mã khác, đừng bấm nút này."
+        }
+        Key::SyncCodesConfirmed => {
+            "Đã xác nhận mã. Duyệt máy này trên thiết bị kia, rồi bấm Kiểm tra lại."
+        }
+        Key::SyncDevicesRemoved => {
+            "Thiết bị đã thay đổi: đã gỡ {names}. Nếu không phải bạn làm, hãy kiểm tra các thiết bị khác."
+        }
+        Key::SyncDevicesAdded => "Thiết bị đã thay đổi: đã thêm {names}.",
+        Key::SyncNoticeSeen => "Đã hiểu",
+        Key::SyncRecoverTitle => "Không còn thiết bị nào khác? Dùng mã khôi phục",
+        Key::SyncRecoverField => "Mã khôi phục",
+        Key::SyncRecoverButton => "Mở khoá",
+        Key::SyncPendingTitle => "{name} muốn đồng bộ",
+        Key::SyncPendingHint => "Chỉ duyệt khi thiết bị đó hiện mã {code}.",
+        Key::SyncPendingWaiting => {
+            "Đang chờ thiết bị đó hiện mã. Bấm Kiểm tra lại trên thiết bị đó, rồi bấm Kiểm tra lại ở đây."
+        }
+        Key::SyncApprove => "Duyệt",
+        Key::SyncDeny => "Từ chối",
+        Key::SyncDevicesTitle => "Thiết bị đang đồng bộ",
+        Key::SyncDevicesHint => {
+            "Mật khẩu camera và mã xác minh không được đồng bộ. Hãy nhập lại trên từng thiết bị."
+        }
+        Key::SyncThisDevice => "{name} (máy này)",
+        Key::SyncRemoveDevice => "Gỡ",
+        Key::SyncRemoveAsk => {
+            "Gỡ {name}? Thiết bị đó sẽ ngừng đồng bộ và phải được duyệt lại nếu muốn dùng tiếp. Bạn sẽ nhận mã khôi phục mới, mã cũ không dùng được nữa."
+        }
+        Key::SyncRegenerate => "Tạo mã khôi phục mới",
+        Key::SyncRegenerateHint => "Mất mã khôi phục? Tạo mã mới. Mã cũ sẽ không dùng được nữa.",
+        Key::SyncRegenerateAsk => "Tạo mã khôi phục mới? Mã cũ sẽ không dùng được nữa.",
+        Key::SyncRegenerateConfirm => "Tạo mã mới",
     }
 }

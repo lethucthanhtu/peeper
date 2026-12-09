@@ -48,7 +48,8 @@ fn main() -> ExitCode {
     {
         return match update::helper::Plan::parse(&raw) {
             Some(plan) => {
-                update::helper::run(&plan, &update::WinHelperOs);
+                let key = update::release_key::pinned().ok();
+                update::helper::run(&plan, &update::WinHelperOs, key.as_ref());
                 ExitCode::SUCCESS
             }
             None => ExitCode::from(2),
@@ -187,13 +188,32 @@ fn run(
     let mut rt = Runtime::new(
         tokio.handle().clone(),
         Arc::new(store),
-        secrets,
+        secrets.clone(),
         lan,
         exe_dir.join("bridges"),
     );
 
     rt.run_key = Arc::new(camdeck_app::autostart::RegistryRunKey::run());
     rt.http = Arc::new(camdeck_app::update::WinHttpClient::new());
+    if let Some(cfg) = camdeck_app::cloud::config::from_build() {
+        use camdeck_app::cloud::{directory, service, session};
+        let base = cfg.base();
+        let http = Arc::new(camdeck_app::cloud::WinHttpApi::new(cfg));
+        let sessions = Arc::new(session::Sessions::new(http, secrets.clone()));
+        rt.sync = Arc::new(service::SupabaseSync::new(
+            sessions.clone(),
+            base,
+            Box::new(service::ShellBrowser),
+        ));
+        rt.sync_keys = Arc::new(camdeck_app::sync_keys::DirectoryKeys::new(
+            Arc::new(directory::SupabaseDirectory::new(sessions)),
+            Arc::new(camdeck_app::sync_keys::SecretStoreKeys::new(
+                secrets.clone(),
+            )),
+            camdeck_app::sync_keys::this_device_name(),
+            camdeck_sync::recovery::KdfParams::DEFAULT,
+        ));
+    }
     if let Ok(exe) = std::env::current_exe() {
         rt.exe_path = exe;
     }

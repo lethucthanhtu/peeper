@@ -108,8 +108,13 @@ async fn wait_event<T>(
 
 fn is_first_frame(e: &PipelineEvent) -> Option<FirstFrame> {
     match e {
-        PipelineEvent::FirstFrame { path, codec, w, h } => Some(FirstFrame {
-            path: *path,
+        PipelineEvent::FirstFrame {
+            decoder,
+            codec,
+            w,
+            h,
+        } => Some(FirstFrame {
+            path: decoder.path(),
             codec: *codec,
             w: *w,
             h: *h,

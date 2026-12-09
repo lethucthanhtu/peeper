@@ -10,6 +10,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - MCP can ask for confirmation before control calls (**Control**, the default), before every call (**All**), or never (**Never**). Copying the MCP token now excludes it from Windows clipboard history and cloud sync; Peeper clears it after 30 seconds only if it is still on the clipboard, and fails closed if protected clipboard access is unavailable.
 
+## [0.5.28] - 2026-12-09
+
+### Added
+- **GPU decoding mode.** **Settings > Advanced > Decoding** is now **Auto**, **GPU** or **CPU** (ADR-0005 addendum). **GPU** always tries the graphics card. If the card cannot decode a stream, that camera plays on the CPU and the status line says why in a warning colour. With two or more graphics cards, **Decoding GPU** picks the card (**System default** is the default). If the chosen card is missing, Peeper uses the default card and says "Chosen GPU not found". The line under the setting shows what is in use now, for example "Now: GPU (NVIDIA GeForce RTX 3060) on all 4 cameras", and the `F3` overlay shows the decoder of each tile. Changing the setting restarts the live pictures at once; a camera that is recording or talking keeps its decoder until its picture next opens, so the recording is not cut. Older builds still read a `config.toml` saved with GPU mode.
+- Android: **Settings > Video decoding** lets you choose **Auto**, **Hardware** or **Software**. If the decoder you chose cannot open, the other kind is used and the line under the choice says why. It also shows the decoder in use, and changing it restarts the picture.
+- iOS: **Settings** shows the video decoder in a read-only row, because iOS picks it itself (VideoToolbox).
+
+## [0.5.27] - 2026-12-09
+
+### Added
+- Explicit **Local mode** (no account, no sync). It is the default and has every feature; the client sends no request to the sync service. **Settings > Accounts & bridges > Peeper account** and the title-bar status now say "Local mode", and **Sign in with Google** is an optional action. A new switch, **Turn off cloud sync completely** (`sync.cloud_off`, off by default, offered only while signed out), hides sign-in, never calls the backend and skips the session restore at start.
+- **Sign out** now asks for confirmation and has a box, **Also forget sync data on this device**, off by default, that deletes the saved device id, keys and pairing entries from this PC.
+
+### Changed
+- The "Sign-in is not available in this version" text in Settings is replaced by "Local mode" with a short hint (`docs/user-guide.md` has a new Local mode section).
+- The sync backend (ADR-0051) now lives in its own `peeper` schema (private helpers in `peeper_private`) instead of `public`, so Peeper can share a Supabase project with another app. The sync client sends the PostgREST profile headers (`Accept-Profile: peeper` on reads, `Content-Profile: peeper` on writes and RPC calls); the sign-in calls carry none. `docs/sync-setup.md` now has a section for shared projects (exposed schemas, providers, redirect allow-list) and warns that Supabase can link a Google sign-in to an existing account with the same verified e-mail, which would make the Peeper token valid for the other app too.
+- The sync backend now caps each account at 32 devices, 32 MiB of stored ciphertext (records, device wraps and the recovery wrap together), 1 MiB of record envelopes per call and 64 MiB per hour. `put_records` checks its input and the projected quota before it writes anything. Anonymous Supabase users are refused. `docs/sync-setup.md` warns that open Google sign-up makes any Google account a user of a shared project.
+
+## [0.5.26] - 2026-12-08
+
+### Fixed
+- Closing the **Accounts & bridges > Manage** window (and any other pop-up window) no longer minimises Peeper: focus now goes straight back to the main window.
+- Clicking a motion toast now opens that event (its recording at the event time, or its picture when the camera has no playback) instead of only switching to the camera. Toasts from before this version still just focus the camera.
+- Opening playback from an event or a notification now starts a few seconds before the event, so the moment itself is not missed.
+- The detection area follows a preset change made in the EZVIZ app within a few seconds (the camera is read every 5 s, and every second while it moves), and a camera that is still turning is not analysed against the old or half-turned view.
+
+## [0.5.25] - 2026-12-08
+
+### Added
+- A zoomed tile now shows when Sharper zoom works: a **Sharp** chip sits under the zoom level. It says **Sharp: decode only** or **Sharp unavailable** when the sharpening shader could not start. Click the chip (or press Enter on it) to turn Sharper zoom off; the focus stays on the zoom level. Turn it on again in **Settings**, or right-click the zoom level for **Reset zoom** and a **Sharper zoom** check item (ADR-0053).
+- Mobile: pinch to zoom the live picture (Android and iOS), drag to move and double-tap to reset. On Android there is a **Sharper zoom** setting (Auto or Off) and a **Sharp** chip while zoomed; Android 13 and later sharpen the zoomed picture. iOS scales the zoomed picture without sharpening, so it has no setting or chip.
+
+### Docs
+- Research note on AI super-resolution for zoom (`docs/research/zoom-upscale.md`). Small GPU models run fast, but they are not sharper than the current Lanczos and CAS path, so they are not shipped.
+
+## [0.5.24] - 2026-12-08
+
+### Added
+- Peeper account sign-in with Google (ADR-0051, Supabase). **Settings > Accounts & bridges > Peeper account** now has a **Sign in with Google** button in builds that have a sync service. Peeper opens your browser, finishes the sign-in on a one-shot `127.0.0.1` page (PKCE, with a state check) and never sees your Google password. The refresh token is kept only in Windows Credential Manager, and **Sign out** deletes it. This version sets up your encryption keys; cameras and settings do not sync yet, and **Sync now** says so. The release build gets the service from the GitHub repository variables `PEEPER_SYNC_URL` and `PEEPER_SYNC_ANON_KEY`; a build without them shows "Sign-in is not available in this version". Setup is in `docs/sync-setup.md`.
+
+## [0.5.23] - 2026-12-08
+
+### Added
+- **PTZ preset List and Table view modes:** Both the tile **Presets** picker and the **Preset schedule** picker now offer a three-way view toggle (**Preset cards**, **Preset list**, **Preset table**) in the picker header, saved in `config.toml` as `[ui] preset_view_mode = "cards" | "list" | "table"` (default `"cards"`, keeping existing thumbnail cards unchanged). **List** shows compact rows with position number, ellipsized name (full tooltip on hover), explicit **Go to position** / **Select position** button, and inline rename/delete. **Table** uses AccessKit grid semantics (`Grid` / `Row` / `ColumnHeader` / `GridCell`) with five columns (**#**, **Name**, **Source** showing Camera, Cloud for names read from a cloud account (EZVIZ), Peeper, or Default, **Schedule** showing active/paused run times, and **Actions**), scrolling horizontally in narrow popups. All modes strip invisible/control characters from untrusted preset names, support `Arrow` / `Home` / `End` navigation plus `Enter` to move, and block continuous keyboard panning while the picker is open.
+
+### Changed
+- **2D area sketch map always reachable:** The **Area map** button in the camera sidebar is now always visible even when no areas exist yet (alongside **Settings > Areas > Open 2D map**). Opening the map with zero areas shows a calm empty state explaining areas with **Create area** (and **Add camera** when no cameras exist) plus any local ADR-0060 suggested areas above to explicitly **Accept** or **Ignore** (never applied silently), and closing the map returns keyboard focus to the sidebar button.
+
+## [0.5.22] - 2026-12-08
+
+### Added
+- EZVIZ preset names (ADR-0059 addendum): a LAN EZVIZ camera that is also in an added EZVIZ account shows the preset names set in the EZVIZ app, in the **Presets** panel, the preset schedule picker and the MCP preset list. Peeper only reads the cloud preset list, caches it for 10 minutes (also after an error) and does not ask when every position already has a name. A name the camera reports still wins, and a name saved in Peeper is used when the EZVIZ app has none. Renaming, moving to and removing presets through the EZVIZ cloud stay switched off.
+
+## [0.5.21] - 2026-12-08
+
+### Added
+- **About Peeper** now includes a **Copy version info** button (copies app version, OS/architecture, and build profile with no personal data or file paths for bug reports) and standard open-source links (**Repository**, **Documentation**, **Release notes**, **Report a bug**, **Request a feature**, **Security policy**, **Privacy**, **Licence**, and **Third-party licences**), centralized in `links.rs` and opened through an HTTPS-only guard.
+- Added GitHub issue templates (`.github/ISSUE_TEMPLATE/bug_report.yml`, `feature_request.yml`, and `config.yml` contact links for private security advisories, documentation, privacy policy, and releases).
+
+### Changed
+- Redesigned the **About Peeper** dialog with Hearth link cards, full keyboard navigation and AccessKit `Link` roles, dark/light/accent support, and removed personal email links from the About screen.
+
+## [0.5.20] - 2026-12-08
+
+### Security
+
+- The release signing key is in place (key id `910C6AE224B78FD9`, ADR-0057). From this version on,
+  Peeper installs an update only when its minisign signature verifies with that key. The public key
+  is printed in `SECURITY.md` under "Verify a release".
+
+## [0.5.19] - 2026-12-08
+
+### Added
+- Automatic end-to-end keys for the Peeper account (ADR-0051 update, owner decision Q-11 = A). There is no passphrase: each device keeps its key in the system secret store, a new PC is approved from a device you already use by comparing a short code, and a one-time recovery code (shown once, confirmed with **I saved it**) unlocks a PC when no other device is left. **Settings > Accounts & bridges > Peeper account** lists the devices that sync, with **Approve**, **Deny**, **Remove** and **New recovery code**; removing a device changes the key. Camera passwords, verification codes and cloud sign-ins are not synced and are entered again on each device. The new `camdeck-sync` crate holds the encryption (XChaCha20-Poly1305, X25519, Argon2id). Sync is still not connected: release builds keep sign-in switched off and send nothing until a backend is approved.
+
+### Changed
+- The title-bar sync status has a different icon shape per state, so it does not rely on colour, and screen readers hear a failed sign-in or key action at once.
+- The in-memory sync service used by tests is no longer compiled into release builds.
+
+## [0.5.18] - 2026-12-08
+
+### Added
+
+- 2D area sketch map (ADR-0060 addendum): reachable from the **Area map** button at the top of the sidebar areas section and from **Settings > Areas > Open 2D map**. Shows areas as labelled rounded regions with cameras auto-placed deterministically inside their area and unassigned cameras in a bottom strip. Drag cameras between areas or positions, drag or resize areas, rename areas inline (`Edit`, double-click, or `F2`), click or press `Enter` on a camera to open it, or click **Auto-arrange** to reset saved positions. Full keyboard path (`Arrow` keys to move, `Shift+Arrows` to resize areas, `Enter` to open, `F2` to rename, `Esc` to cancel/close), AccessKit labels and polite live announcements, dark/light/accent support, and zero idle repaints.
+- Multi-signal local area suggestions (ADR-0060 addendum): extends area auto-grouping beyond camera names to also group unassigned cameras by saved legacy group, shared private local subnet (`Local network`, never exposing IP addresses), or shared cloud account (`<Provider> home` for single-account bridges, or separate `<Provider> account N` groups when a bridge has multiple accounts, never exposing emails or raw account IDs). Suggestions are computed locally with no cloud calls or image comparison, show why each group was suggested, and are never applied until you click **Accept**.
+- Config schema version 2 (`config.toml` and `layout.toml`): migrates v1 files losslessly to v2 and persists 2D area regions (`areas[*].map_rect`) and camera positions (`map_cameras`) with lenient loading for malformed entries. Older Peeper builds opening a v2 file load known fields best-effort and open the file read-only without overwriting it.
+
+### Fixed
+
+- **Settings > Areas**: cleared unconsumed one-shot focus targets after each frame and pruned stale inline state before handling `Esc` so deleted or hidden controls can never steal focus later. Added kittest and AccessKit coverage for `Shift+F10` sidebar **Move to area** menus (List and Card views) and focus restoration when ignoring suggestions.
+
+## [0.5.17] - 2026-12-08
+
+### Security
+- Updates are verified with a minisign signature before they are installed (SEC-04, ADR-0057). Peeper checks the installer against a public key built into the app, requires the signature to name that exact file, and refuses (and deletes) an installer whose signature is missing, malformed, from another key or for another file; the SHA-256 stays as a second check. The update dialog says why and links to the release page. Releases now ship a `<file>.minisig` next to every file, signed in CI with the owner's key, and `scripts/release.ps1` requires one. A build with no key set installs no updates. Check a download by hand with `minisign -Vm <file> -P <key>` (`SECURITY.md`, "Verify a release"). Live once the owner's key is in place.
+
 ## [0.5.16] - 2026-12-08
 
 ### Fixed

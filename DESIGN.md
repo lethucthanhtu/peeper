@@ -151,6 +151,13 @@ outer radius minus the inset.
     still zoom. The focus view's hover bar leaves out the speaker and preset schedule pins, which
     its tool bar already has.
   - Focus and selection rings are drawn inside the tile.
+  - Zoom pill and Sharp chip: a zoomed tile shows its zoom level (for example 2.0x) on a scrim
+    pill at the top right. Click the pill to reset the zoom; right-click it for **Reset zoom** and
+    a **Sharper zoom** check item. With Sharper zoom on Auto a 20 px `scrim-soft` chip sits
+    `space::XS` under the pill, right-aligned to it: a 6 px dot (`accent` while sharpening,
+    `warning` on a fallback) and a caption word ("Sharp", "Sharp: decode only" or "Sharp
+    unavailable"). The chip is a button; a click turns Sharper zoom off. The tile's name keeps
+    clear of the pill and the chip.
 - **Rail provider button:** one 44 px button per camera source (LAN / ONVIF, then each enabled
   bridge), under **All cameras**. A 26 px mark on a `bg-hover` square holds a video icon or the
   bridge's first letter. A status badge sits on the mark's bottom-right corner on a 6 px rail
@@ -177,6 +184,9 @@ outer radius minus the inset.
   - Warnings and errors stay until dismissed and carry a 4 px strip.
 - **Settings:** 16 px radius cards, label on the left and control on the right, divided rows,
   40×22 toggles.
+  - **Decoding:** a segmented `Auto | GPU | CPU`, a GPU picker row only with two or more GPUs and
+    not in CPU mode, and a small muted status line under it ("Now: GPU (...) on all 4 cameras").
+    The line turns `warning` only when GPU was chosen and a camera fell back, and says why.
 - **Remap:** keycaps (`kbd_cap`) are display only. A shortcut row swaps its keycaps for a dashed
   accent capture cell ("Press a key...") while it listens. A key already in use opens an inline
   conflict row: a warning glyph, colour and word, what the other action becomes, a Primary "Use
@@ -184,6 +194,13 @@ outer radius minus the inset.
   Gamepad binding still swaps actions, so no button ever has two.
 - **Dialog:** one Primary, on the right in the sticky footer. Enter runs it and Esc closes the
   dialog.
+- **Preset picker views:** both the tile **Presets** popup and the **Preset schedule** row picker
+  share the 26 px `view-toggle` header pattern to switch between **Preset cards** (default),
+  **Preset list**, and **Preset table** (with horizontal scroll in narrow popups and AccessKit grid
+  semantics). See [ui-dna.md §3.11](docs/design/ui-dna.md#311-ptz-preset-picker-views-uiptzrs-uipreset_schedulers-adr-0056--adr-0059).
+- **2D area sketch map:** always reachable from the sidebar **Area map** button and **Settings >
+  Areas**, with a calm zero-area empty state before any areas exist. See
+  [ui-dna.md §3.10](docs/design/ui-dna.md#310-2d-area-sketch-map-uimap2drs-adr-0060-addendum).
 
 **The Focus Rule.** Every focusable widget shows a 2 px accent ring inside its own shape, and Tab
 order follows the visual order.

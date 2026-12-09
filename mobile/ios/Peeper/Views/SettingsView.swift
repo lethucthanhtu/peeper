@@ -1,8 +1,8 @@
 import PeeperKit
 import SwiftUI
 
-/// Settings: cloud accounts (with a confirmation before removal), add an account, versions,
-/// licences and the sideload note.
+/// Settings: cloud accounts (with a confirmation before removal), add an account, the read-only
+/// decoder row, versions, licences and the sideload note.
 struct SettingsView: View {
     @EnvironmentObject private var store: EngineStore
     @State private var adding = false
@@ -30,6 +30,12 @@ struct SettingsView: View {
                         }
                     }
                     Button(L10n.text("action.add")) { adding = true }
+                }
+                // Read-only: AVSampleBufferDisplayLayer decodes through VideoToolbox and iOS picks
+                // the decoder itself, so there is no software choice to offer.
+                Section(header: Text(L10n.text("settings.decoding")),
+                        footer: Text(L10n.text("settings.decoding.footer"))) {
+                    LabeledContent(L10n.text("settings.decoding.label"), value: L10n.text("settings.decoding.value"))
                 }
                 Section(header: Text(L10n.text("settings.about"))) {
                     LabeledContent(L10n.text("settings.version"), value: appVersion)

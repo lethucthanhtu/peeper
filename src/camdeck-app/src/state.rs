@@ -9,14 +9,16 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use camdeck_config::areas::{
-    Area, AreaSuggestion, CameraNameInput, clean_area_name, sanitize_areas, suggest_areas,
+    Area, AreaLayoutInput, AreaSuggestion, CameraSignalInput, MapPoint, MapRect, ResolvedMapLayout,
+    clean_area_name, compute_map_layout, private_subnet_key, sanitize_areas,
+    suggest_areas_from_signals,
 };
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
     DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, ListMode, McpConfirmation,
-    NotificationConfig, PopupRect, PresetArea, ScheduleTime, SharperZoom, ShortcutsConfig,
-    ThemePref, UpdatesConfig,
+    NotificationConfig, PopupRect, PresetArea, PresetViewMode, ScheduleTime, SharperZoom,
+    ShortcutsConfig, ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
@@ -27,7 +29,7 @@ use camdeck_core::caps::{
 use camdeck_core::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::secret::SecretString;
 use camdeck_core::traits::{AlarmEvent, Image, Preset, PtzVelocity};
-use camdeck_media::path::TileView;
+use camdeck_media::path::{GpuAdapter, TileView};
 use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
 
@@ -37,7 +39,9 @@ use crate::detection_area::{AreaMsg, AreaOut};
 use crate::maintenance::{MaintMsg, MaintOut};
 
 use crate::quick::{QuickMsg, QuickOut};
-use crate::sync_flow::{Account, Preview, SyncError, SyncFlow, SyncReport};
+use crate::sync_flow::{
+    Account, KeyAction, KeyDone, KeyOutcome, KeyView, Preview, SyncError, SyncFlow, SyncReport,
+};
 use crate::update::{CheckOutcome, Release, UpdateError};
 
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
@@ -274,7 +278,11 @@ pub struct SettingsView {
     pub start_minimized: bool,
     /// Camera sidebar display mode: rows or cards with a preview (ADR-0058).
     pub list_mode: ListMode,
+    /// PTZ preset picker display mode: thumbnail cards, compact list, or table.
+    pub preset_view_mode: PresetViewMode,
     pub decode: DecodeMode,
+    /// The GPU that decodes (`GpuAdapter::id`); `None` is the system default. Used by Auto and GPU.
+    pub decode_adapter: Option<String>,
     /// Mute the talking tile's live audio while talk is on (half duplex, ADR-0054).
     pub mute_live_while_talking: bool,
     /// Sharper digital zoom (ADR-0053).
@@ -303,6 +311,9 @@ pub struct SettingsView {
     pub mcp_confirmation: McpConfirmation,
     /// The HTTP port; `0` until agents are first allowed, then kept (never changed silently).
     pub mcp_http_port: u16,
+    /// "Turn off cloud sync completely": the client never calls the sync backend and the account
+    /// UI is hidden (local mode). Offered only while signed out.
+    pub cloud_off: bool,
     /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved
     /// to config.toml.
     pub run_on_startup: bool,
@@ -321,6 +332,8 @@ pub struct SettingsView {
     pub preset_schedules: BTreeMap<String, CameraPresetSchedule>,
     /// User-defined camera areas (ADR-0060). Each physical camera belongs to at most one area.
     pub areas: Vec<Area>,
+    /// Saved 2D sketch map marker positions (`device_id` -> logical map point, ADR-0060 addendum).
+    pub map_cameras: BTreeMap<String, MapPoint>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
     /// `DataDir::detect_gpu_marker()`: the GPU crash marker of the detection worker.
@@ -567,19 +580,44 @@ pub enum Msg {
         available: bool,
         account: Option<Account>,
     },
-    /// The user submitted the sign-in form. The password is not kept in the state.
-    SyncSignIn {
-        email: String,
-        password: SecretString,
-    },
+    /// "Sign in with Google": opens the browser and waits for the user there.
+    SyncSignIn,
+    /// "Cancel" while the browser sign-in runs.
+    SyncCancelSignIn,
     /// Sign-in finished: the account and what the first sync will bring down.
     SyncSignedIn(Result<(Account, Preview), SyncError>),
     /// "Sync now" or "Try again".
     SyncNow,
     /// A sync finished.
     SyncFinished(Result<SyncReport, SyncError>),
-    /// The user signed out. Local cameras and settings stay as they are.
-    SyncSignOut,
+    /// The key step finished (ADR-0051): ready, a new recovery code to show once, or a code to
+    /// approve on another device.
+    SyncKeysReady(Result<KeyOutcome, SyncError>),
+    /// "I saved my recovery code". The code is dropped from memory.
+    SyncRecoverySaved,
+    /// "Check again" while this PC waits to be approved.
+    SyncCheckApproval,
+    /// The user approved, denied or removed a device, regenerated the recovery code, or entered
+    /// it.
+    SyncKeyAction(KeyAction),
+    /// A [`Msg::SyncKeyAction`] finished.
+    SyncKeyDone(Result<KeyDone, SyncError>),
+    /// The device list arrived.
+    SyncKeyView(Result<KeyView, SyncError>),
+    /// The user dismissed the "devices changed" notice.
+    SyncDeviceNoticeSeen,
+    /// "Check again" on a new device's request: fetch the device list again, so the code shows
+    /// once that device has shown it.
+    SyncRefreshDevices,
+    /// The user signed out. Local cameras and settings stay as they are. With `forget_data` this
+    /// PC's sync keys, device id and device secret are deleted too. Without an account (signed
+    /// out, or cloud sync turned off) only `forget_data` does anything: the local cleanup, which
+    /// sends no request.
+    SyncSignOut {
+        forget_data: bool,
+    },
+    /// The "Turn off cloud sync completely" switch (local mode). Refused while signed in.
+    SetCloudOff(bool),
     /// The user pressed "Check for updates".
     CheckForUpdates,
     /// The update ticker (at start and every 30 minutes) with the current unix time: runs the
@@ -621,6 +659,10 @@ pub enum Msg {
     SetAccent(AccentPref),
     /// Camera sidebar display mode, from the two toggles in the list header (ADR-0058).
     SetListMode(ListMode),
+    /// PTZ preset picker display mode, shared between the tile picker and schedule picker.
+    SetPresetViewMode(PresetViewMode),
+    /// Records which preset IDs of a LAN device borrowed their name from a cloud twin (ADR-0059).
+    PresetCloudNames(DeviceId, HashSet<PresetId>),
     SetSystemTitleBar(bool),
     SetPopupsOnTop(bool),
     SetCloseToTray(bool),
@@ -639,6 +681,10 @@ pub enum Msg {
     /// Replace the HTTP token; the old one stops working at once.
     McpHttpRegenerate,
     SetDecodeMode(DecodeMode),
+    /// Settings > Advanced > Decoding > GPU: `None` is the system default adapter.
+    SetDecodeAdapter(Option<String>),
+    /// The hardware GPUs found by the one-off DXGI enumeration at startup.
+    GpuAdaptersFound(Vec<GpuAdapter>),
     /// Mute the talking tile's live audio while talk is on (ADR-0054).
     SetMuteLiveWhileTalking(bool),
     /// Settings > Advanced > Sharper zoom (ADR-0053).
@@ -796,6 +842,8 @@ pub enum Msg {
     AlarmThumbTaken(DeviceId, AlarmId),
     NotificationClick(DeviceId, AlarmId),
     ToastActivated(DeviceId),
+    /// A per-event toast was clicked: restore the window and open that event.
+    ToastEventActivated(DeviceId, AlarmId),
     SetNotificationConfig(NotificationConfig),
     SetGamepadConfig(GamepadConfig),
     /// The keyboard shortcut overrides changed (Settings > Shortcuts).
@@ -874,11 +922,38 @@ pub enum Msg {
         camera: DeviceId,
         delta: isize,
     },
-    /// Accepts a name-based area suggestion: creates the area and assigns its canonical cameras.
+    /// Accepts an area suggestion: creates the area and assigns its canonical cameras.
     AcceptAreaSuggestion {
         name: String,
         cameras: Vec<DeviceId>,
     },
+    /// Opens the 2D area sketch map in the central pane (ADR-0060 addendum).
+    OpenMap,
+    /// Closes the 2D area sketch map and returns to the camera grid.
+    CloseMap,
+    /// Toggles the 2D area sketch map view.
+    ToggleMap,
+    /// Moves an area's 2D sketch map region and shifts its member cameras' saved markers in lockstep.
+    MoveArea {
+        id: String,
+        rect: MapRect,
+    },
+    /// Resizes an area's 2D sketch map region and clamps its member cameras' saved markers inside it.
+    ResizeArea {
+        id: String,
+        rect: MapRect,
+    },
+    /// Moves a camera marker on the 2D sketch map and updates its area membership (`Some` or unassigned).
+    MoveCameraOnMap {
+        camera: DeviceId,
+        pos: MapPoint,
+        area_id: Option<String>,
+    },
+    /// Clears custom 2D map positions so all areas and cameras return to deterministic auto-layout.
+    ResetMapLayout,
+    /// Opens a camera from the 2D sketch map: closes the map, places the camera if unplaced,
+    /// switches to its page, and focuses it in fullscreen view.
+    OpenCameraFromMap(DeviceId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -893,19 +968,35 @@ pub enum PtzObservation {
 pub enum Effect {
     /// Asks the sync service for a left-over session; answers with [`Msg::SyncRestored`].
     SyncRestore,
-    /// Signs in, unlocks and previews; answers with [`Msg::SyncSignedIn`].
-    SyncSignIn {
-        email: String,
-        password: SecretString,
-    },
+    /// Signs in through the browser and previews; answers with [`Msg::SyncSignedIn`].
+    SyncSignIn,
+    /// Stops the running browser sign-in, which then answers with `Cancelled`.
+    SyncCancelSignIn,
+    /// Makes the account key usable on this PC; answers with [`Msg::SyncKeysReady`].
+    SyncKeys(Account),
     /// Syncs the account; answers with [`Msg::SyncFinished`].
     SyncRun(Account),
-    /// Forgets the session.
-    SyncSignOut,
+    /// Fetches the device list; answers with [`Msg::SyncKeyView`].
+    SyncKeyView(Account),
+    /// Runs a key action; answers with [`Msg::SyncKeyDone`].
+    SyncKeyAction(Account, KeyAction),
+    /// Forgets the session and this PC's copy of the keys; with `forget_data` also the device id
+    /// and the device secret, so nothing of the account stays on this PC.
+    SyncSignOut {
+        forget_data: bool,
+    },
+    /// Deletes this PC's sync keys, device id and device secret without an account. Sends no
+    /// request, so it also runs while cloud sync is turned off.
+    SyncForgetLocal,
     SaveConfig,
     SaveLayout,
     WriteImportDone(ImportDone),
     StartTile(DeviceId),
+    /// The decode mode or adapter changed: recreate the GPU device when the adapter changed and
+    /// reopen the running tiles so the choice takes effect now. A tile that is recording or
+    /// talking is skipped and keeps its old decoder until it stops or reopens; a session-typed
+    /// password survives the reopen.
+    ApplyDecoder,
     StopTile(DeviceId),
     /// Fetch the PTZ presets of a device that just went live.
     FetchPresets(DeviceId),
@@ -1046,6 +1137,8 @@ pub enum Effect {
         time_label: String,
         picture_path: Option<PathBuf>,
         device_id: DeviceId,
+        /// The alarm the toast is about; a click opens that event. None for non-event toasts.
+        alarm_id: Option<AlarmId>,
     },
     /// Fetches an alarm's picture, decodes and saves it under the toast image cache, then
     /// shows the toast with that file as its image (or without one, if the fetch fails).
@@ -1077,6 +1170,9 @@ pub enum Effect {
     /// `i64` is the alarm's unix timestamp.
     OpenPlaybackAt(DeviceId, AlarmId, i64),
     FocusCamera(DeviceId),
+    /// Opens an event the way a click on its notification card does (playback at its time,
+    /// else its picture, else the camera). Resolved in composition, which knows capabilities.
+    OpenEvent(DeviceId, AlarmId),
 }
 
 /// Where the update check stands.
@@ -1109,6 +1205,9 @@ pub struct DetectView {
     pub area: Option<std::sync::Arc<DetectionArea>>,
     /// Counts the camera's moves; a change starts a settle time without detection.
     pub moves: u64,
+    /// Peeper sent the camera to a preset and has not seen it arrive: detection waits, so the
+    /// new preset's area is never applied to a picture that is still swinging.
+    pub travelling: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1124,18 +1223,25 @@ pub struct AppState {
     pub fullscreen: Option<usize>,
     pub banners: Vec<Banner>,
     pub tiles: HashMap<DeviceId, TileView>,
+    /// Hardware GPUs found at startup (empty until [`Msg::GpuAdaptersFound`] arrives, and on
+    /// machines without one). The Settings picker shows when there are two or more.
+    pub gpu_adapters: Vec<GpuAdapter>,
     pub dialogs: Dialogs,
     pub settings: SettingsView,
     /// Last stream sent per device, so `StreamChosen` switches only on change.
     pub chosen: HashMap<DeviceId, StreamId>,
     /// PTZ presets per device, fetched when its tile goes live.
     pub presets: HashMap<DeviceId, Vec<Preset>>,
+    /// Preset IDs per LAN device whose names were borrowed from a linked cloud twin (ADR-0059).
+    pub cloud_named_presets: HashMap<DeviceId, HashSet<PresetId>>,
     /// Decoded preset preview thumbnails keyed by `(device, preset)` with a monotonic revision
     /// so the UI texture cache uploads refreshed frames cleanly (ADR-0056).
     pub preset_thumbs: HashMap<(DeviceId, PresetId), (u64, ThumbPixels)>,
     preset_thumb_rev: u64,
     /// Active playback view, if open.
     pub playback: Option<PlaybackState>,
+    /// Whether the 2D area sketch map is open in the central pane (ADR-0060 addendum).
+    pub map_open: bool,
     /// When each running recording started.
     pub recordings: HashMap<DeviceId, Instant>,
     pub audio: AudioState,
@@ -1180,6 +1286,9 @@ pub struct AppState {
     /// Cameras whose position is being polled: only there can a preset cleared by a scene jump
     /// be found again.
     pub(crate) ptz_observing: HashSet<DeviceId>,
+    /// Cameras sent to a preset by Peeper that have not been seen there yet (only cameras whose
+    /// position is polled, so the arrival can be seen); see [`DetectView::travelling`].
+    travelling: HashSet<DeviceId>,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -1237,6 +1346,7 @@ impl AppState {
             fullscreen: None,
             banners: Vec::new(),
             tiles: HashMap::new(),
+            gpu_adapters: Vec::new(),
             dialogs: Dialogs::default(),
             settings: SettingsView {
                 language: config.ui.language,
@@ -1247,7 +1357,9 @@ impl AppState {
                 close_to_tray: config.ui.close_to_tray,
                 start_minimized: config.ui.start_minimized,
                 list_mode: config.ui.list_mode,
+                preset_view_mode: config.ui.preset_view_mode,
                 decode: config.media.decode,
+                decode_adapter: config.media.decode_adapter.clone(),
                 mute_live_while_talking: config.media.mute_live_while_talking,
                 sharper_zoom: config.media.sharper_zoom,
                 snapshot_dir: config.snapshots.dir.clone(),
@@ -1264,6 +1376,7 @@ impl AppState {
                 mcp_control: config.mcp.control && mcp_allow_after_migration(&config.mcp),
                 mcp_confirmation: config.mcp.confirmation,
                 mcp_http_port: config.mcp.http_port,
+                cloud_off: config.sync.cloud_off,
                 run_on_startup: false,
                 detection: config.detection.clone(),
                 bridges: config.bridges.clone(),
@@ -1273,11 +1386,17 @@ impl AppState {
                 live_quality: config.live_quality.clone(),
                 preset_schedules: config.preset_schedules.clone(),
                 areas: sanitize_areas(config.areas.clone()),
+                map_cameras: config
+                    .map_cameras
+                    .iter()
+                    .filter_map(|(k, v)| v.sanitize().map(|p| (k.clone(), p)))
+                    .collect(),
                 snapshots_default: dir.snapshots_default(),
                 detect_gpu_marker: dir.detect_gpu_marker(),
             },
             chosen: HashMap::new(),
             presets: HashMap::new(),
+            cloud_named_presets: HashMap::new(),
             preset_thumbs: HashMap::new(),
             preset_thumb_rev: 0,
             active_preset: HashMap::new(),
@@ -1285,7 +1404,9 @@ impl AppState {
             ptz_activity: HashMap::new(),
             pending_scheduled: HashMap::new(),
             ptz_observing: HashSet::new(),
+            travelling: HashSet::new(),
             playback: None,
+            map_open: false,
             recordings: HashMap::new(),
             audio: AudioState::default(),
             talk: crate::talk::TalkState::default(),
@@ -1354,11 +1475,13 @@ impl AppState {
         c.ui.theme = self.settings.theme;
         c.ui.accent = self.settings.accent;
         c.ui.list_mode = self.settings.list_mode;
+        c.ui.preset_view_mode = self.settings.preset_view_mode;
         c.ui.system_title_bar = self.settings.system_title_bar;
         c.ui.popups_on_top = self.settings.popups_on_top;
         c.ui.close_to_tray = self.settings.close_to_tray;
         c.ui.start_minimized = self.settings.start_minimized;
         c.media.decode = self.settings.decode;
+        c.media.decode_adapter = self.settings.decode_adapter.clone();
         c.media.mute_live_while_talking = self.settings.mute_live_while_talking;
         c.media.sharper_zoom = self.settings.sharper_zoom;
         c.snapshots.dir = self.settings.snapshot_dir.clone();
@@ -1375,6 +1498,7 @@ impl AppState {
         // `http` now records that access was granted knowing it opens a port (ADR-0047).
         c.mcp.http = self.settings.mcp_allow;
         c.mcp.http_port = self.settings.mcp_http_port;
+        c.sync.cloud_off = self.settings.cloud_off;
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.preset_areas = self.settings.preset_areas.clone();
@@ -1382,6 +1506,7 @@ impl AppState {
         c.live_quality = self.settings.live_quality.clone();
         c.preset_schedules = self.settings.preset_schedules.clone();
         c.areas = self.settings.areas.clone();
+        c.map_cameras = self.settings.map_cameras.clone();
         c
     }
 
@@ -1396,6 +1521,14 @@ impl AppState {
 
     pub fn preset_names_for(&self, id: &DeviceId) -> Option<&BTreeMap<String, String>> {
         self.settings.preset_names.get(id.as_str())
+    }
+
+    /// Whether `preset`'s current display name on LAN device `id` was borrowed from its EZVIZ
+    /// cloud twin (ADR-0059 addendum).
+    pub fn is_cloud_named_preset(&self, id: &DeviceId, preset: &PresetId) -> bool {
+        self.cloud_named_presets
+            .get(id)
+            .is_some_and(|set| set.contains(preset))
     }
 
     /// Keeps decoded preview pixels in memory, newest revision wins; the oldest pictures go first
@@ -1452,14 +1585,29 @@ impl AppState {
                 .and_then(|p| self.preset_area(id, p))
                 .map(std::sync::Arc::new)
         };
+        let travelling = self.travelling.contains(id)
+            && self
+                .ptz_activity
+                .get(id)
+                .is_some_and(|at| at.elapsed() < OWN_MOVE_WINDOW);
         DetectView {
             area,
             moves: self.ptz_moves.get(id).copied().unwrap_or(0),
+            travelling,
         }
+    }
+
+    /// Whether the observer can confirm an arrival at `preset`: its position is stored. Without
+    /// one the observer never reports the preset, so waiting for it would stall detection.
+    fn observable_preset(&self, id: &DeviceId, preset: &PresetId) -> bool {
+        self.presets
+            .get(id)
+            .is_some_and(|l| l.iter().any(|p| &p.id == preset && p.position.is_some()))
     }
 
     /// Records that camera `id` moved, to `preset` or (with `None`) somewhere unknown.
     fn note_move(&mut self, id: &DeviceId, preset: Option<PresetId>) {
+        self.travelling.remove(id);
         *self.ptz_moves.entry(id.clone()).or_default() += 1;
         match preset {
             Some(p) => {
@@ -1645,17 +1793,122 @@ impl AppState {
             .collect()
     }
 
-    /// Pure camera-name area suggestions for currently unassigned canonical cameras.
+    /// Multi-signal local area suggestions for currently unassigned canonical cameras
+    /// (legacy saved groups, shared camera names, private LAN subnet, shared cloud account).
+    /// Pure local heuristics: no cloud calls, no image comparison, never applied silently.
     pub fn area_suggestions(&self) -> Vec<AreaSuggestion> {
         let unassigned = self.unassigned_cameras();
-        let inputs: Vec<CameraNameInput> = unassigned
+        let inputs: Vec<CameraSignalInput> = unassigned
             .into_iter()
             .map(|id| {
+                let (_, members) = self.area_group(&id);
                 let name = self.display_name(&id);
-                CameraNameInput { id, name }
+                let legacy_group = members
+                    .iter()
+                    .find_map(|m| self.group(m).map(ToOwned::to_owned));
+                let network_key = members.iter().find_map(|m| {
+                    let cam = self.camera(m)?;
+                    if cam.id.is_bridge() {
+                        return None;
+                    }
+                    private_subnet_key(&cam.host)
+                });
+                let (account_key, account_label) = members
+                    .iter()
+                    .find_map(|m| {
+                        let cam = self.camera(m)?;
+                        if !cam.id.is_bridge() {
+                            return None;
+                        }
+                        let provider = cam.provider.as_str();
+                        let bridge = self.settings.bridges.get(provider)?;
+                        let prov_label = bridge_display_label(provider);
+                        match bridge.accounts.as_slice() {
+                            [] => None,
+                            [only] => Some((
+                                Some(format!("{provider}:{}", only.account_id)),
+                                Some(format!("{prov_label} home")),
+                            )),
+                            many => {
+                                let dev_ref =
+                                    format!("device-key/{}", cam.id.as_str().replace(':', "/"));
+                                let mut matches = many.iter().enumerate().filter(|(_, acc)| {
+                                    acc.credential_refs.iter().any(|r| r == &dev_ref)
+                                        || cam
+                                            .username
+                                            .as_deref()
+                                            .is_some_and(|u| u == acc.account_id)
+                                });
+                                let (idx, acc) = matches.next()?;
+                                if matches.next().is_some() {
+                                    return None;
+                                }
+                                Some((
+                                    Some(format!("{provider}:{}", acc.account_id)),
+                                    Some(format!("{prov_label} account {}", idx + 1)),
+                                ))
+                            }
+                        }
+                    })
+                    .unwrap_or((None, None));
+                CameraSignalInput {
+                    id,
+                    name,
+                    legacy_group,
+                    network_key,
+                    account_key,
+                    account_label,
+                }
             })
             .collect();
-        suggest_areas(&inputs, &self.settings.areas)
+        suggest_areas_from_signals(&inputs, &self.settings.areas)
+    }
+
+    /// Computes the deterministic 2D sketch map layout for all current areas and canonical cameras,
+    /// respecting saved area rectangles and camera marker positions (including across linked twins).
+    pub fn map_layout(&self) -> ResolvedMapLayout {
+        let summaries = self.area_groups();
+        let unassigned = self.unassigned_cameras();
+        let mut canonical_saved: BTreeMap<String, MapPoint> = BTreeMap::new();
+        for canon in self.canonical_cameras() {
+            let (_, members) = self.area_group(&canon);
+            let pos = self
+                .settings
+                .map_cameras
+                .get(canon.as_str())
+                .copied()
+                .or_else(|| {
+                    members
+                        .iter()
+                        .find_map(|m| self.settings.map_cameras.get(m.as_str()).copied())
+                });
+            if let Some(p) = pos.and_then(MapPoint::sanitize) {
+                canonical_saved.insert(canon.as_str().to_owned(), p);
+            }
+        }
+        let inputs: Vec<AreaLayoutInput<'_>> = summaries
+            .iter()
+            .map(|s| {
+                let saved_rect = self
+                    .settings
+                    .areas
+                    .iter()
+                    .find(|a| a.id == s.id)
+                    .and_then(|a| a.map_rect);
+                AreaLayoutInput {
+                    id: s.id.as_str(),
+                    cameras: s.cameras.as_slice(),
+                    saved_rect,
+                }
+            })
+            .collect();
+        compute_map_layout(&inputs, &unassigned, &canonical_saved)
+    }
+
+    /// Whether any area or camera has a custom saved 2D map position.
+    pub fn has_custom_map_positions(&self) -> bool {
+        self.settings.areas.iter().any(|a| a.map_rect.is_some())
+            || !self.settings.map_cameras.is_empty()
     }
 
     /// The schedule of one physical camera group. The canonical device's saved schedule comes
@@ -2078,7 +2331,7 @@ fn autoplay_alarm(state: &mut AppState) -> Vec<Effect> {
     }
     let Some((from_unix, to_unix)) = pb
         .alarm_unix
-        .and_then(|t| crate::ui::playback::target_at_time(&pb.segments, t))
+        .and_then(|t| crate::ui::playback::event_target(&pb.segments, t))
     else {
         return Vec::new();
     };
@@ -2227,6 +2480,7 @@ fn receive_alarm(
             time_label,
             picture_path: None,
             device_id: alarm.device_id,
+            alarm_id: Some(alarm.id),
         }]
     }
 }
@@ -2239,6 +2493,24 @@ fn receive_alarm(
 /// never shows on while nothing listens, and turning it on again picks a port.
 fn mcp_allow_after_migration(mcp: &camdeck_config::model::McpConfig) -> bool {
     mcp.allow && mcp.http && mcp.http_port != 0
+}
+
+/// The step after the sync flow handed back `account`: the keys first when they are not usable
+/// yet on this PC, else the sync itself.
+fn sync_next(sync: &SyncFlow, account: Option<Account>) -> Vec<Effect> {
+    match account {
+        Some(a) if sync.needs_keys() => vec![Effect::SyncKeys(a)],
+        Some(a) => vec![Effect::SyncRun(a)],
+        None => Vec::new(),
+    }
+}
+
+/// Fetches the device list again when the keys are usable here.
+fn refresh_key_view(sync: &SyncFlow) -> Vec<Effect> {
+    match &sync.account {
+        Some(a) if !sync.needs_keys() => vec![Effect::SyncKeyView(a.clone())],
+        _ => Vec::new(),
+    }
 }
 
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
@@ -2272,6 +2544,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             *slot = cam.into();
             state.chosen.remove(&id);
             state.presets.remove(&id);
+            state.cloud_named_presets.remove(&id);
             state.preset_thumbs.retain(|(d, _), _| d != &id);
             state.talk.forget(&id);
             state.quick.forget(&id);
@@ -2342,6 +2615,15 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     area.cameras.retain(|d| d != &id);
                 }
             }
+            if let Some(saved_pos) = state.settings.map_cameras.remove(id.as_str())
+                && let Some(ref rep) = area_replacement
+            {
+                state
+                    .settings
+                    .map_cameras
+                    .entry(rep.as_str().to_owned())
+                    .or_insert(saved_pos);
+            }
             for slot in state.layout.pages.iter_mut().flatten() {
                 if slot.as_ref() == Some(&id) {
                     *slot = None;
@@ -2356,6 +2638,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.tiles.remove(&id);
             state.chosen.remove(&id);
             state.presets.remove(&id);
+            state.cloud_named_presets.remove(&id);
             state.preset_thumbs.retain(|(d, _), _| d != &id);
             state.settings.preset_names.remove(id.as_str());
             state.settings.preset_areas.remove(id.as_str());
@@ -2366,6 +2649,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.ptz_activity.remove(&id);
             state.pending_scheduled.remove(&id);
             state.ptz_observing.remove(&id);
+            state.travelling.remove(&id);
             state.settings.live_quality.remove(id.as_str());
             state.settings.preset_schedules.remove(id.as_str());
             state.preset_scheduler.forget(&id);
@@ -2559,6 +2843,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             match &cmd {
                 PtzCmd::Goto(p) => {
                     state.note_move(&id, Some(p.clone()));
+                    if state.ptz_observing.contains(&id) && state.observable_preset(&id, p) {
+                        state.travelling.insert(id.clone());
+                    }
                     let moves = state.ptz_moves.get(&id).copied().unwrap_or(0);
                     settle_thumb = Some(Effect::CapturePresetThumbAfter {
                         device: id.clone(),
@@ -2600,9 +2887,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     state.note_move(&id, None);
                     area_sync_schedule(state, &id)
                 }
-                PtzObservation::Preset(_) | PtzObservation::Elsewhere | PtzObservation::Unknown => {
+                PtzObservation::Preset(_) => {
+                    // The camera is on the preset it was sent to: detection starts again.
+                    state.travelling.remove(&id);
                     Vec::new()
                 }
+                PtzObservation::Elsewhere | PtzObservation::Unknown => Vec::new(),
             }
         }
         Msg::PtzObserverActive(id, on) => {
@@ -2610,6 +2900,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.ptz_observing.insert(id);
             } else {
                 state.ptz_observing.remove(&id);
+                state.travelling.remove(&id);
             }
             Vec::new()
         }
@@ -2705,41 +2996,103 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.updates.auto_download = on;
             vec![Effect::SaveConfig]
         }
+        // Local mode: no session restore, even when a token is stored.
+        Msg::SyncStart if state.settings.cloud_off => Vec::new(),
         Msg::SyncStart => vec![Effect::SyncRestore],
-        Msg::SyncRestored { available, account } => state
-            .sync
-            .restored(available, account)
-            .map(|a| vec![Effect::SyncRun(a)])
-            .unwrap_or_default(),
-        Msg::SyncSignIn { email, password } => {
-            let email = email.trim().to_owned();
-            if state.sync.begin_sign_in(&email) {
-                vec![Effect::SyncSignIn { email, password }]
+        Msg::SyncRestored { available, account } => {
+            // Local mode never has an account, whatever a service answers.
+            let account = account.filter(|_| !state.settings.cloud_off);
+            let next = state.sync.restored(available, account);
+            sync_next(&state.sync, next)
+        }
+        Msg::SetCloudOff(on) => {
+            let refused = on && (state.sync.account.is_some() || state.sync.busy());
+            if state.settings.cloud_off == on || refused {
+                return Vec::new();
+            }
+            state.settings.cloud_off = on;
+            if on {
+                vec![Effect::SaveConfig]
+            } else {
+                // Sync is back on: ask the service who is signed in, like at start-up.
+                vec![Effect::SaveConfig, Effect::SyncRestore]
+            }
+        }
+        Msg::SyncSignIn if state.settings.cloud_off => Vec::new(),
+        Msg::SyncSignIn => {
+            if state.sync.begin_sign_in() {
+                vec![Effect::SyncSignIn]
             } else {
                 Vec::new()
             }
         }
-        // Signing in is followed by the first sync without another click.
-        Msg::SyncSignedIn(result) => state
-            .sync
-            .signed_in(result)
-            .map(|a| vec![Effect::SyncRun(a)])
-            .unwrap_or_default(),
-        Msg::SyncNow => state
-            .sync
-            .begin_sync()
-            .map(|a| vec![Effect::SyncRun(a)])
-            .unwrap_or_default(),
+        Msg::SyncCancelSignIn => {
+            if state.sync.status == crate::sync_flow::SyncStatus::SigningIn {
+                vec![Effect::SyncCancelSignIn]
+            } else {
+                Vec::new()
+            }
+        }
+        // Signing in is followed by the keys and the first sync without another click.
+        Msg::SyncSignedIn(result) => {
+            let next = state.sync.signed_in(result);
+            sync_next(&state.sync, next)
+        }
+        Msg::SyncNow => {
+            let next = state.sync.begin_sync();
+            sync_next(&state.sync, next)
+        }
         Msg::SyncFinished(result) => {
             state.sync.finished(result);
+            refresh_key_view(&state.sync)
+        }
+        Msg::SyncKeysReady(result) => match state.sync.keys_ready(result) {
+            Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
+            None => Vec::new(),
+        },
+        Msg::SyncRecoverySaved => {
+            let next = state.sync.recovery_saved();
+            sync_next(&state.sync, next)
+        }
+        Msg::SyncCheckApproval => {
+            let next = state.sync.check_approval();
+            sync_next(&state.sync, next)
+        }
+        Msg::SyncKeyAction(action) => match state.sync.account.clone() {
+            Some(a) if state.sync.begin_key_action() => vec![Effect::SyncKeyAction(a, action)],
+            _ => Vec::new(),
+        },
+        Msg::SyncKeyDone(result) => {
+            let confirmed = matches!(result, Ok(KeyDone::PairingConfirmed));
+            match state.sync.key_done(result) {
+                Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
+                // Confirmed: the other device may have approved already, so look at once.
+                None if confirmed => {
+                    let next = state.sync.check_approval();
+                    sync_next(&state.sync, next)
+                }
+                None => refresh_key_view(&state.sync),
+            }
+        }
+        Msg::SyncDeviceNoticeSeen => {
+            state.sync.device_notice_seen();
             Vec::new()
         }
-        Msg::SyncSignOut => {
+        Msg::SyncKeyView(result) => {
+            state.sync.key_view_ready(result);
+            Vec::new()
+        }
+        Msg::SyncRefreshDevices => refresh_key_view(&state.sync),
+        Msg::SyncSignOut { forget_data } => {
             if state.sync.account.is_none() {
-                return Vec::new();
+                return if forget_data {
+                    vec![Effect::SyncForgetLocal]
+                } else {
+                    Vec::new()
+                };
             }
             state.sync.sign_out();
-            vec![Effect::SyncSignOut]
+            vec![Effect::SyncSignOut { forget_data }]
         }
         Msg::CheckForUpdates => {
             if busy(&state.update) {
@@ -2820,7 +3173,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     state.update = UpdateStatus::Failed(e);
                     Vec::new()
                 }
-                // A background download that failed stays an offer; the user can retry.
+                // A signature refusal is final (ADR-0057): the user sees why, and the update
+                // dialog links the release page instead of offering the same MSI again.
+                Err(e) if e.is_signature_refusal() => {
+                    push_banner(state, BannerKind::Warning, crate::i18n::update_failed(&e));
+                    state.update = UpdateStatus::Failed(e);
+                    Vec::new()
+                }
+                // Any other failed background download stays an offer; the user can retry.
                 Err(_) => {
                     state.update = UpdateStatus::Available(release);
                     Vec::new()
@@ -2914,6 +3274,23 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.settings.list_mode = mode;
             vec![Effect::SaveConfig]
+        }
+        Msg::SetPresetViewMode(mode) => {
+            if state.settings.preset_view_mode == mode {
+                return Vec::new();
+            }
+            state.settings.preset_view_mode = mode;
+            vec![Effect::SaveConfig]
+        }
+        Msg::PresetCloudNames(id, cloud_ids) => {
+            if state.camera(&id).is_some() {
+                if cloud_ids.is_empty() {
+                    state.cloud_named_presets.remove(&id);
+                } else {
+                    state.cloud_named_presets.insert(id, cloud_ids);
+                }
+            }
+            Vec::new()
         }
         Msg::SetSystemTitleBar(use_system) => {
             state.settings.system_title_bar = use_system;
@@ -3199,6 +3576,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state
                 .preset_thumbs
                 .remove(&(device.clone(), preset.clone()));
+            if let Some(set) = state.cloud_named_presets.get_mut(&device) {
+                set.remove(&preset);
+            }
             match list {
                 Some(list) => {
                     state.presets.insert(device.clone(), list);
@@ -3216,8 +3596,28 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             fx
         }
         Msg::SetDecodeMode(mode) => {
+            if state.settings.decode == mode {
+                return Vec::new();
+            }
             state.settings.decode = mode;
-            vec![Effect::SaveConfig]
+            // The running tiles keep their decoder until reopened, so apply it now.
+            vec![Effect::SaveConfig, Effect::ApplyDecoder]
+        }
+        Msg::SetDecodeAdapter(adapter) => {
+            if state.settings.decode_adapter == adapter {
+                return Vec::new();
+            }
+            state.settings.decode_adapter = adapter;
+            let mut fx = vec![Effect::SaveConfig];
+            // In CPU mode the adapter is not used, so nothing needs to restart.
+            if state.settings.decode != DecodeMode::Cpu {
+                fx.push(Effect::ApplyDecoder);
+            }
+            fx
+        }
+        Msg::GpuAdaptersFound(adapters) => {
+            state.gpu_adapters = adapters;
+            Vec::new()
         }
         Msg::SetSharperZoom(mode) => {
             if state.settings.sharper_zoom == mode {
@@ -3418,6 +3818,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             // Playback hides every live tile, so their audio stops.
+            state.map_open = false;
             state.audio.on = None;
             state.playback_seq += 1;
             let request_id = state.playback_seq;
@@ -3731,6 +4132,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 device_id: DeviceId::new(crate::actions::toast_launch(
                     crate::actions::ActionId::Notifications,
                 )),
+                alarm_id: None,
             }]
         }
         Msg::ToggleNotificationCenter => {
@@ -3837,6 +4239,19 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 .filter(|a| a.device_id == dev_id && a.has_picture)
                 .position(|a| a.id == alarm_id);
             vec![Effect::FetchAlarmPicture(dev_id, alarm_id, index)]
+        }
+        Msg::ToastEventActivated(dev_id, alarm_id) => {
+            // Only an alarm we filed for that camera opens; a stale or forged id focuses the camera.
+            let known = state
+                .notifications
+                .alarms
+                .iter()
+                .any(|a| a.id == alarm_id && a.device_id == dev_id);
+            if known {
+                vec![Effect::ActivateWindow, Effect::OpenEvent(dev_id, alarm_id)]
+            } else {
+                vec![Effect::ActivateWindow, Effect::FocusCamera(dev_id)]
+            }
         }
         Msg::ToastActivated(dev_id) => {
             vec![Effect::ActivateWindow, Effect::FocusCamera(dev_id)]
@@ -3972,6 +4387,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state
                     .ptz_activity
                     .insert(due.device.clone(), Instant::now());
+                if state.ptz_observing.contains(&due.device)
+                    && state.observable_preset(&due.device, &PresetId::new(due.preset.to_string()))
+                {
+                    state.travelling.insert(due.device.clone());
+                }
                 fx.push(Effect::ScheduledGotoPreset {
                     device: due.device,
                     preset_number: due.preset,
@@ -4003,6 +4423,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.active_preset.get(&device) == Some(&preset) {
                 state.active_preset.remove(&device);
             }
+            state.travelling.remove(&device);
             *state.ptz_moves.entry(device).or_default() += 1;
             Vec::new()
         }
@@ -4109,6 +4530,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 id: format!("area:{}", uuid::Uuid::new_v4()),
                 name: clean,
                 cameras: Vec::new(),
+                map_rect: None,
             });
             vec![Effect::SaveConfig]
         }
@@ -4131,9 +4553,22 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::DeleteArea { id } => {
             let before = state.settings.areas.len();
+            let orphaned: Vec<DeviceId> = state
+                .settings
+                .areas
+                .iter()
+                .find(|a| a.id == id)
+                .map(|a| a.cameras.clone())
+                .unwrap_or_default();
             state.settings.areas.retain(|a| a.id != id);
             if state.settings.areas.len() == before {
                 return Vec::new();
+            }
+            for cam in orphaned {
+                let (_, members) = state.area_group(&cam);
+                for m in members {
+                    state.settings.map_cameras.remove(m.as_str());
+                }
             }
             canonicalize_saved_areas(state);
             vec![Effect::SaveConfig]
@@ -4184,6 +4619,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     {
                         target.cameras.push(canonical);
                     }
+                    // Moving to a different area via Settings/sidebar resets custom map coordinates
+                    // so the camera auto-places cleanly inside its new area.
+                    for m in &members {
+                        state.settings.map_cameras.remove(m.as_str());
+                    }
                 }
             } else {
                 let mut removed = false;
@@ -4196,6 +4636,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
                 if !removed {
                     return Vec::new();
+                }
+                for m in &members {
+                    state.settings.map_cameras.remove(m.as_str());
                 }
             }
             canonicalize_saved_areas(state);
@@ -4270,9 +4713,229 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 id: format!("area:{}", uuid::Uuid::new_v4()),
                 name: clean,
                 cameras: resolved,
+                map_rect: None,
             });
+            for cam in &to_remove {
+                state.settings.map_cameras.remove(cam.as_str());
+            }
             canonicalize_saved_areas(state);
             vec![Effect::SaveConfig]
+        }
+        Msg::OpenMap => {
+            state.map_open = true;
+            state.dialogs.open = None;
+            if state.playback.take().is_some() {
+                state.audio.on = None;
+                return vec![Effect::PlaybackStop];
+            }
+            state.audio.on = None;
+            Vec::new()
+        }
+        Msg::CloseMap => {
+            state.map_open = false;
+            Vec::new()
+        }
+        Msg::ToggleMap => {
+            if state.map_open {
+                state.map_open = false;
+                Vec::new()
+            } else {
+                state.map_open = true;
+                state.dialogs.open = None;
+                state.audio.on = None;
+                if state.playback.take().is_some() {
+                    vec![Effect::PlaybackStop]
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+        Msg::MoveArea { id, rect } => {
+            let Some(next) = rect.sanitize() else {
+                return Vec::new();
+            };
+            let layout = state.map_layout();
+            let Some(prev) = layout.areas.iter().find(|a| a.id == id).map(|a| a.rect) else {
+                return Vec::new();
+            };
+            let Some(area) = state.settings.areas.iter_mut().find(|a| a.id == id) else {
+                return Vec::new();
+            };
+            let dx = next.x - prev.x;
+            let dy = next.y - prev.y;
+            area.map_rect = Some(next);
+            let area_cams: Vec<DeviceId> = area.cameras.clone();
+            for cam in area_cams {
+                let (canonical, members) = state.area_group(&cam);
+                let existing = members
+                    .iter()
+                    .find_map(|m| state.settings.map_cameras.get(m.as_str()).copied());
+                if let Some(pos) = existing {
+                    for m in &members {
+                        state.settings.map_cameras.remove(m.as_str());
+                    }
+                    let moved = next.clamp_point_inside(pos.translated(dx, dy));
+                    state
+                        .settings
+                        .map_cameras
+                        .insert(canonical.as_str().to_owned(), moved);
+                }
+            }
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+        Msg::ResizeArea { id, rect } => {
+            let Some(next) = rect.sanitize() else {
+                return Vec::new();
+            };
+            let Some(area) = state.settings.areas.iter_mut().find(|a| a.id == id) else {
+                return Vec::new();
+            };
+            area.map_rect = Some(next);
+            let area_cams: Vec<DeviceId> = area.cameras.clone();
+            for cam in area_cams {
+                let (canonical, members) = state.area_group(&cam);
+                let existing = members
+                    .iter()
+                    .find_map(|m| state.settings.map_cameras.get(m.as_str()).copied());
+                if let Some(pos) = existing {
+                    for m in &members {
+                        state.settings.map_cameras.remove(m.as_str());
+                    }
+                    let clamped = next.clamp_point_inside(pos);
+                    state
+                        .settings
+                        .map_cameras
+                        .insert(canonical.as_str().to_owned(), clamped);
+                }
+            }
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+        Msg::MoveCameraOnMap {
+            camera,
+            pos,
+            area_id,
+        } => {
+            if state.camera(&camera).is_none() {
+                return Vec::new();
+            }
+            let Some(clean_pos) = pos.sanitize() else {
+                return Vec::new();
+            };
+            if let Some(ref target_id) = area_id
+                && !state.settings.areas.iter().any(|a| a.id == *target_id)
+            {
+                return Vec::new();
+            }
+            let (canonical, members) = state.area_group(&camera);
+            if let Some(ref target_id) = area_id {
+                let already_in_target = state
+                    .settings
+                    .areas
+                    .iter()
+                    .find(|a| a.id == *target_id)
+                    .is_some_and(|a| a.cameras.iter().any(|c| members.contains(c)));
+                if !already_in_target {
+                    for area in &mut state.settings.areas {
+                        area.cameras.retain(|c| !members.contains(c));
+                    }
+                    if let Some(target) =
+                        state.settings.areas.iter_mut().find(|a| a.id == *target_id)
+                    {
+                        target.cameras.push(canonical.clone());
+                    }
+                }
+            } else {
+                for area in &mut state.settings.areas {
+                    area.cameras.retain(|c| !members.contains(c));
+                }
+            }
+            let final_pos = if let Some(ref target_id) = area_id {
+                state
+                    .map_layout()
+                    .areas
+                    .into_iter()
+                    .find(|a| a.id == *target_id)
+                    .map(|a| a.rect.clamp_point_inside(clean_pos))
+                    .unwrap_or(clean_pos)
+            } else {
+                clean_pos
+            };
+            for m in &members {
+                state.settings.map_cameras.remove(m.as_str());
+            }
+            state
+                .settings
+                .map_cameras
+                .insert(canonical.as_str().to_owned(), final_pos);
+            canonicalize_saved_areas(state);
+            vec![Effect::SaveConfig]
+        }
+        Msg::ResetMapLayout => {
+            if !state.has_custom_map_positions() {
+                return Vec::new();
+            }
+            for area in &mut state.settings.areas {
+                area.map_rect = None;
+            }
+            state.settings.map_cameras.clear();
+            vec![Effect::SaveConfig]
+        }
+        Msg::OpenCameraFromMap(id) => {
+            if state.camera(&id).is_none() {
+                return Vec::new();
+            }
+            let (canonical, members) = state.area_group(&id);
+            let mut fx = Vec::new();
+            if state.playback.take().is_some() {
+                fx.push(Effect::PlaybackStop);
+            }
+            let mut found: Option<(usize, usize)> = None;
+            'search: for (pi, page) in state.layout.pages.iter().enumerate() {
+                for (si, slot) in page.iter().enumerate() {
+                    if slot.as_ref().is_some_and(|d| members.contains(d)) {
+                        found = Some((pi, si));
+                        break 'search;
+                    }
+                }
+            }
+            if found.is_none() {
+                state.place(canonical.clone());
+                fx.push(Effect::StartTile(canonical.clone()));
+                'after: for (pi, page) in state.layout.pages.iter().enumerate() {
+                    for (si, slot) in page.iter().enumerate() {
+                        if slot.as_ref() == Some(&canonical) {
+                            found = Some((pi, si));
+                            break 'after;
+                        }
+                    }
+                }
+            }
+            state.map_open = false;
+            if let Some((page, slot)) = found {
+                state.page = page;
+                state.set_fullscreen(Some(slot));
+                fx.push(Effect::SaveLayout);
+            }
+            fx
+        }
+    }
+}
+
+/// Human-friendly, non-sensitive display label for a cloud bridge provider id.
+fn bridge_display_label(provider: &str) -> String {
+    match provider.to_ascii_lowercase().as_str() {
+        "ezviz" => "EZVIZ".to_owned(),
+        "imou" => "Imou".to_owned(),
+        "dahua" => "Dahua".to_owned(),
+        "hikvision" => "Hikvision".to_owned(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => "Cloud".to_owned(),
+            }
         }
     }
 }
@@ -4476,6 +5139,7 @@ mod tests {
         }
     }
 
+    /// Signed in, keys ready, first sync running.
     fn signed_in_state() -> AppState {
         let mut st = plain_state();
         update(
@@ -4485,6 +5149,7 @@ mod tests {
                 account: Some(sync_account()),
             },
         );
+        update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
         st
     }
 
@@ -4502,8 +5167,16 @@ mod tests {
                 account: Some(sync_account()),
             },
         );
-        assert!(matches!(fx.as_slice(), [Effect::SyncRun(a)] if *a == sync_account()));
+        assert!(
+            matches!(fx.as_slice(), [Effect::SyncKeys(a)] if *a == sync_account()),
+            "the keys come first"
+        );
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::Syncing);
+        let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SyncRun(a), Effect::SyncKeyView(b)] if *a == sync_account() && *b == sync_account()
+        ));
     }
 
     #[test]
@@ -4521,6 +5194,55 @@ mod tests {
     }
 
     #[test]
+    fn cloud_off_is_saved_and_turning_it_back_on_asks_the_service() {
+        let mut st = plain_state();
+        assert!(!st.settings.cloud_off);
+        let fx = update(&mut st, Msg::SetCloudOff(true));
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(st.settings.cloud_off);
+        assert!(st.to_config().sync.cloud_off);
+        assert!(
+            update(&mut st, Msg::SetCloudOff(true)).is_empty(),
+            "no change"
+        );
+        let fx = update(&mut st, Msg::SetCloudOff(false));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::SyncRestore]
+        ));
+        assert!(!st.to_config().sync.cloud_off);
+    }
+
+    #[test]
+    fn cloud_off_is_refused_while_signed_in() {
+        let mut st = signed_in_state();
+        assert!(update(&mut st, Msg::SetCloudOff(true)).is_empty());
+        assert!(!st.settings.cloud_off);
+    }
+
+    #[test]
+    fn with_cloud_off_nothing_asks_the_service() {
+        let mut st = plain_state();
+        update(&mut st, Msg::SetCloudOff(true));
+        assert!(
+            update(&mut st, Msg::SyncStart).is_empty(),
+            "no session restore"
+        );
+        assert!(update(&mut st, Msg::SyncSignIn).is_empty(), "no sign-in");
+        // Even a service that answers with an account does not sign anyone in.
+        let fx = update(
+            &mut st,
+            Msg::SyncRestored {
+                available: true,
+                account: Some(sync_account()),
+            },
+        );
+        assert!(fx.is_empty());
+        assert!(st.sync.account.is_none());
+        assert!(update(&mut st, Msg::SyncNow).is_empty());
+    }
+
+    #[test]
     fn signing_in_syncs_without_another_click() {
         let mut st = plain_state();
         update(
@@ -4530,28 +5252,36 @@ mod tests {
                 account: None,
             },
         );
-        let fx = update(
-            &mut st,
-            Msg::SyncSignIn {
-                email: " a@b.c ".into(),
-                password: SecretString::from("pw".to_owned()),
-            },
-        );
-        assert!(matches!(
-            fx.as_slice(),
-            [Effect::SyncSignIn { email, .. }] if email == "a@b.c"
-        ));
+        let fx = update(&mut st, Msg::SyncSignIn);
+        assert!(matches!(fx.as_slice(), [Effect::SyncSignIn]));
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SigningIn);
+        assert!(matches!(
+            update(&mut st, Msg::SyncCancelSignIn).as_slice(),
+            [Effect::SyncCancelSignIn]
+        ));
+        assert_eq!(
+            st.sync.status,
+            crate::sync_flow::SyncStatus::SigningIn,
+            "the running sign-in answers Cancelled by itself"
+        );
         let preview = Preview {
             cameras: 2,
             accounts: 1,
             preferences: 6,
         };
         let fx = update(&mut st, Msg::SyncSignedIn(Ok((sync_account(), preview))));
-        assert!(matches!(fx.as_slice(), [Effect::SyncRun(_)]));
+        assert!(matches!(fx.as_slice(), [Effect::SyncKeys(_)]));
         assert_eq!(st.sync.preview, Some(preview));
-        let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
-        assert!(fx.is_empty());
+        let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+        ));
+        let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::KeysOnly)));
+        assert!(
+            matches!(fx.as_slice(), [Effect::SyncKeyView(_)]),
+            "the device list is refreshed after each sync"
+        );
         assert!(matches!(
             st.sync.status,
             crate::sync_flow::SyncStatus::UpToDate(_)
@@ -4561,11 +5291,11 @@ mod tests {
     #[test]
     fn a_second_sign_in_while_busy_or_signed_in_is_ignored() {
         let mut st = signed_in_state();
-        let again = Msg::SyncSignIn {
-            email: "a@b.c".into(),
-            password: SecretString::from("pw".to_owned()),
-        };
-        assert!(update(&mut st, again).is_empty());
+        assert!(update(&mut st, Msg::SyncSignIn).is_empty());
+        assert!(
+            update(&mut st, Msg::SyncCancelSignIn).is_empty(),
+            "nothing to cancel once signed in"
+        );
     }
 
     #[test]
@@ -4587,13 +5317,136 @@ mod tests {
     fn signing_out_forgets_the_account_and_a_late_result_is_dropped() {
         let mut st = signed_in_state();
         assert!(matches!(
-            update(&mut st, Msg::SyncSignOut).as_slice(),
-            [Effect::SyncSignOut]
+            update(&mut st, Msg::SyncSignOut { forget_data: false }).as_slice(),
+            [Effect::SyncSignOut { forget_data: false }]
         ));
-        assert!(update(&mut st, Msg::SyncSignOut).is_empty());
-        update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
+        assert!(update(&mut st, Msg::SyncSignOut { forget_data: false }).is_empty());
+        assert!(
+            matches!(
+                update(&mut st, Msg::SyncSignOut { forget_data: true }).as_slice(),
+                [Effect::SyncForgetLocal]
+            ),
+            "signed out, forget only cleans up this PC"
+        );
+        update(&mut st, Msg::SyncFinished(Ok(SyncReport::KeysOnly)));
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SignedOut);
         assert!(update(&mut st, Msg::SyncNow).is_empty());
+    }
+
+    /// Signed in and stopped at the key step with `outcome`.
+    fn keys_waiting(outcome: KeyOutcome) -> AppState {
+        let mut st = plain_state();
+        update(
+            &mut st,
+            Msg::SyncRestored {
+                available: true,
+                account: Some(sync_account()),
+            },
+        );
+        assert!(update(&mut st, Msg::SyncKeysReady(Ok(outcome))).is_empty());
+        st
+    }
+
+    #[test]
+    fn the_first_sync_waits_until_the_recovery_code_is_saved() {
+        use crate::sync_flow::RecoveryText;
+        let mut st = keys_waiting(KeyOutcome::NewRecovery(RecoveryText::new("C".into())));
+        assert!(update(&mut st, Msg::SyncNow).is_empty());
+        assert!(matches!(
+            update(&mut st, Msg::SyncRecoverySaved).as_slice(),
+            [Effect::SyncRun(_)]
+        ));
+        assert_eq!(st.sync.keys, crate::sync_flow::KeyPhase::Ready);
+    }
+
+    #[test]
+    fn checking_for_approval_runs_the_key_step_again() {
+        let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+            code: Some("A".into()),
+            confirmed: false,
+        });
+        assert!(matches!(
+            update(&mut st, Msg::SyncCheckApproval).as_slice(),
+            [Effect::SyncKeys(_)]
+        ));
+    }
+
+    #[test]
+    fn confirming_the_codes_checks_for_the_approval_at_once() {
+        let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+            code: Some("A".into()),
+            confirmed: false,
+        });
+        assert!(matches!(
+            update(&mut st, Msg::SyncKeyAction(KeyAction::ConfirmPairing)).as_slice(),
+            [Effect::SyncKeyAction(_, KeyAction::ConfirmPairing)]
+        ));
+        assert!(matches!(
+            update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::PairingConfirmed))).as_slice(),
+            [Effect::SyncKeys(_)]
+        ));
+        assert_eq!(
+            st.sync.keys,
+            crate::sync_flow::KeyPhase::AwaitingApproval {
+                code: Some("A".into()),
+                confirmed: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_recovery_code_unlocks_then_syncs_and_lists_the_devices() {
+        let mut st = keys_waiting(KeyOutcome::AwaitingApproval {
+            code: Some("A".into()),
+            confirmed: false,
+        });
+        let fx = update(
+            &mut st,
+            Msg::SyncKeyAction(KeyAction::Recover(SecretString::from("x".to_owned()))),
+        );
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SyncKeyAction(a, KeyAction::Recover(_))] if *a == sync_account()
+        ));
+        assert!(
+            update(&mut st, Msg::SyncKeyAction(KeyAction::RegenerateRecovery)).is_empty(),
+            "one key action at a time"
+        );
+        let fx = update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::Recovered)));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+        ));
+    }
+
+    #[test]
+    fn a_device_action_refreshes_the_device_list() {
+        let mut st = signed_in_state();
+        update(&mut st, Msg::SyncKeyAction(KeyAction::Approve("d2".into())));
+        assert!(matches!(
+            update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::Approved))).as_slice(),
+            [Effect::SyncKeyView(_)]
+        ));
+        update(&mut st, Msg::SyncKeyAction(KeyAction::Remove("d1".into())));
+        update(&mut st, Msg::SyncKeyDone(Err(SyncError::LastDevice)));
+        assert_eq!(st.sync.key_error, Some(SyncError::LastDevice));
+    }
+
+    #[test]
+    fn check_again_on_a_request_refetches_the_device_list() {
+        let mut st = signed_in_state();
+        assert!(matches!(
+            update(&mut st, Msg::SyncRefreshDevices).as_slice(),
+            [Effect::SyncKeyView(a)] if *a == sync_account()
+        ));
+    }
+
+    #[test]
+    fn no_key_action_runs_when_signed_out() {
+        let mut st = plain_state();
+        assert!(update(&mut st, Msg::SyncKeyAction(KeyAction::RegenerateRecovery)).is_empty());
+        assert!(update(&mut st, Msg::SyncRecoverySaved).is_empty());
+        assert!(update(&mut st, Msg::SyncCheckApproval).is_empty());
     }
 
     fn schedule_at_07(id: &DeviceId, st: &mut AppState) {
@@ -5875,6 +6728,7 @@ mod tests {
         let view = TileView {
             state,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,
@@ -5932,6 +6786,7 @@ mod tests {
         let view = TileView {
             state: StateKind::DeviceLost,
             path: None,
+            decoder: None,
             hint: None,
             stream: StreamId::Main,
             retry: None,
@@ -6967,6 +7822,7 @@ mod tests {
             TileView {
                 state: StateKind::Live,
                 path: None,
+                decoder: None,
                 hint: None,
                 stream: StreamId::Main,
                 retry: None,
@@ -7000,6 +7856,7 @@ mod tests {
             TileView {
                 state: StateKind::Live,
                 path: None,
+                decoder: None,
                 hint: None,
                 stream: StreamId::Main,
                 retry: None,
@@ -7458,12 +8315,101 @@ mod tests {
         assert_eq!(st.active_preset.get(&id), Some(&p1));
     }
 
+    /// Gives preset `p` stored coordinates, so the observer can confirm an arrival there.
+    fn give_position(st: &mut AppState, id: &DeviceId, p: &PresetId) {
+        st.presets.insert(
+            id.clone(),
+            vec![Preset {
+                id: p.clone(),
+                name: p.as_str().to_owned(),
+                position: Some(camdeck_core::traits::PtzPosition {
+                    pan: 0.1,
+                    tilt: 0.0,
+                    zoom: None,
+                }),
+            }],
+        );
+    }
+
     /// Moves the camera's last own move into the past, beyond any settle window.
     fn age_own_move(st: &mut AppState, id: &DeviceId, by: Duration) {
         let at = Instant::now()
             .checked_sub(by)
             .expect("the clock is past the boot");
         st.ptz_activity.insert(id.clone(), at);
+    }
+
+    /// Owner bug (2026-12-08): the new preset's area must not be applied while the camera is
+    /// still turning, and must be applied as soon as it is seen on the preset.
+    #[test]
+    fn a_preset_without_coordinates_never_holds_detection_back() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        st.presets.insert(
+            id.clone(),
+            vec![Preset {
+                id: p1.clone(),
+                name: "1".into(),
+                position: None,
+            }],
+        );
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1)));
+        assert!(!st.detect_view(&id).travelling);
+    }
+
+    #[test]
+    fn detection_waits_while_a_polled_camera_travels_and_resumes_on_arrival() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        give_position(&mut st, &id, &p1);
+        set_area(&mut st, &id, &p1);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        assert!(st.detect_view(&id).travelling, "sent, not seen there yet");
+        // The same observation again is the arrival.
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(p1)),
+        );
+        assert!(!st.detect_view(&id).travelling);
+    }
+
+    #[test]
+    fn detection_does_not_wait_for_a_camera_whose_position_is_not_polled() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1)));
+        assert!(
+            !st.detect_view(&id).travelling,
+            "nothing could end the wait"
+        );
+    }
+
+    #[test]
+    fn the_travel_wait_ends_with_the_own_move_window_and_with_a_failed_goto() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = state_with(&id);
+        let p1 = PresetId::new("1");
+        give_position(&mut st, &id, &p1);
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        age_own_move(&mut st, &id, OWN_MOVE_WINDOW + Duration::from_secs(1));
+        assert!(!st.detect_view(&id).travelling, "never wait for ever");
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+        assert!(st.detect_view(&id).travelling);
+        update(&mut st, Msg::PtzGotoFailed(id.clone(), p1));
+        assert!(!st.detect_view(&id).travelling);
+        // A manual move elsewhere or the observer stopping also ends it.
+        update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Goto(PresetId::new("2"))),
+        );
+        update(&mut st, Msg::PtzObserverActive(id.clone(), false));
+        assert!(!st.detect_view(&id).travelling);
     }
 
     #[test]
@@ -8295,6 +9241,28 @@ mod tests {
     }
 
     #[test]
+    fn a_background_download_refused_for_its_signature_is_not_offered_again() {
+        for e in [
+            UpdateError::BadSignature,
+            UpdateError::MissingSignature,
+            UpdateError::NoReleaseKey,
+        ] {
+            let mut st = state_with(&DeviceId::lan("a"));
+            st.update = UpdateStatus::Downloading {
+                release: release("9.9.9"),
+                done: 4,
+                install: false,
+            };
+            assert!(update(&mut st, Msg::UpdateDownloaded(Err(e.clone()))).is_empty());
+            // The refusal stays visible with its reason; the dialog links the release page.
+            assert_eq!(st.update, UpdateStatus::Failed(e.clone()));
+            assert_eq!(st.banners.len(), 1);
+            assert_eq!(st.banners[0].kind, BannerKind::Warning);
+            assert_eq!(st.banners[0].text, crate::i18n::update_failed(&e));
+        }
+    }
+
+    #[test]
     fn a_stray_check_result_is_ignored() {
         let mut st = state_with(&DeviceId::lan("a"));
         let fx = update(&mut st, checked(true, 1, Ok(CheckOutcome::UpToDate)));
@@ -8751,6 +9719,23 @@ mod tests {
     }
 
     #[test]
+    fn preset_view_mode_defaults_to_cards_saves_once_and_roundtrips() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert_eq!(st.settings.preset_view_mode, PresetViewMode::Cards);
+        // Picking the mode already on screen saves nothing.
+        assert!(update(&mut st, Msg::SetPresetViewMode(PresetViewMode::Cards)).is_empty());
+        for mode in [PresetViewMode::List, PresetViewMode::Table] {
+            let fx = update(&mut st, Msg::SetPresetViewMode(mode));
+            assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+            assert_eq!(st.settings.preset_view_mode, mode);
+            assert_eq!(st.to_config().ui.preset_view_mode, mode);
+            let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+            let back = AppState::new(&dir, &st.to_config(), Layout::default());
+            assert_eq!(back.settings.preset_view_mode, mode);
+        }
+    }
+
+    #[test]
     fn accent_setting_defaults_to_blue_saves_and_roundtrips() {
         let mut st = state_with(&DeviceId::lan("a"));
         assert_eq!(st.settings.accent, AccentPref::Blue);
@@ -8941,15 +9926,51 @@ mod tests {
         assert!(matches!(
             fx.last(),
             Some(Effect::PlaybackOpen {
-                from_unix: 1_700_001_200,
+                from_unix: 1_700_001_195,
                 to_unix: 1_700_002_000,
                 ..
             })
         ));
         assert_eq!(
             st.playback.as_ref().unwrap().playing,
-            Some((1_700_001_200, 1_700_002_000))
+            Some((1_700_001_195, 1_700_002_000))
         );
+    }
+
+    #[test]
+    fn an_event_plays_from_a_few_seconds_before_but_never_before_its_recording() {
+        use crate::ui::playback::event_target;
+        let segs = [(1_700_001_000, 1_700_002_000)];
+        assert_eq!(
+            event_target(&segs, 1_700_001_200),
+            Some((1_700_001_195, 1_700_002_000))
+        );
+        // Two seconds into the recording: the pre-roll stops at its start.
+        assert_eq!(
+            event_target(&segs, 1_700_001_002),
+            Some((1_700_001_000, 1_700_002_000))
+        );
+        assert_eq!(event_target(&segs, 1_700_090_000), None);
+    }
+
+    #[test]
+    fn the_lead_in_reaches_back_into_an_adjacent_or_overlapping_segment_only() {
+        use crate::ui::playback::event_target;
+        // Touching, 1 s apart and overlapping segments are one recording.
+        for (segs, end) in [
+            ([(1000, 2000), (2000, 3000)], 3000),
+            ([(1000, 2000), (2001, 3000)], 3000),
+            // Overlap: the first segment holding the event gives the end.
+            ([(1000, 2100), (2000, 3000)], 2100),
+        ] {
+            assert_eq!(event_target(&segs, 2002), Some((1997, end)), "{segs:?}");
+        }
+        // A gap larger than the tolerance stops the lead-in at the event's own segment.
+        let far = [(1000, 2000), (2100, 3000)];
+        assert_eq!(event_target(&far, 2102), Some((2100, 3000)));
+        // A chain of adjacent segments is one recording, but the lead-in is still 5 s.
+        let chain = [(1000, 1003), (1003, 1006), (1006, 1100)];
+        assert_eq!(event_target(&chain, 1007), Some((1002, 1100)));
     }
 
     #[test]
@@ -9579,6 +10600,7 @@ mod tests {
                 id: "area:1".into(),
                 name: "Garden".into(),
                 cameras: vec![cloud.clone()],
+                map_rect: None,
             }],
             ..Config::default()
         };
@@ -9647,5 +10669,393 @@ mod tests {
         // Removing the last remaining twin clears it from the area.
         update(&mut st, Msg::RemoveCamera(cloud));
         assert!(st.areas()[1].cameras.is_empty());
+    }
+
+    #[test]
+    fn multi_signal_area_suggestions_use_local_network_and_shared_account() {
+        use camdeck_config::areas::SuggestionReason;
+        use camdeck_config::model::AccountMeta;
+
+        let dir = DataDir::resolve(
+            Some("E:\\test-camdeck".into()),
+            Path::new("E:\\test-camdeck"),
+        );
+        let mut cfg = Config::default();
+        // Two LAN cameras on the same private /24 subnet with unrelated names.
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::lan("net-1"),
+            "Gate",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.168.1.20",
+        ));
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::lan("net-2"),
+            "Kitchen",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            "192.168.1.35",
+        ));
+        // Two cloud cameras on the same EZVIZ account with unrelated names.
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::bridge("ezviz", "SER0001"),
+            "Balcony",
+            ProviderId::new("ezviz"),
+            PresetKey::new("generic"),
+            "",
+        ));
+        cfg.camera.push(CameraConfig::new(
+            DeviceId::bridge("ezviz", "SER0002"),
+            "Roof",
+            ProviderId::new("ezviz"),
+            PresetKey::new("generic"),
+            "",
+        ));
+        cfg.bridges.insert(
+            "ezviz".into(),
+            BridgeConfig {
+                enabled: true,
+                accounts: vec![AccountMeta {
+                    account_id: "acc-home".into(),
+                    display_name: Some("owner@example.test".into()),
+                    credential_refs: vec![],
+                }],
+            },
+        );
+
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        let sugg = st.area_suggestions();
+        assert_eq!(sugg.len(), 2, "{sugg:?}");
+        assert_eq!(sugg[0].name, "Local network");
+        assert_eq!(sugg[0].reason, SuggestionReason::LocalNetwork);
+        assert_eq!(
+            sugg[0].cameras,
+            vec![DeviceId::lan("net-1"), DeviceId::lan("net-2")]
+        );
+        assert_eq!(sugg[1].name, "EZVIZ home");
+        assert_eq!(sugg[1].reason, SuggestionReason::SharedAccount);
+        assert_eq!(
+            sugg[1].cameras,
+            vec![
+                DeviceId::bridge("ezviz", "SER0001"),
+                DeviceId::bridge("ezviz", "SER0002"),
+            ]
+        );
+        // Never leak raw IPs or email addresses in suggested names.
+        for s in &sugg {
+            assert!(!s.name.contains("192.168") && !s.name.contains("@"));
+        }
+    }
+
+    #[test]
+    fn multi_account_bridges_suggest_separate_neutral_account_groups() {
+        use camdeck_config::areas::SuggestionReason;
+        use camdeck_config::model::AccountMeta;
+
+        let dir = DataDir::resolve(
+            Some("E:\\test-camdeck".into()),
+            Path::new("E:\\test-camdeck"),
+        );
+        let mut cfg = Config::default();
+        for (ser, name) in [
+            ("SERA1", "Balcony"),
+            ("SERA2", "Roof"),
+            ("SERB1", "Garage"),
+            ("SERB2", "Patio"),
+            ("SERUNK1", "Lobby"),
+            ("SERUNK2", "Attic"),
+        ] {
+            cfg.camera.push(CameraConfig::new(
+                DeviceId::bridge("ezviz", ser),
+                name,
+                ProviderId::new("ezviz"),
+                PresetKey::new("generic"),
+                "",
+            ));
+        }
+        cfg.bridges.insert(
+            "ezviz".into(),
+            BridgeConfig {
+                enabled: true,
+                accounts: vec![
+                    AccountMeta {
+                        account_id: "acc-alpha".into(),
+                        display_name: Some("alice@example.test".into()),
+                        credential_refs: vec![
+                            "device-key/bridge/ezviz/SERA1".into(),
+                            "device-key/bridge/ezviz/SERA2".into(),
+                        ],
+                    },
+                    AccountMeta {
+                        account_id: "acc-beta".into(),
+                        display_name: Some("bob@example.test".into()),
+                        credential_refs: vec![
+                            "device-key/bridge/ezviz/SERB1".into(),
+                            "device-key/bridge/ezviz/SERB2".into(),
+                        ],
+                    },
+                ],
+            },
+        );
+
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        let sugg = st.area_suggestions();
+        assert_eq!(
+            sugg.len(),
+            2,
+            "must not merge multi-account cameras: {sugg:?}"
+        );
+        assert_eq!(sugg[0].name, "EZVIZ account 1");
+        assert_eq!(sugg[0].reason, SuggestionReason::SharedAccount);
+        assert_eq!(
+            sugg[0].cameras,
+            vec![
+                DeviceId::bridge("ezviz", "SERA1"),
+                DeviceId::bridge("ezviz", "SERA2"),
+            ]
+        );
+        assert_eq!(sugg[1].name, "EZVIZ account 2");
+        assert_eq!(sugg[1].reason, SuggestionReason::SharedAccount);
+        assert_eq!(
+            sugg[1].cameras,
+            vec![
+                DeviceId::bridge("ezviz", "SERB1"),
+                DeviceId::bridge("ezviz", "SERB2"),
+            ]
+        );
+        for s in &sugg {
+            assert!(
+                !s.name.contains('@')
+                    && !s.name.contains("alice")
+                    && !s.name.contains("bob")
+                    && !s.name.contains("acc-"),
+                "suggested name must stay neutral and secret-free: {}",
+                s.name
+            );
+        }
+    }
+
+    #[test]
+    fn map2d_drag_move_resize_persistence_and_open_camera_work() {
+        let a = DeviceId::lan("cam-a");
+        let b = DeviceId::lan("cam-b");
+        let dir = DataDir::resolve(
+            Some("E:\\test-camdeck".into()),
+            Path::new("E:\\test-camdeck"),
+        );
+        let cfg = Config {
+            camera: vec![area_cam(&a, "Garden 1"), area_cam(&b, "Porch")],
+            areas: vec![
+                Area {
+                    id: "area:garden".into(),
+                    name: "Garden".into(),
+                    cameras: vec![a.clone()],
+                    map_rect: None,
+                },
+                Area {
+                    id: "area:front".into(),
+                    name: "Front".into(),
+                    cameras: vec![],
+                    map_rect: None,
+                },
+            ],
+            ..Config::default()
+        };
+        let mut st = AppState::new(&dir, &cfg, Layout::default());
+
+        // Move camera b onto Front area with an explicit map point -> assigns + persists.
+        let fx = update(
+            &mut st,
+            Msg::MoveCameraOnMap {
+                camera: b.clone(),
+                pos: MapPoint { x: 640.0, y: 180.0 },
+                area_id: Some("area:front".into()),
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.area_of(&b).map(|ar| ar.id.as_str()), Some("area:front"));
+        assert_eq!(
+            st.settings.map_cameras.get(b.as_str()),
+            Some(&MapPoint { x: 640.0, y: 180.0 })
+        );
+
+        // Move Front area -> shifts member camera b by the same delta.
+        let before_front = st
+            .map_layout()
+            .areas
+            .into_iter()
+            .find(|ar| ar.id == "area:front")
+            .unwrap()
+            .rect;
+        let moved_rect = MapRect {
+            x: before_front.x + 20.0,
+            y: before_front.y + 10.0,
+            w: before_front.w,
+            h: before_front.h,
+        };
+        let fx = update(
+            &mut st,
+            Msg::MoveArea {
+                id: "area:front".into(),
+                rect: moved_rect,
+            },
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert_eq!(st.areas()[1].map_rect, Some(moved_rect));
+        let shifted = st.settings.map_cameras[b.as_str()];
+        assert!(
+            moved_rect.contains(shifted),
+            "shifted camera stays inside area"
+        );
+
+        // Resize Front area -> clamps camera inside resized rect.
+        let smaller = MapRect {
+            x: moved_rect.x,
+            y: moved_rect.y,
+            w: 180.0,
+            h: 130.0,
+        };
+        update(
+            &mut st,
+            Msg::ResizeArea {
+                id: "area:front".into(),
+                rect: smaller,
+            },
+        );
+        assert_eq!(st.areas()[1].map_rect, Some(smaller));
+        assert!(smaller.contains(st.settings.map_cameras[b.as_str()]));
+
+        // Round-trip through Config preserves map_rect and map_cameras.
+        let saved = st.to_config();
+        let reloaded = AppState::new(&dir, &saved, Layout::default());
+        assert_eq!(reloaded.areas()[1].map_rect, Some(smaller));
+        assert_eq!(
+            reloaded.settings.map_cameras.get(b.as_str()),
+            st.settings.map_cameras.get(b.as_str())
+        );
+
+        // OpenCameraFromMap closes map, places unplaced camera, starts tile, and focuses it.
+        update(&mut st, Msg::OpenMap);
+        assert!(st.map_open);
+        let fx = update(&mut st, Msg::OpenCameraFromMap(b.clone()));
+        assert!(!st.map_open);
+        assert!(st.fullscreen.is_some());
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, Effect::StartTile(d) if d == &b))
+        );
+        assert!(fx.iter().any(|e| matches!(e, Effect::SaveLayout)));
+
+        // ResetMapLayout clears custom positions.
+        let fx = update(&mut st, Msg::ResetMapLayout);
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+        assert!(!st.has_custom_map_positions());
+
+        // MoveCameraOnMap clamps out-of-bounds coordinates strictly inside the target area.
+        let front_rect = st
+            .map_layout()
+            .areas
+            .into_iter()
+            .find(|ar| ar.id == "area:front")
+            .unwrap()
+            .rect;
+        update(
+            &mut st,
+            Msg::MoveCameraOnMap {
+                camera: b.clone(),
+                pos: MapPoint { x: 10.0, y: 10.0 },
+                area_id: Some("area:front".into()),
+            },
+        );
+        let clamped = st.settings.map_cameras[b.as_str()];
+        assert!(
+            front_rect.contains(clamped),
+            "camera moved into area:front must be clamped inside {:?}, got {:?}",
+            front_rect,
+            clamped
+        );
+        assert!(
+            clamped.y >= front_rect.y + camdeck_config::areas::MAP_AREA_HEADER_H - 1.0,
+            "clamped camera must sit below area header"
+        );
+    }
+
+    fn adapter(id: &str) -> GpuAdapter {
+        GpuAdapter {
+            id: id.into(),
+            name: format!("GPU {id}"),
+            vendor_id: 0x10de,
+        }
+    }
+
+    #[test]
+    fn a_decode_mode_change_saves_and_reopens_the_tiles() {
+        let mut st = plain_state();
+        assert_eq!(st.settings.decode, DecodeMode::Auto);
+        let fx = update(&mut st, Msg::SetDecodeMode(DecodeMode::Gpu));
+        assert_eq!(st.settings.decode, DecodeMode::Gpu);
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::ApplyDecoder]
+        ));
+        assert!(
+            update(&mut st, Msg::SetDecodeMode(DecodeMode::Gpu)).is_empty(),
+            "same mode: nothing to do"
+        );
+    }
+
+    #[test]
+    fn a_decode_adapter_change_saves_and_reopens_the_tiles() {
+        let mut st = plain_state();
+        assert_eq!(st.settings.decode_adapter, None);
+        let id = "10de-2484-146b1458-a1".to_owned();
+        let fx = update(&mut st, Msg::SetDecodeAdapter(Some(id.clone())));
+        assert_eq!(st.settings.decode_adapter.as_deref(), Some(id.as_str()));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::ApplyDecoder]
+        ));
+        assert_eq!(st.to_config().media.decode_adapter, Some(id.clone()));
+        assert!(update(&mut st, Msg::SetDecodeAdapter(Some(id))).is_empty());
+        let fx = update(&mut st, Msg::SetDecodeAdapter(None));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::SaveConfig, Effect::ApplyDecoder]
+        ));
+        assert_eq!(st.to_config().media.decode_adapter, None);
+    }
+
+    #[test]
+    fn in_cpu_mode_an_adapter_change_only_saves() {
+        let mut st = plain_state();
+        update(&mut st, Msg::SetDecodeMode(DecodeMode::Cpu));
+        let fx = update(
+            &mut st,
+            Msg::SetDecodeAdapter(Some("8086-9a49-00000000-01".into())),
+        );
+        assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+    }
+
+    #[test]
+    fn found_gpus_land_in_the_state_and_the_saved_choice_loads() {
+        let mut st = plain_state();
+        assert!(st.gpu_adapters.is_empty());
+        let list = vec![
+            adapter("10de-2484-146b1458-a1"),
+            adapter("8086-9a49-00000000-01"),
+        ];
+        assert!(update(&mut st, Msg::GpuAdaptersFound(list.clone())).is_empty());
+        assert_eq!(st.gpu_adapters, list);
+
+        let mut cfg = Config::default();
+        cfg.media.decode = DecodeMode::Gpu;
+        cfg.media.decode_adapter = Some("8086-9a49-00000000-01".into());
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        assert_eq!(st.settings.decode, DecodeMode::Gpu);
+        assert_eq!(
+            st.settings.decode_adapter.as_deref(),
+            Some("8086-9a49-00000000-01")
+        );
     }
 }

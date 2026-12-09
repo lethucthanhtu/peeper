@@ -14,6 +14,7 @@ members = [
     "src/camdeck-bridge-ezviz",
     "src/camdeck-bridge-imou",
     "src/camdeck-mobile",
+    "src/camdeck-sync",
     "tests",
 ]
 # Vendored, patched crates (see [patch.crates-io] below) and the cargo-fuzz project are not
@@ -21,7 +22,7 @@ members = [
 exclude = ["third_party/retina", "fuzz"]
 
 [workspace.package]
-version = "0.5.16"
+version = "0.5.28"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
@@ -50,6 +51,7 @@ camdeck-mcp-proto = { path = "src/camdeck-mcp-proto" }
 peeper-mcp = { path = "src/peeper-mcp" }
 camdeck-bridge-ezviz = { path = "src/camdeck-bridge-ezviz" }
 camdeck-bridge-imou = { path = "src/camdeck-bridge-imou" }
+camdeck-sync = { path = "src/camdeck-sync" }
 
 # UI (camdeck-app only). No `persistence`, no `wgpu`; glow comes from `eframe::glow`.
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "accesskit", "default_fonts", "system_fonts", "clipboard", "links"] }
@@ -107,12 +109,21 @@ base64 = "0.23.1"
 hex = "0.4.3"
 sha1 = "0.11.0"
 sha2 = "0.11.1"
+# Verifies the minisign signature of an update MSI (ADR-0057). MIT, no dependencies.
+minisign-verify = "0.3.0"
 md-5 = "0.10"
 aes = "0.8.4"
 uuid = { version = "1.29.3", features = ["v4"] }
 # OS CSPRNG; already in the lock through uuid. Used for unguessable pipe names.
 getrandom = "0.4.3"
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros", "local-offset"] }
+
+# Account sync crypto (camdeck-sync only, ADR-0051): RustCrypto and dalek, pure Rust, no TLS.
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
+hkdf = "0.13.0"
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+zeroize = "1.9.2"
 
 # Secrets.
 secrecy = "0.10.3"
@@ -144,3 +155,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Argon2id is memory-hard; without optimisation the recovery tests would take minutes.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

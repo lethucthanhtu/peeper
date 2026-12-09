@@ -73,6 +73,8 @@ pub enum Codec {
 pub enum DecodeMode {
     #[default]
     Auto,
+    /// Always try the hardware decoder; a failure falls back to the CPU with a reason.
+    Gpu,
     Cpu,
 }
 
@@ -284,6 +286,9 @@ pub struct PtzCaps {
     pub relative: bool,
     /// Tap a point of the picture to turn the camera towards it.
     pub tap_to_point: bool,
+    /// The device lists its presets with names, read-only: without `presets` it can neither
+    /// go to nor change them. Lets a LAN tile borrow names from its cloud twin (ADR-0059).
+    pub preset_names: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -594,6 +599,18 @@ mod tests {
             serde_json::from_str::<DecodeMode>(r#""cpu""#).unwrap(),
             DecodeMode::Cpu
         );
+    }
+
+    #[test]
+    fn decode_mode_round_trips_all_three_values() {
+        for (mode, text) in [
+            (DecodeMode::Auto, r#""auto""#),
+            (DecodeMode::Gpu, r#""gpu""#),
+            (DecodeMode::Cpu, r#""cpu""#),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), text);
+            assert_eq!(serde_json::from_str::<DecodeMode>(text).unwrap(), mode);
+        }
     }
 
     #[test]

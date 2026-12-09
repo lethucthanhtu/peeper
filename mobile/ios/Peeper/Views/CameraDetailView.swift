@@ -3,12 +3,19 @@ import SwiftUI
 
 /// The camera screen: main-stream video, a state pill, an end message with Retry, snapshot and a
 /// PTZ pad (press and hold to move, release to stop; VoiceOver users get a single nudge action).
+/// The picture zooms with a pinch, pans with a drag and resets with a double tap. iOS only scales
+/// the picture (no sharpening pass, ADR-0053), so there is no Sharper zoom chip here.
 struct CameraDetailView: View {
     let cameraId: String
     @EnvironmentObject private var store: EngineStore
     @StateObject private var session = LiveSession()
     @State private var snapshotAlert: PhotoSaver.Outcome?
     @State private var holding = false
+    @State private var zoom = ZoomState()
+    // Running bases of the pinch and the drag. @GestureState puts them back when a gesture ends
+    // *or is cancelled* (an incoming call, a system swipe), so the next gesture starts clean.
+    @GestureState private var lastMagnification: Double = 1
+    @GestureState private var lastDrag: CGSize = .zero
 
     private enum Move: CaseIterable {
         case up, down, left, right, zoomIn, zoomOut
@@ -52,13 +59,13 @@ struct CameraDetailView: View {
         VStack(spacing: 0) {
             if let row = store.camera(id: cameraId) {
                 ZStack(alignment: .bottom) {
-                    VideoView(layer: session.layer,
-                              accessibilityLabel: L10n.format("camera.video.accessibility", row.name))
+                    zoomableVideo(row)
                     if row.hasPtz { ptzPad }
                 }
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .background(Hearth.bgTile)
                 .overlay(alignment: .topLeading) { statePill(row).padding(12) }
+                .overlay(alignment: .topTrailing) { zoomBar.padding(8) }
                 if case .ended(let kind) = session.phase {
                     endBar(message: L10n.text(kind.messageKey))
                 } else if case .failed(let message) = session.phase {
@@ -94,6 +101,83 @@ struct CameraDetailView: View {
         .alert(snapshotAlert == .saved ? L10n.text("camera.snapshot.saved") : L10n.text("camera.snapshot.failed"),
                isPresented: Binding(get: { snapshotAlert != nil }, set: { if !$0 { snapshotAlert = nil } })) {
             Button(L10n.text("action.close")) { snapshotAlert = nil }
+        }
+    }
+
+    // MARK: Zoom
+
+    private func zoomableVideo(_ row: CameraRow) -> some View {
+        GeometryReader { geo in
+            VideoView(layer: session.layer,
+                      accessibilityLabel: L10n.format("camera.video.accessibility", row.name))
+                .frame(width: geo.size.width, height: geo.size.height)
+                .scaleEffect(zoom.scale)
+                .offset(x: zoom.panX * geo.size.width, y: zoom.panY * geo.size.height)
+                .contentShape(Rectangle())
+                .gesture(magnify)
+                .simultaneousGesture(pan(in: geo.size))
+                .onTapGesture(count: 2) { withAnimation(.easeOut(duration: 0.2)) { zoom = zoom.reset() } }
+                // VoiceOver cannot pinch: the element is adjustable instead (swipe up or down).
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L10n.format("camera.video.accessibility", row.name))
+                .accessibilityValue(zoom.isZoomed ? L10n.format("camera.zoom.level", SharperZoom.label(scale: zoom.scale)) : "")
+                .accessibilityHint(L10n.text("camera.zoom.hint"))
+                .accessibilityAddTraits(.isImage)
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: zoom = zoom.zoomed(by: 1.25)
+                    case .decrement: zoom = zoom.zoomed(by: 0.8)
+                    @unknown default: break
+                    }
+                }
+                // Pan has VoiceOver actions too (WCAG 2.5.1). "Left" shows more of the left side,
+                // the same way a finger drag to the right does.
+                .accessibilityActions {
+                    if zoom.isZoomed {
+                        Button(L10n.text("camera.zoom.pan.left")) { zoom = zoom.panned(dx: 0.2, dy: 0) }
+                        Button(L10n.text("camera.zoom.pan.right")) { zoom = zoom.panned(dx: -0.2, dy: 0) }
+                        Button(L10n.text("camera.zoom.pan.up")) { zoom = zoom.panned(dx: 0, dy: 0.2) }
+                        Button(L10n.text("camera.zoom.pan.down")) { zoom = zoom.panned(dx: 0, dy: -0.2) }
+                        Button(L10n.text("camera.zoom.reset")) { zoom = zoom.reset() }
+                    }
+                }
+        }
+        .clipped()
+    }
+
+    private var magnify: some Gesture {
+        MagnificationGesture()
+            .updating($lastMagnification) { value, last, _ in
+                // `value` is cumulative since the pinch began, so apply only the change since last time.
+                let factor = Double(value) / last
+                last = Double(value)
+                zoom = zoom.zoomed(by: factor)
+            }
+    }
+
+    private func pan(in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 4)
+            .updating($lastDrag) { value, last, _ in
+                // `translation` is cumulative since the drag began; keep a running base, and move it
+                // on every change, even at 1x, so a drag that starts unzoomed does not jump later.
+                let dx = Double(value.translation.width - last.width)
+                let dy = Double(value.translation.height - last.height)
+                last = value.translation
+                guard zoom.isZoomed, size.width > 0, size.height > 0 else { return }
+                zoom = zoom.panned(dx: dx / Double(size.width), dy: dy / Double(size.height))
+            }
+    }
+
+    /// The zoom level, shown only while the picture is zoomed.
+    @ViewBuilder
+    private var zoomBar: some View {
+        if zoom.isZoomed {
+            Text(SharperZoom.label(scale: zoom.scale))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.ultraThinMaterial, in: Capsule())
+                .accessibilityLabel(L10n.format("camera.zoom.level", SharperZoom.label(scale: zoom.scale)))
         }
     }
 
