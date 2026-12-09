@@ -168,7 +168,8 @@ and a group has at most 16 members.
 - **Reseal attestation.** When an admin finishes a rotation, it signs an attestation over the
   group, the new epoch, the `rotate` entry's seq and the sorted list of `(record_id, hlc,
   SHA-256(plaintext))` for the rows this admin re-sealed in this rotation (live rows and
-  tombstones), and the server checks the count. Rows that members wrote fresh under the new epoch
+  tombstones), and the server checks the count. The admin's client re-seals and lists a row only
+  after it passes the reader rules. Rows that members wrote fresh under the new epoch
   are not listed and must carry a `log_seq` at or after the `rotate` entry instead, so a back-dated
   fresh row cannot borrow the attestation. New devices and new members check what they pull
   against it, so a server cannot roll them back to older valid rows from before the last
@@ -217,9 +218,13 @@ and a group has at most 16 members.
   the scope's current CK wraps (spec §6).
   The group size is bounded by construction (spec §7): each kind has a row cap, per-camera kinds
   have one row per camera, and the live bytes of a group, tombstones included, are capped at
-  4 MiB, which one admin client re-seals in a few calls. A member who is not an admin may author
-  at most a third of each cap; admins are exempt, and the finish step deletes the tombstones of
-  authors who are gone. A member who fills the group cannot block their own removal, and a pgTAP
+  4 MiB, which one admin client re-seals in a few calls. A member who is not an admin may own at
+  most a third of each row cap (counted on `owner_user_id`, which never changes, so editing other
+  people's rows never counts) and author at most a third of the bytes; admins are exempt.
+  Tombstones of owners who are gone are deleted after a 90-day retention window, so a device that
+  missed the delete cannot bring the record back (a device that has not synced for 90 days does a
+  full pull first). Before re-sealing, the admin's client runs the reader rules on each row and
+  skips, never attests, a row that fails them. A member who fills the group cannot block their own removal, and a pgTAP
   test proves it.
 - **Credential keys after a removal.** An admin may not hold a camera's `CK`. So the revoke step
   marks every `CK` scope the removed person held as **stale**. Clients hide stale rows. The
@@ -228,7 +233,9 @@ and a group has at most 16 members.
   anyone no longer in the group or dropped by an admin, and re-publishes the address and secret
   under it. The sharer also gets the "change the camera password" card (§6). An admin can take a
   recipient off a camera but can never add one or write a wrap. Taking someone off writes a signed
-  `camera_drop` log entry (and marks the scope stale); the sharer's client removes that person
+  `camera_drop` log entry (and marks the scope stale). A drop may name only an active member
+  who is not the camera's sharer, so an admin cannot block a sharer's own re-key; the server
+  refuses any other subject. The sharer's client removes that person
   from its `camera_recipients` record and the server refuses a CK wrap for them, until an admin
   writes `camera_undrop` (**Allow again**). So the sharer's next re-key cannot quietly undo the
   admin's decision.
@@ -409,7 +416,7 @@ ordinary local credentials.
 | **Invite link seen by someone else** | Single use, 48 hours, an encrypted joiner post, a commit-then-reveal 80-bit join code, and the admin sees the joiner's name and fingerprint before approving. | An admin who approves without comparing the code can let the wrong person in. |
 | **Server-triggered wipe** | A client deletes or converts shared data only after a signed `remove` (readable through `my_removal`) or its own `leave`. A 403 or an empty read only pauses sync. | The server can still hide the group (denial of service). |
 | **Camera address redirect** (credential phishing) | The address is sharer-only and sealed under `CK`. Clients pin the address per device and camera and always ask, showing the host, on first use and on any change. | A compromised sharer can still point a camera elsewhere; the user's confirmation is the check. |
-| **Group filled to block removal** | Revoke is a small call with no size dependency; the re-seal is chunked, resumable and covers only group-scope rows, so live CK rows never stall it; per-kind and byte caps bound the group, and a member who is not an admin may author at most a third of each. | A member can fill their third until removed; three colluding members can fill the group. |
+| **Group filled to block removal** | Revoke is a small call with no size dependency; the re-seal is chunked, resumable and covers only group-scope rows, so live CK rows never stall it; per-kind and byte caps bound the group, and a member who is not an admin may own at most a third of each row cap and author at most a third of the bytes. | A member can fill their third until removed; three colluding members can fill the group. |
 | **Log or invite spam** | Rate limits per member, a cap of 5 pending joiners, per-kind caps per group. | Spam continues until the member is removed. |
 | **Vendor revokes the share** | Shown on the tile. Nothing is auto-deleted. A Peeper share never grants stream access. | The member keeps the camera's name and settings until someone unshares it. |
 

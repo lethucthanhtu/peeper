@@ -187,13 +187,23 @@ therefore has exactly one row per camera, and a member cannot plant a second `ca
 The rows of a group are also capped at 1000 in total (live rows and record tombstones) and 4 MiB
 of envelopes (§7).
 
-**Per-member sub-quota.** Rows are counted per `author_user_id` as well. A member who is not an
-admin may author at most a third (rounded up) of each per-kind cap, of the 1000 rows and of the
-4 MiB, tombstones included. Admins are exempt, so one member cannot fill the group and lock out
-the others, and the admin can always re-seal and tombstone. `finish_rotation` deletes the record
-tombstones whose author is no longer an active member, and step 3 of §4.5 deletes the rows of
-unshared cameras instead of keeping tombstones for them (the `unshare` entry already tells every
-client). So tombstones of people who are gone never pile up.
+**Per-member sub-quota.** Rows are also counted per member. The row quota counts rows by
+`owner_user_id`, which the server sets on insert and never changes, so editing rows that others
+created (renaming 15 cameras, moving their presets) never counts against the editor. The byte
+quota counts envelope bytes by the current `author_user_id`, since the last writer chose that
+size. A member who is not an admin may own at most a third (rounded up) of each per-kind cap and
+of the 1000 rows, and author at most a third of the 4 MiB, tombstones included. Admins are
+exempt, so one member cannot fill the group and lock out the others, and the admin can always
+re-seal and tombstone.
+
+**Tombstone retention.** A record tombstone is kept for **90 days** after the server stored it
+(`updated_at`, server-set on every write), the same window as field tombstones. A device that
+has not synced within 90 days does a full pull and drops local rows the server no longer has,
+rather than pushing them, so a purged tombstone cannot bring a deleted record back. After the
+window, `finish_rotation` and `put_shared_records` (under the group lock) delete the tombstones
+whose owner is no longer an active member. Step 3 of §4.5 deletes the rows of unshared cameras
+instead of keeping tombstones for them (the `unshare` entry already tells every client). So
+tombstones of people who are gone stay bounded by their third and leave after 90 days.
 
 ### 3.2 Field clocks
 
@@ -407,6 +417,8 @@ derived value per label.
           { lp(record_id) lp(hlc) lp(SHA-256(plaintext payload)) } sorted by record_id)
   ```
 
+  The admin's client re-seals and lists a row only after it passes reader rules 1 to 5 below;
+  a row that fails is skipped and never attested (§4.5 step 3).
   The list holds **only the rows the admin re-sealed in this rotation** (`resealed_by` set and
   `key_epoch` = new epoch when `finish_rotation` runs), not rows that members wrote fresh under the
   new epoch during the pending window. The admin never vouches for a row it did not re-seal, so a
@@ -517,7 +529,10 @@ entry) lp(its signature))`. Rules that clients check:
   pair is a `camera_drop`. The sharer's client honours it: it removes the member from its own
   `camera_recipients` record at its next sync, never wraps a CK for them while the drop is in
   force, and shows the admin's name on the disabled box (§2.4). The server enforces the same rule
-  in `set_camera_recipients` from the plain columns.
+  in `set_camera_recipients` from the plain columns. A `camera_drop` may name only an active
+  member who is not the camera's sharer (the actor of the camera's `share` entry): the server
+  refuses any other subject with 422 `invalid_drop_subject`, and readers skip such an entry as a
+  role-rule break. So an admin cannot block a sharer's re-key of their own camera.
 - **Skip or pause.** An entry whose signature verifies against the actor's key at that point but
   breaks a role rule is skipped, shown as "A family change was refused", and the chain continues.
   Everything else pauses the group: a broken hash chain, a bad signature, an unknown or
@@ -556,12 +571,16 @@ Rotation is split so that cutting someone off never depends on the group's size.
    `resealed_by`. A row that a member has meanwhile written under `n + 1` is skipped, not an
    error, so newer writes cannot stall the re-seal. For a removed sharer's cameras, the admin
    writes `unshare` entries and the server deletes every row of those cameras (no tombstones; the
-   `unshare` entry tells every client, and members keep their local copy).
+   `unshare` entry tells every client, and members keep their local copy). Before re-sealing a
+   row, the admin's client runs reader rules 1 to 5 (§4.2) on it; a row that fails any rule is
+   skipped, not re-sealed and not listed in the attestation, and is counted in the diagnostic
+   counter. Such a row stays under the old epoch, so step 4 waits until an admin deletes it with
+   `reseal_chunk` (it accepts a `drop_invalid` list of record ids for this case).
 4. **Finish** (`finish_rotation`). When no `scope = 'group'` row under an older epoch remains, the
    admin signs the reseal attestation (§4.2) over the rows it re-sealed in step 3, and the server
    checks the count, makes `n + 1` the current epoch, sets `rotate_seq := pending_rotate_seq`,
-   clears `pending_epoch`, and deletes the record tombstones whose author is no longer an active
-   member (§3.1). Live CK rows never block this step.
+   clears `pending_epoch`, and deletes the record tombstones older than 90 days whose owner is no
+   longer an active member (§3.1). Live CK rows never block this step.
 5. **Credentials.** The sharer's client, at its next sync, sees each stale scope it owns, makes a
    new `CK` under `ck_epoch + 1`, wraps it for the members in its own `camera_recipients` record
    that are still active and not dropped by an admin (§4.4), and re-publishes `camera_address` and
@@ -714,12 +733,14 @@ create table peeper.shared_records (
   log_seq        bigint not null,              -- copy of the signed log_seq (§4.2)
   envelope       bytea not null check (length(envelope) <= 262144),
   sig            bytea not null check (length(sig) = 64),
+  updated_at     timestamptz not null default now(),  -- server-set on every write (tombstone retention)
   primary key (group_id, record_id),
   check ((kind in ('secret', 'camera_address')) = (scope <> 'group')),
   check (scope = 'group' or scope = camera_id::text),
   check ((scope = 'group') = (key_epoch is not null and ck_epoch is null)),
   check ((scope <> 'group') = (ck_epoch is not null and key_epoch is null))
 );
+create index on peeper.shared_records (group_id, owner_user_id);
 create index on peeper.shared_records (group_id, author_user_id);
 
 alter table peeper.identities         enable row level security;
@@ -820,10 +841,10 @@ grant execute on function peeper.<name>(...) to authenticated;
 | `append_log(group_id, expected_seq, op, subject, camera_id, entry, log_head)` | member | `promote`, `demote`, `key_change`, `share`, `unshare`, `camera_undrop` (admin only); the server checks the role rules of §4.4 on the plain columns (compare-and-swap on `log_seq`) | 60 per group per hour |
 | `begin_rotation(group_id, expected_seq, log_entries, log_head, subject, reason)` | admin (`remove`, `confirm_key`, manual), the subject (`leave`), or a member (`confirm_key` for a sole admin, §4.4) | step 1 of §4.5 under `select … for update` on the group row; never removes an admin | 2 log entries; no row writes |
 | `publish_epoch(group_id, new_epoch, wraps)` | admin | step 2 of §4.5: `new_epoch = pending_epoch`, wraps cover exactly the active members, replaces GK wraps, sets `wraps_published` | 16 wraps |
-| `reseal_chunk(group_id, new_epoch, records, unshared_cameras)` | admin | step 3: each record must be an existing `scope = 'group'` row with `key_epoch < new_epoch` (camera-scope rows are refused); replaces `envelope`, `key_epoch`, sets `resealed_by`; keeps `author_user_id`, `sig`, `hlc`, `log_seq`; rows already at `new_epoch` are skipped. For each camera in `unshared_cameras` that has an `unshare` entry, deletes every row with that `camera_id` (all scopes) and its CK wraps | 100 rows, 1 MiB per call |
-| `finish_rotation(group_id, new_epoch, attestation)` | admin | step 4: refuses while any `scope = 'group'` row has `key_epoch < new_epoch`; refuses unless the attestation `count` equals the number of rows with `resealed_by` set and `key_epoch = new_epoch`; stores the `reseal` row; `epoch := new_epoch`, `rotate_seq := pending_rotate_seq`, clears pending; deletes tombstones (`deleted = true`) whose `author_user_id` is not an active member. Never reads or changes camera-scope rows | — |
+| `reseal_chunk(group_id, new_epoch, records, unshared_cameras, drop_invalid)` | admin | step 3: each record must be an existing `scope = 'group'` row with `key_epoch < new_epoch` (camera-scope rows are refused); replaces `envelope`, `key_epoch`, sets `resealed_by`; keeps `author_user_id`, `sig`, `hlc`, `log_seq`; rows already at `new_epoch` are skipped. For each camera in `unshared_cameras` that has an `unshare` entry, deletes every row with that `camera_id` (all scopes) and its CK wraps. Deletes each `scope = 'group'` row in `drop_invalid` that is still under an older epoch (rows the admin's client found failing the reader rules) | 100 rows, 1 MiB per call |
+| `finish_rotation(group_id, new_epoch, attestation)` | admin | step 4: refuses while any `scope = 'group'` row has `key_epoch < new_epoch`; refuses unless the attestation `count` equals the number of rows with `resealed_by` set and `key_epoch = new_epoch`; stores the `reseal` row; `epoch := new_epoch`, `rotate_seq := pending_rotate_seq`, clears pending; deletes tombstones (`deleted = true`) older than 90 days (`updated_at`) whose `owner_user_id` is not an active member. Never reads or changes camera-scope rows | — |
 | `set_camera_recipients(group_id, camera_id, ck_epoch, wraps, records)` | that camera's sharer | `ck_epoch` must be greater than the scope's current CK epoch (1 for a new share); replace every CK wrap of the scope under `ck_epoch` (recipients must be active members with no `camera_drop` in force), clear its stale mark, replace its `camera_address` and `secret` rows (all at this `ck_epoch`) and the `camera_recipients` row | 60 per hour |
-| `drop_camera_recipient(group_id, camera_id, user_id, expected_seq, log_entry, log_head)` | admin or the sharer | delete that user's CK wrap and mark the scope stale. Called by an admin, it also appends the signed `camera_drop` entry (compare-and-swap on `log_seq`); the sharer passes no entry, since it edits its own `camera_recipients` row | 60 per hour |
+| `drop_camera_recipient(group_id, camera_id, user_id, expected_seq, log_entry, log_head)` | admin or the sharer | delete that user's CK wrap and mark the scope stale. Called by an admin, it also appends the signed `camera_drop` entry (compare-and-swap on `log_seq`); `user_id` must be an active member and not the camera's sharer, else 422 `invalid_drop_subject`; the sharer passes no entry, since it edits its own `camera_recipients` row | 60 per hour |
 | `put_shared_records(group_id, records)` | member | LWW on `hlc`, like `put_records`; see the rules below | 100 rows, 1 MiB per call; 600 calls and 64 MiB per user per hour |
 | `my_removal(group_id)` | a removed member | the log entries from `from_seq` up to and including `removed_seq`, nothing after | 10 per hour |
 | `delete_group(group_id)` | last admin | delete the group and everything under it | — |
@@ -860,9 +881,12 @@ Rules of `put_shared_records`:
   camera's rows (§4.5 step 3).
 - A `camera_address` or `secret` row needs `holds_scope(group_id, scope)`.
 - Per-kind caps (§3.1), 1000 rows and 4 MiB of envelopes per group, both counting tombstones.
-- Per-member sub-quota (§3.1): a caller who is not an admin may author at most ⌈cap / 3⌉ rows of
-  each kind, 334 rows and ⌈4 MiB / 3⌉ of envelopes in the group, tombstones included, counted on
-  `author_user_id` under the group lock. Over it, 413 `member_quota`.
+- Per-member sub-quota (§3.1), under the group lock, tombstones included: a caller who is not an
+  admin may own at most ⌈cap / 3⌉ rows of each kind and 334 rows in the group, counted on
+  `owner_user_id` (so an update of someone else's row never counts), and author at most
+  ⌈4 MiB / 3⌉ of envelopes, counted on `author_user_id`. Over it, 413 `member_quota`.
+- Tombstone purge: under the same lock, delete record tombstones with `updated_at` older than
+  90 days whose `owner_user_id` is not an active member (§3.1).
 
 Every write function:
 
@@ -927,7 +951,7 @@ project. That risk already exists for account sync and is not new here.
 | E | Member who is not a recipient reads a shared password or address | CK is not derivable from GK. RLS blocks the rows. | — |
 | T | Malicious member turns alerts off or schedules PTZ moves | "Changed by" notices, Undo that always wins, schedules run only on the runner PC, the sharer may lock (server-enforced) | The change takes effect until someone notices |
 | T | Member plants a far-future clock so their value always wins | `hlc` at most 10 minutes ahead (server and clients); Undo stamps past the largest seen clock | — |
-| D | Member floods writes | Per-user hourly limits, per-kind caps, row and byte caps, a per-member sub-quota of a third of each (admins exempt), 100 rows per call; tombstones of removed authors are purged at the next finish | Three colluding members can fill the group; the admin removes them |
+| D | Member floods writes | Per-user hourly limits, per-kind caps, row and byte caps, a per-member sub-quota of a third of each (rows counted by owner, bytes by author; admins exempt), 100 rows per call; tombstones of removed owners are purged 90 days after the delete | Three colluding members can fill the group; the admin removes them |
 | S | Spoofed names (bidi, homoglyphs) | §3.6 sanitising, safety codes | Homoglyphs are only partly mitigated |
 | I | Credentials leak through logs, MCP or crash reports | `SecretString` with redacting `Debug`. The secret mapper never touches the logger. A log-capture test pushes a known secret through push, pull and apply and asserts it is absent. MCP has no secret tool. | — |
 | I | Member's own credential overwritten or re-uploaded through a share | Share copies use their own `share/…` targets; own secret wins; share copies are never pushed | — |
@@ -994,7 +1018,14 @@ project. That risk already exists for account sync and is not new here.
     `set_camera_recipients` with a wrap for Mai is refused; after `camera_undrop` it is accepted);
   - `backdated_fresh_row_refused` (a group row with `log_seq` before the current `rotate` entry is
     refused) and `finish_attestation_count_must_match_resealed_rows`;
-  - `member_sub_quota_enforced_admin_exempt` and `finish_purges_tombstones_of_removed_authors`;
+  - `member_sub_quota_enforced_admin_exempt` (a member who owns a third is refused with 413; the
+    same member renaming 15 cameras that others created is accepted; an admin is never refused);
+  - `tombstones_of_removed_owners_purged_after_90_days` (a removed owner's tombstone survives a
+    finish inside 90 days and is deleted after it);
+  - `drop_refuses_sharer_and_non_member` (a `camera_drop` naming the camera's sharer, a removed
+    member or a non-member is refused with 422 `invalid_drop_subject`);
+  - `reseal_skips_rows_failing_reader_rules` (client: a row with a bad writer signature is not
+    re-sealed and not attested);
   - `unshare_deletes_camera_rows_without_tombstones`;
   - `rid_known_answer` (the vectors of §3.1);
   - `account_delete_not_blocked_by_family_rows`;
