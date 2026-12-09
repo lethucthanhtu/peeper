@@ -366,7 +366,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsAccounts => "Accounts & bridges",
         Key::SettingsBrowse => "Browse…",
         Key::CameraLabelChannel => "Ch",
-        Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Gamepad",
         Key::PadEnable => "Use a gamepad",
         Key::DetectTitle => "Detection",
@@ -546,7 +545,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AccentGraphite => "Graphite",
         Key::AccentWindows => "Follow Windows accent",
         Key::SettingsSnapshotsDir => "Snapshots",
-        Key::SettingsDirTooltip => "Enter a full path outside drive C:, then click Apply.",
+        Key::SettingsDirTooltip => {
+            "Enter a full path, then click Apply. Drive C: works, but a different drive is recommended."
+        }
         Key::SettingsEco => "Eco mode",
         Key::SettingsEcoHint => {
             "Uses as little CPU and power as possible. Alarms still arrive. Auto quality plays the sub stream, redraws are capped, local detection runs at the Saver speed, and cameras without detection stop while the window is hidden or not in focus."
@@ -727,14 +728,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotifications => "Notifications",
         Key::SettingsNotificationsEnabled => "Enable system notifications",
         Key::SettingsNotificationsDnd => "Do Not Disturb",
-        Key::SettingsNotificationsDndRange => "Time range:",
         Key::SettingsNotificationsCameras => "Notify for cameras",
         Key::SettingsNotificationsKinds => "Event kinds",
 
         // Notification centre & events
         Key::NotificationsTitle => "Notifications",
         Key::NotificationsBellTooltip => "Notifications",
-        Key::NotificationsEmpty => "No notifications.",
         Key::NotificationsMarkAllRead => "Mark all read",
         Key::NotificationsFilterAllCameras => "All cameras",
         Key::NotificationsFilterAllKinds => "All kinds",
@@ -911,8 +910,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Hides the window instead of quitting so detection, schedules and MCP keep running."
         }
         Key::TrayOpen => "Open Peeper",
-        Key::TrayPauseAlerts => "Pause all alerts",
-        Key::TrayResumeAlerts => "Resume all alerts",
         Key::TrayQuit => "Quit",
         Key::SettingsAutoUpdates => "Check for updates automatically",
         Key::SettingsAutoDownload => "Download updates in the background",
@@ -1173,7 +1170,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::NotifOpenSchedule => "Open schedule",
         Key::NotifReconnect => "Reconnect",
         Key::NotifCloseLightbox => "Close (Esc)",
-        Key::SettingsThemeHint => "Follows the system when set to automatic.",
         Key::SettingsAccentPreviewSelected => "Selected",
         Key::SettingsAccentPreviewNote => "Preview: primary button, selected tile, switch",
         Key::SettingsAccentShortBlue => "Peeper blue",
@@ -1377,10 +1373,6 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncLocalMode => "Local mode",
         Key::SyncLocalModeHint => "Your data stays on this device. No account is needed.",
-        Key::SyncCloudOffTitle => "Turn off cloud sync completely",
-        Key::SyncCloudOffHint => {
-            "Hides sign-in and never contacts the sync service. Everything stays on this PC."
-        }
         Key::SyncSignOutAsk => {
             "Sign out of your Peeper account on this PC? Your cameras, layouts and settings stay here."
         }
@@ -1502,10 +1494,6 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncRegenerateAsk => "Make a new recovery code? The old one stops working.",
         Key::SyncRegenerateConfirm => "Make a new code",
-        // --- lane 2 ---
-        Key::StorageSystemDriveWarning => {
-            "This folder is on drive C:, where Windows is installed. Peeper can save here, but a full drive C: slows Windows down. Pick another drive if you have one."
-        }
         // --- lane 2: ptz ---
         Key::PtzPresetDeleteAsk => {
             "Delete {preset}? The preset schedule moves the camera there at:"
@@ -1591,6 +1579,161 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::MapHelpKeys => {
             "With a camera or area selected: arrow keys move it, Shift+arrows resize an area, F2 renames an area."
+        }
+
+        // --- lane 3 ---
+        Key::SettingsDirOnSystemDrive => {
+            "This folder is on drive C:. Recordings can fill the system drive and slow Windows down."
+        }
+        Key::UpdateDownloadingButton => "Downloading...",
+        Key::UpdateRestartingButton => "Restarting...",
+        Key::PadResetConfirm => {
+            "Reset the deadzone, speed, Y axis, background input and buttons to their defaults?"
+        }
+        Key::PadResetYes => "Reset",
+        Key::PadSwapNote => "{a} and {b} traded buttons, so no button has two actions.",
+        Key::BridgesSignOutQuestion => {
+            "Sign out of this account? You will need to sign in again to use its cameras."
+        }
+        Key::SettingsThemeHintSystem => "Matches Windows when set to System.",
+        Key::SettingsStatusError => "Error",
+        Key::SettingsStatusWarning => "Warning",
+        Key::SettingsStartMinimizedNeedsRun => "Turn on the switch above first.",
+        Key::SyncCloudSwitchTitle => "Cloud sync",
+        Key::SyncCloudSwitchHint => {
+            "Turn off to hide sign-in and never contact the sync service. Everything stays on this PC."
+        }
+        Key::SyncNeedsKeyRecovery => {
+            "Nothing syncs yet. Save your new recovery code below, then press I saved it."
+        }
+        Key::SyncNeedsKeyApproval => {
+            "Nothing syncs yet because this PC is not approved. Approve it on a device that is already signed in, or use your recovery code below."
+        }
+        Key::SyncNeedsKeyCheck => "Check for approval",
+        Key::SyncDenyAsk => {
+            "Deny this device? It cannot sync your data unless it asks again and you approve it."
+        }
+        Key::SyncDevicesRemoveNote => {
+            "Removing a device makes a new recovery code. The old one stops working."
+        }
+        Key::SyncRecoverySaveFile => "Save to file",
+        Key::SyncRecoverySaveFileHint => {
+            "The file is plain text. Keep it somewhere private, such as a password manager or a USB stick."
+        }
+        Key::SyncRecoveryFileSaved => "Saved to the folder you chose.",
+        Key::SyncRecoveryFileFailed => {
+            "Could not save the file. Copy the code or write it down instead."
+        }
+        Key::McpHttpErrorWord => "Error",
+        Key::McpHttpRestart => "Restart",
+        Key::McpHttpRestartHint => "Restarts the server on another port.",
+        Key::SettingsNotificationsDndStart => "Quiet hours start",
+        Key::SettingsNotificationsDndEnd => "Quiet hours end",
+        Key::SettingsNotificationsHour => "hour",
+        Key::SettingsNotificationsMinute => "minute",
+        Key::SettingsNotificationsOffReason => "Turn on notifications above to change these.",
+        Key::McpAssistantsTitle => "AI assistants",
+        Key::McpAssistantsIntro => {
+            "Let an AI assistant such as Claude or VS Code see and control your cameras. Copy a ready-made setup below and paste it into the assistant."
+        }
+        Key::McpCopySetupClaudeDesktop => "Copy setup for Claude Desktop",
+        Key::McpCopySetupVsCode => "Copy setup for VS Code",
+        Key::McpSetupCopied => {
+            "Setup copied. It contains your token, so paste it only into your assistant."
+        }
+        Key::BridgesInstall => "Install a bridge",
+        Key::SettingsVideo => "Video and sound",
+        Key::SettingsVideoPerformance => "Performance",
+        Key::SettingsVideoSound => "Sound",
+        Key::SettingsMcpControlAsk => {
+            "Let AI agents control Peeper? They can open cameras, change the layout, record and move PTZ cameras."
+        }
+        Key::SettingsMcpControlAskYes => "Turn on",
+        Key::NotificationsEmptyHint => "Alarms from your cameras show up here when they happen.",
+        Key::NotificationsEmptyFiltered => "No notifications match this filter.",
+        Key::SettingsSearchHint => "Search settings",
+        Key::SettingsSearchResults => "Search results",
+        Key::SettingsSearchNone => "No setting matches your search.",
+        // --- lane mapp0a ---
+        Key::StoryTitle => "Tracking story",
+        Key::StoryEmpty => "No one is being followed right now.",
+        Key::StoryRamNote => "Kept in memory only and cleared after 10 minutes.",
+        Key::StoryPerson => "Person",
+        Key::StoryVehicle => "Vehicle",
+        Key::StoryAnimal => "Animal",
+        Key::StoryLeft => "{what} left {camera}",
+        Key::StoryLearning => "Learning ({k} of {n} walk-throughs)",
+        Key::StoryExpectedAt => "Expected at {camera} in {lo}–{hi} s",
+        Key::StoryExpected => "Expected in {lo}–{hi} s",
+        Key::StoryOverdueAt => "Not seen at {camera} in the usual time",
+        Key::StoryOverdue => "Not seen again in the usual time",
+        Key::StoryArrivedAt => "Seen again at {camera}",
+        Key::StoryArrived => "Seen again",
+        Key::StoryMoved => "{camera} moved, waiting to re-locate",
+        Key::StorySlow => "{camera} sends too few frames to follow people",
+        Key::StoryAtCamera => "At {camera}",
+        Key::StoryBlindSpot => "In a blind spot",
+        Key::StoryBetween => "Between {a} and {b}",
+        Key::StoryLeftSite => "May have left the site",
+        Key::StoryIndoors => "May have gone indoors",
+        Key::StoryStill => "May be standing still out of view",
+        Key::StoryLikely => "likely",
+        Key::StoryPossible => "possible",
+        Key::StoryCameras => "Cameras",
+        Key::StoryNotLinked => "not linked yet",
+        Key::StoryLinked => "linked",
+        Key::StoryLinkA11y => "{a} and {b}: {state}",
+        // --- lane 1 ---
+        // lane 1: shell
+        Key::ShellSearchClear => "Clear search",
+        Key::ShellAlertsOn => "Alerts: On",
+        Key::ShellAlertsOff => "Alerts: Off",
+        Key::ShellAlertsTip => "Alerts for {camera}. Mode: {mode}. Click to switch to {next}.",
+        Key::ShellRowRename => "Rename",
+        Key::ShellRowEdit => "Edit camera…",
+        Key::ShellRowRemove => "Remove camera…",
+        Key::ShellRenameLabel => "New name for {camera}",
+        Key::ShellRemoveAsk => "Remove \"{name}\" from Peeper?",
+        Key::ShellRemoveConfirm => "Remove",
+        Key::ShellHeaderMore => "More actions",
+        // lane 1: grid
+        Key::GridSlotEmpty => "Empty slot",
+        Key::GridCameraRemoved => "Camera removed",
+        Key::GridUndo => "Undo",
+        Key::EmptyTip1Title => "Add a camera",
+        Key::EmptyTip1Detail => "Scan the network or type its address.",
+        Key::EmptyTip2Title => "Arrange the grid",
+        Key::EmptyTip2Detail => "Pick 1, 4, 9 or 16 tiles and assign cameras to them.",
+        Key::EmptyTip3Title => "Go fullscreen",
+        Key::EmptyTip3Detail => "Double-click a tile to fill the window.",
+        // lane 1: tile
+        Key::TileMoreActions => "More actions",
+        Key::TileHowToFix => "How to fix",
+        // lane 1: keys
+        Key::ActShowShortcuts => "Show keyboard shortcuts",
+        Key::ShortcutSheetTitle => "Keyboard shortcuts",
+        Key::ShortcutSheetClose => "Close",
+        Key::ShortcutSheetHint => "Press ? to open this list and Esc to close it.",
+        Key::ShortcutSheetSingleOff => {
+            "Single-key shortcuts are off, so the keys listed without Ctrl or Alt do nothing. Turn them on in Settings, Shortcuts."
+        }
+        Key::ShortcutSingleKeys => "Single-key shortcuts",
+        Key::ShortcutSingleKeysHint => {
+            "Letters, digits and punctuation that act without Ctrl or Alt. Off, only shortcuts with Ctrl or Alt, the arrows, Space and the ? help sheet work. They never act while you type."
+        }
+        Key::TrayAlertsOn => "Alerts: On",
+        Key::TrayAlertsOff => "Alerts: Off",
+        Key::TraySnapshotAll => "Snapshot all cameras",
+        Key::TraySnapshotsSaved => "{saved} of {total} snapshots saved",
+        Key::TrayOpenSettings => "Open settings",
+        Key::TrayStatusNone => "No cameras",
+        Key::TrayStatusOne => "1 camera, {live} live",
+        Key::TrayStatusMany => "{n} cameras, {live} live",
+        // lane 1: motion
+        Key::FsPtz => "PTZ controls",
+        Key::SettingsReduceMotion => "Reduce motion",
+        Key::SettingsReduceMotionHint => {
+            "No fades or spinners. Peeper also calms motion while Windows animations are off."
         }
     }
 }

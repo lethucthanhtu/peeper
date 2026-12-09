@@ -884,7 +884,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn photo_dir_on_c_is_accepted_like_any_other_drive() {
+    fn photo_dir_on_c_and_other_drive_are_accepted() {
         let with = |p: &str| ImportResult {
             photo_path: Some(PathBuf::from(p)),
             ..ImportResult::default()

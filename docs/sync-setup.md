@@ -261,7 +261,7 @@ account and token is the one thing the schemas do not separate. The reasoning is
 
 | What you see | Cause and fix |
 |--------------|---------------|
-| Settings says "Local mode" and shows no sign-in button. | The build has no URL or key, or the URL is not `https`, or **Turn off cloud sync completely** is on. Check the two repository variables, then build again. A release build ignores environment variables. |
+| Settings says "Local mode" and shows no sign-in button. | The build has no URL or key, or the URL is not `https`, or the **Cloud sync** switch in Settings is off. Check the two repository variables, then build again. A release build ignores environment variables. |
 | The browser shows "redirect URL not allowed" or goes to the Site URL. | The loopback is not on the allow-list. See step 4. |
 | Google shows "Error 400: redirect_uri_mismatch". | The Google client's redirect URI is not exactly `https://<project-ref>.supabase.co/auth/v1/callback`. See step 3.2. |
 | Google shows "Access blocked: app has not completed verification" or "403: access_denied". | The consent screen is in Testing and your account is not a test user. Add it, or publish the app. |

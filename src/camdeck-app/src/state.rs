@@ -276,6 +276,8 @@ pub struct SettingsView {
     pub close_to_tray: bool,
     /// Launch Peeper minimised to the tray when Windows start-up runs it.
     pub start_minimized: bool,
+    /// Calmer motion: no fades or spinners (`[ui] reduce_motion`).
+    pub reduce_motion: bool,
     /// Camera sidebar display mode: rows or cards with a preview (ADR-0058).
     pub list_mode: ListMode,
     /// PTZ preset picker display mode: thumbnail cards, compact list, or table.
@@ -514,6 +516,11 @@ pub enum Msg {
     NamesUpdated(crate::names::NameBook),
     AddCamera(CameraConfig),
     EditCamera(CameraConfig),
+    /// Changes only a camera's display name; the stream keeps running.
+    RenameCamera {
+        device: DeviceId,
+        name: String,
+    },
     RemoveCamera(DeviceId),
     /// Opens the small dialog that files a camera under a list group.
     OpenCameraGroup(DeviceId),
@@ -546,6 +553,9 @@ pub enum Msg {
     PtzObserverActive(DeviceId, bool),
     SceneJumped(DeviceId),
     Snapshot(DeviceId),
+    /// Snapshots of these cameras taken together, then one Windows toast with the count: tray
+    /// "Snapshot all" while the window is hidden, when no in-app toast can be seen.
+    SnapshotBatch(Vec<DeviceId>),
     /// Starts or stops recording a live tile.
     ToggleRecord(DeviceId),
     /// Unmutes a tile (muting the one that played) or mutes it.
@@ -676,6 +686,8 @@ pub enum Msg {
     SetSystemTitleBar(bool),
     SetPopupsOnTop(bool),
     SetCloseToTray(bool),
+    /// Calm the interface (`[ui] reduce_motion`): no fades or spinners.
+    SetReduceMotion(bool),
     SetStartMinimized(bool),
     /// Turn Eco mode on or off (ADR-0034). Takes effect at once.
     SetEco(bool),
@@ -1074,6 +1086,8 @@ pub enum Effect {
     },
     /// Device and the snapshot folder.
     Snapshot(DeviceId, PathBuf),
+    /// Devices and the snapshot folder; ends with one Windows toast (see `Msg::SnapshotBatch`).
+    SnapshotBatch(Vec<DeviceId>, PathBuf),
     /// Device, camera name (for the file name) and the recording folder.
     StartRecording(DeviceId, String, PathBuf),
     StopRecording(DeviceId),
@@ -1400,6 +1414,7 @@ impl AppState {
                 popups_on_top: config.ui.popups_on_top,
                 close_to_tray: config.ui.close_to_tray,
                 start_minimized: config.ui.start_minimized,
+                reduce_motion: config.ui.reduce_motion,
                 list_mode: config.ui.list_mode,
                 preset_view_mode: config.ui.preset_view_mode,
                 decode: config.media.decode,
@@ -1528,6 +1543,7 @@ impl AppState {
         c.ui.popups_on_top = self.settings.popups_on_top;
         c.ui.close_to_tray = self.settings.close_to_tray;
         c.ui.start_minimized = self.settings.start_minimized;
+        c.ui.reduce_motion = self.settings.reduce_motion;
         c.media.decode = self.settings.decode;
         c.media.decode_adapter = self.settings.decode_adapter.clone();
         c.media.mute_live_while_talking = self.settings.mute_live_while_talking;
@@ -2608,6 +2624,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Effect::StartTile(id),
             ]
         }
+        Msg::RenameCamera { device, name } => rename::rename(state, &device, &name),
         Msg::OpenCameraGroup(id) => {
             if state.camera(&id).is_none() {
                 return Vec::new();
@@ -2981,6 +2998,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
+        Msg::SnapshotBatch(ids) => vec![Effect::SnapshotBatch(ids, state.snapshot_dir())],
         Msg::ToggleRecord(id) => {
             if state.recordings.remove(&id).is_some() {
                 return vec![Effect::StopRecording(id)];
@@ -3378,6 +3396,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.close_to_tray = on;
             vec![Effect::SaveConfig]
         }
+        Msg::SetReduceMotion(on) => {
+            if state.settings.reduce_motion == on {
+                return Vec::new();
+            }
+            state.settings.reduce_motion = on;
+            vec![Effect::SaveConfig]
+        }
         Msg::SetStartMinimized(on) => {
             if state.settings.start_minimized == on {
                 return Vec::new();
@@ -3430,7 +3455,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::SetMcpControl(on) => {
-            if state.settings.mcp_control == on {
+            if state.settings.mcp_control == on || (on && !state.settings.mcp_allow) {
                 return Vec::new();
             }
             state.settings.mcp_control = on;
@@ -8906,6 +8931,18 @@ mod tests {
     }
 
     #[test]
+    fn control_cannot_go_on_while_agents_are_not_allowed() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        update(&mut st, Msg::SetMcpAllow(false));
+        assert!(update(&mut st, Msg::SetMcpControl(true)).is_empty());
+        update(&mut st, Msg::SetMcpAllow(true));
+        assert!(
+            !st.settings.mcp_control,
+            "allowing agents again must not bring control back without a new confirm"
+        );
+    }
+
+    #[test]
     fn allowing_agents_chooses_a_port_once_and_keeps_it() {
         let mut st = state_with(&DeviceId::lan("a"));
         assert_eq!(
@@ -10370,6 +10407,13 @@ mod tests {
     }
 }
 
+#[path = "state_rename.rs"]
+mod rename;
+
 #[cfg(test)]
 #[path = "state_detect_tests.rs"]
 mod detect_tests;
+
+#[cfg(test)]
+#[path = "state_settings_tests.rs"]
+mod settings_tests;

@@ -7,6 +7,7 @@ import app.peeper.mobile.core.model.CameraUi
 import app.peeper.mobile.core.model.DiscoveredUi
 import app.peeper.mobile.core.model.FailureKind
 import app.peeper.mobile.core.model.LanForm
+import app.peeper.mobile.core.model.LoadState
 import app.peeper.mobile.core.model.NotificationUi
 import app.peeper.mobile.core.model.SignInOutcome
 import app.peeper.mobile.core.model.onvifPortNumber
@@ -56,6 +57,11 @@ class EngineRepository(context: Context, private val scope: CoroutineScope) : En
     private val _accounts = MutableStateFlow<List<AccountUi>>(emptyList())
     val accounts: StateFlow<List<AccountUi>> = _accounts.asStateFlow()
 
+    private val _load = MutableStateFlow(LoadState())
+
+    /** Whether the camera list has loaded yet, is refreshing, or failed (UX-64). */
+    val load: StateFlow<LoadState> = _load.asStateFlow()
+
     private val _engineVersion = MutableStateFlow("")
     val engineVersion: StateFlow<String> = _engineVersion.asStateFlow()
 
@@ -68,6 +74,8 @@ class EngineRepository(context: Context, private val scope: CoroutineScope) : En
     private val engine: Deferred<Engine> = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
         Engine(appContext.filesDir.absolutePath, KeystoreVault(appContext)).also { it.setListener(this@EngineRepository) }
     }
+
+    private val cameraRefresh = CoalescingRefresh { performCameraRefresh() }
 
     // Runs the engine call on the IO dispatcher and reduces any failure to an [EngineFailure].
     private suspend fun <T> call(
@@ -108,11 +116,18 @@ class EngineRepository(context: Context, private val scope: CoroutineScope) : En
         call { it.version() }.onSuccess { _engineVersion.value = it }
     }
 
-    private suspend fun refreshCameras() {
-        call { it.cameras() to it.cloudAccounts() }.onSuccess { (cameras, accounts) ->
-            _cameras.value = cameras.map { it.toUi() }
-            _accounts.value = accounts.map { it.toUi() }
-        }
+    /** Reloads the camera list only; the pull-to-refresh and Retry buttons call this. */
+    suspend fun refreshCameras() = cameraRefresh.run()
+
+    private suspend fun performCameraRefresh() {
+        _load.update { it.started() }
+        call { it.cameras() to it.cloudAccounts() }
+            .onSuccess { (cameras, accounts) ->
+                _cameras.value = cameras.map { it.toUi() }
+                _accounts.value = accounts.map { it.toUi() }
+                _load.update { it.succeeded() }
+            }
+            .onFailure { e -> _load.update { it.failed((e as EngineFailure).kind) } }
     }
 
     private suspend fun refreshNotifications() {
@@ -180,6 +195,14 @@ class EngineRepository(context: Context, private val scope: CoroutineScope) : En
 
     suspend fun removeAccount(accountId: String): Result<Unit> =
         call { it.removeCloudAccount(accountId) }.mapCatching { refreshCameras() }
+
+    /** Renames a camera. The engine trims the name and rejects an empty or over-long one. */
+    suspend fun renameCamera(cameraId: String, name: String): Result<Unit> =
+        call { it.renameCamera(cameraId, name) }.mapCatching { refreshCameras() }
+
+    /** Removes a camera from this phone. Cloud cameras come back on the next sign-in. */
+    suspend fun removeCamera(cameraId: String): Result<Unit> =
+        call { it.removeCamera(cameraId) }.mapCatching { refreshCameras() }
 
     // Single camera.
 

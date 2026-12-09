@@ -41,6 +41,7 @@ pub(crate) mod ptz_routing;
 mod quick;
 mod records;
 mod runtime;
+mod snapshot_batch;
 mod talk;
 mod tiles;
 
@@ -893,6 +894,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                 h.stop_recording();
             }
         }
+        Effect::SnapshotBatch(ids, dir) => snapshot_batch::run(rt, state, ids, dir, n),
         Effect::Snapshot(id, dir) => {
             let Some(h) = rt.tiles.handles.get(&id).cloned() else {
                 return;

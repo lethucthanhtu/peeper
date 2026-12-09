@@ -715,6 +715,38 @@ Session ids issued by the old bridge process are stale: the core never sends
 a new source (drop, stall, expiry, stream end); if the bridge is still down at that moment,
 the tile goes to `ProviderUnavailable`.
 
+### 4.10 Tracking story (preview, ADR-0064)
+
+The cross-camera tracking story is built only with the cargo feature `story-preview` (off by
+default); without it `story/off.rs` makes the hub and the tap no-ops and `camdeck-sitemap`
+is not linked.
+
+- **Tap** (`camdeck-app/src/story/tap.rs`): the detection worker hands every object detection
+  of a frame to the tap *before* the class and preset-area filters, so a person is followed
+  even on a camera that only alarms on vehicles. Motion regions are skipped. An appearance
+  histogram is taken only when `detection.story_appearance` is on (default off).
+- **Hub** (`story/hub.rs`): one per-camera tracker per `CameraKey` (LAN and cloud twins share
+  a key), the zone and transit model, and the `StoryEngine` from `camdeck-sitemap`. It marks a
+  camera *slow* under 2 fps and *moved* while it is off its preset. It learns only while
+  `detection.story_tracking` is on (default off, config file only for now); the detection
+  poll follows the setting every frame, and turning it off drops trackers, zones, routes,
+  appearance and stories at once. Per-track histograms are capped at 64 per camera, kept only
+  for live tracks and dropped after 10 minutes or while the camera is paused. The tap keeps
+  at most the 64 highest-scoring detections of a frame.
+- **Site** (`story/site.rs`): a read-only snapshot for the UI: live stories, cameras with
+  their display names and hold, and the learned camera links.
+- **UI** (`ui/story_card.rs`, `text.rs`, `graph.rs`): a non-modal "Tracking story" window
+  opened from a rail button, never on its own. Cards say where a story stands in words;
+  likelihood is ordinal ("likely", "possible"), never a percentage. The graph is a schematic
+  circle of cameras, its content repeated as text lines for screen readers.
+
+Privacy limits: tracks, appearance vectors and stories live in RAM only and are cleared after
+10 minutes. They are never written to disk, logged, synced, added to the alarm history or
+exposed to MCP (a test checks the MCP sources). `detection.story_alerts` exists in config
+but is off by default, has no effect unless `story_tracking` is on, and nothing raises a
+notification yet: an overdue story only changes
+colour on its card.
+
 ---
 
 ## 5. Bridge host
@@ -852,10 +884,10 @@ username = "admin"               # not secret
 decode = "auto"                  # "auto" | "cpu" (§4.2)
 
 [snapshots]
-dir = 'E:\Applications\CamDeck\data\snapshots'   # default <DataDir>\snapshots; importer may seed from Studio PhotoPath (never C:)
+dir = 'E:\Applications\CamDeck\data\snapshots'   # default <DataDir>\snapshots; importer may seed from Studio PhotoPath (C: is allowed, with a warning)
 
 [recordings]
-dir = 'E:\Videos\CamDeck'   # optional; unset = the snapshot folder (never C:)
+dir = 'E:\Videos\CamDeck'   # optional; unset = the snapshot folder (C: is allowed, with a warning)
 ```
 
 Presets are compiled-in data (`camdeck-lan/presets.toml`, `include_str!`), never code
@@ -876,7 +908,7 @@ template is the fallback when ONVIF is off. ONVIF over HTTPS is not supported in
 the tile is playing (not the tile-sized buffer): the decoder keeps the last decoded frame
 reference and, on request, converts it with swscale and encodes JPEG quality 90 with
 FFmpeg `mjpeg`. File name `<camera name, sanitised>_YYYYMMDD_HHMMSS.jpg`; default folder
-`<DataDir>\snapshots` (nothing CamDeck writes goes on C:; C: paths are rejected). If a device-side snapshot is probed (`device_side`) and
+`<DataDir>\snapshots` (the default is never on C:; a folder the user picks on C: is allowed, and Settings warns about it). If a device-side snapshot is probed (`device_side`) and
 fails, the frame snapshot is used and one WARN is logged.
 
 ### 6.2 Secret store

@@ -50,6 +50,10 @@ object PeeperIcons {
     val ArrowDown = line("ArrowDown", "M12 5v14", "M19 12l-7 7-7-7")
     val ArrowLeft = line("ArrowLeft", "M19 12H5", "M12 19l-7-7 7-7")
     val ArrowRight = line("ArrowRight", "M5 12h14", "M12 5l7 7-7 7")
+    val Fullscreen = line("Fullscreen", "M4 9V4h5", "M20 9V4h-5", "M4 15v5h5", "M20 15v5h-5")
+    val FullscreenExit = line("FullscreenExit", "M9 4v5H4", "M15 4v5h5", "M9 20v-5H4", "M15 20v-5h5")
+    val More = line("More", "M12 5h.01", "M12 12h.01", "M12 19h.01")
+    val Info = line("Info", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 11v5", "M12 8h.01")
 }
 
 fun TileIcon.vector(): ImageVector = when (this) {

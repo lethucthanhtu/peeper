@@ -1,6 +1,7 @@
 //! Settings section "Tay cầm / Gamepad" (ADR-0022): enable, detected pads, deadzone and PTZ
 //! speed, invert Y, background input, press-to-bind, a live test view and reset. Every change
-//! is a [`Msg::SetGamepadConfig`], which saves the config.
+//! is a [`Msg::SetGamepadConfig`], which saves the config. Reset asks first, and a remap that
+//! swapped two buttons says so under the button list.
 
 use eframe::egui;
 
@@ -20,6 +21,53 @@ pub struct PadPanel {
     pub capturing: Option<Action>,
     /// A press-to-bind to start (`Some(Some(a))`) or cancel (`Some(None)`).
     pub request: Option<Option<Action>>,
+    /// "Reset?" is asked and waits for an answer.
+    confirm_reset: bool,
+    /// Put the keyboard focus on the question's Cancel button (it just opened).
+    focus_cancel: bool,
+    /// Put the keyboard focus back on the Reset button (the question was cancelled).
+    focus_reset: bool,
+    /// The saved bindings of the previous frame, to see what a remap changed.
+    seen: Option<Bindings>,
+    /// The two actions the last remap swapped, until the next remap, capture or reset.
+    swap_note: Option<(Action, Action)>,
+}
+
+/// The two actions whose buttons differ between `before` and `after`: a remap onto a button that
+/// another action held makes the two trade. One changed action (a free button) is no swap, and
+/// neither is a wholesale change.
+fn swapped(before: &Bindings, after: &Bindings) -> Option<(Action, Action)> {
+    let changed: Vec<Action> = Action::ALL
+        .into_iter()
+        .filter(|a| before.button(*a) != after.button(*a))
+        .collect();
+    match changed[..] {
+        [a, b] => Some((a, b)),
+        _ => None,
+    }
+}
+
+impl PadPanel {
+    /// Drops the "Reset?" question unanswered (Settings left the section or reopened).
+    pub fn close_questions(&mut self) {
+        self.confirm_reset = false;
+        self.focus_cancel = false;
+    }
+
+    /// Notes what the saved bindings changed since the last frame; a capture clears the note.
+    fn track(&mut self, now: &Bindings) {
+        if let Some(before) = &self.seen
+            && before != now
+        {
+            self.swap_note = swapped(before, now);
+        }
+        if self.capturing.is_some() {
+            self.swap_note = None;
+        }
+        if self.seen.as_ref() != Some(now) {
+            self.seen = Some(now.clone());
+        }
+    }
 }
 
 pub fn action_label(a: Action) -> &'static str {
@@ -51,6 +99,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut PadPanel) -> Vec<Ms
     let p = theme::palette();
     let saved = &state.settings.gamepad;
     let mut cfg = saved.clone();
+    panel.track(&Bindings::from_config(&saved.bindings));
 
     theme::settings_group(ui, |ui| {
         theme::toggle_row(ui, i18n::t(Key::PadEnable), None, &mut cfg.enabled);
@@ -157,14 +206,14 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut PadPanel) -> Vec<Ms
 
     ui.add_space(space::MD);
     theme::settings_group(ui, |ui| {
-        theme::settings_row(ui, i18n::t(Key::PadDeadzone), None, |ui| {
-            let r = ui.add(egui::Slider::new(&mut cfg.deadzone, 0.05..=0.5).fixed_decimals(2));
-            theme::paint_focus_ring(ui, &r, theme::radius::MD);
+        let name = i18n::t(Key::PadDeadzone);
+        theme::settings_row(ui, name, None, |ui| {
+            named_slider(ui, name, &mut cfg.deadzone, 0.05..=0.5);
         });
         theme::settings_divider(ui);
-        theme::settings_row(ui, i18n::t(Key::PadSpeed), None, |ui| {
-            let r = ui.add(egui::Slider::new(&mut cfg.ptz_speed, 0.1..=1.0).fixed_decimals(2));
-            theme::paint_focus_ring(ui, &r, theme::radius::MD);
+        let name = i18n::t(Key::PadSpeed);
+        theme::settings_row(ui, name, None, |ui| {
+            named_slider(ui, name, &mut cfg.ptz_speed, 0.1..=1.0);
         });
     });
 
@@ -213,6 +262,15 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut PadPanel) -> Vec<Ms
                         }
                     });
             });
+        if let Some((a, b)) = panel.swap_note {
+            let note = i18n::pad_swap_note(action_label(a), action_label(b));
+            let resp = muted(ui, &note);
+            ui.ctx().accesskit_node_builder(resp.id, |node| {
+                node.set_role(egui::accesskit::Role::Status);
+                node.set_label(note.clone());
+                node.set_live(egui::accesskit::Live::Polite);
+            });
+        }
         ui.add_space(space::XS);
         theme::settings_divider(ui);
         ui.add_space(space::XS);
@@ -224,24 +282,71 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut PadPanel) -> Vec<Ms
     });
 
     ui.add_space(space::MD);
-    if theme::add_button(
-        ui,
-        theme::ButtonKind::Secondary,
-        i18n::t(Key::PadReset),
-        true,
-    )
-    .clicked()
-    {
+    if reset_asked(ui, panel) {
         cfg = GamepadConfig {
             enabled: cfg.enabled,
             ..GamepadConfig::default()
         };
+        // A reset is no swap: take the reset bindings as seen, so the next frame notes nothing.
+        panel.seen = Some(Bindings::from_config(&cfg.bindings));
+        panel.swap_note = None;
+        if panel.capturing.is_some() {
+            panel.request = Some(None);
+        }
     }
     if cfg != *saved {
         vec![Msg::SetGamepadConfig(cfg)]
     } else {
         Vec::new()
     }
+}
+
+/// A slider whose screen-reader name is the row's label (egui leaves a slider unnamed).
+fn named_slider(
+    ui: &mut egui::Ui,
+    name: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+) {
+    let r = ui.add(egui::Slider::new(value, range).fixed_decimals(2));
+    ui.ctx().accesskit_node_builder(r.id, |node| {
+        node.set_label(name.to_owned());
+    });
+    theme::paint_focus_ring(ui, &r, theme::radius::MD);
+}
+
+/// The Reset button, which asks "Reset ...?" first. True in the frame the question is confirmed.
+fn reset_asked(ui: &mut egui::Ui, panel: &mut PadPanel) -> bool {
+    if !panel.confirm_reset {
+        let button = theme::add_button(
+            ui,
+            theme::ButtonKind::Secondary,
+            i18n::t(Key::PadReset),
+            true,
+        );
+        if std::mem::take(&mut panel.focus_reset) {
+            button.request_focus();
+        }
+        if button.clicked() {
+            panel.confirm_reset = true;
+            panel.focus_cancel = true;
+        }
+        return false;
+    }
+    let answer = crate::ui::confirm::confirm(
+        ui,
+        &mut panel.focus_cancel,
+        i18n::t(Key::PadResetConfirm),
+        i18n::t(Key::PadResetYes),
+        |_| {},
+    );
+    if answer.is_some() {
+        panel.confirm_reset = false;
+    }
+    if answer == Some(false) {
+        panel.focus_reset = true;
+    }
+    answer == Some(true)
 }
 
 /// Two stick dots, two trigger bars and the held buttons.
@@ -297,5 +402,153 @@ mod tests {
     fn every_action_has_its_own_label() {
         let labels: std::collections::BTreeSet<_> = Action::ALL.map(action_label).into();
         assert_eq!(labels.len(), Action::ALL.len());
+    }
+
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    type Rig = (AppState, PadPanel, Vec<Msg>);
+
+    fn harness() -> egui_kittest::Harness<'static, Rig> {
+        use std::path::Path;
+
+        use camdeck_config::model::{Config, Layout};
+        use camdeck_config::paths::DataDir;
+
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let state = AppState::new(&dir, &Config::default(), Layout::default());
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(460.0, 1400.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(
+                |ui, (st, panel, sent): &mut Rig| {
+                    let msgs = show(ui, st, panel);
+                    // Apply what the section sends, as the app would.
+                    for m in msgs {
+                        if let Msg::SetGamepadConfig(cfg) = &m {
+                            st.settings.gamepad = cfg.clone();
+                        }
+                        sent.push(m);
+                    }
+                },
+                (state, PadPanel::default(), Vec::new()),
+            );
+        h.run();
+        h
+    }
+
+    fn bound(pairs: &[(Action, PadButton)]) -> Bindings {
+        let mut b = Bindings::default();
+        for (a, btn) in pairs {
+            b.bind(*a, *btn);
+        }
+        b
+    }
+
+    #[test]
+    fn a_remap_onto_a_taken_button_is_a_swap_of_two_actions() {
+        let before = Bindings::default();
+        let taken = bound(&[(Action::Snapshot, PadButton::South)]);
+        assert_eq!(
+            swapped(&before, &taken),
+            Some((Action::Fullscreen, Action::Snapshot))
+        );
+        let free = bound(&[(Action::Snapshot, PadButton::LeftStick)]);
+        assert_eq!(swapped(&before, &free), None, "a free button swaps nothing");
+        assert_eq!(swapped(&before, &before), None);
+    }
+
+    #[test]
+    fn the_sliders_have_the_names_of_their_rows() {
+        let h = harness();
+        for key in [Key::PadDeadzone, Key::PadSpeed] {
+            let name = i18n::t(key);
+            let named = h.query_all_by_label(name).any(|n| {
+                matches!(
+                    n.accesskit_node().role(),
+                    egui::accesskit::Role::Slider | egui::accesskit::Role::SpinButton
+                )
+            });
+            assert!(named, "no named slider for {name:?}");
+        }
+    }
+
+    #[test]
+    fn closing_the_questions_drops_an_unanswered_reset() {
+        let mut h = harness();
+        h.run();
+        h.get_by_label(i18n::t(Key::PadReset)).click();
+        h.run();
+        let question = i18n::t(Key::PadResetConfirm);
+        assert!(h.query_by_label(question).is_some());
+        h.state_mut().1.close_questions();
+        h.run();
+        assert!(h.query_by_label(question).is_none());
+        assert!(h.state().2.is_empty());
+    }
+
+    #[test]
+    fn reset_asks_first_and_only_the_confirm_resets() {
+        let mut h = harness();
+        h.state_mut().0.settings.gamepad.deadzone = 0.4;
+        h.run();
+        let reset = i18n::t(Key::PadReset);
+        let question = i18n::t(Key::PadResetConfirm);
+        h.get_by_label(reset).click();
+        h.run();
+        assert!(h.query_by_label(question).is_some(), "the question shows");
+        assert!(h.state().2.is_empty(), "asking changes nothing");
+        assert_eq!(h.state().0.settings.gamepad.deadzone, 0.4);
+
+        h.get_by_label(i18n::t(Key::Cancel)).click();
+        h.run();
+        assert!(h.query_by_label(question).is_none(), "cancel closes it");
+        assert!(h.state().2.is_empty(), "cancel changes nothing");
+        assert_eq!(h.state().0.settings.gamepad.deadzone, 0.4);
+
+        h.get_by_label(reset).click();
+        h.run();
+        h.get_by_label(i18n::t(Key::PadResetYes)).click();
+        h.run();
+        assert!(matches!(h.state().2.as_slice(), [Msg::SetGamepadConfig(_)]));
+        assert_eq!(
+            h.state().0.settings.gamepad.deadzone,
+            GamepadConfig::default().deadzone
+        );
+        assert!(h.query_by_label(question).is_none());
+    }
+
+    #[test]
+    fn a_remap_that_swaps_two_buttons_says_so_and_a_reset_clears_it() {
+        let mut h = harness();
+        let note = i18n::pad_swap_note(
+            action_label(Action::Fullscreen),
+            action_label(Action::Snapshot),
+        );
+        assert!(h.query_by_label(&note).is_none(), "no note at the start");
+
+        let swapped_cfg = bound(&[(Action::Snapshot, PadButton::South)]).to_config();
+        h.state_mut().0.settings.gamepad.bindings = swapped_cfg;
+        h.run();
+        let found = h.query_by_label(&note).expect("the swap note");
+        assert_eq!(found.accesskit_node().role(), egui::accesskit::Role::Status);
+
+        h.get_by_label(i18n::t(Key::PadReset)).click();
+        h.run();
+        h.get_by_label(i18n::t(Key::PadResetYes)).click();
+        h.run();
+        h.run();
+        assert!(h.query_by_label(&note).is_none(), "a reset is no swap");
+    }
+
+    #[test]
+    fn a_remap_to_a_free_button_shows_no_note() {
+        let mut h = harness();
+        h.state_mut().0.settings.gamepad.bindings =
+            bound(&[(Action::Snapshot, PadButton::LeftStick)]).to_config();
+        h.run();
+        assert!(h.state().1.swap_note.is_none());
     }
 }

@@ -428,7 +428,6 @@ define_keys! {
     SettingsAccounts,
     SettingsBrowse,
     CameraLabelChannel,
-    SettingsMcp,
     SettingsGamepad,
     PadEnable,
     DetectTitle,
@@ -711,14 +710,12 @@ define_keys! {
     SettingsNotifications,
     SettingsNotificationsEnabled,
     SettingsNotificationsDnd,
-    SettingsNotificationsDndRange,
     SettingsNotificationsCameras,
     SettingsNotificationsKinds,
 
     // Notification centre & events
     NotificationsTitle,
     NotificationsBellTooltip,
-    NotificationsEmpty,
     NotificationsMarkAllRead,
     NotificationsFilterAllCameras,
     NotificationsFilterAllKinds,
@@ -883,8 +880,6 @@ define_keys! {
     SettingsCloseToTray,
     SettingsCloseToTrayHint,
     TrayOpen,
-    TrayPauseAlerts,
-    TrayResumeAlerts,
     TrayQuit,
     SettingsAutoUpdates,
     SettingsAutoDownload,
@@ -1105,7 +1100,6 @@ define_keys! {
     NotifOpenSchedule,
     NotifReconnect,
     NotifCloseLightbox,
-    SettingsThemeHint,
     SettingsAccentPreviewSelected,
     SettingsAccentPreviewNote,
     SettingsAccentShortBlue,
@@ -1284,8 +1278,6 @@ define_keys! {
     SyncAccountHint,
     SyncLocalMode,
     SyncLocalModeHint,
-    SyncCloudOffTitle,
-    SyncCloudOffHint,
     SyncSignOutAsk,
     SyncForgetData,
     SyncForgetDataHint,
@@ -1359,8 +1351,6 @@ define_keys! {
     SyncRegenerateHint,
     SyncRegenerateAsk,
     SyncRegenerateConfirm,
-    // --- lane 2 ---
-    StorageSystemDriveWarning,
     // --- lane 2: ptz ---
     PtzPresetDeleteAsk,
     PtzPresetDeleteYes,
@@ -1417,6 +1407,129 @@ define_keys! {
     AreaKeepEditing,
     MapHelpLine,
     MapHelpKeys,
+
+    // --- lane 3 ---
+    SettingsDirOnSystemDrive,
+    UpdateDownloadingButton,
+    UpdateRestartingButton,
+    PadResetConfirm,
+    PadResetYes,
+    PadSwapNote,
+    BridgesSignOutQuestion,
+    SettingsThemeHintSystem,
+    SettingsStatusError,
+    SettingsStatusWarning,
+    SettingsStartMinimizedNeedsRun,
+    SyncCloudSwitchTitle,
+    SyncCloudSwitchHint,
+    SyncNeedsKeyRecovery,
+    SyncNeedsKeyApproval,
+    SyncNeedsKeyCheck,
+    SyncDenyAsk,
+    SyncDevicesRemoveNote,
+    SyncRecoverySaveFile,
+    SyncRecoverySaveFileHint,
+    SyncRecoveryFileSaved,
+    SyncRecoveryFileFailed,
+    McpHttpErrorWord,
+    McpHttpRestart,
+    McpHttpRestartHint,
+    SettingsNotificationsDndStart,
+    SettingsNotificationsDndEnd,
+    SettingsNotificationsHour,
+    SettingsNotificationsMinute,
+    SettingsNotificationsOffReason,
+    McpAssistantsTitle,
+    McpAssistantsIntro,
+    McpCopySetupClaudeDesktop,
+    McpCopySetupVsCode,
+    McpSetupCopied,
+    BridgesInstall,
+    SettingsVideo,
+    SettingsVideoPerformance,
+    SettingsVideoSound,
+    SettingsMcpControlAsk,
+    SettingsMcpControlAskYes,
+    NotificationsEmptyHint,
+    NotificationsEmptyFiltered,
+    SettingsSearchHint,
+    SettingsSearchResults,
+    SettingsSearchNone,
+    // --- lane mapp0a ---
+    StoryTitle,
+    StoryEmpty,
+    StoryRamNote,
+    StoryPerson,
+    StoryVehicle,
+    StoryAnimal,
+    StoryLeft,
+    StoryLearning,
+    StoryExpectedAt,
+    StoryExpected,
+    StoryOverdueAt,
+    StoryOverdue,
+    StoryArrivedAt,
+    StoryArrived,
+    StoryMoved,
+    StorySlow,
+    StoryAtCamera,
+    StoryBlindSpot,
+    StoryBetween,
+    StoryLeftSite,
+    StoryIndoors,
+    StoryStill,
+    StoryLikely,
+    StoryPossible,
+    StoryCameras,
+    StoryNotLinked,
+    StoryLinked,
+    StoryLinkA11y,
+    // --- lane 1 ---
+    // lane 1: shell
+    ShellSearchClear,
+    ShellAlertsOn,
+    ShellAlertsOff,
+    ShellAlertsTip,
+    ShellRowRename,
+    ShellRowEdit,
+    ShellRowRemove,
+    ShellRenameLabel,
+    ShellRemoveAsk,
+    ShellRemoveConfirm,
+    ShellHeaderMore,
+    // lane 1: grid
+    GridSlotEmpty,
+    GridCameraRemoved,
+    GridUndo,
+    EmptyTip1Title,
+    EmptyTip1Detail,
+    EmptyTip2Title,
+    EmptyTip2Detail,
+    EmptyTip3Title,
+    EmptyTip3Detail,
+    // lane 1: tile
+    TileMoreActions,
+    TileHowToFix,
+    // lane 1: keys
+    ActShowShortcuts,
+    ShortcutSheetTitle,
+    ShortcutSheetClose,
+    ShortcutSheetHint,
+    ShortcutSheetSingleOff,
+    ShortcutSingleKeys,
+    ShortcutSingleKeysHint,
+    TrayAlertsOn,
+    TrayAlertsOff,
+    TraySnapshotAll,
+    TraySnapshotsSaved,
+    TrayOpenSettings,
+    TrayStatusNone,
+    TrayStatusOne,
+    TrayStatusMany,
+    // lane 1: motion
+    FsPtz,
+    SettingsReduceMotion,
+    SettingsReduceMotionHint,
 }
 
 /// Looks up `key` in a specific language.
@@ -3676,6 +3789,11 @@ pub fn pad_preset_hint(button: &str) -> String {
     fmt1(current(), Key::PadPresetHint, "{button}", button)
 }
 
+/// "{a} and {b} traded buttons, so no button has two actions." (a remap that swapped two actions).
+pub fn pad_swap_note(a: &str, b: &str) -> String {
+    fmt2(current(), Key::PadSwapNote, "{a}", a, "{b}", b)
+}
+
 pub fn pad_connected(name: &str) -> String {
     fmt1(current(), Key::PadConnected, "{name}", name)
 }
@@ -3728,6 +3846,113 @@ pub fn shortcut_conflict_hint(action: &str, key: &str, last_key: bool) -> String
         )
     }
 }
+
+// --- lane 1 ---
+// lane 1: shell (helpers)
+pub fn shell_search_clear() -> &'static str {
+    t(Key::ShellSearchClear)
+}
+
+pub fn shell_alerts_label(on: bool) -> &'static str {
+    t(if on {
+        Key::ShellAlertsOn
+    } else {
+        Key::ShellAlertsOff
+    })
+}
+
+pub fn shell_alerts_tip(camera: &str, mode: &str, next: &str) -> String {
+    fmt2(
+        current(),
+        Key::ShellAlertsTip,
+        "{camera}",
+        camera,
+        "{mode}",
+        mode,
+    )
+    .replace("{next}", next)
+}
+
+pub fn shell_rename_label(camera: &str) -> String {
+    fmt1(current(), Key::ShellRenameLabel, "{camera}", camera)
+}
+
+pub fn shell_remove_ask(name: &str) -> String {
+    fmt1(current(), Key::ShellRemoveAsk, "{name}", name)
+}
+
+// lane 1: grid (helpers)
+pub fn grid_slot_empty() -> &'static str {
+    t(Key::GridSlotEmpty)
+}
+
+/// "Empty slot 3": the accessible name of the empty tile in position `slot` (0-based).
+pub fn grid_slot_empty_n(slot: usize) -> String {
+    format!("{} {}", t(Key::GridSlotEmpty), slot + 1)
+}
+
+pub fn grid_camera_removed() -> &'static str {
+    t(Key::GridCameraRemoved)
+}
+
+pub fn grid_undo() -> &'static str {
+    t(Key::GridUndo)
+}
+
+pub fn empty_tip1_title() -> &'static str {
+    t(Key::EmptyTip1Title)
+}
+
+pub fn empty_tip1_detail() -> &'static str {
+    t(Key::EmptyTip1Detail)
+}
+
+pub fn empty_tip2_title() -> &'static str {
+    t(Key::EmptyTip2Title)
+}
+
+pub fn empty_tip2_detail() -> &'static str {
+    t(Key::EmptyTip2Detail)
+}
+
+pub fn empty_tip3_title() -> &'static str {
+    t(Key::EmptyTip3Title)
+}
+
+pub fn empty_tip3_detail() -> &'static str {
+    t(Key::EmptyTip3Detail)
+}
+
+// lane 1: tile (helpers)
+// lane 1: keys (helpers)
+/// "{saved} of {total} snapshots saved": the Windows toast after a tray "Snapshot all".
+pub fn tray_snapshots_saved(saved: usize, total: usize) -> String {
+    fmt2(
+        current(),
+        Key::TraySnapshotsSaved,
+        "{saved}",
+        &saved.to_string(),
+        "{total}",
+        &total.to_string(),
+    )
+}
+
+pub fn tray_status(total: usize, live: usize) -> String {
+    let live = live.to_string();
+    match total {
+        0 => t(Key::TrayStatusNone).to_owned(),
+        1 => fmt1(current(), Key::TrayStatusOne, "{live}", &live),
+        n => fmt2(
+            current(),
+            Key::TrayStatusMany,
+            "{n}",
+            &n.to_string(),
+            "{live}",
+            &live,
+        ),
+    }
+}
+// lane 1: motion (helpers)
 
 #[cfg(test)]
 mod tests {

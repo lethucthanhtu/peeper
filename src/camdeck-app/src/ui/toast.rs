@@ -22,7 +22,7 @@ use eframe::egui::{self, Align, Align2, Color32, CornerRadius, Layout, Margin, S
 use super::icons::{self, Icon};
 use super::theme::{self, ButtonKind, radius, size, space, text};
 use super::toast_action::ToastAction;
-use crate::i18n;
+use super::toast_close;
 
 /// How long a plain info or success toast stays.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
@@ -424,6 +424,9 @@ fn glyph(kind: ToastKind) -> (Icon, Color32) {
     }
 }
 
+/// A message may wrap over this many lines before it is cut with an ellipsis (UX-60).
+const MAX_ROWS: usize = 6;
+
 fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
     let p = theme::palette();
     let (icon, tone) = glyph(toast.kind);
@@ -456,7 +459,7 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
                 p.text,
                 text_w,
             );
-            job.wrap.max_rows = 2;
+            job.wrap.max_rows = MAX_ROWS;
             let galley = ui.painter().layout_job(job);
             // Size the row before laying it out: a growing horizontal row centres each item on
             // the height it had so far, which left the glyph above a two-line message.
@@ -489,8 +492,9 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
                             let (rect, text) =
                                 ui.allocate_exact_size(galley.size(), Sense::hover());
                             ui.painter().galley(rect.min, galley, p.text);
-                            // Two lines at most: a longer message is cut with an ellipsis, so the
-                            // whole of it shows on hover (screen readers get it from the region).
+                            // A message wraps over up to `MAX_ROWS` lines. Past that it is cut with
+                            // an ellipsis and the whole of it shows on hover (screen readers get it
+                            // from the region).
                             if elided {
                                 text.on_hover_text(toast.text.clone());
                             }
@@ -509,14 +513,7 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
                         pressed = button.clicked();
                     }
 
-                    let close = icons::button_sized(
-                        ui,
-                        Icon::Close,
-                        i18n::dismiss(),
-                        true,
-                        false,
-                        size::TOAST_CLOSE,
-                    );
+                    let close = toast_close::button(ui, toast.id.0);
                     close_focused = close.has_focus();
                     // Escape on the focused close button closes the toast, like a dialog.
                     // egui drops the focus when Escape arrives, so ask whether the button had it
@@ -584,6 +581,7 @@ fn action_width(ui: &egui::Ui, label: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n;
 
     const SEC: Duration = Duration::from_secs(1);
 
@@ -923,7 +921,9 @@ mod tests {
         // The close button is the right-most control: the toast is 360 wide and centred on the
         // 800 px window (x 220 to 580), with 12 px of padding and a 1 px border inside.
         let (_, _, b) = node_named(&out, i18n::dismiss()).expect("node");
-        let right = 400.0 + f64::from(size::TOAST_W) / 2.0 - 13.0;
+        // The hit area reaches (MIN_HIT - TOAST_CLOSE) / 2 past the drawn square on each side.
+        let reach = f64::from(size::MIN_HIT - size::TOAST_CLOSE) / 2.0;
+        let right = 400.0 + f64::from(size::TOAST_W) / 2.0 - 13.0 + reach;
         assert!(
             (b.x1 - right).abs() < 2.0,
             "right edge {} want {right}",
@@ -1095,12 +1095,85 @@ mod tests {
         out.expect("frames ran")
     }
 
+    /// The painted message text of the toast, as laid out.
+    fn painted_text(out: &egui::FullOutput, message: &str) -> std::sync::Arc<egui::Galley> {
+        let shapes: Vec<egui::Shape> = out.shapes.iter().map(|c| c.shape.clone()).collect();
+        flat(&shapes)
+            .into_iter()
+            .find_map(|s| match s {
+                egui::Shape::Text(t) if t.galley.text() == message => Some(t.galley.clone()),
+                _ => None,
+            })
+            .expect("the message is painted")
+    }
+
     #[test]
-    fn a_message_cut_to_two_lines_shows_in_full_on_hover() {
+    fn a_long_message_wraps_over_all_its_lines_and_is_not_cut() {
+        let long = "The recording could not be saved because the folder is not writable, so \
+                    pick another folder in Settings and try again.";
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        notify(&ctx, ToastKind::Error, long);
+        let out = settle(&ctx, &mut host, 0.0, &[]);
+        let galley = painted_text(&out, long);
+        assert!(!galley.elided, "nothing is cut with an ellipsis");
+        assert!(
+            galley.rows.len() > 2,
+            "the message needs more than two lines, got {}",
+            galley.rows.len()
+        );
+        assert!(galley.rows.len() <= MAX_ROWS);
+        assert_eq!(
+            nodes_named(&out, long),
+            1,
+            "the region carries the full text"
+        );
+        // The toast still sits 16 px above the bottom edge, grown to hold every line.
+        let (_, _, b) = node_named(&out, i18n::dismiss()).expect("close button");
+        assert!(b.y1 < 600.0 - f64::from(space::LG));
+    }
+
+    #[test]
+    fn a_toast_with_a_long_message_is_taller_than_one_with_a_short_one() {
+        let long = "The recording could not be saved because the folder is not writable, so \
+                    pick another folder in Settings and try again.";
+        let height_of = |message: &str| {
+            let ctx = setup();
+            let mut host = ToastHost::default();
+            notify(&ctx, ToastKind::Info, message);
+            let out = settle(&ctx, &mut host, 0.0, &[]);
+            // Toasts end 16 px above the bottom edge, so a taller one reaches higher up and
+            // its close button, which sits in the toast's first rows, is higher too.
+            let (_, _, b) = node_named(&out, i18n::dismiss()).expect("close button");
+            600.0 - (b.y0 + b.y1) / 2.0
+        };
+        let (long_h, short_h) = (height_of(long), height_of("Saved"));
+        assert!(long_h > short_h + 4.0, "long {long_h}, short {short_h}");
+    }
+
+    #[test]
+    fn the_close_button_has_a_32_px_hit_area_around_a_24_px_icon() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        notify(&ctx, ToastKind::Info, "Saved");
+        let out = settle(&ctx, &mut host, 0.0, &[]);
+        let (role, _, b) = node_named(&out, i18n::dismiss()).expect("close button");
+        assert_eq!(role, egui::accesskit::Role::Button);
+        assert!(
+            (b.x1 - b.x0 - f64::from(size::MIN_HIT)).abs() < 0.5
+                && (b.y1 - b.y0 - f64::from(size::MIN_HIT)).abs() < 0.5,
+            "hit area is {}x{}",
+            b.x1 - b.x0,
+            b.y1 - b.y0
+        );
+    }
+
+    #[test]
+    fn a_message_longer_than_the_cap_is_cut_and_shows_in_full_on_hover() {
         let ctx = setup();
         let mut host = ToastHost::default();
         let long =
-            "The recording could not be saved because the folder is not writable. ".repeat(4);
+            "The recording could not be saved because the folder is not writable. ".repeat(10);
         let out = hover_text(&ctx, &mut host, long.trim());
         // The region keeps the full text for screen readers, and the tooltip shows it too.
         assert_eq!(nodes_named(&out, long.trim()), 1);

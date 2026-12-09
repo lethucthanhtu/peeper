@@ -14,7 +14,20 @@ import app.peeper.mobile.core.video.spokenName
 @Composable
 fun DecoderChoice.describe(spoken: Boolean = false): String {
     val shownName = if (spoken) spokenName(name) else name
-    val what = stringResource(if (hardware) R.string.decoder_hw else R.string.decoder_sw, shownName)
+    return withReason(stringResource(if (hardware) R.string.decoder_hw else R.string.decoder_sw, shownName))
+}
+
+/**
+ * The everyday form: "Hardware" or "Software", plus the reason when it is not what was asked
+ * for. The codec name is left for a smaller line under it (UX-59: plain words first).
+ */
+@Composable
+fun DecoderChoice.plainWords(): String =
+    withReason(stringResource(if (hardware) R.string.decoder_hardware else R.string.decoder_software))
+
+/** [what], followed by why the choice is not the one asked for, if it is not. */
+@Composable
+private fun DecoderChoice.withReason(what: String): String {
     val why = fallback?.let { stringResource(it.textRes()) } ?: return what
     return stringResource(R.string.decoder_with_reason, what, why)
 }

@@ -12,12 +12,16 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,7 +49,8 @@ import app.peeper.mobile.engine.EngineRepository
  * so nothing keeps streaming in the background. [topCornerRadius] rounds the picture's top
  * corners (a SurfaceView is a separate layer and ignores Compose clipping). [decoders] holds the
  * decoder choice, and a change of it restarts the picture. Tiles pass
- * [showEnd] = false: their state label already says what is wrong.
+ * [showEnd] = false: their state label already says what is wrong. Where the end message
+ * shows, a Try again button under it restarts the stream.
  *
  * Tiles draw into a SurfaceView, the cheapest path. The single-camera screen passes
  * [zoomable] = true and gets a TextureView instead, which is an ordinary view: [zoom] scales
@@ -67,11 +72,12 @@ fun LiveVideo(
     sharpen: Boolean = false,
 ) {
     var end by remember { mutableStateOf<EndReason?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
     val sink = remember { DecoderSink(decoders) { reason -> end = reason } }
     // A decoder change restarts the picture so it takes effect now.
     val mode by decoders.mode.collectAsStateWithLifecycle()
 
-    LifecycleResumeEffect(cameraId, mainStream, mode) {
+    LifecycleResumeEffect(cameraId, mainStream, mode, attempt) {
         end = null
         val engineSink = sink.open()
         val session = repository.openLive(cameraId, mainStream, engineSink) { kind -> sink.fail(kind.toEndReason()) }
@@ -104,12 +110,16 @@ fun LiveVideo(
         )
         val message = if (showEnd) end.messageRes() else null
         if (message != null) {
-            Text(
-                text = stringResource(message),
-                color = Color.White,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(12.dp),
-            )
+            Column(
+                Modifier.padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(text = stringResource(message), color = Color.White, textAlign = TextAlign.Center)
+                OutlinedButton(onClick = { attempt++ }) {
+                    Text(stringResource(R.string.action_retry), color = Color.White)
+                }
+            }
         }
     }
 }

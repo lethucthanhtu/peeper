@@ -5,21 +5,28 @@
 
 pub mod about;
 pub mod add_camera;
+pub mod alerts_button;
 pub mod area_settings;
+pub mod assign_slot;
 pub mod audio;
 pub mod bridges;
+pub mod camera_row_menu;
 pub mod clip_export;
 pub(crate) mod confirm;
 pub mod copy_button;
 pub mod detect_overlay;
 pub mod detection_area;
 pub mod device_sheet;
+pub mod empty_state;
 pub mod folder_picker;
 pub mod fullscreen;
 mod google_button;
 pub mod grid;
+pub mod grid_nav;
+pub mod header_overflow;
 pub mod icons;
 pub mod import;
+pub mod list_compact;
 pub mod live_quality;
 pub mod map2d;
 pub mod mcp_confirm_row;
@@ -27,6 +34,7 @@ pub mod mcp_confirmation;
 pub mod mcp_connect;
 pub mod menu;
 pub mod modal;
+pub mod motion;
 pub mod notifications;
 pub mod pad;
 pub mod pad_settings;
@@ -37,20 +45,34 @@ pub mod preset_schedule;
 pub mod ptz;
 pub mod quick;
 pub mod record;
+pub mod row_cue;
+pub mod search_box;
 pub mod settings;
 pub mod sharp_chip;
 pub mod shell;
 pub mod shortcut_settings;
+pub mod shortcut_sheet;
 pub mod side_bridges;
 pub mod side_cards;
 pub mod snapshot;
+pub mod status_line;
+#[cfg(feature = "story-preview")]
+pub mod story_card;
 pub mod sync_settings;
 pub mod talk;
 pub mod theme;
 pub mod tile;
+pub mod tile_bar;
+pub mod tile_caption;
+pub mod tile_help;
+pub mod tile_ptz;
+pub mod tile_res;
+pub mod tile_undo;
+pub mod tile_wait;
 pub mod titlebar;
 pub mod toast;
 pub mod toast_action;
+pub mod toast_close;
 pub mod update_dialog;
 pub mod zoom;
 
@@ -58,7 +80,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke};
+use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
 use camdeck_bridge::host::LoginStep;
 use camdeck_config::model::{Grid, Layout as GridLayout};
@@ -342,8 +364,6 @@ pub(crate) const GAP: f32 = size::TILE_GAP;
 /// The layouts the switch offers, in cycling order.
 const GRIDS: [Grid; 4] = [Grid::G1, Grid::G4, Grid::G9, Grid::G16];
 
-const TILE_ACTION: f32 = 26.0;
-
 /// Which parts of the main window frame the content. Fullscreen (mockup `#screen=full`) fills
 /// the window under the title bar: no rail, no camera list, no content header and no margin.
 /// Playback keeps the frame, since it has no fullscreen view of its own.
@@ -392,6 +412,7 @@ pub fn draw(
     i18n::sync_lang(state.settings.language);
     theme::sync_theme(&ctx, state.settings.theme);
     theme::sync_accent(&ctx, state.settings.accent);
+    motion::set_from_config(&ctx, state.settings.reduce_motion);
     titlebar::sync_decorations(
         &ctx,
         state.settings.system_title_bar,
@@ -446,6 +467,8 @@ pub fn draw(
         )
         .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
 
+    // A narrow window folds the camera list away so the grid keeps the room.
+    list_compact::sync(&ctx, &mut ui_state.sidebar_open);
     let chrome = Chrome::of(state, ui_state.sidebar_open);
     let info = ui_state.dialogs.bridges.infos(dialogs.bridges_root);
     let lookup = dialogs.bridge_states;
@@ -475,6 +498,8 @@ pub fn draw(
     } else {
         ui_state.focus_sidebar_toggle = false;
     }
+    #[cfg(feature = "story-preview")]
+    story_card::window(ui.ctx(), state, &mut ui_state.grid.detect);
 
     if chrome.list {
         egui::Panel::left("camdeck.list")
@@ -555,6 +580,7 @@ pub fn draw(
     ));
     msgs.extend(toasts(&ctx, state, &mut ui_state.toasts));
     mcp_confirmation::show(&ctx, &mut ui_state.mcp_confirmation);
+    shortcut_sheet::show(&ctx, state);
 
     let mut talk_held: Option<DeviceId> = None;
     // The talk key reaches a tile only when no dialog, popup or text field covers it, the same
@@ -607,7 +633,11 @@ pub fn draw(
             }
             if state.cameras.is_empty() {
                 let sign_in = ui_state.dialogs.bridges.sign_in_label(dialogs.bridges_root);
-                msgs.extend(empty_state(ui, &mut ui_state.empty_row_width, &sign_in));
+                msgs.extend(empty_state::show(
+                    ui,
+                    &mut ui_state.empty_row_width,
+                    &sign_in,
+                ));
                 return;
             }
             if chrome.header {
@@ -634,7 +664,7 @@ pub fn draw(
                 // One talk control per view: the hover bar's, or in the focus view the tool
                 // bar's (`fullscreen.rs`).
                 let bar_talk = can_talk && state.fullscreen.is_none();
-                let (action_msgs, still_open, mic) = tile_actions(
+                let (action_msgs, still_open, mic) = tile_bar::tile_actions(
                     ui,
                     state,
                     id,
@@ -702,186 +732,6 @@ fn more_menu(state: &AppState, tiles: &dyn TileSource, id: &DeviceId) -> audio::
         area: tiles.detection_area(id),
         preset_schedule,
     }
-}
-
-/// Gap between the buttons of a tile's action bar.
-const TILE_ACTION_GAP: f32 = 2.0;
-/// Padding inside the action bar's backing pill.
-const TILE_ACTION_PAD: f32 = 3.0;
-
-/// What a tile's action bar holds, so its width is known before it is drawn (it is laid out
-/// left to right inside an exact rect, which keeps Tab in the visual order).
-struct TileBar {
-    /// Every button on the bar.
-    n: usize,
-    /// The pinned actions shown, in pin order; pins that do not fit stay in More.
-    pins: Vec<crate::actions::ActionId>,
-}
-
-/// The buttons of a tile's action bar on a tile `tile_w` points wide.
-fn tile_bar(state: &AppState, menu: &audio::MoreMenu, can_talk: bool, tile_w: f32) -> TileBar {
-    // Snapshot, record, playback, fullscreen and remove-from-grid are always there.
-    let mut fixed = 5;
-    if can_talk {
-        fixed += 1;
-    }
-    if menu.shown() {
-        fixed += 1;
-    }
-    let mut pins = pins::on_bar(state, menu);
-    // The focus view's tool bar has its own speaker and preset schedule (`fullscreen.rs`), like
-    // its talk button: one of each per view.
-    if state.fullscreen.is_some() {
-        pins.retain(|a| {
-            !matches!(
-                a,
-                crate::actions::ActionId::Mute | crate::actions::ActionId::PresetSchedule
-            )
-        });
-    }
-    let fit = pins::fit(
-        fixed,
-        pins.len(),
-        tile_w,
-        TILE_ACTION,
-        TILE_ACTION_GAP,
-        TILE_ACTION_PAD,
-    );
-    pins.truncate(fit);
-    TileBar {
-        n: fixed + pins.len(),
-        pins,
-    }
-}
-
-/// The rect of a tile's action bar: inset in the top right corner, `n` buttons wide.
-fn tile_actions_rect(tile: &grid::OverlayCtx, n: usize) -> egui::Rect {
-    let w = n as f32 * TILE_ACTION
-        + n.saturating_sub(1) as f32 * TILE_ACTION_GAP
-        + 2.0 * TILE_ACTION_PAD;
-    let h = TILE_ACTION + 2.0 * TILE_ACTION_PAD;
-    tile::actions_rect(tile.rect, egui::vec2(w, h))
-}
-
-/// Snapshot, record, playback, push-to-talk, the pinned actions (the speaker by default),
-/// overflow, fullscreen and remove-from-grid, at the right of a tile's header on a backing pill. They fade in over 120 ms while the pointer
-/// is on the tile, the tile or one of the buttons has the keyboard focus, or the overflow menu is
-/// open (`tile.reveal` carries that fade), and they are left to right, so Tab follows what you
-/// see. A pin shows only where the More menu offers its action, the overflow when the menu has
-/// anything, the mic only when the camera has a backchannel. While the siren waits for its
-/// confirm the More menu opens, since the confirm lives there. Returns the messages, whether a
-/// menu of the bar (More or a pin's) stays open and whether the mic is held.
-fn tile_actions(
-    ui: &mut egui::Ui,
-    state: &AppState,
-    id: &DeviceId,
-    tile: &grid::OverlayCtx,
-    menu: &audio::MoreMenu,
-    more_was_open: bool,
-    can_talk: bool,
-) -> (Vec<Msg>, bool, bool) {
-    let mut out = Vec::new();
-    let mut more_open = false;
-    let mut mic = false;
-    let ctx = ui.ctx().clone();
-    let layout = tile_bar(state, menu, can_talk, tile.rect.width());
-    let bar = tile_actions_rect(tile, layout.n);
-    // `more_was_open` says a menu of the bar was open; More's own open edge needs its own state.
-    let more_id = audio::more_popup_id(id);
-    let siren_waits = state.quick.confirm_siren.as_ref() == Some(id) && menu.shown();
-    if siren_waits && !egui::Popup::is_id_open(&ctx, more_id) {
-        egui::Popup::open_id(&ctx, more_id);
-    }
-    let more_was = more_was_open && egui::Popup::is_id_open(&ctx, more_id);
-    let more_was_open = more_was_open || siren_waits;
-    // The focus is on one of the buttons, as of the last frame: keep the bar so Tab can go on.
-    let focus_in_bar = ctx
-        .memory(|m| m.focused())
-        .and_then(|f| ctx.read_response(f))
-        .is_some_and(|r| bar.contains_rect(r.rect));
-    // The grid fades `tile.reveal` toward 1 while this is set, so the bar stays while Tab walks it.
-    tile::set_actions_pinned(&ctx, id, focus_in_bar || more_was_open);
-    let shown = if more_was_open { 1.0 } else { tile.reveal };
-    if shown <= 0.0 {
-        tile::set_volume_rect(&ctx, id, None);
-        return (out, false, false);
-    }
-    // The pinned speaker records its rect again when it is drawn.
-    tile::set_volume_rect(&ctx, id, None);
-    // A pinned quick control shows its state: read it when the bar shows and it is not known,
-    // and again while it stays unknown.
-    let unknown = layout
-        .pins
-        .iter()
-        .filter_map(|a| a.quick_control())
-        .any(|c| state.quick.get(id, c).is_none());
-    if unknown && tile::read_due(&ctx, id, state.quick.epoch(id)) {
-        out.push(Msg::Quick(crate::quick::QuickMsg::Open(id.clone())));
-    }
-    let mut pin_open = false;
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(bar.shrink(TILE_ACTION_PAD))
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.set_opacity(shown);
-            ui.painter().rect_filled(
-                bar,
-                egui::CornerRadius::same(tile::ACTIONS_RADIUS),
-                theme::dark().scrim,
-            );
-            ui.spacing_mut().item_spacing.x = TILE_ACTION_GAP;
-            out.extend(snapshot::show_on_dark(ui, state, id, TILE_ACTION));
-            out.extend(record::show_on_dark(ui, state, id, TILE_ACTION));
-            if icons::button_on_dark(
-                ui,
-                Icon::Playback,
-                i18n::playback(),
-                true,
-                false,
-                TILE_ACTION,
-            )
-            .clicked()
-            {
-                let (day, day_start_unix) = playback::today_local();
-                out.push(Msg::OpenPlayback {
-                    device: id.clone(),
-                    day,
-                    day_start_unix,
-                });
-            }
-            if can_talk {
-                mic = talk::button(ui, state, id, TILE_ACTION);
-            }
-            for &a in &layout.pins {
-                let (msgs, open) = pins::button(ui, state, id, a, menu, TILE_ACTION);
-                out.extend(msgs);
-                pin_open |= open;
-            }
-            let (audio_msgs, is_open) =
-                audio::show_sized(ui, state, id, menu, TILE_ACTION, more_was);
-            out.extend(audio_msgs);
-            more_open = is_open;
-            let full = state.fullscreen == Some(tile.slot);
-            let (icon, tip) = if full {
-                (Icon::ExitFullscreen, i18n::exit_fullscreen())
-            } else {
-                (Icon::Fullscreen, i18n::fullscreen())
-            };
-            if icons::button_on_dark(ui, icon, tip, true, false, TILE_ACTION).clicked() {
-                out.push(Msg::ToggleFullscreen(tile.slot));
-            }
-            let remove = i18n::remove_from_grid();
-            if icons::button_on_dark(ui, Icon::Close, remove, true, false, TILE_ACTION).clicked() {
-                out.push(Msg::AssignTile {
-                    page: state.page,
-                    slot: tile.slot,
-                    device: None,
-                });
-            }
-        },
-    );
-    (out, more_open || pin_open, mic)
 }
 
 /// The width of the record, snapshot and playback buttons with their gaps.
@@ -1169,59 +1019,6 @@ pub fn page_steps(from: usize, to: usize) -> Vec<Msg> {
     }
 }
 
-/// First run: no camera yet. Three ways in, the LAN one first.
-fn empty_state(ui: &mut egui::Ui, row_width: &mut f32, sign_in: &str) -> Vec<Msg> {
-    let pal = theme::palette();
-    let mut msgs = Vec::new();
-    let area = ui.available_rect_before_wrap();
-    let card = egui::Rect::from_center_size(
-        area.center(),
-        egui::vec2(420.0_f32.min(area.width()), 260.0),
-    );
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(card)
-            .layout(Layout::top_down(Align::Center)),
-        |ui| {
-            let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), Sense::hover());
-            icons::paint(ui.painter(), icon_rect, Icon::Video, pal.text_faint);
-            ui.add_space(space::MD);
-            ui.label(
-                RichText::new(i18n::empty_title())
-                    .font(theme::font(text::HEADING))
-                    .color(pal.text)
-                    .strong(),
-            );
-            ui.add_space(space::XS);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(i18n::empty_detail())
-                        .font(theme::font(text::BODY))
-                        .color(pal.text_muted),
-                )
-                .halign(Align::Center)
-                .wrap(),
-            );
-            ui.add_space(space::LG);
-            ui.horizontal(|ui| {
-                // Centre the row: measure once, pad the left.
-                ui.add_space(((ui.available_width() - *row_width) / 2.0).max(0.0));
-                let start = ui.cursor().left();
-                if theme::add_button(ui, theme::ButtonKind::Primary, i18n::add_camera(), true)
-                    .clicked()
-                {
-                    msgs.push(Msg::OpenAddCamera);
-                }
-                if theme::add_button(ui, theme::ButtonKind::Secondary, sign_in, true).clicked() {
-                    msgs.push(Msg::OpenBridges);
-                }
-                *row_width = ui.min_rect().right() - start;
-            });
-        },
-    );
-    msgs
-}
-
 /// Banners as toasts (blueprint 6.6, [`toast`]), at the bottom centre. A banner that the
 /// user closed, or that timed out, is removed from the state with `Msg::DismissBanner`.
 /// Banners that need the user stay until closed (WCAG 2.2.1): warnings and errors by their kind,
@@ -1255,7 +1052,10 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
     indexes.sort_unstable_by(|a, b| b.cmp(a));
     indexes.dedup();
     let dismissed = indexes.into_iter().map(Msg::DismissBanner);
-    let pressed = events.actions.into_iter().flat_map(toast_action::handle);
+    let pressed = events
+        .actions
+        .into_iter()
+        .flat_map(|a| toast_action::handle(state, a));
     let lapsed = events.lapsed.into_iter().flat_map(toast_action::lapse);
     dismissed.chain(pressed).chain(lapsed).collect()
 }
@@ -1847,6 +1647,9 @@ fn dialog(
 
 #[cfg(test)]
 mod tests {
+    use super::tile_bar::{
+        TILE_ACTION, TILE_ACTION_GAP, TILE_ACTION_PAD, tile_actions, tile_actions_rect, tile_bar,
+    };
     use super::*;
 
     fn group_dialog_texts(names: &[String]) -> Vec<String> {

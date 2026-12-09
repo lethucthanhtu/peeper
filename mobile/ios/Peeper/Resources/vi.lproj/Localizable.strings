@@ -21,7 +21,7 @@
 
 /* Source filters */
 "filter.source.all" = "Tất cả";
-"filter.source.lan" = "LAN";
+"filter.source.lan" = "Trong mạng";
 "filter.source.ezviz" = "EZVIZ";
 "filter.source.imou" = "Imou";
 
@@ -72,7 +72,7 @@
 "camera.zoom.out" = "Thu nhỏ";
 "camera.video.accessibility" = "Video trực tiếp của %@";
 "camera.zoom.level" = "Mức phóng %@";
-"camera.zoom.hint" = "Chụm hai ngón để phóng to, kéo để di chuyển, nhấn đúp để về mức gốc. Với VoiceOver, vuốt lên hoặc xuống để phóng to.";
+"camera.zoom.hint" = "Chụm hai ngón để phóng to, kéo để di chuyển, bấm đúp để về mức gốc. Với VoiceOver, vuốt lên hoặc xuống để phóng to.";
 "camera.zoom.reset" = "Đặt lại mức phóng";
 "camera.zoom.pan.left" = "Dịch khung nhìn sang trái";
 "camera.zoom.pan.right" = "Dịch khung nhìn sang phải";
@@ -92,8 +92,8 @@
 "add.mode.cloud" = "Đám mây";
 "add.lan.name" = "Tên camera";
 "add.lan.host" = "Địa chỉ IP hoặc tên máy";
-"add.lan.rtspPort" = "Cổng RTSP";
-"add.lan.onvifPort" = "Cổng ONVIF";
+"add.lan.rtspPort" = "Cổng video (RTSP)";
+"add.lan.onvifPort" = "Cổng điều khiển (ONVIF)";
 "add.lan.username" = "Tên đăng nhập";
 "add.lan.password" = "Mật khẩu";
 "add.lan.mainPath" = "Đường dẫn luồng chính";
@@ -108,7 +108,7 @@
 "add.discover.action" = "Tìm trong mạng";
 "add.discover.searching" = "Đang tìm trong mạng…";
 "add.discover.empty" = "Không thấy camera nào trong mạng.";
-"add.discover.item" = "%@, cổng ONVIF %d";
+"add.discover.item" = "%@, cổng %d";
 "add.discover.unnamed" = "Camera chưa đặt tên";
 
 /* Cloud sign-in */
@@ -148,9 +148,8 @@
 "settings.title" = "Cài đặt";
 "settings.accounts" = "Tài khoản đám mây";
 "settings.accounts.empty" = "Chưa đăng nhập tài khoản nào.";
-"settings.accounts.row" = "%@ · %d camera";
 "settings.accounts.remove" = "Xóa tài khoản";
-"settings.accounts.remove.title" = "Xóa tài khoản này?";
+"settings.accounts.remove.title" = "Xóa %@?";
 "settings.accounts.remove.body" = "Các camera của tài khoản sẽ biến mất khỏi danh sách. Camera trong mạng không bị ảnh hưởng.";
 "settings.about" = "Giới thiệu";
 "settings.version" = "Phiên bản ứng dụng %@";
@@ -160,5 +159,36 @@
 "settings.sideload" = "Bản cài thủ công: chữ ký hết hạn sau 7 ngày với Apple ID miễn phí. Cảnh báo chỉ đến khi ứng dụng đang mở.";
 "settings.decoding" = "Giải mã video";
 "settings.decoding.label" = "Giải mã";
-"settings.decoding.value" = "Phần cứng (hệ thống, VideoToolbox)";
+"settings.decoding.value" = "Phần cứng (hệ thống)";
 "settings.decoding.footer" = "iPhone và iPad tự chọn bộ giải mã cho video H.264 và H.265 qua VideoToolbox, nên không có tùy chọn phần mềm ở đây.";
+
+/* Mobile UX (audit 2026-12, lane 5) */
+"action.openSettings" = "Mở Cài đặt";
+"action.save" = "Lưu";
+"localNetwork.denied" = "Peeper không kết nối được camera trong mạng. Hãy bật Mạng cục bộ cho Peeper trong Cài đặt.";
+"cameras.loading" = "Đang tải camera…";
+"camera.more" = "Thêm";
+"camera.fullscreen" = "Toàn màn hình";
+"camera.fullscreen.exit" = "Thoát toàn màn hình";
+"camera.missing" = "Không tìm thấy camera";
+"camera.missing.body" = "Camera này đã bị xóa hoặc không còn trong danh sách.";
+"camera.rename" = "Đổi tên";
+"camera.rename.title" = "Đổi tên camera";
+"camera.remove" = "Xóa camera";
+"camera.remove.title" = "Xóa %@?";
+"camera.remove.body" = "Camera sẽ biến mất khỏi danh sách. Bạn có thể thêm lại sau.";
+"missing.item" = "%@ · Chưa có trên điện thoại";
+"missing.playback" = "Xem lại";
+"missing.presets" = "Vị trí đặt sẵn";
+"missing.talk" = "Đàm thoại hai chiều";
+"add.advanced" = "Nâng cao";
+"add.advanced.footer" = "Để trống, trừ khi camera cần đường dẫn luồng riêng.";
+"cloud.help" = "EZVIZ: email hoặc số điện thoại và mật khẩu của ứng dụng EZVIZ. Imou: App ID và App Secret từ trang dành cho nhà phát triển của Imou.";
+"notifications.foregroundOnly" = "Cảnh báo chỉ đến khi Peeper đang mở.";
+"settings.appearance" = "Giao diện";
+"settings.appearance.system" = "Theo hệ thống";
+"settings.appearance.light" = "Sáng";
+"settings.appearance.dark" = "Tối";
+"settings.language" = "Ngôn ngữ";
+"settings.accounts.row.one" = "%@ · %d camera";
+"settings.accounts.row.other" = "%@ · %d camera";

@@ -470,46 +470,37 @@ pub fn show_with(
     let mut any = false;
     // The fullscreen camera's state and resolution, for the top bar.
     let mut fs_top: Option<(tile::TileState, Option<String>)> = None;
+    // The tiles sit in one named group, and the arrow keys move between them.
+    let mut group = ui.new_child(super::grid_nav::group(area));
+    let (outer, ui) = (ui, &mut group);
+    let choices: Vec<DeviceId> = assignable.iter().map(|c| c.id.clone()).collect();
+    let cells: Vec<super::grid_nav::Cell> = rects
+        .iter()
+        .map(|(slot, _)| super::grid_nav::Cell {
+            id: super::grid_nav::tile_id(ui.scope_id(), *slot),
+            focusable: filled(*slot).is_some() || !choices.is_empty(),
+        })
+        .collect();
+    super::grid_nav::drive(&ctx, cols(rects.len()), &cells);
     for (slot, rect) in rects {
+        let tile_id = super::grid_nav::tile_id(ui.scope_id(), slot);
         let Some(id) = filled(slot) else {
-            let resp = tile::empty(
+            msgs.extend(super::assign_slot::show(
                 ui,
                 rect,
-                ui.scope_id().with(("camdeck.tile", slot)),
-                !assignable.is_empty(),
-            );
-            if resp.double_clicked() {
-                msgs.push(Msg::ToggleFullscreen(slot));
-            }
-            super::menu::list(
-                egui::Popup::menu(&resp),
-                &ctx,
-                ("camdeck.tile.assign", slot),
-                |ui| {
-                    for cam in &assignable {
-                        let btn = super::menu::item(ui, &state.display_name(&cam.id));
-                        if btn.clicked() {
-                            msgs.push(Msg::AssignTile {
-                                page: state.page,
-                                slot,
-                                device: Some(cam.id.clone()),
-                            });
-                        }
-                    }
-                },
-            );
+                tile_id,
+                (state.page, slot),
+                &choices,
+                |d| state.display_name(d),
+            ));
             continue;
         };
-        let click = ui.interact(
-            rect,
-            ui.scope_id().with(("camdeck.tile", slot)),
-            egui::Sense::click_and_drag(),
-        );
+        let click = ui.interact(rect, tile_id, egui::Sense::click_and_drag());
         super::menu::list(
             egui::Popup::context_menu(&click),
             &ctx,
             ("camdeck.tile.menu", slot),
-            |ui| msgs.extend(tile_menu(ui, state.page, slot)),
+            |ui| msgs.extend(tile_menu(ui, state.page, slot, &id)),
         );
         any = true;
         if !minimized
@@ -643,10 +634,10 @@ pub fn show_with(
         // The hover actions fade in over 120 ms; the header chips fade out by the same amount.
         // They stay while the pointer is on the tile, the tile or one of the buttons has the
         // keyboard focus, or the overflow menu is open.
-        let reveal = ctx.animate_bool_with_time(
+        let reveal = super::motion::animate_bool(
+            &ctx,
             ui.scope_id().with(("camdeck.tile.reveal", slot)),
             is_hovered || click.has_focus() || tile::actions_pinned(&ctx, &id),
-            tile::FADE_SECS,
         );
         let ctx_tile = OverlayCtx {
             rect: chrome_rect(rect, fs_parts),
@@ -673,6 +664,8 @@ pub fn show_with(
             // The chip goes away again without other input.
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
+        let tile_state = tile::TileState::of(view.as_ref(), alarm);
+        super::grid_nav::name_tile(&click, &display_name, tile_state);
         let input = tile::TileInput {
             id: &id,
             name: &display_name,
@@ -701,8 +694,10 @@ pub fn show_with(
             header: fs_parts.is_none(),
         };
         if fs_parts.is_some() {
-            let res = texture.and_then(|(_, (w, h))| tile::resolution_label(w, h));
-            fs_top = Some((tile::TileState::of(view.as_ref(), alarm), res));
+            let res = view
+                .as_ref()
+                .and_then(|v| super::tile_res::stream_label(caps.as_ref(), &v.stream));
+            fs_top = Some((tile_state, res));
         }
         let password = mem.passwords.entry(id.clone()).or_default();
         // Detection boxes go above the picture and below the name bar, badges and hover bar.
@@ -751,7 +746,7 @@ pub fn show_with(
             ui, state, tiles, mem, p, fs, &id, tile_state, resolution, slots, &hidden,
         ));
     }
-    ui.allocate_rect(area, egui::Sense::hover());
+    outer.allocate_rect(area, egui::Sense::hover());
     if mem.detect.animating() || mem.detect.running() {
         // Boxes fade and new results arrive without other input.
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -808,6 +803,7 @@ fn fullscreen_bars(
             }
         })
         .collect();
+    mem.fullscreen.ptz = caps.as_ref().is_some_and(|c| c.ptz.is_some());
     fs::show(ui, state, parts, &top, &tool, &thumbs, &mut mem.fullscreen)
 }
 
@@ -922,13 +918,11 @@ fn zoom_menu(ui: &mut egui::Ui, setting: SharperZoom) -> ZoomPillOut {
 }
 
 /// Right-click menu of a filled tile: "Gỡ khỏi lưới" empties the slot and keeps the camera.
-fn tile_menu(ui: &mut egui::Ui, page: usize, slot: usize) -> Option<Msg> {
+/// It shows the "Camera removed" toast with Undo, like the remove button on the tile.
+fn tile_menu(ui: &mut egui::Ui, page: usize, slot: usize, device: &DeviceId) -> Option<Msg> {
     let btn = super::menu::item(ui, i18n::remove_from_grid());
-    btn.clicked().then_some(Msg::AssignTile {
-        page,
-        slot,
-        device: None,
-    })
+    btn.clicked()
+        .then(|| super::tile_undo::remove(ui.ctx(), page, slot, device))
 }
 
 #[cfg(test)]
@@ -1004,14 +998,14 @@ pub(crate) mod tests {
         theme::install(&ctx);
         let mut area = egui::Rect::NOTHING;
         theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-            let _ = tile_menu(ui, 1, 3);
+            let _ = tile_menu(ui, 1, 3, &dev(0));
             area = ui.min_rect();
         });
         assert!(area.is_positive(), "the menu draws an entry");
         let mut got = Vec::new();
         for pressed in [true, false] {
             theme::run_headless(&ctx, click_frame(area.center(), pressed), |ui| {
-                got.extend(tile_menu(ui, 1, 3));
+                got.extend(tile_menu(ui, 1, 3, &dev(0)));
             });
         }
         assert!(matches!(

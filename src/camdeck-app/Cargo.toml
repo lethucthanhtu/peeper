@@ -27,6 +27,11 @@ path = "src/lib.rs"
 name = "peeper"
 path = "src/main.rs"
 
+[features]
+# The cross-camera tracking story (ADR-0064) and its preview window. Off by default until the
+# owner has seen the UI; the site map mounts the story card later.
+story-preview = ["dep:camdeck-sitemap"]
+
 [dependencies]
 camdeck-bridge = { workspace = true, features = ["host"] }
 camdeck-config.workspace = true
@@ -34,6 +39,7 @@ camdeck-core.workspace = true
 camdeck-lan.workspace = true
 camdeck-media.workspace = true
 camdeck-mcp-proto.workspace = true
+camdeck-sitemap = { workspace = true, optional = true }
 camdeck-sync.workspace = true
 peeper-mcp.workspace = true
 anyhow.workspace = true
@@ -98,6 +104,10 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(windows)'.dependencies]
+# The UI Automation layer of popup windows (src/popup_a11y/win.rs); already in the lock file via eframe.
+accesskit_windows = "0.35.2"
 
 [build-dependencies]
 embed-resource = "3"

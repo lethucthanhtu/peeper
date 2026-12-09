@@ -14,7 +14,10 @@ use camdeck_media::session::{Hint, Reason, StateKind};
 
 use super::icons::{self, Icon};
 use super::theme::{self, Palette, color, radius, size, space, text};
+use super::tile_caption::{NAME_HALO, caption_fade, scrim_color};
+use super::{tile_help, tile_ptz, tile_res, tile_wait};
 use crate::i18n::{self, Key};
+use crate::links::ProjectLink;
 use crate::state::Msg;
 
 /// Shown when the camera's capability probe could not tell whether it has PTZ (Vietnamese default).
@@ -298,6 +301,9 @@ pub struct TileOverlay {
     pub password: bool,
     /// Primary first.
     pub actions: Vec<TileAction>,
+    /// A help page for a problem the user fixes outside Peeper: the card shows a "How to fix"
+    /// button for it (UX-30).
+    pub help: Option<ProjectLink>,
 }
 
 /// The card of a camera in privacy mode: nothing is wrong, nothing to do.
@@ -312,6 +318,7 @@ pub fn privacy_overlay() -> TileOverlay {
         waking: false,
         password: false,
         actions: Vec::new(),
+        help: None,
     }
 }
 
@@ -327,6 +334,7 @@ pub fn restarting_overlay() -> TileOverlay {
         waking: false,
         password: false,
         actions: Vec::new(),
+        help: None,
     }
 }
 
@@ -367,6 +375,7 @@ pub fn overlay_for(view: &TileView) -> Option<TileOverlay> {
         waking: false,
         password: needs_password(view),
         actions: Vec::new(),
+        help: tile_help::link_for(view.hint),
     };
     match view.hint {
         Some(Hint::EncryptionKey) => {
@@ -515,34 +524,11 @@ pub fn retry_countdown(view: &TileView, now: std::time::Instant) -> Option<Retry
     })
 }
 
-/// The "Retrying in N s" line of the failed-tile card; repaints each second while shown.
-fn retry_line(ui: &mut egui::Ui, countdown: RetryCountdown) {
-    ui.add(
-        egui::Label::new(
-            egui::RichText::new(i18n::tile_retrying_in(countdown.secs))
-                .size(text::CAPTION + 1.0)
-                .color(color::TEXT_MUTED),
-        )
-        .wrap(),
-    );
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs(1));
-}
-
 fn reason_icon(r: Reason) -> Icon {
     match r {
         Reason::Offline | Reason::Cloud => Icon::CloudOff,
         Reason::Stream | Reason::Kicked => Icon::Warning,
     }
-}
-
-pub fn ptz_hint(input: &TileInput<'_>) -> Option<String> {
-    if let Some(brand) = &input.ptz_cloud {
-        return Some(crate::i18n::ptz_via_cloud(brand));
-    }
-    input
-        .ptz_probe_failed
-        .then(|| crate::i18n::ptz_probe_failed().to_owned())
 }
 
 pub fn needs_retry(state: StateKind) -> bool {
@@ -748,21 +734,6 @@ pub struct Chip {
     pub tip: String,
 }
 
-/// `1080p` for a 1920x1080 picture, `4K` from 2160 lines; nothing while there is no picture.
-pub fn resolution_label(w: u32, h: u32) -> Option<String> {
-    if w <= 1 || h <= 1 {
-        return None;
-    }
-    let lines = w.min(h);
-    Some(if lines >= 2160 {
-        "4K".to_owned()
-    } else if lines >= 1440 {
-        "2K".to_owned()
-    } else {
-        format!("{lines}p")
-    })
-}
-
 /// The chips of a tile, in display order: recording, resolution (when a picture shows), the
 /// source and, at the right edge, the state unless it is Live (then the header shows a dot).
 pub fn header_chips(input: &TileInput<'_>) -> Vec<Chip> {
@@ -775,7 +746,11 @@ pub fn header_chips(input: &TileInput<'_>) -> Vec<Chip> {
             text,
         });
     }
-    if let Some(res) = input.texture.and_then(|(_, (w, h))| resolution_label(w, h)) {
+    // The stream's own height, not the size the picture is drawn at (UX-28).
+    let stream = input
+        .view
+        .and_then(|v| tile_res::stream_label(input.caps, &v.stream));
+    if let Some(res) = stream {
         out.push(Chip {
             kind: ChipKind::Resolution,
             tip: res.clone(),
@@ -807,10 +782,6 @@ fn chip_priority(kind: ChipKind) -> u8 {
         ChipKind::Resolution => 3,
     }
 }
-
-/// How long the hover actions take to fade in and the header chips to fade out (the mockup's
-/// `transition: opacity .12s`).
-pub const FADE_SECS: f32 = 0.12;
 
 /// The key of the "an action button has the focus or its menu is open" flag of a tile.
 fn pinned_id(id: &DeviceId) -> egui::Id {
@@ -1081,39 +1052,6 @@ pub fn empty(ui: &mut egui::Ui, rect: Rect, id: egui::Id, can_assign: bool) -> e
 
 fn theme_font(size: f32) -> egui::FontId {
     super::theme::font(size)
-}
-
-/// Where the name's halo copies sit, relative to the name: a 1 px dark outline on all four sides
-/// and the four diagonals, so thin strokes stay closed on a bright picture.
-pub const NAME_HALO: [egui::Vec2; 8] = [
-    egui::vec2(0.0, 1.0),
-    egui::vec2(1.0, 0.0),
-    egui::vec2(-1.0, 0.0),
-    egui::vec2(0.0, -1.0),
-    egui::vec2(1.0, 1.0),
-    egui::vec2(1.0, -1.0),
-    egui::vec2(-1.0, 1.0),
-    egui::vec2(-1.0, -1.0),
-];
-
-/// The hover fade over the top of the picture, under the action bar: `scrim` at the tile's top
-/// edge fading to nothing at the bottom of `bar`, clipped to the tile's rounded corners
-/// (radius `r`) so it never pokes out.
-fn caption_fade(painter: &egui::Painter, tile: Rect, bar: Rect, r: f32, scrim: Color32) {
-    let outline = picture_outline(tile, bar, r);
-    if outline.len() < 3 {
-        return;
-    }
-    let alpha = |p: egui::Pos2| 1.0 - ((p.y - bar.min.y) / bar.height()).clamp(0.0, 1.0);
-    let mut mesh = egui::Mesh::default();
-    for &p in &outline {
-        mesh.colored_vertex(p, scrim.gamma_multiply(alpha(p)));
-    }
-    // The outline is convex: a fan from its first point fills it.
-    for i in 1..outline.len() as u32 - 1 {
-        mesh.add_triangle(0, i, i + 1);
-    }
-    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Whether the header names the state in a chip. A live tile shows only the green dot (the
@@ -1388,9 +1326,14 @@ pub fn show(
     // The fullscreen view shows the name and chips in its own top bar instead.
     if input.header {
         let bar = Rect::from_min_size(rect.min, egui::vec2(rect.width(), size::TILE_BAR_H));
-        if hovered {
-            caption_fade(&painter, rect, bar, radius::TILE as f32, color::SCRIM_SOFT);
-        }
+        // A scrim sits behind the caption at rest too, lighter than on hover (UX-70).
+        caption_fade(
+            &painter,
+            rect,
+            bar,
+            radius::TILE as f32,
+            scrim_color(hovered),
+        );
         let mid = rect.min.y + size::TILE_BAR_H / 2.0;
         let state = TileState::of(input.view, input.alarm);
         let mut name_x = rect.min.x + space::MD;
@@ -1438,13 +1381,7 @@ pub fn show(
         msgs.extend(card(ui, rect, input, &o, password, picture));
     } else if !picture {
         // Live but no frame yet.
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            i18n::waiting_for_picture(),
-            theme_font(text::BODY),
-            color::TEXT_FAINT,
-        );
+        tile_wait::waiting_for_picture(ui, rect);
     }
 
     let badges_bottom = show_badges(ui, &painter, rect, input, &mut msgs);
@@ -1469,7 +1406,13 @@ pub fn show(
     }
 
     let mut stack_bottom = badges_bottom;
-    if let Some(text) = ptz_hint(input).filter(|_| hovered || input.selected) {
+    let ptz_expected = tile_ptz::expected(ui.ctx(), input.id, input.caps);
+    let ptz_note = tile_ptz::hint(
+        input.ptz_cloud.as_deref(),
+        input.ptz_probe_failed,
+        ptz_expected,
+    );
+    if let Some(text) = ptz_note.filter(|_| hovered || input.selected) {
         let hint = pill(
             &painter,
             egui::pos2(rect.min.x + space::SM, badges_bottom + space::XS),
@@ -1525,8 +1468,13 @@ fn waking_bar(ui: &mut egui::Ui, card_w: f32) {
     let (track, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
     let r = egui::CornerRadius::same(2);
     ui.painter().rect_filled(track, r, color::BAR_TRACK);
-    let t = ui.input(|i| i.time);
-    let span = waking_bar_span(t);
+    // With reduced motion the bar stands still in the middle of the track (UX-71).
+    let still = super::motion::reduced(ui.ctx());
+    let span = if still {
+        (0.32, 0.68)
+    } else {
+        waking_bar_span(ui.input(|i| i.time))
+    };
     let bar = Rect::from_min_max(
         egui::pos2(track.left() + span.0 * w, track.top()),
         egui::pos2(track.left() + span.1 * w, track.bottom()),
@@ -1534,7 +1482,9 @@ fn waking_bar(ui: &mut egui::Ui, card_w: f32) {
     ui.painter().rect_filled(bar, r, color::TEXT);
     // Ten steps a second are enough for the bar; a repaint every frame would keep the whole
     // app at full frame rate while a camera sleeps, which Eco is there to avoid.
-    ui.ctx().request_repaint_after(WAKING_REPAINT);
+    if !still {
+        ui.ctx().request_repaint_after(WAKING_REPAINT);
+    }
 }
 
 /// How often the waking bar moves on.
@@ -1577,11 +1527,8 @@ fn card(
             if o.waking {
                 state_badge(ui, o.icon, false, compact);
             } else if o.busy {
-                ui.add(
-                    egui::Spinner::new()
-                        .size(if compact { 18.0 } else { 26.0 })
-                        .color(color::TEXT),
-                );
+                let d = if compact { 18.0 } else { 26.0 };
+                tile_wait::spinner(ui, d, theme::dark().text);
             } else {
                 state_badge(ui, o.icon, o.tone == Tone::Danger, compact);
             }
@@ -1619,7 +1566,7 @@ fn card(
                 .filter(|_| o.actions.contains(&TileAction::RetryNow))
                 .and_then(|v| retry_countdown(v, std::time::Instant::now()))
             {
-                retry_line(ui, c);
+                tile_wait::retry_line(ui, c);
             }
             if o.password {
                 ui.horizontal(|ui| {
@@ -1682,6 +1629,10 @@ fn card(
                         }
                     }
                 });
+            }
+            if let Some(link) = o.help {
+                // The button opens the page itself, so there is no message to send.
+                tile_help::button(ui, link, o.actions.is_empty());
             }
         });
     });
@@ -1762,7 +1713,7 @@ mod tests {
     }
 
     #[test]
-    fn ptz_hint_only_when_the_probe_failed() {
+    fn the_privacy_and_restarting_cards_are_plain_status_cards() {
         let id = DeviceId::lan("cam-1");
         let mut input = TileInput {
             id: &id,
@@ -1811,11 +1762,6 @@ mod tests {
                 false
             ))
         ));
-        assert_eq!(ptz_hint(&input), None);
-        input.ptz_probe_failed = true;
-        assert_eq!(ptz_hint(&input).as_deref(), Some("Không dò được PTZ"));
-        input.ptz_cloud = Some("Fake".into());
-        assert_eq!(ptz_hint(&input).as_deref(), Some("PTZ qua đám mây Fake"));
     }
 
     fn idle_input(id: &DeviceId) -> TileInput<'_> {
@@ -1935,6 +1881,7 @@ mod tests {
             waking: false,
             password: false,
             actions: vec![TileAction::Retry],
+            help: None,
         };
         let line = i18n::state_attempt(3);
         // The bridge does not report attempts yet, so today's cards leave the line out.
@@ -2002,21 +1949,6 @@ mod tests {
             [BadgeKind::Talk, BadgeKind::Speaker, BadgeKind::Siren],
             "recording is a header chip, not a badge"
         );
-    }
-
-    #[test]
-    fn resolution_label_names_the_picture_by_its_short_side() {
-        assert_eq!(resolution_label(0, 0), None);
-        assert_eq!(
-            resolution_label(1, 1),
-            None,
-            "the 1x1 placeholder is no picture"
-        );
-        assert_eq!(resolution_label(1920, 1080).as_deref(), Some("1080p"));
-        assert_eq!(resolution_label(1080, 1920).as_deref(), Some("1080p"));
-        assert_eq!(resolution_label(640, 360).as_deref(), Some("360p"));
-        assert_eq!(resolution_label(2560, 1440).as_deref(), Some("2K"));
-        assert_eq!(resolution_label(3840, 2160).as_deref(), Some("4K"));
     }
 
     #[test]
@@ -2181,14 +2113,22 @@ mod tests {
                     "a strip across the tile top: {r:?}"
                 );
             }
-            if let egui::Shape::Mesh(m) = s {
-                assert!(
-                    m.texture_id != egui::TextureId::default()
-                        || m.vertices.iter().all(|v| v.color.a() == 0),
-                    "an untextured scrim at rest"
-                );
+            if let egui::Shape::Mesh(m) = s
+                && m.texture_id == egui::TextureId::default()
+            {
+                // The rest scrim is a fade: weaker than on hover, and gone by the bottom of the
+                // caption row, so it can never be a flat strip.
+                let alphas: Vec<u8> = m.vertices.iter().map(|v| v.color.a()).collect();
+                let top = alphas.iter().copied().max().unwrap_or(0);
+                let bottom = alphas.iter().copied().min().unwrap_or(0);
+                assert!(top <= scrim_color(false).a(), "weaker than the hover scrim");
+                assert_eq!(bottom, 0, "fades to nothing: {alphas:?}");
             }
         }
+        assert!(
+            scrim_color(false).a() < scrim_color(true).a(),
+            "hover darkens further"
+        );
         let names: Vec<_> = shapes
             .iter()
             .filter_map(|s| match s {
@@ -2608,10 +2548,21 @@ mod tests {
         input.recording = Some(std::time::Duration::from_secs(3));
         input.talking = Some(crate::talk::TalkPhase::Connecting);
         input.siren_on = true;
-        input.ptz_probe_failed = true;
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut pw = String::new();
+        // The note says PTZ went missing, so the tile must have seen it first (UX-27).
+        let with_ptz = Capabilities {
+            ptz: Some(camdeck_core::caps::PtzCaps::default()),
+            ..Capabilities::default()
+        };
+        input.caps = Some(&with_ptz);
+        theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
+            let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(220.0, 130.0));
+            show(ui, rect, &input, &mut pw, false, |_| {});
+        });
+        input.caps = None;
+        input.ptz_probe_failed = true;
         let mut bottoms = Vec::new();
         for hovered in [false, true] {
             theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
@@ -2957,6 +2908,40 @@ mod tests {
         let o = overlay_for(&hinted(StateKind::Closed, Hint::FfmpegMissing)).expect("card");
         assert_eq!(o.tone, Tone::Danger);
         assert!(!o.actions.contains(&TileAction::AddCamera));
+        assert_eq!(o.help, Some(ProjectLink::Documentation), "a way to fix it");
+        let o = overlay_for(&hinted(StateKind::Closed, Hint::DeviceOffline)).expect("card");
+        assert_eq!(o.help, None, "other cards link nowhere");
+    }
+
+    /// The resolution chip tells the height of the stream being played, not of the drawn picture.
+    #[test]
+    fn the_resolution_chip_follows_the_played_stream() {
+        let id = DeviceId::lan("cam-1");
+        let caps = Capabilities {
+            live: Some(LiveCaps {
+                streams: vec![StreamInfo {
+                    id: StreamId::Sub,
+                    codec: None,
+                    width: Some(640),
+                    height: Some(360),
+                }],
+            }),
+            ..Capabilities::default()
+        };
+        let mut v = view(StateKind::Live);
+        v.stream = StreamId::Sub;
+        let mut input = idle_input(&id);
+        input.view = Some(&v);
+        input.caps = Some(&caps);
+        let res = |i: &TileInput<'_>| {
+            header_chips(i)
+                .into_iter()
+                .find(|c| c.kind == ChipKind::Resolution)
+                .map(|c| c.text)
+        };
+        assert_eq!(res(&input).as_deref(), Some("360p"));
+        input.caps = None;
+        assert_eq!(res(&input), None, "an unknown size shows no chip");
     }
 
     #[test]

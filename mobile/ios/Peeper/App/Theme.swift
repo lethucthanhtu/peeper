@@ -4,6 +4,9 @@ import SwiftUI
 /// Hearth tokens from `src/camdeck-app/src/ui/theme.rs`, sRGB, light and dark.
 enum Hearth {
     static let accent = Color("AccentColor")
+    static let accentFill = adaptive(light: (32, 96, 206), dark: (40, 104, 214))
+    static let accentFillHover = adaptive(light: (24, 80, 180), dark: (33, 92, 196))
+    static let onAccent = Color.white
 
     static let bgApp = adaptive(light: (246, 243, 238), dark: (20, 21, 23))
     static let bgPanel = adaptive(light: (255, 255, 255), dark: (28, 30, 33))

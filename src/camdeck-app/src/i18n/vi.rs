@@ -362,7 +362,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsAccounts => "Tài khoản & cầu nối",
         Key::SettingsBrowse => "Duyệt…",
         Key::CameraLabelChannel => "Kênh",
-        Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Tay cầm",
         Key::PadEnable => "Dùng tay cầm",
         Key::DetectTitle => "Nhận diện",
@@ -540,7 +539,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AccentGraphite => "Xám than",
         Key::AccentWindows => "Theo màu nhấn Windows",
         Key::SettingsSnapshotsDir => "Ảnh chụp",
-        Key::SettingsDirTooltip => "Nhập đường dẫn đầy đủ ngoài ổ C: rồi bấm Áp dụng.",
+        Key::SettingsDirTooltip => {
+            "Nhập đường dẫn đầy đủ rồi bấm Áp dụng. Ổ C: dùng được, nhưng nên chọn ổ khác."
+        }
         Key::SettingsEco => "Chế độ tiết kiệm",
         Key::SettingsEcoHint => {
             "Dùng ít CPU và điện nhất có thể. Cảnh báo vẫn đến. Chất lượng Tự động phát luồng phụ, số lần vẽ lại bị giới hạn, nhận diện cục bộ chạy ở tốc độ Tiết kiệm, và camera không có nhận diện sẽ dừng khi cửa sổ bị ẩn hoặc không được chọn."
@@ -721,14 +722,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotifications => "Thông báo",
         Key::SettingsNotificationsEnabled => "Bật thông báo hệ thống",
         Key::SettingsNotificationsDnd => "Không làm phiền",
-        Key::SettingsNotificationsDndRange => "Khung giờ:",
         Key::SettingsNotificationsCameras => "Camera nhận thông báo",
         Key::SettingsNotificationsKinds => "Loại sự kiện",
 
         // Notification centre & events
         Key::NotificationsTitle => "Thông báo",
         Key::NotificationsBellTooltip => "Thông báo",
-        Key::NotificationsEmpty => "Không có thông báo nào.",
         Key::NotificationsMarkAllRead => "Đánh dấu đã đọc",
         Key::NotificationsFilterAllCameras => "Tất cả camera",
         Key::NotificationsFilterAllKinds => "Tất cả sự kiện",
@@ -901,8 +900,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Ẩn cửa sổ thay vì thoát để nhận diện, lịch hẹn và MCP tiếp tục chạy."
         }
         Key::TrayOpen => "Mở Peeper",
-        Key::TrayPauseAlerts => "Tạm dừng mọi thông báo",
-        Key::TrayResumeAlerts => "Tiếp tục nhận thông báo",
         Key::TrayQuit => "Thoát",
         Key::SettingsAutoUpdates => "Tự động kiểm tra cập nhật",
         Key::SettingsAutoDownload => "Tải bản cập nhật trong nền",
@@ -1155,7 +1152,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::NotifOpenSchedule => "Mở lịch",
         Key::NotifReconnect => "Kết nối lại",
         Key::NotifCloseLightbox => "Đóng (Esc)",
-        Key::SettingsThemeHint => "Theo hệ thống khi bạn chọn tự động.",
         Key::SettingsAccentPreviewSelected => "Đã chọn",
         Key::SettingsAccentPreviewNote => "Xem trước: nút chính, ô đang chọn, công tắc",
         Key::SettingsAccentShortBlue => "Xanh Peeper",
@@ -1359,10 +1355,6 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncLocalMode => "Chế độ trên máy",
         Key::SyncLocalModeHint => "Dữ liệu của bạn ở lại trên thiết bị này. Không cần tài khoản.",
-        Key::SyncCloudOffTitle => "Tắt hoàn toàn đồng bộ đám mây",
-        Key::SyncCloudOffHint => {
-            "Ẩn đăng nhập và không bao giờ kết nối dịch vụ đồng bộ. Mọi thứ vẫn ở trên máy này."
-        }
         Key::SyncSignOutAsk => {
             "Đăng xuất tài khoản Peeper khỏi máy này? Camera, bố cục và cài đặt vẫn ở lại trên máy."
         }
@@ -1480,10 +1472,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncRegenerateHint => "Mất mã khôi phục? Tạo mã mới. Mã cũ sẽ không dùng được nữa.",
         Key::SyncRegenerateAsk => "Tạo mã khôi phục mới? Mã cũ sẽ không dùng được nữa.",
         Key::SyncRegenerateConfirm => "Tạo mã mới",
-        // --- lane 2 ---
-        Key::StorageSystemDriveWarning => {
-            "Thư mục này nằm trên ổ C:, nơi cài Windows. Peeper vẫn lưu được ở đây, nhưng ổ C: đầy sẽ làm Windows chậm đi. Hãy chọn ổ khác nếu có."
-        }
         // --- lane 2: ptz ---
         Key::PtzPresetDeleteAsk => {
             "Xóa {preset}? Lịch vị trí đặt sẵn đưa camera tới vị trí này lúc:"
@@ -1567,6 +1555,159 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapHelpLine => "Bản phác vị trí các camera. Bấm camera để mở, kéo để đặt vị trí.",
         Key::MapHelpKeys => {
             "Khi đã chọn camera hoặc khu vực: phím mũi tên để di chuyển, Shift+mũi tên để đổi kích thước khu vực, F2 để đổi tên khu vực."
+        }
+
+        // --- lane 3 ---
+        Key::SettingsDirOnSystemDrive => {
+            "Thư mục này nằm trên ổ C:. Bản ghi có thể làm đầy ổ hệ thống và làm Windows chậm đi."
+        }
+        Key::UpdateDownloadingButton => "Đang tải...",
+        Key::UpdateRestartingButton => "Đang khởi động lại...",
+        Key::PadResetConfirm => {
+            "Khôi phục vùng chết, tốc độ, trục Y, nhập liệu nền và các nút về mặc định?"
+        }
+        Key::PadResetYes => "Khôi phục",
+        Key::PadSwapNote => "{a} và {b} đã đổi nút cho nhau, nên không nút nào có hai hành động.",
+        Key::BridgesSignOutQuestion => {
+            "Đăng xuất khỏi tài khoản này? Bạn sẽ phải đăng nhập lại để dùng camera của tài khoản."
+        }
+        Key::SettingsThemeHintSystem => "Theo Windows khi bạn chọn Theo hệ thống.",
+        Key::SettingsStatusError => "Lỗi",
+        Key::SettingsStatusWarning => "Cảnh báo",
+        Key::SettingsStartMinimizedNeedsRun => "Hãy bật công tắc phía trên trước.",
+        Key::SyncCloudSwitchTitle => "Đồng bộ đám mây",
+        Key::SyncCloudSwitchHint => {
+            "Tắt để ẩn đăng nhập và không bao giờ kết nối dịch vụ đồng bộ. Mọi thứ vẫn ở trên máy này."
+        }
+        Key::SyncNeedsKeyRecovery => {
+            "Chưa có gì được đồng bộ. Hãy lưu mã khôi phục mới bên dưới, rồi bấm Tôi đã lưu."
+        }
+        Key::SyncNeedsKeyApproval => {
+            "Chưa có gì được đồng bộ vì máy này chưa được duyệt. Hãy duyệt trên thiết bị đã đăng nhập, hoặc dùng mã khôi phục bên dưới."
+        }
+        Key::SyncNeedsKeyCheck => "Kiểm tra việc duyệt",
+        Key::SyncDenyAsk => {
+            "Từ chối thiết bị này? Thiết bị đó không đồng bộ được dữ liệu của bạn trừ khi nó yêu cầu lại và bạn duyệt."
+        }
+        Key::SyncDevicesRemoveNote => {
+            "Gỡ một thiết bị sẽ tạo mã khôi phục mới. Mã cũ không dùng được nữa."
+        }
+        Key::SyncRecoverySaveFile => "Lưu ra tệp",
+        Key::SyncRecoverySaveFileHint => {
+            "Tệp là văn bản thường. Hãy cất ở nơi riêng tư, như trình quản lý mật khẩu hoặc USB."
+        }
+        Key::SyncRecoveryFileSaved => "Đã lưu vào thư mục bạn chọn.",
+        Key::SyncRecoveryFileFailed => "Không lưu được tệp. Hãy sao chép mã hoặc ghi ra giấy.",
+        Key::McpHttpErrorWord => "Lỗi",
+        Key::McpHttpRestart => "Khởi động lại",
+        Key::McpHttpRestartHint => "Khởi động lại máy chủ ở một cổng khác.",
+        Key::SettingsNotificationsDndStart => "Giờ bắt đầu không làm phiền",
+        Key::SettingsNotificationsDndEnd => "Giờ kết thúc không làm phiền",
+        Key::SettingsNotificationsHour => "giờ",
+        Key::SettingsNotificationsMinute => "phút",
+        Key::SettingsNotificationsOffReason => "Bật thông báo ở trên để đổi các mục này.",
+        Key::McpAssistantsTitle => "Trợ lý AI",
+        Key::McpAssistantsIntro => {
+            "Cho một trợ lý AI như Claude hay VS Code xem và điều khiển camera của bạn. Sao chép cấu hình dựng sẵn bên dưới rồi dán vào trợ lý."
+        }
+        Key::McpCopySetupClaudeDesktop => "Sao chép cấu hình cho Claude Desktop",
+        Key::McpCopySetupVsCode => "Sao chép cấu hình cho VS Code",
+        Key::McpSetupCopied => {
+            "Đã sao chép cấu hình. Cấu hình có chứa mã của bạn, nên chỉ dán vào trợ lý của bạn."
+        }
+        Key::BridgesInstall => "Cài cầu nối",
+        Key::SettingsVideo => "Video và âm thanh",
+        Key::SettingsVideoPerformance => "Hiệu năng",
+        Key::SettingsVideoSound => "Âm thanh",
+        Key::SettingsMcpControlAsk => {
+            "Cho phép tác nhân AI điều khiển Peeper? Chúng có thể mở camera, đổi bố cục, ghi hình và điều khiển camera PTZ."
+        }
+        Key::SettingsMcpControlAskYes => "Bật",
+        Key::NotificationsEmptyHint => "Cảnh báo từ camera sẽ hiện ở đây khi có sự kiện.",
+        Key::NotificationsEmptyFiltered => "Không có thông báo nào khớp với bộ lọc này.",
+        Key::SettingsSearchHint => "Tìm trong cài đặt",
+        Key::SettingsSearchResults => "Kết quả tìm kiếm",
+        Key::SettingsSearchNone => "Không có cài đặt nào khớp với từ khóa.",
+        // --- lane mapp0a ---
+        Key::StoryTitle => "Theo dõi di chuyển",
+        Key::StoryEmpty => "Hiện không theo dõi ai.",
+        Key::StoryRamNote => "Chỉ lưu trong bộ nhớ và tự xóa sau 10 phút.",
+        Key::StoryPerson => "Người",
+        Key::StoryVehicle => "Xe",
+        Key::StoryAnimal => "Con vật",
+        Key::StoryLeft => "{what} rời {camera}",
+        Key::StoryLearning => "Đang học ({k}/{n} lượt đi qua)",
+        Key::StoryExpectedAt => "Dự kiến tới {camera} sau {lo}–{hi} giây",
+        Key::StoryExpected => "Dự kiến xuất hiện sau {lo}–{hi} giây",
+        Key::StoryOverdueAt => "Chưa thấy ở {camera} sau khoảng thời gian thường lệ",
+        Key::StoryOverdue => "Chưa thấy lại sau khoảng thời gian thường lệ",
+        Key::StoryArrivedAt => "Đã thấy lại ở {camera}",
+        Key::StoryArrived => "Đã thấy lại",
+        Key::StoryMoved => "{camera} đã bị di chuyển, đang chờ định vị lại",
+        Key::StorySlow => "{camera} gửi quá ít khung hình để theo dõi",
+        Key::StoryAtCamera => "Ở {camera}",
+        Key::StoryBlindSpot => "Ở một điểm mù",
+        Key::StoryBetween => "Giữa {a} và {b}",
+        Key::StoryLeftSite => "Có thể đã rời khỏi khu vực",
+        Key::StoryIndoors => "Có thể đã vào trong nhà",
+        Key::StoryStill => "Có thể đang đứng yên ngoài tầm nhìn",
+        Key::StoryLikely => "nhiều khả năng",
+        Key::StoryPossible => "có thể",
+        Key::StoryCameras => "Camera",
+        Key::StoryNotLinked => "chưa liên kết",
+        Key::StoryLinked => "đã liên kết",
+        Key::StoryLinkA11y => "{a} và {b}: {state}",
+        // --- lane 1 ---
+        // lane 1: shell
+        Key::ShellSearchClear => "Xóa tìm kiếm",
+        Key::ShellAlertsOn => "Cảnh báo: Bật",
+        Key::ShellAlertsOff => "Cảnh báo: Tắt",
+        Key::ShellAlertsTip => "Cảnh báo cho {camera}. Chế độ: {mode}. Bấm để chuyển sang {next}.",
+        Key::ShellRowRename => "Đổi tên",
+        Key::ShellRowEdit => "Sửa camera…",
+        Key::ShellRowRemove => "Xóa camera…",
+        Key::ShellRenameLabel => "Tên mới cho {camera}",
+        Key::ShellRemoveAsk => "Xóa \"{name}\" khỏi Peeper?",
+        Key::ShellRemoveConfirm => "Xóa",
+        Key::ShellHeaderMore => "Thêm thao tác",
+        // lane 1: grid
+        Key::GridSlotEmpty => "Ô trống",
+        Key::GridCameraRemoved => "Đã bỏ camera khỏi lưới",
+        Key::GridUndo => "Hoàn tác",
+        Key::EmptyTip1Title => "Thêm camera",
+        Key::EmptyTip1Detail => "Quét mạng hoặc nhập địa chỉ của camera.",
+        Key::EmptyTip2Title => "Sắp xếp lưới",
+        Key::EmptyTip2Detail => "Chọn 1, 4, 9 hoặc 16 ô rồi gán camera vào.",
+        Key::EmptyTip3Title => "Xem toàn màn hình",
+        Key::EmptyTip3Detail => "Bấm đúp vào một ô để phóng to.",
+        // lane 1: tile
+        Key::TileMoreActions => "Thêm thao tác",
+        Key::TileHowToFix => "Cách khắc phục",
+        // lane 1: keys
+        Key::ActShowShortcuts => "Xem phím tắt",
+        Key::ShortcutSheetTitle => "Phím tắt",
+        Key::ShortcutSheetClose => "Đóng",
+        Key::ShortcutSheetHint => "Bấm ? để mở danh sách này, Esc để đóng.",
+        Key::ShortcutSheetSingleOff => {
+            "Phím tắt một phím đang tắt, nên các phím không kèm Ctrl hoặc Alt trong danh sách không có tác dụng. Bật lại trong Cài đặt, Phím tắt."
+        }
+        Key::ShortcutSingleKeys => "Phím tắt một phím",
+        Key::ShortcutSingleKeysHint => {
+            "Chữ, số và dấu câu có tác dụng mà không cần Ctrl hoặc Alt. Khi tắt, chỉ phím tắt có Ctrl hoặc Alt, phím mũi tên, Space và bảng trợ giúp ? còn hoạt động. Chúng không bao giờ chạy khi bạn đang gõ."
+        }
+        Key::TrayAlertsOn => "Thông báo: bật",
+        Key::TrayAlertsOff => "Thông báo: tắt",
+        Key::TraySnapshotAll => "Chụp ảnh mọi camera",
+        Key::TraySnapshotsSaved => "Đã lưu {saved}/{total} ảnh",
+        Key::TrayOpenSettings => "Mở cài đặt",
+        Key::TrayStatusNone => "Chưa có camera",
+        Key::TrayStatusOne => "1 camera, {live} đang phát",
+        Key::TrayStatusMany => "{n} camera, {live} đang phát",
+        // lane 1: motion
+        Key::FsPtz => "Điều khiển PTZ",
+        Key::SettingsReduceMotion => "Giảm chuyển động",
+        Key::SettingsReduceMotionHint => {
+            "Không có hiệu ứng mờ dần hay vòng xoay. Peeper cũng giảm chuyển động khi Windows tắt hiệu ứng hoạt ảnh."
         }
     }
 }

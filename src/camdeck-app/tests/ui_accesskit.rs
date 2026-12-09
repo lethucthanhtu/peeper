@@ -123,10 +123,13 @@ fn sample_camera(id: &DeviceId, name: &str) -> CameraConfig {
     )
 }
 
+/// The name of the one camera [`state_with_camera`] sets up.
+const CAMERA_NAME: &str = "Front Gate";
+
 fn state_with_camera(root: &Path) -> (AppState, DeviceId) {
     let id = DeviceId::lan("cam1");
     let mut cfg = Config::default();
-    cfg.camera.push(sample_camera(&id, "Front Gate"));
+    cfg.camera.push(sample_camera(&id, CAMERA_NAME));
     let mut state = AppState::new(&test_data_dir(root), &cfg, Layout::default());
     let _ = update(
         &mut state,
@@ -180,6 +183,14 @@ struct WindowHs {
     ui: camdeck_app::ui::UiState,
     /// Every message the frames returned, in order (not applied to `state`).
     msgs: Vec<Msg>,
+}
+
+/// `state` with reduced motion on. The fake tile sources never deliver a frame, so a live
+/// tile keeps its "waiting for picture" spinner turning and `Harness::run` never settles;
+/// reduced motion draws still dots instead. Only tests that show a live tile need this.
+fn still(mut state: AppState) -> AppState {
+    state.settings.reduce_motion = true;
+    state
 }
 
 /// The real `ui::draw` in a 1280 x 800 window, in English, with the given state.
@@ -438,7 +449,7 @@ fn the_tile_more_menu_stays_in_the_window_at_every_corner() {
     let env = Env::new();
     for size in [egui::vec2(1280.0, 800.0), egui::vec2(760.0, 480.0)] {
         let (state, ids) = state_with_four_cameras(env.data_dir.root());
-        let mut harness = whole_window_with(&env, state, size, PresetTiles);
+        let mut harness = whole_window_with(&env, still(state), size, PresetTiles);
         harness.run();
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         for id in &ids {
@@ -493,7 +504,7 @@ fn the_camera_list_row_menu_uses_full_width_menu_rows() {
     let mut harness = whole_window(&env, state);
     harness.run();
     harness
-        .query_all_by_label_contains("Front Gate")
+        .query_all_by_label_contains(CAMERA_NAME)
         .next()
         .expect("the list shows the camera")
         .click_secondary();
@@ -1597,10 +1608,16 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     apply_buttons[0].click();
     harness.run();
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
-    let _ = harness.get_by_label(i18n::t(Key::DirRejectedNotAbsolute));
+    let error = format!(
+        "{}: {}",
+        i18n::t(Key::SettingsStatusError),
+        i18n::t(Key::DirRejectedNotAbsolute)
+    );
+    let _ =
+        harness.get_by(|n| n.role() == Role::Alert && n.value().as_deref() == Some(error.as_str()));
 
-    // 7. A folder on the system drive is accepted, with the system-drive warning under it
-    // (owner decision D1). The check never touches the disk.
+    // 7. A folder on the system drive is saved (owner decision D1, UX-06) and the field shows an
+    // accessible warning about it. The check never touches the disk.
     let on_system = format!(r"{}\SystemSnaps", system_drive_root());
     {
         let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
@@ -1608,7 +1625,6 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
         input.set_text_value_accesskit(&on_system);
     }
     harness.run();
-    let _ = harness.get_by_label(i18n::t(Key::StorageSystemDriveWarning));
     let apply_buttons: Vec<_> = harness
         .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
         .collect();
@@ -1618,7 +1634,14 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
         harness.state().state.settings.snapshot_dir,
         Some(PathBuf::from(&on_system))
     );
-    let _ = harness.get_by_label(i18n::t(Key::StorageSystemDriveWarning));
+    // The warning is a polite status line: icon, the word "Warning:" and the message (UX-50).
+    let warning = format!(
+        "{}: {}",
+        i18n::t(Key::SettingsStatusWarning),
+        i18n::t(Key::SettingsDirOnSystemDrive)
+    );
+    let _ = harness
+        .get_by(|n| n.role() == Role::Status && n.value().as_deref() == Some(warning.as_str()));
 }
 
 /// `%SystemDrive%` as `X:`, falling back to `C:`.
@@ -1676,7 +1699,7 @@ fn sharper_zoom_setting_works_via_accesskit() {
         );
     harness.run();
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsVideo))
         .click();
     harness.run();
 
@@ -1717,7 +1740,7 @@ fn sharper_zoom_setting_works_via_accesskit() {
 
 fn mcp_settings() -> SettingsState {
     let mut mem = SettingsState::default();
-    mem.section = SettingsSection::Mcp;
+    mem.section = SettingsSection::Advanced;
     mem
 }
 
@@ -3054,8 +3077,8 @@ fn embedded_confirmation_returns_focus_to_the_opener_when_the_body_autofocuses()
 
 // ---- w4-settings: settings tabs ----
 
-/// Settings item 11: Accounts & bridges and MCP are their own tabs, and the MCP switches live
-/// under MCP only (no longer under Advanced).
+/// Settings item 11 (UX-52, UX-12): Accounts & bridges and Video and sound are their own tabs; the
+/// MCP switches live in the AI assistants block under Advanced and the video switches under Video.
 #[test]
 fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     let _restore = setup_english_dark();
@@ -3110,10 +3133,10 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     let allow = i18n::t(Key::SettingsMcpAllow);
 
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsVideo))
         .click();
     harness.run();
-    assert_eq!(harness.state().mem.section, SettingsSection::Advanced);
+    assert_eq!(harness.state().mem.section, SettingsSection::Video);
     assert!(
         harness
             .query_by_role_and_label(Role::Switch, allow)
@@ -3136,10 +3159,16 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     );
 
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsMcp))
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
         .click();
     harness.run();
-    assert_eq!(harness.state().mem.section, SettingsSection::Mcp);
+    assert_eq!(harness.state().mem.section, SettingsSection::Advanced);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Switch, i18n::t(Key::SettingsEco))
+            .is_none(),
+        "Eco mode moved to Video and sound"
+    );
     let _ = harness.get_by_role_and_label(Role::Switch, allow);
     let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpControl));
     assert!(
@@ -5134,7 +5163,8 @@ fn preset_thumbnail_picker_inline_rename_and_actions_work_via_accesskit() {
                 pixels: px,
             },
         );
-        let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), PresetTiles);
+        let mut harness =
+            whole_window_with(&env, still(state), egui::vec2(1024.0, 720.0), PresetTiles);
         // Hover over the tile so the PTZ overlay chrome (including the Presets trigger) shows.
         harness.hover_at(egui::pos2(540.0, 360.0));
         harness.run();
@@ -5256,7 +5286,8 @@ fn preset_view_modes_persist_render_list_and_table_and_keyboard_goto_works() {
         );
 
         let clean_first = "Driveway Main Entrance Very Long Camera Label";
-        let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+        let mut harness =
+            whole_window_with(&env, still(state), egui::vec2(1024.0, 720.0), TalkPtzTiles);
         harness.hover_at(egui::pos2(600.0, 360.0));
         harness.run();
 
@@ -5457,7 +5488,8 @@ fn preset_cards_mode_keyboard_arrows_and_enter_goto_works() {
         ),
     );
 
-    let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+    let mut harness =
+        whole_window_with(&env, still(state), egui::vec2(1024.0, 720.0), TalkPtzTiles);
     harness.hover_at(egui::pos2(600.0, 360.0));
     harness.run();
 
@@ -5670,9 +5702,14 @@ fn talk_controls_and_overlaps(harness: &Harness<'_, WindowHs>) -> (Vec<egui::Rec
         .filter(|n| is_talk(n.accesskit_node().label()))
         .map(|n| n.rect())
         .collect();
+    // The tile itself is a focusable button ("<camera>, <state>") that the controls sit on;
+    // it is the backdrop, not a cover.
+    let tile_prefix = format!("{CAMERA_NAME}, ");
+    let is_tile = |label: Option<&str>| label.is_some_and(|l| l.starts_with(&tile_prefix));
     let overlaps = harness
         .query_all_by_role(Role::Button)
         .filter(|n| !is_talk(n.accesskit_node().label()))
+        .filter(|n| !is_tile(n.accesskit_node().label().as_deref()))
         .filter(|n| mics.iter().any(|m| m.intersects(n.rect().shrink(0.5))))
         .map(|n| format!("{:?} {:?}", n.accesskit_node().label(), n.rect()))
         .collect();
@@ -5680,11 +5717,34 @@ fn talk_controls_and_overlaps(harness: &Harness<'_, WindowHs>) -> (Vec<egui::Rec
 }
 
 #[test]
+fn with_default_motion_a_live_tile_without_a_picture_shows_a_turning_spinner() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = one_up_state(env.data_dir.root());
+    assert!(!state.settings.reduce_motion, "motion is on by default");
+    let mut harness = whole_window_with(&env, state, egui::vec2(1280.0, 800.0), TalkPtzTiles);
+    harness.run_steps(4);
+    assert!(
+        harness
+            .query_by_label(i18n::waiting_for_picture())
+            .is_some(),
+        "the live tile says it is waiting for a picture"
+    );
+    // The turning spinner asks for a repaint every frame, so the window never settles;
+    // the still dots of reduced motion would let it settle.
+    assert!(
+        harness.try_run().is_err(),
+        "the spinner keeps the window repainting"
+    );
+}
+
+#[test]
 fn a_ptz_tile_shows_one_talk_control_that_nothing_covers() {
     let _restore = setup_english_dark();
     let env = Env::new();
     let (state, _) = one_up_state(env.data_dir.root());
-    let mut harness = whole_window_with(&env, state, egui::vec2(1280.0, 800.0), TalkPtzTiles);
+    let mut harness =
+        whole_window_with(&env, still(state), egui::vec2(1280.0, 800.0), TalkPtzTiles);
     harness.run();
     hover_tile(&mut harness, egui::pos2(760.0, 420.0));
     assert!(
@@ -5705,7 +5765,8 @@ fn the_focus_view_shows_one_talk_control_that_nothing_covers() {
     let env = Env::new();
     let (mut state, _) = one_up_state(env.data_dir.root());
     let _ = update(&mut state, Msg::ToggleFullscreen(0));
-    let mut harness = whole_window_with(&env, state, egui::vec2(1280.0, 800.0), TalkPtzTiles);
+    let mut harness =
+        whole_window_with(&env, still(state), egui::vec2(1280.0, 800.0), TalkPtzTiles);
     harness.run();
     // The pointer rests on the bottom bar: the focus view's bars stay, and the tile's hover
     // chrome shows too, the worst case for duplicates.
@@ -5831,7 +5892,7 @@ fn the_list_header_view_toggles_are_named_and_persist_the_mode() {
     assert!(harness.query_all_by_role(Role::ListItem).any(|n| {
         n.accesskit_node()
             .label()
-            .is_some_and(|l| l.starts_with("Front Gate"))
+            .is_some_and(|l| l.starts_with(CAMERA_NAME))
     }));
 }
 
@@ -6524,7 +6585,7 @@ fn map2d_reachable_from_settings_and_sidebar_with_keyboard_moves_f2_rename_and_o
             map_rect: None,
         },
     ];
-    let mut harness = whole_window(&env, state);
+    let mut harness = whole_window(&env, still(state));
     harness.run();
 
     harness
@@ -6705,7 +6766,7 @@ fn map2d_renders_in_light_dark_and_rose_accent_and_accepts_suggestions() {
         theme::set_accent(accent);
         let mut state = state_for_areas(&env.data_dir);
         state.map_open = true;
-        let mut harness = whole_window(&env, state);
+        let mut harness = whole_window(&env, still(state));
         harness.run();
 
         // Suggestion strip appears on the map; accepting creates the area and places it on map.
@@ -6748,7 +6809,7 @@ fn map2d_pointer_drag_camera_into_area_and_click_to_open() {
         },
     ];
     state.map_open = true;
-    let mut harness = whole_window(&env, state);
+    let mut harness = whole_window(&env, still(state));
     harness.run();
 
     // Drag unassigned Porch camera marker into the Front area region.
@@ -8427,7 +8488,8 @@ fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
     let alert_node = alert(&harness, &fail_text);
     assert_eq!(alert_node.accesskit_node().live(), Live::Assertive);
 
-    // Available update exposes a polite heading and a safe HTTPS Release page link.
+    // A found update is a "View update" button that opens the one update dialog (UX-53); the
+    // release link lives in that dialog, not in About.
     let release_url = "https://github.com/lethucthanhtu/peeper/releases/tag/v0.6.0".to_owned();
     harness.state_mut().state.update = UpdateStatus::Available(Release {
         version: Version {
@@ -8436,7 +8498,7 @@ fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
             patch: 0,
         },
         notes: "Release highlights.".into(),
-        page_url: release_url.clone(),
+        page_url: release_url,
         msi: Asset {
             name: "Peeper-0.6.0-x64.msi".into(),
             url: "https://github.com/lethucthanhtu/peeper/releases/download/v0.6.0/Peeper-0.6.0-x64.msi"
@@ -8451,20 +8513,16 @@ fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
         },
     });
     harness.run();
-    let rel_link = harness.get_by_role_and_label(Role::Link, i18n::t(Key::UpdateReleasePage));
-    rel_link.click();
-    harness.step();
-    let opened: Vec<String> = harness
-        .output()
-        .platform_output
-        .commands
-        .iter()
-        .filter_map(|cmd| match cmd {
-            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(opened, vec![release_url]);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Link, i18n::t(Key::UpdateReleasePage))
+            .is_none()
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::UpdateView))
+        .click();
+    harness.run();
+    assert!(matches!(harness.state().msgs.as_slice(), [Msg::OpenUpdate]));
 }
 
 #[test]
@@ -8599,7 +8657,7 @@ fn cloud_sync_can_be_turned_off_only_while_signed_out_and_hides_sign_in() {
     let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
 
     harness
-        .get_by_role_and_label(Role::Switch, i18n::t(Key::SyncCloudOffTitle))
+        .get_by_role_and_label(Role::Switch, i18n::t(Key::SyncCloudSwitchTitle))
         .click();
     harness.run();
     assert!(

@@ -17,7 +17,7 @@ pub fn is_on_system_drive(path: &Path) -> bool {
 
 /// The sentence shown under a folder that is on the system drive.
 pub fn system_drive_warning() -> &'static str {
-    i18n::t(Key::StorageSystemDriveWarning)
+    i18n::t(Key::SettingsDirOnSystemDrive)
 }
 
 fn system_drive_letter() -> Option<u8> {
@@ -27,7 +27,8 @@ fn system_drive_letter() -> Option<u8> {
         .filter(u8::is_ascii_alphabetic)
 }
 
-fn is_on_drive(path: &Path, system: Option<u8>) -> bool {
+/// The path is on drive `system` (a letter, any case); `None` or a path with no drive is on none.
+pub(crate) fn is_on_drive(path: &Path, system: Option<u8>) -> bool {
     let Some(system) = system else {
         return false;
     };
@@ -48,6 +49,7 @@ mod tests {
         assert!(is_on_drive(Path::new(r"C:\Users\me\Pictures"), Some(b'C')));
         assert!(is_on_drive(Path::new(r"c:\Peeper"), Some(b'C')));
         assert!(is_on_drive(Path::new(r"\\?\C:\Peeper"), Some(b'c')));
+        assert!(is_on_drive(Path::new("C:/Peeper"), Some(b'C')));
     }
 
     #[test]
@@ -74,7 +76,7 @@ mod tests {
     #[test]
     fn the_warning_has_text_in_every_language() {
         for lang in [i18n::Lang::En, i18n::Lang::Vi] {
-            assert!(!i18n::tr(lang, Key::StorageSystemDriveWarning).is_empty());
+            assert!(!i18n::tr(lang, Key::SettingsDirOnSystemDrive).is_empty());
         }
     }
 }

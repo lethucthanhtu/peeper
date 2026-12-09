@@ -38,6 +38,7 @@ pub mod notify_toast;
 pub mod paths;
 pub mod perf;
 pub mod picture_cache;
+pub mod popup_a11y;
 pub mod popup_os;
 #[allow(unsafe_code)]
 pub mod popup_owner;
@@ -56,6 +57,7 @@ pub mod single_instance;
 pub mod snap_layouts;
 pub mod state;
 pub mod storage_drive;
+pub mod story;
 pub mod sync_flow;
 pub mod sync_keys;
 pub mod talk;

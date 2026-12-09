@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn pressing_the_toast_button_retries_the_failed_command() {
-        let msgs = handle(ToastAction::RetryPtz { device: cam() });
+        let msgs = handle(&state(), ToastAction::RetryPtz { device: cam() });
         assert!(matches!(msgs.as_slice(), [Msg::RetryPtz(d)] if *d == cam()));
     }
 }

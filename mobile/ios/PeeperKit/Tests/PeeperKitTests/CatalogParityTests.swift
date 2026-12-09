@@ -31,6 +31,10 @@ final class CatalogParityTests: XCTestCase {
         for kind in NoticeKind.allCases { keys.insert(kind.labelKey) }
         for filter in NoticeFilter.allCases { keys.insert(filter.labelKey) }
         for problem in LanForm.Problem.allCases { keys.insert(problem.messageKey) }
+        for feature in MissingFeature.allCases { keys.insert(feature.labelKey) }
+        for choice in AppearanceChoice.allCases { keys.insert(choice.labelKey) }
+        keys.insert(Plural.key("settings.accounts.row", count: 1))
+        keys.insert(Plural.key("settings.accounts.row", count: 2))
         return keys
     }
 

@@ -216,6 +216,7 @@ pub struct Outcome {
     /// A small copy of the analysed frame for the toast, only when something was found.
     pub preview: Option<crate::notify_toast::Preview>,
     pub scene_jump: bool,
+    pub story: crate::story::Feed,
 }
 
 /// Counters for the status line and the CPU measurement.
@@ -432,6 +433,7 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             stride: job.frame.stride as usize,
             data: &job.frame.data,
         };
+        let mut story = crate::story::Feed::default();
         let (detections, scene_jump) = match job.mode {
             DetectMode::Off => (Vec::new(), false),
             DetectMode::Motion => {
@@ -468,6 +470,7 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
                         Ok(mut d) => {
                             // The model may have dropped from the GPU to the CPU on this frame.
                             *lock(&shared.backend) = m.backend();
+                            story = crate::story::tap::feed(&frame, &d);
                             if let Some(area) = &job.scope.area {
                                 d.retain(|det| det.rect.in_area(area));
                             }
@@ -509,6 +512,7 @@ fn run(rx: &Receiver<Job>, loader: Loader, shared: &Shared) {
             detections,
             preview,
             scene_jump,
+            story,
         });
         drop(out);
         shared.analysed.fetch_add(1, Ordering::Relaxed);

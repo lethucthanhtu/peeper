@@ -14,6 +14,7 @@ use super::icons::{self, Icon};
 use super::theme::{self, radius, size, space, text};
 use super::titlebar;
 use crate::i18n;
+use crate::popup_a11y;
 use crate::popup_os::{Handoff, PopupOs, SystemPopupOs, focus_handoff};
 use crate::state::Msg;
 
@@ -221,6 +222,12 @@ struct ActivePopup {
 /// Frames during which [`PopupManager::end_frame`] asks for a repaint to find a new popup window.
 const ADOPT_REPAINT_FRAMES: u8 = 10;
 
+/// The egui viewport id of the popup `kind`; every popup window is opened under it, and its
+/// screen-reader layer (`popup_a11y`) is keyed by it.
+fn popup_viewport_id(kind: &str) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("camdeck.popup.vp", kind))
+}
+
 /// Owns floating popup window state, per-dialog-kind position/size memory, modality scrim state,
 /// and runtime fallback to embedded windows. Lives inside [`super::UiState`].
 #[derive(Debug, Default)]
@@ -326,6 +333,7 @@ impl PopupManager {
             .collect();
         for kind in closed_kinds {
             if let Some(entry) = self.active.remove(&kind) {
+                popup_a11y::detach(ctx, popup_viewport_id(&kind));
                 self.queue_save_if_changed(kind, entry.live, entry.last_committed);
                 // The caller stopped drawing it (a message closed the dialog): same handoff.
                 self.closed_this_frame = true;
@@ -349,6 +357,7 @@ impl PopupManager {
         if self.adopt_new_popups(os) {
             ctx.request_repaint();
         }
+        self.sync_a11y(ctx);
         return_focus_from_closed_overlays(ctx);
 
         self.scrim_dismissed = false;
@@ -361,6 +370,16 @@ impl PopupManager {
             .drain(..)
             .map(|(k, r)| Msg::RememberPopupRect(k, r))
             .collect()
+    }
+
+    /// Gives every adopted popup window its screen-reader layer (one code path for all popups,
+    /// ADR-0065); cheap when nothing changed, so it runs every frame.
+    fn sync_a11y(&self, ctx: &egui::Context) {
+        for (kind, entry) in &self.active {
+            if let (true, Some(hwnd)) = (entry.adopted, entry.hwnd) {
+                popup_a11y::sync(ctx, popup_viewport_id(kind), hwnd, &entry.title);
+            }
+        }
     }
 
     /// Makes every open popup whose OS window has appeared an owned window of the main window
@@ -892,7 +911,7 @@ pub fn show_window<S, B, F>(
 ) -> ModalOutcome<F> {
     let use_native = uses_native_window(ctx, popups, &spec);
     if use_native {
-        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
+        let viewport_id = popup_viewport_id(spec.kind);
         let parent_outer = ctx.input(|i| i.viewport().outer_rect);
         let (initial_pos, initial_size) = popups.ensure_active(
             spec.kind,
@@ -1210,7 +1229,7 @@ pub fn show_anchored_panel<S, H>(
 ) -> bool {
     let use_native = !ctx.embed_viewports() && !popups.embed_fallback;
     if use_native {
-        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
+        let viewport_id = popup_viewport_id(spec.kind);
         let parent_outer = ctx.input(|i| i.viewport().outer_rect);
         let default_size = egui::vec2(spec.preferred_width, spec.default_height);
         let min_size = egui::vec2(320.0, 280.0);
@@ -1403,7 +1422,7 @@ pub fn show_hearth_panel<S, H>(
 ) -> PanelEvent {
     let use_native = popups.uses_native_viewport(ctx);
     if use_native {
-        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
+        let viewport_id = popup_viewport_id(spec.kind);
         let parent_outer = ctx.input(|i| i.viewport().outer_rect);
         let default_size = egui::vec2(spec.preferred_width, spec.default_height);
         let min_size = egui::vec2(340.0, 280.0);
@@ -1636,136 +1655,18 @@ fn show_embedded_hearth_panel<S, H>(
     PanelEvent::Open
 }
 
-/// Builds the OS `ViewportBuilder` for a full-bleed frameless lightbox viewport.
-fn build_lightbox_viewport_builder(
-    spec: &ModalSpec<'_>,
-    initial_pos: Option<Pos2>,
-    initial_size: Vec2,
-    level: egui::WindowLevel,
-) -> egui::ViewportBuilder {
-    build_viewport_builder(spec, initial_pos, initial_size, false, level)
-}
-
-/// Renders a full-bleed dark overlay (the Picture Lightbox).
-///
-/// When native OS viewports are active (`popups.uses_native_viewport(ctx)`), opens a dedicated
-/// frameless native OS viewport centred over the parent window, raises and focuses it on arrival,
-/// and routes its keyboard input (`Esc`, `Left`, `Right`) to `body`. When embedded fallback is
-/// active, draws a full-viewport `Order::Foreground` area moved to the top of the root context.
-///
-/// `body` receives `(ui, state, is_native)` and returns `true` when the lightbox requests close.
-/// Returns `true` when the lightbox should close (from `body`, OS close button, or outside scrim
-/// click).
-pub fn show_lightbox_viewport<S>(
-    ctx: &egui::Context,
-    popups: &mut PopupManager,
-    spec: ModalSpec<'_>,
-    state: &mut S,
-    body: impl FnOnce(&mut egui::Ui, &mut S, bool) -> bool,
-) -> bool {
-    if popups.uses_native_viewport(ctx) {
-        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
-        let arriving = !popups.active.contains_key(spec.kind);
-        let parent_outer = ctx.input(|i| i.viewport().outer_rect);
-        let (initial_pos, initial_size) = popups.ensure_active(
-            spec.kind,
-            parent_outer,
-            spec.default_size,
-            spec.min_size,
-            spec.anchor,
-        );
-        let level = popups.window_level(spec.kind, spec.title);
-        let builder = build_lightbox_viewport_builder(&spec, initial_pos, initial_size, level);
-
-        let mut entered = false;
-        let mut live_rect = None;
-        let mut body_opt = Some(body);
-
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            ctx.show_viewport_immediate(viewport_id, builder, |ui, _class| {
-                entered = true;
-                let vp_ctx = ui.ctx().clone();
-                live_rect = vp_ctx.input(|i| capture_popup_rect(i.viewport()));
-                let mut closed = vp_ctx.input(|i| i.viewport().close_requested());
-                let pal = theme::palette();
-
-                egui::CentralPanel::no_frame()
-                    .frame(egui::Frame::new().fill(pal.scrim_lightbox))
-                    .show(ui, |ui| {
-                        if let Some(b) = body_opt.take() {
-                            closed |= b(ui, state, true);
-                        }
-                    });
-
-                handle_popup_frameless_chrome(&vp_ctx, spec.id, spec.resizable);
-                closed
-            })
-        }));
-
-        match result {
-            Ok(mut closed) => {
-                if spec.dismiss_on_outside_click && popups.scrim_dismissed {
-                    closed = true;
-                }
-                popups.record_live(spec.kind, live_rect, closed);
-                if !closed {
-                    if arriving {
-                        ctx.send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Focus);
-                    }
-                    if spec.modal {
-                        popups.modal_open_this_frame = Some(viewport_id);
-                        popups.modal_dismiss_on_scrim = spec.dismiss_on_outside_click;
-                    }
-                }
-                return closed;
-            }
-            Err(payload) => {
-                if entered {
-                    std::panic::resume_unwind(payload);
-                }
-                tracing::warn!(
-                    kind = spec.kind,
-                    "native lightbox viewport could not be created; falling back to embedded overlay"
-                );
-                popups.embed_fallback = true;
-                if let Some(b) = body_opt.take() {
-                    return show_embedded_lightbox(ctx, spec.id, state, b);
-                }
-                return false;
-            }
-        }
-    }
-
-    show_embedded_lightbox(ctx, spec.id, state, body)
-}
-
-fn show_embedded_lightbox<S>(
-    ctx: &egui::Context,
-    id: egui::Id,
-    state: &mut S,
-    body: impl FnOnce(&mut egui::Ui, &mut S, bool) -> bool,
-) -> bool {
-    let viewport = ctx.content_rect();
-    if !viewport.is_positive() {
-        return false;
-    }
-    let mut closed = false;
-    let area = egui::Area::new(id)
-        .fixed_pos(viewport.min)
-        .order(egui::Order::Foreground)
-        .interactable(true)
-        .show(ctx, |ui| {
-            ui.set_min_size(viewport.size());
-            ui.set_max_size(viewport.size());
-            closed = body(ui, state, false);
-        });
-    ctx.move_to_top(area.response.layer_id);
-    closed
-}
+mod lightbox;
+#[cfg(test)]
+use lightbox::build_lightbox_viewport_builder;
+pub use lightbox::show_lightbox_viewport;
 
 #[cfg(test)]
 #[path = "modal_owner_tests.rs"]
 mod owner_tests;
+
+#[cfg(test)]
+#[path = "modal_a11y_tests.rs"]
+mod a11y_tests;
 
 #[cfg(test)]
 mod tests {

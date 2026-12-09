@@ -1,8 +1,11 @@
 //! UI: the update dialog (ADR-0039, Hearth `screen=update`).
 //!
 //! Release notes first, then the signature and SHA-256 notice, a progress bar while the installer downloads, and
-//! one primary action, "Install and restart", next to "Later" and a "Skip this version" link. A
-//! developer build gets a "Download" link to the release page instead. The state lives in
+//! one primary action, "Install and restart", next to the secondary "Later" and "Skip this version"
+//! buttons. The button downloads, verifies, installs and restarts in one go ([`Msg::DownloadUpdate`]
+//! installs once the download ends); while it works it reads "Downloading..." or "Restarting...".
+//! A developer build gets a "Download" link to the release page instead. This is the one update
+//! surface: About only points here. The state lives in
 //! [`AppState::update`]; this file only draws it and turns clicks into [`Msg`]s. An update refused
 //! for its signature (ADR-0057) offers a link to the release page instead of installing.
 
@@ -49,14 +52,51 @@ fn latest_release_page() -> String {
     format!("https://github.com/{REPO}/releases/latest")
 }
 
-/// The release notes as bullet lines: Markdown list markers and headings are dropped.
-pub fn note_lines(notes: &str) -> Vec<&str> {
+/// The release notes as plain bullet lines: Markdown headings, list markers, bold, code ticks
+/// and link targets are dropped, so the text reads as written.
+pub fn note_lines(notes: &str) -> Vec<String> {
     notes
         .lines()
         .map(|l| l.trim())
         .map(|l| l.trim_start_matches(['-', '*', '+']).trim_start())
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(plain_inline)
+        .filter(|l| !l.is_empty())
         .collect()
+}
+
+/// `line` without inline Markdown: `**bold**`, `__bold__`, `` `code` `` and `[text](url)` (the
+/// text stays, the address goes).
+fn plain_inline(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        if let Some(tail) = rest.strip_prefix("**").or_else(|| rest.strip_prefix("__")) {
+            rest = tail;
+        } else if c == '`' {
+            rest = &rest[1..];
+        } else if let Some((text, tail)) = link_parts(rest) {
+            out.push_str(&plain_inline(text));
+            rest = tail;
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+/// The text and the remainder after a leading `[text](url)`, if `s` starts with one.
+fn link_parts(s: &str) -> Option<(&str, &str)> {
+    let inner = s.strip_prefix('[')?;
+    let close = inner.find("](")?;
+    let text = &inner[..close];
+    if text.contains(['[', ']']) {
+        return None;
+    }
+    let after = &inner[close + 2..];
+    let end = after.find(')')?;
+    Some((text, &after[end + 1..]))
 }
 
 pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogState) -> Vec<Msg> {
@@ -124,7 +164,7 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
     let lines = note_lines(&r.notes);
     if !lines.is_empty() {
         ui.label(
-            egui::RichText::new(i18n::t(Key::UpdateNotes).to_uppercase())
+            egui::RichText::new(i18n::t(Key::UpdateNotes))
                 .font(theme::font(theme::text::CAPTION))
                 .strong()
                 .color(p.text_muted),
@@ -159,12 +199,17 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
             ui.add_space(theme::space::SM);
             let total = r.msi.size.max(1);
             let fraction = (*done as f32 / total as f32).clamp(0.0, 1.0);
-            ui.add(
+            let bar = ui.add(
                 egui::ProgressBar::new(fraction)
                     .desired_height(6.0)
                     .fill(p.accent),
             );
-            muted(ui, &i18n::update_progress(*done, r.msi.size));
+            let progress = i18n::update_progress(*done, r.msi.size);
+            ui.ctx().accesskit_node_builder(bar.id, |node| {
+                node.set_label(i18n::update_downloading(&version));
+                node.set_description(progress.clone());
+            });
+            muted(ui, &progress);
         }
         UpdateStatus::Failed(e) => {
             ui.add_space(theme::space::SM);
@@ -219,33 +264,39 @@ fn primary(state: &AppState) -> Option<Msg> {
     }
 }
 
-/// "Skip this version" on the left; "Later" and "Install and restart" on the right. A
-/// developer build shows only "Later".
+/// The words on the primary button: what it does, or what it is doing now.
+fn primary_label(state: &AppState) -> &'static str {
+    i18n::t(match &state.update {
+        UpdateStatus::Downloading { install: true, .. } => Key::UpdateDownloadingButton,
+        UpdateStatus::Installing => Key::UpdateRestartingButton,
+        _ => Key::UpdateInstallRestart,
+    })
+}
+
+/// "Skip this version", "Later" and "Install and restart", all real buttons, the primary on the
+/// right. A developer build shows only "Later" (and "Skip this version").
 pub fn show_footer(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
-    let primary = primary(state);
-    let mut msgs = Vec::new();
-    ui.horizontal(|ui| {
-        let installing = matches!(
-            state.update,
-            UpdateStatus::Downloading { install: true, .. }
-        );
-        if release(state).is_some() && !installing && ui.link(i18n::t(Key::UpdateSkip)).clicked() {
-            msgs.push(Msg::SkipUpdate);
-        }
-        let mut actions = vec![theme::DialogAction::secondary(i18n::t(Key::UpdateLater))];
-        if !state.dev_build {
-            actions.push(
-                theme::DialogAction::primary(i18n::t(Key::UpdateInstallRestart))
-                    .enabled(primary.is_some()),
-            );
-        }
-        match theme::dialog_actions(ui, &actions) {
-            Some(0) => msgs.push(Msg::CloseDialog),
-            Some(1) => msgs.extend(primary),
-            _ => {}
-        }
-    });
-    msgs
+    let installing = matches!(
+        state.update,
+        UpdateStatus::Downloading { install: true, .. }
+    );
+    let mut actions = Vec::new();
+    let mut sends: Vec<Option<Msg>> = Vec::new();
+    if release(state).is_some() && !installing {
+        actions.push(theme::DialogAction::secondary(i18n::t(Key::UpdateSkip)));
+        sends.push(Some(Msg::SkipUpdate));
+    }
+    actions.push(theme::DialogAction::secondary(i18n::t(Key::UpdateLater)));
+    sends.push(Some(Msg::CloseDialog));
+    if !state.dev_build {
+        let primary = primary(state);
+        actions.push(theme::DialogAction::primary(primary_label(state)).enabled(primary.is_some()));
+        sends.push(primary);
+    }
+    theme::dialog_actions(ui, &actions)
+        .and_then(|i| sends.get_mut(i).and_then(Option::take))
+        .into_iter()
+        .collect()
 }
 
 /// The update dialog as a modal window. `ModalSpec` comes from the caller.
@@ -390,6 +441,128 @@ mod tests {
             );
         h.run();
         h
+    }
+
+    #[test]
+    fn notes_lose_their_inline_markdown() {
+        let notes = "- **Faster** start, see [the guide](https://example.invalid/g)\n- Use `eco` mode\n- __Bold__ [not a link";
+        assert_eq!(
+            note_lines(notes),
+            [
+                "Faster start, see the guide",
+                "Use eco mode",
+                "Bold [not a link"
+            ]
+        );
+        assert!(note_lines("## Only a heading\n\n   \n").is_empty());
+    }
+
+    /// The footer harness: renders the footer and returns what a click on `label` sends.
+    fn click_footer(status: UpdateStatus, label: &str) -> Vec<Msg> {
+        use egui_kittest::kittest::Queryable;
+
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(480.0, 200.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(
+                |ui, (st, sent): &mut (AppState, Vec<Msg>)| {
+                    sent.extend(show_footer(ui, st));
+                },
+                (app_state(status, false), Vec::new()),
+            );
+        h.run();
+        h.get_by_label(label).click();
+        h.run();
+        std::mem::take(&mut h.state_mut().1)
+    }
+
+    #[test]
+    fn the_buttons_send_what_they_say() {
+        let msi = || VerifiedMsi {
+            path: "E:\\unused\\Peeper-9.9.9-x64.msi".into(),
+            size: 2048,
+            sha256: "ab".repeat(32),
+        };
+        let install = i18n::t(Key::UpdateInstallRestart);
+        // Available: the one button downloads, and the download installs when it ends.
+        let sent = click_footer(UpdateStatus::Available(rel()), install);
+        assert!(matches!(sent.as_slice(), [Msg::DownloadUpdate]));
+        // Ready: the same button installs and restarts.
+        let sent = click_footer(UpdateStatus::Ready(rel(), msi()), install);
+        assert!(matches!(sent.as_slice(), [Msg::InstallUpdate]));
+        // Skip and Later are ordinary buttons.
+        let sent = click_footer(UpdateStatus::Available(rel()), i18n::t(Key::UpdateSkip));
+        assert!(matches!(sent.as_slice(), [Msg::SkipUpdate]));
+        let sent = click_footer(UpdateStatus::Available(rel()), i18n::t(Key::UpdateLater));
+        assert!(matches!(sent.as_slice(), [Msg::CloseDialog]));
+    }
+
+    #[test]
+    fn the_primary_button_says_what_it_is_doing() {
+        let working = UpdateStatus::Downloading {
+            release: rel(),
+            done: 10,
+            install: true,
+        };
+        let label = |status| primary_label(&app_state(status, false));
+        assert_eq!(label(working), i18n::t(Key::UpdateDownloadingButton));
+        assert_eq!(
+            label(UpdateStatus::Installing),
+            i18n::t(Key::UpdateRestartingButton)
+        );
+        assert_eq!(
+            label(UpdateStatus::Available(rel())),
+            i18n::t(Key::UpdateInstallRestart)
+        );
+    }
+
+    #[test]
+    fn skip_is_hidden_while_installing() {
+        use egui_kittest::kittest::Queryable;
+
+        let skip = i18n::t(Key::UpdateSkip);
+        let footer = |status| {
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(480.0, 200.0))
+                .with_context_setup(|ctx| {
+                    i18n::install_fonts(ctx);
+                    theme::install(ctx);
+                })
+                .build_ui_state(
+                    |ui, st: &mut AppState| {
+                        show_footer(ui, st);
+                    },
+                    app_state(status, false),
+                );
+            h.run();
+            h.query_by_label(skip).is_some()
+        };
+        assert!(footer(UpdateStatus::Available(rel())));
+        assert!(!footer(UpdateStatus::Downloading {
+            release: rel(),
+            done: 0,
+            install: true
+        }));
+        assert!(!footer(UpdateStatus::Idle));
+    }
+
+    #[test]
+    fn the_notes_heading_is_sentence_case_and_the_progress_bar_is_named() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        let h = dialog_harness(UpdateStatus::Downloading {
+            release: rel(),
+            done: 1024,
+            install: true,
+        });
+        assert!(h.query_by_label(i18n::t(Key::UpdateNotes)).is_some());
+        let name = i18n::update_downloading("9.9.9");
+        let bar = h.get_by_label(&name);
+        assert_eq!(bar.accesskit_node().role(), Role::ProgressIndicator);
     }
 
     #[test]

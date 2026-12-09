@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -257,6 +258,7 @@ private fun CloudSection(
 
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!waitingForCode) {
+            Text(stringResource(R.string.cloud_signin_help), color = Hearth.colors.text2, style = MaterialTheme.typography.bodyMedium)
             FormField(
                 account,
                 { account = it },
@@ -369,6 +371,7 @@ private fun FormField(
         keyboardOptions = KeyboardOptions(
             keyboardType = if (secret) KeyboardType.Password else keyboardType,
             autoCorrectEnabled = false,
+            imeAction = ImeAction.Next,
         ),
         modifier = modifier.fillMaxWidth(),
     )
