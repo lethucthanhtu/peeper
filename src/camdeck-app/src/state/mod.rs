@@ -14,12 +14,11 @@ use camdeck_config::areas::{
     suggest_areas_from_signals,
 };
 use camdeck_config::model::{
-    CameraConfig, CameraPresetSchedule, Config, DetectionConfig, Grid, Layout, PresetArea,
-    UpdatesConfig,
+    CameraConfig, CameraPresetSchedule, Config, DetectionConfig, Layout, PresetArea, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
-use camdeck_core::caps::{EventKind, LiveQuality, QuickControl, StreamId};
+use camdeck_core::caps::{EventKind, QuickControl, StreamId};
 use camdeck_core::ids::{AlarmId, DeviceId, PresetId};
 use camdeck_core::traits::{AlarmEvent, Image, Preset, PtzVelocity};
 use camdeck_media::path::{GpuAdapter, TileView};
@@ -60,6 +59,8 @@ mod cameras;
 
 use cameras::load_groups;
 pub use cameras::{CameraView, GROUP_MAX_CHARS, clean_group};
+
+mod live;
 
 /// How long after Peeper's own move a large scene change is taken as that move settling.
 /// Matches the observer's fast-poll window.
@@ -646,15 +647,6 @@ impl AppState {
         c
     }
 
-    /// The live quality chosen for `id`.
-    pub fn live_quality(&self, id: &DeviceId) -> LiveQuality {
-        self.settings
-            .live_quality
-            .get(id.as_str())
-            .copied()
-            .unwrap_or_default()
-    }
-
     pub fn preset_names_for(&self, id: &DeviceId) -> Option<&BTreeMap<String, String>> {
         self.settings.preset_names.get(id.as_str())
     }
@@ -1043,11 +1035,6 @@ impl AppState {
             .any(|s| s.enabled && s.entries.iter().any(|e| e.enabled))
     }
 
-    /// Devices on the current page, by slot.
-    pub fn page_slots(&self) -> &[Option<DeviceId>] {
-        self.layout.pages.get(self.page).map_or(&[], Vec::as_slice)
-    }
-
     pub fn snapshot_dir(&self) -> PathBuf {
         self.settings
             .snapshot_dir
@@ -1071,81 +1058,6 @@ impl AppState {
             self.settings.videos_dir.as_deref(),
             &self.record_dir(),
         )
-    }
-
-    /// Every page has exactly `grid.tiles()` slots and there is at least one page.
-    /// Unknown devices are dropped from the layout.
-    fn normalize_layout(&mut self) {
-        let n = self.layout.grid.tiles();
-        let known: Vec<DeviceId> = self.cameras.iter().map(|c| c.id.clone()).collect();
-        for page in &mut self.layout.pages {
-            page.resize(n, None);
-            for slot in page.iter_mut() {
-                if slot.as_ref().is_some_and(|d| !known.contains(d)) {
-                    *slot = None;
-                }
-            }
-        }
-        if self.layout.pages.is_empty() {
-            self.layout.pages.push(vec![None; n]);
-        }
-        self.page = self.page.min(self.layout.pages.len() - 1);
-    }
-
-    /// Puts `id` into the first empty slot, adding a page when all are full.
-    fn place(&mut self, id: DeviceId) {
-        if self
-            .layout
-            .pages
-            .iter()
-            .flatten()
-            .flatten()
-            .any(|d| d == &id)
-        {
-            return;
-        }
-        let n = self.layout.grid.tiles();
-        for page in &mut self.layout.pages {
-            if let Some(slot) = page.iter_mut().find(|s| s.is_none()) {
-                *slot = Some(id);
-                return;
-            }
-        }
-        let mut page = vec![None; n];
-        page[0] = Some(id);
-        self.layout.pages.push(page);
-    }
-
-    fn set_fullscreen(&mut self, slot: Option<usize>) {
-        self.fullscreen = slot;
-        self.layout.fullscreen = slot.map(|s| (self.page, s));
-    }
-
-    fn reflow(&mut self, grid: Grid) {
-        let n = grid.tiles();
-        let devices: Vec<DeviceId> = self
-            .layout
-            .pages
-            .iter()
-            .flatten()
-            .flatten()
-            .cloned()
-            .collect();
-        let mut pages: Vec<Vec<Option<DeviceId>>> = devices
-            .chunks(n)
-            .map(|c| {
-                let mut p: Vec<Option<DeviceId>> = c.iter().cloned().map(Some).collect();
-                p.resize(n, None);
-                p
-            })
-            .collect();
-        if pages.is_empty() {
-            pages.push(vec![None; n]);
-        }
-        self.layout.grid = grid;
-        self.layout.pages = pages;
-        self.page = self.page.min(self.layout.pages.len() - 1);
-        self.set_fullscreen(None);
     }
 }
 
@@ -1560,78 +1472,16 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::RemoveCamera(..)
         | Msg::ImportCameras(..)
         | Msg::SkipImport(..)) => cameras::reduce(state, m),
-        Msg::SetGrid(grid) => {
-            if grid == state.layout.grid {
-                return Vec::new();
-            }
-            state.reflow(grid);
-            vec![Effect::SaveLayout]
-        }
-        Msg::AssignTile { page, slot, device } => {
-            let n = state.layout.grid.tiles();
-            if slot >= n || page > state.layout.pages.len() {
-                return Vec::new();
-            }
-            if device.as_ref().is_some_and(|d| state.camera(d).is_none()) {
-                return Vec::new();
-            }
-            if page == state.layout.pages.len() {
-                state.layout.pages.push(vec![None; n]);
-            }
-            if let Some(d) = &device {
-                for s in state.layout.pages.iter_mut().flatten() {
-                    if s.as_ref() == Some(d) {
-                        *s = None;
-                    }
-                }
-            }
-            state.layout.pages[page][slot] = device;
-            vec![Effect::SaveLayout]
-        }
-        Msg::ToggleFullscreen(slot) => {
-            if slot >= state.layout.grid.tiles() {
-                return Vec::new();
-            }
-            let next = (state.fullscreen != Some(slot)).then_some(slot);
-            state.set_fullscreen(next);
-            vec![Effect::SaveLayout]
-        }
-        Msg::NextPage => {
-            if state.page + 1 < state.layout.pages.len() {
-                state.page += 1;
-                state.set_fullscreen(None);
-            }
-            Vec::new()
-        }
-        Msg::PrevPage => {
-            if state.page > 0 {
-                state.page -= 1;
-                state.set_fullscreen(None);
-            }
-            Vec::new()
-        }
-        Msg::TileUpdate(id, view) => {
-            if state.camera(&id).is_none() {
-                return Vec::new();
-            }
-            let was_live = state
-                .tiles
-                .get(&id)
-                .is_some_and(|v| v.state == StateKind::Live);
-            let live = view.state == StateKind::Live;
-            let failed = matches!(
-                view.state,
-                StateKind::Reconnecting | StateKind::DeviceLost | StateKind::ProviderUnavailable
-            );
-            state.tiles.insert(id.clone(), view);
-            state.maint.stream_changed(&id, live);
-            let out = state.quick.stream_changed(&id, live, failed);
-            let mut fx = quick_effects(state, out);
-            if live && !was_live {
-                fx.push(Effect::FetchPresets(id));
-            }
-            fx
-        }
+        m @ (Msg::SetGrid(..)
+        | Msg::AssignTile { .. }
+        | Msg::ToggleFullscreen(..)
+        | Msg::NextPage
+        | Msg::PrevPage
+        | Msg::TileUpdate(..)
+        | Msg::StreamChosen(..)
+        | Msg::SetLiveQuality(..)
+        | Msg::Retry(..)
+        | Msg::EphemeralSecret(..)) => live::reduce(state, m),
         Msg::PresetsLoaded(id, list) => {
             if state.camera(&id).is_some() {
                 let keep: Vec<PresetId> = list.iter().map(|p| p.id.clone()).collect();
@@ -1649,35 +1499,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Msg::StreamChosen(id, stream) => {
-            if state.chosen.get(&id) == Some(&stream) {
-                return Vec::new();
-            }
-            tracing::info!(
-                stream = ?stream,
-                quality = ?state.live_quality(&id),
-                eco = state.settings.eco,
-                "live stream chosen"
-            );
-            state.chosen.insert(id.clone(), stream.clone());
-            vec![Effect::SwitchStream(id, stream)]
-        }
-        Msg::SetLiveQuality(id, quality) => {
-            if state.camera(&id).is_none() || state.live_quality(&id) == quality {
-                return Vec::new();
-            }
-            if quality == LiveQuality::Auto {
-                state.settings.live_quality.remove(id.as_str());
-            } else {
-                state
-                    .settings
-                    .live_quality
-                    .insert(id.as_str().to_owned(), quality);
-            }
-            vec![Effect::SaveConfig]
-        }
-        Msg::Retry(id) => vec![Effect::RetryTile(id)],
-        Msg::EphemeralSecret(id, secret) => vec![Effect::SetEphemeral(id, secret)],
         Msg::Ptz(id, cmd) => {
             // A manual move, pointer-aim or preset goto holds this camera's scheduled moves back.
             if matches!(
