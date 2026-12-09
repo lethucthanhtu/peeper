@@ -835,8 +835,10 @@ above) or one of the camera's presets by name.
   camera area is used.
 - **Also set the camera's own area** (off by default, per camera) makes the camera's own
   alerts follow the preset too: after each move to a preset, Peeper writes that preset's area
-  into the camera. Writes are spaced at least 30 seconds apart per camera, wait until the
-  camera has stayed on the preset for a moment, and are skipped while tracking is on. If a
+  into the camera as soon as the camera is seen resting on the preset (or after a moment
+  when its position cannot be read). The same area is not written again within 30 seconds,
+  a camera hopping between presets gets at most 3 writes per 30 seconds, and writes are
+  skipped while tracking is on. If a
   write fails, a notice says **Could not set the camera's area for this preset**.
 
 ## Device sheet

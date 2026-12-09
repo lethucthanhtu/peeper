@@ -4,6 +4,7 @@
 //! ([`config::from_build`]); other builds keep the disabled sync service.
 
 pub mod auth;
+mod callback_page;
 pub mod config;
 pub mod directory;
 pub mod http;

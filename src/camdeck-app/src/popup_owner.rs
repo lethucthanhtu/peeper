@@ -18,10 +18,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, GW_OWNER, GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindow, GetWindowLongPtrW,
-    GetWindowTextW, IsWindow, IsWindowVisible, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_NCDESTROY,
-    WM_STYLECHANGING,
+    EnumThreadWindows, GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindow,
+    GetWindowLongPtrW, GetWindowTextW, HWND_TOP, IsWindow, IsWindowVisible, STYLESTRUCT,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
+    SetWindowPos, WM_NCDESTROY, WM_STYLECHANGING,
 };
 
 /// `WS_EX_APPWINDOW`: forces a top-level window onto the taskbar and into Alt+Tab.
@@ -29,9 +29,19 @@ const WS_EX_APPWINDOW: u32 = 0x0004_0000;
 /// `WS_EX_TOOLWINDOW`: keeps a window out of the taskbar and Alt+Tab.
 const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 
+/// `WS_EX_TOPMOST`: the window is pinned above every non-topmost window.
+const WS_EX_TOPMOST: u32 = 0x0000_0008;
+
 /// The extended window style `ex` with `WS_EX_APPWINDOW` cleared; every other bit is kept.
 pub fn without_appwindow(ex: u32) -> u32 {
     ex & !WS_EX_APPWINDOW
+}
+
+/// Whether a freshly owned popup with extended style `ex` is put directly above its owner.
+/// A topmost popup (the keep-on-top mode) is not: inserting it after the non-topmost owner
+/// would take its topmost state away.
+pub fn should_place_above_owner(ex: u32) -> bool {
+    ex & WS_EX_TOPMOST == 0
 }
 
 /// Whether Alt+Tab lists a window with extended style `ex`: it is unowned or has
@@ -186,6 +196,74 @@ pub fn adopt(popup: isize, main: isize) -> bool {
     owner.is_ok_and(|owner| owner == main)
 }
 
+/// The most windows [`place_above_owner`] walks up the z-order; real desktops have far fewer.
+#[cfg(windows)]
+const MAX_Z_WALK: usize = 4096;
+
+/// Puts the owned `popup` above its owner `main` and above the popups `main` already owns, in
+/// the z-order, without activating it.
+///
+/// Setting the owner does not reorder windows, so a popup that was created while another window
+/// (the main window) was brought forward would stay behind its owner. Stacking it on top of the
+/// owner's run of popups fixes that without raising it over other applications, and the newest
+/// popup is not hidden behind an older one. A popup that is already above its owner is left where
+/// it is: the user may have ordered the popups. Does nothing for a popup that is topmost (see
+/// [`should_place_above_owner`]) or for a stale handle. Returns whether the popup ends up above
+/// its owner.
+#[cfg(windows)]
+pub fn place_above_owner(popup: isize, main: isize) -> bool {
+    if popup == 0 || main == 0 || popup == main {
+        return false;
+    }
+    let (popup, main) = (hwnd_of(popup), hwnd_of(main));
+    // SAFETY: both handles are only read by the call, which tolerates a stale handle (false).
+    if !unsafe { IsWindow(Some(popup)) }.as_bool() || !unsafe { IsWindow(Some(main)) }.as_bool() {
+        return false;
+    }
+    // SAFETY: reads the extended style of the live window `popup`.
+    let ex = unsafe { GetWindowLongPtrW(popup, GWL_EXSTYLE) } as u32;
+    if !should_place_above_owner(ex) {
+        return false;
+    }
+    // SAFETY: reads the z-order neighbour of a live window; a stale one ends the walk.
+    let above = |w: HWND| unsafe { GetWindow(w, GW_HWNDPREV) }.ok();
+    // SAFETY: reads the owner of a live window.
+    let owned = |w: HWND| unsafe { GetWindow(w, GW_OWNER) }.ok() == Some(main);
+    // Walk up from `main`: `top` ends as the highest of the popups stacked right on it.
+    let (mut top, mut run, mut next) = (main, true, above(main));
+    for _ in 0..MAX_Z_WALK {
+        let Some(w) = next else { break };
+        if w == popup {
+            return true;
+        }
+        run = run && owned(w);
+        if run {
+            top = w;
+        }
+        next = above(w);
+    }
+    // `SetWindowPos` puts a window *below* its insert-after window, so the popup goes after the
+    // window directly above `top`. With none, or a topmost one, `top` is the highest
+    // non-topmost window and `HWND_TOP` lands the popup right above it.
+    let after = above(top)
+        // SAFETY: reads the extended style of a live window.
+        .filter(|&w| should_place_above_owner(unsafe { GetWindowLongPtrW(w, GWL_EXSTYLE) } as u32))
+        .unwrap_or(HWND_TOP);
+    // SAFETY: reorders `popup` right above `main` without moving, sizing or activating it.
+    let moved = unsafe {
+        SetWindowPos(
+            popup,
+            Some(after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    };
+    moved.is_ok()
+}
+
 /// Brings the main window forward after a popup closed: restores it if it is minimised,
 /// otherwise makes it the foreground window. Does nothing for a stale handle, or when the
 /// main window is hidden to the tray.
@@ -265,6 +343,14 @@ mod tests {
         ] {
             assert!(!listed_in_alt_tab(ex, owned), "ex {ex:#x} owned {owned}");
         }
+    }
+
+    #[test]
+    fn only_a_non_topmost_popup_is_placed_above_its_owner() {
+        assert!(should_place_above_owner(0));
+        assert!(should_place_above_owner(APP | TOOL | WINDOW_EDGE));
+        assert!(!should_place_above_owner(TOPMOST));
+        assert!(!should_place_above_owner(APP | TOPMOST));
     }
 
     #[test]
