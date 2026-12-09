@@ -32,6 +32,9 @@ pub enum RoundError {
     /// A record could not be sealed.
     #[error(transparent)]
     Record(#[from] RecordError),
+    /// The state file could not be read, or was damaged (and set aside).
+    #[error("the sync state could not be read")]
+    Load(#[source] std::io::Error),
     /// The state file could not be written.
     #[error("the sync state could not be saved")]
     Save(#[source] std::io::Error),
@@ -75,6 +78,7 @@ pub fn start(
     let user_id = user_of(t)?;
     let mut state = file
         .load(&user_id)
+        .map_err(RoundError::Load)?
         .unwrap_or_else(|| SyncState::new(uuid::Uuid::new_v4().to_string()));
     let mut clock = state.clock()?;
     let local = items(cfg);

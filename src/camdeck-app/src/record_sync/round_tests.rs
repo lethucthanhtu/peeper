@@ -64,6 +64,12 @@ impl Device {
         Ok(out)
     }
 
+    fn file_path(&self) -> std::path::PathBuf {
+        self._dir
+            .path()
+            .join(crate::record_sync::state_file::STATE_FILE)
+    }
+
     fn camera(&self, id: &str) -> Option<&CameraConfig> {
         self.cfg.camera.iter().find(|c| c.id.as_str() == id)
     }
@@ -193,7 +199,7 @@ fn a_failed_round_saves_nothing() {
     a.cfg.camera.push(cam("lan:aa", "Front door"));
     mock.offline_next();
     assert!(a.sync(&keyring, NOW).is_err());
-    assert!(a.file.load(MockSupabase::USER).is_none());
+    assert_eq!(a.file.load(MockSupabase::USER).expect("load"), None);
     assert!(mock.records_of(MockSupabase::USER).is_empty());
 }
 
@@ -208,4 +214,30 @@ fn payloads_reach_the_server_sealed() {
             assert!(!env.contains(plain), "{plain} visible to the server");
         }
     }
+}
+
+#[test]
+fn a_damaged_state_file_fails_the_round_instead_of_starting_blank() {
+    let (mock, keyring, mut a, _b) = setup();
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    a.sync(&keyring, NOW).expect("a");
+    let path = a.file_path();
+    std::fs::write(&path, b"{oops").expect("damage");
+
+    let err = a.sync(&keyring, NOW + 1_000).expect_err("damaged state");
+    assert!(matches!(err, RoundError::Load(_)), "{err:?}");
+    let rows = mock.records_of(MockSupabase::USER);
+    assert_eq!(
+        rows.len(),
+        2,
+        "nothing was pushed or re-created from a blank state"
+    );
+    assert!(
+        !path.exists(),
+        "the damaged file is set aside, not overwritten"
+    );
+
+    // The set-aside file is out of the way: the next round starts fresh without deletes.
+    a.sync(&keyring, NOW + 2_000).expect("fresh start");
+    assert!(a.camera("lan:aa").is_some());
 }

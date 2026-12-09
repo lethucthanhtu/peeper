@@ -1,11 +1,12 @@
 //! The per-account record sync state on disk (`record-sync.json` in the data folder).
 //!
 //! The file holds record ids, stamps and digests, never payloads. It names the account it belongs
-//! to; a file of another account (or a damaged one) is not used, so a new sign-in starts fresh
-//! and never infers deletes from someone else's mapping.
+//! to; a file of another account is not used, so a new sign-in starts fresh and never infers
+//! deletes from someone else's mapping. A damaged file is set aside, never silently replaced.
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use camdeck_config::atomic::write_atomic;
 use camdeck_sync::records::SyncState;
@@ -34,12 +35,37 @@ impl StateFile {
         }
     }
 
-    /// The saved state of `user_id`, or `None` when there is none for that account. A damaged
-    /// file is treated as missing: the next round then starts over without inferring deletes.
-    pub fn load(&self, user_id: &str) -> Option<SyncState> {
-        let bytes = std::fs::read(&self.path).ok()?;
-        let disk: OnDisk = serde_json::from_slice(&bytes).ok()?;
-        (disk.user_id == user_id).then_some(disk.state)
+    /// The saved state of `user_id`: `Ok(None)` when there is none for that account (no file, or
+    /// the file of another account), so the next round starts fresh.
+    ///
+    /// Anything else is an error and the caller must not carry on with a blank state, which
+    /// would drop queued edits and tombstones and then overwrite the file. A damaged file is
+    /// moved aside to `record-sync.json.corrupt-<ms>` (kept for inspection) and reported as
+    /// [`io::ErrorKind::InvalidData`]; the next load then finds no file. A read that fails for
+    /// any other reason (locked, no permission) leaves the file alone and reports that error.
+    pub fn load(&self, user_id: &str) -> io::Result<Option<SyncState>> {
+        let bytes = match std::fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        match serde_json::from_slice::<OnDisk>(&bytes) {
+            Ok(disk) => Ok((disk.user_id == user_id).then_some(disk.state)),
+            Err(e) => {
+                self.set_aside()?;
+                Err(io::Error::new(io::ErrorKind::InvalidData, e))
+            }
+        }
+    }
+
+    /// Moves the damaged file to a `.corrupt-<ms>` name next to it.
+    fn set_aside(&self) -> io::Result<()> {
+        let ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let mut name = self.path.clone().into_os_string();
+        name.push(format!(".corrupt-{ms}"));
+        std::fs::rename(&self.path, PathBuf::from(name))
     }
 
     /// Save `state` for `user_id`, replacing the file in one step.
@@ -72,21 +98,59 @@ mod tests {
     fn state_is_kept_per_account_and_can_be_removed() {
         let dir = tempfile::tempdir().expect("dir");
         let file = StateFile::in_home(dir.path());
-        assert!(file.load(ME).is_none());
+        assert_eq!(file.load(ME).expect("load"), None, "no file is fresh");
         let mut s = SyncState::new("00000000-0000-4000-8000-000000000001".to_owned());
         s.last_full_ms = Some(7);
         file.save(ME, &s).expect("save");
-        assert_eq!(file.load(ME), Some(s));
-        assert!(file.load(OTHER).is_none(), "another account starts fresh");
+        assert_eq!(file.load(ME).expect("load"), Some(s));
+        assert_eq!(
+            file.load(OTHER).expect("load"),
+            None,
+            "another account starts fresh"
+        );
         file.delete().expect("delete");
         file.delete().expect("deleting twice is fine");
-        assert!(file.load(ME).is_none());
+        assert_eq!(file.load(ME).expect("load"), None);
+    }
+
+    fn aside(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .expect("dir")
+            .map(|e| e.expect("entry").path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("record-sync.json.corrupt-"))
+            })
+            .collect()
     }
 
     #[test]
-    fn a_damaged_file_counts_as_missing() {
+    fn a_damaged_file_is_set_aside_and_reported() {
         let dir = tempfile::tempdir().expect("dir");
         std::fs::write(dir.path().join(STATE_FILE), b"{oops").expect("write");
-        assert!(StateFile::in_home(dir.path()).load(ME).is_none());
+        let file = StateFile::in_home(dir.path());
+        let err = file
+            .load(ME)
+            .expect_err("a damaged file is not a fresh start");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let kept = aside(dir.path());
+        assert_eq!(kept.len(), 1, "the damaged file is kept for inspection");
+        assert_eq!(std::fs::read(&kept[0]).expect("read"), b"{oops");
+        assert!(!dir.path().join(STATE_FILE).exists());
+        assert_eq!(file.load(ME).expect("load"), None, "the next load is fresh");
+    }
+
+    #[test]
+    fn a_read_error_is_not_a_missing_file() {
+        let dir = tempfile::tempdir().expect("dir");
+        // A directory where the file belongs cannot be read, and is not "not found".
+        std::fs::create_dir(dir.path().join(STATE_FILE)).expect("dir");
+        let file = StateFile::in_home(dir.path());
+        let err = file.load(ME).expect_err("an unreadable file is an error");
+        assert_ne!(err.kind(), io::ErrorKind::NotFound);
+        assert_ne!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(dir.path().join(STATE_FILE).is_dir(), "left alone");
+        assert!(aside(dir.path()).is_empty(), "nothing set aside");
     }
 }

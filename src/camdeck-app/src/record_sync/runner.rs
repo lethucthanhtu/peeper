@@ -167,7 +167,7 @@ fn sync_error(e: RoundError) -> SyncError {
         },
         RoundError::Clock(_) => SyncError::Clock,
         RoundError::Record(_) => SyncError::Refused,
-        RoundError::Save(_) => SyncError::Disk,
+        RoundError::Load(_) | RoundError::Save(_) => SyncError::Disk,
         RoundError::AccountChanged => SyncError::Cancelled,
     }
 }

@@ -206,6 +206,22 @@ fn errors_map_to_what_the_user_can_do() {
 }
 
 #[test]
+fn a_damaged_state_file_is_a_disk_error_once() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let dir = tempfile::tempdir().expect("dir");
+    let r = records(
+        &mock,
+        Arc::new(Fixed(Keyring::generate().expect("keyring"))),
+        &dir,
+    );
+    std::fs::write(dir.path().join("record-sync.json"), b"{oops").expect("damage");
+    assert_eq!(r.pull(&Config::default()).err(), Some(SyncError::Disk));
+    r.pull(&Config::default())
+        .expect("the retry starts fresh, the damaged file is set aside");
+}
+
+#[test]
 fn a_pull_cut_by_a_sign_out_is_refused() {
     let mock = Arc::new(MockSupabase::new());
     mock.set_now_ms(NOW);
