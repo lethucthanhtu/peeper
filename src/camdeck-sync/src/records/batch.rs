@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::keyring::Keyring;
 
-use super::envelope::{Binding, seal_record};
+use super::envelope::{Binding, seal_record, seal_tombstone};
 use super::hlc::Hlc;
 use super::merge::LocalItem;
 use super::state::SyncState;
@@ -24,7 +24,8 @@ pub struct Outgoing {
     pub too_large: usize,
 }
 
-/// Seal every queued version. Tombstones carry no envelope. A queued live record whose item is
+/// Seal every queued version. Tombstones seal the tombstone marker, so a deleted row is only
+/// believed when it carries a valid envelope. A queued live record whose item is
 /// gone is left for the next [`super::merge::detect`] to turn into a tombstone.
 pub fn outgoing(
     state: &SyncState,
@@ -38,8 +39,15 @@ pub fn outgoing(
         .collect();
     let mut out = Outgoing::default();
     for (id, entry) in state.records.iter().filter(|(_, e)| e.dirty) {
-        let envelope = if entry.deleted {
-            None
+        let hlc = Hlc::parse(&entry.hlc)?;
+        let binding = Binding {
+            kind: entry.kind,
+            record_id: id,
+            user_id,
+            hlc: &hlc,
+        };
+        let sealed = if entry.deleted {
+            seal_tombstone(keyring, binding)
         } else {
             let Some(item) = entry
                 .local_id
@@ -48,28 +56,22 @@ pub fn outgoing(
             else {
                 continue;
             };
-            let hlc = Hlc::parse(&entry.hlc)?;
-            let binding = Binding {
-                kind: entry.kind,
-                record_id: id,
-                user_id,
-                hlc: &hlc,
-            };
-            match seal_record(keyring, binding, &item.payload) {
-                Ok(env) => Some(env),
-                Err(RecordError::TooLarge) => {
-                    out.too_large += 1;
-                    continue;
-                }
-                Err(e) => return Err(e),
+            seal_record(keyring, binding, &item.payload)
+        };
+        let envelope = match sealed {
+            Ok(env) => env,
+            Err(RecordError::TooLarge) => {
+                out.too_large += 1;
+                continue;
             }
+            Err(e) => return Err(e),
         };
         out.rows.push(Row {
             record_id: id.clone(),
             kind: entry.kind.as_str().to_owned(),
             hlc: entry.hlc.clone(),
             deleted: entry.deleted,
-            envelope,
+            envelope: Some(envelope),
         });
     }
     Ok(out)
@@ -114,7 +116,7 @@ pub fn mark_pushed(state: &mut SyncState, rows: &[Row]) {
 mod tests {
     use super::*;
     use crate::RecordKind;
-    use crate::records::envelope::{MAX_ENVELOPE_BYTES, open_record};
+    use crate::records::envelope::{MAX_ENVELOPE_BYTES, TOMBSTONE_MARKER, open_record};
     use crate::records::state::Entry;
 
     const W: &str = "00000000-0000-4000-8000-000000000001";
@@ -179,16 +181,22 @@ mod tests {
         assert_eq!(out.too_large, 1);
         let ids: Vec<_> = out.rows.iter().map(|r| r.record_id.as_str()).collect();
         assert_eq!(ids, ["a", "b"]);
-        assert!(out.rows[1].deleted && out.rows[1].envelope.is_none());
+        assert!(out.rows[1].deleted);
         let hlc = Hlc::parse(&stamp(7)).expect("hlc");
-        let binding = Binding {
+        let binding = |record_id| Binding {
             kind: RecordKind::Camera,
-            record_id: "a",
+            record_id,
             user_id: U,
             hlc: &hlc,
         };
         let env = out.rows[0].envelope.as_deref().expect("envelope");
-        assert_eq!(open_record(&keyring, binding, env).expect("open"), b"x");
+        assert_eq!(open_record(&keyring, binding("a"), env).expect("open"), b"x");
+        // A tombstone is sealed too, so the server cannot make one.
+        let env = out.rows[1].envelope.as_deref().expect("tombstone envelope");
+        assert_eq!(
+            open_record(&keyring, binding("b"), env).expect("open"),
+            TOMBSTONE_MARKER
+        );
     }
 
     #[test]

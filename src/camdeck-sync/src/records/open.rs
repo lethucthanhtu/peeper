@@ -4,7 +4,7 @@ use crate::RecordKind;
 use crate::keyring::Keyring;
 
 use super::Row;
-use super::envelope::{Binding, open_record};
+use super::envelope::{Binding, TOMBSTONE_MARKER, open_record};
 use super::hlc::Hlc;
 use super::state::SyncState;
 
@@ -27,7 +27,8 @@ pub struct Opened {
     /// Versions that opened, sorted by record id.
     pub rows: Vec<Pulled>,
     /// Ids of rows of a synced kind that could not be opened (malformed stamp, missing
-    /// envelope, unknown key or version, tampered ciphertext).
+    /// envelope, unknown key or version, tampered ciphertext, a deleted row that is not a sealed
+    /// tombstone).
     pub unreadable: Vec<String>,
     /// Highest well-formed clock stamp among all rows, readable or not.
     pub max_hlc: Option<Hlc>,
@@ -48,25 +49,24 @@ pub fn open_rows(keyring: &Keyring, user_id: &str, rows: &[Row], kinds: &[Record
         if out.max_hlc.as_ref().is_none_or(|m| &hlc > m) {
             out.max_hlc = Some(hlc.clone());
         }
-        let payload = if row.deleted {
-            None
-        } else {
-            let binding = Binding {
-                kind,
-                record_id: &row.record_id,
-                user_id,
-                hlc: &hlc,
-            };
-            match row
-                .envelope
-                .as_deref()
-                .map(|env| open_record(keyring, binding, env))
-            {
-                Some(Ok(payload)) => Some(payload),
-                _ => {
-                    out.unreadable.push(row.record_id.clone());
-                    continue;
-                }
+        let binding = Binding {
+            kind,
+            record_id: &row.record_id,
+            user_id,
+            hlc: &hlc,
+        };
+        let opened = row
+            .envelope
+            .as_deref()
+            .and_then(|env| open_record(keyring, binding, env).ok());
+        // A tombstone counts only when it opens to the marker under its own binding, so the server
+        // cannot delete a record by flipping the flag. A live row never holds the marker.
+        let payload = match opened {
+            Some(plain) if row.deleted && plain == TOMBSTONE_MARKER => None,
+            Some(plain) if !row.deleted && plain != TOMBSTONE_MARKER => Some(plain),
+            _ => {
+                out.unreadable.push(row.record_id.clone());
+                continue;
             }
         };
         out.rows.push(Pulled {
@@ -100,7 +100,7 @@ pub fn wanted(state: &SyncState, listing: &[Row], kinds: &[RecordKind]) -> Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::envelope::seal_record;
+    use crate::records::envelope::{seal_record, seal_tombstone};
     use crate::records::state::Entry;
 
     const W: &str = "00000000-0000-4000-8000-000000000001";
@@ -128,16 +128,63 @@ mod tests {
         }
     }
 
+    fn tomb(keyring: &Keyring, id: &str, ms: u64) -> Row {
+        let hlc = Hlc::parse(&stamp(ms)).expect("hlc");
+        let binding = Binding {
+            kind: RecordKind::Camera,
+            record_id: id,
+            user_id: U,
+            hlc: &hlc,
+        };
+        Row {
+            record_id: id.to_owned(),
+            kind: "camera".to_owned(),
+            hlc: stamp(ms),
+            deleted: true,
+            envelope: Some(seal_tombstone(keyring, binding).expect("seal")),
+        }
+    }
+
+    #[test]
+    fn a_deleted_row_without_a_sealed_tombstone_is_unreadable() {
+        let keyring = Keyring::generate().expect("keyring");
+        let mut bare = tomb(&keyring, "a", 9);
+        bare.envelope = None;
+        let mut live_payload = tomb(&keyring, "b", 9);
+        live_payload.envelope = sealed(&keyring, "b", 9, b"{\"schema\":1}").envelope;
+        let mut junk = tomb(&keyring, "c", 9);
+        junk.envelope = Some(vec![0; 40]);
+        let opened = open_rows(&keyring, U, &[bare, live_payload, junk], KINDS);
+        assert!(opened.rows.is_empty());
+        assert_eq!(opened.unreadable, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_tombstone_replayed_under_another_record_or_stamp_is_unreadable() {
+        let keyring = Keyring::generate().expect("keyring");
+        let mut other_record = tomb(&keyring, "a", 9);
+        other_record.record_id = "b".to_owned();
+        let mut restamped = tomb(&keyring, "c", 9);
+        restamped.hlc = stamp(10);
+        let opened = open_rows(&keyring, U, &[other_record, restamped], KINDS);
+        assert!(opened.rows.is_empty());
+        assert_eq!(opened.unreadable, ["b", "c"]);
+    }
+
+    #[test]
+    fn a_live_row_that_seals_the_tombstone_marker_is_unreadable() {
+        let keyring = Keyring::generate().expect("keyring");
+        let mut row = tomb(&keyring, "a", 9);
+        row.deleted = false;
+        let opened = open_rows(&keyring, U, &[row], KINDS);
+        assert!(opened.rows.is_empty());
+        assert_eq!(opened.unreadable, ["a"]);
+    }
+
     #[test]
     fn opens_live_rows_and_tombstones_and_sorts_them() {
         let keyring = Keyring::generate().expect("keyring");
-        let tomb = Row {
-            record_id: "a".to_owned(),
-            kind: "camera".to_owned(),
-            hlc: stamp(9),
-            deleted: true,
-            envelope: None,
-        };
+        let tomb = tomb(&keyring, "a", 9);
         let opened = open_rows(&keyring, U, &[sealed(&keyring, "b", 3, b"x"), tomb], KINDS);
         assert_eq!(opened.rows.len(), 2);
         assert_eq!(opened.rows[0].record_id, "a");

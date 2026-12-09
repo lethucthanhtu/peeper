@@ -411,3 +411,26 @@ fn offline_edits_merge_on_reconnect_by_newest_stamp() {
     assert_eq!(a.items.get("a").map(String::as_str), Some("from-b"));
     assert_eq!(a.items.get("b").map(String::as_str), Some("new"));
 }
+
+#[test]
+fn a_server_forged_tombstone_deletes_nothing() {
+    let mut rng = Rng(11);
+    let keyring = Keyring::generate().expect("keyring");
+    let mut server = Server::default();
+    let mut a = Device::new(&mut rng);
+    let mut b = Device::new(&mut rng);
+    a.items.insert("a".into(), "1".into());
+    a.sync(&mut server, &keyring, &mut rng, 1_000, true);
+    b.sync(&mut server, &keyring, &mut rng, 2_000, true);
+    // The server flips the flag, drops the envelope and re-stamps the row.
+    let id = server.rows.keys().next().cloned().expect("one record");
+    let mut forged = server.rows[&id].clone();
+    forged.deleted = true;
+    forged.envelope = None;
+    forged.hlc = format!("{:013}-000000-{}", 3_000, rng.uuid());
+    server.put(&[forged]);
+    let round = b.sync(&mut server, &keyring, &mut rng, 4_000, true);
+    assert_eq!(round.changes, 0);
+    assert_eq!(b.items.get("a").map(String::as_str), Some("1"));
+    assert_eq!(b.state.unreadable.len(), 1);
+}

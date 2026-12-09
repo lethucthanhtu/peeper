@@ -9,6 +9,10 @@ use super::hlc::Hlc;
 /// Largest envelope the server stores for one record (256 KiB).
 pub const MAX_ENVELOPE_BYTES: usize = 256 * 1024;
 
+/// Plaintext every tombstone seals. A deleted row only counts when its envelope opens under its own
+/// binding to exactly this, so a server cannot delete a record by flipping the flag.
+pub const TOMBSTONE_MARKER: &[u8] = b"peeper-tombstone/v1";
+
 /// Associated data v2: `"peeper-sync/v2" 0 kind 0 record_id 0 user_id 0 hlc`.
 ///
 /// It binds the ciphertext to its record, its account and its clock stamp, so a server cannot
@@ -55,6 +59,12 @@ pub fn seal_record(
         return Err(RecordError::TooLarge);
     }
     Ok(envelope)
+}
+
+/// Seal the tombstone of the record named by `binding`: the [`TOMBSTONE_MARKER`] under the same key
+/// and associated data a live version would use.
+pub fn seal_tombstone(keyring: &Keyring, binding: Binding<'_>) -> Result<Vec<u8>, RecordError> {
+    seal_record(keyring, binding, TOMBSTONE_MARKER)
 }
 
 /// Open an envelope sealed by [`seal_record`] with the same binding.
@@ -109,6 +119,19 @@ mod tests {
             open_record(&keyring, bind(&h), &env).expect("open"),
             b"{\"schema\":1}"
         );
+    }
+
+    #[test]
+    fn a_tombstone_seals_the_marker_under_the_same_binding() {
+        let keyring = Keyring::generate().expect("keyring");
+        let h = hlc(5);
+        let env = seal_tombstone(&keyring, bind(&h)).expect("seal");
+        assert_eq!(
+            open_record(&keyring, bind(&h), &env).expect("open"),
+            TOMBSTONE_MARKER
+        );
+        let newer = hlc(6);
+        assert!(open_record(&keyring, bind(&newer), &env).is_err());
     }
 
     #[test]

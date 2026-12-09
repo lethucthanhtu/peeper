@@ -92,8 +92,14 @@ flag, the envelope size, the key id in the envelope header, and when calls are m
 see names, hosts, usernames, paths or any setting value.
 
 - The server can withhold, delete or roll back rows (ADR-0051). AAD v2 stops it from forging,
-  moving or re-stamping them. A tombstone has no envelope, so a server can fake a delete; it could
-  already delete the row.
+  moving or re-stamping them. Tombstones are sealed too: a delete seals the fixed marker
+  `peeper-tombstone/v1` under the same key and AAD v2 as a live version, and a pulled deleted row
+  counts only when its envelope opens to exactly that marker under its own kind, record id, user
+  id and HLC. A deleted row with no envelope, a bad one, one replayed under another record or HLC,
+  or a live row that holds the marker is unreadable and changes nothing. So a server can still
+  withhold or roll back rows, but it cannot make a device delete a record by flipping the flag.
+  The server stores the envelope of a deleted row unchanged (`put_records` accepts it), so this
+  needs no migration.
 - A removed device that kept the old keyring can read rows sealed before the rotation (ADR-0051
   known limit). Rows are re-sealed under the current key when next written.
 - The client never logs payloads or decrypted rows, only counts.
@@ -110,5 +116,8 @@ see names, hosts, usernames, paths or any setting value.
 Good: cameras and settings follow the account with no schema change; offline edits survive;
 first sync on a second PC does not duplicate cameras; secrets stay on the device.
 
-Bad: two edits to different fields of one camera keep one (LWW per record). A fake tombstone from
-the server is not detected. Per-camera extras and bridge accounts do not sync yet.
+Bad: two edits to different fields of one camera keep one (LWW per record). Per-camera extras and
+bridge accounts do not sync yet. Migration: tombstones written by an older client carry no
+envelope, so a client with sealed tombstones reads them as unreadable and ignores them. Such a
+delete does not reach the new client until the record is deleted again, and the record counts in
+the unreadable total until then. Update all devices of an account together.

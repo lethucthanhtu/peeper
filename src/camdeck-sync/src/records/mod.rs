@@ -57,6 +57,7 @@ pub struct Row {
     pub hlc: String,
     /// The row is a tombstone.
     pub deleted: bool,
-    /// Sealed payload; `None` for tombstones, and for listings that carry no envelope.
+    /// Sealed payload, or the sealed tombstone marker on a deleted row. `None` only in listings
+    /// that carry no envelope, or on a deleted row from an older client (unreadable here).
     pub envelope: Option<Vec<u8>>,
 }
