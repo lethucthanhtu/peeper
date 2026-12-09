@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.33] - 2026-12-09
+
 ### Added
 - **Shortcut sheet.** Press `?` to see every keyboard shortcut in one sheet (action **Show shortcuts**).
 - **Single-key shortcuts switch** (Settings > Shortcuts, on by default). Shortcuts made of one letter never fire while a text field has the focus; turn the switch off to stop them everywhere.
