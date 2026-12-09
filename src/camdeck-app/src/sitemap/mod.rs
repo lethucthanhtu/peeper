@@ -34,7 +34,7 @@ mod tests;
 pub use analysis::{CameraAnalysis, Look, Sighting};
 pub use edit::{clean_edit, distance_edit};
 pub use grid::{reach_m, regrid};
-pub use layout::build_site;
+pub use layout::{build_all, build_site};
 pub use pairs::{MIN_INLIER_SHARE, inlier_share};
 pub(crate) use update::key_of;
 pub use update::{observe, observe_at, update};
@@ -142,6 +142,9 @@ pub enum SitemapEffect {
     Analyse(CameraKey),
     /// Place the cameras and fill the grid; answers with [`SitemapMsg::Solved`].
     Solve {
+        /// Every camera of the build; one without an analysis keeps its place or goes on the
+        /// unlinked row.
+        cams: Vec<CameraKey>,
         /// What each camera's analysis found.
         analyses: Vec<CameraAnalysis>,
         /// A value the owner just confirmed.

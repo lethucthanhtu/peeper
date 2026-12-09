@@ -45,6 +45,9 @@ pub fn build_site(
     let mut sorted: Vec<&CameraAnalysis> = analyses.iter().collect();
     sorted.sort_by(|a, b| a.cam.cmp(&b.cam));
     sorted.dedup_by(|a, b| a.cam == b.cam);
+    // A camera that was seen anchors the frame; the last origin first, so kept poses still fit.
+    let was_origin = |a: &CameraAnalysis| previous.is_some_and(|p| p.origin.camera == a.cam);
+    sorted.sort_by_key(|a| (!a.measured(), !was_origin(a)));
     sorted.truncate(usize::from(MAX_CAMERAS));
     let origin = Origin {
         camera: sorted.first()?.cam.clone(),
@@ -73,6 +76,55 @@ pub fn build_site(
     };
     if let Some(c) = confirmed {
         apply_confirmed(&mut site, c);
+    }
+    regrid(&mut site);
+    Some(site)
+}
+
+/// The site map with every camera of `cams` in it (spec 9.2), or `None` when `cams` is empty.
+///
+/// A camera with no analysis this time (a night picture, no picture, not enough ground) keeps its
+/// views from `previous`, with the owner's edits. One that never had a place goes on the
+/// unlinked row, drawn Rough, so the owner can drag it.
+pub fn build_all(
+    cams: &[CameraKey],
+    analyses: &[CameraAnalysis],
+    confirmed: Option<&Confirmed>,
+    previous: Option<&SiteFile>,
+    built_at: u64,
+    appearance: bool,
+) -> Option<SiteFile> {
+    let missing: Vec<&CameraKey> = cams
+        .iter()
+        .filter(|c| !analyses.iter().any(|a| a.cam == **c))
+        .collect();
+    let mut all = analyses.to_vec();
+    all.extend(
+        missing
+            .iter()
+            .map(|c| CameraAnalysis::unmeasured((*c).clone())),
+    );
+    let mut site = build_site(&all, confirmed, previous, built_at, appearance)?;
+    let Some(old) = previous else {
+        return Some(site);
+    };
+    let kept: Vec<(ViewKey, CameraPose)> = old
+        .cameras
+        .iter()
+        .filter(|(v, _)| missing.contains(&&v.camera))
+        .map(|(v, p)| (v.clone(), p.clone()))
+        .collect();
+    if kept.is_empty() {
+        return Some(site);
+    }
+    for c in &missing {
+        if kept.iter().any(|(v, _)| v.camera == **c) {
+            site.cameras.retain(|v, _| v.camera != **c);
+        }
+    }
+    site.cameras.extend(kept);
+    if !all.iter().any(CameraAnalysis::measured) {
+        site.origin = old.origin.clone();
     }
     regrid(&mut site);
     Some(site)
@@ -137,3 +189,6 @@ fn set_camera_edit(site: &mut SiteFile, cam: &CameraKey, edit: OwnerEdit) {
         site.set_edit(view, edit);
     }
 }
+
+#[cfg(test)]
+mod tests;

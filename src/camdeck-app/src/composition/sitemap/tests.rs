@@ -12,6 +12,8 @@ use super::store::StoreError;
 use super::*;
 use crate::sitemap::CameraAnalysis;
 
+mod stills;
+
 fn cam(n: u8) -> CameraKey {
     CameraKey(format!("synthetic-cam-{n}"))
 }
@@ -414,6 +416,7 @@ async fn solve_answers_with_the_map_and_save_writes_it() {
     let (r, f) = runner(FakeSource::default(), FakeSite::default());
     let msg = r
         .execute(SitemapEffect::Solve {
+            cams: Vec::new(),
             analyses: vec![
                 CameraAnalysis::unmeasured(cam(0)),
                 CameraAnalysis::unmeasured(cam(1)),
@@ -435,6 +438,7 @@ async fn solve_without_cameras_fails_softly() {
     let (r, _) = runner(FakeSource::default(), FakeSite::default());
     let msg = r
         .execute(SitemapEffect::Solve {
+            cams: Vec::new(),
             analyses: Vec::new(),
             confirmed: None,
             previous: None,

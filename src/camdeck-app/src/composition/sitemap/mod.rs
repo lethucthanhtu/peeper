@@ -2,26 +2,24 @@
 //!
 //! The runner reads pictures the cameras already stream, computes, and reads or writes files under
 //! `<DataDir>/sitemap`. It never sends a command to a camera: the still source only asks a tile
-//! for its snapshot (the device snapshot API or the decoded frame) and never switches a stream.
+//! or, for a camera nobody opened, the device for its snapshot, and never switches a stream.
 //! Everything that touches the outside world sits behind a trait, so the tests use fakes.
 //!
 //! The stills of a build live in a temporary folder and are deleted when the build ends or is
 //! cancelled ([`SitemapEffect::DeleteStills`]); a still that arrives after the delete is dropped,
 //! and leftovers of a crash are removed at startup (`Load`).
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use camdeck_core::traits::BoxFuture;
-use camdeck_media::runner::TileHandle;
 use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::build::Frames;
 
 use super::runtime::{Notifier, Runtime};
-use crate::sitemap::{self, SitemapEffect, SitemapMsg, build_site};
+use crate::sitemap::{SitemapEffect, SitemapMsg, build_all};
 use crate::state::{AppState, Msg};
 
 mod analyse;
@@ -29,39 +27,20 @@ mod lines;
 mod looks;
 mod night;
 mod people;
+mod stills;
 mod store;
 
 #[cfg(test)]
 mod tests;
 
 pub use analyse::{Evidence, ImageEvidence, analyse};
+pub use stills::CameraStills;
 pub use store::{FsSiteStore, FsStillStore, SiteStore, StillStore};
 
 /// Takes one still of a camera.
 pub trait StillSource: Send + Sync {
     /// A JPEG of the camera's current picture, or `None` when it has none.
     fn grab(&self, cam: &CameraKey) -> BoxFuture<'_, Option<Vec<u8>>>;
-}
-
-/// Stills from the running tiles: the device snapshot when the camera has one (usually the main
-/// stream at full resolution), else the decoded frame of the tile.
-pub struct TileStills {
-    handles: HashMap<CameraKey, Arc<TileHandle>>,
-}
-
-impl StillSource for TileStills {
-    fn grab(&self, cam: &CameraKey) -> BoxFuture<'_, Option<Vec<u8>>> {
-        let handle = self.handles.get(cam).cloned();
-        Box::pin(async move {
-            match handle?.snapshot_jpeg().await {
-                Ok(jpeg) => Some(jpeg),
-                Err(e) => {
-                    tracing::warn!(error = %e, "site map: no still from a camera");
-                    None
-                }
-            }
-        })
-    }
 }
 
 /// Counts the cancellations of the stills, so a grab that is still running when its build is
@@ -150,6 +129,7 @@ impl Runner {
             SitemapEffect::GrabStills { cam, n, spacing_s } => self.grab(cam, n, spacing_s).await,
             SitemapEffect::Analyse(cam) => self.analyse(cam).await,
             SitemapEffect::Solve {
+                cams,
                 analyses,
                 confirmed,
                 previous,
@@ -157,7 +137,7 @@ impl Runner {
                 let (now, appearance) = (self.now, self.appearance);
                 let built = blocking(move || {
                     let (confirmed, previous) = (confirmed.as_ref(), previous.as_deref());
-                    build_site(&analyses, confirmed, previous, now(), appearance)
+                    build_all(&cams, &analyses, confirmed, previous, now(), appearance)
                 })
                 .await
                 .flatten();
@@ -268,17 +248,8 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 
 /// Entry from the composition root: runs `effect` in the background and posts the answer.
 pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Notifier) {
-    let handles = state
-        .canonical_cameras()
-        .into_iter()
-        .filter_map(|id| {
-            Some((
-                sitemap::key_of(state, &id),
-                rt.tiles.handles.get(&id)?.clone(),
-            ))
-        })
-        .collect();
-    let mut runner = Runner::new(rt.data_dir().root(), Arc::new(TileStills { handles }));
+    let stills = CameraStills::of(rt, state);
+    let mut runner = Runner::new(rt.data_dir().root(), Arc::new(stills));
     runner.appearance = state.settings.detection.story_appearance;
     rt.handle.spawn(async move {
         if let Some(msg) = runner.execute(effect).await {

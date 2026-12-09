@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use camdeck_sitemap::build::{self, BuildEffect, BuildMsg, BuildState};
+use camdeck_sitemap::build::{self, BuildEffect, BuildMsg, BuildState, Summary};
 use camdeck_sitemap::model::{OwnerEdit, SiteFile};
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::pose_watch::{MoveCause, on_ptz};
@@ -139,15 +139,33 @@ fn to_effects(s: &SitemapState, e: BuildEffect) -> Vec<Effect> {
             wrap([SitemapEffect::GrabStills { cam, n, spacing_s }])
         }
         BuildEffect::Analyse(cam) => wrap([SitemapEffect::Analyse(cam)]),
-        BuildEffect::Solve(confirmed) => wrap([SitemapEffect::Solve {
-            analyses: s.analyses.values().cloned().collect(),
-            confirmed,
-            previous: s.site.clone().map(Box::new),
-        }]),
+        BuildEffect::Solve(confirmed) => {
+            if confirmed.is_none() {
+                log_summary(s.build.summary());
+            }
+            wrap([SitemapEffect::Solve {
+                cams: s.build.cameras().to_vec(),
+                analyses: s.analyses.values().cloned().collect(),
+                confirmed,
+                previous: s.site.clone().map(Box::new),
+            }])
+        }
         BuildEffect::Save => save(s),
         BuildEffect::DeleteStills => wrap([SitemapEffect::DeleteStills]),
         BuildEffect::Ask(_) => Vec::new(),
     }
+}
+
+/// One line per build with counts only: never a camera id, name or address.
+fn log_summary(sum: Summary) {
+    tracing::info!(
+        cameras = sum.total(),
+        placed = sum.placed,
+        night = sum.night,
+        no_picture = sum.no_picture,
+        no_ground = sum.no_ground,
+        "site map: build finished"
+    );
 }
 
 fn solved(s: &mut SitemapState, site: SiteFile) -> Vec<Effect> {
