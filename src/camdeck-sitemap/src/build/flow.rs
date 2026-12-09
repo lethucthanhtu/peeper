@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use super::question::{Answer, pick_question};
 use super::{
-    Build, BuildEffect, BuildMsg, BuildState, Confirmed, Frames, STILL_SPACING_S, STILLS_PER_CAMERA,
+    Build, BuildEffect, BuildMsg, BuildState, Confirmed, Frames, Outcome, STILL_SPACING_S,
+    STILLS_PER_CAMERA,
 };
 use crate::key::CameraKey;
 
@@ -22,13 +23,7 @@ pub fn update(b: &mut Build, m: BuildMsg) -> Vec<BuildEffect> {
 }
 
 fn start(b: &mut Build, cams: Vec<CameraKey>) -> Vec<BuildEffect> {
-    if matches!(
-        b.state,
-        BuildState::Capturing
-            | BuildState::Analysing { .. }
-            | BuildState::Draft
-            | BuildState::Asking(_)
-    ) {
+    if b.is_busy() {
         return Vec::new();
     }
     *b = Build::default();
@@ -37,6 +32,7 @@ fn start(b: &mut Build, cams: Vec<CameraKey>) -> Vec<BuildEffect> {
         return Vec::new();
     }
     b.waiting = cams.iter().cloned().collect();
+    b.cams = cams.clone();
     b.state = BuildState::Capturing;
     cams.into_iter()
         .map(|cam| BuildEffect::GrabStills {
@@ -51,18 +47,22 @@ fn grabbed(b: &mut Build, cam: CameraKey, frames: Frames) -> Vec<BuildEffect> {
     if b.state != BuildState::Capturing || !b.waiting.remove(&cam) {
         return Vec::new();
     }
-    // Night and infrared frames say nothing about the ground plane: skip the camera.
-    if frames == Frames::Day {
-        b.usable.push(cam);
+    // Night and infrared frames say nothing about the ground plane: skip the camera. It still
+    // goes in the site file, at its last place or on the unlinked row.
+    match frames {
+        Frames::Day => b.usable.push(cam),
+        Frames::Night => {
+            b.outcomes.insert(cam, Outcome::Night);
+        }
+        Frames::Unavailable => {
+            b.outcomes.insert(cam, Outcome::NoPicture);
+        }
     }
     if !b.waiting.is_empty() {
         return Vec::new();
     }
     if b.usable.is_empty() {
-        return fail(
-            b,
-            "No camera had a usable daytime picture. Try again in daylight.".to_string(),
-        );
+        return draft(b);
     }
     b.state = BuildState::Analysing {
         done: 0,
@@ -79,18 +79,23 @@ fn analysed(b: &mut Build, cam: &CameraKey, ok: bool) -> Vec<BuildEffect> {
     if !b.pending.remove(cam) {
         return Vec::new();
     }
-    if ok {
-        b.analysed_ok += 1;
-    }
+    let outcome = if ok {
+        Outcome::Placed
+    } else {
+        Outcome::NoGround
+    };
+    b.outcomes.insert(cam.clone(), outcome);
     let done = done + 1;
     if done < of {
         b.state = BuildState::Analysing { done, of };
         return Vec::new();
     }
-    if b.analysed_ok == 0 {
-        return fail(b, "No camera showed enough ground to place.".to_string());
-    }
-    // Every picture is analysed: the stills are no longer needed.
+    draft(b)
+}
+
+/// Every camera is looked at: place them all, even when none was measured, so each one is in
+/// the site file. The stills are no longer needed.
+fn draft(b: &mut Build) -> Vec<BuildEffect> {
     b.state = BuildState::Draft;
     vec![BuildEffect::Solve(None), BuildEffect::DeleteStills]
 }
@@ -139,6 +144,8 @@ fn answered(b: &mut Build, a: Answer) -> Vec<BuildEffect> {
 fn cancel(b: &mut Build) -> Vec<BuildEffect> {
     b.state = match b.state {
         BuildState::Capturing | BuildState::Analysing { .. } | BuildState::Draft => {
+            // A stopped build placed nothing: its partial counts would mislead.
+            b.outcomes.clear();
             BuildState::Idle
         }
         // The draft is already saved: closing the card keeps it, as a skip does.
@@ -151,5 +158,6 @@ fn cancel(b: &mut Build) -> Vec<BuildEffect> {
 
 fn fail(b: &mut Build, why: String) -> Vec<BuildEffect> {
     b.state = BuildState::Failed(why);
+    b.outcomes.clear();
     vec![BuildEffect::DeleteStills]
 }

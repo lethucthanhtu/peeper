@@ -1788,5 +1788,15 @@ pub fn lookup(key: Key) -> &'static str {
             "Không đọc được bản đồ đã lưu nên giữ nguyên tệp đó và không dựng bản đồ mới."
         }
         Key::SmStoriesTitle => "Theo dõi đang diễn ra",
+        Key::SmResultPlaced => "Đã đặt {n}/{total} camera.",
+        Key::SmResultPlacedOne => "Đã đặt {n}/1 camera.",
+        Key::SmResultNight => "{n} camera có ảnh ban đêm",
+        Key::SmResultNoPicture => "{n} camera không gửi được ảnh",
+        Key::SmResultNoGround => "{n} camera không thấy đủ mặt đất",
+        Key::SmOpenOnce => {
+            "Camera không gửi được ảnh có thể cần được mở một lần trong Peeper trước. Hãy mở camera đó rồi dựng lại."
+        }
+        Key::SmRetryDaylight => "Thử lại khi trời sáng",
+        Key::SmRetryWaiting => "Bản đồ sẽ dựng lại lúc {hour}:00.",
     }
 }

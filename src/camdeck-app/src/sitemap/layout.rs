@@ -1,6 +1,6 @@
 //! Assembling the site file from the per-camera analyses (spec 9.2 and 9.3).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camdeck_geo::Estimate;
 use camdeck_geo::grid::MAX_CAMERAS;
@@ -45,6 +45,9 @@ pub fn build_site(
     let mut sorted: Vec<&CameraAnalysis> = analyses.iter().collect();
     sorted.sort_by(|a, b| a.cam.cmp(&b.cam));
     sorted.dedup_by(|a, b| a.cam == b.cam);
+    // A camera that was seen anchors the frame; the last origin first, so kept poses still fit.
+    let was_origin = |a: &CameraAnalysis| previous.is_some_and(|p| p.origin.camera == a.cam);
+    sorted.sort_by_key(|a| (!a.measured(), !was_origin(a)));
     sorted.truncate(usize::from(MAX_CAMERAS));
     let origin = Origin {
         camera: sorted.first()?.cam.clone(),
@@ -74,6 +77,51 @@ pub fn build_site(
     if let Some(c) = confirmed {
         apply_confirmed(&mut site, c);
     }
+    regrid(&mut site);
+    Some(site)
+}
+
+/// The site map with every camera of `cams` in it (spec 9.2), or `None` when `cams` is empty.
+///
+/// A camera with no analysis this time (a night picture, no picture, not enough ground) keeps its
+/// views from `previous`, with the owner's edits, as long as the origin is the same camera (else
+/// the old places are in another frame). One with no place to keep goes on the unlinked row,
+/// drawn Rough, so the owner can drag it; the owner's edits still apply there.
+pub fn build_all(
+    cams: &[CameraKey],
+    analyses: &[CameraAnalysis],
+    confirmed: Option<&Confirmed>,
+    previous: Option<&SiteFile>,
+    built_at: u64,
+    appearance: bool,
+) -> Option<SiteFile> {
+    let missing: Vec<&CameraKey> = cams
+        .iter()
+        .filter(|c| !analyses.iter().any(|a| a.cam == **c))
+        .collect();
+    let mut all = analyses.to_vec();
+    all.extend(
+        missing
+            .iter()
+            .map(|c| CameraAnalysis::unmeasured((*c).clone())),
+    );
+    let mut site = build_site(&all, confirmed, previous, built_at, appearance)?;
+    // Old places only fit when the frame is the same: the old origin is again camera 0.
+    let Some(old) = previous.filter(|old| old.origin == site.origin) else {
+        return Some(site);
+    };
+    let kept: BTreeMap<&ViewKey, &CameraPose> = old
+        .cameras
+        .iter()
+        .filter(|(v, _)| missing.contains(&&v.camera))
+        .collect();
+    if kept.is_empty() {
+        return Some(site);
+    }
+    let kept_cams: BTreeSet<&CameraKey> = kept.keys().map(|v| &v.camera).collect();
+    site.cameras.retain(|v, _| !kept_cams.contains(&v.camera));
+    site.cameras
+        .extend(kept.into_iter().map(|(v, p)| (v.clone(), p.clone())));
     regrid(&mut site);
     Some(site)
 }
@@ -137,3 +185,6 @@ fn set_camera_edit(site: &mut SiteFile, cam: &CameraKey, edit: OwnerEdit) {
         site.set_edit(view, edit);
     }
 }
+
+#[cfg(test)]
+mod tests;

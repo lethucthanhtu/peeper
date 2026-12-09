@@ -1,8 +1,9 @@
 //! The sub-reducer of the site map and the PTZ observer.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
-use camdeck_sitemap::build::{self, BuildEffect, BuildMsg, BuildState};
+use camdeck_sitemap::build::{self, BuildEffect, BuildMsg, BuildState, Summary};
 use camdeck_sitemap::model::{OwnerEdit, SiteFile};
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::pose_watch::{MoveCause, on_ptz};
@@ -46,6 +47,30 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
         }
         SitemapMsg::StartBuild => start(state),
         SitemapMsg::CancelBuild => forward(&mut state.sitemap, BuildMsg::Cancel),
+        SitemapMsg::RetryInDaylight => {
+            if state.sitemap.read_only || state.sitemap.retry.waiting {
+                return Vec::new();
+            }
+            wait_for_daylight(&mut state.sitemap)
+        }
+        SitemapMsg::CancelRetry => {
+            state.sitemap.retry.waiting = false;
+            Vec::new()
+        }
+        SitemapMsg::RetryLost(ticket) => {
+            state.sitemap.retry.take(ticket);
+            Vec::new()
+        }
+        SitemapMsg::DaylightDue(ticket) => {
+            if !state.sitemap.retry.take(ticket) {
+                Vec::new()
+            } else if state.sitemap.build.is_busy() && !state.sitemap.read_only {
+                // A build or an open question is still there: try the next morning instead.
+                wait_for_daylight(&mut state.sitemap)
+            } else {
+                start(state)
+            }
+        }
         SitemapMsg::Answer(a) => forward(&mut state.sitemap, BuildMsg::Answered(a)),
         SitemapMsg::Grabbed { cam, frames } => {
             forward(&mut state.sitemap, BuildMsg::Grabbed { cam, frames })
@@ -84,6 +109,11 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
     }
 }
 
+fn wait_for_daylight(s: &mut SitemapState) -> Vec<Effect> {
+    let ticket = s.retry.arm();
+    wrap([SitemapEffect::WakeInDaylight { ticket }])
+}
+
 /// The site, unless there is none or it came from a newer version (shown, never written).
 fn writable(s: &mut SitemapState) -> Option<&mut SiteFile> {
     if s.read_only { None } else { s.site.as_mut() }
@@ -97,9 +127,10 @@ fn save(s: &SitemapState) -> Vec<Effect> {
 }
 
 fn start(state: &mut AppState) -> Vec<Effect> {
-    if state.sitemap.read_only {
+    if state.sitemap.read_only || state.sitemap.build.is_busy() {
         return Vec::new();
     }
+    state.sitemap.retry.waiting = false;
     let cams: Vec<CameraKey> = state
         .canonical_cameras()
         .iter()
@@ -139,15 +170,33 @@ fn to_effects(s: &SitemapState, e: BuildEffect) -> Vec<Effect> {
             wrap([SitemapEffect::GrabStills { cam, n, spacing_s }])
         }
         BuildEffect::Analyse(cam) => wrap([SitemapEffect::Analyse(cam)]),
-        BuildEffect::Solve(confirmed) => wrap([SitemapEffect::Solve {
-            analyses: s.analyses.values().cloned().collect(),
-            confirmed,
-            previous: s.site.clone().map(Box::new),
-        }]),
+        BuildEffect::Solve(confirmed) => {
+            if confirmed.is_none() {
+                log_summary(s.build.summary());
+            }
+            wrap([SitemapEffect::Solve {
+                cams: s.build.cameras().to_vec(),
+                analyses: s.analyses.values().cloned().collect(),
+                confirmed,
+                previous: s.site.clone().map(Box::new),
+            }])
+        }
         BuildEffect::Save => save(s),
         BuildEffect::DeleteStills => wrap([SitemapEffect::DeleteStills]),
         BuildEffect::Ask(_) => Vec::new(),
     }
+}
+
+/// One line per build with counts only: never a camera id, name or address.
+fn log_summary(sum: Summary) {
+    tracing::info!(
+        cameras = sum.total(),
+        placed = sum.placed,
+        night = sum.night,
+        no_picture = sum.no_picture,
+        no_ground = sum.no_ground,
+        "site map: build finished"
+    );
 }
 
 fn solved(s: &mut SitemapState, site: SiteFile) -> Vec<Effect> {
@@ -160,24 +209,32 @@ fn solved(s: &mut SitemapState, site: SiteFile) -> Vec<Effect> {
     forward(s, BuildMsg::Solved(inputs))
 }
 
-/// A freshly solved map was built from what the cameras show now: every view is where it says,
-/// even one that moved before the build started.
+/// A freshly solved map was built from what the cameras show now: every view of a camera looked
+/// at in this build is where it says, even one that moved before the build started. A camera
+/// with no picture this time kept its old place, so a recorded move still stands.
 fn mark_known(s: &mut SitemapState, site: &SiteFile) {
-    for (view, pose) in &site.cameras {
-        s.poses.insert(view.clone(), known(view, pose));
-    }
+    let looked_at = &s.analyses;
+    place(&mut s.poses, site, |cam| looked_at.contains_key(cam));
 }
 
 /// A map loaded from disk may be older than a move made since: a view with a recorded move keeps
 /// its Settling/Unknown state, the rest are where the map says.
 fn keep_moved(s: &mut SitemapState, site: &SiteFile) {
+    place(&mut s.poses, site, |_| false);
+}
+
+/// Marks the views of `site` known, except moved ones of cameras that are not `fresh`.
+fn place(
+    poses: &mut BTreeMap<ViewKey, PoseState>,
+    site: &SiteFile,
+    fresh: impl Fn(&CameraKey) -> bool,
+) {
     for (view, pose) in &site.cameras {
-        let moved = s
-            .poses
+        let moved = poses
             .get(view)
             .is_some_and(|p| !matches!(p, PoseState::Known { .. }));
-        if !moved {
-            s.poses.insert(view.clone(), known(view, pose));
+        if fresh(&view.camera) || !moved {
+            poses.insert(view.clone(), known(view, pose));
         }
     }
 }

@@ -88,6 +88,11 @@ impl CameraAnalysis {
         }
     }
 
+    /// True when a picture of the camera was decoded, so the analysis says where it looks.
+    pub fn measured(&self) -> bool {
+        self.size != (0, 0)
+    }
+
     /// The camera as a pinhole model, or `None` when the picture size is unknown or a value is
     /// not usable.
     pub fn pinhole(&self) -> Option<PinholeCamera> {

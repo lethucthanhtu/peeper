@@ -1812,5 +1812,15 @@ pub fn lookup(key: Key) -> &'static str {
             "The saved site map could not be read, so it is left as it is and no new map is built."
         }
         Key::SmStoriesTitle => "Live stories",
+        Key::SmResultPlaced => "Placed {n} of {total} cameras.",
+        Key::SmResultPlacedOne => "Placed {n} of 1 camera.",
+        Key::SmResultNight => "{n} had night pictures",
+        Key::SmResultNoPicture => "{n} gave no picture",
+        Key::SmResultNoGround => "{n} did not show enough ground",
+        Key::SmOpenOnce => {
+            "A camera that gave no picture may need to be opened once in Peeper first. Open it, then build again."
+        }
+        Key::SmRetryDaylight => "Try again in daylight",
+        Key::SmRetryWaiting => "The map will build again at {hour}:00.",
     }
 }

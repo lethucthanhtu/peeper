@@ -27,6 +27,7 @@ use crate::story::site::Site;
 use crate::ui::theme;
 
 mod heading;
+mod result;
 
 const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];
 

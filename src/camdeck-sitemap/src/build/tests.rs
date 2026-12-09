@@ -2,6 +2,8 @@ use camdeck_geo::{Estimate, Method, Source};
 
 use super::*;
 
+mod outcome;
+
 fn cam(n: &str) -> CameraKey {
     CameraKey(n.to_string())
 }
@@ -154,30 +156,13 @@ fn build_skips_night_frames() {
 }
 
 #[test]
-fn only_night_frames_fail_the_build_and_delete_stills() {
-    let mut b = Build::default();
-    start(&mut b, &["a"]);
-    let fx = grabbed(&mut b, "a", Frames::Night);
-
-    assert!(matches!(b.state(), BuildState::Failed(_)));
-    assert_eq!(fx, vec![BuildEffect::DeleteStills]);
-}
-
-#[test]
-fn failed_analysis_is_skipped_but_all_failed_fails() {
+fn failed_analysis_is_skipped() {
     let mut b = Build::default();
     run_partial(&mut b);
     assert!(analysed(&mut b, "a", false).is_empty());
     let fx = analysed(&mut b, "b", true);
     assert_eq!(*b.state(), BuildState::Draft);
     assert!(fx.contains(&BuildEffect::Solve(None)));
-
-    let mut b = Build::default();
-    run_partial(&mut b);
-    analysed(&mut b, "a", false);
-    let fx = analysed(&mut b, "b", false);
-    assert!(matches!(b.state(), BuildState::Failed(_)));
-    assert_eq!(fx, vec![BuildEffect::DeleteStills]);
 }
 
 fn run_partial(b: &mut Build) {
