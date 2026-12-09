@@ -46,7 +46,7 @@ fn appearance_pairs_people_in_a_crowd() {
 }
 
 #[test]
-fn two_look_alikes_are_not_paired() {
+fn two_similar_looks_are_not_paired() {
     let red = solid(200, 20, 20);
     assert!(pair_seen(&[Some(&red), Some(&red)], &[Some(&red)], true).is_empty());
 }
