@@ -49,6 +49,7 @@ pub mod theme;
 pub mod tile;
 pub mod titlebar;
 pub mod toast;
+pub mod toast_action;
 pub mod update_dialog;
 pub mod zoom;
 
@@ -1236,8 +1237,9 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
             )
         })
         .collect();
-    let gone = host.show(ctx, &banners);
-    let mut indexes: Vec<usize> = gone
+    let events = host.show(ctx, &banners);
+    let mut indexes: Vec<usize> = events
+        .gone_banners
         .iter()
         .filter_map(|t| {
             state
@@ -1249,7 +1251,9 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
     // Highest first, so each removal leaves the lower indexes valid.
     indexes.sort_unstable_by(|a, b| b.cmp(a));
     indexes.dedup();
-    indexes.into_iter().map(Msg::DismissBanner).collect()
+    let dismissed = indexes.into_iter().map(Msg::DismissBanner);
+    let pressed = events.actions.into_iter().flat_map(toast_action::handle);
+    dismissed.chain(pressed).collect()
 }
 
 /// `true` for an info banner that asks the user to act: "update available" and "update ready to

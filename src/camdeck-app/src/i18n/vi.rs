@@ -1496,3 +1496,10 @@ pub fn lookup(key: Key) -> &'static str {
         // --- lane 2: detection, talk and map ---
     }
 }
+        Key::ImportSkipNoSerial => "Danh sách Studio không có số sê-ri nên không ghép được với camera trong mạng.",
+        Key::ImportSkipNoAddress => "Chưa có địa chỉ: không thấy trong mạng và bạn chưa nhập.",
+        Key::ImportSkipDuplicate => "Trùng số sê-ri với một camera khác trong danh sách.",
+        Key::ImportSummaryAdded => "Đã thêm {added}",
+        Key::ImportSummaryAddedSkipped => "Đã thêm {added}, bỏ qua {skipped}",
+        Key::ImportSummarySkippedHeading => "Camera bị bỏ qua",
+        Key::ImportSummaryNeedPassword => "Camera đã nhập vẫn cần mật khẩu. Mở cài đặt của camera để nhập một lần; bạn có thể dùng lại cho các camera đã nhập còn lại.",

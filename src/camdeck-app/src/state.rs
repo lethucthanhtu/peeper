@@ -519,6 +519,8 @@ pub enum Msg {
     /// group dialog.
     SetCameraGroup(DeviceId, String),
     ImportCameras(Vec<CameraConfig>, ImportDone),
+    /// Skip on the import dialog: remembers it so the offer does not come back.
+    SkipImport(ImportDone),
     SetGrid(Grid),
     AssignTile {
         page: usize,
@@ -2739,6 +2741,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::AssignTile { page, slot, device } => {
             let n = state.layout.grid.tiles();
+        Msg::SkipImport(done) => vec![Effect::WriteImportDone(done)],
             if slot >= n || page > state.layout.pages.len() {
                 return Vec::new();
             }

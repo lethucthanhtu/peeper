@@ -1373,6 +1373,13 @@ define_keys! {
 
 /// Looks up `key` in a specific language.
 pub fn tr(lang: Lang, key: Key) -> &'static str {
+    ImportSkipNoSerial,
+    ImportSkipNoAddress,
+    ImportSkipDuplicate,
+    ImportSummaryAdded,
+    ImportSummaryAddedSkipped,
+    ImportSummarySkippedHeading,
+    ImportSummaryNeedPassword,
     match lang {
         Lang::Vi => vi::lookup(key),
         Lang::En => en::lookup(key),
@@ -3480,6 +3487,18 @@ pub fn import_action_count(count: usize) -> String {
         "{count}",
         &count.to_string(),
     )
+}
+
+/// "{added} added" or "{added} added, {skipped} skipped" for the end of an import.
+pub fn import_summary_title(added: usize, skipped: usize) -> String {
+    let key = if skipped == 0 {
+        Key::ImportSummaryAdded
+    } else {
+        Key::ImportSummaryAddedSkipped
+    };
+    tr(current(), key)
+        .replace("{added}", &added.to_string())
+        .replace("{skipped}", &skipped.to_string())
 }
 
 /// Name of the egui font family that carries the 600 weight (Segoe UI Semibold).

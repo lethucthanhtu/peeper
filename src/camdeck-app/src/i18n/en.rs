@@ -1518,3 +1518,10 @@ pub fn lookup(key: Key) -> &'static str {
         // --- lane 2: detection, talk and map ---
     }
 }
+        Key::ImportSkipNoSerial => "No serial number in the Studio list, so it cannot be matched to a camera on your network.",
+        Key::ImportSkipNoAddress => "No address: not found on your network and none typed.",
+        Key::ImportSkipDuplicate => "Same serial number as another camera in the list.",
+        Key::ImportSummaryAdded => "{added} added",
+        Key::ImportSummaryAddedSkipped => "{added} added, {skipped} skipped",
+        Key::ImportSummarySkippedHeading => "Skipped cameras",
+        Key::ImportSummaryNeedPassword => "Imported cameras still need their password. Open a camera's settings to enter it once; you can reuse it for the other imported cameras.",
