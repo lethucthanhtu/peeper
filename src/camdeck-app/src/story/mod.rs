@@ -16,6 +16,7 @@ pub mod tap;
 mod hists;
 mod hub;
 pub use hub::Hub;
+pub(crate) use hub::preset_slot;
 pub mod site;
 
 pub use tap::Feed;

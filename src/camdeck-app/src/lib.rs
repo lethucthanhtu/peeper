@@ -50,6 +50,7 @@ pub mod quick;
 pub mod record_sync;
 #[allow(unsafe_code)]
 pub mod single_instance;
+pub mod sitemap;
 #[allow(unsafe_code)]
 pub mod snap_layouts;
 pub mod state;

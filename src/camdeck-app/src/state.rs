@@ -972,6 +972,8 @@ pub enum Msg {
     /// Opens a camera from the 2D sketch map: closes the map, places the camera if unplaced,
     /// switches to its page, and focuses it in fullscreen view.
     OpenCameraFromMap(DeviceId),
+    /// The spatial site map (ADR-0064).
+    Sitemap(crate::sitemap::SitemapMsg),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1198,6 +1200,8 @@ pub enum Effect {
     /// Opens an event the way a click on its notification card does (playback at its time,
     /// else its picture, else the camera). Resolved in composition, which knows capabilities.
     OpenEvent(DeviceId, AlarmId),
+    /// Work of the spatial site map (ADR-0064); none of it moves a camera.
+    Sitemap(crate::sitemap::SitemapEffect),
 }
 
 /// Where the update check stands.
@@ -1328,6 +1332,8 @@ pub struct AppState {
     pub window_away: bool,
     /// When the app started. Alarms older than this go to the centre without a toast.
     pub started_at: std::time::SystemTime,
+    /// The spatial site map (ADR-0064).
+    pub sitemap: crate::sitemap::SitemapState,
 }
 
 /// Most decoded preview pixels kept in memory across all cameras (8 MiB, about 35 pictures).
@@ -1463,6 +1469,7 @@ impl AppState {
             day_events: Default::default(),
             window_away: false,
             started_at: std::time::SystemTime::now(),
+            sitemap: Default::default(),
         };
         s.normalize_layout();
         if let Some((page, slot)) = s.layout.fullscreen
@@ -4942,6 +4949,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.settings.map_cameras.clear();
             vec![Effect::SaveConfig]
         }
+        Msg::Sitemap(m) => crate::sitemap::update(state, m),
         Msg::OpenCameraFromMap(id) => {
             if state.camera(&id).is_none() {
                 return Vec::new();

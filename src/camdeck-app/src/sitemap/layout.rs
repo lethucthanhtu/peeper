@@ -1,0 +1,123 @@
+//! Assembling the site file from the per-camera analyses (spec 9.2 and 9.3).
+
+use std::collections::BTreeMap;
+
+use camdeck_geo::Estimate;
+use camdeck_geo::grid::MAX_CAMERAS;
+use camdeck_geo::solve::{Placement, solve_poses};
+use camdeck_sitemap::build::Confirmed;
+use camdeck_sitemap::build::Question;
+use camdeck_sitemap::model::{Origin, OwnerEdit, SiteFile};
+use camdeck_sitemap::pose::CameraPose;
+use camdeck_sitemap::{View, ViewKey};
+
+use super::analysis::CameraAnalysis;
+use super::default_estimate;
+use super::edit::{clean_edit, distance_edit, views_of};
+use super::grid::{draw, regrid};
+
+/// Spacing of cameras that no evidence links to camera 0, metres. They sit on a row beside it
+/// and are drawn Rough until a link is found or the owner sets a distance.
+const UNLINKED_SPACING_M: f32 = 6.0;
+/// How far off the position of an unlinked camera may be, metres (one sigma).
+const UNLINKED_SIGMA_M: f32 = 6.0;
+/// How far off the overall scale may be, relative (one sigma).
+const SCALE_SIGMA: f32 = 0.5;
+
+/// The site map for `analyses`, or `None` when there is no camera to place.
+///
+/// Cameras are ordered by key so a rebuild keeps the same bit per camera. Pair links are not
+/// available yet (see `composition::sitemap`), so `solve_poses` places camera 0 at the origin
+/// and the others go on a row beside it. `previous` carries the owner's edits and the names of
+/// blind spots over; `confirmed` (an answer to the question card) is recorded as an owner edit.
+pub fn build_site(
+    analyses: &[CameraAnalysis],
+    confirmed: Option<&Confirmed>,
+    previous: Option<&SiteFile>,
+    built_at: u64,
+) -> Option<SiteFile> {
+    let mut sorted: Vec<&CameraAnalysis> = analyses.iter().collect();
+    sorted.sort_by(|a, b| a.cam.cmp(&b.cam));
+    sorted.dedup_by(|a, b| a.cam == b.cam);
+    sorted.truncate(usize::from(MAX_CAMERAS));
+    let origin = Origin {
+        camera: sorted.first()?.cam.clone(),
+    };
+    let placements = solve_poses(sorted.len(), &[]);
+    let cameras: BTreeMap<ViewKey, CameraPose> = sorted
+        .iter()
+        .zip(placements)
+        .enumerate()
+        .map(|(i, (a, placement))| {
+            let view = ViewKey {
+                camera: a.cam.clone(),
+                view: View::Home,
+            };
+            (view, pose_of(a, placement, i))
+        })
+        .collect();
+    let (grid, spots) = draw(&cameras);
+    let scale = default_estimate(1.0, SCALE_SIGMA);
+    let fresh = SiteFile::new(origin, cameras, grid, spots, scale, built_at);
+    let mut site = match previous {
+        Some(old) => old.rebuilt(fresh),
+        None => fresh,
+    };
+    if let Some(c) = confirmed {
+        apply_confirmed(&mut site, c);
+    }
+    regrid(&mut site);
+    Some(site)
+}
+
+/// One camera's pose from its analysis and where the solver put it.
+fn pose_of(a: &CameraAnalysis, placement: Option<Placement>, index: usize) -> CameraPose {
+    let (xy, yaw_deg) = match placement {
+        Some(p) => (
+            p.position,
+            Estimate {
+                value: p.yaw.to_degrees(),
+                cov: p.yaw_var * (180.0 / std::f32::consts::PI).powi(2),
+                source: p.position.source,
+            },
+        ),
+        None => {
+            let var = UNLINKED_SIGMA_M * UNLINKED_SIGMA_M;
+            (
+                Estimate {
+                    value: [UNLINKED_SPACING_M * index as f32, 0.0],
+                    cov: [[var, 0.0], [0.0, var]],
+                    source: camdeck_geo::Source::Default,
+                },
+                default_estimate(0.0, 45.0),
+            )
+        }
+    };
+    CameraPose {
+        xy,
+        height_m: a.height_m,
+        yaw_deg,
+        tilt_deg: a.tilt_deg,
+        hfov_deg: a.hfov_deg,
+        distortion: [0.0; 2],
+    }
+}
+
+/// Records the owner's answer as an edit, so it survives every later rebuild.
+fn apply_confirmed(site: &mut SiteFile, c: &Confirmed) {
+    match &c.question {
+        Question::CameraHeight { cam, .. } => {
+            let Some(edit) = clean_edit(OwnerEdit::CameraHeight(c.value_m)) else {
+                return;
+            };
+            for view in views_of(site, cam) {
+                site.set_edit(view, edit);
+            }
+        }
+        Question::KnownDistance { a, b, .. } => {
+            if let Some((view, edit)) = distance_edit(site, a, b, c.value_m) {
+                site.set_edit(view, edit);
+            }
+        }
+    }
+}

@@ -31,6 +31,7 @@ path = "src/main.rs"
 camdeck-bridge = { workspace = true, features = ["host"] }
 camdeck-config.workspace = true
 camdeck-core.workspace = true
+camdeck-geo.workspace = true
 camdeck-lan.workspace = true
 camdeck-media.workspace = true
 camdeck-mcp-proto.workspace = true

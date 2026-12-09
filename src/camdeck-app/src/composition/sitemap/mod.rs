@@ -1,0 +1,229 @@
+//! Runs the [`SitemapEffect`]s of the site map (ADR-0064, spec 8).
+//!
+//! The runner reads pictures the cameras already stream, computes, and reads or writes files under
+//! `<DataDir>/sitemap`. It never sends a command to a camera: the still source only asks a tile
+//! for its snapshot (the device snapshot API or the decoded frame) and never switches a stream.
+//! Everything that touches the outside world sits behind a trait, so the tests use fakes.
+//!
+//! The stills of a build live in a temporary folder and are deleted when the build ends or is
+//! cancelled ([`SitemapEffect::DeleteStills`]); a still that arrives after the delete is dropped,
+//! and leftovers of a crash are removed at startup (`Load`).
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use camdeck_core::traits::BoxFuture;
+use camdeck_media::runner::TileHandle;
+use camdeck_sitemap::CameraKey;
+use camdeck_sitemap::build::Frames;
+
+use super::runtime::{Notifier, Runtime};
+use crate::sitemap::{self, SitemapEffect, SitemapMsg, build_site};
+use crate::state::{AppState, Msg};
+
+mod analyse;
+mod night;
+mod store;
+
+#[cfg(test)]
+mod tests;
+
+pub use analyse::{Evidence, NoEvidence, analyse};
+pub use store::{FsSiteStore, FsStillStore, SiteStore, StillStore};
+
+/// Takes one still of a camera.
+pub trait StillSource: Send + Sync {
+    /// A JPEG of the camera's current picture, or `None` when it has none.
+    fn grab(&self, cam: &CameraKey) -> BoxFuture<'_, Option<Vec<u8>>>;
+}
+
+/// Stills from the running tiles: the device snapshot when the camera has one (usually the main
+/// stream at full resolution), else the decoded frame of the tile.
+pub struct TileStills {
+    handles: HashMap<CameraKey, Arc<TileHandle>>,
+}
+
+impl StillSource for TileStills {
+    fn grab(&self, cam: &CameraKey) -> BoxFuture<'_, Option<Vec<u8>>> {
+        let handle = self.handles.get(cam).cloned();
+        Box::pin(async move {
+            match handle?.snapshot_jpeg().await {
+                Ok(jpeg) => Some(jpeg),
+                Err(e) => {
+                    tracing::warn!(error = %e, "site map: no still from a camera");
+                    None
+                }
+            }
+        })
+    }
+}
+
+/// Counts the cancellations of the stills, so a grab that is still running when its build is
+/// cancelled can tell and drops what it took. The lock also orders a late `put` against `clear`.
+type Generation = Arc<Mutex<u64>>;
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The one counter of the process, shared by every effect the app runs.
+fn shared_generation() -> Generation {
+    static GENERATION: OnceLock<Generation> = OnceLock::new();
+    GENERATION.get_or_init(Generation::default).clone()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Executes site map effects against its collaborators.
+pub struct Runner {
+    source: Arc<dyn StillSource>,
+    site: Arc<dyn SiteStore>,
+    stills: Arc<dyn StillStore>,
+    evidence: Arc<dyn Evidence>,
+    generation: Generation,
+    /// One second of waiting between two stills; zero in tests.
+    second: Duration,
+    now: fn() -> u64,
+}
+
+impl Runner {
+    /// The production runner: files under `data_root`, stills from `source`.
+    pub fn new(data_root: &Path, source: Arc<dyn StillSource>) -> Self {
+        Self {
+            source,
+            site: Arc::new(FsSiteStore::new(data_root)),
+            stills: Arc::new(FsStillStore::new(data_root)),
+            evidence: Arc::new(NoEvidence),
+            generation: shared_generation(),
+            second: Duration::from_secs(1),
+            now: unix_now,
+        }
+    }
+
+    /// Runs one effect and returns the message to send back, if any.
+    pub async fn execute(&self, effect: SitemapEffect) -> Option<SitemapMsg> {
+        match effect {
+            SitemapEffect::Load => Some(self.load()),
+            SitemapEffect::GrabStills { cam, n, spacing_s } => self.grab(cam, n, spacing_s).await,
+            SitemapEffect::Analyse(cam) => self.analyse(cam).await,
+            SitemapEffect::Solve {
+                analyses,
+                confirmed,
+                previous,
+            } => {
+                let now = self.now;
+                let built = blocking(move || {
+                    build_site(&analyses, confirmed.as_ref(), previous.as_deref(), now())
+                })
+                .await
+                .flatten();
+                Some(match built {
+                    Some(site) => SitemapMsg::Solved(Box::new(site)),
+                    None => SitemapMsg::Failed("no camera could be placed".to_owned()),
+                })
+            }
+            SitemapEffect::Save(site) => match self.site.save(&site) {
+                Ok(()) => None,
+                Err(e) => Some(SitemapMsg::Failed(e.to_string())),
+            },
+            SitemapEffect::DeleteStills => {
+                self.delete_stills();
+                None
+            }
+        }
+    }
+
+    /// Startup: sweeps stills a crash left behind, then reads the saved map. A file that cannot
+    /// be opened is logged and treated as no map (it is left on disk until the owner builds a
+    /// new one).
+    fn load(&self) -> SitemapMsg {
+        self.delete_stills();
+        match self.site.load() {
+            Ok(opened) => SitemapMsg::Loaded(opened.map(Box::new)),
+            Err(e) => {
+                tracing::warn!(error = %e, "site map: the saved map was not loaded");
+                SitemapMsg::Loaded(None)
+            }
+        }
+    }
+
+    fn delete_stills(&self) {
+        let mut generation = lock(&self.generation);
+        *generation += 1;
+        if let Err(e) = self.stills.clear() {
+            tracing::warn!(error = %e, "site map: stills were not deleted");
+        }
+    }
+
+    async fn grab(&self, cam: CameraKey, n: u8, spacing_s: u16) -> Option<SitemapMsg> {
+        let started = *lock(&self.generation);
+        for index in 0..n {
+            if index > 0 {
+                tokio::time::sleep(self.second * u32::from(spacing_s)).await;
+            }
+            let Some(jpeg) = self.source.grab(&cam).await else {
+                continue;
+            };
+            let generation = lock(&self.generation);
+            if *generation != started {
+                return None;
+            }
+            if let Err(e) = self.stills.put(&cam, index, &jpeg) {
+                tracing::warn!(error = %e, "site map: a still was not kept");
+            }
+        }
+        if *lock(&self.generation) != started {
+            return None;
+        }
+        let stills = Arc::clone(&self.stills);
+        let key = cam.clone();
+        let frames = blocking(move || night::classify(&stills.get(&key)))
+            .await
+            .unwrap_or(Frames::Unavailable);
+        Some(SitemapMsg::Grabbed { cam, frames })
+    }
+
+    async fn analyse(&self, cam: CameraKey) -> Option<SitemapMsg> {
+        let (stills, evidence, key) = (
+            Arc::clone(&self.stills),
+            Arc::clone(&self.evidence),
+            cam.clone(),
+        );
+        let analysis =
+            blocking(move || analyse(&key, &stills.get(&key), evidence.as_ref()).map(Box::new))
+                .await
+                .flatten();
+        Some(SitemapMsg::Analysed { cam, analysis })
+    }
+}
+
+/// Runs CPU work (decoding, solving) off the async workers; `None` when the work panicked.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(work).await.ok()
+}
+
+/// Entry from the composition root: runs `effect` in the background and posts the answer.
+pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Notifier) {
+    let handles = state
+        .canonical_cameras()
+        .into_iter()
+        .filter_map(|id| {
+            Some((
+                sitemap::key_of(state, &id),
+                rt.tiles.handles.get(&id)?.clone(),
+            ))
+        })
+        .collect();
+    let runner = Runner::new(rt.data_dir().root(), Arc::new(TileStills { handles }));
+    rt.handle.spawn(async move {
+        if let Some(msg) = runner.execute(effect).await {
+            n.send(Msg::Sitemap(msg));
+        }
+    });
+}

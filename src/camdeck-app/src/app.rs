@@ -262,6 +262,7 @@ impl CamDeckApp {
         }
         crate::update::helper::clear_stale(&updates, crate::update::Version::current());
         self.start_tickers();
+        self.dispatch(vec![Msg::Sitemap(crate::sitemap::SitemapMsg::Load)]);
     }
 
     fn incoming(&mut self) -> Vec<Msg> {
@@ -287,6 +288,7 @@ impl CamDeckApp {
     pub(crate) fn dispatch(&mut self, msgs: Vec<Msg>) {
         for msg in msgs {
             for effect in update(&mut self.state, msg) {
+                crate::sitemap::observe(&mut self.state, &effect);
                 apply(effect, &self.state, &mut self.rt);
             }
         }

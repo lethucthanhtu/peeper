@@ -848,6 +848,7 @@ dependencies = [
  "camdeck-bridge",
  "camdeck-config",
  "camdeck-core",
+ "camdeck-geo",
  "camdeck-lan",
  "camdeck-mcp-proto",
  "camdeck-media",
