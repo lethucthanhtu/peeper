@@ -2732,6 +2732,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             out.extend(fx);
             out
         }
+        Msg::SkipImport(done) => vec![Effect::WriteImportDone(done)],
         Msg::SetGrid(grid) => {
             if grid == state.layout.grid {
                 return Vec::new();
@@ -2741,7 +2742,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::AssignTile { page, slot, device } => {
             let n = state.layout.grid.tiles();
-        Msg::SkipImport(done) => vec![Effect::WriteImportDone(done)],
             if slot >= n || page > state.layout.pages.len() {
                 return Vec::new();
             }
@@ -3808,7 +3808,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 | AreaMsg::Edit(id)
                 | AreaMsg::EditPreset { id, .. }
                 | AreaMsg::Saved(id, ..) => state.camera(id).is_some(),
-                AreaMsg::Paint { .. } | AreaMsg::Fill(_) | AreaMsg::Save | AreaMsg::Close => true,
+                AreaMsg::Paint { .. }
+                | AreaMsg::Fill(_)
+                | AreaMsg::Save
+                | AreaMsg::Close
+                | AreaMsg::Discard
+                | AreaMsg::KeepEditing => true,
             };
             if !known {
                 return Vec::new();

@@ -1513,11 +1513,19 @@ pub fn lookup(key: Key) -> &'static str {
             "This folder is on drive C:, where Windows is installed. Peeper can save here, but a full drive C: slows Windows down. Pick another drive if you have one."
         }
         // --- lane 2: ptz ---
+        Key::PtzFailedUnreachable => {
+            "{camera} did not get the move. Check that the camera is on and on your network, then try again."
+        }
+        Key::PtzFailedAuth => {
+            "{camera} did not accept the move. Check the camera's password in its settings."
+        }
+        Key::PtzFailedRefused => {
+            "{camera} refused the move. It may not support this one. Try another move."
+        }
+        Key::PtzFailedOther => "The move on {camera} failed. Try again in a moment.",
+        Key::PtzNotResponding => "Not responding",
+        Key::PtzNotRespondingHint => "The camera did not take the last move. Press Retry to send it again.",
         // --- lane 2: add camera and import ---
-        // --- lane 2: playback ---
-        // --- lane 2: detection, talk and map ---
-    }
-}
         Key::ImportSkipNoSerial => "No serial number in the Studio list, so it cannot be matched to a camera on your network.",
         Key::ImportSkipNoAddress => "No address: not found on your network and none typed.",
         Key::ImportSkipDuplicate => "Same serial number as another camera in the list.",
@@ -1525,3 +1533,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportSummaryAddedSkipped => "{added} added, {skipped} skipped",
         Key::ImportSummarySkippedHeading => "Skipped cameras",
         Key::ImportSummaryNeedPassword => "Imported cameras still need their password. Open a camera's settings to enter it once; you can reuse it for the other imported cameras.",
+        // --- lane 2: playback ---
+        // --- lane 2: detection, talk and map ---
+        Key::AreaDiscardAsk => "Discard changes? Your edits to the detection area are not saved.",
+        Key::AreaDiscard => "Discard",
+        Key::AreaKeepEditing => "Keep editing",
+    }
+}

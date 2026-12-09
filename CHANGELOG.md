@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The detection area editor asks **Discard changes?** before closing with unsaved edits (also for the X button and Esc), and a failed read has a **Retry** button (UX-41).
 - The EZVIZ Studio import now ends with a summary ("8 added, 2 skipped") and says why each skipped camera was left out, instead of dropping it silently. Skip is remembered, so the offer does not come back on every start. A Studio photo folder on drive C: is kept and shown with a warning.
 - The clip dialog has a **Browse…** button next to **Folder**, and each field (Start, End, Folder) now has a visible label that screen readers read too. A clip folder on drive C: is allowed, with a warning under the field (UX-40, UX-06).
 

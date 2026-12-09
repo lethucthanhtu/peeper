@@ -1366,13 +1366,13 @@ define_keys! {
     // --- lane 2 ---
     StorageSystemDriveWarning,
     // --- lane 2: ptz ---
+    PtzFailedUnreachable,
+    PtzFailedAuth,
+    PtzFailedRefused,
+    PtzFailedOther,
+    PtzNotResponding,
+    PtzNotRespondingHint,
     // --- lane 2: add camera and import ---
-    // --- lane 2: playback ---
-    // --- lane 2: detection, talk and map ---
-}
-
-/// Looks up `key` in a specific language.
-pub fn tr(lang: Lang, key: Key) -> &'static str {
     ImportSkipNoSerial,
     ImportSkipNoAddress,
     ImportSkipDuplicate,
@@ -1380,6 +1380,15 @@ pub fn tr(lang: Lang, key: Key) -> &'static str {
     ImportSummaryAddedSkipped,
     ImportSummarySkippedHeading,
     ImportSummaryNeedPassword,
+    // --- lane 2: playback ---
+    // --- lane 2: detection, talk and map ---
+    AreaDiscardAsk,
+    AreaDiscard,
+    AreaKeepEditing,
+}
+
+/// Looks up `key` in a specific language.
+pub fn tr(lang: Lang, key: Key) -> &'static str {
     match lang {
         Lang::Vi => vi::lookup(key),
         Lang::En => en::lookup(key),
@@ -3480,15 +3489,6 @@ pub fn import_photo_skipped(path: &Path, reason: &str) -> String {
     )
 }
 
-pub fn import_action_count(count: usize) -> String {
-    fmt1(
-        current(),
-        Key::ImportActionCount,
-        "{count}",
-        &count.to_string(),
-    )
-}
-
 /// "{added} added" or "{added} added, {skipped} skipped" for the end of an import.
 pub fn import_summary_title(added: usize, skipped: usize) -> String {
     let key = if skipped == 0 {
@@ -3499,6 +3499,15 @@ pub fn import_summary_title(added: usize, skipped: usize) -> String {
     tr(current(), key)
         .replace("{added}", &added.to_string())
         .replace("{skipped}", &skipped.to_string())
+}
+
+pub fn import_action_count(count: usize) -> String {
+    fmt1(
+        current(),
+        Key::ImportActionCount,
+        "{count}",
+        &count.to_string(),
+    )
 }
 
 /// Name of the egui font family that carries the 600 weight (Segoe UI Semibold).

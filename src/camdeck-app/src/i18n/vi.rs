@@ -1491,11 +1491,19 @@ pub fn lookup(key: Key) -> &'static str {
             "Thư mục này nằm trên ổ C:, nơi cài Windows. Peeper vẫn lưu được ở đây, nhưng ổ C: đầy sẽ làm Windows chậm đi. Hãy chọn ổ khác nếu có."
         }
         // --- lane 2: ptz ---
+        Key::PtzFailedUnreachable => {
+            "{camera} không nhận được lệnh xoay. Kiểm tra camera đã bật và cùng mạng chưa, rồi thử lại."
+        }
+        Key::PtzFailedAuth => {
+            "{camera} không chấp nhận lệnh xoay. Kiểm tra mật khẩu camera trong phần cài đặt của nó."
+        }
+        Key::PtzFailedRefused => {
+            "{camera} từ chối lệnh xoay. Có thể camera không hỗ trợ lệnh này. Hãy thử lệnh khác."
+        }
+        Key::PtzFailedOther => "Lệnh xoay trên {camera} không thành công. Hãy thử lại sau giây lát.",
+        Key::PtzNotResponding => "Không phản hồi",
+        Key::PtzNotRespondingHint => "Camera chưa nhận lệnh vừa rồi. Bấm Thử lại để gửi lại.",
         // --- lane 2: add camera and import ---
-        // --- lane 2: playback ---
-        // --- lane 2: detection, talk and map ---
-    }
-}
         Key::ImportSkipNoSerial => "Danh sách Studio không có số sê-ri nên không ghép được với camera trong mạng.",
         Key::ImportSkipNoAddress => "Chưa có địa chỉ: không thấy trong mạng và bạn chưa nhập.",
         Key::ImportSkipDuplicate => "Trùng số sê-ri với một camera khác trong danh sách.",
@@ -1503,3 +1511,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportSummaryAddedSkipped => "Đã thêm {added}, bỏ qua {skipped}",
         Key::ImportSummarySkippedHeading => "Camera bị bỏ qua",
         Key::ImportSummaryNeedPassword => "Camera đã nhập vẫn cần mật khẩu. Mở cài đặt của camera để nhập một lần; bạn có thể dùng lại cho các camera đã nhập còn lại.",
+        // --- lane 2: playback ---
+        // --- lane 2: detection, talk and map ---
+        Key::AreaDiscardAsk => "Bỏ thay đổi? Các chỉnh sửa vùng phát hiện chưa được lưu.",
+        Key::AreaDiscard => "Bỏ thay đổi",
+        Key::AreaKeepEditing => "Tiếp tục chỉnh sửa",
+    }
+}
