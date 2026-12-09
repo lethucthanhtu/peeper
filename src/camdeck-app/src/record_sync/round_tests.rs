@@ -77,6 +77,32 @@ impl Device {
         Ok(out)
     }
 
+    /// A round in which the user edits `during` the pull, before the changes reach the config.
+    fn sync_while_editing(
+        &mut self,
+        keyring: &Keyring,
+        now: u64,
+        during: impl FnOnce(&mut Config),
+    ) -> Result<SyncReport, RoundError> {
+        let started = self.start(keyring, now)?;
+        during(&mut self.cfg);
+        let changes = started
+            .base
+            .keep_edits(&mapper::items(&self.cfg), started.changes);
+        mapper::apply(&mut self.cfg, &changes);
+        let out = finish(
+            &self.t,
+            keyring,
+            &self.file,
+            started.pending,
+            &self.cfg,
+            now,
+            &|| true,
+        )?;
+        self.first = false;
+        Ok(out)
+    }
+
     /// A round the app dies in: the pulled changes reach the config, the state is never saved.
     fn crash_after_apply(&mut self, keyring: &Keyring, now: u64) {
         let started = self.start(keyring, now).expect("the first phase");
@@ -328,4 +354,88 @@ fn a_crash_after_applying_does_not_turn_pulled_data_into_a_local_edit() {
     assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Gate"));
     c.sync(&keyring, NOW + 6_000).expect("c");
     assert_eq!(c.camera("lan:aa").map(|c| c.name.as_str()), Some("Gate"));
+}
+
+/// Two devices holding `lan:aa` ("Front door") and `lan:bb` ("Garden"), in step.
+fn paired() -> (Keyring, Device, Device) {
+    let (_mock, keyring, mut a, mut b) = setup();
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    let mut garden = cam("lan:bb", "Garden");
+    garden.host = "192.0.2.11".to_owned();
+    a.cfg.camera.push(garden);
+    a.sync(&keyring, NOW).expect("a");
+    b.sync(&keyring, NOW + 1_000).expect("b");
+    (keyring, a, b)
+}
+
+fn rename(cfg: &mut Config, id: &str, name: &str) {
+    for c in cfg.camera.iter_mut().filter(|c| c.id.as_str() == id) {
+        name.clone_into(&mut c.name);
+    }
+}
+
+#[test]
+fn an_edit_made_while_the_pull_runs_is_pushed_not_overwritten() {
+    let (keyring, mut a, mut b) = paired();
+    rename(&mut a.cfg, "lan:aa", "Porch");
+    a.sync(&keyring, NOW + 2_000).expect("a edit");
+
+    let out = b
+        .sync_while_editing(&keyring, NOW + 3_000, |cfg| rename(cfg, "lan:aa", "Mine"))
+        .expect("b");
+    assert_eq!(out.pushed, 1, "the edit is still a local edit");
+    assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
+    a.sync(&keyring, NOW + 4_000).expect("a");
+    assert_eq!(a.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
+}
+
+#[test]
+fn a_delete_made_while_the_pull_runs_is_pushed_not_undone() {
+    let (keyring, mut a, mut b) = paired();
+    rename(&mut a.cfg, "lan:aa", "Porch");
+    a.sync(&keyring, NOW + 2_000).expect("a edit");
+
+    let out = b
+        .sync_while_editing(&keyring, NOW + 3_000, |cfg| {
+            cfg.camera.retain(|c| c.id.as_str() != "lan:aa");
+        })
+        .expect("b");
+    assert_eq!(out.pushed, 1, "the delete goes out");
+    assert!(b.camera("lan:aa").is_none());
+    a.sync(&keyring, NOW + 4_000).expect("a");
+    assert!(a.camera("lan:aa").is_none());
+}
+
+#[test]
+fn an_edit_while_the_pull_runs_beats_a_remote_delete() {
+    let (keyring, mut a, mut b) = paired();
+    a.cfg.camera.retain(|c| c.id.as_str() != "lan:aa");
+    a.sync(&keyring, NOW + 2_000).expect("a delete");
+
+    let out = b
+        .sync_while_editing(&keyring, NOW + 3_000, |cfg| rename(cfg, "lan:aa", "Mine"))
+        .expect("b");
+    assert_eq!(out.pushed, 1, "the camera comes back with the edit");
+    assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
+    a.sync(&keyring, NOW + 4_000).expect("a");
+    assert_eq!(a.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
+}
+
+#[test]
+fn only_the_item_edited_during_the_pull_is_kept() {
+    let (keyring, mut a, mut b) = paired();
+    rename(&mut a.cfg, "lan:aa", "Porch");
+    rename(&mut a.cfg, "lan:bb", "Yard");
+    a.sync(&keyring, NOW + 2_000).expect("a edit");
+
+    let out = b
+        .sync_while_editing(&keyring, NOW + 3_000, |cfg| rename(cfg, "lan:aa", "Mine"))
+        .expect("b");
+    assert_eq!(out.pushed, 1);
+    assert_eq!(
+        out.pulled, 2,
+        "the plan is unchanged; the guard acts on apply"
+    );
+    assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
+    assert_eq!(b.camera("lan:bb").map(|c| c.name.as_str()), Some("Yard"));
 }

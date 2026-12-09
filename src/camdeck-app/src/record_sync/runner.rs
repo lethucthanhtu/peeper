@@ -18,6 +18,7 @@ use camdeck_config::model::Config;
 use camdeck_sync::Keyring;
 use camdeck_sync::records::merge::Change;
 
+use super::guard::Base;
 use super::mapper::items;
 use super::round::{Pending, RoundError, finish, start};
 use super::state_file::StateFile;
@@ -32,8 +33,9 @@ pub trait KeyringSource: Send + Sync {
 
 /// Record sync as the app drives it. Calls block, so the app runs them off the UI thread.
 pub trait RecordSync: Send + Sync {
-    /// Phase one: stamp local edits in `cfg`, pull and merge. Returns the changes to apply.
-    fn pull(&self, cfg: &Config) -> Result<Vec<Change>, SyncError>;
+    /// Phase one: stamp local edits in `cfg`, pull and merge. Returns the changes to apply and
+    /// the [`Base`] to apply them with, so an item edited meanwhile is left as the user has it.
+    fn pull(&self, cfg: &Config) -> Result<(Vec<Change>, Base), SyncError>;
     /// Phase two: `cfg` is the config after the pulled changes were applied. Pushes and saves.
     /// Without a pull before it, answers [`SyncError::Cancelled`].
     fn push(&self, cfg: &Config) -> Result<SyncReport, SyncError>;
@@ -49,7 +51,7 @@ pub trait RecordSync: Send + Sync {
 pub struct NoRecords;
 
 impl RecordSync for NoRecords {
-    fn pull(&self, _: &Config) -> Result<Vec<Change>, SyncError> {
+    fn pull(&self, _: &Config) -> Result<(Vec<Change>, Base), SyncError> {
         Err(SyncError::Unavailable)
     }
     fn push(&self, _: &Config) -> Result<SyncReport, SyncError> {
@@ -173,7 +175,7 @@ fn sync_error(e: RoundError) -> SyncError {
 }
 
 impl RecordSync for Records {
-    fn pull(&self, cfg: &Config) -> Result<Vec<Change>, SyncError> {
+    fn pull(&self, cfg: &Config) -> Result<(Vec<Change>, Base), SyncError> {
         let seen = self.epoch();
         let keyring = self.keys.keyring()?;
         let first = self.first.load(Ordering::Acquire);
@@ -193,7 +195,7 @@ impl RecordSync for Records {
             pending: started.pending,
             keyring,
         });
-        Ok(started.changes)
+        Ok((started.changes, started.base))
     }
 
     fn push(&self, cfg: &Config) -> Result<SyncReport, SyncError> {

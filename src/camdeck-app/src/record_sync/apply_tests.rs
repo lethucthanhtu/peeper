@@ -47,6 +47,7 @@ fn changes_to(remote: &Config) -> Pulled {
                 payload: i.payload,
             })
             .collect(),
+        Base::unguarded(),
     )
 }
 
@@ -79,10 +80,13 @@ fn a_remote_delete_removes_the_camera() {
     let mut st = syncing(&local);
     let fx = update(
         &mut st,
-        Msg::SyncPulled(Ok(Pulled(vec![Change::Delete {
-            kind: camdeck_sync::RecordKind::Camera,
-            local_id: "lan:aa".into(),
-        }]))),
+        Msg::SyncPulled(Ok(Pulled(
+            vec![Change::Delete {
+                kind: camdeck_sync::RecordKind::Camera,
+                local_id: "lan:aa".into(),
+            }],
+            Base::unguarded(),
+        ))),
     );
     assert!(st.camera(&DeviceId::new("lan:aa")).is_none());
     assert!(fx.iter().any(|e| matches!(e, Effect::StopTile(_))));
@@ -145,8 +149,37 @@ fn a_remote_language_switches_the_ui() {
 #[test]
 fn nothing_new_goes_straight_to_the_push() {
     let mut st = syncing(&Config::default());
-    let fx = update(&mut st, Msg::SyncPulled(Ok(Pulled(Vec::new()))));
+    let fx = update(
+        &mut st,
+        Msg::SyncPulled(Ok(Pulled(Vec::new(), Base::unguarded()))),
+    );
     assert!(matches!(fx.as_slice(), [Effect::SyncPushRecords]));
+}
+
+#[test]
+fn an_edit_made_while_the_pull_ran_is_not_overwritten() {
+    let mut local = Config::default();
+    local.camera.push(cam("lan:aa", "Front door"));
+    local.camera.push(cam("lan:bb", "Garden"));
+    let mut st = syncing(&local);
+    let base = Base::of(&mapper::items(&local));
+    let mut remote = local.clone();
+    remote.camera[0].name = "Porch".into();
+    remote.camera[1].name = "Yard".into();
+    let Pulled(changes, _) = changes_to(&remote);
+
+    // The user renames one camera before the pulled changes arrive.
+    update(
+        &mut st,
+        Msg::EditCamera(CameraConfig {
+            name: "Mine".into(),
+            ..local.camera[0].clone()
+        }),
+    );
+    update(&mut st, Msg::SyncPulled(Ok(Pulled(changes, base))));
+    let name = |id: &str| st.camera(&DeviceId::new(id)).map(|c| c.name.clone());
+    assert_eq!(name("lan:aa").as_deref(), Some("Mine"), "the edit stays");
+    assert_eq!(name("lan:bb").as_deref(), Some("Yard"), "the rest applies");
 }
 
 #[test]

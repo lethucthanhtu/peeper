@@ -11,19 +11,49 @@
 //! when every change is visibly in the config; in any other case (not applied, applied and then
 //! edited) it falls back to the old state, which is the plain last-writer-wins path.
 
+use camdeck_config::model::Config;
 use camdeck_sync::RecordKind;
 use camdeck_sync::records::SyncState;
 use camdeck_sync::records::merge::{Change, LocalItem};
 use camdeck_sync::records::state::digest;
 use serde::{Deserialize, Serialize};
 
+use super::mapper::{apply, items};
+
 /// What one change leaves in the config.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Expect {
-    kind: RecordKind,
-    local_id: String,
+pub struct Expect {
+    pub kind: RecordKind,
+    pub local_id: String,
     /// Digest of the payload the item must have; `None` when the item must be gone.
-    digest: Option<String>,
+    pub digest: Option<String>,
+}
+
+/// What each of `changes` leaves in `cfg` once applied, found by applying them to a copy. The
+/// config can normalize what it takes, so this is read off the result and not off the payloads.
+pub fn expected(cfg: &Config, changes: &[Change]) -> Vec<Expect> {
+    let mut applied = cfg.clone();
+    apply(&mut applied, changes);
+    let after = items(&applied);
+    changes
+        .iter()
+        .map(|c| {
+            let (kind, local_id) = match c {
+                Change::Upsert { kind, local_id, .. } | Change::Delete { kind, local_id } => {
+                    (*kind, local_id.clone())
+                }
+            };
+            let digest = after
+                .iter()
+                .find(|i| i.kind == kind && i.local_id == local_id)
+                .map(|i| digest(&i.payload));
+            Expect {
+                kind,
+                local_id,
+                digest,
+            }
+        })
+        .collect()
 }
 
 /// The state a round reached by merging, and the changes it handed to the app.
@@ -34,30 +64,11 @@ pub struct ApplyMarker {
 }
 
 impl ApplyMarker {
-    /// The marker for `merged`, reached by a merge that planned `changes`.
-    pub fn new(merged: &SyncState, changes: &[Change]) -> ApplyMarker {
-        let expect = changes
-            .iter()
-            .map(|c| match c {
-                Change::Upsert {
-                    kind,
-                    local_id,
-                    payload,
-                } => Expect {
-                    kind: *kind,
-                    local_id: local_id.clone(),
-                    digest: Some(digest(payload)),
-                },
-                Change::Delete { kind, local_id } => Expect {
-                    kind: *kind,
-                    local_id: local_id.clone(),
-                    digest: None,
-                },
-            })
-            .collect();
+    /// The marker for `merged`, reached by a merge whose changes should leave `expect`.
+    pub fn new(merged: &SyncState, expect: &[Expect]) -> ApplyMarker {
         ApplyMarker {
             merged: merged.clone(),
-            expect,
+            expect: expect.to_vec(),
         }
     }
 

@@ -9,12 +9,14 @@ use std::fmt;
 use camdeck_config::model::{CameraConfig, Config};
 use camdeck_sync::records::merge::Change;
 
+use super::guard::Base;
 use super::mapper;
 use crate::state::{AppState, Effect, Msg, clean_group, update};
 use crate::sync_flow::{SyncError, SyncReport, SyncStatus};
 
-/// Changes pulled by phase one. Its `Debug` shows only the count: payloads are plaintext.
-pub struct Pulled(pub Vec<Change>);
+/// Changes pulled by phase one, and how the items looked when the pull began (see
+/// [`Base`]). Its `Debug` shows only the count: payloads are plaintext.
+pub struct Pulled(pub Vec<Change>, pub Base);
 
 impl fmt::Debug for Pulled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -33,7 +35,9 @@ pub fn pulled(state: &mut AppState, result: Result<Pulled, SyncError>) -> Vec<Ef
         return Vec::new();
     }
     match result {
-        Ok(Pulled(changes)) => {
+        Ok(Pulled(changes, base)) => {
+            // The user may have edited while the pull ran; their version stays and goes out next.
+            let changes = base.keep_edits(&mapper::items(&state.to_config()), changes);
             let mut fx = apply_changes(state, &changes);
             fx.push(Effect::SyncPushRecords);
             fx

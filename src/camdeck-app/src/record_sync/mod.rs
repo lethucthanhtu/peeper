@@ -4,11 +4,12 @@
 //! sync state, and [`round`] runs one pull-merge-push round against a
 //! [`RecordTransport`](crate::cloud::records::RecordTransport). [`runner`] holds a round between
 //! its two phases for the app, [`apply`] applies pulled changes on the UI thread, [`applying`]
-//! covers a stop between applying and saving, and [`schedule`] decides when the next round runs
-//! by itself.
+//! covers a stop between applying and saving, [`guard`] keeps an edit made while the pull ran, and
+//! [`schedule`] decides when the next round runs by itself.
 
 pub mod apply;
 pub mod applying;
+pub mod guard;
 pub mod mapper;
 pub mod round;
 pub mod runner;

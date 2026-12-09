@@ -29,7 +29,7 @@ pub(super) fn run(state: &AppState, rt: &Runtime, account: Account) {
         let result = service
             .check(&account)
             .and_then(|()| records.pull(&cfg))
-            .map(Pulled);
+            .map(|(changes, base)| Pulled(changes, base));
         n.send(Msg::SyncPulled(result));
     });
 }

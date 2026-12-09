@@ -93,8 +93,8 @@ fn cam(id: &str) -> CameraConfig {
 
 /// One full round the way the app runs it.
 fn round(r: &Records, cfg: &mut Config) -> Result<SyncReport, SyncError> {
-    let changes = r.pull(cfg)?;
-    mapper::apply(cfg, &changes);
+    let (changes, base) = r.pull(cfg)?;
+    mapper::apply(cfg, &base.keep_edits(&mapper::items(cfg), changes));
     r.push(cfg)
 }
 
@@ -116,7 +116,7 @@ fn a_round_moves_a_camera_between_two_pcs() {
     assert_eq!(report.at, i64::try_from(NOW / 1000).expect("secs"));
 
     let mut cb = Config::default();
-    let changes = b.pull(&cb).expect("pull");
+    let (changes, _) = b.pull(&cb).expect("pull");
     assert_eq!(changes.len(), 2);
     mapper::apply(&mut cb, &changes);
     b.push(&cb).expect("push");

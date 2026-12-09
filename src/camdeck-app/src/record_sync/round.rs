@@ -7,6 +7,10 @@
 //! the other device back. [`start`] saves just the old state and a marker (see
 //! [`applying`](super::applying)), so that if the app stops after applying but before [`finish`],
 //! the next round knows the applied data is the remote's and not a local edit.
+//!
+//! The user can edit while the pull runs. [`Started::base`] lets the app skip the changes for
+//! such items, and [`finish`] rewinds their state (see [`guard`](super::guard)) so the edit is
+//! stamped newer than the pulled version and pushed.
 
 use camdeck_config::model::Config;
 use camdeck_sync::Keyring;
@@ -17,7 +21,8 @@ use camdeck_sync::records::pace::{needs_full, pull_floor};
 use camdeck_sync::records::{HlcClock, HlcError, RecordError, SyncState};
 use thiserror::Error;
 
-use super::applying::ApplyMarker;
+use super::applying::{ApplyMarker, Expect, expected};
+use super::guard::{Base, rewind};
 use super::mapper::{ConfigCodec, KINDS, items};
 use super::state_file::{Loaded, StateFile};
 use crate::cloud::records::{RecordTransport, TransportError};
@@ -50,15 +55,24 @@ pub enum RoundError {
 pub struct Pending {
     user_id: String,
     state: SyncState,
+    /// The state as saved before the merge.
+    committed: SyncState,
     clock: HlcClock,
     full: bool,
     outcome: SyncReport,
+    /// What each change should leave in the config, and how the items looked when the pull began
+    /// (see [`guard`](super::guard)).
+    expect: Vec<Expect>,
+    base: Base,
 }
 
 /// The result of [`start`]: changes for the app to apply, then pass `pending` to [`finish`].
 pub struct Started {
     /// Changes to apply to the local config, at most one per item.
     pub changes: Vec<Change>,
+    /// How the items looked when the pull began. Apply `changes` through
+    /// [`Base::keep_edits`] against the live config, so an edit made meanwhile is kept.
+    pub base: Base,
     /// The rest of the round.
     pub pending: Pending,
 }
@@ -131,22 +145,28 @@ pub fn start(
         unreadable: plan.unreadable,
         ..SyncReport::default()
     };
+    let expect = expected(cfg, &plan.changes);
     if !plan.changes.is_empty() {
-        let marker = ApplyMarker::new(&state, &plan.changes);
+        let marker = ApplyMarker::new(&state, &expect);
         match file.save_applying_if(&user_id, &committed, &marker, mine) {
             Ok(true) => {}
             Ok(false) => return Err(RoundError::Cancelled),
             Err(e) => return Err(RoundError::Save(e)),
         }
     }
+    let base = Base::of(&local);
     Ok(Started {
         changes: plan.changes,
+        base: base.clone(),
         pending: Pending {
             user_id,
             state,
+            committed,
             clock,
             full,
             outcome,
+            expect,
+            base,
         },
     })
 }
@@ -169,9 +189,12 @@ pub fn finish(
     let Pending {
         user_id,
         mut state,
+        committed,
         mut clock,
         full,
         mut outcome,
+        expect,
+        base,
     } = pending;
     let mine = || live() && t.user_id().as_deref() == Some(user_id.as_str());
     let check = || mine().then_some(()).ok_or(RoundError::Cancelled);
@@ -182,6 +205,11 @@ pub fn finish(
     };
     check()?;
     let local = items(cfg);
+    // An item the user changed while the pull ran was left alone by the app; it must go out as
+    // an edit, not be adopted as the version the pull brought.
+    if rewind(&mut state, &committed, &local, &expect, &base) > 0 {
+        detect(&mut state, &local, &mut clock, now_ms);
+    }
     settle(&mut state, &local, &mut clock, now_ms, || {
         uuid::Uuid::new_v4().to_string()
     });
