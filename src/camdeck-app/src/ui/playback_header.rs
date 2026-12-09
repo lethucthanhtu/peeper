@@ -16,6 +16,9 @@ use super::theme::{self, size, space, text};
 use crate::i18n;
 use crate::state::Msg;
 
+mod sources;
+pub use sources::Listed;
+
 /// Height of the header row (mockup: 52 px).
 pub const HEADER_H: f32 = size::POPUP_HEADER_H;
 /// Below this width the header drops the "Today" text and the title prefix.
@@ -40,6 +43,8 @@ pub struct HeaderInput<'a> {
     pub today: (i32, u8, u8),
     /// The selected source.
     pub source: Source,
+    /// The sources that exist for this camera; there is a chip for each of them.
+    pub listed: Listed,
     /// The SD source can be picked: false when the camera is known to have no card.
     pub sd: bool,
     /// What the camera reports about its card: present, absent, or unknown.
@@ -149,9 +154,10 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
             + size::ICON_BUTTON
             + (space::XS + space::XS)
             + today_w;
-        let chips_w = chip_width(ui, i18n::pb_source_sd())
-            + space::XS
-            + chip_width(ui, i18n::pb_source_cloud());
+        let chips_w = chips(input)
+            .map(|(_, label, _)| chip_width(ui, label))
+            .reduce(|a, b| a + space::XS + b)
+            .unwrap_or(0.0);
         let close_w = size::BUTTON_H_SM;
         let right_w = day_w + (space::XS + space::SM) + chips_w + (space::XS + space::SM) + close_w;
 
@@ -290,6 +296,21 @@ fn day_picker(
     }
 }
 
+/// The chips of the sources that exist, with their labels and whether each can be picked.
+fn chips(input: &HeaderInput<'_>) -> impl Iterator<Item = (Source, &'static str, bool)> {
+    [
+        (input.listed.sd, Source::Sd, i18n::pb_source_sd(), input.sd),
+        (
+            input.listed.cloud,
+            Source::Cloud,
+            i18n::pb_source_cloud(),
+            input.cloud,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(listed, source, label, available)| listed.then_some((source, label, available)))
+}
+
 /// The SD/cloud chips, laid out left to right inside a RadioGroup. A source with no recordings
 /// is disabled.
 fn source_chips(ui: &mut egui::Ui, input: &HeaderInput<'_>, actions: &mut Vec<HeaderAction>) {
@@ -299,10 +320,7 @@ fn source_chips(ui: &mut egui::Ui, input: &HeaderInput<'_>, actions: &mut Vec<He
             .accessibility_role(egui::Role::RadioGroup)
             .accessibility_label(group),
         |ui| {
-            for (source, label, available) in [
-                (Source::Sd, i18n::pb_source_sd(), input.sd),
-                (Source::Cloud, i18n::pb_source_cloud(), input.cloud),
-            ] {
+            for (source, label, available) in chips(input) {
                 let selected = input.source == source;
                 let mut resp = ui
                     .add_enabled_ui(available, |ui| theme::chip(ui, None, label, selected))
@@ -349,6 +367,7 @@ mod tests {
             day,
             today: TODAY,
             source,
+            listed: Listed::BOTH,
             sd,
             sd_card: None,
             cloud,
@@ -568,6 +587,46 @@ mod tests {
             i18n::pb_source_missing()
         );
         assert_ne!(i18n::pb_source_no_card(), i18n::pb_source_missing());
+    }
+
+    #[test]
+    fn a_source_the_camera_does_not_have_gets_no_chip() {
+        let mut lan = input(TODAY, Source::Sd, true, false);
+        lan.listed = Listed {
+            sd: true,
+            cloud: false,
+        };
+        let (_, nodes) = render(&lan, 1280.0, None);
+        assert!(node(&nodes, &sd_label()).2);
+        assert!(
+            nodes.iter().all(|(l, _, _)| *l != cloud_label()),
+            "{nodes:?}"
+        );
+
+        let mut cloud_only = input(TODAY, Source::Cloud, false, true);
+        cloud_only.listed = Listed {
+            sd: false,
+            cloud: true,
+        };
+        let (_, nodes) = render(&cloud_only, 1280.0, None);
+        assert!(nodes.iter().all(|(l, _, _)| *l != sd_label()), "{nodes:?}");
+        assert!(node(&nodes, &cloud_label()).2);
+    }
+
+    #[test]
+    fn the_close_button_stays_at_the_right_edge_with_one_chip() {
+        let mut lan = input(TODAY, Source::Sd, true, false);
+        lan.listed = Listed {
+            sd: true,
+            cloud: false,
+        };
+        let (_, one) = render(&lan, 1280.0, None);
+        let (_, two) = render(&input(TODAY, Source::Sd, true, false), 1280.0, None);
+        let close = |n: &[(String, Rect, bool)]| node(n, i18n::pb_header_close()).1.right();
+        assert!((close(&one) - close(&two)).abs() < 0.5);
+        // The freed room goes to the day picker's side: the picker moves right.
+        let today = |n: &[(String, Rect, bool)]| node(n, i18n::playback_today()).1.left();
+        assert!(today(&one) > today(&two));
     }
 
     #[test]

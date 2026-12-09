@@ -9,7 +9,7 @@ use time::{
     Date, Duration as TimeDuration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset,
 };
 
-use camdeck_core::caps::EventKind;
+use camdeck_core::caps::{EventKind, PlaybackCaps};
 use camdeck_core::frame::TileSize;
 use camdeck_core::ids::DeviceId;
 
@@ -683,19 +683,22 @@ pub fn playback_tools(
 /// What the header shows for this playback. Playback plays the SD card (through the
 /// matching cloud device when [`TileSource::playback_via_cloud`]); cloud recordings are
 /// listed on the timeline but cannot play yet, so SD is always the selected source. A
-/// camera known to have no card (`sd_card` is `Some(false)`) has its SD chip disabled.
+/// camera known to have no card (`sd_card` is `Some(false)`) has its SD chip disabled, and a
+/// source the camera does not have gets no chip at all ([`playback_header::Listed`]).
 pub fn header_input<'a>(
     camera: &'a str,
     pb: &PlaybackState,
     today: (i32, u8, u8),
     via_cloud: bool,
-    sd_card: Option<bool>,
+    caps: Option<PlaybackCaps>,
 ) -> HeaderInput<'a> {
+    let sd_card = caps.and_then(|caps| caps.sd_card);
     HeaderInput {
         camera,
         day: pb.day,
         today,
         source: playback_header::Source::Sd,
+        listed: playback_header::Listed::of(caps, via_cloud, !pb.cloud_segments.is_empty()),
         sd: sd_card != Some(false),
         sd_card,
         cloud: !pb.cloud_segments.is_empty(),
@@ -703,12 +706,14 @@ pub fn header_input<'a>(
     }
 }
 
+/// What the camera reports about playback: `None` while it is unknown.
+fn playback_caps_of(tiles: &dyn TileSource, id: &DeviceId) -> Option<PlaybackCaps> {
+    tiles.capabilities(id).and_then(|caps| caps.playback)
+}
+
 /// What the camera reports about its SD card: `None` while it is unknown.
 fn sd_card_of(tiles: &dyn TileSource, id: &DeviceId) -> Option<bool> {
-    tiles
-        .capabilities(id)
-        .and_then(|caps| caps.playback)
-        .and_then(|playback| playback.sd_card)
+    playback_caps_of(tiles, id).and_then(|playback| playback.sd_card)
 }
 
 /// The title and detail of the empty day: a camera with no card says so instead of
@@ -754,7 +759,7 @@ fn header(
         pb,
         today_local().0,
         tiles.playback_via_cloud(&pb.device),
-        sd_card_of(tiles, &pb.device),
+        playback_caps_of(tiles, &pb.device),
     );
     playback_header::show(ui, rect, &input)
         .into_iter()
@@ -2698,10 +2703,37 @@ mod tests {
         assert_eq!(i.sd_hint, Some(i18n::playback_via_cloud_badge()));
     }
 
+    fn caps(sd: bool, sd_card: Option<bool>) -> Option<PlaybackCaps> {
+        Some(PlaybackCaps {
+            sd,
+            cloud: false,
+            sd_card,
+        })
+    }
+
+    #[test]
+    fn the_header_lists_only_the_sources_the_camera_has() {
+        let mut p = pb(vec![(10, 20)], vec![]);
+        let lan = header_input("Gate", &p, (2026, 12, 1), false, caps(true, None));
+        assert_eq!(
+            lan.listed,
+            playback_header::Listed {
+                sd: true,
+                cloud: false
+            }
+        );
+        // A matching cloud device, or the day's cloud recordings, add the Cloud chip.
+        let matched = header_input("Gate", &p, (2026, 12, 1), true, caps(true, None));
+        assert_eq!(matched.listed, playback_header::Listed::BOTH);
+        p.cloud_segments = vec![(30, 40)];
+        let recorded = header_input("Gate", &p, (2026, 12, 1), false, caps(true, None));
+        assert_eq!(recorded.listed, playback_header::Listed::BOTH);
+    }
+
     #[test]
     fn sd_chip_disabled_when_camera_has_no_card() {
         let p = pb(vec![], vec![(30, 40)]);
-        let i = header_input("Gate", &p, (2026, 12, 1), false, Some(false));
+        let i = header_input("Gate", &p, (2026, 12, 1), false, caps(true, Some(false)));
         assert!(!i.sd);
         assert_eq!(i.sd_card, Some(false));
         assert!(i.cloud);
@@ -2711,7 +2743,7 @@ mod tests {
     fn sd_chip_enabled_when_unknown() {
         let p = pb(vec![], vec![]);
         for sd_card in [None, Some(true)] {
-            let i = header_input("Gate", &p, (2026, 12, 1), false, sd_card);
+            let i = header_input("Gate", &p, (2026, 12, 1), false, caps(true, sd_card));
             assert!(i.sd, "{sd_card:?}");
             assert_eq!(i.sd_card, sd_card);
         }

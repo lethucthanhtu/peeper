@@ -650,6 +650,9 @@ whose bridge reports the playback capability.
 > **SD card** source is disabled with the hint "No SD card".
 
 1. Click **Playback** on a tile. A badge shows the source: **SD card** or **SD card · Cloud**.
+   The header has a chip only for a source the camera has: a camera with an SD card only
+   shows **SD card**, and **Cloud** appears when the camera has a cloud plan or a matching
+   cloud device.
 2. Pick the day with **Previous day**, **Next day** or **Today**. Click **Reload recordings**
    to refresh the list.
 3. The timeline covers 24 hours. The message "Select a segment on the timeline below to
