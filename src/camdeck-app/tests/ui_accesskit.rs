@@ -119,10 +119,13 @@ fn sample_camera(id: &DeviceId, name: &str) -> CameraConfig {
     )
 }
 
+/// The name of the one camera [`state_with_camera`] sets up.
+const CAMERA_NAME: &str = "Front Gate";
+
 fn state_with_camera(root: &Path) -> (AppState, DeviceId) {
     let id = DeviceId::lan("cam1");
     let mut cfg = Config::default();
-    cfg.camera.push(sample_camera(&id, "Front Gate"));
+    cfg.camera.push(sample_camera(&id, CAMERA_NAME));
     let mut state = AppState::new(&test_data_dir(root), &cfg, Layout::default());
     let _ = update(
         &mut state,
@@ -176,6 +179,14 @@ struct WindowHs {
     ui: camdeck_app::ui::UiState,
     /// Every message the frames returned, in order (not applied to `state`).
     msgs: Vec<Msg>,
+}
+
+/// `state` with reduced motion on. The fake tile sources never deliver a frame, so a live
+/// tile keeps its "waiting for picture" spinner turning and `Harness::run` never settles;
+/// reduced motion draws still dots instead. Only tests that show a live tile need this.
+fn still(mut state: AppState) -> AppState {
+    state.settings.reduce_motion = true;
+    state
 }
 
 /// The real `ui::draw` in a 1280 x 800 window, in English, with the given state.
@@ -434,7 +445,7 @@ fn the_tile_more_menu_stays_in_the_window_at_every_corner() {
     let env = Env::new();
     for size in [egui::vec2(1280.0, 800.0), egui::vec2(760.0, 480.0)] {
         let (state, ids) = state_with_four_cameras(env.data_dir.root());
-        let mut harness = whole_window_with(&env, state, size, PresetTiles);
+        let mut harness = whole_window_with(&env, still(state), size, PresetTiles);
         harness.run();
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         for id in &ids {
@@ -489,7 +500,7 @@ fn the_camera_list_row_menu_uses_full_width_menu_rows() {
     let mut harness = whole_window(&env, state);
     harness.run();
     harness
-        .query_all_by_label_contains("Front Gate")
+        .query_all_by_label_contains(CAMERA_NAME)
         .next()
         .expect("the list shows the camera")
         .click_secondary();
@@ -5103,7 +5114,8 @@ fn preset_thumbnail_picker_inline_rename_and_actions_work_via_accesskit() {
                 pixels: px,
             },
         );
-        let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), PresetTiles);
+        let mut harness =
+            whole_window_with(&env, still(state), egui::vec2(1024.0, 720.0), PresetTiles);
         // Hover over the tile so the PTZ overlay chrome (including the Presets trigger) shows.
         harness.hover_at(egui::pos2(540.0, 360.0));
         harness.run();
@@ -5225,7 +5237,8 @@ fn preset_view_modes_persist_render_list_and_table_and_keyboard_goto_works() {
         );
 
         let clean_first = "Driveway Main Entrance Very Long Camera Label";
-        let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+        let mut harness =
+            whole_window_with(&env, still(state), egui::vec2(1024.0, 720.0), TalkPtzTiles);
         harness.hover_at(egui::pos2(600.0, 360.0));
         harness.run();
 
@@ -5426,7 +5439,8 @@ fn preset_cards_mode_keyboard_arrows_and_enter_goto_works() {
         ),
     );
 
-    let mut harness = whole_window_with(&env, state, egui::vec2(1024.0, 720.0), TalkPtzTiles);
+    let mut harness =
+        whole_window_with(&env, still(state), egui::vec2(1024.0, 720.0), TalkPtzTiles);
     harness.hover_at(egui::pos2(600.0, 360.0));
     harness.run();
 
@@ -5633,9 +5647,14 @@ fn hover_tile(harness: &mut Harness<'_, WindowHs>, at: egui::Pos2) {
 fn talk_controls_and_overlaps(harness: &Harness<'_, WindowHs>) -> (Vec<egui::Rect>, Vec<String>) {
     let talk = i18n::talk_hold();
     let mics: Vec<egui::Rect> = harness.query_all_by_label(talk).map(|n| n.rect()).collect();
+    // The tile itself is a focusable button ("<camera>, <state>") that the controls sit on;
+    // it is the backdrop, not a cover.
+    let tile_prefix = format!("{CAMERA_NAME}, ");
+    let is_tile = |label: Option<&str>| label.is_some_and(|l| l.starts_with(&tile_prefix));
     let overlaps = harness
         .query_all_by_role(Role::Button)
         .filter(|n| n.accesskit_node().label().as_deref() != Some(talk))
+        .filter(|n| !is_tile(n.accesskit_node().label().as_deref()))
         .filter(|n| mics.iter().any(|m| m.intersects(n.rect().shrink(0.5))))
         .map(|n| format!("{:?} {:?}", n.accesskit_node().label(), n.rect()))
         .collect();
@@ -5643,11 +5662,34 @@ fn talk_controls_and_overlaps(harness: &Harness<'_, WindowHs>) -> (Vec<egui::Rec
 }
 
 #[test]
+fn with_default_motion_a_live_tile_without_a_picture_shows_a_turning_spinner() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let (state, _) = one_up_state(env.data_dir.root());
+    assert!(!state.settings.reduce_motion, "motion is on by default");
+    let mut harness = whole_window_with(&env, state, egui::vec2(1280.0, 800.0), TalkPtzTiles);
+    harness.run_steps(4);
+    assert!(
+        harness
+            .query_by_label(i18n::waiting_for_picture())
+            .is_some(),
+        "the live tile says it is waiting for a picture"
+    );
+    // The turning spinner asks for a repaint every frame, so the window never settles;
+    // the still dots of reduced motion would let it settle.
+    assert!(
+        harness.try_run().is_err(),
+        "the spinner keeps the window repainting"
+    );
+}
+
+#[test]
 fn a_ptz_tile_shows_one_talk_control_that_nothing_covers() {
     let _restore = setup_english_dark();
     let env = Env::new();
     let (state, _) = one_up_state(env.data_dir.root());
-    let mut harness = whole_window_with(&env, state, egui::vec2(1280.0, 800.0), TalkPtzTiles);
+    let mut harness =
+        whole_window_with(&env, still(state), egui::vec2(1280.0, 800.0), TalkPtzTiles);
     harness.run();
     hover_tile(&mut harness, egui::pos2(760.0, 420.0));
     assert!(
@@ -5668,7 +5710,8 @@ fn the_focus_view_shows_one_talk_control_that_nothing_covers() {
     let env = Env::new();
     let (mut state, _) = one_up_state(env.data_dir.root());
     let _ = update(&mut state, Msg::ToggleFullscreen(0));
-    let mut harness = whole_window_with(&env, state, egui::vec2(1280.0, 800.0), TalkPtzTiles);
+    let mut harness =
+        whole_window_with(&env, still(state), egui::vec2(1280.0, 800.0), TalkPtzTiles);
     harness.run();
     // The pointer rests on the bottom bar: the focus view's bars stay, and the tile's hover
     // chrome shows too, the worst case for duplicates.
@@ -5794,7 +5837,7 @@ fn the_list_header_view_toggles_are_named_and_persist_the_mode() {
     assert!(harness.query_all_by_role(Role::ListItem).any(|n| {
         n.accesskit_node()
             .label()
-            .is_some_and(|l| l.starts_with("Front Gate"))
+            .is_some_and(|l| l.starts_with(CAMERA_NAME))
     }));
 }
 
@@ -6487,7 +6530,7 @@ fn map2d_reachable_from_settings_and_sidebar_with_keyboard_moves_f2_rename_and_o
             map_rect: None,
         },
     ];
-    let mut harness = whole_window(&env, state);
+    let mut harness = whole_window(&env, still(state));
     harness.run();
 
     harness
@@ -6668,7 +6711,7 @@ fn map2d_renders_in_light_dark_and_rose_accent_and_accepts_suggestions() {
         theme::set_accent(accent);
         let mut state = state_for_areas(&env.data_dir);
         state.map_open = true;
-        let mut harness = whole_window(&env, state);
+        let mut harness = whole_window(&env, still(state));
         harness.run();
 
         // Suggestion strip appears on the map; accepting creates the area and places it on map.
@@ -6711,7 +6754,7 @@ fn map2d_pointer_drag_camera_into_area_and_click_to_open() {
         },
     ];
     state.map_open = true;
-    let mut harness = whole_window(&env, state);
+    let mut harness = whole_window(&env, still(state));
     harness.run();
 
     // Drag unassigned Porch camera marker into the Front area region.

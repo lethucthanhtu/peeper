@@ -268,6 +268,15 @@ pub struct ShortcutsConfig {
         deserialize_with = "lenient_bindings"
     )]
     pub bindings: BTreeMap<String, Vec<String>>,
+    /// `true` turns the single-key shortcuts off (a letter or digit with no Ctrl or Alt): they
+    /// are on by default (owner D8, UX-35).
+    #[serde(skip_serializing_if = "is_false")]
+    pub single_keys_off: bool,
+}
+
+/// `serde` helper: leave a `false` flag out of the file.
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// A `shortcuts` value of the wrong type (a hand-edited file) means no overrides, not a config
@@ -324,7 +333,7 @@ fn lenient_pinned<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>
 impl ShortcutsConfig {
     /// No overrides: the table is left out of `config.toml`.
     pub fn is_empty(&self) -> bool {
-        self.bindings.is_empty() && self.pinned.is_none()
+        self.bindings.is_empty() && self.pinned.is_none() && !self.single_keys_off
     }
 }
 
@@ -679,6 +688,9 @@ pub struct UiConfig {
     pub list_mode: ListMode,
     /// How PTZ preset pickers show saved positions: thumbnail cards, compact list, or table.
     pub preset_view_mode: PresetViewMode,
+    /// Motion preference: `false` follows the Windows "Show animations" setting, `true` always
+    /// reduces motion (no fades or slides).
+    pub reduce_motion: bool,
 }
 
 fn default_rtsp_port() -> u16 {
@@ -1556,6 +1568,24 @@ pinned = [5, \"camera.mute\"]
         )
         .unwrap();
         assert_eq!(c.shortcuts.pinned, Some(vec!["camera.mute".to_string()]));
+    }
+
+    #[test]
+    fn single_key_shortcuts_are_on_by_default_and_the_off_switch_round_trips() {
+        let c: Config = toml::from_str("version = 1\n").unwrap();
+        assert!(!c.shortcuts.single_keys_off);
+
+        let mut c = Config::default();
+        c.shortcuts.single_keys_off = true;
+        assert!(!c.shortcuts.is_empty());
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("single_keys_off = true"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.shortcuts.single_keys_off, "{text}");
+
+        // Back on: the key and the table leave the file again.
+        c.shortcuts.single_keys_off = false;
+        assert!(!toml::to_string(&c).unwrap().contains("single_keys_off"));
     }
 
     #[test]

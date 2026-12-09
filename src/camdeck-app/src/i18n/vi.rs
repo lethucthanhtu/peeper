@@ -903,8 +903,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Ẩn cửa sổ thay vì thoát để nhận diện, lịch hẹn và MCP tiếp tục chạy."
         }
         Key::TrayOpen => "Mở Peeper",
-        Key::TrayPauseAlerts => "Tạm dừng mọi thông báo",
-        Key::TrayResumeAlerts => "Tiếp tục nhận thông báo",
         Key::TrayQuit => "Thoát",
         Key::SettingsAutoUpdates => "Tự động kiểm tra cập nhật",
         Key::SettingsAutoDownload => "Tải bản cập nhật trong nền",
@@ -1515,5 +1513,53 @@ pub fn lookup(key: Key) -> &'static str {
         Key::StoryNotLinked => "chưa liên kết",
         Key::StoryLinked => "đã liên kết",
         Key::StoryLinkA11y => "{a} và {b}: {state}",
+        // --- lane 1 ---
+        // lane 1: shell
+        Key::ShellSearchClear => "Xóa tìm kiếm",
+        Key::ShellAlertsOn => "Cảnh báo: Bật",
+        Key::ShellAlertsOff => "Cảnh báo: Tắt",
+        Key::ShellAlertsTip => "Cảnh báo cho {camera}. Chế độ: {mode}. Bấm để chuyển sang {next}.",
+        Key::ShellRowRename => "Đổi tên",
+        Key::ShellRowEdit => "Sửa camera…",
+        Key::ShellRowRemove => "Xóa camera…",
+        Key::ShellRenameLabel => "Tên mới cho {camera}",
+        Key::ShellRemoveAsk => "Xóa \"{name}\" khỏi Peeper?",
+        Key::ShellRemoveConfirm => "Xóa",
+        Key::ShellHeaderMore => "Thêm thao tác",
+        // lane 1: grid
+        Key::GridSlotEmpty => "Ô trống",
+        Key::GridCameraRemoved => "Đã bỏ camera khỏi lưới",
+        Key::GridUndo => "Hoàn tác",
+        Key::EmptyTip1Title => "Thêm camera",
+        Key::EmptyTip1Detail => "Quét mạng hoặc nhập địa chỉ của camera.",
+        Key::EmptyTip2Title => "Sắp xếp lưới",
+        Key::EmptyTip2Detail => "Chọn 1, 4, 9 hoặc 16 ô rồi gán camera vào.",
+        Key::EmptyTip3Title => "Xem toàn màn hình",
+        Key::EmptyTip3Detail => "Bấm đúp vào một ô để phóng to.",
+        // lane 1: tile
+        Key::TileMoreActions => "Thêm thao tác",
+        Key::TileHowToFix => "Cách khắc phục",
+        // lane 1: keys
+        Key::ActShowShortcuts => "Xem phím tắt",
+        Key::ShortcutSheetTitle => "Phím tắt",
+        Key::ShortcutSheetClose => "Đóng",
+        Key::ShortcutSheetHint => "Bấm ? để mở danh sách này, Esc để đóng.",
+        Key::ShortcutSheetSingleOff => {
+            "Phím tắt một phím đang tắt, nên các phím không kèm Ctrl hoặc Alt trong danh sách không có tác dụng. Bật lại trong Cài đặt, Phím tắt."
+        }
+        Key::ShortcutSingleKeys => "Phím tắt một phím",
+        Key::ShortcutSingleKeysHint => {
+            "Chữ, số và dấu câu có tác dụng mà không cần Ctrl hoặc Alt. Khi tắt, chỉ phím tắt có Ctrl hoặc Alt, phím mũi tên, Space và bảng trợ giúp ? còn hoạt động. Chúng không bao giờ chạy khi bạn đang gõ."
+        }
+        Key::TrayAlertsOn => "Thông báo: bật",
+        Key::TrayAlertsOff => "Thông báo: tắt",
+        Key::TraySnapshotAll => "Chụp ảnh mọi camera",
+        Key::TraySnapshotsSaved => "Đã lưu {saved}/{total} ảnh",
+        Key::TrayOpenSettings => "Mở cài đặt",
+        Key::TrayStatusNone => "Chưa có camera",
+        Key::TrayStatusOne => "1 camera, {live} đang phát",
+        Key::TrayStatusMany => "{n} camera, {live} đang phát",
+        // lane 1: motion
+        Key::FsPtz => "Điều khiển PTZ",
     }
 }

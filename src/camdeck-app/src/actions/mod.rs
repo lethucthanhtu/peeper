@@ -8,6 +8,7 @@ pub mod chord;
 pub mod dispatch;
 pub mod keymap;
 pub mod pins;
+pub mod single_key;
 
 use camdeck_core::caps::QuickControl;
 use eframe::egui::Key as K;
@@ -50,6 +51,8 @@ pub enum ActionId {
     PtzZoomOut,
     Eco,
     Settings,
+    /// Opens the keyboard shortcut sheet (`?`).
+    ShowShortcuts,
 }
 
 /// Groups on the Settings page and, later, in the palette.
@@ -102,7 +105,7 @@ pub enum Trigger {
 }
 
 impl ActionId {
-    pub const ALL: [ActionId; 29] = [
+    pub const ALL: [ActionId; 30] = [
         ActionId::Fullscreen,
         ActionId::FocusNext,
         ActionId::FocusPrev,
@@ -132,6 +135,7 @@ impl ActionId {
         ActionId::PtzZoomOut,
         ActionId::Eco,
         ActionId::Settings,
+        ActionId::ShowShortcuts,
     ];
 
     /// The stable id saved in `config.toml`. Never rename one.
@@ -166,6 +170,7 @@ impl ActionId {
             ActionId::PtzZoomOut => "ptz.zoom_out",
             ActionId::Eco => "app.eco",
             ActionId::Settings => "app.settings",
+            ActionId::ShowShortcuts => "app.shortcuts",
         }
     }
 
@@ -204,6 +209,7 @@ impl ActionId {
             ActionId::PtzZoomOut => Key::ActPtzZoomOut,
             ActionId::Eco => Key::ActEco,
             ActionId::Settings => Key::ActSettings,
+            ActionId::ShowShortcuts => Key::ActShowShortcuts,
         }
     }
 
@@ -217,7 +223,7 @@ impl ActionId {
                 Category::Camera
             }
             PtzUp | PtzDown | PtzLeft | PtzRight | PtzZoomIn | PtzZoomOut => Category::Ptz,
-            Eco | Settings => Category::App,
+            Eco | Settings | ShowShortcuts => Category::App,
         }
     }
 
@@ -269,6 +275,7 @@ impl ActionId {
             ActionId::PtzZoomOut => const { &[Chord::key(K::Minus)] },
             ActionId::Eco => const { &[Chord::ctrl(K::E)] },
             ActionId::Settings => const { &[Chord::ctrl(K::Comma)] },
+            ActionId::ShowShortcuts => const { &[Chord::key(K::Questionmark)] },
         }
     }
 }

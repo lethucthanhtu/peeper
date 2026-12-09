@@ -10,7 +10,7 @@ use eframe::egui;
 use camdeck_config::model::{Grid, ShortcutsConfig};
 use camdeck_core::ids::DeviceId;
 
-use super::{ActionId, Chord, Keymap, Trigger};
+use super::{ActionId, Chord, Keymap, Trigger, single_key};
 use crate::gamepad::mapping::Action as PadAction;
 use crate::state::{AppState, Msg};
 use crate::ui::audio::MoreMenu;
@@ -34,6 +34,8 @@ pub struct Out {
     pub select: Option<DeviceId>,
     /// Open the camera list with the cursor in its search.
     pub search: bool,
+    /// Open the keyboard shortcut sheet.
+    pub sheet: bool,
 }
 
 /// The messages and UI changes of one action. An action whose target is missing does nothing.
@@ -96,6 +98,7 @@ pub fn run(a: ActionId, v: &View<'_>) -> Out {
         | ActionId::PtzZoomOut => {}
         ActionId::Eco => out.msgs.push(Msg::SetEco(!state.settings.eco)),
         ActionId::Settings => out.msgs.push(Msg::OpenSettings),
+        ActionId::ShowShortcuts => out.sheet = true,
         ActionId::QuickPrivacy
         | ActionId::QuickTracking
         | ActionId::QuickAlarmLight
@@ -176,7 +179,10 @@ fn main_window_free(state: &AppState) -> bool {
 /// Whether held shortcuts (talk, PTZ) may act now: no widget has the keyboard, no popup is open,
 /// and no dialog, playback or picture covers the main window.
 pub fn gate_open(ctx: &egui::Context, state: &AppState) -> bool {
-    !ctx.egui_wants_keyboard_input() && !egui::Popup::is_any_open(ctx) && main_window_free(state)
+    !ctx.egui_wants_keyboard_input()
+        && !egui::Popup::is_any_open(ctx)
+        && main_window_free(state)
+        && !crate::ui::shortcut_sheet::is_open(ctx)
 }
 
 /// Whether press shortcuts may act now. As [`gate_open`], except that an open menu popup (the
@@ -184,6 +190,7 @@ pub fn gate_open(ctx: &egui::Context, state: &AppState) -> bool {
 /// text field, and it keeps its own keys ([`MENU_KEYS`]). A text field still wins, in a popup too.
 fn press_gate_open(ctx: &egui::Context, state: &AppState, popup: bool) -> bool {
     main_window_free(state)
+        && !crate::ui::shortcut_sheet::is_open(ctx)
         && !ctx.text_edit_focused()
         && (popup || !ctx.egui_wants_keyboard_input())
 }
@@ -234,8 +241,13 @@ fn take_presses_except(
         if kept.contains(key) {
             return true;
         }
-        match keymap.action_for(Chord::from_event(*key, *modifiers)) {
-            Some(a) if fired_here(a) => {
+        let chord = Chord::from_event(*key, *modifiers);
+        match keymap.action_for(chord) {
+            // A single-key shortcut that is switched off leaves the key to the widgets.
+            Some(a)
+                if fired_here(a)
+                    && single_key::fires(chord, a, false, keymap.single_keys_off()) =>
+            {
                 if !repeat {
                     fired.push(a);
                 }
@@ -286,6 +298,9 @@ pub fn frame(
         );
         msgs.extend(out.msgs);
         keys.search |= out.search;
+        if out.sheet {
+            crate::ui::shortcut_sheet::open(ctx);
+        }
         if let Some(id) = out.select {
             *selected = Some(id);
         }
@@ -821,5 +836,64 @@ mod tests {
         st.dialogs.open = Some(Dialog::About);
         rig.step(&st, vec![press(Key::Q, Modifiers::NONE)], None);
         assert!(rig.keys.borrow().activity, "behind a dialog");
+    }
+
+    fn single_keys_off_state() -> (DeviceId, AppState) {
+        let (a, _, mut st) = two();
+        st.settings.shortcuts.single_keys_off = true;
+        (a, st)
+    }
+
+    #[test]
+    fn with_single_keys_off_letters_and_digits_are_left_alone_but_other_chords_fire() {
+        let (a, st) = single_keys_off_state();
+        let rig = Rig::new();
+        *rig.sel.borrow_mut() = Some(a);
+        rig.step(&st, vec![], None);
+        rig.step(&st, vec![press(Key::S, Modifiers::NONE)], None);
+        rig.step(&st, vec![release(Key::S)], None);
+        rig.step(&st, vec![press(Key::Num4, Modifiers::NONE)], None);
+        assert!(rig.got.borrow().is_empty(), "{:?}", rig.got.borrow());
+        // Ctrl+, (Settings) has a modifier, so it still fires.
+        rig.step(&st, vec![press(Key::Comma, Modifiers::COMMAND)], None);
+        assert!(
+            matches!(rig.got.borrow().as_slice(), [Msg::OpenSettings]),
+            "{:?}",
+            rig.got.borrow()
+        );
+    }
+
+    #[test]
+    fn with_single_keys_off_the_pressed_key_stays_in_the_event_list() {
+        let keymap = Keymap::from_config(&single_keys_off_state().1.settings.shortcuts);
+        let mut events = vec![press(Key::S, Modifiers::NONE)];
+        assert!(take_presses(&mut events, &keymap).is_empty());
+        assert_eq!(events.len(), 1, "a text field or button still gets the key");
+    }
+
+    #[test]
+    fn with_single_keys_off_held_single_key_actions_do_not_fire_either() {
+        let on = Keymap::default();
+        let off = Keymap::from_config(&single_keys_off_state().1.settings.shortcuts);
+        let minus_down = |k: Key| k == Key::Minus;
+        let space_down = |k: Key| k == Key::Space;
+        assert!(on.is_held(ActionId::PtzZoomOut, Modifiers::NONE, minus_down));
+        assert!(!off.is_held(ActionId::PtzZoomOut, Modifiers::NONE, minus_down));
+        // Space (talk) and the arrows are not single characters.
+        assert!(off.is_held(ActionId::Talk, Modifiers::NONE, space_down));
+    }
+
+    #[test]
+    fn the_shortcut_sheet_action_asks_for_the_sheet() {
+        let (_, _, st) = two();
+        let out = run(
+            ActionId::ShowShortcuts,
+            &View {
+                state: &st,
+                selected: None,
+                menu: None,
+            },
+        );
+        assert!(out.sheet && out.msgs.is_empty());
     }
 }
