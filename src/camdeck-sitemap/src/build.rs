@@ -4,16 +4,18 @@
 //! should carry out. No effect can move a camera; P0 only reads pictures the cameras already
 //! produce (the exhaustive test `no_ptz_effect_in_p0` keeps it so).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::key::CameraKey;
 
 mod flow;
+mod outcome;
 mod question;
 #[cfg(test)]
 mod tests;
 
 pub use flow::update;
+pub use outcome::{Outcome, Summary};
 pub use question::{Answer, Question, QuestionInputs, pick_question, wrap_deg};
 
 /// Main-stream stills grabbed per camera.
@@ -51,9 +53,9 @@ pub enum BuildState {
 pub enum Frames {
     /// Daylight colour pictures, usable for the ground plane.
     Day,
-    /// Night or infrared pictures: skipped.
+    /// Night or infrared pictures: skipped, the camera keeps its last place.
     Night,
-    /// No picture could be grabbed: skipped like night.
+    /// No picture could be grabbed: skipped, the camera keeps its last place.
     Unavailable,
 }
 
@@ -126,14 +128,16 @@ pub enum BuildEffect {
 #[derive(Clone, Debug, Default)]
 pub struct Build {
     state: BuildState,
+    /// Every camera of the build, in start order; each ends in the site file.
+    cams: Vec<CameraKey>,
+    /// How each camera ended, once known.
+    outcomes: BTreeMap<CameraKey, Outcome>,
     /// Cameras whose stills have not arrived yet.
     waiting: BTreeSet<CameraKey>,
     /// Cameras with usable daytime stills, in start order.
     usable: Vec<CameraKey>,
     /// Cameras whose analysis has not finished yet.
     pending: BTreeSet<CameraKey>,
-    /// Cameras with a ground plane.
-    analysed_ok: usize,
     /// Whether this build already asked its one question.
     asked: bool,
 }
