@@ -7,7 +7,9 @@
 //! scan the LAN (3 s) and match the Studio serials to the found devices. Matched cameras get
 //! their address filled in; for the others the user types an IP. "Nhập" turns the cameras that
 //! have an address into LAN cameras (preset `ezviz-h8c`, `needs_secret = true`) and sends
-//! [`Msg::ImportCameras`]. The secret is never asked here: the camera tile asks for it later.
+//! [`Msg::ImportCameras`]; the dialog then lists what was added and what was left out and why
+//! (`plan`, `summary`). Skip is remembered, so the offer does not come back on every start.
+//! The secret is never asked here: the camera tile asks for it later.
 
 use std::ffi::OsString;
 use std::net::IpAddr;
@@ -22,9 +24,7 @@ use camdeck_config::import::{
     import_profile,
 };
 use camdeck_config::import_done::{ImportDone, read_import_done};
-use camdeck_config::model::CameraConfig;
 use camdeck_config::paths::DataDir;
-use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::DiscoveredDevice;
 use camdeck_lan::discovery::match_serials;
@@ -35,8 +35,14 @@ use super::theme::{self, ButtonKind, DialogAction, space};
 use super::{DialogContext, modal};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
+use crate::storage_drive;
 
-const IMPORT_PRESET: &str = "ezviz-h8c";
+mod plan;
+mod summary;
+
+use plan::{ImportPlan, camera_title, plan_import};
+use summary::ImportSummary;
+
 const IMPORT_DONE_VERSION: u32 = 1;
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
 /// Dev-only override of the Studio folder (ignored by release builds).
@@ -127,48 +133,6 @@ fn load_studio(roots: &[PathBuf]) -> Loaded {
 // Pure helpers
 // ---------------------------------------------------------------------------------------
 
-fn serial_key(s: &str) -> String {
-    s.trim().to_ascii_lowercase()
-}
-
-/// Imported cameras that have an address, as LAN cameras with preset `ezviz-h8c` that still
-/// need their secret.
-///
-/// `matches` maps serial -> IP (discovered or typed by the user). Serials compare trimmed and
-/// case-insensitively; a serial that appears twice is imported once; cameras without a match
-/// are skipped.
-pub fn imported_to_configs(r: &ImportResult, matches: &[(String, IpAddr)]) -> Vec<CameraConfig> {
-    let preset = PresetKey::new(IMPORT_PRESET);
-    let user = camdeck_lan::presets::preset(&preset).and_then(|p| p.default_user.clone());
-    let mut seen: Vec<String> = Vec::new();
-    let mut out = Vec::new();
-    for cam in &r.cameras {
-        let key = serial_key(&cam.serial);
-        if key.is_empty() || seen.contains(&key) {
-            continue;
-        }
-        let Some((_, ip)) = matches.iter().find(|(s, _)| serial_key(s) == key) else {
-            continue;
-        };
-        seen.push(key);
-        let name = match cam.name.trim() {
-            "" => cam.serial.trim(),
-            n => n,
-        };
-        let mut cfg = CameraConfig::new(
-            DeviceId::lan(&uuid::Uuid::new_v4().to_string()),
-            name,
-            ProviderId::lan(),
-            preset.clone(),
-            ip.to_string(),
-        );
-        cfg.username.clone_from(&user);
-        cfg.needs_secret = true;
-        out.push(cfg);
-    }
-    out
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PhotoDir {
     None,
@@ -184,6 +148,13 @@ pub fn photo_dir(r: &ImportResult) -> PhotoDir {
             Err(why) => PhotoDir::Skipped(p.clone(), why),
         },
     }
+}
+
+/// The warning to show under an accepted photo folder: only when it is on the system drive
+/// (owner decision D1: saving there is allowed, but the user is told).
+fn photo_warning(photo: &PhotoDir, on_system_drive: bool) -> Option<&'static str> {
+    (matches!(photo, PhotoDir::Accepted(_)) && on_system_drive)
+        .then(storage_drive::system_drive_warning)
 }
 
 fn skipped_reason(why: DirRejected) -> &'static str {
@@ -238,6 +209,7 @@ fn import_done(root: &Path, r: &ImportResult) -> ImportDone {
         imported_at: now_rfc3339(),
         source_root: root.to_path_buf(),
         serials: r.cameras.iter().map(|c| c.serial.clone()).collect(),
+        skipped: false,
     }
 }
 
@@ -260,6 +232,8 @@ pub struct ImportState {
     ips: Vec<String>,
     scan: Option<ScanSlot>,
     found: Option<ScanResult>,
+    /// Set once Import was pressed: the dialog then shows the outcome instead of the list.
+    summary: Option<ImportSummary>,
     focus_first: bool,
 }
 
@@ -334,10 +308,16 @@ enum ImportFooterKind {
     CloseOnly,
     Import {
         field_enter: bool,
-        configs: Vec<CameraConfig>,
+        plan: ImportPlan,
         done: ImportDone,
         photo: PhotoDir,
     },
+}
+
+/// What the footer decided this frame.
+struct FooterOutcome {
+    msgs: Vec<Msg>,
+    reset: bool,
 }
 
 pub fn show(
@@ -369,12 +349,7 @@ pub fn show_body(
     }
     poll_scan(mem);
 
-    let can_scan = dialogs.discovery.is_some();
-    if !can_scan {
-        muted(ui, i18n::t(Key::ImportNoScanner));
-    }
-
-    draw_body(ui, mem, can_scan, popup_was_open)
+    draw_body(ui, mem, dialogs.discovery.is_some(), popup_was_open)
 }
 
 pub fn show_footer(
@@ -384,6 +359,17 @@ pub fn show_footer(
     body: ImportBody,
 ) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
+    let rescan = body.rescan;
+    let FooterOutcome { msgs, reset } = run_footer(ui, mem, body);
+    if reset {
+        mem.reset();
+    } else if rescan {
+        start_scan(mem, &ctx, dialogs);
+    }
+    msgs
+}
+
+fn run_footer(ui: &mut egui::Ui, mem: &mut ImportState, body: ImportBody) -> FooterOutcome {
     let mut msgs = Vec::new();
     let mut reset = false;
     match body.footer {
@@ -400,12 +386,12 @@ pub fn show_footer(
         }
         ImportFooterKind::Import {
             field_enter,
-            configs,
+            plan,
             done,
             photo,
         } => {
-            let ready = !configs.is_empty();
-            let import_label = i18n::import_action_count(configs.len());
+            let ready = !plan.configs.is_empty();
+            let import_label = i18n::import_action_count(plan.configs.len());
             let clicked = theme::dialog_actions_with_focus(
                 ui,
                 &[
@@ -417,26 +403,29 @@ pub fn show_footer(
                 std::mem::take(&mut mem.focus_first),
             );
             if clicked == Some(0) {
+                // Remember the choice, unless an earlier import or skip is on record already.
+                if mem.previous.is_none() {
+                    msgs.push(Msg::SkipImport(ImportDone {
+                        skipped: true,
+                        ..done
+                    }));
+                }
                 msgs.push(Msg::CloseDialog);
                 reset = true;
             } else if clicked == Some(1)
                 || (theme::dialog_enter(ui, field_enter, body.popup_was_open) && ready)
             {
+                let ImportPlan { configs, skipped } = plan;
+                mem.summary = Some(ImportSummary::new(configs.len(), skipped));
+                mem.focus_first = true;
                 msgs.push(Msg::ImportCameras(configs, done));
                 if let PhotoDir::Accepted(p) = photo {
                     msgs.push(Msg::SetSnapshotDir(Some(p)));
                 }
-                msgs.push(Msg::CloseDialog);
-                reset = true;
             }
         }
     }
-    if reset {
-        mem.reset();
-    } else if body.rescan {
-        start_scan(mem, &ctx, dialogs);
-    }
-    msgs
+    FooterOutcome { msgs, reset }
 }
 
 /// Collapsed "Details" section: source path, previous import, Studio layout, snapshot-folder
@@ -509,19 +498,28 @@ fn muted(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+/// A wrapped line of body text led by a warning icon, so the warning does not rest on colour.
+fn warning_line(ui: &mut egui::Ui, text: &str) {
+    let p = theme::palette();
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::XS;
+        super::icons::glyph(ui, Icon::Warning, 14.0, p.warning);
+        ui.add(
+            egui::Label::new(
+                RichText::new(text)
+                    .font(theme::font(theme::text::BODY_SM))
+                    .color(p.text),
+            )
+            .wrap(),
+        );
+    });
+}
+
 /// Whether the typed address is text that is not an IP address. An empty box is not invalid, it
 /// is just not filled in yet.
 fn ip_is_invalid(typed: &str) -> bool {
     let t = typed.trim();
     !t.is_empty() && t.parse::<IpAddr>().is_err()
-}
-
-/// The title of a camera row: its name, or its serial when it has no name.
-fn camera_title(cam: &ImportedCamera) -> &str {
-    match cam.name.trim() {
-        "" => cam.serial.trim(),
-        n => n,
-    }
 }
 
 /// Whether a camera row prints its serial under the title. A camera with no name (or one named
@@ -634,6 +632,18 @@ fn draw_body(
     can_scan: bool,
     popup_was_open: bool,
 ) -> ImportBody {
+    if let Some(summary) = &mem.summary {
+        summary::draw(ui, summary);
+        return ImportBody {
+            rescan: false,
+            popup_was_open,
+            footer: ImportFooterKind::CloseOnly,
+        };
+    }
+    if !can_scan {
+        muted(ui, i18n::t(Key::ImportNoScanner));
+    }
+
     let mut rescan = false;
     let ImportState {
         loaded,
@@ -750,26 +760,26 @@ fn draw_body(
         &photo,
         scan_count,
     );
+    let on_system_drive =
+        matches!(&photo, PhotoDir::Accepted(p) if storage_drive::is_on_system_drive(p));
+    if let Some(warning) = photo_warning(&photo, on_system_drive) {
+        ui.add_space(space::MD);
+        warning_line(ui, warning);
+    }
 
     let matches = address_matches(&result.cameras, &discovered, ips);
-    let configs = imported_to_configs(result, &matches);
+    let plan = plan_import(result, &matches);
     let done = import_done(root, result);
     ImportBody {
         rescan,
         popup_was_open,
         footer: ImportFooterKind::Import {
             field_enter,
-            configs,
+            plan,
             done,
             photo,
         },
     }
-}
-
-#[cfg(test)]
-struct DrawOutcome {
-    msgs: Vec<Msg>,
-    reset: bool,
 }
 
 #[cfg(test)]
@@ -778,61 +788,17 @@ fn draw(
     mem: &mut ImportState,
     can_scan: bool,
     popup_was_open: bool,
-) -> DrawOutcome {
+) -> FooterOutcome {
     let body = draw_body(ui, mem, can_scan, popup_was_open);
-    let mut msgs = Vec::new();
-    let mut reset = false;
-    match body.footer {
-        ImportFooterKind::CloseOnly => {
-            let clicked = theme::dialog_actions_with_focus(
-                ui,
-                &[DialogAction::primary(i18n::t(Key::Close))],
-                std::mem::take(&mut mem.focus_first),
-            );
-            if clicked == Some(0) || theme::dialog_enter(ui, false, body.popup_was_open) {
-                msgs.push(Msg::CloseDialog);
-                reset = true;
-            }
-        }
-        ImportFooterKind::Import {
-            field_enter,
-            configs,
-            done,
-            photo,
-        } => {
-            let ready = !configs.is_empty();
-            let import_label = i18n::import_action_count(configs.len());
-            let clicked = theme::dialog_actions_with_focus(
-                ui,
-                &[
-                    DialogAction::secondary(i18n::t(Key::Skip)),
-                    DialogAction::primary(&import_label)
-                        .enabled(ready)
-                        .disabled_tip(i18n::t(Key::ImportNeedIpTip)),
-                ],
-                std::mem::take(&mut mem.focus_first),
-            );
-            if clicked == Some(0) {
-                msgs.push(Msg::CloseDialog);
-                reset = true;
-            } else if clicked == Some(1)
-                || (theme::dialog_enter(ui, field_enter, body.popup_was_open) && ready)
-            {
-                msgs.push(Msg::ImportCameras(configs, done));
-                if let PhotoDir::Accepted(p) = photo {
-                    msgs.push(Msg::SetSnapshotDir(Some(p)));
-                }
-                msgs.push(Msg::CloseDialog);
-                reset = true;
-            }
-        }
-    }
-    DrawOutcome { msgs, reset }
+    run_footer(ui, mem, body)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
 
     use camdeck_config::import::ImportedLayout;
     use camdeck_config::import_done::write_import_done;
@@ -882,61 +848,6 @@ mod tests {
         assert!(!ip_is_invalid("fe80::1"));
         assert!(ip_is_invalid("192.168.1"));
         assert!(ip_is_invalid("camera.local"));
-    }
-
-    #[test]
-    fn import_marks_cameras_needs_secret_and_h8c() {
-        let r = result(vec![
-            cam("Cổng trước", "FAKESN0001"),
-            cam("Sân sau", "FAKESN0002"),
-        ]);
-        let configs = imported_to_configs(&r, &[("FAKESN0001".into(), ip("192.168.1.50"))]);
-        assert_eq!(configs.len(), 1, "the unmatched camera is skipped");
-        let c = &configs[0];
-        assert_eq!(c.preset, PresetKey::new("ezviz-h8c"));
-        assert!(c.needs_secret);
-        assert_eq!(c.host, "192.168.1.50");
-        assert_eq!(c.provider, ProviderId::new("lan"));
-        assert!(c.id.as_str().starts_with("lan:"));
-        assert_eq!(c.name, "Cổng trước");
-        assert_eq!(c.username.as_deref(), Some("admin"));
-    }
-
-    #[test]
-    fn serial_match_is_trimmed_and_case_insensitive() {
-        let r = result(vec![cam("A", " fakesn0001 ")]);
-        let configs = imported_to_configs(&r, &[("FakeSN0001  ".into(), ip("10.0.0.7"))]);
-        assert_eq!(configs.len(), 1);
-        assert_eq!(configs[0].host, "10.0.0.7");
-    }
-
-    #[test]
-    fn duplicate_serials_are_imported_once_with_fresh_ids() {
-        let r = result(vec![
-            cam("A", "FAKESN0001"),
-            cam("A again", "fakesn0001"),
-            cam("B", "FAKESN0002"),
-        ]);
-        let m = [
-            ("FAKESN0001".to_owned(), ip("10.0.0.1")),
-            ("FAKESN0002".to_owned(), ip("10.0.0.2")),
-        ];
-        let configs = imported_to_configs(&r, &m);
-        assert_eq!(configs.len(), 2);
-        assert_ne!(configs[0].id, configs[1].id);
-        assert_eq!(configs[0].name, "A");
-    }
-
-    #[test]
-    fn blank_name_falls_back_to_serial_and_blank_serial_is_skipped() {
-        let r = result(vec![cam("  ", "FAKESN0003"), cam("No serial", "")]);
-        let m = [
-            ("FAKESN0003".to_owned(), ip("10.0.0.3")),
-            (String::new(), ip("10.0.0.4")),
-        ];
-        let configs = imported_to_configs(&r, &m);
-        assert_eq!(configs.len(), 1);
-        assert_eq!(configs[0].name, "FAKESN0003");
     }
 
     #[test]
@@ -1093,8 +1004,29 @@ mod tests {
             imported_at: "2026-11-22T10:00:00Z".into(),
             source_root: root,
             serials: vec!["FAKESN0001".into()],
+            skipped: false,
         };
         write_import_done(&dir, &done).unwrap();
+        assert_eq!(should_offer(&roots, &dir), None);
+    }
+
+    #[test]
+    fn a_remembered_skip_stops_the_offer() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = data_dir(&t);
+        let root = synthetic_studio(t.path());
+        let roots = vec![root.clone()];
+        assert!(should_offer(&roots, &dir).is_some());
+
+        let loaded = load_studio(&roots);
+        let Loaded::Ready { result, .. } = loaded else {
+            panic!("fixture folder should load");
+        };
+        let skip = ImportDone {
+            skipped: true,
+            ..import_done(&root, &result)
+        };
+        write_import_done(&dir, &skip).unwrap();
         assert_eq!(should_offer(&roots, &dir), None);
     }
 
@@ -1117,14 +1049,16 @@ mod tests {
             ("FAKESN0001".to_owned(), ip("192.168.1.10")),
             ("fakesn0003".to_owned(), ip("192.168.1.12")),
         ];
-        let configs = imported_to_configs(&result, &matches);
-        assert_eq!(configs.len(), 2);
-        assert!(configs.iter().all(|c| c.needs_secret));
+        let plan = plan_import(&result, &matches);
+        assert_eq!(plan.configs.len(), 2);
+        assert!(plan.configs.iter().all(|c| c.needs_secret));
+        assert_eq!(plan.skipped.len(), 1, "FAKESN0002 has no address");
 
         let done = import_done(&root, &result);
         assert_eq!(done.version, IMPORT_DONE_VERSION);
         assert_eq!(done.serials.len(), 3);
         assert_eq!(done.source_root, root);
+        assert!(!done.skipped);
         assert!(done.imported_at.ends_with('Z'), "{}", done.imported_at);
         assert!(!format!("{done:?}").contains("SENTINEL"));
     }
@@ -1240,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_with_valid_typed_ip_emits_import_and_close() {
+    fn enter_with_valid_typed_ip_imports_and_keeps_the_dialog_for_the_summary() {
         let mut mem = ImportState {
             opened: true,
             loaded: Some(Loaded::Ready {
@@ -1274,7 +1208,7 @@ mod tests {
         });
         assert!(focused);
 
-        // Frame 3: pressing Enter submits the import and closes the dialog.
+        // Frame 3: pressing Enter submits the import; the dialog stays open with the summary.
         let enter_input = egui::RawInput {
             events: vec![egui::Event::Key {
                 key: egui::Key::Enter,
@@ -1292,16 +1226,120 @@ mod tests {
             msgs = out.msgs;
             reset = out.reset;
         });
-        assert!(reset, "submitting import should reset dialog state");
-        assert_eq!(msgs.len(), 2);
+        assert!(!reset, "the summary is shown before the dialog closes");
+        assert_eq!(msgs.len(), 1);
         assert!(matches!(
             &msgs[0],
-            Msg::ImportCameras(configs, _)
+            Msg::ImportCameras(configs, done)
                 if configs.len() == 1
                     && configs[0].name == "Cổng trước"
                     && configs[0].host == "192.168.1.50"
+                    && !done.skipped
         ));
-        assert!(matches!(&msgs[1], Msg::CloseDialog));
+        assert!(mem.summary.is_some());
+    }
+
+    fn ready_mem(previous: Option<&str>) -> ImportState {
+        ImportState {
+            opened: true,
+            loaded: Some(Loaded::Ready {
+                root: PathBuf::from(r"E:\Studio"),
+                result: result(vec![cam("Cổng trước", "FAKESN0001")]),
+            }),
+            previous: previous.map(str::to_owned),
+            ips: vec![String::new()],
+            found: Some(Ok(Vec::new())),
+            ..ImportState::default()
+        }
+    }
+
+    /// The dialog under test plus everything its footer decided so far.
+    struct Probe {
+        mem: ImportState,
+        msgs: Vec<Msg>,
+        reset: bool,
+    }
+
+    fn probe(mem: ImportState) -> Harness<'static, Probe> {
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(560.0, 600.0))
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui_state(
+                |ui, p: &mut Probe| {
+                    let out = draw(ui, &mut p.mem, false, false);
+                    p.msgs.extend(out.msgs);
+                    p.reset |= out.reset;
+                },
+                Probe {
+                    mem,
+                    msgs: Vec::new(),
+                    reset: false,
+                },
+            );
+        h.run();
+        h
+    }
+
+    #[test]
+    fn skip_is_remembered_once_and_never_overwrites_an_earlier_record() {
+        let mut h = probe(ready_mem(None));
+        h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::Skip))
+            .click();
+        h.run();
+        assert!(h.state().reset);
+        assert!(matches!(
+            h.state().msgs.as_slice(),
+            [Msg::SkipImport(done), Msg::CloseDialog] if done.skipped
+        ));
+
+        let mut h = probe(ready_mem(Some("2026-11-22 10:00")));
+        h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::Skip))
+            .click();
+        h.run();
+        assert!(matches!(h.state().msgs.as_slice(), [Msg::CloseDialog]));
+    }
+
+    #[test]
+    fn importing_shows_how_many_were_added_and_which_were_skipped() {
+        let mut mem = ready_mem(None);
+        mem.loaded = Some(Loaded::Ready {
+            root: PathBuf::from(r"E:\Studio"),
+            result: result(vec![
+                cam("Cổng trước", "FAKESN0001"),
+                cam("Sân sau", "FAKESN0002"),
+            ]),
+        });
+        mem.ips = vec!["192.168.1.50".into(), String::new()];
+        let mut h = probe(mem);
+        h.get_by_role_and_label(egui::Role::Button, &i18n::import_action_count(1))
+            .click();
+        h.run();
+        h.run();
+        assert!(!h.state().reset, "the dialog stays for the summary");
+        assert!(matches!(
+            h.state().msgs.first(),
+            Some(Msg::ImportCameras(configs, _)) if configs.len() == 1
+        ));
+        h.get_by_label(&i18n::import_summary_title(1, 1));
+        h.get_by_label_contains("Sân sau");
+        h.get_by_label_contains(i18n::t(Key::ImportSkipNoAddress));
+        h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::Close));
+    }
+
+    #[test]
+    fn a_photo_folder_on_the_system_drive_gets_the_warning_only_when_accepted() {
+        let accepted = PhotoDir::Accepted(PathBuf::from(r"C:\Photos"));
+        assert_eq!(
+            photo_warning(&accepted, true),
+            Some(storage_drive::system_drive_warning())
+        );
+        assert_eq!(photo_warning(&accepted, false), None);
+        assert_eq!(photo_warning(&PhotoDir::None, true), None);
+        let skipped = PhotoDir::Skipped(PathBuf::from("photos"), DirRejected::NotAbsolute);
+        assert_eq!(photo_warning(&skipped, true), None);
     }
 
     /// Puts the process-wide language back when the test ends, also when an assertion panics.

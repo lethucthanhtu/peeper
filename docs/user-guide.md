@@ -443,15 +443,18 @@ finds no Studio data. The dialog has no folder picker.
 2. The list has **Name**, **Serial** and **IP** columns. Peeper scans the network and fills
    in an IP for each camera it finds (tooltip **Found on network**). Fix or fill in the rest
    by hand. An invalid address shows **Invalid IP**.
-3. Click **Import ({count})**. You need at least one IP address.
+3. Click **Import ({count})**. You need at least one IP address. The dialog then shows a summary such as
+   "2 added, 1 skipped", and for each skipped camera the reason in plain words (no serial number,
+   no address, or the same serial number as another camera). Click **Close** when you have read it.
+   **Skip** closes the dialog and Peeper does not offer the import again on the next start.
 
 Imported cameras become LAN cameras with the EZVIZ preset. They have no password yet. Each
 tile asks for the verification code the first time it needs it. Peeper reads the Studio
 folder and never writes to it. If you import again, the dialog warns that "Importing again
 adds new cameras."
 
-The import also adopts the Studio snapshot folder, unless it is on drive C: or is not a full
-path.
+The import also adopts the Studio snapshot folder unless it is not a full path. A folder on
+drive C: is allowed; the dialog shows a warning that the system drive can fill up.
 
 ## The grid
 
