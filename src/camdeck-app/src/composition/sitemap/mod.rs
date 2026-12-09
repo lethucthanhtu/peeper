@@ -255,7 +255,11 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 
 /// Entry from the composition root: runs `effect` in the background and posts the answer.
 pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Notifier) {
-    let stills = CameraStills::of(rt, state);
+    // Only a capture reads pictures; other effects skip looking up every camera's device.
+    let stills = match effect {
+        SitemapEffect::GrabStills { .. } => CameraStills::of(rt, state),
+        _ => CameraStills::default(),
+    };
     let mut runner = Runner::new(rt.data_dir().root(), Arc::new(stills));
     runner.appearance = state.settings.detection.story_appearance;
     runner.clock = Arc::clone(&rt.clock);

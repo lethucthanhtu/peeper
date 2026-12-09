@@ -17,7 +17,7 @@ const STEP_S: u32 = 600;
 pub(super) async fn wake(clock: &dyn Clock, second: Duration, ticket: u64) -> SitemapMsg {
     let Some(now) = clock.now_local() else {
         tracing::warn!("site map: the local time is unknown, the daylight build was called off");
-        return SitemapMsg::CancelRetry;
+        return SitemapMsg::RetryLost(ticket);
     };
     let due = next_daylight(now);
     let step = second * STEP_S;

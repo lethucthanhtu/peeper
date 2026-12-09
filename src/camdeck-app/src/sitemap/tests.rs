@@ -82,14 +82,19 @@ fn solved_site(state: &mut AppState, n: u8) -> SiteFile {
             },
         );
     }
+    site_from(&last)
+}
+
+/// The site the runner would build for the Solve effect in `fx`.
+fn site_from(fx: &[SitemapEffect]) -> SiteFile {
     let Some(SitemapEffect::Solve {
         cams,
         analyses,
         confirmed,
         previous,
-    }) = last.first().cloned()
+    }) = fx.first().cloned()
     else {
-        panic!("expected a Solve effect, got {last:?}");
+        panic!("expected a Solve effect, got {fx:?}");
     };
     build_all(
         &cams,
@@ -473,6 +478,41 @@ fn a_rebuild_makes_a_moved_camera_known_again() {
 }
 
 #[test]
+fn a_moved_camera_without_a_new_picture_stays_unknown_after_a_rebuild() {
+    let mut st = state_with(2);
+    let site = solved_site(&mut st, 2);
+    run(&mut st, SitemapMsg::Solved(Box::new(site)));
+    run(&mut st, SitemapMsg::Answer(Answer::Skip));
+    let v = PtzVelocity {
+        pan: 0.5,
+        tilt: 0.0,
+        zoom: 0.0,
+    };
+    observe_at(&mut st, &ptz(1, PtzCmd::Move(v)), Instant::now());
+
+    // Night for camera 1: the rebuild keeps its old place, which may no longer be true.
+    run(&mut st, SitemapMsg::StartBuild);
+    for (cam, frames) in [(0, Frames::Day), (1, Frames::Night)] {
+        let cam = key(cam);
+        run(&mut st, SitemapMsg::Grabbed { cam, frames });
+    }
+    let fx = run(
+        &mut st,
+        SitemapMsg::Analysed {
+            cam: key(0),
+            analysis: Some(analysis(0)),
+        },
+    );
+    run(&mut st, SitemapMsg::Solved(Box::new(site_from(&fx))));
+
+    assert!(untouched(&st, 0));
+    assert!(
+        settling(&st, 1),
+        "a kept place is not proof the camera is back"
+    );
+}
+
+#[test]
 fn a_moved_camera_stays_unknown_when_an_old_map_is_loaded_after_the_move() {
     let mut st = state_with(1);
     let site = solved_site(&mut st, 1);
@@ -649,6 +689,7 @@ fn no_sitemap_effect_moves_a_camera() {
         SitemapMsg::RetryInDaylight,
         SitemapMsg::DaylightDue(1),
         SitemapMsg::CancelRetry,
+        SitemapMsg::RetryLost(1),
         SitemapMsg::Failed("disk".into()),
         SitemapMsg::SetMode(Mode::SiteMap),
     ];

@@ -69,3 +69,30 @@ fn a_camera_without_a_picture_keeps_its_place_and_the_owner_edits() {
 fn no_camera_at_all_is_no_map() {
     assert!(build_all(&[], &[], None, None, 1, false).is_none());
 }
+
+#[test]
+fn a_new_origin_puts_old_places_on_the_unlinked_row_with_their_edits() {
+    let cams = [key(0), key(1)];
+    let mut first = build_all(&cams, &[seen(0), seen(1)], None, None, 1, false).expect("site");
+    first.set_edit(home(0), OwnerEdit::CameraHeight(4.0));
+    regrid(&mut first);
+    assert_eq!(first.origin.camera, key(0));
+
+    // Only camera 1 was seen: it anchors the new frame, so camera 0's old place no longer fits.
+    let second = build_all(&cams, &[seen(1)], None, Some(&first), 2, false).expect("site");
+
+    assert_eq!(second.origin.camera, key(1));
+    let pose = &second.cameras[&home(0)];
+    assert_eq!(pose.xy.source, Source::Default);
+    assert_eq!(pose.height_m.value, 4.0);
+    assert_eq!(second.edits, first.edits);
+}
+
+#[test]
+fn an_origin_that_left_the_site_is_not_brought_back() {
+    let first =
+        build_all(&[key(0), key(1)], &[seen(0), seen(1)], None, None, 1, false).expect("site");
+    let cams = [key(1), key(2)];
+    let second = build_all(&cams, &[], None, Some(&first), 2, false).expect("site");
+    assert!(cams.contains(&second.origin.camera));
+}

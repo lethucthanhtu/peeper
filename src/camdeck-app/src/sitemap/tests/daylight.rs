@@ -54,13 +54,37 @@ fn building_by_hand_ends_the_wait() {
 }
 
 #[test]
-fn the_morning_never_restarts_a_running_build() {
+fn a_busy_morning_waits_for_the_next_one() {
     let mut st = state_with(1);
     run(&mut st, SitemapMsg::StartBuild);
-    st.sitemap.retry.arm();
-    let ticket = st.sitemap.retry.ticket;
-    assert!(run(&mut st, SitemapMsg::DaylightDue(ticket)).is_empty());
+    let ticket = st.sitemap.retry.arm();
+    let fx = run(&mut st, SitemapMsg::DaylightDue(ticket));
+    assert_eq!(
+        fx,
+        vec![SitemapEffect::WakeInDaylight { ticket: ticket + 1 }]
+    );
+    assert!(st.sitemap.retry.waiting);
     assert_eq!(*st.sitemap.build.state(), BuildState::Capturing);
+}
+
+#[test]
+fn asking_twice_keeps_one_wait() {
+    let mut st = state_with(1);
+    run(&mut st, SitemapMsg::RetryInDaylight);
+    assert!(run(&mut st, SitemapMsg::RetryInDaylight).is_empty());
+    assert_eq!(st.sitemap.retry.ticket, 1);
+}
+
+#[test]
+fn a_lost_wait_ends_only_itself() {
+    let mut st = state_with(1);
+    run(&mut st, SitemapMsg::RetryInDaylight);
+    run(&mut st, SitemapMsg::CancelRetry);
+    run(&mut st, SitemapMsg::RetryInDaylight);
+    run(&mut st, SitemapMsg::RetryLost(1));
+    assert!(st.sitemap.retry.waiting);
+    run(&mut st, SitemapMsg::RetryLost(2));
+    assert!(!st.sitemap.retry.waiting);
 }
 
 #[test]

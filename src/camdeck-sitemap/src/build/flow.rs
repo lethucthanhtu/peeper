@@ -144,6 +144,8 @@ fn answered(b: &mut Build, a: Answer) -> Vec<BuildEffect> {
 fn cancel(b: &mut Build) -> Vec<BuildEffect> {
     b.state = match b.state {
         BuildState::Capturing | BuildState::Analysing { .. } | BuildState::Draft => {
+            // A stopped build placed nothing: its partial counts would mislead.
+            b.outcomes.clear();
             BuildState::Idle
         }
         // The draft is already saved: closing the card keeps it, as a skip does.
@@ -156,5 +158,6 @@ fn cancel(b: &mut Build) -> Vec<BuildEffect> {
 
 fn fail(b: &mut Build, why: String) -> Vec<BuildEffect> {
     b.state = BuildState::Failed(why);
+    b.outcomes.clear();
     vec![BuildEffect::DeleteStills]
 }

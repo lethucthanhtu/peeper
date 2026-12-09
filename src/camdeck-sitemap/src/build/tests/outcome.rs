@@ -89,3 +89,17 @@ fn outcomes_wait_for_the_camera_and_reset_on_the_next_build() {
     assert_eq!(b.summary(), Summary::default());
     assert_eq!(b.cameras(), [cam("c")]);
 }
+
+#[test]
+fn a_cancelled_or_failed_build_reports_no_outcomes() {
+    let mut b = Build::default();
+    start(&mut b, &["a", "b"]);
+    grabbed(&mut b, "a", Frames::Night);
+    update(&mut b, BuildMsg::Cancel);
+    assert_eq!(b.summary(), Summary::default());
+
+    start(&mut b, &["a", "b"]);
+    grabbed(&mut b, "a", Frames::Night);
+    update(&mut b, BuildMsg::Failed("disk".into()));
+    assert_eq!(b.summary(), Summary::default());
+}

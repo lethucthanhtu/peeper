@@ -36,18 +36,20 @@ The owner saw "the map builds for only one camera" and nothing said why the othe
 4. **"Try again in daylight".** When any camera was skipped for night pictures, the panel offers
    to build again at the next 10:00 local time (`DAYLIGHT_HOUR`). The wait sleeps in short steps
    against the wall clock, so it survives the PC sleeping. It lasts for this session only. Cancel,
-   a newer wait, or a build started by hand ends it (a ticket makes a stale wake-up do nothing),
-   and it never restarts a build that is running. A read-only map never waits. If local time is
-   unknown the wait is called off with a warning in the log.
+   a newer wait, or a build started by hand ends it (a ticket makes a stale wake-up do nothing).
+   It never restarts a build that is running: if a build or an open question is still there at
+   10:00, it waits for the next morning. A read-only map never waits. If local time is unknown
+   the wait ends with a warning in the log; the ticket keeps that from ending a newer wait.
 5. **One log line per build, counts only.** No camera ids, names or addresses.
 
 ## Consequences
 
-- Kept poses stay in the frame of the previous build. When this build measures at least one
-  camera, the origin comes from this solve. The solve sorts cameras by key, so the origin is
-  normally the same camera as before; if it changes, a kept camera can sit off from the newly
-  placed ones until it is measured again. When no camera is measured, the
-  previous origin is kept.
+- Kept poses are in the frame of the previous build, so they are kept only when the origin is
+  the same camera. The last origin is placed first when it is measured or when nothing is, so
+  that is the usual case. If the origin changes (the last one gave no picture this time), the
+  cameras without a picture go on the unlinked row instead; the owner's edits still apply there.
+- A camera with no picture this time keeps its old place, which is not proof it is still there:
+  a recorded PTZ move on it stays (Settling/Unknown) after the build.
 - The daylight time is a fixed local offset read when the wait starts; a daylight-saving change
   during the wait can shift it by an hour.
 - A camera that refuses device snapshots without a session (some cloud cameras) still needs to be

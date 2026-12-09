@@ -93,6 +93,8 @@ pub enum SitemapMsg {
     CancelRetry,
     /// The wait with this ticket is over.
     DaylightDue(u64),
+    /// The wait with this ticket could not run (the local time is unknown).
+    RetryLost(u64),
     /// The owner answered the question card.
     Answer(Answer),
     /// The stills of one camera are in (or could not be taken).

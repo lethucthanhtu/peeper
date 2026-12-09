@@ -68,5 +68,5 @@ async fn an_unknown_local_time_calls_the_wait_off() {
     let msg = waiting_runner(Script::new(&[None]))
         .execute(SitemapEffect::WakeInDaylight { ticket: 1 })
         .await;
-    assert!(matches!(msg, Some(SitemapMsg::CancelRetry)));
+    assert!(matches!(msg, Some(SitemapMsg::RetryLost(1))));
 }

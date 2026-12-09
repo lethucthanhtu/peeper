@@ -1,6 +1,6 @@
 //! Assembling the site file from the per-camera analyses (spec 9.2 and 9.3).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camdeck_geo::Estimate;
 use camdeck_geo::grid::MAX_CAMERAS;
@@ -84,8 +84,9 @@ pub fn build_site(
 /// The site map with every camera of `cams` in it (spec 9.2), or `None` when `cams` is empty.
 ///
 /// A camera with no analysis this time (a night picture, no picture, not enough ground) keeps its
-/// views from `previous`, with the owner's edits. One that never had a place goes on the
-/// unlinked row, drawn Rough, so the owner can drag it.
+/// views from `previous`, with the owner's edits, as long as the origin is the same camera (else
+/// the old places are in another frame). One with no place to keep goes on the unlinked row,
+/// drawn Rough, so the owner can drag it; the owner's edits still apply there.
 pub fn build_all(
     cams: &[CameraKey],
     analyses: &[CameraAnalysis],
@@ -105,27 +106,22 @@ pub fn build_all(
             .map(|c| CameraAnalysis::unmeasured((*c).clone())),
     );
     let mut site = build_site(&all, confirmed, previous, built_at, appearance)?;
-    let Some(old) = previous else {
+    // Old places only fit when the frame is the same: the old origin is again camera 0.
+    let Some(old) = previous.filter(|old| old.origin == site.origin) else {
         return Some(site);
     };
-    let kept: Vec<(ViewKey, CameraPose)> = old
+    let kept: BTreeMap<&ViewKey, &CameraPose> = old
         .cameras
         .iter()
         .filter(|(v, _)| missing.contains(&&v.camera))
-        .map(|(v, p)| (v.clone(), p.clone()))
         .collect();
     if kept.is_empty() {
         return Some(site);
     }
-    for c in &missing {
-        if kept.iter().any(|(v, _)| v.camera == **c) {
-            site.cameras.retain(|v, _| v.camera != **c);
-        }
-    }
-    site.cameras.extend(kept);
-    if !all.iter().any(CameraAnalysis::measured) {
-        site.origin = old.origin.clone();
-    }
+    let kept_cams: BTreeSet<&CameraKey> = kept.keys().map(|v| &v.camera).collect();
+    site.cameras.retain(|v, _| !kept_cams.contains(&v.camera));
+    site.cameras
+        .extend(kept.into_iter().map(|(v, p)| (v.clone(), p.clone())));
     regrid(&mut site);
     Some(site)
 }
