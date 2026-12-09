@@ -102,6 +102,37 @@ fn a_group_move_does_not_reopen_the_camera() {
 }
 
 #[test]
+fn a_rename_does_not_reopen_the_camera() {
+    let mut local = Config::default();
+    local.camera.push(cam("lan:aa", "Front door"));
+    let mut st = syncing(&local);
+    let mut remote = local.clone();
+    remote.camera[0].name = "Gate".into();
+    let fx = update(&mut st, Msg::SyncPulled(Ok(changes_to(&remote))));
+    assert_eq!(
+        st.camera(&DeviceId::new("lan:aa")).expect("kept").name,
+        "Gate"
+    );
+    assert!(
+        !fx.iter()
+            .any(|e| matches!(e, Effect::StopTile(_) | Effect::StartTile(_))),
+        "{fx:?}"
+    );
+    assert_eq!(saves(&fx), 1);
+
+    // A rename together with a group move is still no reason to reopen it.
+    remote.camera[0].name = "Gate 2".into();
+    remote.camera[0].group = "Outside".into();
+    let fx = update(&mut st, Msg::SyncPulled(Ok(changes_to(&remote))));
+    assert_eq!(
+        st.camera(&DeviceId::new("lan:aa")).expect("kept").name,
+        "Gate 2"
+    );
+    assert!(!fx.iter().any(|e| matches!(e, Effect::StopTile(_))));
+    assert_eq!(saves(&fx), 1);
+}
+
+#[test]
 fn a_remote_language_switches_the_ui() {
     let mut st = syncing(&Config::default());
     let mut remote = Config::default();

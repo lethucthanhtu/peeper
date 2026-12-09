@@ -73,10 +73,12 @@ pub fn tick(state: &mut AppState) -> Option<Effect> {
     })
 }
 
-/// The camera without its group, to tell a group move from an edit.
-fn without_group(c: &CameraConfig) -> CameraConfig {
+/// The camera without the fields that change in place, to tell them from an edit that reopens
+/// the stream: the group and the display name.
+fn without_light_fields(c: &CameraConfig) -> CameraConfig {
     CameraConfig {
         group: String::new(),
+        name: String::new(),
         ..c.clone()
     }
 }
@@ -95,7 +97,7 @@ fn apply_changes(state: &mut AppState, changes: &[Change]) -> Vec<Effect> {
             fx.extend(update(state, Msg::RemoveCamera(old.id.clone())));
         }
     }
-    let mut regrouped = false;
+    let mut in_place = false;
     for cam in &after.camera {
         match before.camera.iter().find(|c| c.id == cam.id) {
             None => fx.extend(update(state, Msg::AddCamera(cam.clone()))),
@@ -106,8 +108,15 @@ fn apply_changes(state: &mut AppState, changes: &[Change]) -> Vec<Effect> {
                     // Before the save and the restart below, so the tile never sends it.
                     fx.push(Effect::ForgetLanSecret(cam.id.clone()));
                 }
-                if without_group(old) != without_group(cam) {
+                if without_light_fields(old) != without_light_fields(cam) {
                     fx.extend(update(state, Msg::EditCamera(cam.clone())));
+                } else if old.name != cam.name {
+                    // Not `Msg::EditCamera`: it restarts the stream and drops the camera's
+                    // state, and a name changes neither.
+                    if let Some(view) = state.cameras.iter_mut().find(|c| c.id == cam.id) {
+                        view.name.clone_from(&cam.name);
+                    }
+                    in_place = true;
                 }
                 if old.group != cam.group {
                     // Not `Msg::SetCameraGroup`: that one closes the group dialog.
@@ -115,7 +124,7 @@ fn apply_changes(state: &mut AppState, changes: &[Change]) -> Vec<Effect> {
                         Some(g) => state.groups.insert(cam.id.clone(), g),
                         None => state.groups.remove(&cam.id),
                     };
-                    regrouped = true;
+                    in_place = true;
                 }
             }
         }
@@ -123,7 +132,7 @@ fn apply_changes(state: &mut AppState, changes: &[Change]) -> Vec<Effect> {
     fx.extend(apply_prefs(state, &before, &after));
     let mut saved = false;
     fx.retain(|e| !matches!(e, Effect::SaveConfig) || !std::mem::replace(&mut saved, true));
-    if regrouped && !saved {
+    if in_place && !saved {
         fx.push(Effect::SaveConfig);
     }
     fx
