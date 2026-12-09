@@ -3,11 +3,14 @@
 use crate::estimate::{Estimate, Source};
 use evidence::link_of;
 use fuse::fuse;
+pub use heading::{FixedHeading, Heading};
+use heading::{fixed_yaw, pinned};
 use link::{Link, trace};
 pub use link::{rotate, wrap};
 
 mod evidence;
 mod fuse;
+mod heading;
 mod link;
 mod similarity;
 
@@ -67,6 +70,8 @@ pub struct Placement {
     pub yaw: f32,
     /// Variance of `yaw`.
     pub yaw_var: f32,
+    /// What the heading rests on; [`Heading::needs_owner`] flags a guessed one.
+    pub heading: Heading,
 }
 
 /// Pairwise evidence with how far the pairing behind it is trusted.
@@ -111,6 +116,18 @@ pub fn solve_poses(
 /// so one wrong pairing cannot drag a camera away. Evidence about cameras out of range, about a
 /// camera and itself, untrusted, or too thin to use is ignored.
 pub fn solve_weighted(cams: usize, evidence: &[WeightedEvidence]) -> Vec<Option<Placement>> {
+    solve_fixed(cams, evidence, &[])
+}
+
+/// [`solve_weighted`] with headings the owner set: each is a hard constraint, so the camera keeps
+/// exactly that heading and every camera placed from it is turned with it. A fixed heading on
+/// camera 0 turns the whole map. Headings for cameras out of range or not finite are ignored;
+/// none moves a camera without a chain of evidence.
+pub fn solve_fixed(
+    cams: usize,
+    evidence: &[WeightedEvidence],
+    fixed: &[FixedHeading],
+) -> Vec<Option<Placement>> {
     // Links are stored in both directions: (from placed camera, to new camera, new into placed).
     let mut edges: Vec<(usize, usize, Link)> = Vec::new();
     for w in evidence {
@@ -124,41 +141,63 @@ pub fn solve_weighted(cams: usize, evidence: &[WeightedEvidence]) -> Vec<Option<
             edges.push((w.b, w.a, link.inverse()));
         }
     }
+    let pin = |cam: usize, link: Link| match fixed_yaw(fixed, cam) {
+        Some(yaw) => pinned(link, yaw),
+        None => link,
+    };
     let mut world: Vec<Option<Link>> = vec![None; cams];
     if cams > 0 {
-        world[0] = Some(Link::anchor());
+        world[0] = Some(pin(0, Link::anchor()));
     }
-    while let Some((to, link)) = best_next(&world, &edges) {
+    while let Some((to, link)) = best_next(&world, &edges, &pin) {
         world[to] = Some(link);
     }
     world
         .iter()
         .enumerate()
-        .map(|(i, l)| l.as_ref().map(|l| placement(i, l)))
+        .map(|(i, l)| {
+            let owner = fixed_yaw(fixed, i).is_some();
+            l.as_ref().map(|l| placement(i, l, owner))
+        })
         .collect()
 }
 
-/// The unplaced camera whose fused placement is most certain, with that placement.
-fn best_next(world: &[Option<Link>], edges: &[(usize, usize, Link)]) -> Option<(usize, Link)> {
+/// The unplaced camera whose fused placement is most certain, with that placement. `pin` applies
+/// the owner's heading to each candidate before fusing, so links that only disagree on a heading
+/// the owner settled still agree.
+fn best_next(
+    world: &[Option<Link>],
+    edges: &[(usize, usize, Link)],
+    pin: &impl Fn(usize, Link) -> Link,
+) -> Option<(usize, Link)> {
     (0..world.len())
         .filter(|&to| world[to].is_none())
         .filter_map(|to| {
             let cands: Vec<Link> = edges
                 .iter()
                 .filter(|(_, t, _)| *t == to)
-                .filter_map(|(from, _, rel)| world[*from].map(|w| w.then(rel)))
+                .filter_map(|(from, _, rel)| world[*from].map(|w| pin(to, w.then(rel))))
                 .collect();
-            fuse(&cands).map(|l| (to, l))
+            fuse(&cands).map(|l| (to, pin(to, l)))
         })
         .min_by(|a, b| trace(a.1.cov).total_cmp(&trace(b.1.cov)))
 }
 
-fn placement(index: usize, link: &Link) -> Placement {
+fn placement(index: usize, link: &Link, owner: bool) -> Placement {
     let c = link.cov;
     let source = if index == 0 {
         Source::Default
     } else {
         Source::Auto(link.method)
+    };
+    let heading = if owner {
+        Heading::Owner
+    } else if index == 0 {
+        Heading::Reference
+    } else if link.yaw_seen {
+        Heading::Overlap
+    } else {
+        Heading::HandOff
     };
     Placement {
         position: Estimate {
@@ -171,6 +210,7 @@ fn placement(index: usize, link: &Link) -> Placement {
         },
         yaw: link.yaw as f32,
         yaw_var: link.yaw_var as f32,
+        heading,
     }
 }
 
