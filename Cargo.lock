@@ -850,6 +850,7 @@ dependencies = [
  "camdeck-lan",
  "camdeck-mcp-proto",
  "camdeck-media",
+ "camdeck-sitemap",
  "camdeck-sync",
  "clap",
  "eframe",
@@ -1013,6 +1014,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "camdeck-geo"
+version = "0.5.31"
+
+[[package]]
 name = "camdeck-lan"
 version = "0.5.31"
 dependencies = [
@@ -1088,6 +1093,15 @@ dependencies = [
  "tracing",
  "uniffi",
  "url",
+]
+
+[[package]]
+name = "camdeck-sitemap"
+version = "0.5.31"
+dependencies = [
+ "serde",
+ "serde_json",
+ "static_assertions",
 ]
 
 [[package]]

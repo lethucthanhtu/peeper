@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Tracking story (preview builds only, behind the `story-preview` build feature).** A **Tracking story** rail button opens a small window that follows a person, vehicle or animal from one camera to the next: "Person left Gate", "Expected at Yard in 8–15 s", "Not seen at Yard in the usual time", and the likely places as words ("likely", "possible"), never percentages. A schematic camera graph shows which camera pairs are linked or still learning. Stories, tracks and appearance data stay in memory only, are cleared after 10 minutes and are never saved, synced, logged, sent to notifications or to AI agents (ADR-0064). Tracking is off until `story_tracking = true` is set under `[detection]` in the config file; turning it off clears everything it learned. The normal build is unchanged.
+
 ### Changed
 - Android: improved mobile camera controls and screen states, including full screen, camera rename/removal confirmation, accessible labels, language selection, and clearer loading/error states. CI runs mobile smoke tests and retains their reports; iOS CI also retains simulator screenshots.
 

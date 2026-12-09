@@ -1,0 +1,185 @@
+use std::time::{Duration, Instant};
+
+use super::*;
+
+const FRAME: f32 = 0.5; // 2 fps
+
+fn det(foot: [f32; 2]) -> Det {
+    let (h, w) = (0.2, 0.08);
+    Det {
+        rect: [foot[0] - w / 2.0, foot[1] - h, foot[0] + w / 2.0, foot[1]],
+        class: Class::Person,
+        score: 0.9,
+    }
+}
+
+fn at(t0: Instant, frame: u32) -> Instant {
+    t0 + Duration::from_secs_f32(FRAME * frame as f32)
+}
+
+fn id_of(tr: &Tracker, det_idx: usize) -> Option<TrackId> {
+    tr.assignments()
+        .iter()
+        .find(|(i, _)| *i == det_idx)
+        .map(|(_, id)| *id)
+}
+
+#[test]
+fn constant_velocity_walker_is_one_id() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let mut ids = Vec::new();
+    let (mut started, mut ended) = (0, 0);
+    for f in 0..30 {
+        let foot = [0.1 + 0.02 * f as f32, 0.5 + 0.005 * f as f32];
+        for ev in tr.update(&[det(foot)], at(t0, f)) {
+            match ev {
+                TrackEvent::Started { .. } => started += 1,
+                TrackEvent::Ended { .. } => ended += 1,
+            }
+        }
+        ids.push(id_of(&tr, 0));
+    }
+    assert!(ids[0].is_some());
+    assert!(
+        ids.iter().all(|i| *i == ids[0]),
+        "one id for the whole walk"
+    );
+    assert_eq!((started, ended), (1, 0));
+    assert_eq!(tr.len(), 1);
+}
+
+#[test]
+fn started_needs_two_hits() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    assert!(tr.update(&[det([0.3, 0.5])], at(t0, 0)).is_empty());
+    let evs = tr.update(&[det([0.32, 0.5])], at(t0, 1));
+    match evs.as_slice() {
+        [TrackEvent::Started { at, .. }] => {
+            assert!(
+                (at[0] - 0.3).abs() < 1e-4 && (at[1] - 0.5).abs() < 1e-4,
+                "first foot point"
+            );
+        }
+        other => panic!("expected one Started, got {other:?}"),
+    }
+    // A one-frame ghost never confirms and ends silently.
+    let mut tr = Tracker::new();
+    assert!(tr.update(&[det([0.7, 0.5])], at(t0, 0)).is_empty());
+    assert!(tr.update(&[], at(t0, 1)).is_empty());
+    assert!(tr.update(&[], at(t0, 20)).is_empty());
+    assert!(tr.is_empty());
+}
+
+#[test]
+fn crossing_walkers_keep_ids() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let (mut id_a, mut id_b) = (None, None);
+    for f in 0..24u32 {
+        let a = [0.2 + 0.02 * f as f32, 0.50];
+        let b = [0.8 - 0.02 * f as f32, 0.52];
+        // B is hidden behind A for three frames while they cross.
+        let occluded = (14..17).contains(&f);
+        let dets: Vec<Det> = if occluded {
+            vec![det(a)]
+        } else {
+            vec![det(a), det(b)]
+        };
+        tr.update(&dets, at(t0, f));
+        let ia = id_of(&tr, 0);
+        let ib = if occluded { None } else { id_of(&tr, 1) };
+        if f == 3 {
+            (id_a, id_b) = (ia, ib);
+            assert!(id_a.is_some() && id_b.is_some() && id_a != id_b);
+        }
+        if f > 3 {
+            assert_eq!(ia, id_a, "walker A keeps its id at frame {f}");
+            if !occluded {
+                assert_eq!(ib, id_b, "walker B keeps its id at frame {f}");
+            }
+        }
+    }
+    assert_eq!(tr.len(), 2, "no ghost tracks were left behind");
+}
+
+#[test]
+fn ended_has_heading_within_10deg() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let theta = 30.0_f32.to_radians();
+    let mut last = [0.0; 2];
+    for f in 0..8u32 {
+        last = [
+            0.2 + 0.02 * theta.cos() * f as f32,
+            0.3 + 0.02 * theta.sin() * f as f32,
+        ];
+        tr.update(&[det(last)], at(t0, f));
+    }
+    // The walker leaves the view; five seconds later the track ends.
+    let evs = tr.update(&[], at(t0, 7) + Duration::from_secs(5));
+    match evs.as_slice() {
+        [
+            TrackEvent::Ended {
+                at, heading, class, ..
+            },
+        ] => {
+            assert_eq!(*class, Class::Person);
+            assert!((at[0] - last[0]).abs() < 1e-3 && (at[1] - last[1]).abs() < 1e-3);
+            assert!(
+                (heading - theta).abs() < 10.0_f32.to_radians(),
+                "heading {heading}"
+            );
+        }
+        other => panic!("expected one Ended, got {other:?}"),
+    }
+    assert!(tr.is_empty());
+}
+
+#[test]
+fn tracks_wiped_after_10_minutes() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    for f in 0..4u32 {
+        tr.update(&[det([0.2 + 0.02 * f as f32, 0.5])], at(t0, f));
+    }
+    assert_eq!(tr.len(), 1);
+    tr.update(&[], t0 + Duration::from_secs(601));
+    assert!(tr.is_empty(), "nothing older than 10 minutes is kept");
+}
+
+#[test]
+fn boxes_far_outside_the_frame_never_start_a_track() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let far = |rect: [f32; 4]| Det {
+        rect,
+        class: Class::Person,
+        score: 0.9,
+    };
+    let boxes = [
+        far([10.0, 10.0, 11.0, 11.0]),
+        far([-5.0, -5.0, -4.0, -4.0]),
+        far([0.2, 0.2, 1.6, 0.9]),
+        far([-0.6, 0.2, 0.3, 0.9]),
+    ];
+    for f in 0..4 {
+        assert!(tr.update(&boxes, at(t0, f)).is_empty());
+        assert!(tr.assignments().is_empty());
+        assert!(tr.is_empty());
+    }
+}
+
+#[test]
+fn boxes_slightly_past_the_edge_are_still_tracked() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    let edge = Det {
+        rect: [-0.1, 0.5, 0.05, 0.9],
+        class: Class::Person,
+        score: 0.9,
+    };
+    tr.update(&[edge], at(t0, 0));
+    assert_eq!(tr.len(), 1);
+}

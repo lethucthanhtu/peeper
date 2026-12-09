@@ -37,6 +37,7 @@ switch to English under [Settings](#settings).
 - [Gamepad](#gamepad)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Local detection](#local-detection)
+  - [Tracking story (preview)](#tracking-story-preview)
 - [Eco mode](#eco-mode)
 - [Tray icon](#tray-icon)
 - [AI agents (MCP)](#ai-agents-mcp)
@@ -1063,6 +1064,36 @@ Object detection on the CPU uses about half a CPU core for four cameras; on a gr
 each picture takes a few milliseconds and the CPU stays mostly free. If Peeper feels slow,
 check that **Detection device** is not set to **CPU**, lower **Cameras at once** or switch
 some cameras to **Motion**.
+
+### Tracking story (preview)
+
+Preview builds only: this window is missing from the normal download.
+
+Peeper can follow a person, vehicle or animal that leaves one camera and say where they are
+likely to turn up next. Tracking is off until you add `story_tracking = true` under
+`[detection]` in the config file; turning it off again forgets everything it learned. Open it
+with the **Tracking story** button in the rail; it never opens by itself. Detection must be on and the cameras set to **Motion** or **Objects** (see above).
+Objects are followed even when that camera only alerts on other classes or outside its preset
+area.
+
+Each card reads like "Person left Gate" and then where the story stands:
+
+- "Learning (5 of 20 walk-throughs)": Peeper is still learning how long it takes to walk
+  from this camera to the next.
+- "Expected at Yard in 8–15 s", then "Not seen at Yard in the usual time" in a warning
+  colour when that time has passed.
+- "Gate moved, waiting to re-locate" or "Gate sends too few frames to follow people" while
+  a camera is off its preset or below 2 frames a second.
+
+Below that, the likely places are listed with a word, never a percentage: "At Yard (likely)",
+"Between Gate and Yard (possible)", "May have left the site (possible)".
+
+The **Cameras** section draws the cameras in a circle: a solid line joins two cameras whose
+walking time Peeper has learned, a dashed line a pair it is still learning, and a camera in a
+warning colour is moved or too slow. The lines under the drawing say the same in words.
+
+Everything in this window is kept in memory only and cleared after 10 minutes. It is never
+saved, synced, added to notifications or shown to AI agents. Nothing pops up or makes a sound.
 
 ## Eco mode
 
