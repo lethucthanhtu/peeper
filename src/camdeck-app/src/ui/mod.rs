@@ -20,6 +20,8 @@ pub mod icons;
 pub mod import;
 pub mod live_quality;
 pub mod map2d;
+pub mod mcp_confirm_row;
+pub mod mcp_confirmation;
 pub mod mcp_connect;
 pub mod menu;
 pub mod modal;
@@ -227,6 +229,7 @@ pub struct UiState {
     pub pad: pad::PadUi,
     /// The in-app toast stack and its timers.
     pub toasts: toast::ToastHost,
+    pub mcp_confirmation: mcp_confirmation::State,
     /// Keyboard shortcuts: the live keymap and a held talk key.
     pub keys: crate::actions::dispatch::KeyState,
 }
@@ -249,6 +252,7 @@ impl Default for UiState {
             notifications: notifications::NotificationsUiState::default(),
             pad: pad::PadUi::default(),
             toasts: toast::ToastHost::default(),
+            mcp_confirmation: mcp_confirmation::State::default(),
             keys: crate::actions::dispatch::KeyState::default(),
         }
     }
@@ -547,6 +551,7 @@ pub fn draw(
         &mut ui_state.popups,
     ));
     msgs.extend(toasts(&ctx, state, &mut ui_state.toasts));
+    mcp_confirmation::show(&ctx, &mut ui_state.mcp_confirmation);
 
     let mut talk_held: Option<DeviceId> = None;
     // The talk key reaches a tile only when no dialog, popup or text field covers it, the same

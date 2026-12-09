@@ -249,16 +249,20 @@ enum Copied {
     Secret(SecretString),
 }
 
-/// Copies `copied`. A secret goes through [`mcp_clipboard`], which clears it again later; when
-/// the system clipboard cannot be used it falls back to egui, without the clearing.
-fn copy(ctx: &egui::Context, copied: Copied) {
+/// Copies `copied`. A secret is never sent through egui's ordinary clipboard path because that
+/// path cannot exclude history or cloud sync.
+fn copy(ctx: &egui::Context, copied: Copied) -> bool {
     match copied {
-        Copied::Plain(text) => ctx.copy_text(text),
+        Copied::Plain(text) => {
+            ctx.copy_text(text);
+            true
+        }
         Copied::Secret(secret) => {
             if mcp_clipboard::put_secret(&secret) {
                 mcp_clipboard::clear_later(secret);
+                true
             } else {
-                ctx.copy_text(secret.expose_secret().to_owned());
+                false
             }
         }
     }
@@ -732,13 +736,21 @@ fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
         super::copy_button::show(ui, "token", Some(i18n::t(Key::McpHttpCopyToken)), || {
             match mcp_http::stored_token(view.store.as_ref()) {
                 Ok(token) => {
-                    copy(&ctx, Copied::Secret(token));
-                    super::toast::notify(
-                        &ctx,
-                        super::toast::ToastKind::Success,
-                        i18n::t(Key::SettingsMcpCopied),
-                    );
-                    true
+                    if copy(&ctx, Copied::Secret(token)) {
+                        super::toast::notify(
+                            &ctx,
+                            super::toast::ToastKind::Success,
+                            i18n::t(Key::SettingsMcpCopied),
+                        );
+                        true
+                    } else {
+                        super::toast::notify(
+                            &ctx,
+                            super::toast::ToastKind::Error,
+                            i18n::t(Key::McpHttpCopyFailed),
+                        );
+                        false
+                    }
                 }
                 Err(_) => {
                     super::toast::notify(

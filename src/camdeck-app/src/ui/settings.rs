@@ -1315,6 +1315,11 @@ fn mcp_section(
                 msgs.push(Msg::SetMcpControl(control));
             }
         });
+        theme::settings_divider(ui);
+        msgs.extend(super::mcp_confirm_row::show(
+            ui,
+            state.settings.mcp_confirmation,
+        ));
         // With agent access on and a port chosen, show the connection and how to connect an AI
         // app.
         let port = state.settings.mcp_http_port;

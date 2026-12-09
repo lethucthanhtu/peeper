@@ -269,7 +269,7 @@ impl HttpHost {
         let cancel = CancellationToken::new();
         let (done, ended) = mpsc::sync_channel::<()>(0);
         let launch = Launch {
-            link: Arc::new(Link::new(config.connector.clone(), "http")),
+            link: Arc::new(Link::new(config.connector.clone(), peeper_mcp::HTTP_CLIENT)),
             token,
             stop: cancel.clone(),
             log: config.log.clone(),
