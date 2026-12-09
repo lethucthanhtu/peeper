@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.36] - 2026-12-09
+
 ### Changed
 - The mic button on a tile toggles: click once to talk and click again to stop, or hold it as before. Its label says which ("Talking. Click to stop"), and screen readers can now start talk too. A talk started with a click stops when the window loses focus, when it fails, or when another camera takes the mic (UX-78).
 - The help line under the area map is shorter and says the map is a sketch of where your cameras are. The keyboard shortcuts moved to its hover text (UX-78).
