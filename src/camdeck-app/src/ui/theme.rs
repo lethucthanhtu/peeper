@@ -753,6 +753,9 @@ pub mod size {
     pub const RAIL_BUTTON: f32 = 44.0;
     /// The camera list panel (Hearth).
     pub const LIST_W: f32 = 260.0;
+    /// The smallest click area of any control (owner D4). An icon keeps its drawn size and its
+    /// hit area grows around it to this side.
+    pub const MIN_HIT: f32 = 32.0;
     /// Square icon button; meets the 24 px minimum target with room to spare.
     pub const ICON_BUTTON: f32 = 30.0;
     pub const DIALOG_BUTTON_H: f32 = 34.0;

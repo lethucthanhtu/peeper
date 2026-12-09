@@ -20,11 +20,14 @@ use std::time::Duration;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, Layout, Margin, Sense, Stroke};
 
 use super::icons::{self, Icon};
-use super::theme::{self, radius, size, space, text};
+use super::theme::{self, radius, size, space, text, ButtonKind};
+use super::toast_action::ToastAction;
 use crate::i18n;
 
 /// How long a plain info or success toast stays.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
+/// How long an info or success toast with a button ("Undo") stays, so there is time to reach it.
+pub const ACTION_TIMEOUT: Duration = Duration::from_secs(10);
 /// How many toasts are drawn at once; the rest wait their turn.
 pub const MAX_VISIBLE: usize = 3;
 /// The longest time one frame may count against the timers, so a window that was asleep does not
@@ -49,6 +52,61 @@ impl ToastKind {
             ToastKind::Info | ToastKind::Success => Some(TIMEOUT),
         }
     }
+
+    /// Like [`ToastKind::timeout`], but longer when the toast has a button to press.
+    fn timeout_with(self, has_action: bool) -> Option<Duration> {
+        self.timeout()
+            .map(|t| if has_action { ACTION_TIMEOUT } else { t })
+    }
+}
+
+/// The one button a toast may carry, next to its close button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToastButton {
+    /// The visible caption, which is also the button's accessible name.
+    pub label: String,
+    pub action: ToastAction,
+}
+
+/// A toast to send with [`Notice::send`]: the message, its kind and an optional button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    kind: ToastKind,
+    text: String,
+    button: Option<ToastButton>,
+}
+
+impl Notice {
+    pub fn new(kind: ToastKind, text: impl Into<String>) -> Self {
+        Notice {
+            kind,
+            text: text.into(),
+            button: None,
+        }
+    }
+
+    /// Adds a button; pressing it closes the toast and hands `action` back from
+    /// [`ToastHost::show`].
+    pub fn with_action(mut self, label: impl Into<String>, action: ToastAction) -> Self {
+        self.button = Some(ToastButton {
+            label: label.into(),
+            action,
+        });
+        self
+    }
+
+    /// Queues the toast from UI code that has only the egui context, see [`notify`].
+    pub fn send(self, ctx: &egui::Context) {
+        ctx.data_mut(|d| {
+            d.get_temp_mut_or_default::<Pending>(pending_id())
+                .0
+                .push(self);
+        });
+        ctx.request_repaint();
+        if ctx.viewport_id() != egui::ViewportId::ROOT {
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }
+    }
 }
 
 /// Identifies one toast while it is in the queue.
@@ -63,6 +121,8 @@ pub struct Toast {
     pub text: String,
     /// Mirrors a banner in the application state, which the caller removes when this goes away.
     pub banner: bool,
+    /// The optional button next to the close button.
+    pub button: Option<ToastButton>,
     /// Time left before it goes away; `None` stays until closed.
     remaining: Option<Duration>,
 }
@@ -102,17 +162,36 @@ impl ToastQueue {
     /// Adds a message. The same message that is already queued is not stacked twice; its
     /// countdown starts over.
     pub fn push(&mut self, kind: ToastKind, text: impl Into<String>) -> ToastId {
-        self.push_from(kind, text.into(), false, false)
+        self.push_notice(Notice::new(kind, text))
     }
 
-    fn push_from(&mut self, kind: ToastKind, text: String, banner: bool, stays: bool) -> ToastId {
-        let timeout = if stays { None } else { kind.timeout() };
+    /// Adds a message that may carry a button. A repeat of a queued message takes the new
+    /// button, so "Undo" always undoes the latest change.
+    pub fn push_notice(&mut self, notice: Notice) -> ToastId {
+        let Notice { kind, text, button } = notice;
+        self.push_from(kind, text, false, false, button)
+    }
+
+    fn push_from(
+        &mut self,
+        kind: ToastKind,
+        text: String,
+        banner: bool,
+        stays: bool,
+        button: Option<ToastButton>,
+    ) -> ToastId {
+        let timeout = if stays {
+            None
+        } else {
+            kind.timeout_with(button.is_some())
+        };
         if let Some(t) = self
             .items
             .iter_mut()
             .find(|t| t.banner == banner && t.kind == kind && t.text == text)
         {
             t.remaining = timeout;
+            t.button = button;
             return t.id;
         }
         let id = ToastId(self.next_id);
@@ -122,6 +201,7 @@ impl ToastQueue {
             kind,
             text,
             banner,
+            button,
             remaining: timeout,
         });
         id
@@ -145,7 +225,7 @@ impl ToastQueue {
                 .iter()
                 .any(|t| t.banner && t.kind == *kind && t.text == *text);
             if !known {
-                self.push_from(*kind, (*text).to_owned(), true, *stays);
+                self.push_from(*kind, (*text).to_owned(), true, *stays, None);
             }
         }
     }
@@ -188,7 +268,7 @@ impl ToastQueue {
 
 /// What the screens that have no application state send, see [`notify`].
 #[derive(Clone, Default)]
-struct Pending(Vec<(ToastKind, String)>);
+struct Pending(Vec<Notice>);
 
 fn pending_id() -> egui::Id {
     egui::Id::unique("camdeck.toast.pending")
@@ -198,16 +278,16 @@ fn pending_id() -> egui::Id {
 /// on the next frame of the main window, which draws the stack; a call from a child viewport
 /// (a pop-out window) wakes the main window as well, or the toast would wait for its next input.
 pub fn notify(ctx: &egui::Context, kind: ToastKind, message: impl Into<String>) {
-    let message = message.into();
-    ctx.data_mut(|d| {
-        d.get_temp_mut_or_default::<Pending>(pending_id())
-            .0
-            .push((kind, message));
-    });
-    ctx.request_repaint();
-    if ctx.viewport_id() != egui::ViewportId::ROOT {
-        ctx.request_repaint_of(egui::ViewportId::ROOT);
-    }
+    Notice::new(kind, message).send(ctx);
+}
+
+/// What [`ToastHost::show`] reports back for one frame.
+#[derive(Debug, Default)]
+pub struct ToastEvents {
+    /// Banner-backed toasts that were closed or ran out; the caller removes those banners.
+    pub gone_banners: Vec<Toast>,
+    /// Buttons pressed this frame; see [`super::toast_action::handle`].
+    pub actions: Vec<ToastAction>,
 }
 
 /// The toast queue plus the clock it counts against. Lives in the UI state.
@@ -222,9 +302,9 @@ impl ToastHost {
         &self.queue
     }
 
-    /// Draws the stack and advances the countdowns. Returns the banner-backed toasts that were
-    /// closed or ran out this frame; the caller removes those banners from the state.
-    pub fn show(&mut self, ctx: &egui::Context, banners: &[(ToastKind, &str, bool)]) -> Vec<Toast> {
+    /// Draws the stack and advances the countdowns. Reports the banner-backed toasts that were
+    /// closed or ran out and the buttons that were pressed this frame.
+    pub fn show(&mut self, ctx: &egui::Context, banners: &[(ToastKind, &str, bool)]) -> ToastEvents {
         let now = ctx.input(|i| i.time);
         let step = self
             .last_time
@@ -235,17 +315,18 @@ impl ToastHost {
         let pending = ctx.data_mut(|d| {
             std::mem::take(&mut d.get_temp_mut_or_default::<Pending>(pending_id()).0)
         });
-        for (kind, message) in pending {
-            self.queue.push(kind, message);
+        for notice in pending {
+            self.queue.push_notice(notice);
         }
         self.queue.sync_banners(banners);
         if self.queue.is_empty() {
             self.last_time = None;
-            return Vec::new();
+            return ToastEvents::default();
         }
 
         let mut held = Vec::new();
         let mut closed = Vec::new();
+        let mut actions = Vec::new();
         let width = size::TOAST_W.min(ctx.content_rect().width() * 0.92);
         egui::Area::new(egui::Id::unique("camdeck.toasts"))
             .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -space::LG))
@@ -259,7 +340,10 @@ impl ToastHost {
                     if state.held {
                         held.push(toast.id);
                     }
-                    if state.closed {
+                    if state.pressed {
+                        actions.extend(toast.button.as_ref().map(|b| b.action.clone()));
+                    }
+                    if state.closed || state.pressed {
                         closed.push(toast.id);
                     }
                 }
@@ -274,7 +358,10 @@ impl ToastHost {
             ctx.request_repaint_after(left.min(MAX_FRAME_STEP).max(Duration::from_millis(16)));
         }
         removed.retain(|t| t.banner);
-        removed
+        ToastEvents {
+            gone_banners: removed,
+            actions,
+        }
     }
 }
 
@@ -283,6 +370,8 @@ struct Drawn {
     /// The pointer is over it or its close button has the keyboard focus: do not count down.
     held: bool,
     closed: bool,
+    /// Its button was pressed.
+    pressed: bool,
 }
 
 fn glyph(kind: ToastKind) -> (Icon, Color32) {
@@ -304,9 +393,13 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
     let content_w = width - 2.0 * space::MD - 2.0;
     let glyph_side = size::TOAST_ICON;
     let gap = space::SM;
-    let text_w = content_w - glyph_side - size::TOAST_CLOSE - 2.0 * gap;
+    let caption = toast.button.as_ref().map(|b| b.label.as_str());
+    let button_w = caption.map_or(0.0, |label| action_width(ui, label) + gap);
+    let text_w = content_w - glyph_side - size::TOAST_CLOSE - 2.0 * gap - button_w;
     let mut closed = false;
+    let mut pressed = false;
     let mut close_focused = false;
+    let mut button_focused = false;
 
     let framed = egui::Frame::new()
         .fill(theme::toast_surface())
@@ -328,7 +421,13 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
             let galley = ui.painter().layout_job(job);
             // Size the row before laying it out: a growing horizontal row centres each item on
             // the height it had so far, which left the glyph above a two-line message.
-            let row_h = galley.size().y.max(glyph_side).max(size::TOAST_CLOSE);
+            let button_h = if caption.is_some() { size::MIN_HIT } else { 0.0 };
+            let row_h = galley
+                .size()
+                .y
+                .max(glyph_side)
+                .max(size::TOAST_CLOSE)
+                .max(button_h);
             ui.allocate_ui_with_layout(
                 egui::vec2(content_w, row_h),
                 Layout::left_to_right(Align::Center),
@@ -354,6 +453,18 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
                             }
                         },
                     );
+
+                    if let Some(label) = caption {
+                        let button = theme::add_kind(
+                            ui,
+                            ButtonKind::Ghost,
+                            theme::button(ButtonKind::Ghost, label)
+                                .min_size(egui::vec2(0.0, size::MIN_HIT)),
+                            true,
+                        );
+                        button_focused = button.has_focus();
+                        pressed = button.clicked();
+                    }
 
                     let close = icons::button_sized(
                         ui,
@@ -411,9 +522,20 @@ fn draw_toast(ui: &mut egui::Ui, toast: &Toast, width: f32) -> Drawn {
     });
 
     Drawn {
-        held: close_focused || ui.rect_contains_pointer(rect),
+        held: close_focused || button_focused || ui.rect_contains_pointer(rect),
         closed,
+        pressed,
     }
+}
+
+/// The width of a toast button with `label`, padding included.
+fn action_width(ui: &egui::Ui, label: &str) -> f32 {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        theme::font_semibold(text::BODY),
+        theme::palette().text,
+    );
+    galley.size().x + 2.0 * ui.spacing().button_padding.x + 2.0
 }
 
 #[cfg(test)]
@@ -610,7 +732,7 @@ mod tests {
             ..egui::RawInput::default()
         };
         let mut out = ctx.run_ui(input, |ui| {
-            removed = host.show(ui.ctx(), banners);
+            removed = host.show(ui.ctx(), banners).gone_banners;
         });
         out.textures_delta.clear();
         (removed, out)
@@ -1035,7 +1157,7 @@ mod tests {
         let mut removed = Vec::new();
         let mut later_saw_escape = true;
         let mut out = ctx.run_ui(input, |ui| {
-            removed = host.show(ui.ctx(), &banners);
+            removed = host.show(ui.ctx(), &banners).gone_banners;
             // What the fullscreen grid, drawn after the toasts, would check.
             later_saw_escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
         });
@@ -1064,7 +1186,7 @@ mod tests {
         let mut removed = Vec::new();
         let mut later_saw_escape = false;
         let mut out = ctx.run_ui(input, |ui| {
-            removed = host.show(ui.ctx(), &banners);
+            removed = host.show(ui.ctx(), &banners).gone_banners;
             later_saw_escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
         });
         out.textures_delta.clear();
