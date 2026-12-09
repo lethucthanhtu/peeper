@@ -267,3 +267,98 @@ fn notification_settings_are_disabled_with_a_reason_while_notifications_are_off(
     let kind = h.get_by_role_and_label(Role::Switch, smoke);
     assert!(!kind.accesskit_node().data().is_disabled());
 }
+
+/// Opens Advanced with agent access on and agent control as given.
+fn open_agents(control: bool) -> Harness<'static, Hs> {
+    open(SettingsSection::Advanced, |s| {
+        s.settings.mcp_allow = true;
+        s.settings.mcp_control = control;
+    })
+}
+
+fn click_control_switch(h: &mut Harness<'static, Hs>) {
+    h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpControl))
+        .click();
+    h.run();
+}
+
+fn click_button(h: &mut Harness<'static, Hs>, label: &str) {
+    h.get_by_role_and_label(Role::Button, label).click();
+    h.run();
+}
+
+fn control_msgs(h: &Harness<'static, Hs>) -> Vec<bool> {
+    h.state()
+        .msgs
+        .iter()
+        .filter_map(|m| match m {
+            Msg::SetMcpControl(on) => Some(*on),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn turning_agent_control_on_asks_first_and_sends_nothing_until_yes() {
+    let mut h = open_agents(false);
+    let question = i18n::t(Key::SettingsMcpControlAsk);
+    assert!(h.query_by_label(question).is_none(), "no question yet");
+
+    click_control_switch(&mut h);
+    h.get_by_label(question);
+    assert!(control_msgs(&h).is_empty(), "nothing is sent before Yes");
+
+    click_button(&mut h, i18n::t(Key::SettingsMcpControlAskYes));
+    assert_eq!(control_msgs(&h), [true]);
+    assert!(h.query_by_label(question).is_none(), "the question closes");
+}
+
+#[test]
+fn cancelling_the_agent_control_question_sends_nothing() {
+    let mut h = open_agents(false);
+    click_control_switch(&mut h);
+    let cancel = h.get_by_role_and_label(Role::Button, i18n::t(Key::Cancel));
+    assert!(
+        cancel.accesskit_node().is_focused(),
+        "Cancel has focus, so Enter is the safe answer"
+    );
+    click_button(&mut h, i18n::t(Key::Cancel));
+    assert!(control_msgs(&h).is_empty());
+    assert!(
+        h.query_by_label(i18n::t(Key::SettingsMcpControlAsk))
+            .is_none()
+    );
+}
+
+#[test]
+fn turning_agent_control_off_needs_no_confirmation() {
+    let mut h = open_agents(true);
+    click_control_switch(&mut h);
+    assert_eq!(control_msgs(&h), [false]);
+    assert!(
+        h.query_by_label(i18n::t(Key::SettingsMcpControlAsk))
+            .is_none()
+    );
+}
+
+#[test]
+fn the_ai_assistants_section_has_a_heading_under_advanced() {
+    let h = open(SettingsSection::Advanced, |_| {});
+    // The connect panel may draw the same title while access is on, so ask for at least one.
+    let headings = h
+        .query_all_by_role_and_label(Role::Heading, i18n::t(Key::McpAssistantsTitle))
+        .count();
+    assert!(headings >= 1);
+}
+
+#[test]
+fn the_video_and_sound_page_titles_its_two_groups() {
+    let h = open(SettingsSection::Video, |_| {});
+    let title = h.get_by_role_and_label(Role::Heading, i18n::t(Key::SettingsVideo));
+    assert_eq!(title.accesskit_node().data().level(), Some(1));
+    for group in [Key::SettingsVideoPerformance, Key::SettingsVideoSound] {
+        let heading = h.get_by_role_and_label(Role::Heading, i18n::t(group));
+        assert_eq!(heading.accesskit_node().data().level(), Some(2));
+    }
+    h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsEco));
+}

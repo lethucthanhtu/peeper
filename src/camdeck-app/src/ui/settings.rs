@@ -1,8 +1,8 @@
 //! UI: settings.
 //!
 //! Beeper-inspired two-pane settings layout (`docs/design/popups.md`): left section navigation
-//! rail (order in [`SettingsSection::ALL`]: Appearance, Accounts & bridges, Storage, Notifications,
-//! Gamepad, Shortcuts, Detection, Start-up, MCP, Advanced) and right scrollable content pane
+//! rail (order in [`SettingsSection::ALL`]: Appearance, Accounts & bridges, Areas, Storage, Video
+//! and sound, Notifications, Gamepad, Shortcuts, Detection, Start-up, Advanced) and right scrollable content pane
 //! with grouped rounded cards and pill toggles. Each folder field stays editable (type or paste a
 //! path, then Apply) and has a Browse… action that opens the Windows folder dialog on a worker
 //! thread ([`super::folder_picker`]); a picked folder is applied like Apply, a cancel changes
@@ -22,21 +22,22 @@ use crate::state::{AppState, Msg};
 
 mod accounts;
 mod advanced;
+mod ai_assistants;
 mod appearance;
-mod mcp;
 mod notifications;
 mod startup;
 mod status_line;
 mod storage;
+mod video;
 
 use accounts::accounts_section;
 use advanced::advanced_section;
 use appearance::appearance_section;
-use mcp::mcp_section;
 use notifications::notifications_section;
 use startup::startup_section;
 pub use storage::{DirRejected, accept_dir};
 use storage::{PickerHandle, RecordDirField, apply_finished_picks, storage_section};
+use video::video_section;
 
 /// Sections listed in the left navigation rail of the Settings popup.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -46,12 +47,12 @@ pub enum SettingsSection {
     Accounts,
     Areas,
     Storage,
+    Video,
     Notifications,
     Gamepad,
     Shortcuts,
     Detection,
     Startup,
-    Mcp,
     Advanced,
 }
 
@@ -64,12 +65,12 @@ impl SettingsSection {
         SettingsSection::Accounts,
         SettingsSection::Areas,
         SettingsSection::Storage,
+        SettingsSection::Video,
         SettingsSection::Notifications,
         SettingsSection::Gamepad,
         SettingsSection::Shortcuts,
         SettingsSection::Detection,
         SettingsSection::Startup,
-        SettingsSection::Mcp,
         SettingsSection::Advanced,
     ];
 
@@ -79,12 +80,12 @@ impl SettingsSection {
             SettingsSection::Accounts => Key::SettingsAccounts,
             SettingsSection::Areas => Key::SettingsAreas,
             SettingsSection::Storage => Key::SettingsStorage,
+            SettingsSection::Video => Key::SettingsVideo,
             SettingsSection::Notifications => Key::SettingsNotifications,
             SettingsSection::Gamepad => Key::SettingsGamepad,
             SettingsSection::Shortcuts => Key::SettingsShortcuts,
             SettingsSection::Detection => Key::SettingsDetection,
             SettingsSection::Startup => Key::SettingsStartup,
-            SettingsSection::Mcp => Key::SettingsMcp,
             SettingsSection::Advanced => Key::SettingsAdvanced,
         })
     }
@@ -95,12 +96,12 @@ impl SettingsSection {
             SettingsSection::Accounts => Icon::Link,
             SettingsSection::Areas => Icon::Areas,
             SettingsSection::Storage => Icon::Disk,
+            SettingsSection::Video => Icon::Video,
             SettingsSection::Notifications => Icon::Bell,
             SettingsSection::Gamepad => Icon::Gamepad,
             SettingsSection::Shortcuts => Icon::Keyboard,
             SettingsSection::Detection => Icon::Cpu,
             SettingsSection::Startup => Icon::Power,
-            SettingsSection::Mcp => Icon::Plug,
             SettingsSection::Advanced => Icon::Sliders,
         }
     }
@@ -120,6 +121,8 @@ pub struct SettingsState {
     pick: PickSlot,
     /// The Claude Desktop extension and the program that opens it; tests swap in a fake.
     desktop: mcp_connect::DesktopInstall,
+    /// The "Let AI agents control Peeper?" question under Advanced, while it is open.
+    control_ask: ai_assistants::ControlAsk,
     /// The sign-in form of the Peeper account group (ADR-0061).
     pub sync: super::sync_settings::SyncForm,
     pub pad: super::pad_settings::PadPanel,
@@ -307,7 +310,13 @@ pub fn show_body(
                                     ));
                                 }
                                 SettingsSection::Storage => {
-                                    storage_section(ui, state, mem, &mut msgs);
+                                    storage_section(
+                                        ui,
+                                        state,
+                                        dialogs.data_dir.root(),
+                                        mem,
+                                        &mut msgs,
+                                    );
                                 }
                                 SettingsSection::Notifications => {
                                     notifications_section(ui, state, &mut msgs);
@@ -336,11 +345,11 @@ pub fn show_body(
                                 SettingsSection::Accounts => {
                                     accounts_section(ui, state, &mut mem.sync, &mut msgs);
                                 }
-                                SettingsSection::Mcp => {
-                                    mcp_section(ui, state, dialogs, &mem.desktop, &mut msgs);
+                                SettingsSection::Video => {
+                                    video_section(ui, state, &mut msgs);
                                 }
                                 SettingsSection::Advanced => {
-                                    advanced_section(ui, state, dialogs, &mut msgs);
+                                    advanced_section(ui, state, dialogs, mem, &mut msgs);
                                 }
                             }
                         });

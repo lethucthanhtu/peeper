@@ -4,9 +4,9 @@ use camdeck_config::model::AccentPref;
 use camdeck_core::caps::{DecodeMode, EventKind};
 use camdeck_media::path::GpuAdapter;
 
-use super::advanced::*;
 use super::notifications::*;
 use super::storage::*;
+use super::video::*;
 use super::*;
 
 #[test]
@@ -488,16 +488,16 @@ fn clicking_a_swatch_sets_the_accent_and_the_swatch_is_named_for_screen_readers(
 }
 
 #[test]
-fn the_advanced_section_offers_the_eco_toggle_with_its_hint() {
+fn the_video_section_offers_the_eco_toggle_with_its_hint() {
     let _restore = RestoreVi;
     crate::i18n::set_lang(crate::i18n::Lang::En);
     let (state, _home) = empty_state();
-    let painted = paint_section(&state, SettingsSection::Advanced);
+    let painted = paint_section(&state, SettingsSection::Video);
     let label = text_rect(&painted, i18n::t(Key::SettingsEco));
     let decode = text_rect(&painted, i18n::t(Key::SettingsDecode));
     assert!(
         label.top() < decode.top(),
-        "the Eco row leads the Advanced section"
+        "the Eco row leads the Video and sound page"
     );
     assert!(
         painted
@@ -509,7 +509,7 @@ fn the_advanced_section_offers_the_eco_toggle_with_its_hint() {
 }
 
 #[test]
-fn the_tabs_give_accounts_and_mcp_their_own_pages_in_a_fixed_order() {
+fn the_tabs_give_accounts_and_video_their_own_pages_in_a_fixed_order() {
     assert_eq!(
         SettingsSection::ALL,
         [
@@ -517,12 +517,12 @@ fn the_tabs_give_accounts_and_mcp_their_own_pages_in_a_fixed_order() {
             SettingsSection::Accounts,
             SettingsSection::Areas,
             SettingsSection::Storage,
+            SettingsSection::Video,
             SettingsSection::Notifications,
             SettingsSection::Gamepad,
             SettingsSection::Shortcuts,
             SettingsSection::Detection,
             SettingsSection::Startup,
-            SettingsSection::Mcp,
             SettingsSection::Advanced,
         ]
     );
@@ -530,38 +530,51 @@ fn the_tabs_give_accounts_and_mcp_their_own_pages_in_a_fixed_order() {
     crate::i18n::set_lang(crate::i18n::Lang::En);
     assert_eq!(SettingsSection::Accounts.label(), "Accounts & bridges");
     assert_eq!(SettingsSection::Areas.label(), "Areas");
-    assert_eq!(SettingsSection::Mcp.label(), "MCP");
+    assert_eq!(SettingsSection::Video.label(), "Video and sound");
 }
 
 #[test]
-fn the_advanced_section_keeps_no_agent_or_bridge_rows() {
+fn the_advanced_section_is_the_log_level_then_the_ai_assistants_and_nothing_moved_back() {
     let _restore = RestoreVi;
     crate::i18n::set_lang(crate::i18n::Lang::En);
-    let (mut state, _home) = empty_state();
-    state.settings.mcp_allow = true;
-    state.settings.mcp_http_port = 50123;
+    let (state, _home) = empty_state();
     let painted = paint_section(&state, SettingsSection::Advanced);
+    // Bridges live under Accounts, and video, sound and the data folder have their own tabs.
     for gone in [
-        Key::SettingsMcpAllow,
-        Key::SettingsMcpControl,
-        Key::SettingsMcpConnectTitle,
-        Key::McpHttpTitle,
         Key::SettingsAdvancedBridges,
+        Key::SettingsEco,
+        Key::SettingsDecode,
+        Key::SettingsSharperZoom,
+        Key::SettingsDataDir,
     ] {
         assert!(
             painted.texts.iter().all(|(t, _)| t != i18n::t(gone)),
             "{gone:?} moved out of Advanced"
         );
     }
-    // What is left: Eco, decoding, log level and the data folder.
-    for kept in [
-        Key::SettingsEco,
-        Key::SettingsDecode,
-        Key::SettingsLogLevel,
-        Key::SettingsDataDir,
-    ] {
-        let _ = text_rect(&painted, i18n::t(kept));
-    }
+    let log = text_rect(&painted, i18n::t(Key::SettingsLogLevel));
+    let title = text_rect(&painted, i18n::t(Key::McpAssistantsTitle));
+    let allow = text_rect(&painted, i18n::t(Key::SettingsMcpAllow));
+    assert!(log.top() < title.top(), "the log level leads the page");
+    assert!(title.top() < allow.top(), "the AI assistants have a title");
+}
+
+#[test]
+fn the_storage_page_shows_the_data_folder_after_the_two_folder_fields() {
+    let _restore = RestoreVi;
+    crate::i18n::set_lang(crate::i18n::Lang::En);
+    let (state, _home) = empty_state();
+    let painted = paint_section(&state, SettingsSection::Storage);
+    let label = text_rect(&painted, i18n::t(Key::SettingsDataDir));
+    let record = text_rect(&painted, i18n::record_dir());
+    assert!(record.top() < label.top());
+    // `paint_section` gives the dialog a temp data folder named `data`.
+    let shown = painted
+        .texts
+        .iter()
+        .find(|(t, _)| Path::new(t).is_absolute() && t.ends_with("data"))
+        .expect("the data folder path is shown");
+    assert!(shown.1.top() > label.top(), "under its label");
 }
 
 #[test]
@@ -697,11 +710,11 @@ fn a_failed_sync_shows_the_reason_and_try_again_in_place_of_sync_now() {
 }
 
 #[test]
-fn the_mcp_section_offers_the_two_agent_switches_and_no_http_switch() {
+fn the_ai_assistants_section_offers_the_two_agent_switches_and_no_http_switch() {
     let _restore = RestoreVi;
     crate::i18n::set_lang(crate::i18n::Lang::En);
     let (state, _home) = empty_state();
-    let painted = paint_section(&state, SettingsSection::Mcp);
+    let painted = paint_section(&state, SettingsSection::Advanced);
     let allow = text_rect(&painted, i18n::t(Key::SettingsMcpAllow));
     let control = text_rect(&painted, i18n::t(Key::SettingsMcpControl));
     assert!(allow.top() < control.top());
@@ -725,7 +738,7 @@ fn the_connect_help_shows_while_agent_access_is_on_and_a_port_is_chosen() {
         crate::i18n::set_lang(lang);
         let (mut state, _home) = empty_state();
         state.settings.mcp_http_port = 50123;
-        let off = paint_section(&state, SettingsSection::Mcp);
+        let off = paint_section(&state, SettingsSection::Advanced);
         let title = i18n::t(Key::SettingsMcpConnectTitle);
         assert!(
             off.texts.iter().all(|(t, _)| t != title),
@@ -735,11 +748,11 @@ fn the_connect_help_shows_while_agent_access_is_on_and_a_port_is_chosen() {
         // Allowed, but the listener has not chosen a port yet: still nothing to connect to.
         state.settings.mcp_allow = true;
         state.settings.mcp_http_port = 0;
-        let waiting = paint_section(&state, SettingsSection::Mcp);
+        let waiting = paint_section(&state, SettingsSection::Advanced);
         assert!(waiting.texts.iter().all(|(t, _)| t != title));
 
         state.settings.mcp_http_port = 50123;
-        let on = paint_section(&state, SettingsSection::Mcp);
+        let on = paint_section(&state, SettingsSection::Advanced);
         let at = |text: &str| on.texts.iter().find(|(t, _)| t.starts_with(text));
         let title_rect = at(title).expect("the connect help is titled").1;
         let control = text_rect(&on, i18n::t(Key::SettingsMcpControl));
@@ -781,7 +794,7 @@ fn the_connection_details_sit_above_the_connect_help_while_the_listener_is_on() 
         let (mut state, _home) = empty_state();
         state.settings.mcp_allow = true;
         state.settings.mcp_http_port = 50123;
-        let on = paint_section(&state, SettingsSection::Mcp);
+        let on = paint_section(&state, SettingsSection::Advanced);
         let title = text_rect(&on, i18n::t(Key::McpHttpTitle));
         assert!(
             title.top() < text_rect(&on, i18n::t(Key::SettingsMcpConnectTitle)).top(),
@@ -805,7 +818,7 @@ fn the_decoding_radios_sit_at_the_right_edge_like_every_other_row_control() {
     let _restore = RestoreVi;
     crate::i18n::set_lang(crate::i18n::Lang::En);
     let (state, _home) = empty_state();
-    let painted = paint_section(&state, SettingsSection::Advanced);
+    let painted = paint_section(&state, SettingsSection::Video);
     let right = card_content_right(&painted);
     let label = text_rect(&painted, i18n::t(Key::SettingsDecode));
     let auto = text_rect(&painted, i18n::t(Key::SettingsDecodeAuto));
@@ -832,7 +845,7 @@ fn the_decoding_status_line_sits_under_the_row_and_the_picker_is_absent_with_one
     let _restore = RestoreVi;
     crate::i18n::set_lang(crate::i18n::Lang::En);
     let (state, _home) = empty_state();
-    let painted = paint_section(&state, SettingsSection::Advanced);
+    let painted = paint_section(&state, SettingsSection::Video);
     let row = text_rect(&painted, i18n::t(Key::SettingsDecode));
     let line = text_rect(&painted, i18n::t(Key::DecodeNowNone));
     assert!(
@@ -867,7 +880,7 @@ fn the_gpu_picker_shows_with_two_gpus_and_is_hidden_with_one_or_in_cpu_mode() {
         let (mut state, _home) = empty_state();
         state.gpu_adapters = gpus;
         state.settings.decode = mode;
-        let painted = paint_section(&state, SettingsSection::Advanced);
+        let painted = paint_section(&state, SettingsSection::Video);
         painted.texts.iter().any(|(t, _)| t == picker)
     };
     assert!(!shows(Vec::new(), DecodeMode::Auto), "no GPU found");
@@ -1050,7 +1063,7 @@ fn a_fallback_under_gpu_mode_is_warning_coloured_and_an_auto_fallback_is_not() {
             "b",
             camdeck_media::path::DecoderInfo::Cpu(camdeck_media::path::CpuReason::NoFirstFrame),
         );
-        let painted = paint_section(&state, SettingsSection::Advanced);
+        let painted = paint_section(&state, SettingsSection::Video);
         let line = painted
             .text_colors
             .iter()
@@ -1141,7 +1154,7 @@ fn a_missing_saved_gpu_is_said_in_the_picker_row_and_in_the_status_block_with_on
         let (mut state, _home) = empty_state();
         state.gpu_adapters = gpus;
         state.settings.decode_adapter = Some("dead-beef-0-0".into());
-        let painted = paint_section(&state, SettingsSection::Advanced);
+        let painted = paint_section(&state, SettingsSection::Video);
         text_rect(&painted, note);
     }
     // CPU mode never touches a GPU, so there is nothing to say about one.
@@ -1149,7 +1162,7 @@ fn a_missing_saved_gpu_is_said_in_the_picker_row_and_in_the_status_block_with_on
     state.gpu_adapters = two_gpus();
     state.settings.decode = DecodeMode::Cpu;
     state.settings.decode_adapter = Some("dead-beef-0-0".into());
-    let painted = paint_section(&state, SettingsSection::Advanced);
+    let painted = paint_section(&state, SettingsSection::Video);
     assert!(painted.texts.iter().all(|(t, _)| t != note));
 }
 
@@ -1326,6 +1339,7 @@ fn settings_dialog_follows_the_active_language_across_sections() {
         SettingsSection::Shortcuts,
         SettingsSection::Detection,
         SettingsSection::Startup,
+        SettingsSection::Video,
         SettingsSection::Advanced,
     ] {
         let _ = render_section(sec);

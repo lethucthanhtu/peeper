@@ -1696,7 +1696,7 @@ fn sharper_zoom_setting_works_via_accesskit() {
 
 fn mcp_settings() -> SettingsState {
     let mut mem = SettingsState::default();
-    mem.section = SettingsSection::Mcp;
+    mem.section = SettingsSection::Advanced;
     mem
 }
 
@@ -3033,8 +3033,8 @@ fn embedded_confirmation_returns_focus_to_the_opener_when_the_body_autofocuses()
 
 // ---- w4-settings: settings tabs ----
 
-/// Settings item 11: Accounts & bridges and MCP are their own tabs, and the MCP switches live
-/// under MCP only (no longer under Advanced).
+/// Settings item 11 (UX-52, UX-12): Accounts & bridges and Video and sound are their own tabs; the
+/// MCP switches live in the AI assistants block under Advanced and the video switches under Video.
 #[test]
 fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     let _restore = setup_english_dark();
@@ -3089,10 +3089,10 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     let allow = i18n::t(Key::SettingsMcpAllow);
 
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsVideo))
         .click();
     harness.run();
-    assert_eq!(harness.state().mem.section, SettingsSection::Advanced);
+    assert_eq!(harness.state().mem.section, SettingsSection::Video);
     assert!(
         harness
             .query_by_role_and_label(Role::Switch, allow)
@@ -3115,10 +3115,16 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     );
 
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsMcp))
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
         .click();
     harness.run();
-    assert_eq!(harness.state().mem.section, SettingsSection::Mcp);
+    assert_eq!(harness.state().mem.section, SettingsSection::Advanced);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Switch, i18n::t(Key::SettingsEco))
+            .is_none(),
+        "Eco mode moved to Video and sound"
+    );
     let _ = harness.get_by_role_and_label(Role::Switch, allow);
     let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpControl));
     assert!(

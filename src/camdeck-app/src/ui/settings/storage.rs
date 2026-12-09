@@ -268,9 +268,25 @@ pub(super) fn record_dir_row(
     msg
 }
 
+/// The read-only Data folder row: where CamDeck keeps its settings and logs. A path has no fixed
+/// length, so it goes under its label and wraps instead of pushing the label out of the row.
+fn data_dir_row(ui: &mut egui::Ui, root: &Path) {
+    theme::settings_row_stacked(ui, i18n::t(Key::SettingsDataDir), None, |ui| {
+        ui.label(
+            RichText::new(root.display().to_string())
+                .font(egui::FontId::new(
+                    text::CAPTION,
+                    egui::FontFamily::Monospace,
+                ))
+                .color(theme::palette().text_muted),
+        );
+    });
+}
+
 pub(super) fn storage_section(
     ui: &mut egui::Ui,
     state: &AppState,
+    data_root: &Path,
     mem: &mut SettingsState,
     msgs: &mut Vec<Msg>,
 ) {
@@ -321,5 +337,8 @@ pub(super) fn storage_section(
             &mem.picker,
             browsing,
         ));
+
+        theme::settings_divider(ui);
+        data_dir_row(ui, data_root);
     });
 }
