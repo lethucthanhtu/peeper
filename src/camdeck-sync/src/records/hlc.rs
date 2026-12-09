@@ -60,6 +60,18 @@ impl Hlc {
         self.ms
     }
 
+    /// This stamp, or one at `ms` (counter zero, same writer) when it is later than `ms`.
+    pub fn capped_at(&self, ms: u64) -> Hlc {
+        if self.ms <= ms {
+            return self.clone();
+        }
+        Hlc {
+            ms,
+            counter: 0,
+            writer: self.writer.clone(),
+        }
+    }
+
     /// A text bound that sorts below every stamp at or after `ms`, for `hlc=gt.` filters.
     pub fn floor(ms: u64) -> String {
         format!("{:013}-000000-", ms.min(MAX_MS))
@@ -252,6 +264,16 @@ mod tests {
         let before = format!("0000000000999-999999-{W2}");
         assert!(floor.as_str() < at.as_str());
         assert!(floor.as_str() > before.as_str());
+    }
+
+    #[test]
+    fn capped_at_keeps_earlier_stamps_and_lowers_later_ones() {
+        let hlc = Hlc::parse(&format!("0000000000100-000007-{W1}")).expect("valid");
+        assert_eq!(hlc.capped_at(100), hlc);
+        assert_eq!(hlc.capped_at(500), hlc);
+        let capped = hlc.capped_at(40);
+        assert_eq!(capped.to_string(), format!("0000000000040-000000-{W1}"));
+        assert!(Hlc::parse(&capped.to_string()).is_ok());
     }
 
     #[test]

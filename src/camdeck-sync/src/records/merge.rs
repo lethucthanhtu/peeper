@@ -122,8 +122,12 @@ pub fn merge(
     now_ms: u64,
 ) -> Plan {
     let mut m = Merger::new(state, items, codec, clock, now_ms);
+    // The cursor never passes the local clock: a stamp ahead of it, forged by the server or
+    // written by a skewed device, would otherwise move the next pull's floor past every row
+    // written meanwhile. Rows ahead of the clock are pulled again until it catches up, and
+    // are ignored as replays.
     if let Some(max) = opened.max_hlc {
-        let max = max.to_string();
+        let max = max.capped_at(now_ms).to_string();
         if m.state.cursor.as_ref().is_none_or(|c| &max > c) {
             m.state.cursor = Some(max);
         }
@@ -634,5 +638,34 @@ mod tests {
         dev.merge(&[], vec![pulled("r1", 50, Some("a=1"))]);
         dev.merge(&[], vec![pulled("r1", 20, Some("a=1"))]);
         assert_eq!(dev.state.cursor, Some(hlc(50).to_string()));
+    }
+
+    #[test]
+    fn far_future_stamps_cannot_push_the_cursor_past_now() {
+        use crate::records::hlc::MAX_AHEAD_MS;
+        use crate::records::pace::pull_floor;
+
+        const NOW: u64 = 1_700_000_000_000;
+        let mut dev = Dev::new();
+        // A row too far ahead for the clock, a readable one inside the allowed skew, and an
+        // unreadable one far ahead (it only shows up in `max_hlc`).
+        let refused = pulled("r2", NOW + MAX_AHEAD_MS + 1, Some("b=1"));
+        let skewed = pulled("r3", NOW + MAX_AHEAD_MS - 1, Some("c=1"));
+        let unreadable_max = hlc(NOW + 10 * MAX_AHEAD_MS);
+        let rows = vec![pulled("r1", NOW - 1_000, Some("a=1")), refused, skewed];
+        let pulled_rows = Opened {
+            rows,
+            unreadable: vec!["r4".to_owned()],
+            max_hlc: Some(unreadable_max),
+        };
+        let mut state = SyncState::new(W.to_owned());
+        let mut clock = state.clock().expect("clock");
+        merge(&mut state, &[], pulled_rows, &Kv, &mut clock, NOW);
+        let cursor = Hlc::parse(state.cursor.as_deref().expect("cursor")).expect("hlc");
+        assert!(cursor.ms() <= NOW, "cursor at {}", cursor.ms());
+        // The next incremental pull still reaches a row another device writes right after.
+        let floor = pull_floor(&state).expect("floor");
+        assert!(hlc(NOW + 5_000).to_string() > floor);
+        assert!(hlc(NOW - 1_000).to_string() > floor);
     }
 }
