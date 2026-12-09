@@ -12,6 +12,7 @@ use super::store::StoreError;
 use super::*;
 use crate::sitemap::CameraAnalysis;
 
+mod daylight;
 mod stills;
 
 fn cam(n: u8) -> CameraKey {
@@ -198,6 +199,7 @@ fn runner_on(fakes: &Fakes, saves: Arc<Saves>) -> Runner {
         evidence: Arc::new(NoFindings),
         generation: Generation::default(),
         second: Duration::ZERO,
+        clock: Arc::new(crate::preset_schedule::SystemClock),
         now: || 7,
         appearance: false,
     }

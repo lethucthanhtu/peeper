@@ -16,6 +16,8 @@ use camdeck_sitemap::{CameraKey, View, ViewKey};
 use super::*;
 use crate::state::{AppState, Effect, Msg, PtzCmd};
 
+mod daylight;
+
 fn dev(n: u8) -> DeviceId {
     DeviceId::new(format!("synthetic-cam-{n}"))
 }
@@ -601,7 +603,8 @@ fn moves_a_camera(e: &SitemapEffect) -> bool {
         | SitemapEffect::Analyse(_)
         | SitemapEffect::Solve { .. }
         | SitemapEffect::Save(_)
-        | SitemapEffect::DeleteStills => false,
+        | SitemapEffect::DeleteStills
+        | SitemapEffect::WakeInDaylight { .. } => false,
     }
 }
 
@@ -643,6 +646,9 @@ fn no_sitemap_effect_moves_a_camera() {
             metres: 5.0,
         },
         SitemapMsg::CancelBuild,
+        SitemapMsg::RetryInDaylight,
+        SitemapMsg::DaylightDue(1),
+        SitemapMsg::CancelRetry,
         SitemapMsg::Failed("disk".into()),
         SitemapMsg::SetMode(Mode::SiteMap),
     ];

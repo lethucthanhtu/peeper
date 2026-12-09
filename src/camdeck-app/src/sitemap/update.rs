@@ -46,6 +46,24 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
         }
         SitemapMsg::StartBuild => start(state),
         SitemapMsg::CancelBuild => forward(&mut state.sitemap, BuildMsg::Cancel),
+        SitemapMsg::RetryInDaylight => {
+            if state.sitemap.read_only {
+                return Vec::new();
+            }
+            let ticket = state.sitemap.retry.arm();
+            wrap([SitemapEffect::WakeInDaylight { ticket }])
+        }
+        SitemapMsg::CancelRetry => {
+            state.sitemap.retry.waiting = false;
+            Vec::new()
+        }
+        SitemapMsg::DaylightDue(ticket) => {
+            if state.sitemap.retry.take(ticket) {
+                start(state)
+            } else {
+                Vec::new()
+            }
+        }
         SitemapMsg::Answer(a) => forward(&mut state.sitemap, BuildMsg::Answered(a)),
         SitemapMsg::Grabbed { cam, frames } => {
             forward(&mut state.sitemap, BuildMsg::Grabbed { cam, frames })
@@ -97,9 +115,10 @@ fn save(s: &SitemapState) -> Vec<Effect> {
 }
 
 fn start(state: &mut AppState) -> Vec<Effect> {
-    if state.sitemap.read_only {
+    if state.sitemap.read_only || state.sitemap.build.is_busy() {
         return Vec::new();
     }
+    state.sitemap.retry.waiting = false;
     let cams: Vec<CameraKey> = state
         .canonical_cameras()
         .iter()

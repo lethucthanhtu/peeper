@@ -23,6 +23,7 @@ use crate::sitemap::{SitemapEffect, SitemapMsg, build_all};
 use crate::state::{AppState, Msg};
 
 mod analyse;
+mod daylight;
 mod lines;
 mod looks;
 mod night;
@@ -98,6 +99,8 @@ pub struct Runner {
     ticket: u64,
     /// One second of waiting between two stills; zero in tests.
     second: Duration,
+    /// The local time, for the wait until daylight.
+    clock: Arc<dyn crate::preset_schedule::Clock>,
     now: fn() -> u64,
     /// The owner's `story_appearance` setting, read when the effect started: whether looks are
     /// taken in Analyse and used in Solve.
@@ -117,6 +120,7 @@ impl Runner {
             evidence: Arc::new(ImageEvidence::default()),
             generation: shared_generation(),
             second: Duration::from_secs(1),
+            clock: Arc::new(crate::preset_schedule::SystemClock),
             now: unix_now,
             appearance: false,
         }
@@ -150,6 +154,9 @@ impl Runner {
             SitemapEffect::DeleteStills => {
                 self.delete_stills();
                 None
+            }
+            SitemapEffect::WakeInDaylight { ticket } => {
+                Some(daylight::wake(self.clock.as_ref(), self.second, ticket).await)
             }
         }
     }
@@ -251,6 +258,7 @@ pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Noti
     let stills = CameraStills::of(rt, state);
     let mut runner = Runner::new(rt.data_dir().root(), Arc::new(stills));
     runner.appearance = state.settings.detection.story_appearance;
+    runner.clock = Arc::clone(&rt.clock);
     rt.handle.spawn(async move {
         if let Some(msg) = runner.execute(effect).await {
             n.send(Msg::Sitemap(msg));

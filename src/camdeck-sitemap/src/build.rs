@@ -147,4 +147,16 @@ impl Build {
     pub fn state(&self) -> &BuildState {
         &self.state
     }
+
+    /// Whether a build is under way (taking stills, analysing, placing or asking its question):
+    /// a new start is ignored until it ends.
+    pub fn is_busy(&self) -> bool {
+        matches!(
+            self.state,
+            BuildState::Capturing
+                | BuildState::Analysing { .. }
+                | BuildState::Draft
+                | BuildState::Asking(_)
+        )
+    }
 }

@@ -21,6 +21,7 @@ use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
 mod analysis;
+mod daylight;
 mod edit;
 mod grid;
 mod heading;
@@ -32,6 +33,7 @@ mod update;
 mod tests;
 
 pub use analysis::{CameraAnalysis, Look, Sighting};
+pub use daylight::{DAYLIGHT_HOUR, Retry, next_daylight};
 pub use edit::{clean_edit, distance_edit};
 pub use grid::{reach_m, regrid};
 pub use layout::{build_all, build_site};
@@ -65,6 +67,8 @@ pub struct SitemapState {
     pub poses: BTreeMap<ViewKey, PoseState>,
     /// Per-camera results of the running build, waiting for the solver.
     pub(crate) analyses: BTreeMap<CameraKey, CameraAnalysis>,
+    /// "Try again in daylight": a build waiting for the next morning.
+    pub retry: Retry,
 }
 
 /// Input to [`update`].
@@ -83,6 +87,12 @@ pub enum SitemapMsg {
     StartBuild,
     /// The owner pressed Cancel.
     CancelBuild,
+    /// The owner asked to build again at the next [`DAYLIGHT_HOUR`]:00.
+    RetryInDaylight,
+    /// The owner cancelled that wait.
+    CancelRetry,
+    /// The wait with this ticket is over.
+    DaylightDue(u64),
     /// The owner answered the question card.
     Answer(Answer),
     /// The stills of one camera are in (or could not be taken).
@@ -156,6 +166,12 @@ pub enum SitemapEffect {
     Save(Box<SiteFile>),
     /// Delete every temporary still of the build.
     DeleteStills,
+    /// Wait until the next [`DAYLIGHT_HOUR`]:00 local time; answers with
+    /// [`SitemapMsg::DaylightDue`].
+    WakeInDaylight {
+        /// The ticket to answer with.
+        ticket: u64,
+    },
 }
 
 /// A default value that is not measured: wide enough to read as Rough.

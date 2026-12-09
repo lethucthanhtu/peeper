@@ -23,13 +23,7 @@ pub fn update(b: &mut Build, m: BuildMsg) -> Vec<BuildEffect> {
 }
 
 fn start(b: &mut Build, cams: Vec<CameraKey>) -> Vec<BuildEffect> {
-    if matches!(
-        b.state,
-        BuildState::Capturing
-            | BuildState::Analysing { .. }
-            | BuildState::Draft
-            | BuildState::Asking(_)
-    ) {
+    if b.is_busy() {
         return Vec::new();
     }
     *b = Build::default();
