@@ -28,6 +28,13 @@ const TIE_MARGIN: f32 = 0.1;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct StoryId(u64);
 
+impl StoryId {
+    /// The id with number `n`, for views and test fixtures that build a [`Story`] by hand.
+    pub const fn new(n: u64) -> Self {
+        StoryId(n)
+    }
+}
+
 /// A place a person may be.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum Node {

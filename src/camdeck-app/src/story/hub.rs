@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use camdeck_core::ids::DeviceId;
-use camdeck_sitemap::{CameraKey, Det, Hist, Story, StoryEngine, TrackEvent, TrackId, Tracker, View};
+use camdeck_sitemap::{
+    CameraKey, Det, Hist, Story, StoryEngine, TrackEvent, TrackId, Tracker, View,
+};
 
 use super::tap::{self, Feed};
 use crate::state::AppState;
@@ -117,10 +119,7 @@ impl Hub {
                 cam.hists.insert(track, h);
             }
         }
-        let vk = camdeck_sitemap::ViewKey {
-            camera: key,
-            view,
-        };
+        let vk = camdeck_sitemap::ViewKey { camera: key, view };
         for ev in &events {
             match ev {
                 TrackEvent::Started { id, .. } => {
@@ -154,6 +153,16 @@ impl Hub {
     /// Whether camera `key` is fed but its view is unknown (it was moved off a preset).
     pub fn moved(&self, key: &CameraKey) -> bool {
         self.cams.get(key).is_some_and(|c| c.view.is_none())
+    }
+
+    /// The story engine, for the site view.
+    pub(super) fn engine(&self) -> &StoryEngine {
+        &self.engine
+    }
+
+    /// Every camera fed so far.
+    pub(super) fn camera_keys(&self) -> impl Iterator<Item = &CameraKey> {
+        self.cams.keys()
     }
 
     /// The `story_appearance` setting decides whether histograms are taken and kept.
@@ -193,7 +202,9 @@ pub(super) fn view_of(state: &AppState, id: &DeviceId) -> Option<View> {
 fn preset_slot(id: &str) -> u8 {
     id.parse::<u8>().unwrap_or_else(|_| {
         id.bytes()
-            .fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+            .fold(0x811c_9dc5u32, |h, b| {
+                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+            })
             .to_le_bytes()[0]
     })
 }

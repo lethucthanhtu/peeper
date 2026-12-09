@@ -281,6 +281,10 @@ pub fn rail(
         if add.clicked() {
             msgs.push(Msg::OpenAddCamera);
         }
+        #[cfg(feature = "story-preview")]
+        super::story_card::rail_toggle(ui, |ui, on| {
+            rail_button(ui, Icon::Tracking, i18n::t(Key::StoryTitle), on, 0, true)
+        });
 
         // The providers, as Beeper's account list (ADR-0058): "All cameras", then one button per
         // provider whatever the sidebar does. Providers that do not fit above settings and about

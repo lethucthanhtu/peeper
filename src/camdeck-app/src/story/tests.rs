@@ -10,9 +10,9 @@ use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_sitemap::{CameraKey, Class};
 
+use super::Hub;
 use super::hub::{key_of, view_of};
 use super::tap::{self, Feed};
-use super::Hub;
 use crate::detect::{Bgra, Class as DetClass, Detection, NormRect};
 use crate::state::AppState;
 
@@ -99,7 +99,11 @@ fn tap_sees_people_when_alert_class_is_vehicle() {
     let _turn = serial();
     let id = DeviceId::lan("gate");
     let state = state_with(std::slice::from_ref(&id), vehicles_only());
-    assert!(!person_at(0.1).class.wanted(&state.settings.detection.camera(&id)));
+    assert!(
+        !person_at(0.1)
+            .class
+            .wanted(&state.settings.detection.camera(&id))
+    );
     let mut hub = Hub::default();
     walk_through(&mut hub, &state, &id, Instant::now());
     let stories = hub.stories();
@@ -276,4 +280,24 @@ fn no_mcp_tool_reads_story() {
             assert!(!src.contains(needle), "an MCP source mentions {needle}");
         }
     }
+}
+
+#[test]
+fn site_names_fed_cameras_and_marks_slow_ones() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let state = state_with(std::slice::from_ref(&id), vehicles_only());
+    let mut hub = Hub::default();
+    let mut t = Instant::now();
+    for _ in 0..6 {
+        hub.feed(&state, &id, feed_of(&[]), t);
+        t += SLOW;
+    }
+    let site = hub.site(|key| super::site::camera_name(&state, key));
+    assert_eq!(site.cameras.len(), 1);
+    assert_eq!(site.cameras[0].name, state.display_name(&id));
+    assert_eq!(site.cameras[0].hold, Some(super::site::Hold::Slow));
+    assert!(site.links.is_empty() && site.stories.is_empty());
+    let gone = CameraKey("gone".into());
+    assert_eq!(super::site::camera_name(&state, &gone), "gone");
 }

@@ -17,6 +17,8 @@ pub mod tap;
 mod hub;
 #[cfg(feature = "story-preview")]
 pub use hub::Hub;
+#[cfg(feature = "story-preview")]
+pub mod site;
 
 #[cfg(not(feature = "story-preview"))]
 mod off;

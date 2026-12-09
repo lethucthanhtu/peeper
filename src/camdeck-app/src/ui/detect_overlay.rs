@@ -404,6 +404,12 @@ impl DetectUi {
         self.detector.as_ref().map_or(0, |d| d.stats().analysed)
     }
 
+    /// The tracking story hub, for the story window.
+    #[cfg(feature = "story-preview")]
+    pub fn story(&mut self) -> &mut crate::story::Hub {
+        &mut self.story
+    }
+
     /// Whether the worker thread runs.
     pub fn running(&self) -> bool {
         self.detector.is_some()
