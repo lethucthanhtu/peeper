@@ -20,7 +20,7 @@ use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
 use camdeck_core::caps::{EventKind, QuickControl, StreamId};
 use camdeck_core::ids::{AlarmId, DeviceId, PresetId};
-use camdeck_core::traits::{AlarmEvent, Image, Preset, PtzVelocity};
+use camdeck_core::traits::{AlarmEvent, Image, Preset};
 use camdeck_media::path::{GpuAdapter, TileView};
 use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
@@ -62,9 +62,10 @@ pub use cameras::{CameraView, GROUP_MAX_CHARS, clean_group};
 
 mod live;
 
-/// How long after Peeper's own move a large scene change is taken as that move settling.
-/// Matches the observer's fast-poll window.
-pub(crate) const OWN_MOVE_WINDOW: Duration = Duration::from_secs(30);
+mod ptz;
+
+pub(crate) use ptz::OWN_MOVE_WINDOW;
+pub use ptz::{PtzCmd, PtzObservation};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaybackListError {
@@ -145,24 +146,6 @@ pub struct AreaSummary {
 pub const PRESET_THUMB_GOTO_SETTLE: Duration = Duration::from_secs(4);
 /// Shorter settle window after `PtzObserved` already confirmed arrival at a preset (ADR-0056).
 pub const PRESET_THUMB_OBSERVED_SETTLE: Duration = Duration::from_millis(1500);
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum PtzCmd {
-    Move(PtzVelocity),
-    Stop,
-    /// Centre the camera on normalized frame coordinates `(x, y)` in `0.0..=1.0`.
-    Point {
-        x: f32,
-        y: f32,
-    },
-    Goto(PresetId),
-    SavePreset(Option<String>),
-    RenamePreset {
-        preset: PresetId,
-        name: String,
-    },
-    DeletePreset(PresetId),
-}
 
 /// What the composition root reports about a tile's recording.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,13 +279,6 @@ impl NotificationCenter {
         self.unread = self.alarms.iter().filter(|a| !a.read).count();
         true
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PtzObservation {
-    Preset(PresetId),
-    Elsewhere,
-    Unknown,
 }
 
 /// Where the update check stands.
@@ -719,43 +695,6 @@ impl AppState {
             travelling: self.travelling(id),
             arrived: self.arrivals.arrived(id),
         }
-    }
-
-    /// Whether Peeper moved camera `id` within the observer's fast-poll window.
-    fn recent_own_move(&self, id: &DeviceId) -> bool {
-        self.ptz_activity
-            .get(id)
-            .is_some_and(|at| at.elapsed() < OWN_MOVE_WINDOW)
-    }
-
-    /// Whether camera `id` is on an own trip to a preset, not seen there yet. Bounded by the
-    /// fast-poll window, so a goto the camera never completes cannot hold the camera forever.
-    fn travelling(&self, id: &DeviceId) -> bool {
-        self.arrivals.travelling(id) && self.recent_own_move(id)
-    }
-
-    /// Camera `id` starts a trip to `preset`, when the observer can confirm the arrival: it polls
-    /// the camera and the preset's position is stored. Otherwise waiting would stall detection.
-    fn depart(&mut self, id: &DeviceId, preset: &PresetId) {
-        let stored = |l: &Vec<Preset>| l.iter().any(|p| &p.id == preset && p.position.is_some());
-        if self.ptz_observing.contains(id) && self.presets.get(id).is_some_and(stored) {
-            self.arrivals.depart(id);
-        }
-    }
-
-    /// Records that camera `id` moved, to `preset` or (with `None`) somewhere unknown.
-    fn note_move(&mut self, id: &DeviceId, preset: Option<PresetId>) {
-        self.arrivals.forget(id);
-        *self.ptz_moves.entry(id.clone()).or_default() += 1;
-        match preset {
-            Some(p) => self.active_preset.insert(id.clone(), p),
-            None => self.active_preset.remove(id),
-        };
-    }
-
-    /// When Peeper last moved camera `id` by hand (move, point or goto), if it did.
-    pub fn last_own_move(&self, id: &DeviceId) -> Option<Instant> {
-        self.ptz_activity.get(id).copied()
     }
 
     /// Read-only slice of persisted camera areas in saved order (ADR-0060).
@@ -1499,106 +1438,15 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Msg::Ptz(id, cmd) => {
-            // A manual move, pointer-aim or preset goto holds this camera's scheduled moves back.
-            if matches!(
-                cmd,
-                PtzCmd::Move(_) | PtzCmd::Point { .. } | PtzCmd::Goto(_)
-            ) {
-                state.preset_scheduler.note_manual(&id);
-                for twin in state.linked_twins(&id) {
-                    state.preset_scheduler.note_manual(&twin);
-                }
-                state.ptz_activity.insert(id.clone(), Instant::now());
-            }
-            let mut settle_thumb = None;
-            match &cmd {
-                PtzCmd::Goto(p) => {
-                    state.note_move(&id, Some(p.clone()));
-                    state.depart(&id, p);
-                    let moves = state.ptz_moves.get(&id).copied().unwrap_or(0);
-                    settle_thumb = Some(Effect::CapturePresetThumbAfter {
-                        device: id.clone(),
-                        preset: p.clone(),
-                        moves,
-                        delay: PRESET_THUMB_GOTO_SETTLE,
-                    });
-                }
-                PtzCmd::Move(_) | PtzCmd::Point { .. } => state.note_move(&id, None),
-                PtzCmd::Stop
-                | PtzCmd::SavePreset(_)
-                | PtzCmd::RenamePreset { .. }
-                | PtzCmd::DeletePreset(_) => {}
-            }
-            let mut fx = area_sync_schedule(state, &id);
-            fx.push(Effect::Ptz(id, cmd));
-            if let Some(thumb) = settle_thumb {
-                fx.push(thumb);
-            }
-            fx
-        }
-        Msg::PtzObserved(id, observed) => {
-            // Repeats of what is already known change nothing, so they bump no counter and
-            // schedule no area sync.
-            match observed {
-                // A newer own move is on its way: this read is from before it, or the camera
-                // passing another preset, and must never overwrite the newer target.
-                PtzObservation::Preset(preset) if state.active_preset.get(&id) != Some(&preset) => {
-                    if state.travelling(&id) {
-                        return Vec::new();
-                    }
-                    state.note_move(&id, Some(preset.clone()));
-                    // Two equal reads on the preset: the camera already rests there.
-                    state.arrivals.arrive(&id);
-                    let moves = state.ptz_moves.get(&id).copied().unwrap_or(0);
-                    let mut fx = area_sync_schedule(state, &id);
-                    fx.push(Effect::CapturePresetThumbAfter {
-                        device: id,
-                        preset,
-                        moves,
-                        delay: PRESET_THUMB_OBSERVED_SETTLE,
-                    });
-                    fx
-                }
-                // Off the preset while an own trip travels is the trip itself, not news.
-                PtzObservation::Elsewhere
-                    if state.active_preset.contains_key(&id) && !state.travelling(&id) =>
-                {
-                    state.note_move(&id, None);
-                    area_sync_schedule(state, &id)
-                }
-                PtzObservation::Preset(_) => {
-                    // On the preset it was sent to: detection starts again, a trip's end pushes the
-                    // area. Not while a scheduled goto is still being sent: it has not left yet.
-                    if state.pending_scheduled.contains_key(&id) || !state.arrivals.arrive(&id) {
-                        return Vec::new();
-                    }
-                    area_sync_schedule(state, &id)
-                }
-                PtzObservation::Elsewhere | PtzObservation::Unknown => Vec::new(),
-            }
-        }
-        Msg::PtzObserverActive(id, on) => {
-            if on {
-                state.ptz_observing.insert(id);
-            } else {
-                state.ptz_observing.remove(&id);
-                state.arrivals.forget(&id);
-            }
-            Vec::new()
-        }
-        Msg::SceneJumped(id) => {
-            // A large frame change may be a vendor-app move, but also an IR switch, an exposure
-            // change or a slow camera still turning after Peeper's own goto. Clear the preset
-            // only where polling can find it again, and not while an own move is still on its way.
-            if state.ptz_observing.contains(&id)
-                && (state.arrivals.arrived(&id) || !state.recent_own_move(&id))
-                && !state.pending_scheduled.contains_key(&id)
-            {
-                state.note_move(&id, None);
-            }
-            Vec::new()
-        }
+        m @ (Msg::Ptz(..)
+        | Msg::PtzObserved(..)
+        | Msg::PtzObserverActive(..)
+        | Msg::SceneJumped(..)
+        | Msg::PtzGotoFailed(..)
+        | Msg::PtzFailed(..)
+        | Msg::PtzOk(..)
+        | Msg::PtzFailureAnnounced(..)
+        | Msg::RetryPtz(..)) => ptz::reduce(state, m),
         Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
         Msg::SnapshotBatch(ids) => vec![Effect::SnapshotBatch(ids, state.snapshot_dir())],
         Msg::ToggleRecord(id) => {
@@ -2882,21 +2730,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Msg::PtzGotoFailed(device, preset) => {
-            // The goto was noted as reached when it was sent; a newer move keeps its preset.
-            if state.active_preset.get(&device) == Some(&preset) {
-                state.active_preset.remove(&device);
-            }
-            state.arrivals.forget(&device);
-            *state.ptz_moves.entry(device).or_default() += 1;
-            Vec::new()
-        }
-        Msg::PtzFailed(device, cmd, reason) => {
-            crate::ptz_failure::failed(state, device, cmd, reason)
-        }
-        Msg::PtzOk(device) => crate::ptz_failure::succeeded(state, &device),
-        Msg::PtzFailureAnnounced(device) => crate::ptz_failure::announced(state, &device),
-        Msg::RetryPtz(device) => crate::ptz_failure::retry(state, device),
         Msg::UndoDeletePreset(device) => crate::preset_undo::undo(state, &device),
         Msg::CommitPresetDelete(device) => crate::preset_undo::commit(state, &device),
         Msg::PresetUndoAnnounced(device) => crate::preset_undo::announced(state, &device),
