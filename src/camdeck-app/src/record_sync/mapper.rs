@@ -8,7 +8,7 @@ use camdeck_config::model::{
     AccentPref, CameraConfig, Config, DetectionConfig, DndSchedule, LanguagePref, ListMode,
     PresetViewMode, ThemePref,
 };
-use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+use camdeck_core::ids::{DeviceId, PresetKey, ProviderId, ProviderKind};
 use camdeck_sync::RecordKind;
 use camdeck_sync::records::merge::{Change, Codec, LocalItem};
 use serde::{Deserialize, Serialize};
@@ -106,6 +106,28 @@ fn opt_ok(s: &Option<String>) -> bool {
     s.as_deref().is_none_or(text_ok)
 }
 
+/// Whether `id` has the shape `provider` gives its cameras: `lan:<uuid>` for LAN (letters,
+/// digits, `-` and `_` only, as it names a stored password) and `bridge:<bridge>:<vendor id>`
+/// for that bridge. A record cannot claim one provider with the id of another.
+fn id_fits(id: &DeviceId, provider: &ProviderId) -> bool {
+    let Some(kind) = provider.kind() else {
+        return false;
+    };
+    match kind {
+        ProviderKind::Lan => id.as_str().strip_prefix("lan:").is_some_and(|u| {
+            !u.is_empty()
+                && u.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        }),
+        bridge => {
+            id.kind().as_ref() == Some(&bridge)
+                && id
+                    .bridge_parts()
+                    .is_some_and(|(_, vendor)| !vendor.is_empty())
+        }
+    }
+}
+
 impl CameraPayload {
     /// The payload of a configured camera.
     pub fn of(c: &CameraConfig) -> CameraPayload {
@@ -129,7 +151,7 @@ impl CameraPayload {
 
     fn usable(&self) -> bool {
         self.schema == SCHEMA
-            && !self.device_id.is_empty()
+            && id_fits(&DeviceId::new(self.device_id.as_str()), &self.provider)
             && [&self.device_id, &self.name, &self.group]
                 .iter()
                 .all(|s| text_ok(s))
@@ -143,13 +165,14 @@ impl CameraPayload {
             })
     }
 
-    /// Write this payload over `local`, or make a new camera when there is none. A new camera
+    /// Write this payload over `local`, or make a new camera when there is none, under `id`:
+    /// the camera the merge chose, whatever id the payload names. A new camera
     /// asks for its password, and so does one whose host, ports or user name changed: the
     /// password stored here belongs to the old target and must not be sent to the new one.
     /// Otherwise the password switch is kept as it is here. Without an address the local one
     /// is kept.
-    pub fn into_camera(self, local: Option<&CameraConfig>) -> CameraConfig {
-        let id = DeviceId::new(self.device_id);
+    pub fn into_camera(self, id: &DeviceId, local: Option<&CameraConfig>) -> CameraConfig {
+        let id = id.clone();
         let mut c = match local {
             Some(l) => l.clone(),
             None => {
@@ -318,10 +341,20 @@ pub fn apply(cfg: &mut Config, changes: &[Change]) -> usize {
     let mut done = 0;
     for change in changes {
         match change {
-            Change::Upsert { kind, payload, .. } => match decode(*kind, payload) {
+            Change::Upsert {
+                kind,
+                local_id,
+                payload,
+            } => match decode(*kind, payload) {
                 Some(Decoded::Camera(p)) => {
-                    let at = cfg.camera.iter().position(|c| c.id.as_str() == p.device_id);
-                    let next = p.into_camera(at.map(|i| &cfg.camera[i]));
+                    // The merge chose the target; the id inside the payload is not trusted
+                    // to pick which camera is overwritten.
+                    let id = DeviceId::new(local_id.as_str());
+                    if !id_fits(&id, &p.provider) {
+                        continue;
+                    }
+                    let at = cfg.camera.iter().position(|c| c.id == id);
+                    let next = p.into_camera(&id, at.map(|i| &cfg.camera[i]));
                     match at {
                         Some(i) => cfg.camera[i] = next,
                         None => cfg.camera.push(next),

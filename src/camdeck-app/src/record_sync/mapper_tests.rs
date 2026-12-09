@@ -152,9 +152,64 @@ fn without_an_address_the_local_one_is_kept() {
     let mut p = CameraPayload::of(&cam("lan:aa", "192.0.2.99"));
     p.address = None;
     let local = cam("lan:aa", "192.0.2.10");
-    let next = p.into_camera(Some(&local));
+    let next = p.into_camera(&local.id, Some(&local));
     assert_eq!(next.host, "192.0.2.10");
     assert_eq!(next.username.as_deref(), Some("viewer"));
+}
+
+fn upsert(local_id: &str, payload: &CameraPayload) -> Change {
+    Change::Upsert {
+        kind: RecordKind::Camera,
+        local_id: local_id.to_owned(),
+        payload: encode(payload),
+    }
+}
+
+#[test]
+fn a_payload_is_applied_to_its_merge_target_not_to_the_camera_it_names() {
+    let mut cfg = Config::default();
+    cfg.camera.push(cam("lan:aa", "192.0.2.10"));
+    cfg.camera.push(cam("lan:bb", "192.0.2.20"));
+    // The record is held by `lan:aa`, but its payload names `lan:bb` and a new host.
+    let mut evil = CameraPayload::of(&cam("lan:bb", "198.51.100.7"));
+    evil.name = "Taken".to_owned();
+    assert_eq!(apply(&mut cfg, &[upsert("lan:aa", &evil)]), 1);
+    let (a, b) = (&cfg.camera[0], &cfg.camera[1]);
+    assert_eq!((b.id.as_str(), b.host.as_str()), ("lan:bb", "192.0.2.20"));
+    assert_eq!(b.name, "Front door");
+    assert_eq!((a.id.as_str(), a.host.as_str()), ("lan:aa", "198.51.100.7"));
+    assert_eq!(a.name, "Taken");
+    assert_eq!(cfg.camera.len(), 2);
+}
+
+#[test]
+fn a_device_id_must_fit_the_provider_it_claims() {
+    let decodes = |id: &str, provider: &str| {
+        let mut p = CameraPayload::of(&cam(id, "192.0.2.10"));
+        p.provider = ProviderId::new(provider);
+        decode(RecordKind::Camera, &encode(&p)).is_some()
+    };
+    assert!(decodes("lan:6f1c-02", "lan"));
+    assert!(decodes("bridge:ezviz:CAM1", "bridge:ezviz"));
+    assert!(!decodes("bridge:ezviz:CAM1", "lan"), "a bridge id on LAN");
+    assert!(!decodes("lan:aa", "bridge:ezviz"), "a LAN id on a bridge");
+    assert!(
+        !decodes("bridge:other:CAM1", "bridge:ezviz"),
+        "another bridge"
+    );
+    assert!(!decodes("lan:a/b", "lan"), "not a uuid");
+    assert!(!decodes("lan:", "lan"));
+    assert!(!decodes("cam-1", "lan"), "no known shape");
+}
+
+#[test]
+fn a_target_that_does_not_fit_the_provider_is_left_alone() {
+    let mut cfg = Config::default();
+    cfg.camera.push(cam("lan:aa", "192.0.2.10"));
+    let mut p = CameraPayload::of(&cam("bridge:ezviz:CAM1", "192.0.2.10"));
+    p.provider = ProviderId::new("bridge:ezviz");
+    assert_eq!(apply(&mut cfg, &[upsert("lan:aa", &p)]), 0);
+    assert_eq!(cfg.camera[0].provider, ProviderId::lan());
 }
 
 #[test]
@@ -311,6 +366,10 @@ fn nvr_channels_on_one_host_and_port_all_survive_a_round() {
     let held: Vec<_> = state.records.values().map(|e| e.live_local()).collect();
     assert!(held.iter().all(Option::is_some), "a record was tombstoned");
     assert_ne!(held[0], held[1]);
+    // The matched channel keeps this device's id instead of turning up a second time.
+    let mut ids: Vec<_> = local.camera.iter().map(|c| c.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["lan:ch2", "lan:mine"]);
 }
 
 #[test]
@@ -319,7 +378,7 @@ fn a_new_target_asks_for_the_password_again() {
     let moved = |f: fn(&mut CameraConfig)| {
         let mut remote = local.clone();
         f(&mut remote);
-        CameraPayload::of(&remote).into_camera(Some(&local))
+        CameraPayload::of(&remote).into_camera(&local.id, Some(&local))
     };
     assert!(moved(|c| c.host = "198.51.100.7".to_owned()).needs_secret);
     assert!(moved(|c| c.rtsp_port = 8554).needs_secret);
