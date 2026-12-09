@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn view(kind: EventKind) -> AlarmView {
+pub(super) fn view(kind: EventKind) -> AlarmView {
     AlarmView {
         id: AlarmId::new("a"),
         device_id: DeviceId::new("ezviz:cam"),
@@ -15,7 +15,7 @@ fn view(kind: EventKind) -> AlarmView {
     }
 }
 
-struct NoTiles;
+pub(super) struct NoTiles;
 impl TileSource for NoTiles {
     fn view(&self, _id: &DeviceId) -> Option<camdeck_media::path::TileView> {
         None
@@ -298,7 +298,7 @@ fn one_pixel() -> crate::state::ThumbPixels {
     }
 }
 
-fn empty_state() -> (AppState, tempfile::TempDir) {
+pub(super) fn empty_state() -> (AppState, tempfile::TempDir) {
     use camdeck_config::model::{Config, Layout as GridLayout};
     use camdeck_config::paths::DataDir;
     let home = tempfile::tempdir().expect("tempdir");

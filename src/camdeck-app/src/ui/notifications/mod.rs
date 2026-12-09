@@ -1,6 +1,10 @@
 //! Hearth Notification Center (picture cards) and full-viewport picture lightbox.
 
 mod card;
+mod empty;
+mod filters;
+#[cfg(test)]
+mod kittest_tests;
 mod lightbox;
 #[cfg(test)]
 mod tests;
@@ -25,6 +29,8 @@ use crate::picture_cache::PictureCache;
 use crate::state::{AlarmView, AppState, Banner, BannerKind, Msg, ThumbState};
 
 use self::card::*;
+use self::empty::*;
+use self::filters::*;
 use self::lightbox::*;
 
 /// Width and 16:9 height of a notification card picture (Hearth).
@@ -392,40 +398,43 @@ pub fn show_panel(
                                 let combo_w = selector_width(ui.available_width());
                                 if show_cam {
                                     let current_cam = state.notifications.filter_camera.as_ref();
-                                    let cam_label = match current_cam {
-                                        Some(id) => state.display_name(id),
-                                        None => i18n::t(Key::NotificationsFilterCamera).to_owned(),
-                                    };
+                                    let cam_label = camera_filter_label(state);
                                     ui.allocate_ui(egui::vec2(combo_w, 28.0), |ui| {
                                         ui.set_max_width(combo_w);
-                                        egui::ComboBox::from_id_salt("camdeck.notif.filter_camera")
-                                            .selected_text(cam_label)
-                                            .width(combo_w)
-                                            .truncate()
-                                            .height(popup_h)
-                                            .show_ui(ui, |ui| {
-                                                if ui
-                                                    .selectable_label(
-                                                        current_cam.is_none(),
-                                                        i18n::t(Key::NotificationsFilterAllCameras),
-                                                    )
-                                                    .clicked()
-                                                    && current_cam.is_some()
+                                        let combo = egui::ComboBox::from_id_salt(
+                                            "camdeck.notif.filter_camera",
+                                        )
+                                        .selected_text(&cam_label)
+                                        .width(combo_w)
+                                        .truncate()
+                                        .height(popup_h)
+                                        .show_ui(ui, |ui| {
+                                            if ui
+                                                .selectable_label(
+                                                    current_cam.is_none(),
+                                                    i18n::t(Key::NotificationsFilterAllCameras),
+                                                )
+                                                .clicked()
+                                                && current_cam.is_some()
+                                            {
+                                                msgs.push(Msg::FilterAlarmsCamera(None));
+                                            }
+                                            for id in cams {
+                                                let is_sel = current_cam == Some(&id);
+                                                let name = state.display_name(&id);
+                                                if ui.selectable_label(is_sel, name).clicked()
+                                                    && !is_sel
                                                 {
-                                                    msgs.push(Msg::FilterAlarmsCamera(None));
+                                                    msgs.push(Msg::FilterAlarmsCamera(Some(id)));
                                                 }
-                                                for id in cams {
-                                                    let is_sel = current_cam == Some(&id);
-                                                    let name = state.display_name(&id);
-                                                    if ui.selectable_label(is_sel, name).clicked()
-                                                        && !is_sel
-                                                    {
-                                                        msgs.push(Msg::FilterAlarmsCamera(Some(
-                                                            id,
-                                                        )));
-                                                    }
-                                                }
-                                            });
+                                            }
+                                        });
+                                        name_selector(
+                                            ui.ctx(),
+                                            &combo.response,
+                                            i18n::t(Key::NotificationsFilterCamera),
+                                            &cam_label,
+                                        );
                                     });
                                 }
                                 if show_kind {
@@ -436,32 +445,40 @@ pub fn show_panel(
                                     };
                                     ui.allocate_ui(egui::vec2(combo_w, 28.0), |ui| {
                                         ui.set_max_width(combo_w);
-                                        egui::ComboBox::from_id_salt("camdeck.notif.filter_kind")
-                                            .selected_text(kind_label)
-                                            .width(combo_w)
-                                            .truncate()
-                                            .height(popup_h)
-                                            .show_ui(ui, |ui| {
-                                                if ui
-                                                    .selectable_label(
-                                                        current_kind.is_none(),
-                                                        i18n::t(Key::NotificationsFilterAllKinds),
-                                                    )
-                                                    .clicked()
-                                                    && current_kind.is_some()
+                                        let combo = egui::ComboBox::from_id_salt(
+                                            "camdeck.notif.filter_kind",
+                                        )
+                                        .selected_text(&kind_label)
+                                        .width(combo_w)
+                                        .truncate()
+                                        .height(popup_h)
+                                        .show_ui(ui, |ui| {
+                                            if ui
+                                                .selectable_label(
+                                                    current_kind.is_none(),
+                                                    i18n::t(Key::NotificationsFilterAllKinds),
+                                                )
+                                                .clicked()
+                                                && current_kind.is_some()
+                                            {
+                                                msgs.push(Msg::FilterAlarmsKind(None));
+                                            }
+                                            for k in kinds {
+                                                let is_sel = current_kind == Some(&k);
+                                                let label = i18n::event_kind_label(&k);
+                                                if ui.selectable_label(is_sel, label).clicked()
+                                                    && !is_sel
                                                 {
-                                                    msgs.push(Msg::FilterAlarmsKind(None));
+                                                    msgs.push(Msg::FilterAlarmsKind(Some(k)));
                                                 }
-                                                for k in kinds {
-                                                    let is_sel = current_kind == Some(&k);
-                                                    let label = i18n::event_kind_label(&k);
-                                                    if ui.selectable_label(is_sel, label).clicked()
-                                                        && !is_sel
-                                                    {
-                                                        msgs.push(Msg::FilterAlarmsKind(Some(k)));
-                                                    }
-                                                }
-                                            });
+                                            }
+                                        });
+                                        name_selector(
+                                            ui.ctx(),
+                                            &combo.response,
+                                            i18n::t(Key::NotificationsFilterKind),
+                                            &kind_label,
+                                        );
                                     });
                                 }
                             });
@@ -475,15 +492,7 @@ pub fn show_panel(
             |ui, (msgs, ui_state), ()| {
                 let list = visible_alarms(state, tiles, ui_state.category);
                 if list.is_empty() {
-                    ui.add_space(space::XL);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            RichText::new(i18n::t(Key::NotificationsEmpty))
-                                .font(theme::font(text::BODY))
-                                .color(pal.text_muted),
-                        );
-                    });
-                    ui.add_space(space::XL);
+                    show_empty(ui, empty_reason(state), ui_state, msgs);
                     return;
                 }
 

@@ -1546,5 +1546,14 @@ pub fn lookup(key: Key) -> &'static str {
             "Đã sao chép cấu hình. Cấu hình có chứa mã của bạn, nên chỉ dán vào trợ lý của bạn."
         }
         Key::BridgesInstall => "Cài cầu nối",
+        Key::SettingsVideo => "Video và âm thanh",
+        Key::SettingsVideoPerformance => "Hiệu năng",
+        Key::SettingsVideoSound => "Âm thanh",
+        Key::SettingsMcpControlAsk => {
+            "Cho phép tác nhân AI điều khiển Peeper? Chúng có thể mở camera, đổi bố cục, ghi hình và điều khiển camera PTZ."
+        }
+        Key::SettingsMcpControlAskYes => "Bật",
+        Key::NotificationsEmptyHint => "Cảnh báo từ camera sẽ hiện ở đây khi có sự kiện.",
+        Key::NotificationsEmptyFiltered => "Không có thông báo nào khớp với bộ lọc này.",
     }
 }

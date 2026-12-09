@@ -1570,5 +1570,14 @@ pub fn lookup(key: Key) -> &'static str {
             "Setup copied. It contains your token, so paste it only into your assistant."
         }
         Key::BridgesInstall => "Install a bridge",
+        Key::SettingsVideo => "Video and sound",
+        Key::SettingsVideoPerformance => "Performance",
+        Key::SettingsVideoSound => "Sound",
+        Key::SettingsMcpControlAsk => {
+            "Let AI agents control Peeper? They can open cameras, change the layout, record and move PTZ cameras."
+        }
+        Key::SettingsMcpControlAskYes => "Turn on",
+        Key::NotificationsEmptyHint => "Alarms from your cameras show up here when they happen.",
+        Key::NotificationsEmptyFiltered => "No notifications match this filter.",
     }
 }

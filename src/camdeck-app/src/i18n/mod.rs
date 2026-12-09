@@ -1401,6 +1401,13 @@ define_keys! {
     McpCopySetupVsCode,
     McpSetupCopied,
     BridgesInstall,
+    SettingsVideo,
+    SettingsVideoPerformance,
+    SettingsVideoSound,
+    SettingsMcpControlAsk,
+    SettingsMcpControlAskYes,
+    NotificationsEmptyHint,
+    NotificationsEmptyFiltered,
 }
 
 /// Looks up `key` in a specific language.
