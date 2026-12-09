@@ -913,8 +913,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Hides the window instead of quitting so detection, schedules and MCP keep running."
         }
         Key::TrayOpen => "Open Peeper",
-        Key::TrayPauseAlerts => "Pause all alerts",
-        Key::TrayResumeAlerts => "Resume all alerts",
         Key::TrayQuit => "Quit",
         Key::SettingsAutoUpdates => "Check for updates automatically",
         Key::SettingsAutoDownload => "Download updates in the background",

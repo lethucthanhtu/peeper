@@ -903,8 +903,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Ẩn cửa sổ thay vì thoát để nhận diện, lịch hẹn và MCP tiếp tục chạy."
         }
         Key::TrayOpen => "Mở Peeper",
-        Key::TrayPauseAlerts => "Tạm dừng mọi thông báo",
-        Key::TrayResumeAlerts => "Tiếp tục nhận thông báo",
         Key::TrayQuit => "Thoát",
         Key::SettingsAutoUpdates => "Tự động kiểm tra cập nhật",
         Key::SettingsAutoDownload => "Tải bản cập nhật trong nền",

@@ -885,8 +885,6 @@ define_keys! {
     SettingsCloseToTray,
     SettingsCloseToTrayHint,
     TrayOpen,
-    TrayPauseAlerts,
-    TrayResumeAlerts,
     TrayQuit,
     SettingsAutoUpdates,
     SettingsAutoDownload,
