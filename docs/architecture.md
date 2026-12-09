@@ -715,11 +715,10 @@ Session ids issued by the old bridge process are stale: the core never sends
 a new source (drop, stall, expiry, stream end); if the bridge is still down at that moment,
 the tile goes to `ProviderUnavailable`.
 
-### 4.10 Tracking story (preview, ADR-0064)
+### 4.10 Tracking story (ADR-0064)
 
-The cross-camera tracking story is built only with the cargo feature `story-preview` (off by
-default); without it `story/off.rs` makes the hub and the tap no-ops and `camdeck-sitemap`
-is not linked.
+The cross-camera tracking story ships in the default build (one code path, no cargo
+feature); it stays inert until `detection.story_tracking` is turned on.
 
 - **Tap** (`camdeck-app/src/story/tap.rs`): the detection worker hands every object detection
   of a frame to the tap *before* the class and preset-area filters, so a person is followed

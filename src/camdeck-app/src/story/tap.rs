@@ -4,30 +4,8 @@
 
 use crate::detect::{Bgra, Detection};
 
-#[cfg(feature = "story-preview")]
 pub use on::{Feed, Seen, feed, set_appearance};
 
-#[cfg(not(feature = "story-preview"))]
-pub use off::{Feed, feed};
-
-#[cfg(not(feature = "story-preview"))]
-mod off {
-    use super::{Bgra, Detection};
-
-    /// Nothing: the story is not built in.
-    #[derive(Clone, Debug, Default, PartialEq)]
-    pub struct Feed {
-        _off: (),
-    }
-
-    /// Nothing to collect without the `story-preview` feature.
-    #[inline]
-    pub fn feed(_frame: &Bgra<'_>, _dets: &[Detection]) -> Feed {
-        Feed::default()
-    }
-}
-
-#[cfg(feature = "story-preview")]
 mod on {
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -120,5 +98,5 @@ mod on {
     }
 }
 
-#[cfg(all(test, feature = "story-preview"))]
+#[cfg(test)]
 mod tests;

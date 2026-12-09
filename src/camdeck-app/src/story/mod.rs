@@ -8,26 +8,17 @@
 //! Everything here lives in RAM only: tracks, stories and appearance histograms are never
 //! written, logged, synced or offered to MCP, and the engine wipes them after ten minutes.
 //!
-//! Without the `story-preview` feature [`Feed`] and [`Hub`] are empty and every call is a no-op,
-//! so the default build pays nothing for the wiring.
+//! Tracking is off until the `story_tracking` setting is turned on; while it is off the detection
+//! worker collects nothing and the hub stays empty.
 
 pub mod tap;
 
-#[cfg(feature = "story-preview")]
 mod hists;
-#[cfg(feature = "story-preview")]
 mod hub;
-#[cfg(feature = "story-preview")]
 pub use hub::Hub;
-#[cfg(feature = "story-preview")]
 pub mod site;
-
-#[cfg(not(feature = "story-preview"))]
-mod off;
-#[cfg(not(feature = "story-preview"))]
-pub use off::Hub;
 
 pub use tap::Feed;
 
-#[cfg(all(test, feature = "story-preview"))]
+#[cfg(test)]
 mod tests;

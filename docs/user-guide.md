@@ -37,7 +37,7 @@ switch to English under [Settings](#settings).
 - [Gamepad](#gamepad)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Local detection](#local-detection)
-  - [Tracking story (preview)](#tracking-story-preview)
+  - [Tracking story](#tracking-story)
 - [Eco mode](#eco-mode)
 - [Tray icon](#tray-icon)
 - [AI agents (MCP)](#ai-agents-mcp)
@@ -1145,9 +1145,9 @@ each picture takes a few milliseconds and the CPU stays mostly free. If Peeper f
 check that **Detection device** is not set to **CPU**, lower **Cameras at once** or switch
 some cameras to **Motion**.
 
-### Tracking story (preview)
+### Tracking story
 
-Preview builds only: this window is missing from the normal download.
+The tracking story is part of the normal download and is off until you turn it on.
 
 Peeper can follow a person, vehicle or animal that leaves one camera and say where they are
 likely to turn up next. Tracking is off until you add `story_tracking = true` under

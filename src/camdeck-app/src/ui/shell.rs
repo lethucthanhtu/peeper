@@ -281,7 +281,6 @@ pub fn rail(
         if add.clicked() {
             msgs.push(Msg::OpenAddCamera);
         }
-        #[cfg(feature = "story-preview")]
         super::story_card::rail_toggle(ui, |ui, on| {
             rail_button(ui, Icon::Tracking, i18n::t(Key::StoryTitle), on, 0, true)
         });
@@ -1496,12 +1495,8 @@ pub(crate) mod tests {
         std::mem::take(&mut *got.borrow_mut())
     }
 
-    /// The tracking story button (feature `story-preview`) is one more rail stop, right after Add.
-    const STORY: usize = if cfg!(feature = "story-preview") {
-        1
-    } else {
-        0
-    };
+    /// The tracking story button is one more rail stop, right after Add.
+    const STORY: usize = 1;
 
     fn rail_rect() -> egui::Rect {
         egui::Rect::from_min_size(

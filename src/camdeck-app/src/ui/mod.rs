@@ -56,7 +56,6 @@ pub mod side_bridges;
 pub mod side_cards;
 pub mod snapshot;
 pub mod status_line;
-#[cfg(feature = "story-preview")]
 pub mod story_card;
 pub mod sync_settings;
 pub mod system_drive;
@@ -499,8 +498,7 @@ pub fn draw(
     } else {
         ui_state.focus_sidebar_toggle = false;
     }
-    #[cfg(feature = "story-preview")]
-    story_card::window(ui.ctx(), state, &mut ui_state.grid.detect);
+        story_card::window(ui.ctx(), state, &mut ui_state.grid.detect);
 
     if chrome.list {
         egui::Panel::left("camdeck.list")

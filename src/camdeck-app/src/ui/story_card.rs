@@ -1,4 +1,4 @@
-//! UI: the tracking story window (ADR-0064), behind the `story-preview` feature.
+//! UI: the tracking story window (ADR-0064).
 //!
 //! A small non-modal window, opened from its rail button and never on its own, lists the live
 //! stories as cards ("Person left Gate", where they stand, the likely places as words) and a
