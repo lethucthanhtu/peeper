@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Windows opened from another window no longer hide behind Peeper.** **Settings > Accounts & bridges > Manage** opened the bridges manager behind the main window. It now opens in front of it, and closing it still brings the main window back.
 - **Detection area follows a preset move sooner.** After a camera reaches a preset, local detection uses that preset's area on the next frame instead of waiting 2 more seconds. A move made in the EZVIZ app is picked up within one position check (about 6 s). A scheduled move now waits until the camera is really there, and a quick series of moves keeps the last one (ADR-0027).
 
 ## [0.5.28] - 2026-12-09

@@ -37,6 +37,7 @@ pub mod notify_toast;
 pub mod paths;
 pub mod perf;
 pub mod picture_cache;
+pub mod popup_os;
 #[allow(unsafe_code)]
 pub mod popup_owner;
 pub mod preset_arrival;

@@ -40,6 +40,18 @@ onto another monitor.
       and the popup goes behind it. Alt+Tab or the taskbar button brings the main window and its
       popups back together; the last active popup takes focus.
     - Minimizing the main window hides its popups, and closing it destroys them.
+  - **Always above the main window, also when it replaces another popup.** A popup window is
+    created and activated in the middle of a frame, before its owner is set. So:
+    - The focus goes back to the main window (`reactivate_owner` and the root `Focus` command)
+      only when the **last** popup closed. Settings -> Manage closes Settings and opens Bridges in
+      one frame; a popup is still open, so the main window is not raised over it.
+    - The first time a popup window is found and owned, it is stacked directly above the main
+      window (`SetWindowPos` after the window just above the owner, or `HWND_TOP`; no
+      activation, no move). Setting the owner alone
+      does not reorder windows. A topmost popup (keep-on-top) is left alone, and a popup that is
+      only re-verified keeps its place.
+    - The decision (`focus_handoff`) is pure; the window calls sit behind the `PopupOs` trait in
+      `src/camdeck-app/src/popup_os.rs`, with a fake in the tests.
   - **Not topmost.** A popup uses `WindowLevel::Normal`. There is no raise on arrival.
     **Settings** -> **Appearance** -> **Keep popups on top of other windows** (`[ui] popups_on_top`,
     off by default) is the explicit opt-in: popups are owned and `AlwaysOnTop`, so they stay above

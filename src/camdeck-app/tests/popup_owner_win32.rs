@@ -9,12 +9,14 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use camdeck_app::popup_owner::{adopt, find_popup_hwnd, listed_in_alt_tab, without_appwindow};
+use camdeck_app::popup_owner::{
+    adopt, find_popup_hwnd, listed_in_alt_tab, place_above_owner, without_appwindow,
+};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW, IsWindow,
-    SW_SHOWNOACTIVATE, SetWindowLongW, ShowWindow, WINDOW_EX_STYLE, WS_EX_APPWINDOW,
+    CreateWindowExW, DestroyWindow, GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongW,
+    IsWindow, SW_SHOWNOACTIVATE, SetWindowLongW, ShowWindow, WINDOW_EX_STYLE, WS_EX_APPWINDOW,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::PCWSTR;
@@ -218,5 +220,32 @@ fn a_destroyed_popup_is_not_adopted_again() {
     let _ = unsafe { DestroyWindow(popup) };
     assert!(!adopt(raw(popup), raw(main)));
     // SAFETY: the main window was created on this thread.
+    let _ = unsafe { DestroyWindow(main) };
+}
+
+#[test]
+fn a_new_popup_under_its_owner_is_placed_directly_above_it() {
+    // The popup is created first, so the main window (created later) is above it; owning does
+    // not reorder, placing does.
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let popup = make_window(&format!("camdeck-test-under-popup-{id}"), WS_EX_APPWINDOW);
+    let main = make_window(&format!("camdeck-test-under-main-{id}"), WINDOW_EX_STYLE(0));
+    assert!(adopt(raw(popup), raw(main)));
+    assert!(place_above_owner(raw(popup), raw(main)));
+    // SAFETY: reads the z-order neighbour of a live window; the previous window is the one above.
+    assert_eq!(unsafe { GetWindow(main, GW_HWNDPREV) }.ok(), Some(popup));
+    // SAFETY: the main window was created on this thread; the owned popup goes with it.
+    let _ = unsafe { DestroyWindow(main) };
+}
+
+#[test]
+fn a_topmost_popup_is_not_placed_and_stays_topmost() {
+    let (main, popup, _) = pair();
+    assert!(adopt(raw(popup), raw(main)));
+    assert!(!place_above_owner(raw(popup), raw(main)));
+    assert_ne!(ex_style(popup) & WS_EX_TOPMOST.0, 0, "still topmost");
+    assert!(!place_above_owner(0, raw(main)));
+    assert!(!place_above_owner(raw(popup), 0));
+    // SAFETY: the main window was created on this thread; the owned popup goes with it.
     let _ = unsafe { DestroyWindow(main) };
 }
