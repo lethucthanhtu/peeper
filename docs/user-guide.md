@@ -112,8 +112,17 @@ smaller tiles of larger grids. A camera's **Live quality** (**Smooth** or **HD**
 ### Edit or remove a camera
 
 Open **Manage saved LAN cameras** at the bottom of Step 1 in the Add camera wizard to edit or
-delete an existing LAN camera. Use **Clear password** inside **Edit camera** to delete its saved
-password. To take a camera off the grid without deleting it, use **Remove from grid** on its tile.
+delete an existing LAN camera. **Delete** asks "Delete (camera name)?" right under the button; **Cancel** is
+selected first, so Enter keeps the camera. Use **Clear password** inside **Edit camera** to delete its
+saved password; it asks first too, because the password cannot be restored. To take a camera off the
+grid without deleting it, use **Remove from grid** on its tile.
+
+After an import, every camera waits for a password. While you edit one of them, tick **Also use this
+password for the other cameras that need one** to save the same password for all of them at once.
+
+When a scan finds nothing, the list shows what to check: same network, camera powered on, ONVIF
+turned on, no VPN. After **Test**, the result shows a check or warning icon with words, and the Finish
+step shows the same result.
 
 ### Form errors
 

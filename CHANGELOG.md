@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Playback lists only the sources the camera has: a camera with an SD card only no longer shows a dead **Cloud** chip (UX-39).
 - Recordings now go to their own folder, `<data folder>\recordings`, until you pick another, instead of sharing the snapshot folder. Existing choices are kept (UX-45).
 - A PTZ move or preset command that fails now shows a toast with the reason and a **Retry** button, and the tile's pad shows **Not responding. Retry** with a warning icon until a command works again. A held move shows one toast, not one per try (UX-04).
+- Add camera: **Delete** and **Clear password** now ask first, inline, with **Cancel** focused so Enter is the safe answer (a cleared password cannot be restored). Mistakes in the form show under the field (name, address, ports) as you try to continue. After **Test**, the result has an icon and words, the Finish step shows the real result and not always "Connected", and the brand shows as EZVIZ, Imou/Dahua or Generic instead of its internal key. An empty scan lists what to check (UX-42, UX-43).
+- Editing an imported camera has **Also use this password for the other cameras that need one**, so a shared verification code is typed once (UX-37).
 
 ## [0.5.31] - 2026-12-09
 
