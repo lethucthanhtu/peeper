@@ -1,5 +1,6 @@
 //! Reducer tests, one file per feature. Shared builders live here.
 
+use super::playback::unix_now;
 use super::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
