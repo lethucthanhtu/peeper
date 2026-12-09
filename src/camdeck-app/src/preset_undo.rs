@@ -81,7 +81,12 @@ pub(crate) fn hide_held(state: &mut AppState, device: &DeviceId) {
 /// [`Msg::PresetSaved`](crate::state::Msg::PresetSaved): a preset saved under the held number is a
 /// new one, so the held delete must not remove it. Any other save keeps the held preset hidden.
 pub(crate) fn saved(state: &mut AppState, device: &DeviceId, preset: &PresetId) {
-    if state.preset_undo.0.get(device).is_some_and(|h| h.preset == *preset) {
+    if state
+        .preset_undo
+        .0
+        .get(device)
+        .is_some_and(|h| h.preset == *preset)
+    {
         state.preset_undo.0.remove(device);
     } else {
         hide_held(state, device);
@@ -212,7 +217,9 @@ mod tests {
         assert_eq!(ids(&st), ["1", "2", "3"]);
         assert_eq!(st.presets[&cam()][1], entry("2"), "the entry is the same");
         assert_eq!(
-            st.preset_names_for(&cam()).and_then(|m| m.get("2")).cloned(),
+            st.preset_names_for(&cam())
+                .and_then(|m| m.get("2"))
+                .cloned(),
             Some("Door".to_owned()),
             "the name was never cleared"
         );

@@ -329,7 +329,10 @@ mod tests {
             matches!(fx.as_slice(), [Effect::Ptz(d, PtzCmd::Stop)] if *d == cam()),
             "{fx:?}"
         );
-        assert!(st.ptz_failures.is_failing(&cam()), "failing until the stop works");
+        assert!(
+            st.ptz_failures.is_failing(&cam()),
+            "failing until the stop works"
+        );
     }
 
     #[test]
