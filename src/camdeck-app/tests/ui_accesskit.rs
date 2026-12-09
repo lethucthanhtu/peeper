@@ -196,6 +196,9 @@ fn whole_window_with<T: TileSource + 'static>(
     tiles: T,
 ) -> Harness<'_, WindowHs> {
     state.settings.language = camdeck_config::model::LanguagePref::En;
+    // The fake tile sources never deliver a frame, so a live tile keeps its "waiting for
+    // picture" spinner turning and the harness never settles. Reduced motion shows still dots.
+    state.settings.reduce_motion = true;
     Harness::builder()
         .with_size(size)
         .allow_missing_glyphs()
@@ -5633,9 +5636,13 @@ fn hover_tile(harness: &mut Harness<'_, WindowHs>, at: egui::Pos2) {
 fn talk_controls_and_overlaps(harness: &Harness<'_, WindowHs>) -> (Vec<egui::Rect>, Vec<String>) {
     let talk = i18n::talk_hold();
     let mics: Vec<egui::Rect> = harness.query_all_by_label(talk).map(|n| n.rect()).collect();
+    // The tile itself is a focusable button ("<camera>, <state>") that the controls sit on;
+    // it is the backdrop, not a cover.
+    let is_tile = |label: Option<&str>| label.is_some_and(|l| l.starts_with("Front Gate, "));
     let overlaps = harness
         .query_all_by_role(Role::Button)
         .filter(|n| n.accesskit_node().label().as_deref() != Some(talk))
+        .filter(|n| !is_tile(n.accesskit_node().label().as_deref()))
         .filter(|n| mics.iter().any(|m| m.intersects(n.rect().shrink(0.5))))
         .map(|n| format!("{:?} {:?}", n.accesskit_node().label(), n.rect()))
         .collect();
