@@ -1,6 +1,6 @@
 # ADR-0064: Spatial site map and blind-spot tracking
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-09: O1 depth model only after its weights and training-data licences check out; O4 overdue cue on the map only; O7 at most 60 moves per camera per night; O8 background detection off by default with a per-camera switch; every real-camera trial asked for separately)
 - Date: 2026-12-09
 - Design: [spatial map design](../superpowers/specs/2026-12-09-spatial-map-design.md)
 - Plan: [spatial map plan](../superpowers/plans/2026-12-09-spatial-map.md)

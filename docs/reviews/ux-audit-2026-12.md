@@ -302,3 +302,22 @@ These need your answer before the matching fix starts. Each one is a plain quest
   per popup window (cleaner, larger) or showing popups inside the main window when a screen
   reader is on (faster, but two code paths). Which do you prefer? (UX-01)
 - **D14. Tile-remove undo.** Is an Undo toast enough, or do you also want a confirm? (UX-21)
+
+### Owner answers (2026-12-09)
+
+The owner accepted the proposed answer to every decision:
+
+- D1: warn about drive C:, but allow saving there.
+- D2: sync has shipped (0.5.31), so show a simple "storage used" line.
+- D3: keep the button in the header and rename it to "Alerts: On/Off".
+- D4: minimum click area 32 px.
+- D5: MCP moves to an "AI assistants" section under Advanced; turning on control always asks for confirmation.
+- D6: text size 100/125/150% in a later lane.
+- D7: no push alerts yet; say plainly that alerts arrive only while the app is open.
+- D8: keep single-letter shortcuts, ignore them while typing, and add a switch in Settings to turn them off.
+- D9: tidy the Advanced tab.
+- D10: "Vị trí đặt sẵn", "Đám mây", "xóa", "Bấm", sentence case.
+- D11: Android and iOS use the desktop accent colours.
+- D12: on mobile, fullscreen and landscape come first, then camera editing; everything else shows "Chưa có trên điện thoại".
+- D13: each popup window gets its own accessibility layer (one clean code path).
+- D14: removing a tile only needs an Undo toast.
