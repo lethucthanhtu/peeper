@@ -27,7 +27,6 @@ mod appearance;
 mod notifications;
 mod search;
 mod startup;
-mod status_line;
 mod storage;
 mod video;
 

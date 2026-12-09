@@ -26,7 +26,10 @@ fn leaving_the_section_drops_the_agent_control_question() {
     assert!(control_question_shows(&h));
     click_nav(&mut h, SettingsSection::Appearance);
     click_nav(&mut h, SettingsSection::Advanced);
-    assert!(!control_question_shows(&h), "back on Advanced, nothing is asked");
+    assert!(
+        !control_question_shows(&h),
+        "back on Advanced, nothing is asked"
+    );
     assert!(h.state().msgs.is_empty());
 }
 
