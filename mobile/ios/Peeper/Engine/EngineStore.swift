@@ -33,7 +33,7 @@ final class EngineStore: ObservableObject {
         NotificationCenter.default.addObserver(
             forName: UIApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.engine?.shutdown() }
+            Task { @MainActor [weak self] in self?.engine?.shutdown() }
         }
     }
 
