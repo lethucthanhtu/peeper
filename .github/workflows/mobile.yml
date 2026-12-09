@@ -160,6 +160,7 @@ jobs:
           name: peeper-android-ux-test-reports
           path: |
             mobile/android/app/build/test-results/testDebugUnitTest/
+            mobile/android/core/build/test-results/test/
           if-no-files-found: warn
           retention-days: 7
 
