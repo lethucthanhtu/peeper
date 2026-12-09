@@ -282,19 +282,26 @@ impl<'a> Merger<'a> {
         }
     }
 
+    /// Forget the natural keys of an item that is deleted or about to be re-keyed, so a record
+    /// that later holds one of them is not merged into it.
+    fn unindex(&mut self, kind: RecordKind, local_id: &str) {
+        self.keys.retain(|(k, _), v| !(*k == kind && v == local_id));
+    }
+
     fn take_tombstone(&mut self, id: String, kind: RecordKind, hlc: String) {
         if let Some(entry) = self.state.records.get(&id) {
             if entry.dirty && !entry.deleted {
                 self.conflicts += 1;
             }
-            if let Some(local) = entry.live_local() {
-                let key = (kind, local.to_owned());
+            if let Some(local) = entry.live_local().map(str::to_owned) {
+                self.unindex(kind, &local);
+                let key = (kind, local.clone());
                 self.view.insert(key.clone(), None);
                 self.changes.insert(
                     key,
                     Change::Delete {
                         kind,
-                        local_id: local.to_owned(),
+                        local_id: local,
                     },
                 );
             }
@@ -375,6 +382,7 @@ impl<'a> Merger<'a> {
         }
 
         if remote_kept && differs {
+            self.unindex(kind, &target);
             self.index_keys(kind, &target, &payload);
             self.view.insert(key.clone(), Some(payload.clone()));
             self.changes.insert(
@@ -468,11 +476,20 @@ mod tests {
         }
 
         fn merge(&mut self, items: &[LocalItem], rows: Vec<Pulled>) -> Plan {
+            self.merge_with(&Kv, items, rows)
+        }
+
+        fn merge_with(
+            &mut self,
+            codec: &dyn Codec,
+            items: &[LocalItem],
+            rows: Vec<Pulled>,
+        ) -> Plan {
             merge(
                 &mut self.state,
                 items,
                 opened(rows),
-                &Kv,
+                codec,
                 &mut self.clock,
                 100,
             )
@@ -638,6 +655,78 @@ mod tests {
         dev.merge(&[], vec![pulled("r1", 50, Some("a=1"))]);
         dev.merge(&[], vec![pulled("r1", 20, Some("a=1"))]);
         assert_eq!(dev.state.cursor, Some(hlc(50).to_string()));
+    }
+
+    /// Payload `id|host`: the local id differs from the natural key, as with cameras.
+    struct Host;
+
+    impl Codec for Host {
+        fn match_keys(&self, _: RecordKind, payload: &[u8]) -> Vec<String> {
+            let text = std::str::from_utf8(payload).unwrap_or_default();
+            text.split_once('|')
+                .map(|(_, host)| host.to_owned())
+                .into_iter()
+                .collect()
+        }
+        fn local_id(&self, _: RecordKind, payload: &[u8]) -> Option<String> {
+            let text = std::str::from_utf8(payload).ok()?;
+            text.split_once('|').map(|(id, _)| id.to_owned())
+        }
+    }
+
+    fn x_at_h1() -> LocalItem {
+        LocalItem {
+            kind: RecordKind::Camera,
+            local_id: "x".to_owned(),
+            payload: b"x|h1".to_vec(),
+        }
+    }
+
+    /// A device that holds `x|h1` under record `r1`, then merges `rows`.
+    fn host_merge(rows: Vec<Pulled>) -> Plan {
+        let mut dev = Dev::new();
+        dev.merge_with(&Host, &[], vec![pulled("r1", 50, Some("x|h1"))]);
+        dev.settle(&[x_at_h1()]);
+        dev.merge_with(&Host, &[x_at_h1()], rows)
+    }
+
+    fn upserts(plan: &Plan) -> Vec<(&str, &[u8])> {
+        plan.changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::Upsert {
+                    local_id, payload, ..
+                } => Some((local_id.as_str(), payload.as_slice())),
+                Change::Delete { .. } => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_re_keyed_item_no_longer_matches_its_old_natural_key() {
+        // r1 moves x from host h1 to h2; r9 is another item that now holds host h1.
+        let rows = vec![
+            pulled("r1", 60, Some("x|h2")),
+            pulled("r9", 61, Some("y|h1")),
+        ];
+        let plan = host_merge(rows);
+        assert_eq!(
+            upserts(&plan),
+            [("x", &b"x|h2"[..]), ("y", &b"y|h1"[..])],
+            "r9 must become its own item, not collapse into x"
+        );
+        assert_eq!(plan.applied, 2);
+    }
+
+    #[test]
+    fn a_deleted_item_no_longer_matches_its_natural_key() {
+        let rows = vec![pulled("r1", 60, None), pulled("r9", 61, Some("y|h1"))];
+        let plan = host_merge(rows);
+        assert!(plan.changes.iter().any(|c| matches!(
+            c,
+            Change::Delete { local_id, .. } if local_id == "x"
+        )));
+        assert_eq!(upserts(&plan), [("y", &b"y|h1"[..])]);
     }
 
     #[test]
