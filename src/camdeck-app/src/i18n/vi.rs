@@ -1528,5 +1528,8 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncRecoveryFileSaved => "Đã lưu vào thư mục bạn chọn.",
         Key::SyncRecoveryFileFailed => "Không lưu được tệp. Hãy sao chép mã hoặc ghi ra giấy.",
+        Key::McpHttpErrorWord => "Lỗi",
+        Key::McpHttpRestart => "Khởi động lại",
+        Key::McpHttpRestartHint => "Khởi động lại máy chủ ở một cổng khác.",
     }
 }

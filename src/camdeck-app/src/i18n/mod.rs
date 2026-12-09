@@ -1387,6 +1387,9 @@ define_keys! {
     SyncRecoverySaveFileHint,
     SyncRecoveryFileSaved,
     SyncRecoveryFileFailed,
+    McpHttpErrorWord,
+    McpHttpRestart,
+    McpHttpRestartHint,
 }
 
 /// Looks up `key` in a specific language.

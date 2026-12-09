@@ -1552,5 +1552,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncRecoveryFileFailed => {
             "Could not save the file. Copy the code or write it down instead."
         }
+        Key::McpHttpErrorWord => "Error",
+        Key::McpHttpRestart => "Restart",
+        Key::McpHttpRestartHint => "Restarts the server on another port.",
     }
 }
