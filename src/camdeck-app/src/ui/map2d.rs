@@ -34,6 +34,8 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, ButtonKind, radius, size, space, text};
 use crate::ui::tile::{self, TileState};
 
+mod help;
+
 /// World-unit step for keyboard arrow movement and resizing.
 const KEY_STEP: f32 = 25.0;
 /// Fine world-unit step for `Shift + Arrow` camera nudging.
@@ -551,11 +553,7 @@ pub fn show(
         mem.status_announcement.clone()
     };
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(i18n::t(Key::MapFooterHelp))
-                .font(theme::font(text::CAPTION))
-                .color(pal.text_muted),
-        );
+        help::show(ui);
         // Always mount the polite live region node from frame 1 (even when empty) so screen
         // readers observe every subsequent status update and repeated announcements.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

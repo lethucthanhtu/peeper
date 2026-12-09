@@ -116,8 +116,17 @@ smaller tiles of larger grids. A camera's **Live quality** (**Smooth** or **HD**
 ### Edit or remove a camera
 
 Open **Manage saved LAN cameras** at the bottom of Step 1 in the Add camera wizard to edit or
-delete an existing LAN camera. Use **Clear password** inside **Edit camera** to delete its saved
-password. To take a camera off the grid without deleting it, use **Remove from grid** on its tile.
+delete an existing LAN camera. **Delete** asks "Delete (camera name)?" right under the button; **Cancel** is
+selected first, so Enter keeps the camera. Use **Clear password** inside **Edit camera** to delete its
+saved password; it asks first too, because the password cannot be restored. To take a camera off the
+grid without deleting it, use **Remove from grid** on its tile.
+
+After an import, every camera waits for a password. While you edit one of them, tick **Also use this
+password for the other cameras that need one** to save the same password for all of them at once.
+
+When a scan finds nothing, the list shows what to check: same network, camera powered on, ONVIF
+turned on, no VPN. After **Test**, the result shows a check or warning icon with words, and the Finish
+step shows the same result.
 
 ### Form errors
 
@@ -468,15 +477,18 @@ finds no Studio data. The dialog has no folder picker.
 2. The list has **Name**, **Serial** and **IP** columns. Peeper scans the network and fills
    in an IP for each camera it finds (tooltip **Found on network**). Fix or fill in the rest
    by hand. An invalid address shows **Invalid IP**.
-3. Click **Import ({count})**. You need at least one IP address.
+3. Click **Import ({count})**. You need at least one IP address. The dialog then shows a summary such as
+   "2 added, 1 skipped", and for each skipped camera the reason in plain words (no serial number,
+   no address, or the same serial number as another camera). Click **Close** when you have read it.
+   **Skip** closes the dialog and Peeper does not offer the import again on the next start.
 
 Imported cameras become LAN cameras with the EZVIZ preset. They have no password yet. Each
 tile asks for the verification code the first time it needs it. Peeper reads the Studio
 folder and never writes to it. If you import again, the dialog warns that "Importing again
 adds new cameras."
 
-The import also adopts the Studio snapshot folder, unless it is not a full path. A folder on
-drive C: is adopted too, and Settings then warns you that a different drive is recommended.
+The import also adopts the Studio snapshot folder unless it is not a full path. A folder on
+drive C: is allowed; the dialog shows a warning that the system drive can fill up.
 
 ## The grid
 
@@ -638,6 +650,8 @@ available the tile says **PTZ unavailable**.
 | Point at a spot | **Tap to point**, then click the video to centre the camera there (**Click video to centre camera**). Only on cameras that support it. |
 | Reset zoom | Double-click the zoom control (**Reset zoom (double-click)**). |
 
+If the camera does not take a move or a preset command (offline, wrong login, or it refuses), Peeper shows a toast with the reason and a **Retry** button. The tile's pad also shows a warning badge, **Not responding. Retry**, which sends the last command again when you click it. The badge goes away as soon as a command works.
+
 ### Presets
 
 Open **Presets** to view your camera's saved positions (**Position {n}**, or **No presets** when none are saved yet). Three view buttons in the picker header switch how positions are shown — **Preset cards** (default), **Preset list**, and **Preset table** — and Peeper remembers your choice across restarts (saved in `config.toml` as `[ui] preset_view_mode = "cards" | "list" | "table"`):
@@ -649,7 +663,7 @@ Open **Presets** to view your camera's saved positions (**Position {n}**, or **N
 - **Save position** stores where the camera points now (with an optional name) and captures a preview thumbnail from the live video.
 - Click a preset card, row, name cell, or **Go to position** button to move the camera there. After the camera arrives and settles, Peeper refreshes that preset's preview thumbnail automatically from the live stream — no cloud calls are made.
 - Click the **Rename** (pencil) button on a card to edit its name inline (`Enter` or the check button saves; `Esc` or the cross button cancels editing without closing the preset picker). Names supplied by the camera or bridge are shown first; a name saved only in Peeper is a fallback when the provider has no name. Imou cameras also get the new name in the Imou cloud, unless two positions share a name (the cloud cannot tell them apart, so Peeper refuses and says so). EZVIZ cameras added on the local network show the names from the EZVIZ app when the same camera is also in an added EZVIZ account: the camera itself reports no names, so Peeper reads the list from the EZVIZ cloud (read only, at most every 10 minutes) and keeps a name saved in Peeper only for positions the EZVIZ app has not named. Renaming in Peeper does not change the name in the EZVIZ app. Names are matched by position number (the camera's number = the EZVIZ app's number); this was checked on one camera model only. If a name sits on the wrong position, rename the positions in the EZVIZ app: a name from the EZVIZ app is shown before a name saved in Peeper. ONVIF rename is unsupported because it could change the saved camera position. ONVIF cameras do receive the name when you save a new position.
-- Click **Delete position** (trash) to remove a preset along with its cached thumbnail.
+- Click **Delete position** (trash) to remove a preset along with its cached thumbnail. If a preset schedule still moves the camera to that position, a card on the tile first asks "Delete (position)?" and lists the schedule times that use it; **Cancel** is focused, so `Enter` keeps it. After the delete, a toast offers **Undo** for about ten seconds. The camera only gets the delete when that toast goes, so **Undo** brings the position back exactly as it was. If Peeper is closed while the toast is up, the delete is not sent.
 - For LAN cameras that report PTZ position, Peeper updates the active preset area when the camera is moved from another app. On those cameras, a large scene change that Peeper did not cause clears the area until the next position check recognizes a preset. Scene changes within 30 seconds of Peeper's own preset move are ignored, and on cameras whose position is not read the area is never cleared this way.
 
 ### Preset schedule
@@ -659,6 +673,7 @@ schedule** to move the camera automatically at chosen local times (for example, 
 preset `#1`, `17:00` to preset `#3`).
 
 - Turn **Enable schedule** on or off per camera without deleting your rows.
+- The buttons at the bottom say what they do: **Save schedule** saves every row and closes, and **Discard changes** closes without saving.
 - Click **Add schedule** to add a row, set a 24-hour local time (`HH:MM`), pick the preset,
   choose which days of the week it applies to (defaults to every day), and toggle each row on
   or off.
@@ -690,9 +705,8 @@ preset `#1`, `17:00` to preset `#3`).
 - **Record** starts recording the tile's live video. It changes to **Stop recording**.
 
 Both go to folders you can set in [Settings](#settings). By default snapshots go to
-`<data folder>\snapshots`, and recordings go to the snapshot folder. Folders must be full
-paths. A folder on drive C: is allowed, but Settings warns you that recordings can fill the
-system drive.
+`<data folder>\snapshots` and recordings go to `<data folder>\recordings`. Folders must be
+full paths. A folder on drive C: is allowed, with a warning.
 
 ## Playback and clips
 
@@ -704,10 +718,19 @@ whose bridge reports the playback capability.
 > **SD card** source is disabled with the hint "No SD card".
 
 1. Click **Playback** on a tile. A badge shows the source: **SD card** or **SD card · Cloud**.
-2. Pick the day with **Previous day**, **Next day** or **Today**. Click **Reload recordings**
-   to refresh the list.
+   The header has a chip only for a source the camera has: a camera with an SD card only
+   shows **SD card**, and **Cloud** appears when the camera has a cloud plan or a matching
+   cloud device.
+2. Pick the day with **Previous day**, **Next day** or **Today**, or click the date to open a month
+   calendar and click a day. A dot marks days you opened here that had recordings; a day without
+   a dot may still have some, because a camera only lists one day at a time. Days after today are
+   greyed. Click **Reload recordings** to refresh the list.
 3. The timeline covers 24 hours. The message "Select a segment on the timeline below to
    play" appears until you click a recorded segment. **Play latest** jumps to the newest.
+   - To look closer, scroll the mouse wheel or pinch over the timeline: it zooms around the pointer, down
+     to a 10-minute window, and the time labels follow. **Shift** + scroll (or a sideways scroll)
+     moves along the day. With the timeline focused, `+` and `-` zoom and `0` shows the whole day;
+     so does the **Whole day** chip that appears while it is zoomed.
    - Recorded stretches are the blue band; the range that is playing is shaded with a line
      at each end, and the playhead marks where it starts.
    - The day's alarms for this camera are tall marks: red for a person or face, amber for
@@ -750,7 +773,8 @@ whose bridge reports the playback capability.
   timeline the times are the selection's; otherwise the alarm or the playing range. Enter
   times as `HH:MM:SS`. A clip can be at most 10 minutes, and **End** must be after **Start**. Click
   **Save**. You see progress (**Saving clip… {percent}%**), then **Clip saved: {path}** and
-  an **Open folder** button.
+  an **Open folder** button. Click **Browse…** next to **Folder** to pick the folder in the
+  Windows folder dialog; a folder on drive C: is allowed, with a warning under the field.
 
 Clip folder choice: the last folder you used, else your Videos folder, else the recording
 folder.
@@ -771,10 +795,13 @@ folder.
   bar: each notch changes it by 5%, and up is louder. Right-click the button to see the
   **Volume NN%** heading, the mute switch and the volume slider. The **More** menu shows the
   same heading, switch and slider. The volume belongs to each camera.
-- **Hold to talk** is two-way audio. The button appears only when the camera advertises
-  talk support. Hold the mic button, or hold the talk key (`Space` by default; change it
-  in Settings > Shortcuts) while the tile is focused and you are not typing in a text field. Talk
-  is off during playback.
+- **Talk** is two-way audio. The button appears only when the camera advertises talk support.
+  Click the mic button once to start talking and click it again to stop; its label says which
+  ("Talking. Click to stop"). Or hold the mic button, or hold the talk key (`Space` by default;
+  change it in Settings > Shortcuts) while the tile is focused and you are not typing in a text
+  field: talk stops when you let go. Talk that you started with a click also stops by itself when
+  the window loses focus, when the camera cannot take it, when another camera starts talking, or
+  when you press the talk key. Talk is off during playback.
 - While you talk, you hear the camera: the talking tile plays its sound even if it was muted,
   and other tiles are muted. When you let go, every tile goes back to the sound and volume it
   had before. Press **Mute** while talking to silence the camera for that talk only.
@@ -861,11 +888,14 @@ menu appears only when the camera reports an area.
 - **Save** writes the whole area to the camera and shows **Saved to the camera.** If the
   camera refuses, you see **Couldn't save** and the camera keeps its previous area. Your
   changes stay in the editor so that you can try again. **Cancel** closes the editor without
-  saving.
+  saving. If you have unsaved edits, Peeper first asks **Discard changes?**; choose **Keep
+  editing** to go back or **Discard** to close. The window's X button and `Esc` ask the same
+  question.
 
 If Peeper cannot read the area, **Couldn't read the detection area** says why, for
 example "an area row is wider than the grid". The reason is also in `logs/bridge-ezviz.log`
 (the `motion area reply` line, with counts only); share that line when you report it.
+Press **Retry** in the editor to read the area again.
 
 EZVIZ and Imou cameras can be edited. A LAN camera can only show its area ("This camera only
 lets Peeper read its area."), unless the same camera is also in a signed-in EZVIZ or Imou
@@ -1282,7 +1312,7 @@ word **Error**, so you do not have to rely on colour.
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. A folder on drive C: is allowed, with a warning. |
-| | **Recordings** | Same rules. Empty means the snapshot folder. |
+| | **Recordings** | Same rules. Empty means `<data folder>\recordings`. |
 | | **Data folder** | Shows where Peeper keeps its data. Read-only, and the last item on the tab. |
 | **Video and sound** | **Performance**: **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
 | | **Performance**: **Decoding** | **Auto** (default), **GPU** or **CPU**; see [Decoding](#decoding). Changing it restarts the live pictures. |
@@ -1320,6 +1350,10 @@ read and focus the controls in a popup. See [ADR-0065](adr/0065-popup-window-acc
 
 Open the 2D sketch map at any time from the **Area map** button at the top of the camera sidebar
 (always visible, even before you create any areas), or from **Settings > Areas > Open 2D map**.
+
+The map is a sketch of where your cameras are, not a floor plan: it does not change what any
+camera sees. The line under the map says how to use it; hover over it for the keyboard
+shortcuts.
 
 - **Before you have areas:** When no areas exist yet, the map opens a getting-started screen that
   explains areas and offers **Create area** (plus **Add camera** when no cameras exist yet). Any
@@ -1593,6 +1627,7 @@ You can see the active path in **Settings > Storage > Data folder**.
   preset-thumbs\     local JPEG preview thumbnails for PTZ presets (bounded, pruned automatically)
   notify-seen        when Peeper last ran, for the startup summary
   snapshots\         default snapshot folder
+  recordings\        default recording folder
 ```
 
 Passwords, verification codes, session tokens and app secrets are not in these files. They

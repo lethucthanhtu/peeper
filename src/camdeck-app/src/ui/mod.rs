@@ -60,7 +60,6 @@ pub mod snapshot;
 pub mod status_line;
 pub mod story_card;
 pub mod sync_settings;
-pub mod system_drive;
 pub mod talk;
 pub mod theme;
 pub mod tile;
@@ -1044,7 +1043,9 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
             )
         })
         .collect();
-    let events = host.show(ctx, &banners);
+    let events = host.show_with(ctx, &banners, &|text| {
+        toast_action::open_folder_button(&state.saved_paths, text)
+    });
     let mut indexes: Vec<usize> = events
         .gone_banners
         .iter()
@@ -1063,7 +1064,8 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
         .actions
         .into_iter()
         .flat_map(|a| toast_action::handle(state, a));
-    dismissed.chain(pressed).collect()
+    let lapsed = events.lapsed.into_iter().flat_map(toast_action::lapse);
+    dismissed.chain(pressed).chain(lapsed).collect()
 }
 
 /// `true` for an info banner that asks the user to act: "update available" and "update ready to

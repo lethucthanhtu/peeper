@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A Site map tab** next to **Areas** on the map. **Build map** looks at each camera's picture and places the cameras on a flat ground plan with a 0.25 m grid. It shows camera cones, named blind spots and live stories. Sizes show as **Rough**, **Fair** or **Good** with a range such as "~18 m, ±3 m". It asks at most one question at a time (Yes, "It's ___ m" or Skip). You can drag a camera, or select it and use the arrow keys, set its height and heading, set a known distance to another camera, and name a blind spot. A camera that was moved shows greyed with "moved, waiting to re-locate". The map never moves a camera. Placement and sizes are rough estimates for now.
 - **Tracking story** is part of the normal build now, with a **Tracking story** switch in **Settings > Detection** (off by default). Tracks stay in memory only and are wiped after 10 minutes; turning the switch off clears everything at once.
 
+## [0.5.36] - 2026-12-09
+
+### Changed
+- The mic button on a tile toggles: click once to talk and click again to stop, or hold it as before. Its label says which ("Talking. Click to stop"), and screen readers can now start talk too. A talk started with a click stops when the window loses focus, when it fails, or when another camera takes the mic (UX-78).
+- The help line under the area map is shorter and says the map is a sketch of where your cameras are. The keyboard shortcuts moved to its hover text (UX-78).
+- The detection area editor asks **Discard changes?** before closing with unsaved edits (also for the X button and Esc), and a failed read has a **Retry** button (UX-41).
+- The EZVIZ Studio import now ends with a summary ("8 added, 2 skipped") and says why each skipped camera was left out, instead of dropping it silently. Skip is remembered, so the offer does not come back on every start. A Studio photo folder on drive C: is kept and shown with a warning.
+- The clip dialog has a **Browse…** button next to **Folder**, and each field (Start, End, Folder) now has a visible label that screen readers read too. A clip folder on drive C: is allowed, with a warning under the field (UX-40, UX-06).
+- Playback lists only the sources the camera has: a camera with an SD card only no longer shows a dead **Cloud** chip (UX-39).
+- Recordings now go to their own folder, `<data folder>\recordings`, until you pick another, instead of sharing the snapshot folder. Existing choices are kept (UX-45). The toast after a snapshot, a saved alarm picture or a recording now has an **Open folder** button that shows the file in Explorer, like the clip toast already did.
+- The playback timeline zooms: scroll the mouse wheel (or pinch) over it to zoom around the pointer, Shift+scroll to pan, or press `+`, `-` and `0` while it has focus; **Whole day** puts it back. The date in the header opens a month calendar, so a day is one click away; a dot marks days you opened here that had recordings (UX-38).
+- A PTZ move or preset command that fails now shows a toast with the reason and a **Retry** button, and the tile's pad shows **Not responding. Retry** with a warning icon until a command works again. A held move shows one toast, not one per try. Retry after a failed move sends a stop, so the camera never turns again on its own (UX-04).
+- Add camera: **Delete** and **Clear password** now ask first, inline, with **Cancel** focused so Enter is the safe answer (a cleared password cannot be restored). Mistakes in the form show under the field (name, address, ports) as you try to continue. After **Test**, the result has an icon and words, the Finish step shows the real result and not always "Connected", and the brand shows as EZVIZ, Imou/Dahua or Generic instead of its internal key. An empty scan lists what to check (UX-42, UX-43).
+- Editing an imported camera has **Also use this password for the other cameras that need one**, so a shared verification code is typed once (UX-37).
+- Deleting a position that a preset schedule still uses now asks first, in a card on the tile that lists the schedule times that go there, with **Cancel** focused so Enter is the safe answer. After any delete, a toast offers **Undo**: the camera only gets the delete once the toast goes, so Undo brings the position back exactly as it was, name, detection area and picture included (UX-05).
+- Settings > Storage accepts a snapshot or recording folder on the system drive (usually C:) and shows a warning under the field, like the clip dialog and the Studio import, instead of refusing it (UX-06).
+- The preset schedule dialog buttons now say **Save schedule** and **Discard changes** instead of **Done** and **Cancel** (UX-46).
+
 ## [0.5.35] - 2026-12-09
 
 ### Added

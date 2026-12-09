@@ -9,17 +9,14 @@ use eframe::egui::{self, RichText};
 use super::*;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
+use crate::storage_drive::{self, is_on_system_drive};
 use crate::ui::folder_picker::{self, FolderPicker, PickSlot};
 use crate::ui::status_line::{Severity, status_line};
-use crate::ui::system_drive::is_on_system_drive;
 use crate::ui::theme::{self, space, text};
 
 /// Why a typed folder cannot be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirRejected {
-    /// No longer returned by [`accept_dir`]: a folder on drive C: is allowed and Settings warns
-    /// instead (UX-06). Kept until the callers that still match on it drop it.
-    SystemDrive,
     /// The path is relative or empty.
     NotAbsolute,
 }
@@ -27,7 +24,6 @@ pub enum DirRejected {
 impl fmt::Display for DirRejected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            DirRejected::SystemDrive => "folder is on the system drive",
             DirRejected::NotAbsolute => "folder path is not absolute",
         })
     }
@@ -35,8 +31,8 @@ impl fmt::Display for DirRejected {
 
 impl std::error::Error for DirRejected {}
 
-/// A folder CamDeck may write to: any absolute path. A folder on drive C: is allowed; Settings
-/// shows [`Key::SettingsDirOnSystemDrive`] under it.
+/// A folder CamDeck may write to: any absolute path. A folder on the system drive is allowed
+/// (owner decision D1); Settings shows [`storage_drive::system_drive_warning`] under it.
 pub fn accept_dir(p: &Path) -> Result<PathBuf, DirRejected> {
     if !p.is_absolute() {
         return Err(DirRejected::NotAbsolute);
@@ -55,7 +51,6 @@ pub(super) fn snapshot_dir_msg(input: &str) -> Result<Msg, DirRejected> {
 
 pub(super) fn rejected_text(e: DirRejected) -> &'static str {
     i18n::t(match e {
-        DirRejected::SystemDrive => Key::DirRejectedSystemDrive,
         DirRejected::NotAbsolute => Key::DirRejectedNotAbsolute,
     })
 }
@@ -195,7 +190,7 @@ pub(super) fn field_status(ui: &mut egui::Ui, input: &str, error: Option<DirReje
     let (severity, line) = match error {
         Some(e) => (Severity::Error, rejected_text(e)),
         None if is_on_system_drive(Path::new(input.trim())) => {
-            (Severity::Warning, i18n::t(Key::SettingsDirOnSystemDrive))
+            (Severity::Warning, storage_drive::system_drive_warning())
         }
         None => return,
     };

@@ -13,6 +13,7 @@ use super::runtime::Notifier;
 use super::tiles::{TileDevice, preset_device_of, preset_names_of, ptz_device_of};
 use super::{CloudDevices, PTZ_TIMEOUT, fetch_named_presets_tracked};
 use crate::i18n;
+use crate::ptz_failure::PtzFailReason;
 use crate::state::{Msg, PtzCmd};
 
 /// Longest fault code and reason written to the log.
@@ -33,50 +34,74 @@ pub(super) struct PtzFallback {
 /// for the session, the route turns to the cloud twin, and the command is sent there once.
 /// A preset is not retried: preset ids differ between the camera and the cloud. A preset goto
 /// that does not reach the camera is reported to tile `id` with [`Msg::PtzGotoFailed`].
+/// A failure is reported with [`Msg::PtzFailed`]. A success is reported with [`Msg::PtzOk`]
+/// only when `recovering` (the camera was failing when the command was sent), so a held move
+/// does not post a message per command while all is well.
 pub(super) async fn ptz(
     id: DeviceId,
     dev: Arc<TileDevice>,
     cmd: PtzCmd,
     n: Notifier,
     fallback: Option<PtzFallback>,
+    recovering: bool,
 ) {
     let sent = send(&dev, &cmd).await;
     if let PtzCmd::Goto(preset) = &cmd
         && !matches!(sent, Some(Ok(())))
     {
-        n.send(Msg::PtzGotoFailed(id, preset.clone()));
+        n.send(Msg::PtzGotoFailed(id.clone(), preset.clone()));
     }
-    let Some(Err(e)) = sent else {
-        return;
+    let outcome = match sent {
+        Some(Ok(())) => Ok(()),
+        // The camera could not be reached at all.
+        None => Err(PtzFailReason::Unreachable),
+        Some(Err(e)) => {
+            let route = if fallback.is_some() { "lan" } else { "direct" };
+            warn_failed("PTZ command failed", &e, route);
+            match fallback {
+                Some(fb) if camera_rejected(&e) && retries_on_cloud(&cmd) => {
+                    through_cloud(fb, &cmd, &e).await
+                }
+                _ => Err(PtzFailReason::of(&e)),
+            }
+        }
     };
-    let route = if fallback.is_some() { "lan" } else { "direct" };
-    warn_failed("PTZ command failed", &e, route);
-    let Some(fb) = fallback else {
-        return;
-    };
-    if !camera_rejected(&e)
-        || matches!(
-            cmd,
-            PtzCmd::Point { .. }
-                | PtzCmd::Goto(_)
-                | PtzCmd::SavePreset(_)
-                | PtzCmd::RenamePreset { .. }
-                | PtzCmd::DeletePreset(_)
-        )
-    {
-        return;
+    match outcome {
+        Ok(()) if recovering => n.send(Msg::PtzOk(id)),
+        Ok(()) => {}
+        Err(reason) => n.send(Msg::PtzFailed(id, cmd, reason)),
     }
+}
+
+/// Only a move or stop is sent to the cloud twin: points and presets differ between the
+/// camera and the cloud.
+fn retries_on_cloud(cmd: &PtzCmd) -> bool {
+    matches!(cmd, PtzCmd::Move(_) | PtzCmd::Stop)
+}
+
+/// The camera rejected ONVIF PTZ with `rejected`: the LAN PTZ is marked failed, `cmd` is sent
+/// to the cloud twin once, and the presets are read from the cloud from now on.
+async fn through_cloud(
+    fb: PtzFallback,
+    cmd: &PtzCmd,
+    rejected: &Error,
+) -> Result<(), PtzFailReason> {
     fb.lan.mark_ptz_runtime_failed();
     let twin = ptz_device_of(&fb.lan, &fb.tile, &fb.cloud);
     if Arc::ptr_eq(&twin, &fb.tile) {
         tracing::warn!("the camera rejected ONVIF PTZ and no cloud device matches its serial");
         (fb.n.repaint)();
-        return;
+        return Err(PtzFailReason::of(rejected));
     }
     tracing::info!("the camera rejected ONVIF PTZ; PTZ goes through the cloud from now on");
-    if let Some(Err(e)) = send(&twin, &cmd).await {
-        warn_failed("PTZ command failed", &e, "cloud");
-    }
+    let outcome = match send(&twin, cmd).await {
+        Some(Ok(())) => Ok(()),
+        Some(Err(e)) => {
+            warn_failed("PTZ command failed", &e, "cloud");
+            Err(PtzFailReason::of(&e))
+        }
+        None => Err(PtzFailReason::Unreachable),
+    };
     // The PTZ hint, and the presets if the cloud device has them, now come from the cloud.
     let names = preset_names_of(&fb.lan, &fb.tile, &fb.cloud);
     let dev = preset_device_of(&fb.lan, &fb.tile, &fb.cloud);
@@ -87,6 +112,7 @@ pub(super) async fn ptz(
         }
         None => (fb.n.repaint)(),
     }
+    outcome
 }
 
 /// `None` when the device cannot be reached or has no PTZ.
@@ -428,7 +454,7 @@ mod tests {
             let dev = tiles.ptz_target(&id, &mv).expect("target");
             let fb = tiles.ptz_fallback(&id, &dev, n.clone());
             assert!(fb.is_some(), "a command to the camera can fall back");
-            ptz(id.clone(), dev, mv.clone(), n.clone(), fb).await;
+            ptz(id.clone(), dev, mv.clone(), n.clone(), fb, true).await;
             assert_eq!(
                 *lock(&twin.cmds),
                 vec!["move"],
@@ -450,13 +476,19 @@ mod tests {
                 "the presets now come from the twin"
             );
 
+            let rest: Vec<Msg> = msgs.try_iter().collect();
+            assert!(
+                rest.iter().any(|m| matches!(m, Msg::PtzOk(d) if *d == id)),
+                "the move the twin took counts as worked: {rest:?}"
+            );
+
             // A held key repeats the move, then releases with a stop: both go to the twin.
             let dev = tiles.ptz_target(&id, &mv).expect("target");
             assert!(tiles.ptz_fallback(&id, &dev, n.clone()).is_none());
-            ptz(id.clone(), dev, mv, n.clone(), None).await;
+            ptz(id.clone(), dev, mv, n.clone(), None, false).await;
             let dev = tiles.ptz_target(&id, &PtzCmd::Stop).expect("target");
             let fb = tiles.ptz_fallback(&id, &dev, n.clone());
-            ptz(id.clone(), dev, PtzCmd::Stop, n.clone(), fb).await;
+            ptz(id.clone(), dev, PtzCmd::Stop, n.clone(), fb, false).await;
             assert_eq!(*lock(&twin.cmds), vec!["move", "move", "stop"]);
 
             let reqs = server.received_requests().await.expect("requests");
@@ -539,7 +571,7 @@ mod tests {
             });
             let dev = tiles.ptz_target(&id, &mv).expect("target");
             let fb = tiles.ptz_fallback(&id, &dev, n.clone());
-            ptz(id.clone(), dev, mv, n, fb).await;
+            ptz(id.clone(), dev, mv, n, fb, false).await;
             assert!(lan.ptz_runtime_failed());
             assert!(tiles.ptz_via_cloud(&id), "moves go through the cloud");
 
@@ -627,7 +659,7 @@ mod tests {
             let target = tiles.ptz_target(&id, &cmd).expect("cloud point target");
             let (n, _msgs) = notifier();
             assert!(tiles.ptz_fallback(&id, &target, n.clone()).is_none());
-            ptz(id.clone(), target, cmd, n, None).await;
+            ptz(id.clone(), target, cmd, n, None, false).await;
             assert_eq!(*lock(&ezviz_twin.points), vec![(0.25, 0.75)]);
             assert!(!lan.ptz_runtime_failed());
 

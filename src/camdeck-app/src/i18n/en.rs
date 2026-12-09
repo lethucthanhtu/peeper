@@ -722,7 +722,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsLogDefault => "Default",
         Key::SettingsLogRestartTip => "Applies after restart.",
         Key::SettingsDataDir => "Data folder",
-        Key::DirRejectedSystemDrive => "Pick a folder outside drive C:.",
         Key::DirRejectedNotAbsolute => "Enter a full path (e.g. E:\\Peeper).",
 
         // Notification settings
@@ -894,7 +893,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportLayout => "Studio layout: {cells} tiles, {assigned} cameras",
         Key::ImportPhotoAccepted => "Snapshot folder: {path}",
         Key::ImportPhotoSkipped => "Skipped snapshot folder {path} ({reason}).",
-        Key::ImportSkipReasonCDrive => "system drive C:",
         Key::ImportSkipReasonRelative => "not a full path",
         Key::ImportActionCount => "Import ({count})",
         Key::ImportNeedIpTip => "Enter at least one IP address.",
@@ -1082,7 +1080,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleEveryDay => "every day",
         Key::PresetScheduleDayRange => "{from} to {to}",
         Key::PresetScheduleStripLabel => "Positions over the day",
-        Key::PresetScheduleDone => "Done",
         Key::PresetScheduleUnsavedKept => "Fix the highlighted rows before switching camera.",
         Key::WeekdayMon => "Mo",
         Key::WeekdayTue => "Tu",
@@ -1355,9 +1352,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Create an area below or accept a suggested area above. Nothing is applied until you choose."
         }
         Key::MapEmptyCreateArea => "Create area",
-        Key::MapFooterHelp => {
-            "Click a camera to open · Drag to move · Arrow keys move · Shift+Arrows resize area · F2 renames area"
-        }
         Key::MapAreaA11y => "Area: {name}, {count}",
         Key::MapAreaDesc => "Enter or F2 renames, arrow keys move, Shift plus arrows resize.",
         Key::MapResizeA11y => "Resize area: {name}",
@@ -1500,6 +1494,92 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncRegenerateAsk => "Make a new recovery code? The old one stops working.",
         Key::SyncRegenerateConfirm => "Make a new code",
+        // --- lane 2: ptz ---
+        Key::PtzPresetDeleteAsk => {
+            "Delete {preset}? The preset schedule moves the camera there at:"
+        }
+        Key::PtzPresetDeleteYes => "Delete position",
+        Key::PresetScheduleSave => "Save schedule",
+        Key::PresetScheduleDiscard => "Discard changes",
+        Key::PtzSavePositionConfirm => "Save position",
+        Key::PtzSavePositionCancel => "Don't save",
+        Key::PtzRenameConfirm => "Save name",
+        Key::PtzFailedUnreachable => {
+            "{camera} did not get the move. Check that the camera is on and on your network, then try again."
+        }
+        Key::PtzFailedAuth => {
+            "{camera} did not accept the move. Check the camera's password in its settings."
+        }
+        Key::PtzFailedRefused => {
+            "{camera} refused the move. It may not support this one. Try another move."
+        }
+        Key::PtzFailedOther => "The move on {camera} failed. Try again in a moment.",
+        Key::PtzNotResponding => "Not responding. Retry",
+        Key::PtzNotRespondingHint => {
+            "The camera did not take the last move. Click to send it again."
+        }
+        Key::PtzPresetDeletedUndoable => {
+            "Deleted {preset}. Undo brings it back until this message goes."
+        }
+        Key::PtzPresetUndo => "Undo",
+        // --- lane 2: add camera and import ---
+        Key::ImportSkipNoSerial => {
+            "No serial number in the Studio list, so it cannot be matched to a camera on your network."
+        }
+        Key::ImportSkipNoAddress => "No address: not found on your network and none typed.",
+        Key::ImportSkipDuplicate => "Same serial number as another camera in the list.",
+        Key::ImportSummaryAdded => "{added} added",
+        Key::ImportSummaryAddedSkipped => "{added} added, {skipped} skipped",
+        Key::ImportSummarySkippedHeading => "Skipped cameras",
+        Key::ImportSummaryNeedPassword => {
+            "Imported cameras still need their password. Open a camera's settings to enter it once; you can reuse it for the other imported cameras."
+        }
+        Key::AddCamDeleteAsk => {
+            "Delete {name}? It is removed from the grid, its areas and its schedules. This cannot be undone."
+        }
+        Key::AddCamDeleteYes => "Delete camera",
+        Key::AddCamClearAsk => {
+            "Clear the saved password? It is deleted from this PC and cannot be restored, so the camera will ask for a password again."
+        }
+        Key::AddCamTestFailedTitle => "Connection test failed",
+        Key::AddCamTestFailedHint => "You can still add the camera and fix the details later.",
+        Key::AddCamBrandEzviz => "EZVIZ",
+        Key::AddCamBrandImou => "Imou / Dahua",
+        Key::AddCamBrandGeneric => "Other (custom RTSP path)",
+        Key::AddCamScanTipsHeading => "If your camera does not appear:",
+        Key::AddCamScanTipNetwork => "Your PC and the camera must be on the same Wi-Fi or network.",
+        Key::AddCamScanTipPower => "Check that the camera is powered on and has finished starting.",
+        Key::AddCamScanTipOnvif => {
+            "Some cameras do not answer scans. Turn on ONVIF or LAN access in the camera app, or add the camera by its IP address."
+        }
+        Key::AddCamScanTipVpn => {
+            "A VPN or firewall on this PC can block the scan. Pause it and scan again."
+        }
+        Key::AddCamUseForAll => {
+            "Also use this password for the other cameras that need one ({count})"
+        }
+        Key::AddCamPasswordSavedFor => "Password saved for {count} cameras.",
+        // --- lane 2: playback ---
+        Key::PlaybackZoomReset => "Whole day",
+        Key::PlaybackZoomHint => "Scroll to zoom",
+        Key::PlaybackPickDay => "Pick a day",
+        Key::PlaybackMonthPrev => "Previous month",
+        Key::PlaybackMonthNext => "Next month",
+        Key::PlaybackDayHasRecordings => "Has recordings",
+        Key::PlaybackCalendarNote => "Dots mark days you opened here that had recordings.",
+        // --- lane 2: detection, talk and map ---
+        Key::TalkToggleIdle => "Talk. Click to start, or hold to talk",
+        Key::TalkToggleHeld => "Talking. Release to stop",
+        Key::TalkToggleOn => "Talking. Click to stop",
+        Key::AreaDiscardAsk => "Discard changes? Your edits to the detection area are not saved.",
+        Key::AreaDiscard => "Discard",
+        Key::AreaKeepEditing => "Keep editing",
+        Key::MapHelpLine => {
+            "A sketch of where your cameras are. Click a camera to open it, drag to place it."
+        }
+        Key::MapHelpKeys => {
+            "With a camera or area selected: arrow keys move it, Shift+arrows resize an area, F2 renames an area."
+        }
 
         // --- lane 3 ---
         Key::SettingsDirOnSystemDrive => {

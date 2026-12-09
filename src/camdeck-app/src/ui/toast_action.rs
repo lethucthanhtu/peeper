@@ -9,8 +9,12 @@
 //! Send one with [`super::toast::Notice`]:
 //! `Notice::new(kind, text).with_action(label, ToastAction::...).send(ctx)`.
 
+use std::path::PathBuf;
+
 use camdeck_core::ids::DeviceId;
 
+use super::toast::ToastButton;
+use crate::saved_folder::SavedPaths;
 use crate::state::{AppState, Msg};
 
 /// What a toast button does once pressed. Variants hold plain data only.
@@ -22,6 +26,35 @@ pub enum ToastAction {
         slot: usize,
         device: DeviceId,
     },
+    /// Sends the last PTZ command that failed on a camera again (UX-04, `ui::ptz`).
+    RetryPtz { device: DeviceId },
+    /// Shows the folder of a file that was just saved (UX-45, lane 2). `path` is the file.
+    OpenFolder { path: PathBuf },
+    /// Keeps the preset just deleted: its delete is held until this toast goes (UX-05,
+    /// `crate::preset_undo`).
+    UndoDeletePreset { device: DeviceId },
+}
+
+/// The **Open folder** button of a "saved" banner (snapshot, alarm picture, recording), or `None`
+/// for a banner with no saved file behind it.
+pub fn open_folder_button(saved: &SavedPaths, text: &str) -> Option<ToastButton> {
+    Some(ToastButton {
+        label: crate::i18n::clip_open_folder().to_owned(),
+        action: ToastAction::OpenFolder {
+            path: saved.path_of(text)?.to_path_buf(),
+        },
+    })
+}
+
+/// What happens when a toast goes away with its button not pressed. Only a held preset delete
+/// waits on its toast: the camera gets the delete once Undo is no longer offered.
+pub fn lapse(action: ToastAction) -> Vec<Msg> {
+    match action {
+        ToastAction::UndoDeletePreset { device } => vec![Msg::CommitPresetDelete(device)],
+        ToastAction::RestoreTile { .. }
+        | ToastAction::RetryPtz { .. }
+        | ToastAction::OpenFolder { .. } => Vec::new(),
+    }
 }
 
 /// Turns a pressed toast button into the messages that carry it out. `state` is read so an
@@ -45,6 +78,9 @@ pub fn handle(state: &AppState, action: ToastAction) -> Vec<Msg> {
                 device: Some(device),
             }]
         }
+        ToastAction::RetryPtz { device } => vec![Msg::RetryPtz(device)],
+        ToastAction::OpenFolder { path } => vec![Msg::OpenFolderOf(path)],
+        ToastAction::UndoDeletePreset { device } => vec![Msg::UndoDeletePreset(device)],
     }
 }
 
@@ -96,6 +132,73 @@ pub(crate) mod tests {
             vec![None, None, Some(DeviceId::lan("cam-2")), None],
         ];
         assert!(handle(&st, restore()).is_empty());
+    }
+
+    #[test]
+    fn undo_delete_preset_asks_to_put_the_preset_back() {
+        let msgs = handle(
+            &empty_state(),
+            ToastAction::UndoDeletePreset {
+                device: DeviceId::lan("cam-1"),
+            },
+        );
+        assert!(
+            matches!(msgs.as_slice(), [Msg::UndoDeletePreset(d)] if *d == DeviceId::lan("cam-1"))
+        );
+    }
+
+    #[test]
+    fn an_undo_delete_toast_that_lapses_sends_the_held_delete() {
+        let msgs = lapse(ToastAction::UndoDeletePreset {
+            device: DeviceId::lan("cam-1"),
+        });
+        assert!(
+            matches!(msgs.as_slice(), [Msg::CommitPresetDelete(d)] if *d == DeviceId::lan("cam-1"))
+        );
+        assert!(lapse(restore()).is_empty());
+        assert!(
+            lapse(ToastAction::RetryPtz {
+                device: DeviceId::lan("cam-1")
+            })
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn open_folder_asks_for_the_folder_of_the_saved_file() {
+        let path = PathBuf::from(r"E:\Videos\cam.mp4");
+        let msgs = handle(
+            &empty_state(),
+            ToastAction::OpenFolder { path: path.clone() },
+        );
+        assert!(matches!(msgs.as_slice(), [Msg::OpenFolderOf(p)] if *p == path));
+    }
+
+    #[test]
+    fn a_saved_banner_gets_open_folder_and_any_other_banner_gets_none() {
+        let mut saved = SavedPaths::default();
+        let path = PathBuf::from(r"E:\Videos\cam.mp4");
+        saved.remember("Recording saved".to_owned(), path.clone());
+        let button = open_folder_button(&saved, "Recording saved").expect("a button");
+        assert_eq!(button.label, crate::i18n::clip_open_folder());
+        assert_eq!(button.action, ToastAction::OpenFolder { path });
+        assert_eq!(open_folder_button(&saved, "Camera offline"), None);
+    }
+
+    #[test]
+    fn a_saved_banner_toast_carries_its_open_folder_button() {
+        let mut saved = SavedPaths::default();
+        saved.remember("Snapshot saved".to_owned(), PathBuf::from(r"E:\s\a.jpg"));
+        let mut q = ToastQueue::default();
+        q.sync_banners_with(
+            &[
+                (ToastKind::Success, "Snapshot saved", false),
+                (ToastKind::Info, "Hello", false),
+            ],
+            &|text| open_folder_button(&saved, text),
+        );
+        let buttons: Vec<_> = q.visible().map(|t| t.button.is_some()).collect();
+        assert_eq!(buttons, [false, true], "newest first: only the saved one");
     }
 
     #[test]
@@ -207,6 +310,7 @@ pub(crate) mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         let mut actions = Vec::new();
+        let mut lapsed = Vec::new();
         for (n, events) in [
             vec![egui::Event::PointerMoved(at)],
             vec![press(true)],
@@ -215,17 +319,31 @@ pub(crate) mod tests {
         .into_iter()
         .enumerate()
         {
-            actions.extend(
-                frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events)
-                    .0
-                    .actions,
-            );
+            let (got, _) = frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events);
+            actions.extend(got.actions);
+            lapsed.extend(got.lapsed);
         }
         assert_eq!(actions, [restore()]);
+        assert!(lapsed.is_empty(), "a pressed button did not lapse");
         assert!(
             host.queue().is_empty(),
             "pressing the button closes the toast"
         );
+    }
+
+    #[test]
+    fn a_button_toast_that_runs_out_reports_its_button_as_lapsed_once() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        undo_toast(&ctx, &mut host);
+        let mut lapsed = Vec::new();
+        for n in 1..=12 {
+            let (events, _) = frame(&ctx, &mut host, f64::from(n), vec![]);
+            assert!(events.actions.is_empty());
+            lapsed.extend(events.lapsed);
+        }
+        assert_eq!(lapsed, [restore()]);
+        assert!(host.queue().is_empty());
     }
 
     #[test]

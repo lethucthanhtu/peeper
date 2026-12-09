@@ -709,7 +709,9 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             cmd => {
                 if let Some(dev) = rt.tiles.ptz_target(&id, &cmd) {
                     let fallback = rt.tiles.ptz_fallback(&id, &dev, n.clone());
-                    rt.handle.spawn(ptz(id, dev, cmd, n.clone(), fallback));
+                    let recovering = state.ptz_failures.is_failing(&id);
+                    rt.handle
+                        .spawn(ptz(id, dev, cmd, n.clone(), fallback, recovering));
                 }
             }
         },
@@ -901,10 +903,9 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             };
             let name = state.display_name(&id);
             rt.handle.spawn(async move {
-                match snapshot(&h, &name, &dir).await {
-                    Ok(path) => n.banner(BannerKind::Success, i18n::snapshot_saved(&path)),
-                    Err(e) => n.banner(BannerKind::Error, i18n::snapshot_failed(&e)),
-                }
+                n.send(crate::saved_folder::snapshot_done(
+                    snapshot(&h, &name, &dir).await,
+                ));
             });
         }
         Effect::ResumeAll => {
@@ -1186,10 +1187,9 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             let h = pb.handle.clone();
             let name = state.display_name(&pb.device);
             rt.handle.spawn(async move {
-                match snapshot(&h, &name, &dir).await {
-                    Ok(path) => n.banner(BannerKind::Success, i18n::snapshot_saved(&path)),
-                    Err(e) => n.banner(BannerKind::Error, i18n::snapshot_failed(&e)),
-                }
+                n.send(crate::saved_folder::snapshot_done(
+                    snapshot(&h, &name, &dir).await,
+                ));
             });
         }
         Effect::ClipStart {
@@ -1832,15 +1832,17 @@ mod ptz_login_tests {
             crate::state::PtzCmd::Move(v),
             n,
             None,
+            false,
         ));
         assert_eq!(*lock(&cam.timeouts), vec![Duration::from_secs(1)]);
     }
 
     /// Regression: a manual goto marks its preset reached when sent; a goto that fails must
-    /// tell the state, also without a cloud fallback.
+    /// tell the state, also without a cloud fallback. It also reports the command, so the pad
+    /// can show it failing and Retry can send it again (UX-04).
     #[test]
     fn a_failed_preset_goto_is_reported_to_the_state() {
-        let goto = |fails: bool| {
+        let goto = |fails: bool, recovering: bool| {
             let cam = Arc::new(FakePtz {
                 id: DeviceId::new("lan:fake-ptz"),
                 presets: true,
@@ -1855,16 +1857,28 @@ mod ptz_login_tests {
                 crate::state::PtzCmd::Goto(p),
                 n,
                 None,
+                recovering,
             ));
             rx.try_iter().collect::<Vec<_>>()
         };
-        let failed = goto(true);
+        let failed = goto(true, false);
         assert!(
-            matches!(failed.as_slice(), [Msg::PtzGotoFailed(d, p)]
-                if d.as_str() == "lan:fake-ptz" && p.as_str() == "1"),
+            matches!(failed.as_slice(), [Msg::PtzGotoFailed(d, p), Msg::PtzFailed(d2, crate::state::PtzCmd::Goto(p2), reason)]
+                if d.as_str() == "lan:fake-ptz" && p.as_str() == "1"
+                    && d2 == d && p2 == p
+                    && *reason == crate::ptz_failure::PtzFailReason::Unreachable),
             "{failed:?}"
         );
-        assert!(goto(false).is_empty(), "a goto that worked reports nothing");
+        let worked = goto(false, true);
+        assert!(
+            matches!(worked.as_slice(), [Msg::PtzOk(d)] if d.as_str() == "lan:fake-ptz"),
+            "a goto that worked while the camera was failing reports the recovery: {worked:?}"
+        );
+        let quiet = goto(false, false);
+        assert!(
+            quiet.is_empty(),
+            "a command that worked while all was well posts nothing: {quiet:?}"
+        );
     }
 
     #[test]

@@ -17,6 +17,10 @@ pub struct ImportDone {
     pub imported_at: String,
     pub source_root: PathBuf,
     pub serials: Vec<String>,
+    /// The user chose Skip: nothing was imported, but the offer must not come back.
+    /// Missing in files written before this field existed, which were all real imports.
+    #[serde(default)]
+    pub skipped: bool,
 }
 
 /// `None` when the file is missing or corrupt.
@@ -46,10 +50,40 @@ mod tests {
             imported_at: "2026-11-22T10:00:00Z".into(),
             source_root: PathBuf::from(r"E:\Applications\Ezviz Studio"),
             serials: vec!["FAKESN0001".into(), "FAKESN0002".into()],
+            skipped: false,
         };
         write_import_done(&d, &v).unwrap();
         assert_eq!(read_import_done(&d), Some(v));
         std::fs::write(d.import_done(), "garbage = [").unwrap();
         assert!(read_import_done(&d).is_none());
+    }
+
+    #[test]
+    fn file_without_skipped_field_reads_as_a_real_import() {
+        let t = tempfile::tempdir().unwrap();
+        let d = DataDir::resolve(Some(t.path().into()), Path::new("E:\\unused"));
+        std::fs::write(
+            d.import_done(),
+            "version = 1\nimported_at = \"2026-11-22T10:00:00Z\"\nsource_root = \"E:/Studio\"\nserials = [\"FAKESN0001\"]\n",
+        )
+        .unwrap();
+        let v = read_import_done(&d).expect("old file still parses");
+        assert!(!v.skipped);
+        assert_eq!(v.serials, vec!["FAKESN0001".to_owned()]);
+    }
+
+    #[test]
+    fn skipped_flag_roundtrips() {
+        let t = tempfile::tempdir().unwrap();
+        let d = DataDir::resolve(Some(t.path().into()), Path::new("E:\\unused"));
+        let v = ImportDone {
+            version: 1,
+            imported_at: "2026-12-09T10:00:00Z".into(),
+            source_root: PathBuf::new(),
+            serials: Vec::new(),
+            skipped: true,
+        };
+        write_import_done(&d, &v).unwrap();
+        assert_eq!(read_import_done(&d), Some(v));
     }
 }

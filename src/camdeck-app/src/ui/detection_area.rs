@@ -21,6 +21,8 @@ use crate::gl_upload::TileTextures;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg, PtzCmd};
 
+mod footer;
+
 /// What a tile's camera allows with its detection area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AreaOffer {
@@ -655,35 +657,6 @@ fn editor_canvas(
     }
 }
 
-fn footer(ui: &mut egui::Ui, state: &AppState, out: &mut Vec<Msg>) {
-    let Some(ed) = state.area.editor() else {
-        return;
-    };
-    let editable = ed.editable();
-    let saving = matches!(ed.phase, EditorPhase::Saving(_));
-    ui.horizontal(|ui| {
-        // Grid helpers on the left, the dialog actions on the right (Primary last).
-        let ghost = theme::ButtonKind::Ghost;
-        if theme::add_button(ui, ghost, i18n::t(Key::AreaSelectAll), editable).clicked() {
-            out.push(Msg::Area(AreaMsg::Fill(true)));
-        }
-        if theme::add_button(ui, ghost, i18n::t(Key::AreaClear), editable).clicked() {
-            out.push(Msg::Area(AreaMsg::Fill(false)));
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let primary = theme::ButtonKind::Primary;
-            if theme::add_button(ui, primary, i18n::t(Key::Save), ed.can_save()).clicked() {
-                out.push(Msg::Area(AreaMsg::Save));
-            }
-            ui.add_space(theme::space::SM);
-            let secondary = theme::ButtonKind::Secondary;
-            if theme::add_button(ui, secondary, i18n::cancel(), !saving).clicked() {
-                out.push(Msg::Area(AreaMsg::Close));
-            }
-        });
-    });
-}
-
 /// Draws the open detection area editor, if any.
 pub fn show(
     ctx: &egui::Context,
@@ -700,7 +673,7 @@ pub fn show(
     if tiles.detection_area(&id) != Some(AreaOffer::Editable)
         && !matches!(ed.phase, EditorPhase::Saving(_))
     {
-        return vec![Msg::Area(AreaMsg::Close)];
+        return vec![Msg::Area(AreaMsg::Discard)];
     }
     let title = format!("{} · {}", i18n::t(Key::AreaGroup), state.display_name(&id));
     let spec = ModalSpec::new(
@@ -717,10 +690,15 @@ pub fn show(
         spec,
         &mut out,
         |ui, out| body(ui, state, textures, out),
-        |ui, out, ()| footer(ui, state, out),
+        |ui, out, ()| footer::show(ui, state, out),
     );
     if outcome.closed {
-        out.push(Msg::Area(AreaMsg::Close));
+        // X, Escape or a click outside. While the question is open that answers it: keep editing.
+        out.push(Msg::Area(if ed.confirm_discard {
+            AreaMsg::KeepEditing
+        } else {
+            AreaMsg::Close
+        }));
     }
     out
 }

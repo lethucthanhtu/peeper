@@ -37,8 +37,12 @@ pub enum AreaMsg {
     Save,
     /// Result of write `u64`: the area now in effect.
     Saved(DeviceId, u64, Result<DetectionArea, Error>),
-    /// Closes the editor without writing.
+    /// Asks to close the editor: it closes at once, or first asks to discard unsaved edits.
     Close,
+    /// Closes the editor and drops the unsaved edits (the answer to "Discard changes?").
+    Discard,
+    /// Withdraws the "Discard changes?" question and goes back to editing.
+    KeepEditing,
 }
 
 /// Side effects requested by [`AreaState::update`].
@@ -80,6 +84,8 @@ pub struct Editor {
     /// The user's edits.
     pub draft: Option<DetectionArea>,
     pub phase: EditorPhase,
+    /// Close was asked while edits were unsaved: the footer asks "Discard changes?".
+    pub confirm_discard: bool,
 }
 
 impl Editor {
@@ -96,7 +102,13 @@ impl Editor {
     /// The draft differs from the camera's area and can be saved.
     #[must_use]
     pub fn can_save(&self) -> bool {
-        self.editable() && self.draft != self.original
+        self.editable() && self.dirty()
+    }
+
+    /// The draft has edits that are not on the camera yet.
+    #[must_use]
+    pub fn dirty(&self) -> bool {
+        self.draft.is_some() && self.draft != self.original
     }
 
     /// The editor waits for the camera.
@@ -229,6 +241,7 @@ impl AreaState {
                     original: None,
                     draft: None,
                     phase: EditorPhase::Loading,
+                    confirm_discard: false,
                 });
                 vec![AreaOut::Read(id)]
             }
@@ -251,6 +264,7 @@ impl AreaState {
                     original: Some(area.clone()),
                     draft: Some(area),
                     phase: EditorPhase::Ready,
+                    confirm_discard: false,
                 });
                 Vec::new()
             }
@@ -263,6 +277,7 @@ impl AreaState {
                 {
                     draft.set(row, col, on);
                     ed.phase = EditorPhase::Ready;
+                    ed.confirm_discard = false;
                 }
                 Vec::new()
             }
@@ -272,6 +287,7 @@ impl AreaState {
                 {
                     draft.fill(on);
                     ed.phase = EditorPhase::Ready;
+                    ed.confirm_discard = false;
                 }
                 Vec::new()
             }
@@ -283,6 +299,7 @@ impl AreaState {
                     return Vec::new();
                 };
                 // A preset area lives in the config: the write cannot fail or lag.
+                ed.confirm_discard = false;
                 if let Some(preset) = ed.preset.clone() {
                     ed.original = Some(draft.clone());
                     ed.phase = EditorPhase::Saved;
@@ -325,16 +342,33 @@ impl AreaState {
                 }
             }
             AreaMsg::Close => {
-                // A write in flight keeps the window open so its result is seen.
-                if !self
-                    .editor
-                    .as_ref()
-                    .is_some_and(|e| matches!(e.phase, EditorPhase::Saving(_)))
-                {
-                    self.editor = None;
+                match self.editor.as_mut() {
+                    Some(ed) if ed.dirty() && !ed.busy() => ed.confirm_discard = true,
+                    _ => self.close_editor(),
                 }
                 Vec::new()
             }
+            AreaMsg::Discard => {
+                self.close_editor();
+                Vec::new()
+            }
+            AreaMsg::KeepEditing => {
+                if let Some(ed) = self.editor.as_mut() {
+                    ed.confirm_discard = false;
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// Closes the editor. A write in flight keeps the window open so its result is seen.
+    fn close_editor(&mut self) {
+        if !self
+            .editor
+            .as_ref()
+            .is_some_and(|e| matches!(e.phase, EditorPhase::Saving(_)))
+        {
+            self.editor = None;
         }
     }
 }
@@ -464,6 +498,100 @@ mod tests {
         assert_eq!(s.update(AreaMsg::Save), []);
         s.update(AreaMsg::Close);
         assert!(s.editor().is_none());
+    }
+
+    /// An editor opened on a camera whose area is `000000`, with one cell painted.
+    fn dirty_editor() -> AreaState {
+        let mut s = AreaState::default();
+        s.update(AreaMsg::Edit(a()));
+        s.update(AreaMsg::Read(a(), Ok(area("000000"))));
+        s.update(AreaMsg::Paint {
+            row: 0,
+            col: 0,
+            on: true,
+        });
+        s
+    }
+
+    #[test]
+    fn closing_with_unsaved_edits_asks_first() {
+        let mut s = dirty_editor();
+        assert!(s.editor().unwrap().dirty());
+        s.update(AreaMsg::Close);
+        let ed = s.editor().expect("still open");
+        assert!(ed.confirm_discard, "asks 'Discard changes?'");
+        assert!(ed.dirty(), "edits kept");
+    }
+
+    #[test]
+    fn closing_without_edits_closes_at_once() {
+        let mut s = AreaState::default();
+        s.update(AreaMsg::Edit(a()));
+        s.update(AreaMsg::Read(a(), Ok(area("000000"))));
+        assert!(!s.editor().unwrap().dirty());
+        s.update(AreaMsg::Close);
+        assert!(s.editor().is_none());
+    }
+
+    #[test]
+    fn keep_editing_dismisses_the_question_and_discard_closes() {
+        let mut s = dirty_editor();
+        s.update(AreaMsg::Close);
+        s.update(AreaMsg::KeepEditing);
+        let ed = s.editor().expect("still open");
+        assert!(!ed.confirm_discard && ed.dirty());
+        s.update(AreaMsg::Close);
+        s.update(AreaMsg::Discard);
+        assert!(s.editor().is_none());
+    }
+
+    #[test]
+    fn painting_or_saving_withdraws_the_question() {
+        let mut s = dirty_editor();
+        s.update(AreaMsg::Close);
+        s.update(AreaMsg::Fill(true));
+        assert!(!s.editor().unwrap().confirm_discard);
+        s.update(AreaMsg::Close);
+        s.update(AreaMsg::Save);
+        assert!(!s.editor().unwrap().confirm_discard);
+    }
+
+    #[test]
+    fn a_saved_editor_is_not_dirty() {
+        let mut s = dirty_editor();
+        s.update(AreaMsg::Save);
+        s.update(AreaMsg::Saved(a(), 1, Ok(area("100000"))));
+        assert!(!s.editor().unwrap().dirty());
+        s.update(AreaMsg::Close);
+        assert!(s.editor().is_none(), "nothing left to lose");
+    }
+
+    #[test]
+    fn a_failed_save_still_counts_as_unsaved() {
+        let mut s = dirty_editor();
+        s.update(AreaMsg::Save);
+        s.update(AreaMsg::Saved(a(), 1, Err(timeout())));
+        s.update(AreaMsg::Close);
+        assert!(s.editor().unwrap().confirm_discard);
+    }
+
+    #[test]
+    fn discard_waits_for_a_write_like_close() {
+        let mut s = dirty_editor();
+        s.update(AreaMsg::Save);
+        s.update(AreaMsg::Discard);
+        assert!(s.editor().is_some(), "the write is in flight");
+    }
+
+    #[test]
+    fn retry_after_a_failed_read_reads_again() {
+        let mut s = AreaState::default();
+        s.update(AreaMsg::Edit(a()));
+        s.update(AreaMsg::Read(a(), Err(timeout())));
+        assert_eq!(s.update(AreaMsg::Edit(a())), [AreaOut::Read(a())]);
+        assert_eq!(s.editor().unwrap().phase, EditorPhase::Loading);
+        s.update(AreaMsg::Read(a(), Ok(area("000000"))));
+        assert_eq!(s.editor().unwrap().phase, EditorPhase::Ready);
     }
 
     #[test]

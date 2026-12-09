@@ -213,6 +213,16 @@ impl ToastQueue {
     /// Each entry is `(kind, text, stays)`. `stays` keeps a banner that needs the user (an update
     /// waiting to install, say) until it is closed, whatever its kind.
     pub fn sync_banners(&mut self, banners: &[(ToastKind, &str, bool)]) {
+        self.sync_banners_with(banners, &|_| None);
+    }
+
+    /// [`Self::sync_banners`], where `button` gives a new banner its button, if any, from its
+    /// text ("Open folder" on a "saved" banner, say).
+    pub fn sync_banners_with(
+        &mut self,
+        banners: &[(ToastKind, &str, bool)],
+        button: &dyn Fn(&str) -> Option<ToastButton>,
+    ) {
         self.items.retain(|t| {
             !t.banner
                 || banners
@@ -225,7 +235,7 @@ impl ToastQueue {
                 .iter()
                 .any(|t| t.banner && t.kind == *kind && t.text == *text);
             if !known {
-                self.push_from(*kind, (*text).to_owned(), true, *stays, None);
+                self.push_from(*kind, (*text).to_owned(), true, *stays, button(text));
             }
         }
     }
@@ -288,6 +298,9 @@ pub struct ToastEvents {
     pub gone_banners: Vec<Toast>,
     /// Buttons pressed this frame; see [`super::toast_action::handle`].
     pub actions: Vec<ToastAction>,
+    /// Buttons whose toast was closed or ran out without a press; see
+    /// [`super::toast_action::lapse`].
+    pub lapsed: Vec<ToastAction>,
 }
 
 /// The toast queue plus the clock it counts against. Lives in the UI state.
@@ -309,6 +322,17 @@ impl ToastHost {
         ctx: &egui::Context,
         banners: &[(ToastKind, &str, bool)],
     ) -> ToastEvents {
+        self.show_with(ctx, banners, &|_| None)
+    }
+
+    /// [`Self::show`], where `button` gives a new banner its button (see
+    /// [`ToastQueue::sync_banners_with`]).
+    pub fn show_with(
+        &mut self,
+        ctx: &egui::Context,
+        banners: &[(ToastKind, &str, bool)],
+        button: &dyn Fn(&str) -> Option<ToastButton>,
+    ) -> ToastEvents {
         let now = ctx.input(|i| i.time);
         let step = self
             .last_time
@@ -322,7 +346,7 @@ impl ToastHost {
         for notice in pending {
             self.queue.push_notice(notice);
         }
-        self.queue.sync_banners(banners);
+        self.queue.sync_banners_with(banners, button);
         if self.queue.is_empty() {
             self.last_time = None;
             return ToastEvents::default();
@@ -361,12 +385,23 @@ impl ToastHost {
         if let Some(left) = self.queue.next_expiry() {
             ctx.request_repaint_after(left.min(MAX_FRAME_STEP).max(Duration::from_millis(16)));
         }
+        let lapsed = unpressed(&removed, &actions);
         removed.retain(|t| t.banner);
         ToastEvents {
             gone_banners: removed,
             actions,
+            lapsed,
         }
     }
+}
+
+/// The buttons of the `removed` toasts that were not pressed: their offer ran out.
+fn unpressed(removed: &[Toast], pressed: &[ToastAction]) -> Vec<ToastAction> {
+    removed
+        .iter()
+        .filter_map(|t| t.button.as_ref().map(|b| b.action.clone()))
+        .filter(|a| !pressed.contains(a))
+        .collect()
 }
 
 /// What one drawn toast reports back.

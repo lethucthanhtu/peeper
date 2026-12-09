@@ -316,16 +316,11 @@ pub(super) fn show_lightbox(
                         .clicked()
                             && let Some(img) = maybe_img
                         {
-                            match save_alarm_picture(&state.snapshot_dir(), alarm_meta, img) {
-                                Ok(path) => msgs.push(Msg::Banner(Banner {
-                                    kind: BannerKind::Info,
-                                    text: i18n::snapshot_saved(&path),
-                                })),
-                                Err(err) => msgs.push(Msg::Banner(Banner {
-                                    kind: BannerKind::Error,
-                                    text: i18n::snapshot_failed(&err),
-                                })),
-                            }
+                            msgs.push(crate::saved_folder::snapshot_done(save_alarm_picture(
+                                &state.snapshot_dir(),
+                                alarm_meta,
+                                img,
+                            )));
                         }
                     });
                 });
