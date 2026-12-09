@@ -131,6 +131,9 @@ pub fn question(q: &Question, name: impl Fn(&CameraKey) -> String) -> String {
             Key::SmQuestionDistance,
             &[("a", &name(a)), ("b", &name(b)), ("guess", &num(*guess_m))],
         ),
+        Question::CameraHeading { cam, .. } => {
+            fill(Key::SmQuestionHeading, &[("camera", &name(cam))])
+        }
     }
 }
 

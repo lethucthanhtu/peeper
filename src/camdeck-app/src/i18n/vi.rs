@@ -1750,6 +1750,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Một câu hỏi: {camera} có cao khoảng {guess} m so với mặt đất không?"
         }
         Key::SmQuestionDistance => "Một câu hỏi: {a} và {b} có cách nhau khoảng {guess} m không?",
+        Key::SmQuestionHeading => {
+            "Một câu hỏi: {camera} nhìn về hướng nào? Xoay mũi tên trên bản đồ cho khớp với hình của camera."
+        }
         Key::SmYes => "Đúng",
         Key::SmItsValue => "Là ___ m",
         Key::SmValueA11y => "Giá trị tính bằng mét",
@@ -1758,6 +1761,21 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmEditHint => "Kéo camera để di chuyển, hoặc chọn camera rồi dùng phím mũi tên.",
         Key::SmHeightField => "Độ cao (m)",
         Key::SmHeadingField => "Hướng (độ)",
+        Key::SmLooksRight => "Đúng hướng",
+        Key::SmHeadingStillAlt => "Hình mới nhất từ {camera}",
+        Key::SmHeadingNoStill => "Camera này chưa có hình.",
+        Key::SmHeadingArrowA11y => "Hướng của {camera}: {deg} độ, {compass}",
+        Key::SmHeadingArrowHint => {
+            "Kéo để xoay, hoặc dùng phím mũi tên Trái và Phải. Giữ Shift để xoay nhanh hơn."
+        }
+        Key::SmCompassN => "bắc",
+        Key::SmCompassNE => "đông bắc",
+        Key::SmCompassE => "đông",
+        Key::SmCompassSE => "đông nam",
+        Key::SmCompassS => "nam",
+        Key::SmCompassSW => "tây nam",
+        Key::SmCompassW => "tây",
+        Key::SmCompassNW => "tây bắc",
         Key::SmDistanceTo => "Khoảng cách đã biết tới",
         Key::SmDistanceField => "Khoảng cách (m)",
         Key::SmReadOnly => {

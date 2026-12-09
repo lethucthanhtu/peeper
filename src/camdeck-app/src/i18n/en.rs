@@ -1774,6 +1774,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmBlindNameA11y => "Name for blind spot {n}",
         Key::SmQuestionHeight => "One question: is {camera} about {guess} m above the ground?",
         Key::SmQuestionDistance => "One question: are {a} and {b} about {guess} m apart?",
+        Key::SmQuestionHeading => {
+            "One question: which way does {camera} look? Turn the arrow on the map to match its picture."
+        }
         Key::SmYes => "Yes",
         Key::SmItsValue => "It's ___ m",
         Key::SmValueA11y => "Value in metres",
@@ -1782,6 +1785,21 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmEditHint => "Drag a camera to move it, or select it and use the arrow keys.",
         Key::SmHeightField => "Height (m)",
         Key::SmHeadingField => "Heading (degrees)",
+        Key::SmLooksRight => "Looks right",
+        Key::SmHeadingStillAlt => "Latest picture from {camera}",
+        Key::SmHeadingNoStill => "No picture from this camera yet.",
+        Key::SmHeadingArrowA11y => "Heading of {camera}: {deg} degrees, {compass}",
+        Key::SmHeadingArrowHint => {
+            "Drag to turn, or use the Left and Right arrow keys. Shift turns faster."
+        }
+        Key::SmCompassN => "north",
+        Key::SmCompassNE => "north-east",
+        Key::SmCompassE => "east",
+        Key::SmCompassSE => "south-east",
+        Key::SmCompassS => "south",
+        Key::SmCompassSW => "south-west",
+        Key::SmCompassW => "west",
+        Key::SmCompassNW => "north-west",
         Key::SmDistanceTo => "Known distance to",
         Key::SmDistanceField => "Distance (m)",
         Key::SmReadOnly => {

@@ -83,6 +83,7 @@ pub(super) fn shared_link(pairs: &[([f32; 2], [f32; 2])]) -> Option<Link> {
         cov: add_cov(round, lever_cov(lever, yaw_var)),
         yaw_var,
         method: Method::SharedFeatures,
+        yaw_seen: true,
     })
 }
 
@@ -152,6 +153,7 @@ pub(super) fn transit_link(
         cov: add_cov(walk, lever_cov(spun, yaw_var)),
         yaw_var,
         method: Method::Transit,
+        yaw_seen: false,
     })
 }
 
@@ -193,5 +195,6 @@ fn offset_link(shift: [f32; 2], yaw: f32, shift_var: f32, yaw_var: f32) -> Optio
         cov: [[v, 0.0], [0.0, v]],
         yaw_var: f64::from(yaw_var),
         method: Method::Transit,
+        yaw_seen: false,
     })
 }

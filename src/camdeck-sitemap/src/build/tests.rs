@@ -1,4 +1,4 @@
-use camdeck_geo::{Estimate, Source};
+use camdeck_geo::{Estimate, Method, Source};
 
 use super::*;
 
@@ -21,6 +21,7 @@ fn good_inputs() -> QuestionInputs {
             (cam("b"), est(4.0, 0.05, Source::Default)),
         ],
         distances: vec![(cam("a"), cam("b"), est(18.0, 0.05, Source::Default))],
+        headings: vec![],
     }
 }
 
@@ -31,6 +32,7 @@ fn rough_inputs() -> QuestionInputs {
             (cam("b"), est(4.0, 0.05, Source::Default)),
         ],
         distances: vec![(cam("a"), cam("b"), est(18.0, 0.2, Source::Default))],
+        headings: vec![],
     }
 }
 
@@ -239,7 +241,7 @@ fn at_most_one_question_per_build() {
         fx,
         vec![BuildEffect::Solve(Some(Confirmed {
             question: asked,
-            value_m: 3.0
+            value: 3.0
         }))]
     );
     let fx = update(&mut b, BuildMsg::Solved(rough_inputs()));
@@ -255,7 +257,7 @@ fn typed_value_is_what_the_solver_gets() {
     let fx = update(&mut b, BuildMsg::Answered(Answer::Value(2.5)));
     assert!(matches!(
         fx.as_slice(),
-        [BuildEffect::Solve(Some(Confirmed { value_m, .. }))] if *value_m == 2.5
+        [BuildEffect::Solve(Some(Confirmed { value, .. }))] if *value == 2.5
     ));
 }
 
@@ -331,4 +333,129 @@ fn start_is_ignored_while_a_build_runs() {
     start(&mut b, &["a"]);
     assert!(start(&mut b, &["b"]).is_empty());
     assert_eq!(*b.state(), BuildState::Capturing);
+}
+
+fn heading(value: f32, sigma_deg: f32, source: Source) -> Estimate<f32> {
+    Estimate {
+        value,
+        cov: sigma_deg * sigma_deg,
+        source,
+    }
+}
+
+fn with_headings(headings: Vec<(CameraKey, Estimate<f32>)>) -> QuestionInputs {
+    QuestionInputs {
+        headings,
+        ..rough_inputs()
+    }
+}
+
+#[test]
+fn a_guessed_heading_is_asked_before_heights_and_distances() {
+    let inputs = with_headings(vec![(
+        cam("b"),
+        heading(120.0, 20.0, Source::Auto(Method::Transit)),
+    )]);
+    assert_eq!(
+        pick_question(&inputs),
+        Some(Question::CameraHeading {
+            cam: cam("b"),
+            guess_deg: 120.0
+        })
+    );
+}
+
+#[test]
+fn the_least_certain_heading_is_asked_first() {
+    let inputs = with_headings(vec![
+        (cam("a"), heading(10.0, 15.0, Source::Auto(Method::Transit))),
+        (cam("b"), heading(200.0, 45.0, Source::Default)),
+        (cam("c"), heading(90.0, 45.0, Source::Auto(Method::Transit))),
+    ]);
+    // b and c tie; the first listed wins so the order is stable between builds.
+    assert_eq!(
+        pick_question(&inputs),
+        Some(Question::CameraHeading {
+            cam: cam("b"),
+            guess_deg: 200.0
+        })
+    );
+}
+
+#[test]
+fn an_owner_heading_is_never_asked_again() {
+    let inputs = with_headings(vec![(cam("b"), heading(120.0, 0.0, Source::OwnerSet))]);
+    assert!(matches!(
+        pick_question(&inputs),
+        Some(Question::CameraHeight { .. })
+    ));
+}
+
+/// Run a build that asks for the heading of camera "b" (guess 120 deg).
+fn asking_heading(b: &mut Build) {
+    run_to_solve(b);
+    update(
+        b,
+        BuildMsg::Solved(with_headings(vec![(
+            cam("b"),
+            heading(120.0, 30.0, Source::Auto(Method::Transit)),
+        )])),
+    );
+    assert!(matches!(
+        b.state(),
+        BuildState::Asking(Question::CameraHeading { .. })
+    ));
+}
+
+fn confirmed_value(fx: &[BuildEffect]) -> Option<f32> {
+    match fx {
+        [BuildEffect::Solve(Some(Confirmed { value, .. }))] => Some(*value),
+        _ => None,
+    }
+}
+
+#[test]
+fn looks_right_confirms_the_turned_arrow_in_degrees() {
+    let mut b = Build::default();
+    asking_heading(&mut b);
+    let fx = update(&mut b, BuildMsg::Answered(Answer::Value(135.0)));
+    assert_eq!(confirmed_value(&fx), Some(135.0));
+    assert_eq!(*b.state(), BuildState::Draft);
+}
+
+#[test]
+fn a_heading_answer_is_wrapped_to_a_compass_bearing() {
+    for (typed, want) in [(0.0, 0.0), (-90.0, 270.0), (360.0, 0.0), (725.0, 5.0)] {
+        let mut b = Build::default();
+        asking_heading(&mut b);
+        let fx = update(&mut b, BuildMsg::Answered(Answer::Value(typed)));
+        let got = confirmed_value(&fx);
+        assert!(
+            got.is_some_and(|v| (v - want).abs() < 1e-3),
+            "{typed} -> {got:?}"
+        );
+    }
+}
+
+#[test]
+fn a_heading_that_is_not_a_number_keeps_asking() {
+    let mut b = Build::default();
+    asking_heading(&mut b);
+    for bad in [f32::NAN, f32::INFINITY] {
+        assert!(update(&mut b, BuildMsg::Answered(Answer::Value(bad))).is_empty());
+        assert!(matches!(b.state(), BuildState::Asking(_)), "{bad}");
+    }
+}
+
+#[test]
+fn yes_on_a_heading_keeps_the_guess_and_skip_keeps_it_unconfirmed() {
+    let mut b = Build::default();
+    asking_heading(&mut b);
+    let fx = update(&mut b, BuildMsg::Answered(Answer::Yes));
+    assert_eq!(confirmed_value(&fx), Some(120.0));
+
+    let mut b = Build::default();
+    asking_heading(&mut b);
+    assert!(update(&mut b, BuildMsg::Answered(Answer::Skip)).is_empty());
+    assert_eq!(*b.state(), BuildState::Ready);
 }

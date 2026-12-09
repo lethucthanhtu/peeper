@@ -5,9 +5,9 @@ use eframe::egui::{self, RichText};
 
 use camdeck_sitemap::build::{Answer, BuildState, Question};
 
-use super::edit;
 use super::markers::{Ctx, set_a11y};
 use super::{ViewState, words};
+use super::{edit, facing};
 use crate::i18n::{self, Key};
 use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
@@ -21,7 +21,7 @@ fn send(msgs: &mut Vec<Msg>, m: SitemapMsg) {
 }
 
 /// A button that also tells a screen reader its name.
-fn button(ui: &mut egui::Ui, kind: ButtonKind, label: &str) -> egui::Response {
+pub(super) fn button(ui: &mut egui::Ui, kind: ButtonKind, label: &str) -> egui::Response {
     button_if(ui, kind, label, true)
 }
 
@@ -37,7 +37,7 @@ fn button_if(ui: &mut egui::Ui, kind: ButtonKind, label: &str, enabled: bool) ->
 }
 
 /// A wrapped paragraph in the muted body colour.
-fn note(ui: &mut egui::Ui, text: &str) {
+pub(super) fn note(ui: &mut egui::Ui, text: &str) {
     ui.label(
         RichText::new(text)
             .size(theme::text::BODY_SM)
@@ -130,7 +130,12 @@ pub fn side(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site, ms
     ui.set_width(ui.available_width());
     confidence(ui, cx, msgs);
     if let BuildState::Asking(q) = cx.state.sitemap.build.state() {
-        question(ui, cx, mem, q, msgs);
+        match q {
+            Question::CameraHeading { cam, guess_deg } => {
+                facing::card(ui, cx, mem, q, (cam, *guess_deg), msgs);
+            }
+            _ => question(ui, cx, mem, q, msgs),
+        }
     }
     edit::camera(ui, cx, mem, msgs);
     edit::blind_spots(ui, cx, mem, msgs);
@@ -189,7 +194,7 @@ fn question(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, q: &Question, msgs
                     mem.typing_value = !mem.typing_value;
                     mem.focus_value = mem.typing_value;
                     if mem.typing_value && mem.value.is_empty() {
-                        mem.value = words::num(q.guess_m());
+                        mem.value = words::num(q.guess());
                     }
                 }
                 if button(ui, ButtonKind::Ghost, i18n::t(Key::Skip)).clicked() {
@@ -234,7 +239,7 @@ fn value_row(ui: &mut egui::Ui, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
     });
 }
 
-fn answer(mem: &mut ViewState, msgs: &mut Vec<Msg>, a: Answer) {
+pub(super) fn answer(mem: &mut ViewState, msgs: &mut Vec<Msg>, a: Answer) {
     mem.typing_value = false;
     mem.value.clear();
     send(msgs, SitemapMsg::Answer(a));

@@ -8,6 +8,7 @@ use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::pose_watch::{MoveCause, on_ptz};
 use camdeck_sitemap::{CameraKey, ViewKey};
 
+use super::heading::forget_moved_headings;
 use super::{SitemapEffect, SitemapMsg, SitemapState, distance_edit, regrid};
 use crate::state::{AppState, Effect, PtzCmd};
 use crate::story::preset_slot;
@@ -105,6 +106,7 @@ fn start(state: &mut AppState) -> Vec<Effect> {
         .map(|id| CameraKey(id.as_str().to_owned()))
         .collect();
     state.sitemap.analyses.clear();
+    forget_moved_headings(&mut state.sitemap);
     forward(&mut state.sitemap, BuildMsg::Start { cams })
 }
 

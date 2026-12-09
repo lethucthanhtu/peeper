@@ -15,7 +15,7 @@ use camdeck_config::model::{CameraConfig, Config, Layout};
 use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::BlindSpot;
-use camdeck_sitemap::build::{Answer, Frames, Question};
+use camdeck_sitemap::build::{Answer, BuildMsg, Frames, Question};
 use camdeck_sitemap::model::{BlindSpotEntry, OwnerEdit, SiteFile};
 use camdeck_sitemap::{CameraKey, Class, StoryId, StoryState, ViewKey};
 
@@ -25,6 +25,8 @@ use crate::sitemap::{CameraAnalysis, SitemapEffect, SitemapMsg, build_site, upda
 use crate::state::{AppState, Effect, Msg};
 use crate::story::site::Site;
 use crate::ui::theme;
+
+mod heading;
 
 const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];
 
@@ -90,6 +92,18 @@ fn solved(state: &mut AppState, n: usize) -> SiteFile {
         panic!("the solver was not asked");
     };
     build_site(&analyses, None, None, 1, false).expect("a site")
+}
+
+/// A solved map of `n` cameras whose open question is about a height or distance, not a heading
+/// (the synthetic solve leaves every heading a guess, which a heading question would ask first).
+fn asking_scale(n: usize) -> AppState {
+    let mut state = state_with(n);
+    let site = solved(&mut state, n);
+    let mut inputs = site.question_inputs();
+    inputs.headings.clear();
+    state.sitemap.site = Some(site);
+    camdeck_sitemap::build::update(&mut state.sitemap.build, BuildMsg::Solved(inputs));
+    state
 }
 
 /// A state showing a solved map of `n` cameras (build ready, every pose known).
@@ -228,9 +242,7 @@ fn draft_shows_ranges_not_bare_numbers() {
 
 #[test]
 fn question_card_has_yes_change_skip() {
-    let mut state = state_with(2);
-    let site = solved(&mut state, 2);
-    effects(&mut state, SitemapMsg::Solved(Box::new(site)));
+    let state = asking_scale(2);
     assert!(matches!(
         state.sitemap.build.state(),
         camdeck_sitemap::build::BuildState::Asking(_)
@@ -268,9 +280,7 @@ fn question_is_a_sentence_with_the_camera_name() {
 
 #[test]
 fn its_value_sends_the_typed_metres() {
-    let mut state = state_with(2);
-    let site = solved(&mut state, 2);
-    effects(&mut state, SitemapMsg::Solved(Box::new(site)));
+    let state = asking_scale(2);
     let mut rig = rig(state, empty_site());
     rig.harness
         .get_by_role_and_label(Role::Button, "It's ___ m")
@@ -522,7 +532,7 @@ fn question_guess_is_what_yes_confirms() {
         cam: key(0),
         guess_m: 3.0,
     };
-    assert_eq!(q.guess_m(), 3.0);
+    assert_eq!(q.guess(), 3.0);
 }
 
 #[test]

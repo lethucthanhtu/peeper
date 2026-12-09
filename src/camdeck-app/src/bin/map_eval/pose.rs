@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use camdeck_app::sitemap::{MIN_INLIER_SHARE, inlier_share};
 use camdeck_geo::grid::{BlindSpot as GridSpot, OccupancyGrid};
-use camdeck_geo::solve::{PairEvidence, Placement, WeightedEvidence, solve_poses, solve_weighted};
+use camdeck_geo::solve::{PairEvidence, Placement, WeightedEvidence, solve_poses};
 use camdeck_geo::synth::{SEE_RANGE_M, Yard};
 use camdeck_geo::{Method, PinholeCamera, Source};
 
@@ -47,6 +47,21 @@ pub fn overlaps(shared: &PointPairs) -> Overlaps {
     out
 }
 
+/// The evidence for the cameras: the shared points of the pairs in `overlapping` and the transits.
+pub fn evidence(
+    shared: &PointPairs,
+    overlapping: &[(usize, usize)],
+    transits: Vec<(usize, usize, PairEvidence)>,
+) -> Vec<(usize, usize, PairEvidence)> {
+    let mut evidence = transits;
+    for pair in overlapping {
+        if let Some(pairs) = shared.get(pair) {
+            evidence.push((pair.0, pair.1, PairEvidence::SharedPoints(pairs.clone())));
+        }
+    }
+    evidence
+}
+
 /// Places the cameras from the shared points of the pairs in `overlapping` and the transits.
 pub fn place(
     cams: usize,
@@ -54,23 +69,16 @@ pub fn place(
     overlapping: &[(usize, usize)],
     transits: Vec<(usize, usize, PairEvidence)>,
 ) -> Vec<Option<Placement>> {
-    let mut evidence = transits;
-    for pair in overlapping {
-        if let Some(pairs) = shared.get(pair) {
-            evidence.push((pair.0, pair.1, PairEvidence::SharedPoints(pairs.clone())));
-        }
-    }
-    solve_poses(cams, &evidence)
+    solve_poses(cams, &evidence(shared, overlapping, transits))
 }
 
-/// Places the cameras from weighted evidence: the shared points of the gated pairs, trusted as
-/// the app does (mean pairing confidence times the agreeing share), plus the given transits.
-pub fn place_weighted(
-    cams: usize,
+/// Weighted evidence from the shared points of the gated pairs, trusted as the app does (mean
+/// pairing confidence times the agreeing share), plus the given evidence.
+pub fn weighted_evidence(
     shared: &Shared,
     overlaps: &Overlaps,
     mut evidence: Vec<WeightedEvidence>,
-) -> Vec<Option<Placement>> {
+) -> Vec<WeightedEvidence> {
     for &(a, b) in &overlaps.gated {
         if let Some(pairs) = shared.points.get(&(a, b)) {
             let pairing = shared.confidence.get(&(a, b)).copied().unwrap_or(0.0);
@@ -83,7 +91,20 @@ pub fn place_weighted(
             });
         }
     }
-    solve_weighted(cams, &evidence)
+    evidence
+}
+
+/// Every piece of `evidence` fully trusted, as `solve_poses` takes it.
+pub fn trusted(evidence: Vec<(usize, usize, PairEvidence)>) -> Vec<WeightedEvidence> {
+    evidence
+        .into_iter()
+        .map(|(a, b, evidence)| WeightedEvidence {
+            a,
+            b,
+            evidence,
+            confidence: 1.0,
+        })
+        .collect()
 }
 
 /// How far the placed cameras (all but camera 0) are from the truth.

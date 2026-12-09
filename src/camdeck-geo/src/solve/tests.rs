@@ -44,7 +44,7 @@ fn to_b(p: [f32; 2]) -> [f32; 2] {
     [q[0] * c - q[1] * s, q[0] * s + q[1] * c]
 }
 
-fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+pub(super) fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
@@ -223,14 +223,14 @@ fn unusable_evidence_is_ignored() {
 }
 
 /// A camera's ground point `p` (world frame) seen in the frame of a camera at pose `w`.
-fn in_frame(w: Similarity2, p: [f32; 2]) -> [f32; 2] {
+pub(super) fn in_frame(w: Similarity2, p: [f32; 2]) -> [f32; 2] {
     let d = [p[0] - w.tx, p[1] - w.ty];
     let (s, c) = (-w.yaw).sin_cos();
     [d[0] * c + d[1] * s, -d[0] * s + d[1] * c]
 }
 
 /// `n` noise-free ground points both cameras see, around the middle of the two.
-fn seen_by_both(wa: Similarity2, wb: Similarity2, n: usize) -> PairEvidence {
+pub(super) fn seen_by_both(wa: Similarity2, wb: Similarity2, n: usize) -> PairEvidence {
     let mid = [(wa.tx + wb.tx) / 2.0, (wa.ty + wb.ty) / 2.0];
     let pairs = (0..n)
         .map(|i| {
@@ -244,7 +244,7 @@ fn seen_by_both(wa: Similarity2, wb: Similarity2, n: usize) -> PairEvidence {
     PairEvidence::SharedPoints(pairs)
 }
 
-fn pose(tx: f32, ty: f32, yaw: f32) -> Similarity2 {
+pub(super) fn pose(tx: f32, ty: f32, yaw: f32) -> Similarity2 {
     Similarity2 {
         tx,
         ty,

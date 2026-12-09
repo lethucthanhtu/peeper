@@ -117,10 +117,12 @@ fn answered(b: &mut Build, a: Answer) -> Vec<BuildEffect> {
     let BuildState::Asking(q) = &b.state else {
         return Vec::new();
     };
-    let value_m = match a {
-        Answer::Yes => q.guess_m(),
-        Answer::Value(v) if v.is_finite() && v > 0.0 => v,
-        Answer::Value(_) => return Vec::new(),
+    let value = match a {
+        Answer::Yes => q.guess(),
+        Answer::Value(v) => match q.accept(v) {
+            Some(v) => v,
+            None => return Vec::new(),
+        },
         Answer::Skip => {
             b.state = BuildState::Ready;
             return Vec::new();
@@ -128,7 +130,7 @@ fn answered(b: &mut Build, a: Answer) -> Vec<BuildEffect> {
     };
     let confirmed = Confirmed {
         question: q.clone(),
-        value_m,
+        value,
     };
     b.state = BuildState::Draft;
     vec![BuildEffect::Solve(Some(confirmed))]

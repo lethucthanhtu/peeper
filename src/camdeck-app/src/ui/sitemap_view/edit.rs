@@ -4,9 +4,11 @@
 
 use eframe::egui::{self, RichText};
 
+use camdeck_sitemap::build::wrap_deg;
 use camdeck_sitemap::model::OwnerEdit;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
+use super::facing;
 use super::markers::{Ctx, set_a11y};
 use super::panels::heading;
 use super::{ViewState, words};
@@ -28,9 +30,9 @@ pub fn parse_positive(text: &str) -> Option<f32> {
 }
 
 /// A heading typed in degrees, folded into 0..360, or `None`.
-fn parse_degrees(text: &str) -> Option<f32> {
+pub(super) fn parse_degrees(text: &str) -> Option<f32> {
     let v = text.trim().replace(',', ".").parse::<f32>().ok()?;
-    v.is_finite().then(|| v.rem_euclid(360.0))
+    v.is_finite().then(|| wrap_deg(v))
 }
 
 fn send(msgs: &mut Vec<Msg>, m: SitemapMsg) {
@@ -45,8 +47,32 @@ fn open_view(cx: &Ctx, mem: &ViewState) -> Option<ViewKey> {
         .or_else(|| cx.site.cameras.keys().next().cloned())
 }
 
-/// A labelled one-number field. The buffer shows `current` until the field is used; the typed
-/// text comes back when the field loses focus without Escape.
+/// A one-line field of one number, named by the label `name`. The buffer shows `shown` while the
+/// field is not in use. Comes back with the text typed when the field loses focus without Escape,
+/// and whether it has focus now.
+pub(super) fn text_field(
+    ui: &mut egui::Ui,
+    name: egui::Id,
+    buf: &mut String,
+    shown: &str,
+    editable: bool,
+) -> (Option<String>, bool) {
+    let resp = ui
+        .add_enabled(
+            editable,
+            egui::TextEdit::singleline(buf).desired_width(NUMBER_W),
+        )
+        .labelled_by(name);
+    let typed =
+        (resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape))).then(|| buf.clone());
+    let focused = resp.has_focus();
+    if !focused && buf != shown {
+        shown.clone_into(buf);
+    }
+    (typed, focused)
+}
+
+/// A labelled field of one positive number that shows `current` until it is used.
 fn number_field(
     ui: &mut egui::Ui,
     label: &str,
@@ -55,18 +81,8 @@ fn number_field(
     editable: bool,
 ) -> Option<String> {
     let name = ui.label(label);
-    let resp = ui
-        .add_enabled(
-            editable,
-            egui::TextEdit::singleline(buf).desired_width(NUMBER_W),
-        )
-        .labelled_by(name.id);
-    let typed =
-        (resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape))).then(|| buf.clone());
-    if !resp.has_focus() {
-        *buf = words::num(current);
-    }
-    typed.filter(|t| parse_positive(t).is_some() || parse_degrees(t).is_some())
+    let (typed, _) = text_field(ui, name.id, buf, &words::num(current), editable);
+    typed.filter(|t| parse_positive(t).is_some())
 }
 
 /// The open camera: how sure its height and heading are, and fields to set them.
@@ -99,19 +115,8 @@ pub fn camera(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<M
     }
     ui.add_space(space::XS);
     ui.label(words::heading_line(&pose.yaw_deg));
-    if let Some(text) = number_field(
-        ui,
-        i18n::t(Key::SmHeadingField),
-        &mut mem.yaw,
-        pose.yaw_deg.value,
-        editable,
-    ) && let Some(v) = parse_degrees(&text)
-        && (v - pose.yaw_deg.value.rem_euclid(360.0)).abs() > SAME
-    {
-        send(
-            msgs,
-            SitemapMsg::Edit(view.clone(), OwnerEdit::CameraYaw(v)),
-        );
+    if let Some(change) = facing::field(ui, &mut mem.yaw, pose.yaw_deg.value, editable) {
+        send(msgs, SitemapMsg::Edit(view.clone(), change));
     }
     known_distance(ui, cx, mem, &view.camera, editable, msgs);
 }

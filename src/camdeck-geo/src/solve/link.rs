@@ -17,6 +17,9 @@ pub(super) struct Link {
     pub yaw_var: f64,
     /// Method that contributed the least reliable part of the chain.
     pub method: Method,
+    /// Whether overlap or the owner pins the heading along the whole chain; false as soon as one
+    /// step is a hand-off across unseen ground (see `heading`).
+    pub yaw_seen: bool,
 }
 
 /// Rotation by `yaw` (clockwise-positive) of a vector, the solver's convention.
@@ -90,6 +93,7 @@ impl Link {
             cov: [[0.0; 2]; 2],
             yaw_var: 0.0,
             method: Method::SharedFeatures,
+            yaw_seen: true,
         }
     }
 
@@ -109,6 +113,7 @@ impl Link {
             cov,
             yaw_var: self.yaw_var,
             method: self.method,
+            yaw_seen: self.yaw_seen,
         }
     }
 
@@ -144,6 +149,7 @@ impl Link {
             } else {
                 self.method
             },
+            yaw_seen: self.yaw_seen && rel.yaw_seen,
         }
     }
 }

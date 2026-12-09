@@ -8,6 +8,7 @@ fn cand(t: [f64; 2], yaw: f64, sigma: f64) -> Link {
         cov: [[sigma * sigma, 0.0], [0.0, sigma * sigma]],
         yaw_var: 0.05 * 0.05,
         method: Method::SharedFeatures,
+        yaw_seen: true,
     }
 }
 

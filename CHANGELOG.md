@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Build map** asks which way a camera looks when it could only guess, starting with the camera it is least sure about, one question at a time. Turn the arrow on the map with the mouse, or with the arrow keys (5° a press, 15° with Shift), and press **Looks right**, or **Skip**. Your answer also straightens the cameras placed through that camera, and it is kept on every later Build map until you change it or the camera is moved.
+- The camera panel has a heading box in degrees (0–359) with the compass direction beside it (N, NE, E, ...).
+
 ## [0.5.38] - 2026-12-09
 
 ### Changed

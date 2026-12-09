@@ -72,6 +72,7 @@ fn mean(cands: &[&Link]) -> Link {
     let (mut ys, mut yc, mut yaw_info) = (0.0, 0.0, 0.0);
     let (mut scale_sum, mut scale_w) = (0.0, 0.0);
     let mut method = Method::Transit;
+    let mut yaw_seen = false;
     for c in cands {
         let w = invert(floored(c.cov)).unwrap_or([[0.0; 2]; 2]);
         for i in 0..2 {
@@ -90,6 +91,7 @@ fn mean(cands: &[&Link]) -> Link {
         if !matches!(c.method, Method::Transit) {
             method = c.method;
         }
+        yaw_seen |= c.yaw_seen;
     }
     let cov = invert(info).unwrap_or([[0.0; 2]; 2]);
     Link {
@@ -102,6 +104,7 @@ fn mean(cands: &[&Link]) -> Link {
         cov,
         yaw_var: 1.0 / yaw_info,
         method,
+        yaw_seen,
     }
 }
 
