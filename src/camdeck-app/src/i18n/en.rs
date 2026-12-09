@@ -1520,5 +1520,9 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::PadResetYes => "Reset",
         Key::PadSwapNote => "{a} and {b} traded buttons, so no button has two actions.",
+        Key::BridgesSignOutQuestion => {
+            "Sign out of this account? You will need to sign in again to use its cameras."
+        }
+        Key::SettingsThemeHintSystem => "Matches Windows when set to System.",
     }
 }

@@ -1498,5 +1498,9 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::PadResetYes => "Khôi phục",
         Key::PadSwapNote => "{a} và {b} đã đổi nút cho nhau, nên không nút nào có hai hành động.",
+        Key::BridgesSignOutQuestion => {
+            "Đăng xuất khỏi tài khoản này? Bạn sẽ phải đăng nhập lại để dùng camera của tài khoản."
+        }
+        Key::SettingsThemeHintSystem => "Theo Windows khi bạn chọn Theo hệ thống.",
     }
 }

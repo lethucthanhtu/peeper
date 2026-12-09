@@ -46,7 +46,7 @@ pub(super) fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut
         if let Some(pref) = theme::settings_row_fit(
             ui,
             i18n::t(Key::SettingsTheme),
-            Some(i18n::t(Key::SettingsThemeHint)),
+            Some(i18n::t(Key::SettingsThemeHintSystem)),
             theme_w,
             |ui, _rev| {
                 theme::segmented_control(

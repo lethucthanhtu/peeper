@@ -108,3 +108,30 @@ fn the_page_title_and_each_group_title_are_headings() {
     assert_eq!(group.accesskit_node().data().level(), Some(2));
     h.get_by_role_and_label(Role::Heading, i18n::t(Key::SettingsUpdatesGroup));
 }
+
+#[test]
+fn a_fresh_profile_starts_with_run_on_startup_off() {
+    use egui::accesskit::Toggled;
+    let h = open(SettingsSection::Startup, |_| {});
+    let switch = h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsRunOnStartup));
+    assert_eq!(
+        switch.accesskit_node().data().toggled(),
+        Some(Toggled::False)
+    );
+}
+
+#[test]
+fn the_theme_hint_uses_the_same_word_as_the_option() {
+    let h = open(SettingsSection::Appearance, |_| {});
+    let option = i18n::t(Key::ThemeSystem);
+    // The theme and the language rows both offer "System".
+    assert!(
+        h.query_all_by_role_and_label(Role::RadioButton, option)
+            .count()
+            >= 1
+    );
+    let hint = i18n::t(Key::SettingsThemeHintSystem);
+    assert!(hint.contains(option), "{hint:?} should say {option:?}");
+    h.get_by_label(hint);
+    assert!(h.query_by_label(i18n::t(Key::SettingsThemeHint)).is_none());
+}

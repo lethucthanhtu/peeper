@@ -1371,6 +1371,8 @@ define_keys! {
     PadResetConfirm,
     PadResetYes,
     PadSwapNote,
+    BridgesSignOutQuestion,
+    SettingsThemeHintSystem,
 }
 
 /// Looks up `key` in a specific language.
@@ -3593,6 +3595,11 @@ pub fn install_fonts(ctx: &egui::Context) {
 /// "Hold {button} + D-pad: preset 1–4", with the mute button's glyph.
 pub fn pad_preset_hint(button: &str) -> String {
     fmt1(current(), Key::PadPresetHint, "{button}", button)
+}
+
+/// "{a} and {b} traded buttons, so no button has two actions." (a remap that swapped two actions).
+pub fn pad_swap_note(a: &str, b: &str) -> String {
+    fmt2(current(), Key::PadSwapNote, "{a}", a, "{b}", b)
 }
 
 pub fn pad_connected(name: &str) -> String {
