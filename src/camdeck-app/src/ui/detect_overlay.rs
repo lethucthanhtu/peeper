@@ -1032,9 +1032,14 @@ fn device_controls(ui: &mut egui::Ui, device: &mut DetectDevice) {
         (DetectDevice::Gpu, None, i18n::t(Key::DetectDeviceGpu)),
         (DetectDevice::Cpu, None, i18n::t(Key::DetectDeviceCpu)),
     ];
-    if let Some(d) =
-        theme::segmented_control(ui, "camdeck.settings.detect_device", Some(*device), &opts)
-    {
+    let name = i18n::t(Key::DetectDevice);
+    if let Some(d) = theme::segmented_control_named(
+        ui,
+        "camdeck.settings.detect_device",
+        name,
+        Some(*device),
+        &opts,
+    ) {
         *device = d;
     }
 }
@@ -1055,9 +1060,14 @@ fn speed_controls(ui: &mut egui::Ui, cfg: &mut DetectionConfig) {
             i18n::t(Key::DetectSpeedRealtime),
         ),
     ];
-    if let Some(s) =
-        theme::segmented_control(ui, "camdeck.settings.detect_speed", cfg.speed(), &opts)
-    {
+    let name = i18n::t(Key::DetectSpeed);
+    if let Some(s) = theme::segmented_control_named(
+        ui,
+        "camdeck.settings.detect_speed",
+        name,
+        cfg.speed(),
+        &opts,
+    ) {
         cfg.set_speed(s);
     }
 }

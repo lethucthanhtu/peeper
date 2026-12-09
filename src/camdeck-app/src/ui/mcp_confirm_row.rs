@@ -28,9 +28,10 @@ pub fn show(ui: &mut egui::Ui, mode: McpConfirmation) -> Option<Msg> {
         Some(i18n::t(Key::McpConfirmationHint)),
         width,
         |ui, _rev| {
-            picked = theme::segmented_control(
+            picked = theme::segmented_control_named(
                 ui,
                 "camdeck.settings.mcp_confirmation",
+                i18n::t(Key::McpConfirmation),
                 Some(mode),
                 &options,
             );
@@ -71,7 +72,11 @@ mod tests {
                 Key::McpConfirmControl,
                 Key::McpConfirmAll,
             ] {
-                assert!(harness.query_by_label(i18n::t(key)).is_some(), "{key:?}");
+                // The group is named like its visible label, so more than one node may match.
+                assert!(
+                    harness.query_all_by_label(i18n::t(key)).next().is_some(),
+                    "{key:?}"
+                );
             }
         }
     }

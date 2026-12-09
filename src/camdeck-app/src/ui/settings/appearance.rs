@@ -49,9 +49,10 @@ pub(super) fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut
             Some(i18n::t(Key::SettingsThemeHintSystem)),
             theme_w,
             |ui, _rev| {
-                theme::segmented_control(
+                theme::segmented_control_named(
                     ui,
                     "camdeck.settings.theme",
+                    i18n::t(Key::SettingsTheme),
                     Some(state.settings.theme),
                     &theme_opts,
                 )
@@ -112,9 +113,10 @@ pub(super) fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut
             None,
             lang_w,
             |ui, _rev| {
-                theme::segmented_control(
+                theme::segmented_control_named(
                     ui,
                     "camdeck.settings.language",
+                    i18n::t(Key::SettingsLanguage),
                     Some(state.settings.language),
                     &lang_opts,
                 )

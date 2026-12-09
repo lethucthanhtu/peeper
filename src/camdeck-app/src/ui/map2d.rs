@@ -738,11 +738,7 @@ fn show_new_area_bar(
         });
         if let Some(err) = draft.error {
             ui.add_space(space::XS);
-            let err_lbl = ui.label(
-                RichText::new(name_error_text(err))
-                    .font(theme::font(text::BODY_SM))
-                    .color(pal.danger),
-            );
+            let err_lbl = theme::danger_line(ui, name_error_text(err), text::BODY_SM);
             ui.ctx().accesskit_node_builder(err_lbl.id, |node| {
                 node.set_live(Live::Assertive);
             });

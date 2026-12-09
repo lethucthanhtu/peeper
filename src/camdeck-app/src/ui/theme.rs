@@ -299,6 +299,11 @@ pub fn set_mode(mode: ThemeMode) {
 
 mod accent;
 pub use accent::*;
+mod input;
+mod segmented;
+pub use segmented::*;
+mod status;
+pub use status::*;
 
 /// Resolves a theme preference against egui's live system theme and Windows `AppsUseLightTheme`.
 pub fn resolve_theme(
@@ -502,10 +507,11 @@ pub enum ButtonKind {
     Secondary,
     /// Text-only button in the accent colour (blueprint 5.1).
     Ghost,
-    /// Outline: transparent fill, 1 px danger border and danger text. For destructive actions that
-    /// are not the final confirm, and so never competes with the accent toggle for attention.
+    /// Outline: transparent fill, 1 px danger border, danger text and a warning icon (the red never
+    /// stands alone). For destructive actions that are not the final confirm, and so never
+    /// competes with the accent toggle for attention.
     Danger,
-    /// Filled danger button for the final confirm of a destructive action.
+    /// Filled danger button, with a warning icon, for the final confirm of a destructive action.
     DangerSolid,
 }
 
@@ -590,15 +596,20 @@ pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) ->
             .stroke(Stroke::NONE)
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::Danger => egui::Button::new(button_label(label).color(p.danger))
-            .stroke(Stroke::new(1.0, p.danger))
-            .corner_radius(radius::CONTROL)
-            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::DangerSolid => egui::Button::new(button_label(label).color(p.on_danger))
-            .fill(p.danger_fill)
-            .stroke(Stroke::NONE)
-            .corner_radius(radius::CONTROL)
-            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
+        ButtonKind::Danger => {
+            egui::Button::new((danger_icon(p.danger), button_label(label).color(p.danger)))
+                .stroke(Stroke::new(1.0, p.danger))
+                .corner_radius(radius::CONTROL)
+                .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H))
+        }
+        ButtonKind::DangerSolid => egui::Button::new((
+            danger_icon(p.on_danger),
+            button_label(label).color(p.on_danger),
+        ))
+        .fill(p.danger_fill)
+        .stroke(Stroke::NONE)
+        .corner_radius(radius::CONTROL)
+        .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
     }
 }
 
@@ -852,9 +863,6 @@ pub const SETTINGS_ROW_PAD: f32 = space::S6;
 /// The inner margin of a [`status_chip`]: 10 x 5, 26 high with a caption line.
 pub const STATUS_CHIP_MARGIN: Margin = Margin::symmetric(10, 5);
 
-/// The line height inside a [`status_chip`].
-const STATUS_CHIP_LINE: f32 = 16.0;
-
 /// The inner margin of an [`error_notice`].
 pub const ERROR_NOTICE_MARGIN: Margin = Margin::symmetric(12, 10);
 
@@ -933,105 +941,6 @@ pub fn settings_divider(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
     ui.painter()
         .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, p.border));
-}
-
-/// How a state reads at a glance: the colour of a [`status_dot`] or [`status_chip`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StatusTone {
-    /// Working: green.
-    Good,
-    /// Coming up or backing off: amber.
-    Warn,
-    /// Failed: red.
-    Bad,
-    /// Off or not started: the `offline` grey.
-    Idle,
-}
-
-impl StatusTone {
-    /// The palette colour of the tone.
-    pub fn color(self) -> Color32 {
-        let p = palette();
-        match self {
-            Self::Good => p.online,
-            Self::Warn => p.warning,
-            Self::Bad => p.danger,
-            Self::Idle => p.offline,
-        }
-    }
-}
-
-/// A filled dot 8 px across, in the colour of `tone`, laid out inline with text.
-pub fn status_dot(ui: &mut egui::Ui, tone: StatusTone) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), 4.0, tone.color());
-    resp
-}
-
-/// A pill with a status dot and a short label (the state of a bridge, say).
-pub fn status_chip(ui: &mut egui::Ui, tone: StatusTone, label: &str) -> egui::Response {
-    let p = palette();
-    egui::Frame::new()
-        .fill(if tone == StatusTone::Bad {
-            p.danger_bg
-        } else {
-            p.bg_input
-        })
-        .corner_radius(radius::PILL)
-        .inner_margin(STATUS_CHIP_MARGIN)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = space::SM;
-            // A 16 px line, not the 28 px control row, so the chip is 26 high.
-            ui.spacing_mut().interact_size.y = STATUS_CHIP_LINE;
-            ui.horizontal(|ui| {
-                status_dot(ui, tone);
-                ui.label(
-                    RichText::new(label)
-                        .font(font(text::CAPTION))
-                        .color(p.text_muted),
-                );
-            });
-        })
-        .response
-}
-
-/// A red notice box with `message` wrapped inside, for a failure the user can read and act on.
-pub fn error_notice(ui: &mut egui::Ui, message: &str) {
-    error_notice_label(ui, message);
-}
-
-/// [`error_notice`] that a screen reader announces as soon as it appears: the message is an
-/// assertive live region with the alert role. For an error that follows a user action (sign-in),
-/// where nothing else tells a screen-reader user that the action failed.
-pub fn error_alert(ui: &mut egui::Ui, message: &str) -> egui::Response {
-    let label = error_notice_label(ui, message);
-    ui.ctx().accesskit_node_builder(label.id, |node| {
-        node.set_role(egui::accesskit::Role::Alert);
-        node.set_live(egui::accesskit::Live::Assertive);
-    });
-    label
-}
-
-/// Draws the notice box and returns the response of the message label inside it.
-fn error_notice_label(ui: &mut egui::Ui, message: &str) -> egui::Response {
-    let p = palette();
-    egui::Frame::new()
-        .fill(p.danger_bg)
-        .stroke(Stroke::new(1.0, p.danger))
-        .corner_radius(radius::CONTROL)
-        .inner_margin(ERROR_NOTICE_MARGIN)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(
-                egui::Label::new(
-                    RichText::new(message)
-                        .font(font(text::BODY_SM))
-                        .color(p.text),
-                )
-                .wrap(),
-            )
-        })
-        .inner
 }
 
 /// The label column of a settings row: the title and the optional muted subtitle. Both wrap at the
@@ -1420,144 +1329,6 @@ pub fn icon_text_button(
     } else {
         resp
     }
-}
-
-/// Measures the total width of a Hearth [`segmented_control`] for layout-fit decisions.
-pub fn segmented_width(ui: &egui::Ui, options: &[(Option<super::icons::Icon>, &str)]) -> f32 {
-    let font_id = font(text::BODY_SM);
-    let inner: f32 = options
-        .iter()
-        .map(|(ic, lbl)| {
-            let g = ui
-                .painter()
-                .layout_no_wrap((*lbl).to_owned(), font_id.clone(), Color32::WHITE);
-            let ic_w = if ic.is_some() { 13.0 + 5.0 } else { 0.0 };
-            (22.0 + ic_w + g.size().x).ceil()
-        })
-        .sum();
-    let gaps = 2.0 * options.len().saturating_sub(1) as f32;
-    inner + gaps + 6.0
-}
-
-/// Hearth segmented radio control: rounded `bg_rail` pill container with a raised `bg_panel`
-/// active segment. Always lays segments left-to-right so Tab order equals reading order.
-///
-/// The segments sit in an unnamed radio group; prefer [`segmented_control_named`] where the row
-/// has a label.
-pub fn segmented_control<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    current: Option<T>,
-    options: &[(T, Option<super::icons::Icon>, &str)],
-) -> Option<T> {
-    segmented_control_in_group(ui, id, None, current, options)
-}
-
-/// [`segmented_control`] whose radio group is named `name` (the row label, e.g. "At startup"), so
-/// a screen reader announces the choice as "<name>, radio group" with the segments inside it.
-pub fn segmented_control_named<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    name: &str,
-    current: Option<T>,
-    options: &[(T, Option<super::icons::Icon>, &str)],
-) -> Option<T> {
-    segmented_control_in_group(ui, id, Some(name), current, options)
-}
-
-fn segmented_control_in_group<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    name: Option<&str>,
-    current: Option<T>,
-    options: &[(T, Option<super::icons::Icon>, &str)],
-) -> Option<T> {
-    let p = palette();
-    let mut picked = None;
-    let total_w = segmented_width(
-        ui,
-        &options
-            .iter()
-            .map(|(_, ic, lbl)| (*ic, *lbl))
-            .collect::<Vec<_>>(),
-    );
-    ui.push_id(id, |ui| {
-        // The group node is the accessibility parent of the segments (Role::RadioButton).
-        let mut group = egui::UiBuilder::new().accessibility_role(egui::Role::RadioGroup);
-        if let Some(name) = name {
-            group = group.accessibility_label(name);
-        }
-        ui.scope_builder(group, |ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(total_w, 34.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    egui::Frame::new()
-                        .fill(p.bg_rail)
-                        .stroke(Stroke::new(1.0, p.border))
-                        .corner_radius(radius::CONTROL)
-                        .inner_margin(Margin::same(2))
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            let font_id = font(text::BODY_SM);
-                            for &(val, icon, label) in options {
-                                let active = current == Some(val);
-                                let fg = if active { p.text } else { p.text_muted };
-                                let galley = ui.painter().layout_no_wrap(
-                                    label.to_owned(),
-                                    font_id.clone(),
-                                    fg,
-                                );
-                                let ic_w = if icon.is_some() { 13.0 + 5.0 } else { 0.0 };
-                                let w = (22.0 + ic_w + galley.size().x).ceil();
-                                let (rect, resp) = ui
-                                    .allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::click());
-                                resp.widget_info(|| {
-                                    egui::WidgetInfo::selected(
-                                        egui::Role::RadioButton,
-                                        ui.is_enabled(),
-                                        active,
-                                        label,
-                                    )
-                                });
-                                if ui.is_rect_visible(rect) {
-                                    let seg_r =
-                                        CornerRadius::same(radius::CONTROL.saturating_sub(2));
-                                    if active {
-                                        ui.painter().rect_filled(rect, seg_r, p.bg_panel);
-                                        ui.painter().rect_stroke(
-                                            rect,
-                                            seg_r,
-                                            Stroke::new(1.0, p.border),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    } else if resp.hovered() && ui.is_enabled() {
-                                        ui.painter().rect_filled(rect, seg_r, p.bg_active);
-                                    }
-                                    let mut x = rect.left() + 11.0;
-                                    if let Some(ic) = icon {
-                                        let ic_rect = egui::Rect::from_center_size(
-                                            egui::pos2(x + 6.5, rect.center().y),
-                                            egui::vec2(13.0, 13.0),
-                                        );
-                                        super::icons::paint(ui.painter(), ic_rect, ic, fg);
-                                        x += 18.0;
-                                    }
-                                    let text_pos =
-                                        egui::pos2(x, rect.center().y - galley.size().y / 2.0);
-                                    ui.painter().galley(text_pos, galley, fg);
-                                    paint_focus_ring(ui, &resp, radius::CONTROL.saturating_sub(2));
-                                }
-                                if resp.clicked() && !active {
-                                    picked = Some(val);
-                                }
-                            }
-                        });
-                },
-            );
-        });
-    });
-    picked
 }
 
 /// Hearth labelled accent swatch (30 px circle + outer selection ring + short caption below).
@@ -1967,6 +1738,7 @@ pub fn font_semibold(size: f32) -> FontId {
 /// Installs both Dark and Light styles into `ctx`. Call once at startup, after the fonts.
 pub fn install(ctx: &egui::Context) {
     apply_styles(ctx);
+    input::FocusRing::install(ctx);
     mark_accent_applied();
     ctx.set_theme(egui::Theme::Dark);
     set_mode(ThemeMode::Dark);
@@ -2085,10 +1857,9 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
 
     w.inactive.bg_fill = p.bg_hover;
     w.inactive.weak_bg_fill = p.bg_hover;
-    w.inactive.bg_stroke = match mode {
-        ThemeMode::Dark => Stroke::NONE,
-        ThemeMode::Light => Stroke::new(1.0, p.border),
-    };
+    // The resting edge of a field or button: `border_strong` clears 3:1 against the input fill
+    // and every surface in both themes (UX-61), where `border` is 1.2:1 in dark.
+    w.inactive.bg_stroke = Stroke::new(1.0, p.border_strong);
     w.inactive.fg_stroke = Stroke::new(1.0, p.text);
     w.inactive.corner_radius = r;
 
@@ -3058,35 +2829,6 @@ mod tests {
         for p in [&LIGHT, &DARK] {
             assert_eq!(section_heading_style(p), (text::BODY_SM, p.text_muted));
         }
-    }
-
-    #[test]
-    fn the_idle_status_tone_uses_the_offline_grey() {
-        assert_eq!(StatusTone::Idle.color(), palette().offline);
-        assert_ne!(StatusTone::Idle.color(), palette().text_faint);
-    }
-
-    #[test]
-    fn a_status_chip_pads_10_by_5_round_its_line() {
-        assert_eq!(STATUS_CHIP_MARGIN, Margin::symmetric(10, 5));
-        let chip = in_ui(|ui| status_chip(ui, StatusTone::Good, "Running").rect);
-        assert_eq!(chip.height(), 26.0, "{chip:?}");
-    }
-
-    #[test]
-    fn an_error_notice_pads_12_by_10() {
-        assert_eq!(ERROR_NOTICE_MARGIN, Margin::symmetric(12, 10));
-        let (outer, line) = in_ui(|ui| {
-            let line = ui.fonts_mut(|f| f.row_height(&font(text::BODY_SM)));
-            let outer = ui.scope(|ui| error_notice(ui, "Failed")).response.rect;
-            (outer, line)
-        });
-        // One line, 10 above and below, inside a 1 px border.
-        assert!(
-            (outer.height() - (line + 20.0 + 2.0)).abs() < 0.5,
-            "notice {} high for a {line} line",
-            outer.height()
-        );
     }
 
     #[test]
