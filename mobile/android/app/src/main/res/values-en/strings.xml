@@ -99,7 +99,10 @@
     <string name="code_hint">The code was sent to the email or phone number of the account.</string>
     <string name="field_code">Verification code</string>
     <string name="action_verify">Confirm</string>
-    <string name="cloud_added">Added %1$d camera(s)</string>
+    <plurals name="cloud_added">
+        <item quantity="one">Added %1$d camera</item>
+        <item quantity="other">Added %1$d cameras</item>
+    </plurals>
 
     <!-- Engine errors -->
     <string name="error_invalid_input">Some details are not valid.</string>
@@ -125,9 +128,12 @@
     <string name="settings_title">Settings</string>
     <string name="settings_accounts">Cloud accounts</string>
     <string name="settings_accounts_empty">No account signed in.</string>
-    <string name="settings_account_row">%1$s · %2$d cameras</string>
+    <plurals name="settings_account_row">
+        <item quantity="one">%1$s · %2$d camera</item>
+        <item quantity="other">%1$s · %2$d cameras</item>
+    </plurals>
     <string name="settings_remove_account">Remove account</string>
-    <string name="settings_remove_title">Remove this account?</string>
+    <string name="settings_remove_title">Remove %1$s?</string>
     <string name="settings_remove_body">The account\'s cameras disappear from the list. Cameras on your network are not affected.</string>
     <string name="settings_about">About</string>
     <string name="settings_version">App version %1$s</string>
@@ -174,4 +180,41 @@
     <string name="settings_sharper_zoom_off">Off</string>
     <string name="settings_sharper_zoom_body">Above 1.25x the zoomed picture is lightly sharpened. Needs Android 13 or newer.</string>
     <string name="settings_sharper_zoom_unavailable">This phone runs Android older than 13, so the zoomed picture is not sharpened and no Sharp chip shows.</string>
+    <!-- Mobile UX audit lane 5 -->
+    <string name="cameras_loading">Loading cameras</string>
+    <string name="cameras_load_failed">Couldn\'t load your cameras</string>
+    <string name="action_retry">Try again</string>
+    <string name="action_save">Save</string>
+    <string name="camera_menu">More options</string>
+    <string name="camera_rename">Rename</string>
+    <string name="camera_remove">Remove camera</string>
+    <string name="camera_rename_title">Rename camera</string>
+    <string name="camera_name_label">Name</string>
+    <string name="camera_name_required">Enter a name</string>
+    <string name="camera_name_too_long">Use %1$d characters or fewer</string>
+    <string name="camera_name_invalid">Remove line breaks and other control characters</string>
+    <string name="camera_remove_title">Remove %1$s?</string>
+    <string name="camera_remove_body">Peeper stops showing this camera on this phone. The camera and any cloud account stay as they are.</string>
+    <string name="camera_renamed">Camera renamed</string>
+    <string name="camera_removed">Camera removed</string>
+    <string name="camera_edit_failed">Couldn\'t save the change. Try again.</string>
+    <string name="camera_missing_title">This camera is gone</string>
+    <string name="camera_missing_body">It may have been removed.</string>
+    <string name="camera_missing_action">Back to cameras</string>
+    <string name="camera_playback">Video playback: %1$s</string>
+    <string name="fullscreen_enter">Full screen</string>
+    <string name="fullscreen_exit">Exit full screen</string>
+    <string name="not_on_mobile_title">Not on mobile yet</string>
+    <string name="not_on_mobile_body">Use Peeper on your computer for these.</string>
+    <string name="not_on_mobile_playback">Recording playback</string>
+    <string name="not_on_mobile_presets">Presets</string>
+    <string name="not_on_mobile_talk">Talk</string>
+    <string name="notifications_foreground_only">Alerts arrive only while Peeper is open on this phone.</string>
+    <string name="notif_open_camera">Open camera</string>
+    <string name="settings_alerts">Alerts</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_body">Peeper follows your phone\'s language: Vietnamese or English.</string>
+    <string name="settings_language_action">Change app language</string>
+    <string name="settings_theme_body">Light or dark follows your phone\'s display setting.</string>
+    <string name="cloud_signin_help">Use the same account and password as the camera maker\'s app. If the account has two-step sign-in, Peeper asks for the code next.</string>
 </resources>

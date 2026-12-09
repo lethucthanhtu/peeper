@@ -107,7 +107,9 @@
     <string name="code_hint">Mã đã được gửi đến email hoặc số điện thoại của tài khoản.</string>
     <string name="field_code">Mã xác minh</string>
     <string name="action_verify">Xác nhận</string>
-    <string name="cloud_added">Đã thêm %1$d camera</string>
+    <plurals name="cloud_added">
+        <item quantity="other">Đã thêm %1$d camera</item>
+    </plurals>
 
     <!-- Engine errors -->
     <string name="error_invalid_input">Thông tin chưa hợp lệ.</string>
@@ -133,9 +135,11 @@
     <string name="settings_title">Cài đặt</string>
     <string name="settings_accounts">Tài khoản đám mây</string>
     <string name="settings_accounts_empty">Chưa đăng nhập tài khoản nào.</string>
-    <string name="settings_account_row">%1$s · %2$d camera</string>
+    <plurals name="settings_account_row">
+        <item quantity="other">%1$s · %2$d camera</item>
+    </plurals>
     <string name="settings_remove_account">Xóa tài khoản</string>
-    <string name="settings_remove_title">Xóa tài khoản này?</string>
+    <string name="settings_remove_title">Xóa %1$s?</string>
     <string name="settings_remove_body">Các camera của tài khoản sẽ biến mất khỏi danh sách. Camera trong mạng không bị ảnh hưởng.</string>
     <string name="settings_about">Giới thiệu</string>
     <string name="settings_version">Phiên bản ứng dụng %1$s</string>
@@ -182,4 +186,41 @@
     <string name="settings_sharper_zoom_off">Tắt</string>
     <string name="settings_sharper_zoom_body">Khi phóng to hơn 1,25 lần, hình được làm nét nhẹ. Cần Android 13 trở lên.</string>
     <string name="settings_sharper_zoom_unavailable">Điện thoại này chạy Android cũ hơn 13, nên hình phóng to không được làm nét và không có nhãn Nét hơn.</string>
+    <!-- Mobile UX audit lane 5 -->
+    <string name="cameras_loading">Đang tải camera</string>
+    <string name="cameras_load_failed">Không tải được danh sách camera</string>
+    <string name="action_retry">Thử lại</string>
+    <string name="action_save">Lưu</string>
+    <string name="camera_menu">Tùy chọn khác</string>
+    <string name="camera_rename">Đổi tên</string>
+    <string name="camera_remove">Xóa camera</string>
+    <string name="camera_rename_title">Đổi tên camera</string>
+    <string name="camera_name_label">Tên</string>
+    <string name="camera_name_required">Nhập tên</string>
+    <string name="camera_name_too_long">Tối đa %1$d ký tự</string>
+    <string name="camera_name_invalid">Bỏ ký tự xuống dòng và ký tự điều khiển</string>
+    <string name="camera_remove_title">Xóa %1$s?</string>
+    <string name="camera_remove_body">Peeper không hiện camera này trên điện thoại nữa. Camera và tài khoản đám mây vẫn giữ nguyên.</string>
+    <string name="camera_renamed">Đã đổi tên camera</string>
+    <string name="camera_removed">Đã xóa camera</string>
+    <string name="camera_edit_failed">Không lưu được thay đổi. Thử lại.</string>
+    <string name="camera_missing_title">Camera này không còn</string>
+    <string name="camera_missing_body">Có thể nó đã bị xóa.</string>
+    <string name="camera_missing_action">Về danh sách camera</string>
+    <string name="camera_playback">Phát video: %1$s</string>
+    <string name="fullscreen_enter">Toàn màn hình</string>
+    <string name="fullscreen_exit">Thoát toàn màn hình</string>
+    <string name="not_on_mobile_title">Chưa có trên điện thoại</string>
+    <string name="not_on_mobile_body">Dùng Peeper trên máy tính cho các tính năng này.</string>
+    <string name="not_on_mobile_playback">Xem lại bản ghi</string>
+    <string name="not_on_mobile_presets">Vị trí đặt sẵn</string>
+    <string name="not_on_mobile_talk">Đàm thoại</string>
+    <string name="notifications_foreground_only">Cảnh báo chỉ đến khi Peeper đang mở trên điện thoại.</string>
+    <string name="notif_open_camera">Mở camera</string>
+    <string name="settings_alerts">Cảnh báo</string>
+    <string name="settings_language">Ngôn ngữ</string>
+    <string name="settings_language_body">Peeper theo ngôn ngữ của điện thoại: tiếng Việt hoặc tiếng Anh.</string>
+    <string name="settings_language_action">Đổi ngôn ngữ ứng dụng</string>
+    <string name="settings_theme_body">Sáng hoặc tối theo cài đặt hiển thị của điện thoại.</string>
+    <string name="cloud_signin_help">Dùng tài khoản và mật khẩu của ứng dụng hãng camera. Nếu tài khoản bật xác minh hai bước, Peeper sẽ hỏi mã ngay sau đó.</string>
 </resources>

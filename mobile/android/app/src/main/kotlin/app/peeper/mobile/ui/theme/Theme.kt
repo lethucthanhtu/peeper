@@ -55,9 +55,9 @@ val HearthLight = HearthColors(
     warn = Color(0xFF865000),
     bad = Color(0xFFAE2A2A),
     off = Color(0xFF515C6B),
-    accent = Color(0xFF3570DE),
+    accent = Color(0xFF1A5FCC),
     onAccent = Color(0xFFFFFFFF),
-    accentText = Color(0xFF1D52B4),
+    accentText = Color(0xFF1A5FCC),
 )
 
 val HearthDark = HearthColors(
@@ -73,9 +73,9 @@ val HearthDark = HearthColors(
     warn = Color(0xFFF5B544),
     bad = Color(0xFFF27B7B),
     off = Color(0xFF9AA3B1),
-    accent = Color(0xFF9AB8EF),
+    accent = Color(0xFF5B9BFF),
     onAccent = Color(0xFF0B0D10),
-    accentText = Color(0xFF9AB8EF),
+    accentText = Color(0xFF5B9BFF),
 )
 
 private val LocalHearth = staticCompositionLocalOf { HearthLight }
