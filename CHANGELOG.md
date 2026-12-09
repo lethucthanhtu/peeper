@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Build map** puts every camera on the site map again, not just one. A camera you have not opened now gives its picture straight from the camera. A camera with only a night picture, no picture, or too little ground in view keeps its last place and your changes, or waits in a row for you to drag it. The map then says how it went, for example "Placed 2 of 6 cameras. 3 had night pictures, 1 gave no picture." When cameras had night pictures, **Try again in daylight** builds the map again at 10:00, and you can cancel it.
+
 ## [0.5.39] - 2026-12-10
 
 ### Added
