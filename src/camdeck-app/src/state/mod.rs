@@ -23,12 +23,9 @@ use camdeck_core::traits::{AlarmEvent, Image, Preset};
 use camdeck_media::path::{GpuAdapter, TileView};
 use camdeck_media::session::StateKind;
 
-use crate::cam_settings::{CamSettingsMsg, CamSettingsOut};
 use crate::clip::{ClipMsg, ClipOut};
-use crate::detection_area::{AreaMsg, AreaOut};
-use crate::maintenance::{MaintMsg, MaintOut};
+use crate::detection_area::AreaMsg;
 
-use crate::quick::{QuickMsg, QuickOut};
 use crate::sync_flow::SyncFlow;
 
 mod effect;
@@ -77,6 +74,10 @@ pub use app_update::UpdateStatus;
 mod audio;
 
 pub use audio::AudioState;
+
+mod controls;
+
+use controls::{area_effects, quick_effects};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaybackListError {
@@ -906,49 +907,6 @@ impl AppState {
     }
 }
 
-/// Turns what the quick-controls state asks for into effects (a failure becomes a banner).
-fn quick_effects(state: &mut AppState, out: Vec<QuickOut>) -> Vec<Effect> {
-    let mut fx = Vec::new();
-    for o in out {
-        match o {
-            QuickOut::Read(id, c) => fx.push(Effect::QuickRead(id, c)),
-            QuickOut::Set(id, c, on, seq) => fx.push(Effect::QuickSet(id, c, on, seq)),
-            QuickOut::WatchSiren(id, seq, d) => fx.push(Effect::QuickWatchSiren(id, seq, d)),
-            QuickOut::Retry(id) => fx.push(Effect::RetryTile(id)),
-            QuickOut::Failed => push_quick_failed_banner(state),
-        }
-    }
-    fx
-}
-
-fn cam_settings_effects(state: &mut AppState, out: Vec<CamSettingsOut>) -> Vec<Effect> {
-    let mut fx = Vec::new();
-    for o in out {
-        match o {
-            CamSettingsOut::Read(id) => fx.push(Effect::CamSettingsRead(id)),
-            CamSettingsOut::Set(id, key, val, seq) => {
-                fx.push(Effect::CamSettingsSet(id, key, val, seq));
-            }
-            CamSettingsOut::Failed => push_quick_failed_banner(state),
-        }
-    }
-    fx
-}
-
-fn area_effects(state: &mut AppState, out: Vec<AreaOut>) -> Vec<Effect> {
-    let mut fx = Vec::new();
-    for o in out {
-        match o {
-            AreaOut::Read(id) => fx.push(Effect::AreaRead(id)),
-            AreaOut::Set(id, area, seq) => fx.push(Effect::AreaSet(id, area, seq)),
-            AreaOut::SetPreset(id, preset, area) => {
-                fx.extend(set_preset_area(state, &id, &preset, Some(area)));
-            }
-        }
-    }
-    fx
-}
-
 /// Keeps (or with `None` drops) the local detection area of one preset. A grid with every
 /// cell on masks nothing, so it is dropped too. Saves the config when something changed.
 fn set_preset_area(
@@ -1003,20 +961,6 @@ fn area_sync_schedule(state: &AppState, id: &DeviceId) -> Vec<Effect> {
     let moves = state.ptz_moves.get(id).copied().unwrap_or(0);
     let delay = crate::area_sync::delay(state.arrivals.arrived(id), state.travelling(id));
     vec![Effect::AreaSyncAfter(id.clone(), moves, delay)]
-}
-
-fn maint_effects(state: &mut AppState, out: Vec<MaintOut>) -> Vec<Effect> {
-    let mut fx = Vec::new();
-    for o in out {
-        match o {
-            MaintOut::ReadStorage(id) => fx.push(Effect::MaintStorage(id)),
-            MaintOut::Reboot(id) => fx.push(Effect::MaintReboot(id)),
-            MaintOut::Schedule(id, seq, d) => fx.push(Effect::MaintSchedule(id, seq, d)),
-            MaintOut::RetryTile(id) => fx.push(Effect::RetryTile(id)),
-            MaintOut::Failed => push_quick_failed_banner(state),
-        }
-    }
-    fx
 }
 
 fn clip_effects(state: &mut AppState, out: Vec<ClipOut>) -> Vec<Effect> {
@@ -1100,16 +1044,6 @@ fn cancel_clip(state: &mut AppState) -> Vec<Effect> {
             _ => None,
         })
         .collect()
-}
-
-fn push_quick_failed_banner(state: &mut AppState) {
-    let b = Banner {
-        kind: BannerKind::Error,
-        text: crate::i18n::quick_failed().to_owned(),
-    };
-    if !state.banners.contains(&b) {
-        state.banners.push(b);
-    }
 }
 
 /// Starts the recording around the alarm once both the day's segments and the alarm time are
@@ -1660,78 +1594,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::StopAudio(..)
         | Msg::TalkHold(..)
         | Msg::TalkUpdate(..)) => audio::reduce(state, m),
-        Msg::Quick(m) => {
-            let known = match &m {
-                QuickMsg::Open(id)
-                | QuickMsg::Read(id, ..)
-                | QuickMsg::Set(id, ..)
-                | QuickMsg::Done(id, ..)
-                | QuickMsg::SirenElapsed(id, ..) => state.camera(id).is_some(),
-                QuickMsg::ConfirmSiren | QuickMsg::CancelSiren => true,
-            };
-            if !known {
-                return Vec::new();
-            }
-            let out = state.quick.update(m);
-            quick_effects(state, out)
-        }
-        Msg::CamSettings(m) => {
-            let known = match &m {
-                CamSettingsMsg::Open(id)
-                | CamSettingsMsg::Read(id, ..)
-                | CamSettingsMsg::Set(id, ..)
-                | CamSettingsMsg::Done(id, ..) => state.camera(id).is_some(),
-            };
-            if !known {
-                return Vec::new();
-            }
-            let out = state.cam_settings.update(m);
-            cam_settings_effects(state, out)
-        }
-        Msg::Area(m) => {
-            let known = match &m {
-                AreaMsg::Toggle(id)
-                | AreaMsg::Read(id, _)
-                | AreaMsg::Edit(id)
-                | AreaMsg::EditPreset { id, .. }
-                | AreaMsg::Saved(id, ..) => state.camera(id).is_some(),
-                AreaMsg::Paint { .. }
-                | AreaMsg::Fill(_)
-                | AreaMsg::Save
-                | AreaMsg::Close
-                | AreaMsg::Discard
-                | AreaMsg::KeepEditing => true,
-            };
-            if !known {
-                return Vec::new();
-            }
-            // The saved area of a preset comes from the config, not from the sender.
-            let m = match m {
-                AreaMsg::EditPreset { id, preset, .. } => {
-                    let saved = state.preset_area(&id, &preset);
-                    AreaMsg::EditPreset { id, preset, saved }
-                }
-                m => m,
-            };
-            let out = state.area.update(m);
-            area_effects(state, out)
-        }
-        Msg::Maint(m) => {
-            let known = match &m {
-                MaintMsg::Open(id)
-                | MaintMsg::Storage(id, _)
-                | MaintMsg::RebootDone(id, _)
-                | MaintMsg::Tick(id, _) => state.camera(id).is_some(),
-                MaintMsg::Close
-                | MaintMsg::AskReboot
-                | MaintMsg::CancelReboot
-                | MaintMsg::ConfirmReboot => true,
-            };
-            if !known {
-                return Vec::new();
-            }
-            let out = state.maint.update(m);
-            maint_effects(state, out)
+        m @ (Msg::Quick(..) | Msg::CamSettings(..) | Msg::Area(..) | Msg::Maint(..)) => {
+            controls::reduce(state, m)
         }
         Msg::OpenPlayback {
             device,
