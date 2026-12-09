@@ -44,6 +44,7 @@ enum Phase {
     Running,
 }
 
+mod background;
 mod mcp_agents;
 
 pub struct CamDeckApp {
@@ -239,7 +240,7 @@ impl CamDeckApp {
     }
 
     /// Once the window is up: fixes a Run value that points at an old exe path, shows how the
-    /// last update install went, and starts the update ticker.
+    /// last update install went, and starts the tickers.
     fn after_start(&mut self) {
         match crate::autostart::repair_with_options(
             &*self.rt.run_key,
@@ -262,10 +263,7 @@ impl CamDeckApp {
             self.dispatch(vec![Msg::UpdateInstalled(report)]);
         }
         crate::update::helper::clear_stale(&updates, crate::update::Version::current());
-        self.rt.start_update_ticker();
-        self.rt.start_preset_scheduler();
-        // Sync on start: a signed-in account syncs without a click (ADR-0061).
-        self.dispatch(vec![Msg::SyncStart]);
+        self.start_tickers();
     }
 
     fn incoming(&mut self) -> Vec<Msg> {
@@ -294,13 +292,7 @@ impl CamDeckApp {
                 apply(effect, &self.state, &mut self.rt);
             }
         }
-        self.rt
-            .set_schedules_active(self.state.has_enabled_preset_schedule());
-        crate::wiring::sync_ptz_observers(&self.state, &mut self.rt);
-        self.rt.eco.store(
-            self.state.settings.eco,
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        self.follow_state();
         self.sync_mcp_gates();
         self.sync_tray_labels();
     }

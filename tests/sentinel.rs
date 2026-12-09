@@ -82,7 +82,14 @@ impl App {
     }
 }
 
-fn lan_camera(id: DeviceId, name: &str, port: u16, user: Option<&str>) -> CameraConfig {
+/// `stored` says whether the provider holds its password; otherwise the camera asks for one.
+fn lan_camera(
+    id: DeviceId,
+    name: &str,
+    port: u16,
+    user: Option<&str>,
+    stored: bool,
+) -> CameraConfig {
     let mut c = CameraConfig::new(
         id,
         name,
@@ -94,7 +101,7 @@ fn lan_camera(id: DeviceId, name: &str, port: u16, user: Option<&str>) -> Camera
     c.username = user.map(str::to_owned);
     c.main_path = Some("/cam".into());
     c.sub_path = Some("/cam".into());
-    c.needs_secret = true;
+    c.needs_secret = !stored;
     c
 }
 
@@ -216,6 +223,7 @@ fn sentinel_never_reaches_disk() {
             "Sentinel",
             port,
             Some("admin"),
+            true,
         )));
         assert!(
             app.wait(|a| a.tile_state(&good) == Some(StateKind::Live)),
@@ -242,6 +250,7 @@ fn sentinel_never_reaches_disk() {
             "Wrong",
             port,
             Some("wrong-user"),
+            true,
         )));
         app.wait(|a| a.tile_state(&wrong) == Some(StateKind::AuthFailed));
 
@@ -252,6 +261,7 @@ fn sentinel_never_reaches_disk() {
             "Ephemeral",
             port,
             Some("admin"),
+            false,
         )));
         app.wait(|a| a.tile_state(&eph).is_some_and(|s| s != StateKind::Opening));
         app.send(Msg::EphemeralSecret(eph.clone(), secret()));

@@ -18,13 +18,14 @@
 use eframe::egui::{self, RichText};
 use secrecy::SecretString;
 
+use super::google_button;
 use super::icons::Icon;
 use super::theme::{self, StatusTone, space, text};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 use crate::sync_flow::{
-    DeviceNotice, KeyAction, KeyPhase, KeyView, RecoveryText, SyncError, SyncFlow, SyncStatus,
-    SyncStatusText, Tone,
+    DeviceNotice, KeyAction, KeyPhase, KeyView, RecoveryText, SyncError, SyncFlow, SyncReport,
+    SyncStatus, SyncStatusText, Tone,
 };
 
 /// What the group holds between frames. The typed recovery code is cleared on submit.
@@ -126,7 +127,7 @@ pub fn status_text(text: SyncStatusText) -> &'static str {
         SyncStatusText::SigningIn => Key::SyncStatusSigningIn,
         SyncStatusText::Syncing => Key::SyncStatusSyncing,
         SyncStatusText::UpToDate => Key::SyncStatusUpToDate,
-        SyncStatusText::KeysOnly => Key::SyncStatusKeysOnly,
+        SyncStatusText::Offline => Key::SyncStatusOffline,
         SyncStatusText::NeedsKey => Key::SyncStatusNeedsKey,
         SyncStatusText::Failed => Key::SyncStatusFailed,
     })
@@ -142,6 +143,10 @@ pub fn error_text(e: SyncError) -> &'static str {
         SyncError::Key => Key::SyncErrorKey,
         SyncError::BadRecoveryCode => Key::SyncErrorBadRecoveryCode,
         SyncError::LastDevice => Key::SyncErrorLastDevice,
+        SyncError::StorageFull => Key::SyncErrorStorageFull,
+        SyncError::Refused => Key::SyncErrorRefused,
+        SyncError::Clock => Key::SyncErrorClock,
+        SyncError::Disk => Key::SyncErrorDisk,
     })
 }
 
@@ -156,16 +161,17 @@ pub fn tone(t: Tone) -> StatusTone {
 }
 
 /// The icon of a status, so the state reads from its shape and not only its colour: a check when
-/// up to date, a link when the account is connected but records do not sync yet, arrows while signing in or syncing, a lock when the keys need the user, a warning
-/// on failure, a crossed-out cloud when signed out or unavailable.
+/// up to date, arrows while signing in or syncing, a lock when the keys need the user, a warning
+/// on failure, a crossed-out cloud when offline, signed out or unavailable.
 pub fn status_icon(text: SyncStatusText) -> Icon {
     match text {
         SyncStatusText::UpToDate => Icon::Check,
-        SyncStatusText::KeysOnly => Icon::Link,
         SyncStatusText::SigningIn | SyncStatusText::Syncing => Icon::Refresh,
         SyncStatusText::NeedsKey => Icon::Lock,
         SyncStatusText::Failed => Icon::Warning,
-        SyncStatusText::SignedOut | SyncStatusText::Unavailable => Icon::CloudOff,
+        SyncStatusText::Offline | SyncStatusText::SignedOut | SyncStatusText::Unavailable => {
+            Icon::CloudOff
+        }
     }
 }
 
@@ -341,7 +347,7 @@ fn sign_in_form(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     }
     hint(ui, i18n::t(Key::SyncAccountHint));
     ui.add_space(space::SM);
-    if google_button(ui, !state.sync.busy()).clicked() {
+    if google_button::google_button(ui, !state.sync.busy()).clicked() {
         msgs.push(Msg::SyncSignIn);
     }
     ui.add_space(space::XS);
@@ -351,98 +357,6 @@ fn sign_in_form(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
             .color(theme::palette().text_muted),
     );
     ui.add_space(space::SM);
-}
-
-/// "Sign in with Google": Google's own button (white or near-black, a thin border, the four-colour
-/// G), painted here because no theme button may carry another brand's colours. A button to a
-/// screen reader, with the same focus ring as every other control.
-fn google_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
-    let label = i18n::t(Key::SyncSignInGoogle);
-    let (fill, border, ink) = theme::google_button_colors(theme::current_mode());
-    let font = theme::font_semibold(text::BODY);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, ink);
-    let logo = 18.0;
-    let pad = 12.0;
-    let width = pad + logo + 10.0 + galley.size().x + pad;
-    let height = theme::size::DIALOG_BUTTON_H.max(40.0);
-    let sense = if enabled {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), sense);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        let radius = egui::CornerRadius::same(theme::radius::CONTROL);
-        let fill = if resp.hovered() && enabled {
-            fill.lerp_to_gamma(ink, 0.06)
-        } else {
-            fill
-        };
-        let fade = |c: egui::Color32| if enabled { c } else { c.gamma_multiply(0.5) };
-        painter.rect(
-            rect,
-            radius,
-            fade(fill),
-            egui::Stroke::new(1.0, fade(border)),
-            egui::StrokeKind::Inside,
-        );
-        let logo_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + pad + logo / 2.0, rect.center().y),
-            egui::vec2(logo, logo),
-        );
-        paint_google_g(painter, logo_rect, enabled);
-        let text_pos = egui::pos2(
-            logo_rect.right() + 10.0,
-            rect.center().y - galley.size().y / 2.0,
-        );
-        painter.galley(text_pos, galley, fade(ink));
-    }
-    theme::paint_focus_ring(ui, &resp, theme::radius::CONTROL);
-    resp.on_hover_cursor(if enabled {
-        egui::CursorIcon::PointingHand
-    } else {
-        egui::CursorIcon::NotAllowed
-    })
-}
-
-/// The four-colour "G", drawn as four arcs of a ring and the crossbar.
-fn paint_google_g(painter: &egui::Painter, rect: egui::Rect, enabled: bool) {
-    use egui::Color32;
-    use std::f32::consts::PI;
-    let [blue, green, yellow, red] = theme::GOOGLE_G.map(|col| {
-        if enabled {
-            col
-        } else {
-            col.gamma_multiply(0.5)
-        }
-    });
-    let center = rect.center();
-    let stroke_w = rect.width() * 0.2;
-    let r = rect.width() / 2.0 - stroke_w / 2.0;
-    // Angles in screen space: 0 points right, positive turns clockwise (y grows down).
-    let arc = |from: f32, to: f32, color: Color32| {
-        let steps = 16;
-        let points: Vec<egui::Pos2> = (0..=steps)
-            .map(|i| {
-                let a = from + (to - from) * i as f32 / steps as f32;
-                center + egui::vec2(a.cos(), a.sin()) * r
-            })
-            .collect();
-        painter.add(egui::Shape::line(
-            points,
-            egui::Stroke::new(stroke_w, color),
-        ));
-    };
-    arc(-0.25 * PI, -0.75 * PI, red); // top
-    arc(-0.75 * PI, -1.25 * PI, yellow); // left
-    arc(0.75 * PI, 0.25 * PI, green); // bottom
-    arc(0.25 * PI, 0.0, blue); // lower right, up to the crossbar
-    painter.line_segment(
-        [center, egui::pos2(rect.right() - stroke_w * 0.1, center.y)],
-        egui::Stroke::new(stroke_w, blue),
-    );
 }
 
 fn signed_in(
@@ -513,6 +427,9 @@ fn signed_in(
         theme::error_notice(ui, error_text(e));
         ui.add_space(space::SM);
     }
+    if let SyncStatus::UpToDate(report) = &sync.status {
+        last_round(ui, report);
+    }
     let failed = matches!(sync.status, SyncStatus::Failed(_));
     let label = if failed {
         i18n::t(Key::SyncRetry)
@@ -529,6 +446,27 @@ fn signed_in(
         msgs.push(Msg::SyncNow);
     }
     ui.add_space(space::SM);
+}
+
+/// When the last good round ran, and what it could not settle quietly.
+fn last_round(ui: &mut egui::Ui, report: &SyncReport) {
+    if let Ok(secs) = u64::try_from(report.at)
+        && secs > 0
+    {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        hint(ui, &i18n::sync_last_synced(&i18n::format_relative_time(at)));
+        ui.add_space(space::SM);
+    }
+    // Settled by itself, so a plain line, not a red box.
+    if report.conflicts > 0 {
+        hint(ui, &i18n::sync_conflict_notice(report.conflicts));
+        ui.add_space(space::SM);
+    }
+    let skipped = report.unreadable + report.too_large;
+    if skipped > 0 {
+        theme::error_notice(ui, &i18n::sync_skipped_notice(skipped));
+        ui.add_space(space::SM);
+    }
 }
 
 /// The key part of the group: whatever the keys need from the user right now.
@@ -1093,7 +1031,7 @@ mod tests {
             SyncStatusText::SigningIn,
             SyncStatusText::Syncing,
             SyncStatusText::UpToDate,
-            SyncStatusText::KeysOnly,
+            SyncStatusText::Offline,
             SyncStatusText::NeedsKey,
             SyncStatusText::Failed,
         ] {
@@ -1107,6 +1045,10 @@ mod tests {
             SyncError::Key,
             SyncError::BadRecoveryCode,
             SyncError::LastDevice,
+            SyncError::StorageFull,
+            SyncError::Refused,
+            SyncError::Clock,
+            SyncError::Disk,
         ] {
             assert!(!error_text(e).is_empty());
         }

@@ -185,6 +185,13 @@ fn recovery_text(code: &RecoveryCode) -> RecoveryText {
     RecoveryText::new(code.display().as_str().to_owned())
 }
 
+impl crate::record_sync::runner::KeyringSource for DirectoryKeys {
+    fn keyring(&self) -> Result<camdeck_sync::Keyring, SyncError> {
+        let (svc, _) = self.service()?;
+        svc.keyring().map_err(key_error)
+    }
+}
+
 impl SyncKeys for DirectoryKeys {
     fn prepare(&self, _: &Account) -> Result<KeyOutcome, SyncError> {
         let (svc, _) = self.service()?;

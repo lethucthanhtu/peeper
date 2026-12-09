@@ -1,0 +1,182 @@
+//! Record sync effects (ADR-0063): both phases of a round off the UI thread, the hint that a
+//! local edit should sync soon, and the round timer.
+//!
+//! Nothing here reads or logs the synced values: the config goes from the UI thread to
+//! [`crate::record_sync::runner::RecordSync`] and the pulled changes come back as
+//! [`Pulled`], whose `Debug` prints only a count.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use camdeck_core::ids::DeviceId;
+use camdeck_core::secret::SecretStore;
+use camdeck_lan::provider::LanProvider;
+
+use super::Runtime;
+use crate::record_sync::apply::Pulled;
+use crate::record_sync::schedule::TICK_SECS;
+use crate::state::{AppState, Msg};
+use crate::sync_flow::Account;
+
+/// Phase one: check the session, then pull and merge. Answers with [`Msg::SyncPulled`].
+pub(super) fn run(state: &AppState, rt: &Runtime, account: Account) {
+    let service = rt.sync.clone();
+    let records = rt.records.clone();
+    let cfg = state.to_config();
+    let n = rt.notifier();
+    rt.handle.spawn_blocking(move || {
+        let result = service
+            .check(&account)
+            .and_then(|()| records.pull(&cfg))
+            .map(|(changes, base)| Pulled(changes, base));
+        n.send(Msg::SyncPulled(result));
+    });
+}
+
+/// Phase two: push the config the pulled changes left. Answers with [`Msg::SyncFinished`].
+pub(super) fn push(state: &AppState, rt: &Runtime) {
+    let records = rt.records.clone();
+    let cfg = state.to_config();
+    let n = rt.notifier();
+    rt.handle.spawn_blocking(move || {
+        n.send(Msg::SyncFinished(records.push(&cfg)));
+    });
+}
+
+/// The config was saved: if a synced field changed, ask for a round soon.
+pub(super) fn saved(state: &AppState, rt: &Runtime) {
+    if state.settings.cloud_off || state.sync.account.is_none() {
+        return;
+    }
+    if rt.records.dirty(&state.to_config()) {
+        rt.notifier().send(Msg::SyncSoon);
+    }
+}
+
+/// The account signed out: drop the round in flight now, so a phase still running cannot
+/// finish it under the next account, and with `forget_data` the record sync state too.
+pub(super) fn signed_out(rt: &Runtime, forget_data: bool) {
+    rt.records.cancel();
+    if forget_data {
+        forget(rt);
+    }
+}
+
+/// Drops the round in flight and this data folder's record sync state.
+pub(super) fn forget(rt: &Runtime) {
+    let records = rt.records.clone();
+    rt.handle.spawn_blocking(move || records.forget());
+}
+
+/// Deletes the stored password of LAN camera `id` now, on this thread: the save and tile restart
+/// that follow must not find it.
+pub(super) fn forget_lan_secret(rt: &Runtime, id: &DeviceId) {
+    forget_secret(&*rt.store, &rt.lan, id);
+}
+
+/// Deletes the stored password of `id`. When the store refuses, the old password is still there,
+/// so the live device is told at once that it belongs to an old target and must not be used:
+/// it opens no stream with it and the ONVIF client does not read it. The saved camera already
+/// asks for a new password, which replaces the old one.
+fn forget_secret(store: &dyn SecretStore, lan: &LanProvider, id: &DeviceId) {
+    if crate::ui::add_camera::clear_secret(id, store).is_ok() {
+        return;
+    }
+    tracing::warn!("could not delete a camera password after its address changed");
+    if let Some(device) = lan.device(id) {
+        device.set_needs_secret(true);
+    }
+}
+
+/// Sends [`Msg::SyncTick`] every `period` while `planned` is set.
+async fn run_sync_ticker(
+    notifier: super::runtime::Notifier,
+    planned: Arc<AtomicBool>,
+    period: Duration,
+) {
+    let mut interval = tokio::time::interval(period);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        interval.tick().await;
+        if planned.load(Ordering::Acquire) {
+            notifier.send(Msg::SyncTick);
+        }
+    }
+}
+
+impl Runtime {
+    /// Starts the record sync timer. It stays silent while no round is planned
+    /// ([`Self::set_sync_planned`]), so an idle app does not wake up for it.
+    pub fn start_sync_ticker(&mut self) {
+        if self.sync_task.is_some() {
+            return;
+        }
+        let handle = self.handle.spawn(run_sync_ticker(
+            self.notifier(),
+            self.sync_planned.clone(),
+            Duration::from_secs(TICK_SECS),
+        ));
+        self.sync_task = Some(handle.abort_handle());
+    }
+
+    /// Whether an automatic round is planned, so the timer ticks.
+    pub fn set_sync_planned(&self, planned: bool) {
+        self.sync_planned.store(planned, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use camdeck_core::ids::{CredentialRef, PresetKey};
+    use camdeck_core::secret::{InMemorySecretStore, SecretError, SecretString};
+    use camdeck_core::traits::DeviceSpec;
+    use camdeck_lan::provider::LanDeviceConfig;
+
+    use super::*;
+
+    fn provider_with_a_password(store: &Arc<InMemorySecretStore>) -> (LanProvider, DeviceId) {
+        let id = DeviceId::new("lan:aa");
+        store
+            .set(&CredentialRef::lan("aa"), &SecretString::from("OLD-FAKE"))
+            .expect("store the old password");
+        let lan = LanProvider::new(store.clone(), None);
+        lan.load([LanDeviceConfig {
+            id: id.clone(),
+            spec: DeviceSpec {
+                name: "Front door".into(),
+                host: "192.0.2.10".into(),
+                rtsp_port: 554,
+                onvif_port: 80,
+                username: Some("viewer".into()),
+                preset: PresetKey::new("generic"),
+                main_path: None,
+                sub_path: None,
+                secret: None,
+            },
+            needs_secret: false,
+        }]);
+        (lan, id)
+    }
+
+    #[test]
+    fn a_forgotten_password_is_gone_from_the_store() {
+        let store = Arc::new(InMemorySecretStore::new());
+        let (lan, id) = provider_with_a_password(&store);
+        forget_secret(&*store, &lan, &id);
+        assert_eq!(
+            store.get(&CredentialRef::lan("aa")).err(),
+            Some(SecretError::NotFound)
+        );
+    }
+
+    #[test]
+    fn a_failed_delete_stops_the_device_using_the_old_password() {
+        let store = Arc::new(InMemorySecretStore::new());
+        let (lan, id) = provider_with_a_password(&store);
+        store.set_unavailable(true);
+        forget_secret(&*store, &lan, &id);
+        let device = lan.device(&id).expect("device");
+        assert!(device.needs_secret(), "the old password must not be used");
+    }
+}

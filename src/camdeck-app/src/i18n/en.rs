@@ -1411,9 +1411,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncStatusSigningIn => "Signing in…",
         Key::SyncStatusSyncing => "Syncing…",
         Key::SyncStatusUpToDate => "Up to date",
-        Key::SyncStatusKeysOnly => {
-            "Connected. Keys are set up; cameras and settings don't sync yet."
-        }
+        Key::SyncStatusOffline => "Offline. Peeper will try again by itself.",
         Key::SyncStatusFailed => "Sync failed",
         Key::SyncSignedInAs => "Signed in as {email}",
         Key::SyncErrorBadCredentials => "The sign-in was refused or has ended. Sign in again.",
@@ -1434,6 +1432,25 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncErrorLastDevice => {
             "This is the only device on your account, so it cannot be removed. Sign out instead."
+        }
+        Key::SyncErrorStorageFull => {
+            "Your sync storage is full. Remove cameras you no longer use, then try again."
+        }
+        Key::SyncErrorRefused => {
+            "The sync service refused this change. Update Peeper, then try again."
+        }
+        Key::SyncErrorClock => {
+            "This PC's clock looks wrong. Set the date and time, then try again."
+        }
+        Key::SyncErrorDisk => {
+            "Peeper could not save its sync state on this PC. Check free disk space, then try again."
+        }
+        Key::SyncLastSynced => "Last synced {time}",
+        Key::SyncConflictNotice => {
+            "{n} edits were made on two devices at once; Peeper kept the newest."
+        }
+        Key::SyncSkippedNotice => {
+            "{n} synced items could not be used on this PC. Update Peeper on all your devices."
         }
         Key::SyncRecoveryTitle => "Your recovery code",
         Key::SyncRecoveryHint => {

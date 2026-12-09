@@ -2058,10 +2058,7 @@ mod tests {
         });
         state
             .sync
-            .finished(Ok(crate::sync_flow::SyncReport::Synced {
-                pulled: 0,
-                pushed: 0,
-            }));
+            .finished(Ok(crate::sync_flow::SyncReport::default()));
         let painted = paint_section(&state, SettingsSection::Accounts);
         let _ = text_rect(&painted, &i18n::sync_signed_in_as("a@b.c"));
         let _ = text_rect(&painted, i18n::t(Key::SyncPreviewTitle));

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Cameras and settings now sync between your PCs** (ADR-0063, Windows only for now). When you sign in to the same Peeper account on two PCs, your cameras and your preferences follow you, end to end encrypted. Cameras sync with their name, provider, preset, group and address (host, ports, user name, stream paths). Preferences are language, theme, accent, list mode, preset view mode, notification settings with the Do-not-disturb schedule, and the detection frame rate, motion sensitivity, notify and highlight border. **Camera passwords never sync**: a camera that arrives on a new PC asks for its password there, and a camera whose host, ports or user name changed on another PC forgets its stored password and asks again. Bridge accounts, tokens, keys and this PC's own setup stay local too. A round runs every 5 minutes and about 10 seconds after an edit; the newest edit wins. **Settings > Accounts & bridges > Peeper account** shows **Syncing…**, **Up to date** with "Last synced", **Offline. Peeper will try again by itself.** and **Sync failed** with **Try again**. It also shows a hint when edits on two devices clashed and a red notice when synced items could not be used on this PC. The "keys only" state is gone. Android and iOS do not sync yet. See `docs/user-guide.md` and `docs/sync-setup.md`.
+
+### Fixed
+- A second Peeper profile on the same PC (a different `CAMDECK_HOME`) no longer opens signed in to the first profile's sync account. Each data folder now keeps its own sign-in and sync keys. After the upgrade, the default data folder keeps the existing sign-in; other profiles start signed out.
+
 ## [0.5.30] - 2026-12-09
 
 ### Added

@@ -10,6 +10,8 @@ pub mod directory;
 pub mod http;
 pub mod loopback;
 pub mod pkce;
+pub mod profile;
+pub mod records;
 pub mod service;
 pub mod session;
 #[allow(unsafe_code)]
@@ -18,5 +20,7 @@ pub mod wire;
 
 #[cfg(test)]
 pub(crate) mod mock;
+#[cfg(test)]
+mod mock_records;
 
 pub use winhttp::WinHttpApi;

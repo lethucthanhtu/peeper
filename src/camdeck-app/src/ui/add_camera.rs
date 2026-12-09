@@ -432,14 +432,28 @@ fn start_scan(ctx: &egui::Context, dialogs: &DialogContext<'_>, mem: &mut AddCam
     drop(task);
 }
 
+/// The device the Test button probes. `locked` (the camera asks for a new password) keeps
+/// the stored password out of the probe, so it is never sent to a changed host.
+fn test_device(
+    uuid: &str,
+    spec: DeviceSpec,
+    store: Arc<dyn SecretStore>,
+    locked: bool,
+) -> Result<LanDevice, camdeck_core::error::Error> {
+    let device = LanDevice::new(uuid, spec, store)?;
+    device.set_needs_secret(locked);
+    Ok(device)
+}
+
 /// Probes the camera of the form. For a new camera the secret goes into a temporary
 /// credential that is deleted when the probe ends; for an existing camera the stored secret
-/// is used and nothing is written.
+/// is used (unless `locked`) and nothing is written.
 fn start_test(
     ctx: &egui::Context,
     dialogs: &DialogContext<'_>,
     form: &CameraForm,
     existing: Option<&DeviceId>,
+    locked: bool,
 ) -> Result<Slot<TestState>, FormError> {
     let cfg = build_config(form, DeviceId::lan("test"), false)?;
     let (uuid, temporary) = match existing {
@@ -465,7 +479,7 @@ fn start_test(
     let out = slot.clone();
     let ctx = ctx.clone();
     let task = dialogs.runtime_handle.spawn(async move {
-        let result = match LanDevice::new(&uuid, spec, store.clone()) {
+        let result = match test_device(&uuid, spec, store.clone(), locked) {
             Ok(device) => device
                 .probe()
                 .await
@@ -522,6 +536,9 @@ pub struct AddCameraState {
     show_secret: bool,
     /// The camera being edited; `None` adds a new one.
     editing: Option<DeviceId>,
+    /// The edited camera asks for a new password. Read from the state every frame, so a
+    /// change synced while the dialog is open locks the Test probe too.
+    editing_locked: bool,
     /// Buffer of the "new password" field in the collapsed password section.
     new_secret: String,
     confirm_delete: Option<DeviceId>,
@@ -571,10 +588,20 @@ fn reset_form(mem: &mut AddCameraState) {
     mem.show_secret = false;
     mem.selected_scan = None;
     mem.editing = None;
+    mem.editing_locked = false;
     mem.new_secret.clear();
     mem.confirm_delete = None;
     mem.status = None;
     mem.test = Slot::default();
+}
+
+/// Takes the "asks for a new password" flag of the edited camera from the state.
+fn refresh_lock(state: &AppState, mem: &mut AddCameraState) {
+    mem.editing_locked = mem
+        .editing
+        .as_ref()
+        .and_then(|id| state.camera(id))
+        .is_some_and(|c| c.needs_secret);
 }
 
 fn begin_edit(mem: &mut AddCameraState, cam: &CameraView) {
@@ -582,6 +609,7 @@ fn begin_edit(mem: &mut AddCameraState, cam: &CameraView) {
     mem.form = CameraForm::from_view(cam);
     mem.prev_preset.clone_from(&mem.form.preset);
     mem.editing = Some(cam.id.clone());
+    mem.editing_locked = cam.needs_secret;
     mem.focus_first = true;
 }
 
@@ -627,6 +655,7 @@ pub fn show_body(
     {
         reset_form(mem);
     }
+    refresh_lock(state, mem);
 
     if mem.editing.is_none() {
         stepper_bar(ui, mem);
@@ -677,6 +706,7 @@ pub fn show_footer(
     mem: &mut AddCameraState,
     mut body: AddCameraBody,
 ) -> Vec<Msg> {
+    refresh_lock(state, mem);
     if let Some(s) = &mem.status {
         ui.label(
             RichText::new(&s.text)
@@ -835,7 +865,13 @@ fn advance_from_choose(
 }
 
 fn trigger_test(ctx: &egui::Context, dialogs: &DialogContext<'_>, mem: &mut AddCameraState) {
-    match start_test(ctx, dialogs, &mem.form, mem.editing.as_ref()) {
+    match start_test(
+        ctx,
+        dialogs,
+        &mem.form,
+        mem.editing.as_ref(),
+        mem.editing_locked,
+    ) {
         Ok(slot) => {
             mem.test = slot;
             mem.status = None;
@@ -2023,6 +2059,59 @@ mod tests {
             sub_path: None,
             needs_secret: true,
         }
+    }
+
+    /// A secret store that counts reads.
+    #[derive(Default)]
+    struct CountingStore {
+        inner: InMemorySecretStore,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SecretStore for CountingStore {
+        fn get(&self, r: &CredentialRef) -> Result<SecretString, SecretError> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.get(r)
+        }
+        fn set(&self, r: &CredentialRef, s: &SecretString) -> Result<(), SecretError> {
+            self.inner.set(r, s)
+        }
+        fn delete(&self, r: &CredentialRef) -> Result<(), SecretError> {
+            self.inner.delete(r)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_test_probe_does_not_read_the_stored_password_while_a_new_one_is_asked_for() {
+        use std::sync::atomic::Ordering;
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let store = Arc::new(CountingStore::default());
+        store
+            .set(&CredentialRef::lan("6f1c"), &SecretString::from(FAKE))
+            .expect("set");
+        let mut f = form("");
+        f.host = server.address().ip().to_string();
+        f.onvif_port = server.address().port().to_string();
+        let spec = spec_of(&build_config(&f, DeviceId::lan("test"), false).expect("valid"));
+
+        let locked = test_device("6f1c", spec.clone(), store.clone(), true).expect("device");
+        let _ = locked.probe().await;
+        assert_eq!(
+            store.reads.load(Ordering::SeqCst),
+            0,
+            "the stored password was read"
+        );
+
+        // The same probe without the lock does read it, so the check above means something.
+        let open = test_device("6f1c", spec, store.clone(), false).expect("device");
+        let _ = open.probe().await;
+        assert!(store.reads.load(Ordering::SeqCst) > 0);
     }
 
     fn config_of(msg: Msg) -> CameraConfig {

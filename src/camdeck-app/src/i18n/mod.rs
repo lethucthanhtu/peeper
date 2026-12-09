@@ -1308,7 +1308,7 @@ define_keys! {
     SyncStatusSigningIn,
     SyncStatusSyncing,
     SyncStatusUpToDate,
-    SyncStatusKeysOnly,
+    SyncStatusOffline,
     SyncStatusFailed,
     SyncSignedInAs,
     SyncErrorBadCredentials,
@@ -1322,6 +1322,13 @@ define_keys! {
     SyncStatusNeedsKey,
     SyncErrorBadRecoveryCode,
     SyncErrorLastDevice,
+    SyncErrorStorageFull,
+    SyncErrorRefused,
+    SyncErrorClock,
+    SyncErrorDisk,
+    SyncLastSynced,
+    SyncConflictNotice,
+    SyncSkippedNotice,
     SyncRecoveryTitle,
     SyncRecoveryHint,
     SyncRecoveryCopy,
@@ -2950,6 +2957,21 @@ pub fn sync_preview_counts(cameras: usize, accounts: usize, preferences: usize) 
         .replace("{cameras}", &cameras.to_string())
         .replace("{accounts}", &accounts.to_string())
         .replace("{preferences}", &preferences.to_string())
+}
+
+/// "Last synced {time}", with `time` already relative ("5 minutes ago").
+pub fn sync_last_synced(time: &str) -> String {
+    fmt1(current(), Key::SyncLastSynced, "{time}", time)
+}
+
+/// How many edits made on two devices at once were settled by keeping the newest.
+pub fn sync_conflict_notice(n: usize) -> String {
+    fmt1(current(), Key::SyncConflictNotice, "{n}", &n.to_string())
+}
+
+/// How many synced items this PC could not read or send.
+pub fn sync_skipped_notice(n: usize) -> String {
+    fmt1(current(), Key::SyncSkippedNotice, "{n}", &n.to_string())
 }
 
 pub fn sync_indicator_tip(status: &str) -> String {

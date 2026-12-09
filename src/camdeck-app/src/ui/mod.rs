@@ -15,6 +15,7 @@ pub mod detection_area;
 pub mod device_sheet;
 pub mod folder_picker;
 pub mod fullscreen;
+mod google_button;
 pub mod grid;
 pub mod icons;
 pub mod import;

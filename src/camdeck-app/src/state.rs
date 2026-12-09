@@ -590,6 +590,12 @@ pub enum Msg {
     SyncNow,
     /// A sync finished.
     SyncFinished(Result<SyncReport, SyncError>),
+    /// Phase one of a record round answered (ADR-0063).
+    SyncPulled(Result<crate::record_sync::apply::Pulled, SyncError>),
+    /// The sync timer ticked ([`crate::record_sync::schedule::TICK_SECS`]).
+    SyncTick,
+    /// A synced field changed here: send it soon.
+    SyncSoon,
     /// The key step finished (ADR-0051): ready, a new recovery code to show once, or a code to
     /// approve on another device.
     SyncKeysReady(Result<KeyOutcome, SyncError>),
@@ -974,8 +980,10 @@ pub enum Effect {
     SyncCancelSignIn,
     /// Makes the account key usable on this PC; answers with [`Msg::SyncKeysReady`].
     SyncKeys(Account),
-    /// Syncs the account; answers with [`Msg::SyncFinished`].
+    /// Phase one of a record round; answers with [`Msg::SyncPulled`].
     SyncRun(Account),
+    /// Phase two with the config as it is now; answers with [`Msg::SyncFinished`].
+    SyncPushRecords,
     /// Fetches the device list; answers with [`Msg::SyncKeyView`].
     SyncKeyView(Account),
     /// Runs a key action; answers with [`Msg::SyncKeyDone`].
@@ -988,6 +996,9 @@ pub enum Effect {
     /// Deletes this PC's sync keys, device id and device secret without an account. Sends no
     /// request, so it also runs while cloud sync is turned off.
     SyncForgetLocal,
+    /// Deletes a LAN camera's stored password before anything after it runs (a pulled new
+    /// address: the old password must not reach the new target).
+    ForgetLanSecret(DeviceId),
     SaveConfig,
     SaveLayout,
     WriteImportDone(ImportDone),
@@ -1264,6 +1275,8 @@ pub struct AppState {
     pub update: UpdateStatus,
     /// Sign-in and sync (ADR-0061).
     pub sync: SyncFlow,
+    /// When the next record round runs by itself.
+    pub sync_auto: crate::record_sync::schedule::AutoSync,
     /// How many AI agents are connected through `peeper-mcp` right now (ADR-0038). The app sets it each frame.
     pub mcp_agents: usize,
     /// How the HTTP helper is doing, for the connect panel. The app sets it each frame.
@@ -1423,6 +1436,7 @@ impl AppState {
             names: Default::default(),
             update: UpdateStatus::Idle,
             sync: SyncFlow::default(),
+            sync_auto: Default::default(),
             mcp_agents: 0,
             mcp_http_status: crate::mcp_http::HttpStatus::Off,
             mcp_http_epoch: 0,
@@ -3056,8 +3070,14 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             sync_next(&state.sync, next)
         }
         Msg::SyncFinished(result) => {
-            state.sync.finished(result);
+            crate::record_sync::apply::round_finished(state, result);
             refresh_key_view(&state.sync)
+        }
+        Msg::SyncPulled(result) => crate::record_sync::apply::pulled(state, result),
+        Msg::SyncTick => crate::record_sync::apply::tick(state).into_iter().collect(),
+        Msg::SyncSoon => {
+            state.sync_auto.soon();
+            Vec::new()
         }
         Msg::SyncKeysReady(result) => match state.sync.keys_ready(result) {
             Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
@@ -3105,6 +3125,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 };
             }
             state.sync.sign_out();
+            state.sync_auto.stop();
             vec![Effect::SyncSignOut { forget_data }]
         }
         Msg::CheckForUpdates => {
@@ -5291,7 +5312,7 @@ mod tests {
             fx.as_slice(),
             [Effect::SyncRun(_), Effect::SyncKeyView(_)]
         ));
-        let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::KeysOnly)));
+        let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
         assert!(
             matches!(fx.as_slice(), [Effect::SyncKeyView(_)]),
             "the device list is refreshed after each sync"
@@ -5342,7 +5363,7 @@ mod tests {
             ),
             "signed out, forget only cleans up this PC"
         );
-        update(&mut st, Msg::SyncFinished(Ok(SyncReport::KeysOnly)));
+        update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
         assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SignedOut);
         assert!(update(&mut st, Msg::SyncNow).is_empty());
     }
