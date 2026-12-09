@@ -14,6 +14,7 @@ use super::icons::{self, Icon};
 use super::theme::{self, radius, size, space, text};
 use super::titlebar;
 use crate::i18n;
+use crate::popup_a11y;
 use crate::popup_os::{Handoff, PopupOs, SystemPopupOs, focus_handoff};
 use crate::state::Msg;
 
@@ -221,6 +222,12 @@ struct ActivePopup {
 /// Frames during which [`PopupManager::end_frame`] asks for a repaint to find a new popup window.
 const ADOPT_REPAINT_FRAMES: u8 = 10;
 
+/// The egui viewport id of the popup `kind`; every popup window is opened under it, and its
+/// screen-reader layer (`popup_a11y`) is keyed by it.
+fn popup_viewport_id(kind: &str) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("camdeck.popup.vp", kind))
+}
+
 /// Owns floating popup window state, per-dialog-kind position/size memory, modality scrim state,
 /// and runtime fallback to embedded windows. Lives inside [`super::UiState`].
 #[derive(Debug, Default)]
@@ -326,6 +333,7 @@ impl PopupManager {
             .collect();
         for kind in closed_kinds {
             if let Some(entry) = self.active.remove(&kind) {
+                popup_a11y::detach(ctx, popup_viewport_id(&kind));
                 self.queue_save_if_changed(kind, entry.live, entry.last_committed);
                 // The caller stopped drawing it (a message closed the dialog): same handoff.
                 self.closed_this_frame = true;
@@ -349,6 +357,7 @@ impl PopupManager {
         if self.adopt_new_popups(os) {
             ctx.request_repaint();
         }
+        self.sync_a11y(ctx);
         return_focus_from_closed_overlays(ctx);
 
         self.scrim_dismissed = false;
@@ -361,6 +370,16 @@ impl PopupManager {
             .drain(..)
             .map(|(k, r)| Msg::RememberPopupRect(k, r))
             .collect()
+    }
+
+    /// Gives every adopted popup window its screen-reader layer (one code path for all popups,
+    /// ADR-0065); cheap when nothing changed, so it runs every frame.
+    fn sync_a11y(&self, ctx: &egui::Context) {
+        for (kind, entry) in &self.active {
+            if let (true, Some(hwnd)) = (entry.adopted, entry.hwnd) {
+                popup_a11y::sync(ctx, popup_viewport_id(kind), hwnd, &entry.title);
+            }
+        }
     }
 
     /// Makes every open popup whose OS window has appeared an owned window of the main window
@@ -892,7 +911,7 @@ pub fn show_window<S, B, F>(
 ) -> ModalOutcome<F> {
     let use_native = uses_native_window(ctx, popups, &spec);
     if use_native {
-        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
+        let viewport_id = popup_viewport_id(spec.kind);
         let parent_outer = ctx.input(|i| i.viewport().outer_rect);
         let (initial_pos, initial_size) = popups.ensure_active(
             spec.kind,
@@ -1210,7 +1229,7 @@ pub fn show_anchored_panel<S, H>(
 ) -> bool {
     let use_native = !ctx.embed_viewports() && !popups.embed_fallback;
     if use_native {
-        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
+        let viewport_id = popup_viewport_id(spec.kind);
         let parent_outer = ctx.input(|i| i.viewport().outer_rect);
         let default_size = egui::vec2(spec.preferred_width, spec.default_height);
         let min_size = egui::vec2(320.0, 280.0);
@@ -1403,7 +1422,7 @@ pub fn show_hearth_panel<S, H>(
 ) -> PanelEvent {
     let use_native = popups.uses_native_viewport(ctx);
     if use_native {
-        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
+        let viewport_id = popup_viewport_id(spec.kind);
         let parent_outer = ctx.input(|i| i.viewport().outer_rect);
         let default_size = egui::vec2(spec.preferred_width, spec.default_height);
         let min_size = egui::vec2(340.0, 280.0);
@@ -1664,7 +1683,7 @@ pub fn show_lightbox_viewport<S>(
     body: impl FnOnce(&mut egui::Ui, &mut S, bool) -> bool,
 ) -> bool {
     if popups.uses_native_viewport(ctx) {
-        let viewport_id = egui::ViewportId::from_hash_of(("camdeck.popup.vp", spec.kind));
+        let viewport_id = popup_viewport_id(spec.kind);
         let arriving = !popups.active.contains_key(spec.kind);
         let parent_outer = ctx.input(|i| i.viewport().outer_rect);
         let (initial_pos, initial_size) = popups.ensure_active(
@@ -1766,6 +1785,10 @@ fn show_embedded_lightbox<S>(
 #[cfg(test)]
 #[path = "modal_owner_tests.rs"]
 mod owner_tests;
+
+#[cfg(test)]
+#[path = "modal_a11y_tests.rs"]
+mod a11y_tests;
 
 #[cfg(test)]
 mod tests {

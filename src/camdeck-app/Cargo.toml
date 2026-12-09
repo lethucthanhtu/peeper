@@ -99,6 +99,10 @@ windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(windows)'.dependencies]
+# The UI Automation layer of popup windows (src/popup_a11y/win.rs); already in the lock file via eframe.
+accesskit_windows = "0.35.2"
+
 [build-dependencies]
 embed-resource = "3"
 

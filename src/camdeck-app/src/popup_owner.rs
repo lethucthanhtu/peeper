@@ -13,7 +13,11 @@
 //! style helpers are plain functions and are tested without a window.
 
 #[cfg(windows)]
+use crate::popup_a11y;
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+#[cfg(windows)]
+use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 #[cfg(windows)]
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 #[cfg(windows)]
@@ -21,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GWLP_HWNDPARENT, GetWindow,
     GetWindowLongPtrW, GetWindowTextW, HWND_TOP, IsWindow, IsWindowVisible, STYLESTRUCT,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
-    SetWindowPos, WM_NCDESTROY, WM_STYLECHANGING,
+    SetWindowPos, WM_GETOBJECT, WM_KILLFOCUS, WM_NCDESTROY, WM_SETFOCUS, WM_STYLECHANGING,
 };
 
 /// `WS_EX_APPWINDOW`: forces a top-level window onto the taskbar and into Alt+Tab.
@@ -58,8 +62,22 @@ pub fn listed_in_alt_tab(ex: u32, has_owner: bool) -> bool {
 const SUBCLASS_ID: usize = 0xCA3D_0002;
 
 #[cfg(windows)]
-fn hwnd_of(raw: isize) -> HWND {
+pub(crate) fn hwnd_of(raw: isize) -> HWND {
     HWND(raw as *mut core::ffi::c_void)
+}
+
+/// Whether `raw` is the handle of a live window.
+#[cfg(windows)]
+pub(crate) fn is_live_window(raw: isize) -> bool {
+    // SAFETY: `IsWindow` only reads the handle and tolerates a stale or invalid one.
+    raw != 0 && unsafe { IsWindow(Some(hwnd_of(raw))) }.as_bool()
+}
+
+/// Whether `raw` is the active window of the calling thread.
+#[cfg(windows)]
+pub(crate) fn is_active_window(raw: isize) -> bool {
+    // SAFETY: `GetActiveWindow` takes no arguments and only reads the thread's input state.
+    unsafe { GetActiveWindow() }.0 as isize == raw
 }
 
 /// What [`find_popup_hwnd`] looks for and what it has found so far.
@@ -143,7 +161,20 @@ unsafe extern "system" fn subclass_proc(
             let styles = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
             styles.styleNew = without_appwindow(styles.styleNew);
         }
+        // The popup's screen-reader layer (`popup_a11y`) answers UI Automation; windows without a
+        // layer fall through to the default handling.
+        WM_GETOBJECT => {
+            if let Some(answer) =
+                popup_a11y::win::handle_wm_getobject(hwnd.0 as isize, wparam, lparam)
+            {
+                return answer;
+            }
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            popup_a11y::win::focus_changed(hwnd.0 as isize, msg == WM_SETFOCUS)
+        }
         WM_NCDESTROY => {
+            popup_a11y::win::forget(hwnd.0 as isize);
             // SAFETY: removes the subclass installed by `adopt` with the same proc and id.
             let _ = unsafe { RemoveWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID) };
         }
