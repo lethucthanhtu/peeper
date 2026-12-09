@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The three tabs: cameras, notifications (with an unread badge that also has a spoken label) and
-/// settings. When the engine never started, the tabs are replaced by the startup error.
+/// settings. When the engine never started, the tabs are replaced by the startup error and Try again.
 struct RootTabView: View {
     @EnvironmentObject private var store: EngineStore
 
@@ -14,6 +14,9 @@ struct RootTabView: View {
                 Text(message)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Hearth.text)
+                Button(L10n.text("action.retry")) { store.retryStart() }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("startup.retry")
             }
             .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

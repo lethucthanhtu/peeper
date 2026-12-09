@@ -20,7 +20,7 @@ const MIN_W: f32 = 540.0;
 /// The default Settings dialog: `default_size(720.0, 540.0)` in `ui::dialog`.
 const DEFAULT_W: f32 = 720.0;
 /// Tall enough that the scroll area never clips vertically: only the width is under test.
-const TALL: f32 = 3200.0;
+const TALL: f32 = 3600.0;
 /// The inner margin of a settings card, see [`theme::settings_group`].
 const CARD_MARGIN: f32 = 14.0;
 /// Rounding slack for text measured in float pixels.

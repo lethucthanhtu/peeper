@@ -16,12 +16,14 @@ use camdeck_core::ids::DeviceId;
 use eframe::egui::{self, Sense, Stroke};
 
 use super::icons::{self, Icon};
-use super::shell::hover_fade;
+use super::motion;
 use super::theme::{self, radius, space, text};
 use super::tile::TileState;
 use crate::state::{AppState, ThumbPixels, ThumbState};
 
-/// How often a card checks for a newer still picture.
+/// How often a card checks for a newer still picture. This is a throttle on the work done when
+/// a card is drawn, not a repaint clock: nothing here asks the UI to wake up every `REFRESH`.
+/// A card shows a newer picture the next time something else repaints.
 pub const REFRESH: Duration = Duration::from_secs(3);
 /// The most still previews kept as textures; the least recently checked goes first.
 pub const MAX_PREVIEWS: usize = 64;
@@ -193,6 +195,12 @@ pub fn card(
     resp
 }
 
+/// The strength of a card's hover tint, 0 to 1: it eases over the shared [`motion::FADE`], or
+/// snaps when motion is reduced.
+fn hover_fade(ui: &egui::Ui, id: egui::Id, hovered: bool) -> f32 {
+    motion::animate_bool(ui.ctx(), id.with("camdeck.card.hover"), hovered)
+}
+
 /// Draws `c` into `rect`.
 pub fn paint_card(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, c: &Card<'_>) {
     let pal = theme::palette();
@@ -301,5 +309,38 @@ mod tests {
     #[test]
     fn a_card_is_a_16_by_9_preview_over_its_caption() {
         assert_eq!(card_height(160.0), 90.0 + CAPTION_H);
+    }
+
+    /// The hover fade of one card after `frames` frames of hover, 0.05 s apart, from t = 1.
+    fn hover_after(ctx: &egui::Context, hovered: bool, frames: u32) -> f32 {
+        let id = egui::Id::unique("test.card");
+        let mut last = 0.0;
+        for n in 0..=frames {
+            let input = egui::RawInput {
+                time: Some(1.0 + 0.05 * f64::from(n)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                last = hover_fade(ui, id, hovered && n > 0);
+            });
+            out.textures_delta.clear();
+        }
+        last
+    }
+
+    #[test]
+    fn the_hover_tint_eases_in_over_the_shared_fade() {
+        let ctx = egui::Context::default();
+        let one = hover_after(&ctx, true, 1);
+        assert!(one > 0.0 && one < 1.0, "part-way after 0.05 s: {one}");
+        let done = hover_after(&egui::Context::default(), true, 4);
+        assert_eq!(done, 1.0, "full once {} s have passed", motion::FADE);
+    }
+
+    #[test]
+    fn the_hover_tint_snaps_when_motion_is_reduced() {
+        let ctx = egui::Context::default();
+        motion::set_from_config(&ctx, true);
+        assert_eq!(hover_after(&ctx, true, 1), 1.0, "no part-way tint");
     }
 }

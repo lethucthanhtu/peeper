@@ -1,0 +1,243 @@
+//! The story hub: per-camera trackers feeding one story engine, on the UI thread.
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use camdeck_core::ids::DeviceId;
+use camdeck_sitemap::{
+    CameraKey, Det, Hist, Story, StoryEngine, TrackEvent, TrackId, Tracker, View,
+};
+
+use super::hists::TrackHists;
+use super::tap::{self, Feed};
+use crate::state::AppState;
+
+/// Below this analysis rate a camera's tracks are not trusted (spec section 8.6: 2 fps).
+const MIN_INTERVAL: Duration = Duration::from_millis(500);
+/// How long a twin keeps feeding a camera after its last frame before the other twin may.
+const SOURCE_HOLD: Duration = Duration::from_secs(2);
+/// Weight of the newest interval in the smoothed analysis rate.
+const RATE_WEIGHT: f32 = 0.3;
+
+/// What the hub knows about one canonical camera.
+struct Cam {
+    /// The device whose frames feed it; its twin is ignored while this one is live.
+    source: DeviceId,
+    view: Option<View>,
+    tracker: Tracker,
+    /// The last appearance of each live track, handed to the engine when the track ends.
+    hists: TrackHists,
+    last: Instant,
+    /// Smoothed time between analysed frames.
+    interval: Duration,
+}
+
+impl Cam {
+    fn new(source: DeviceId, t: Instant) -> Self {
+        Cam {
+            source,
+            view: None,
+            tracker: Tracker::new(),
+            hists: TrackHists::default(),
+            last: t,
+            interval: Duration::ZERO,
+        }
+    }
+
+    fn degraded(&self) -> bool {
+        self.interval > MIN_INTERVAL
+    }
+}
+
+/// Per-camera trackers and the story engine. RAM only; nothing in it is logged or saved.
+pub struct Hub {
+    engine: StoryEngine,
+    cams: HashMap<CameraKey, Cam>,
+    stories: Vec<Story>,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        let mut engine = StoryEngine::new();
+        engine.appearance_mut().enabled = false;
+        Hub {
+            engine,
+            cams: HashMap::new(),
+            stories: Vec::new(),
+        }
+    }
+}
+
+/// Counts only: stories and tracks are not for logs.
+impl std::fmt::Debug for Hub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hub")
+            .field("cameras", &self.cams.len())
+            .field("stories", &self.stories.len())
+            .finish()
+    }
+}
+
+impl Hub {
+    /// One analysed frame of camera `id` at `t`. Ignored while `story_tracking` is off.
+    pub fn feed(&mut self, state: &AppState, id: &DeviceId, feed: Feed, t: Instant) {
+        if !self.follow_settings(state) {
+            return;
+        }
+        let appearance = state.settings.detection.story_appearance;
+        let key = key_of(state, id);
+        let cam = self
+            .cams
+            .entry(key.clone())
+            .or_insert_with(|| Cam::new(id.clone(), t));
+        if cam.source != *id {
+            if t.saturating_duration_since(cam.last) < SOURCE_HOLD {
+                return;
+            }
+            *cam = Cam::new(id.clone(), t);
+        }
+        let dt = t.saturating_duration_since(cam.last);
+        cam.interval = if cam.interval.is_zero() {
+            dt
+        } else {
+            cam.interval.mul_f32(1.0 - RATE_WEIGHT) + dt.mul_f32(RATE_WEIGHT)
+        };
+        cam.last = t;
+        let view = view_of(state, id);
+        if view != cam.view {
+            cam.view = view;
+            cam.tracker = Tracker::new();
+            cam.hists.clear();
+        }
+        let Some(view) = view.filter(|_| !cam.degraded()) else {
+            cam.hists.clear();
+            self.engine.pause_camera(&key);
+            self.stories = self.engine.tick(t);
+            return;
+        };
+        self.engine.resume_camera(&key);
+        let (dets, mut hists): (Vec<Det>, Vec<Option<Hist>>) =
+            feed.seen.into_iter().map(|s| (s.det, s.hist)).unzip();
+        if !appearance {
+            // Taken before the worker saw the setting change: not kept.
+            hists.clear();
+        }
+        let events = cam.tracker.update(&dets, t);
+        cam.hists.expire(t);
+        for &(i, track) in cam.tracker.assignments() {
+            if let Some(h) = hists.get_mut(i).and_then(Option::take) {
+                cam.hists.insert(track, h, t);
+            }
+        }
+        let vk = camdeck_sitemap::ViewKey { camera: key, view };
+        for ev in &events {
+            match ev {
+                TrackEvent::Started { id, .. } => {
+                    let h = cam.hists.get(id).cloned();
+                    self.engine.on_start(&vk, ev, h, t);
+                }
+                TrackEvent::Ended { id, .. } => {
+                    let h = cam.hists.remove(id);
+                    self.engine.on_end(&vk, ev, h, t);
+                }
+            }
+        }
+        // Tracks that died before they were confirmed end without an event.
+        let live: HashSet<TrackId> = cam.tracker.ids().collect();
+        cam.hists.retain_live(|id| live.contains(id));
+        self.stories = self.engine.tick(t);
+    }
+
+    /// Advance the stories to `t` without a new frame (overdue and expiry need time to pass).
+    pub fn tick(&mut self, t: Instant) {
+        for cam in self.cams.values_mut() {
+            cam.hists.expire(t);
+        }
+        self.stories = self.engine.tick(t);
+    }
+
+    /// The stories as of the last feed or tick.
+    pub fn stories(&self) -> &[Story] {
+        &self.stories
+    }
+
+    /// Whether camera `key` is analysed too slowly (under 2 fps) to be tracked.
+    pub fn degraded(&self, key: &CameraKey) -> bool {
+        self.cams.get(key).is_some_and(Cam::degraded)
+    }
+
+    /// Whether camera `key` is fed but its view is unknown (it was moved off a preset).
+    pub fn moved(&self, key: &CameraKey) -> bool {
+        self.cams.get(key).is_some_and(|c| c.view.is_none())
+    }
+
+    /// The story engine, for the site view.
+    pub(super) fn engine(&self) -> &StoryEngine {
+        &self.engine
+    }
+
+    /// Every camera fed so far.
+    pub(super) fn camera_keys(&self) -> impl Iterator<Item = &CameraKey> {
+        self.cams.keys()
+    }
+
+    /// Follow the story settings; call it on every UI poll so a change reaches the worker even
+    /// when no frame arrives. `story_tracking` off wipes everything the hub holds; the
+    /// `story_appearance` setting decides whether histograms are taken and kept. Returns whether
+    /// tracking is on.
+    pub fn follow_settings(&mut self, state: &AppState) -> bool {
+        let tracking = state.settings.detection.story_tracking;
+        let on = tracking && state.settings.detection.story_appearance;
+        tap::set_appearance(on);
+        if !tracking {
+            if !self.cams.is_empty() || !self.stories.is_empty() {
+                *self = Hub::default();
+            }
+            return false;
+        }
+        let store = self.engine.appearance_mut();
+        if store.enabled && !on {
+            store.clear();
+            for cam in self.cams.values_mut() {
+                cam.hists.clear();
+            }
+        }
+        store.enabled = on;
+        true
+    }
+
+    /// Histograms held across all cameras.
+    #[cfg(test)]
+    pub(super) fn held_hists(&self) -> usize {
+        self.cams.values().map(|c| c.hists.len()).sum()
+    }
+}
+
+/// The story key of camera `id`: its canonical device, shared with a linked twin (ADR-0060).
+pub(super) fn key_of(state: &AppState, id: &DeviceId) -> CameraKey {
+    CameraKey(state.area_group(id).0.as_str().to_owned())
+}
+
+/// The view camera `id` shows: its active preset, home when it never moved, `None` when it is
+/// moving or was moved somewhere unknown.
+pub(super) fn view_of(state: &AppState, id: &DeviceId) -> Option<View> {
+    let dv = state.detect_view(id);
+    if dv.travelling {
+        return None;
+    }
+    match state.active_preset.get(id) {
+        Some(p) => Some(View::Preset(preset_slot(p.as_str()))),
+        None => (dv.moves == 0).then_some(View::Home),
+    }
+}
+
+/// A preset's slot number: the number itself when the id is one, else a stable hash of it.
+fn preset_slot(id: &str) -> u8 {
+    id.parse::<u8>().unwrap_or_else(|_| {
+        id.bytes()
+            .fold(0x811c_9dc5u32, |h, b| {
+                (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+            })
+            .to_le_bytes()[0]
+    })
+}

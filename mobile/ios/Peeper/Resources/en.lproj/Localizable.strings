@@ -20,7 +20,7 @@
 
 /* Source filters */
 "filter.source.all" = "All";
-"filter.source.lan" = "LAN";
+"filter.source.lan" = "On network";
 "filter.source.ezviz" = "EZVIZ";
 "filter.source.imou" = "Imou";
 
@@ -91,8 +91,8 @@
 "add.mode.cloud" = "Cloud";
 "add.lan.name" = "Camera name";
 "add.lan.host" = "IP address or host name";
-"add.lan.rtspPort" = "RTSP port";
-"add.lan.onvifPort" = "ONVIF port";
+"add.lan.rtspPort" = "Video port (RTSP)";
+"add.lan.onvifPort" = "Control port (ONVIF)";
 "add.lan.username" = "User name";
 "add.lan.password" = "Password";
 "add.lan.mainPath" = "Main stream path";
@@ -107,7 +107,7 @@
 "add.discover.action" = "Find on network";
 "add.discover.searching" = "Searching the network…";
 "add.discover.empty" = "No cameras found on the network.";
-"add.discover.item" = "%@, ONVIF port %d";
+"add.discover.item" = "%@, port %d";
 "add.discover.unnamed" = "Unnamed camera";
 
 /* Cloud sign-in */
@@ -147,9 +147,8 @@
 "settings.title" = "Settings";
 "settings.accounts" = "Cloud accounts";
 "settings.accounts.empty" = "No account signed in.";
-"settings.accounts.row" = "%@ · %d cameras";
 "settings.accounts.remove" = "Remove account";
-"settings.accounts.remove.title" = "Remove this account?";
+"settings.accounts.remove.title" = "Remove %@?";
 "settings.accounts.remove.body" = "The account's cameras disappear from the list. Cameras on your network are not affected.";
 "settings.about" = "About";
 "settings.version" = "App version %@";
@@ -159,5 +158,36 @@
 "settings.sideload" = "Sideloaded build: the signature expires after 7 days with a free Apple ID. Alerts only arrive while the app is open.";
 "settings.decoding" = "Video decoding";
 "settings.decoding.label" = "Decoding";
-"settings.decoding.value" = "Hardware (system, VideoToolbox)";
+"settings.decoding.value" = "Hardware (system)";
 "settings.decoding.footer" = "iPhone and iPad choose the decoder for H.264 and H.265 video themselves through VideoToolbox, so there is no software option here.";
+
+/* Mobile UX (audit 2026-12, lane 5) */
+"action.openSettings" = "Open Settings";
+"action.save" = "Save";
+"localNetwork.denied" = "Peeper cannot reach cameras on your network. Turn on Local Network for Peeper in Settings.";
+"cameras.loading" = "Loading cameras…";
+"camera.more" = "More";
+"camera.fullscreen" = "Full screen";
+"camera.fullscreen.exit" = "Exit full screen";
+"camera.missing" = "Camera not found";
+"camera.missing.body" = "This camera was removed or is no longer in your list.";
+"camera.rename" = "Rename";
+"camera.rename.title" = "Rename camera";
+"camera.remove" = "Remove camera";
+"camera.remove.title" = "Remove %@?";
+"camera.remove.body" = "The camera disappears from your list. You can add it again later.";
+"missing.item" = "%@ · Not on mobile yet";
+"missing.playback" = "Playback";
+"missing.presets" = "Presets";
+"missing.talk" = "Two-way talk";
+"add.advanced" = "Advanced";
+"add.advanced.footer" = "Leave these empty unless your camera needs a special stream path.";
+"cloud.help" = "EZVIZ: the email or phone number and password of your EZVIZ app. Imou: the App ID and App Secret from the Imou developer site.";
+"notifications.foregroundOnly" = "Alerts arrive only while Peeper is open.";
+"settings.appearance" = "Appearance";
+"settings.appearance.system" = "System";
+"settings.appearance.light" = "Light";
+"settings.appearance.dark" = "Dark";
+"settings.language" = "Language";
+"settings.accounts.row.one" = "%@ · %d camera";
+"settings.accounts.row.other" = "%@ · %d cameras";

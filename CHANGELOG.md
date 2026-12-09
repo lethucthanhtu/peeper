@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A reason and a next step under Needs your attention.** The card now says whether you need to save a new recovery code, approve this PC on another device, or check for approval, and offers the button for it.
 - **Install a bridge** in an empty bridge list opens the bridge install guide.
 - **View update** card in **About Peeper** opens the one update dialog.
+- **Shortcut sheet.** Press `?` to see every keyboard shortcut in one sheet (action **Show shortcuts**).
+- **Single-key shortcuts switch** (Settings > Shortcuts, on by default). Shortcuts made of one letter never fire while a text field has the focus; turn the switch off to stop them everywhere.
+- **Reduce motion.** Peeper follows the Windows **Show animations** setting, or `reduce_motion = true` under `[ui]` in `config.toml`: fades and the tile spinner stop and the waiting bar stands still.
+- **Undo after removing a tile.** **Remove from grid** shows a **Camera removed** notice with **Undo** for 10 seconds. Notices with an action (Undo, Retry) now have a button for it and a close button.
+- **Empty grid help.** An empty tile opens **Assign camera** on click (double-click no longer goes fullscreen). With no cameras yet, the grid shows **Add camera** and three tips.
+- **Camera list.** A **Clear search** (x) button and `Esc` clear the search. Right-click or `Shift+F10` on a LAN camera offers **Rename**, **Edit camera…** and **Remove camera…**. A camera on no page says **Not in grid** in words, also to screen readers.
+- **Fullscreen corner buttons.** **Exit full screen** and, for a PTZ camera, **PTZ controls** stay in the top-right corner for 5 seconds after any input.
+- **Tray menu.** The tray now shows a status line, **Alerts: On/Off**, **Snapshot all** and **Open Settings**.
+- **FFmpeg help.** A tile that cannot find FFmpeg shows **How to fix**.
 
 ### Changed
 - **Settings tabs.** **Eco mode**, **Decoding**, **Decoding GPU** and **Sharper zoom** moved from **Advanced** to **Video and sound**, and **Mute live audio while talking** moved there too. **Data folder** moved to **Storage**. **Advanced** keeps **Log level** and now holds the AI assistants section. The **MCP** tab is gone.
@@ -31,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Notifications centre.** An empty list now says what to do: **Open settings** when no alarm has arrived, **Show all** when the filters hide everything. The camera filter reads **All cameras**, and each filter has a name for screen readers.
 - **Destructive confirmations** are solid red buttons. The note about reserved keys has an icon.
 - **Screen readers can read popup windows** (ADR-0065). Each popup now has its own accessibility tree, so Narrator and NVDA can read and focus the controls inside it.
+- The header **Defence** button is now **Alerts: On** / **Alerts: Off** at the foot of the camera list; its tooltip names the camera and mode it acts on.
+- **Small windows.** Below 900 points wide the camera list folds away once; the header summary, then **Eco** and **Refresh**, then **Fullscreen** move into a **More actions** menu as room runs out. Narrow tiles move their last hover buttons into **More actions** too.
+- **Keyboard and screen readers in the grid.** `Tab` reaches the grid and the arrow keys, `Home` and `End` move between tiles; each tile reads as "camera name, state".
+- Buttons have a hit area of at least 32 points; icons keep their size.
+- The tile resolution chip comes from the stream the tile plays, and a waiting tile shows a spinner.
 
 ### Fixed
 - The AI assistants section in Settings has one heading, not two.
@@ -38,6 +52,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A question you have not answered (agent control, sync Deny or Remove, gamepad reset, bridge sign-out) closes when you go to another Settings tab or reopen the dialog, so it never comes back by surprise. Approve or Check closes an open Deny question.
 - **Confirmations.** Esc answers **Cancel**, Cancel wins if both buttons are pressed at once, and the focus goes back to the button that asked.
 - **Export clip** warns when the folder is on drive C:, like the recordings folder does. Its text fields have names for screen readers.
+
+## [0.5.32] - 2026-12-09
+
+### Added
+- **Tracking story (preview builds only, behind the `story-preview` build feature).** A **Tracking story** rail button opens a small window that follows a person, vehicle or animal from one camera to the next: "Person left Gate", "Expected at Yard in 8–15 s", "Not seen at Yard in the usual time", and the likely places as words ("likely", "possible"), never percentages. A schematic camera graph shows which camera pairs are linked or still learning. Stories, tracks and appearance data stay in memory only, are cleared after 10 minutes and are never saved, synced, logged, sent to notifications or to AI agents (ADR-0064). Tracking is off until `story_tracking = true` is set under `[detection]` in the config file; turning it off clears everything it learned. The normal build is unchanged.
+
+### Changed
+- Android: improved mobile camera controls and screen states, including full screen, camera rename/removal confirmation, accessible labels, language selection, and clearer loading/error states. CI runs mobile smoke tests and retains their reports; iOS CI also retains simulator screenshots.
 
 ## [0.5.31] - 2026-12-09
 

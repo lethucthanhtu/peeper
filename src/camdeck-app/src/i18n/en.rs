@@ -912,8 +912,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Hides the window instead of quitting so detection, schedules and MCP keep running."
         }
         Key::TrayOpen => "Open Peeper",
-        Key::TrayPauseAlerts => "Pause all alerts",
-        Key::TrayResumeAlerts => "Resume all alerts",
         Key::TrayQuit => "Quit",
         Key::SettingsAutoUpdates => "Check for updates automatically",
         Key::SettingsAutoDownload => "Download updates in the background",
@@ -1576,5 +1574,82 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsSearchHint => "Search settings",
         Key::SettingsSearchResults => "Search results",
         Key::SettingsSearchNone => "No setting matches your search.",
+        // --- lane mapp0a ---
+        Key::StoryTitle => "Tracking story",
+        Key::StoryEmpty => "No one is being followed right now.",
+        Key::StoryRamNote => "Kept in memory only and cleared after 10 minutes.",
+        Key::StoryPerson => "Person",
+        Key::StoryVehicle => "Vehicle",
+        Key::StoryAnimal => "Animal",
+        Key::StoryLeft => "{what} left {camera}",
+        Key::StoryLearning => "Learning ({k} of {n} walk-throughs)",
+        Key::StoryExpectedAt => "Expected at {camera} in {lo}–{hi} s",
+        Key::StoryExpected => "Expected in {lo}–{hi} s",
+        Key::StoryOverdueAt => "Not seen at {camera} in the usual time",
+        Key::StoryOverdue => "Not seen again in the usual time",
+        Key::StoryArrivedAt => "Seen again at {camera}",
+        Key::StoryArrived => "Seen again",
+        Key::StoryMoved => "{camera} moved, waiting to re-locate",
+        Key::StorySlow => "{camera} sends too few frames to follow people",
+        Key::StoryAtCamera => "At {camera}",
+        Key::StoryBlindSpot => "In a blind spot",
+        Key::StoryBetween => "Between {a} and {b}",
+        Key::StoryLeftSite => "May have left the site",
+        Key::StoryIndoors => "May have gone indoors",
+        Key::StoryStill => "May be standing still out of view",
+        Key::StoryLikely => "likely",
+        Key::StoryPossible => "possible",
+        Key::StoryCameras => "Cameras",
+        Key::StoryNotLinked => "not linked yet",
+        Key::StoryLinked => "linked",
+        Key::StoryLinkA11y => "{a} and {b}: {state}",
+        // --- lane 1 ---
+        // lane 1: shell
+        Key::ShellSearchClear => "Clear search",
+        Key::ShellAlertsOn => "Alerts: On",
+        Key::ShellAlertsOff => "Alerts: Off",
+        Key::ShellAlertsTip => "Alerts for {camera}. Mode: {mode}. Click to switch to {next}.",
+        Key::ShellRowRename => "Rename",
+        Key::ShellRowEdit => "Edit camera…",
+        Key::ShellRowRemove => "Remove camera…",
+        Key::ShellRenameLabel => "New name for {camera}",
+        Key::ShellRemoveAsk => "Remove \"{name}\" from Peeper?",
+        Key::ShellRemoveConfirm => "Remove",
+        Key::ShellHeaderMore => "More actions",
+        // lane 1: grid
+        Key::GridSlotEmpty => "Empty slot",
+        Key::GridCameraRemoved => "Camera removed",
+        Key::GridUndo => "Undo",
+        Key::EmptyTip1Title => "Add a camera",
+        Key::EmptyTip1Detail => "Scan the network or type its address.",
+        Key::EmptyTip2Title => "Arrange the grid",
+        Key::EmptyTip2Detail => "Pick 1, 4, 9 or 16 tiles and assign cameras to them.",
+        Key::EmptyTip3Title => "Go fullscreen",
+        Key::EmptyTip3Detail => "Double-click a tile to fill the window.",
+        // lane 1: tile
+        Key::TileMoreActions => "More actions",
+        Key::TileHowToFix => "How to fix",
+        // lane 1: keys
+        Key::ActShowShortcuts => "Show keyboard shortcuts",
+        Key::ShortcutSheetTitle => "Keyboard shortcuts",
+        Key::ShortcutSheetClose => "Close",
+        Key::ShortcutSheetHint => "Press ? to open this list and Esc to close it.",
+        Key::ShortcutSheetSingleOff => {
+            "Single-key shortcuts are off, so the keys listed without Ctrl or Alt do nothing. Turn them on in Settings, Shortcuts."
+        }
+        Key::ShortcutSingleKeys => "Single-key shortcuts",
+        Key::ShortcutSingleKeysHint => {
+            "Letters, digits and punctuation that act without Ctrl or Alt. Off, only shortcuts with Ctrl or Alt, the arrows, Space and the ? help sheet work. They never act while you type."
+        }
+        Key::TrayAlertsOn => "Alerts: On",
+        Key::TrayAlertsOff => "Alerts: Off",
+        Key::TraySnapshotAll => "Snapshot all cameras",
+        Key::TraySnapshotsSaved => "{saved} of {total} snapshots saved",
+        Key::TrayOpenSettings => "Open settings",
+        Key::TrayStatusNone => "No cameras",
+        Key::TrayStatusOne => "1 camera, {live} live",
+        Key::TrayStatusMany => "{n} cameras, {live} live",
+        // lane 1: motion
+        Key::FsPtz => "PTZ controls",
     }
 }

@@ -882,8 +882,6 @@ define_keys! {
     SettingsCloseToTray,
     SettingsCloseToTrayHint,
     TrayOpen,
-    TrayPauseAlerts,
-    TrayResumeAlerts,
     TrayQuit,
     SettingsAutoUpdates,
     SettingsAutoDownload,
@@ -1405,6 +1403,79 @@ define_keys! {
     SettingsSearchHint,
     SettingsSearchResults,
     SettingsSearchNone,
+    // --- lane mapp0a ---
+    StoryTitle,
+    StoryEmpty,
+    StoryRamNote,
+    StoryPerson,
+    StoryVehicle,
+    StoryAnimal,
+    StoryLeft,
+    StoryLearning,
+    StoryExpectedAt,
+    StoryExpected,
+    StoryOverdueAt,
+    StoryOverdue,
+    StoryArrivedAt,
+    StoryArrived,
+    StoryMoved,
+    StorySlow,
+    StoryAtCamera,
+    StoryBlindSpot,
+    StoryBetween,
+    StoryLeftSite,
+    StoryIndoors,
+    StoryStill,
+    StoryLikely,
+    StoryPossible,
+    StoryCameras,
+    StoryNotLinked,
+    StoryLinked,
+    StoryLinkA11y,
+    // --- lane 1 ---
+    // lane 1: shell
+    ShellSearchClear,
+    ShellAlertsOn,
+    ShellAlertsOff,
+    ShellAlertsTip,
+    ShellRowRename,
+    ShellRowEdit,
+    ShellRowRemove,
+    ShellRenameLabel,
+    ShellRemoveAsk,
+    ShellRemoveConfirm,
+    ShellHeaderMore,
+    // lane 1: grid
+    GridSlotEmpty,
+    GridCameraRemoved,
+    GridUndo,
+    EmptyTip1Title,
+    EmptyTip1Detail,
+    EmptyTip2Title,
+    EmptyTip2Detail,
+    EmptyTip3Title,
+    EmptyTip3Detail,
+    // lane 1: tile
+    TileMoreActions,
+    TileHowToFix,
+    // lane 1: keys
+    ActShowShortcuts,
+    ShortcutSheetTitle,
+    ShortcutSheetClose,
+    ShortcutSheetHint,
+    ShortcutSheetSingleOff,
+    ShortcutSingleKeys,
+    ShortcutSingleKeysHint,
+    TrayAlertsOn,
+    TrayAlertsOff,
+    TraySnapshotAll,
+    TraySnapshotsSaved,
+    TrayOpenSettings,
+    TrayStatusNone,
+    TrayStatusOne,
+    TrayStatusMany,
+    // lane 1: motion
+    FsPtz,
 }
 
 /// Looks up `key` in a specific language.
@@ -3686,6 +3757,113 @@ pub fn shortcut_conflict_hint(action: &str, key: &str, last_key: bool) -> String
         )
     }
 }
+
+// --- lane 1 ---
+// lane 1: shell (helpers)
+pub fn shell_search_clear() -> &'static str {
+    t(Key::ShellSearchClear)
+}
+
+pub fn shell_alerts_label(on: bool) -> &'static str {
+    t(if on {
+        Key::ShellAlertsOn
+    } else {
+        Key::ShellAlertsOff
+    })
+}
+
+pub fn shell_alerts_tip(camera: &str, mode: &str, next: &str) -> String {
+    fmt2(
+        current(),
+        Key::ShellAlertsTip,
+        "{camera}",
+        camera,
+        "{mode}",
+        mode,
+    )
+    .replace("{next}", next)
+}
+
+pub fn shell_rename_label(camera: &str) -> String {
+    fmt1(current(), Key::ShellRenameLabel, "{camera}", camera)
+}
+
+pub fn shell_remove_ask(name: &str) -> String {
+    fmt1(current(), Key::ShellRemoveAsk, "{name}", name)
+}
+
+// lane 1: grid (helpers)
+pub fn grid_slot_empty() -> &'static str {
+    t(Key::GridSlotEmpty)
+}
+
+/// "Empty slot 3": the accessible name of the empty tile in position `slot` (0-based).
+pub fn grid_slot_empty_n(slot: usize) -> String {
+    format!("{} {}", t(Key::GridSlotEmpty), slot + 1)
+}
+
+pub fn grid_camera_removed() -> &'static str {
+    t(Key::GridCameraRemoved)
+}
+
+pub fn grid_undo() -> &'static str {
+    t(Key::GridUndo)
+}
+
+pub fn empty_tip1_title() -> &'static str {
+    t(Key::EmptyTip1Title)
+}
+
+pub fn empty_tip1_detail() -> &'static str {
+    t(Key::EmptyTip1Detail)
+}
+
+pub fn empty_tip2_title() -> &'static str {
+    t(Key::EmptyTip2Title)
+}
+
+pub fn empty_tip2_detail() -> &'static str {
+    t(Key::EmptyTip2Detail)
+}
+
+pub fn empty_tip3_title() -> &'static str {
+    t(Key::EmptyTip3Title)
+}
+
+pub fn empty_tip3_detail() -> &'static str {
+    t(Key::EmptyTip3Detail)
+}
+
+// lane 1: tile (helpers)
+// lane 1: keys (helpers)
+/// "{saved} of {total} snapshots saved": the Windows toast after a tray "Snapshot all".
+pub fn tray_snapshots_saved(saved: usize, total: usize) -> String {
+    fmt2(
+        current(),
+        Key::TraySnapshotsSaved,
+        "{saved}",
+        &saved.to_string(),
+        "{total}",
+        &total.to_string(),
+    )
+}
+
+pub fn tray_status(total: usize, live: usize) -> String {
+    let live = live.to_string();
+    match total {
+        0 => t(Key::TrayStatusNone).to_owned(),
+        1 => fmt1(current(), Key::TrayStatusOne, "{live}", &live),
+        n => fmt2(
+            current(),
+            Key::TrayStatusMany,
+            "{n}",
+            &n.to_string(),
+            "{live}",
+            &live,
+        ),
+    }
+}
+// lane 1: motion (helpers)
 
 #[cfg(test)]
 mod tests {

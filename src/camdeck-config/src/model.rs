@@ -268,6 +268,15 @@ pub struct ShortcutsConfig {
         deserialize_with = "lenient_bindings"
     )]
     pub bindings: BTreeMap<String, Vec<String>>,
+    /// `true` turns the single-key shortcuts off (a letter or digit with no Ctrl or Alt): they
+    /// are on by default (owner D8, UX-35).
+    #[serde(skip_serializing_if = "is_false")]
+    pub single_keys_off: bool,
+}
+
+/// `serde` helper: leave a `false` flag out of the file.
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// A `shortcuts` value of the wrong type (a hand-edited file) means no overrides, not a config
@@ -324,7 +333,7 @@ fn lenient_pinned<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>
 impl ShortcutsConfig {
     /// No overrides: the table is left out of `config.toml`.
     pub fn is_empty(&self) -> bool {
-        self.bindings.is_empty() && self.pinned.is_none()
+        self.bindings.is_empty() && self.pinned.is_none() && !self.single_keys_off
     }
 }
 
@@ -356,6 +365,20 @@ pub struct DetectionConfig {
     /// Per-camera mode and classes: `device_id -> settings`. Absent means off.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub cameras: BTreeMap<String, CameraDetection>,
+    /// Follow people across cameras and learn the walking times between them (ADR-0064). Off
+    /// by default and set in the config file only for now; turning it off wipes every track,
+    /// zone, transit time and appearance histogram the story holds in RAM.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub story_tracking: bool,
+    /// Show the cross-camera tracking story as a live notification (ADR-0064, O4). Off by
+    /// default and without effect unless `story_tracking` is on; the story text is never
+    /// written to the alarm history either way.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub story_alerts: bool,
+    /// Let the tracking story break ties with a colour histogram of the person's box. The
+    /// histogram stays in RAM for at most 10 minutes (ADR-0064). Off by default.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub story_appearance: bool,
 }
 
 impl Default for DetectionConfig {
@@ -371,6 +394,9 @@ impl Default for DetectionConfig {
             highlight_border: true,
             notify: false,
             cameras: BTreeMap::new(),
+            story_tracking: false,
+            story_alerts: false,
+            story_appearance: false,
         }
     }
 }
@@ -662,6 +688,9 @@ pub struct UiConfig {
     pub list_mode: ListMode,
     /// How PTZ preset pickers show saved positions: thumbnail cards, compact list, or table.
     pub preset_view_mode: PresetViewMode,
+    /// Motion preference: `false` follows the Windows "Show animations" setting, `true` always
+    /// reduces motion (no fades or slides).
+    pub reduce_motion: bool,
 }
 
 fn default_rtsp_port() -> u16 {
@@ -1539,6 +1568,24 @@ pinned = [5, \"camera.mute\"]
         )
         .unwrap();
         assert_eq!(c.shortcuts.pinned, Some(vec!["camera.mute".to_string()]));
+    }
+
+    #[test]
+    fn single_key_shortcuts_are_on_by_default_and_the_off_switch_round_trips() {
+        let c: Config = toml::from_str("version = 1\n").unwrap();
+        assert!(!c.shortcuts.single_keys_off);
+
+        let mut c = Config::default();
+        c.shortcuts.single_keys_off = true;
+        assert!(!c.shortcuts.is_empty());
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("single_keys_off = true"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(back.shortcuts.single_keys_off, "{text}");
+
+        // Back on: the key and the table leave the file again.
+        c.shortcuts.single_keys_off = false;
+        assert!(!toml::to_string(&c).unwrap().contains("single_keys_off"));
     }
 
     #[test]

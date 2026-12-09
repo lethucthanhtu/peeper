@@ -24,7 +24,7 @@ use crate::i18n;
 use crate::mcp_confirm::McpGate;
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
-use crate::tray::{self, CloseAction, CloseRequest, MenuLabels, TrayIcon, TrayOutcome};
+use crate::tray::{self, CloseAction, CloseRequest, MenuLabels, TrayIcon};
 use crate::ui::{self, DialogContext, UiState, bridges, import};
 use crate::wiring::{Runtime, apply};
 
@@ -147,9 +147,7 @@ impl CamDeckApp {
 
     fn sync_tray_labels(&self) {
         if let Some(tray) = &self.tray {
-            tray.set_labels(MenuLabels::current(
-                self.state.settings.notifications.enabled,
-            ));
+            tray.set_labels(MenuLabels::for_state(&self.state));
         }
     }
 
@@ -370,13 +368,13 @@ impl CamDeckApp {
             Some(tray) => tray.commands().try_iter().collect(),
             None => return,
         };
+        let hidden = self.hidden_to_tray.load(Ordering::Acquire);
         let mut msgs = Vec::new();
         let mut quit = false;
         for cmd in cmds {
-            match tray::dispatch_command(&self.state, cmd) {
-                TrayOutcome::AppMsg(msg) => msgs.push(*msg),
-                TrayOutcome::Quit => quit = true,
-            }
+            let plan = tray::plan_command(&self.state, cmd, hidden);
+            msgs.extend(plan.msgs);
+            quit |= plan.quit;
         }
         if !msgs.is_empty() {
             self.dispatch(msgs);
