@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - The AI assistants section in Settings has one heading, not two.
+- **Let AI agents control Peeper** stays off while **Allow AI agents (MCP)** is off, even when something asks to turn it on.
+- A question you have not answered (agent control, sync Deny or Remove, gamepad reset, bridge sign-out) closes when you go to another Settings tab or reopen the dialog, so it never comes back by surprise. Approve or Check closes an open Deny question.
+- **Confirmations.** Esc answers **Cancel**, Cancel wins if both buttons are pressed at once, and the focus goes back to the button that asked.
+- **Export clip** warns when the folder is on drive C:, like the recordings folder does. Its text fields have names for screen readers.
 
 ## [0.5.31] - 2026-12-09
 
