@@ -115,11 +115,21 @@ impl PtzFailures {
         self.0.remove(device);
     }
 
-    /// The command to send again. It stays failing until a command works.
+    /// The command to send again (see [`replay`]). It stays failing until a command works.
     fn retry(&mut self, device: &DeviceId) -> Option<PtzCmd> {
         let f = self.0.get_mut(device)?;
         f.announce = Announce::Retrying;
-        Some(f.cmd.clone())
+        Some(replay(&f.cmd))
+    }
+}
+
+/// What Retry sends for a failed `cmd`. A move is never replayed: the user let go of the
+/// control long ago, so a replayed velocity would turn the camera with nobody holding it. A
+/// stop checks the camera answers without moving it. Discrete commands are sent again as is.
+fn replay(cmd: &PtzCmd) -> PtzCmd {
+    match cmd {
+        PtzCmd::Move(_) => PtzCmd::Stop,
+        other => other.clone(),
     }
 }
 
@@ -147,7 +157,8 @@ pub(crate) fn succeeded(state: &mut AppState, device: &DeviceId) -> Vec<Effect> 
     Vec::new()
 }
 
-/// [`Msg::RetryPtz`](crate::state::Msg::RetryPtz): sends the last failed command again.
+/// [`Msg::RetryPtz`](crate::state::Msg::RetryPtz): sends the last failed command again, or a
+/// stop when it was a move.
 pub(crate) fn retry(state: &mut AppState, device: DeviceId) -> Vec<Effect> {
     state
         .ptz_failures
@@ -306,6 +317,27 @@ mod tests {
             matches!(fx.as_slice(), [Effect::Ptz(d, PtzCmd::Goto(p))] if *d == cam() && p.as_str() == "3"),
             "{fx:?}"
         );
+    }
+
+    #[test]
+    fn retry_after_a_failed_move_sends_a_stop_not_the_old_velocity() {
+        let mut st = state();
+        update(&mut st, failed_msg(mv()));
+        let fx = update(&mut st, Msg::RetryPtz(cam()));
+        assert!(
+            matches!(fx.as_slice(), [Effect::Ptz(d, PtzCmd::Stop)] if *d == cam()),
+            "{fx:?}"
+        );
+        assert!(st.ptz_failures.is_failing(&cam()), "failing until the stop works");
+    }
+
+    #[test]
+    fn discrete_commands_are_replayed_as_they_were() {
+        let point = PtzCmd::Point { x: 0.25, y: 0.75 };
+        assert_eq!(replay(&point), point);
+        assert_eq!(replay(&PtzCmd::Stop), PtzCmd::Stop);
+        let goto = PtzCmd::Goto(PresetId::new("2"));
+        assert_eq!(replay(&goto), goto);
     }
 
     #[test]
