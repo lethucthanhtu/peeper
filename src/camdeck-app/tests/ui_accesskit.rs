@@ -1666,7 +1666,7 @@ fn sharper_zoom_setting_works_via_accesskit() {
         );
     harness.run();
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsVideo))
         .click();
     harness.run();
 
@@ -8449,7 +8449,8 @@ fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
     let alert_node = alert(&harness, &fail_text);
     assert_eq!(alert_node.accesskit_node().live(), Live::Assertive);
 
-    // Available update exposes a polite heading and a safe HTTPS Release page link.
+    // A found update is a "View update" button that opens the one update dialog (UX-53); the
+    // release link lives in that dialog, not in About.
     let release_url = "https://github.com/lethucthanhtu/peeper/releases/tag/v0.6.0".to_owned();
     harness.state_mut().state.update = UpdateStatus::Available(Release {
         version: Version {
@@ -8458,7 +8459,7 @@ fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
             patch: 0,
         },
         notes: "Release highlights.".into(),
-        page_url: release_url.clone(),
+        page_url: release_url,
         msi: Asset {
             name: "Peeper-0.6.0-x64.msi".into(),
             url: "https://github.com/lethucthanhtu/peeper/releases/download/v0.6.0/Peeper-0.6.0-x64.msi"
@@ -8473,20 +8474,16 @@ fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
         },
     });
     harness.run();
-    let rel_link = harness.get_by_role_and_label(Role::Link, i18n::t(Key::UpdateReleasePage));
-    rel_link.click();
-    harness.step();
-    let opened: Vec<String> = harness
-        .output()
-        .platform_output
-        .commands
-        .iter()
-        .filter_map(|cmd| match cmd {
-            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(opened, vec![release_url]);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Link, i18n::t(Key::UpdateReleasePage))
+            .is_none()
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::UpdateView))
+        .click();
+    harness.run();
+    assert!(matches!(harness.state().msgs.as_slice(), [Msg::OpenUpdate]));
 }
 
 #[test]
