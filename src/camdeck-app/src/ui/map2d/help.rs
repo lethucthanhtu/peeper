@@ -43,7 +43,9 @@ mod tests {
     fn the_help_line_is_drawn_and_replaces_the_old_wording() {
         let h = line();
         assert!(h.query_by_label(i18n::t(Key::MapHelpLine)).is_some());
-        assert!(h.query_by_label(i18n::t(Key::MapFooterHelp)).is_none());
+        // The old footer wording, kept here only to prove it is gone.
+        let old = "Click a camera to open · Drag to move · Arrow keys move · Shift+Arrows resize area · F2 renames area";
+        assert!(h.query_by_label(old).is_none());
     }
 
     #[test]

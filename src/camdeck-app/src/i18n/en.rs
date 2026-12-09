@@ -1083,7 +1083,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleEveryDay => "every day",
         Key::PresetScheduleDayRange => "{from} to {to}",
         Key::PresetScheduleStripLabel => "Positions over the day",
-        Key::PresetScheduleDone => "Done",
         Key::PresetScheduleUnsavedKept => "Fix the highlighted rows before switching camera.",
         Key::WeekdayMon => "Mo",
         Key::WeekdayTue => "Tu",
@@ -1357,9 +1356,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Create an area below or accept a suggested area above. Nothing is applied until you choose."
         }
         Key::MapEmptyCreateArea => "Create area",
-        Key::MapFooterHelp => {
-            "Click a camera to open · Drag to move · Arrow keys move · Shift+Arrows resize area · F2 renames area"
-        }
         Key::MapAreaA11y => "Area: {name}, {count}",
         Key::MapAreaDesc => "Enter or F2 renames, arrow keys move, Shift plus arrows resize.",
         Key::MapResizeA11y => "Resize area: {name}",

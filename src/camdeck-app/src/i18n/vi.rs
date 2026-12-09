@@ -1065,7 +1065,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleEveryDay => "mỗi ngày",
         Key::PresetScheduleDayRange => "{from} đến {to}",
         Key::PresetScheduleStripLabel => "Vị trí trong ngày",
-        Key::PresetScheduleDone => "Xong",
         Key::PresetScheduleUnsavedKept => "Sửa các dòng được đánh dấu trước khi đổi camera.",
         Key::WeekdayMon => "T2",
         Key::WeekdayTue => "T3",
@@ -1335,9 +1334,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Tạo khu vực mới bên dưới hoặc chấp nhận một gợi ý phía trên. Không có thay đổi nào được tự động áp dụng."
         }
         Key::MapEmptyCreateArea => "Tạo khu vực",
-        Key::MapFooterHelp => {
-            "Nhấn camera để mở · Kéo để di chuyển · Phím mũi tên để di chuyển · Shift+Mũi tên để đổi kích thước · F2 đổi tên khu vực"
-        }
         Key::MapAreaA11y => "Khu vực: {name}, {count}",
         Key::MapAreaDesc => {
             "Enter hoặc F2 để đổi tên, phím mũi tên để di chuyển, Shift cộng mũi tên để đổi kích thước."

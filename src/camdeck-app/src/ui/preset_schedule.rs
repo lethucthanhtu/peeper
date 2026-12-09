@@ -2294,7 +2294,7 @@ mod tests {
         h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::PresetScheduleSave));
         h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::PresetScheduleDiscard));
         assert!(
-            h.query_by_role_and_label(egui::Role::Button, i18n::t(Key::PresetScheduleDone))
+            h.query_by_role_and_label(egui::Role::Button, "Done")
                 .is_none(),
             "the vague \"Done\" is gone"
         );
