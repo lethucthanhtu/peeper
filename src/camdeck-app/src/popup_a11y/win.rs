@@ -9,8 +9,9 @@
 //! AccessKit's own `SubclassingAdapter` is not used: it refuses windows that are already visible
 //! and would clash with the subclass that `popup_owner` already installs.
 //!
-//! Nothing here may hold the registry borrow while calling into UI Automation: raising an event
-//! or answering `WM_GETOBJECT` can re-enter the window procedure.
+//! Raising an event or answering `WM_GETOBJECT` can re-enter the window procedure. Events are
+//! raised after the registry borrow ends; `WM_GETOBJECT` needs the adapter itself, so a call that
+//! arrives while the registry is borrowed is a no-op instead of a panic (see `with_layers`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -33,10 +34,21 @@ thread_local! {
     static LAYERS: RefCell<HashMap<isize, Layer>> = RefCell::new(HashMap::new());
 }
 
+/// Runs `f` on the registry, unless it is already borrowed further up the stack: UI Automation
+/// can re-enter the window procedure while a layer is in use, and a panic there would cross the
+/// FFI boundary. A re-entrant call is a no-op (`None`).
+fn with_layers<R>(f: impl FnOnce(&mut HashMap<isize, Layer>) -> Option<R>) -> Option<R> {
+    LAYERS.with(|cell| {
+        cell.try_borrow_mut()
+            .ok()
+            .and_then(|mut layers| f(&mut layers))
+    })
+}
+
 /// Runs `f` on the layer of the window `hwnd`, if it has one. The registry is borrowed only for
 /// the duration of `f`.
 fn with_layer<R>(hwnd: isize, f: impl FnOnce(&mut Layer) -> Option<R>) -> Option<R> {
-    LAYERS.with_borrow_mut(|layers| layers.get_mut(&hwnd).and_then(f))
+    with_layers(|layers| layers.get_mut(&hwnd).and_then(f))
 }
 
 /// Forwards screen-reader actions (click, focus, ...) to the popup's mailbox.
@@ -74,10 +86,9 @@ impl A11yPlatform for WinPlatform {
             focused,
             LinkActions(Arc::clone(&link)),
         );
-        let replaced =
-            LAYERS.with_borrow_mut(|layers| layers.insert(hwnd, Layer { adapter, link }));
-        drop(replaced);
-        true
+        // `Some(old layer or none)` when stored; `None` only on a re-entrant call.
+        let stored = with_layers(|layers| Some(layers.insert(hwnd, Layer { adapter, link })));
+        stored.is_some()
     }
 
     fn update(&self, hwnd: isize, tree: TreeUpdate) {
@@ -101,7 +112,6 @@ pub(crate) fn handle_wm_getobject(hwnd: isize, wparam: WPARAM, lparam: LPARAM) -
             .adapter
             .handle_wm_getobject(wparam, lparam, &mut activation)
     });
-    // The registry borrow ended above: UI Automation may call back into the window procedure.
     answer.map(Into::into)
 }
 
@@ -117,13 +127,23 @@ pub(crate) fn focus_changed(hwnd: isize, focused: bool) {
 
 /// Drops the layer of `hwnd`, if any. Also called when the window is destroyed.
 pub(crate) fn forget(hwnd: isize) {
-    let removed = LAYERS.with_borrow_mut(|layers| layers.remove(&hwnd));
+    let removed = with_layers(|layers| layers.remove(&hwnd));
     drop(removed);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_made_while_the_registry_is_borrowed_is_a_no_op_not_a_panic() {
+        // UI Automation can re-enter the window procedure while a layer is in use.
+        LAYERS.with_borrow_mut(|_| {
+            assert!(handle_wm_getobject(0x7fff_fff2, WPARAM(0), LPARAM(0)).is_none());
+            focus_changed(0x7fff_fff2, true);
+            forget(0x7fff_fff2);
+        });
+    }
 
     #[test]
     fn a_handle_that_is_not_a_window_gets_no_layer() {
