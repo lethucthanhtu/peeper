@@ -21,8 +21,6 @@
 862 src/camdeck-app/src/mcp_http.rs
 2049 src/camdeck-app/src/preset_schedule.rs
 924 src/camdeck-app/src/preset_thumbs.rs
-10427 src/camdeck-app/src/state.rs
-949 src/camdeck-app/src/state_detect_tests.rs
 1115 src/camdeck-app/src/sync_flow.rs
 1110 src/camdeck-app/src/tray.rs
 2523 src/camdeck-app/src/ui/add_camera.rs
