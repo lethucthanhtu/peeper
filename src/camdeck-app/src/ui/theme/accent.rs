@@ -181,7 +181,8 @@ pub(super) fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 /// Derives the accent tokens of `mode` from one seed colour so that
-/// - `accent` is >= 4.5:1 on every surface text sits on and >= 3:1 on hover / selected rows,
+/// - `accent` is >= 4.5:1 on every surface text sits on, on its own `accent_soft` tint and >= 3:1
+///   on hover / selected rows (so it also serves as the toggle on-track, WCAG 1.4.11),
 /// - `on_accent` is >= 4.5:1 on `accent_fill` and on `accent_fill_hover`.
 ///
 /// The seed is moved toward white (dark mode) or black (light mode) only as far as needed, so a
@@ -206,9 +207,15 @@ pub fn derive_accent(seed: [u8; 3], mode: ThemeMode) -> AccentTokens {
             .map(|s| contrast(c, *s))
             .fold(f32::MAX, f32::min)
     };
+    // The tint grows toward the accent, so on dark it lightens and eats into the accent's margin.
+    let on_soft = |c: Color32| contrast(c, accent_soft(c, base.bg_panel, mode));
     let accent = (0..=50)
         .map(|i| mix(seed, toward, i as f32 * 0.02))
-        .find(|c| min_contrast(*c, &text_surfaces) >= 4.5 && min_contrast(*c, &row_surfaces) >= 3.0)
+        .find(|c| {
+            min_contrast(*c, &text_surfaces) >= 4.5
+                && min_contrast(*c, &row_surfaces) >= 3.0
+                && on_soft(*c) >= 4.5
+        })
         .unwrap_or(toward);
 
     let text_on = |fill: Color32| {

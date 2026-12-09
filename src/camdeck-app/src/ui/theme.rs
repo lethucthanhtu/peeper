@@ -752,8 +752,9 @@ pub fn add_button(
 ///
 /// Off is a `bg_hover` track with a 1 px `border_strong` rim and a `border_strong` knob, so it
 /// reads as a control on both themes; hovering it deepens the track to `bg_active`. On is the
-/// solid `accent_fill` with the `toggle_knob` knob and no rim. Disabled keeps the shape but
-/// drops to the faint knob.
+/// solid `accent` (>= 3:1 on every surface for every accent, which `accent_fill` is not in dark)
+/// with no rim and the `toggle_knob` knob, or `bg_app` where white would be under 3:1 on the
+/// track. Disabled keeps the shape but drops to the faint knob.
 pub fn toggle_colors(
     p: &Palette,
     on: bool,
@@ -769,7 +770,12 @@ pub fn toggle_colors(
         };
     }
     if on {
-        (p.accent_fill, Stroke::NONE, p.toggle_knob)
+        let knob = if contrast(p.toggle_knob, p.accent) >= 3.0 {
+            p.toggle_knob
+        } else {
+            p.bg_app
+        };
+        (p.accent, Stroke::NONE, knob)
     } else {
         let fill = if hovered { p.bg_active } else { p.bg_hover };
         (fill, Stroke::new(1.0, p.border_strong), p.border_strong)
@@ -2964,9 +2970,10 @@ mod tests {
             let (hover_fill, _, _) = toggle_colors(p, false, true, true);
             assert_eq!(hover_fill, p.bg_active);
             let (on_fill, on_stroke, on_knob) = toggle_colors(p, true, false, true);
-            assert_eq!(on_fill, p.accent_fill);
+            assert_eq!(on_fill, p.accent);
             assert_eq!(on_stroke, Stroke::NONE);
-            assert_eq!(on_knob, p.toggle_knob);
+            // The knob is white where that clears 3:1 on the track, the app background otherwise.
+            assert!(contrast(on_knob, on_fill) >= 3.0);
         }
     }
 

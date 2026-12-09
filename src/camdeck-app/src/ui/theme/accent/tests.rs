@@ -1,7 +1,7 @@
 //! Tests of the accent derivation, the palette cache and the Windows accent refresh.
 
 use super::*;
-use crate::ui::theme::{install, palette, run_headless};
+use crate::ui::theme::{install, palette, run_headless, toggle_colors};
 
 const ALL_PALETTES: [(&str, ThemeMode, &Palette); 2] = [
     ("dark", ThemeMode::Dark, &DARK),
@@ -262,11 +262,45 @@ fn assert_accent_tokens_pass_wcag(name: &str, base: &Palette, t: AccentTokens) {
     assert!(c >= 7.0, "{name}: text on accent_soft is {c:.2}:1");
     let c = contrast(base.text_muted, soft);
     assert!(c >= 4.5, "{name}: text_muted on accent_soft is {c:.2}:1");
+    // Accent-coloured text (links, the selected row's label) sits on that tint.
     let c = contrast(t.accent, soft);
     assert!(
-        c >= 3.0,
-        "{name}: accent on accent_soft is {c:.2}:1, needs 3:1"
+        c >= 4.5,
+        "{name}: accent on accent_soft is {c:.2}:1, needs 4.5:1"
     );
+    assert_toggle_on_track_is_visible(name, base, t);
+}
+
+/// WCAG 1.4.11: the on-state track of a toggle must stand out from every surface it sits on, and
+/// its knob from the track.
+fn assert_toggle_on_track_is_visible(name: &str, base: &Palette, t: AccentTokens) {
+    let p = Palette {
+        accent: t.accent,
+        accent_fill: t.accent_fill,
+        accent_fill_hover: t.accent_fill_hover,
+        on_accent: t.on_accent,
+        ..*base
+    };
+    for hovered in [false, true] {
+        let (track, _, knob) = toggle_colors(&p, true, hovered, true);
+        for (surface, bg) in [
+            ("app", base.bg_app),
+            ("panel", base.bg_panel),
+            ("raised", base.bg_raised),
+            ("card", base.bg_card),
+            ("input", base.bg_input),
+            ("hover", base.bg_hover),
+            ("active", base.bg_active),
+        ] {
+            let c = contrast(track, bg);
+            assert!(
+                c >= 3.0,
+                "{name}: on-track on {surface} is {c:.2}:1, needs 3:1"
+            );
+        }
+        let c = contrast(knob, track);
+        assert!(c >= 3.0, "{name}: knob on the on-track is {c:.2}:1");
+    }
 }
 
 #[test]
