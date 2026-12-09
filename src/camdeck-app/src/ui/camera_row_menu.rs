@@ -4,9 +4,8 @@
 //! The menu offers Rename, Edit and Remove for cameras added by hand (LAN), and the area or
 //! group choice for every camera. Rename and Remove first ask in the strip: Rename for the new
 //! name, Remove for a confirmation. Only then is a message sent, and it is one the app already
-//! knows: `EditCamera` or `RemoveCamera`.
+//! knows: `RenameCamera` or `RemoveCamera`.
 
-use camdeck_config::model::CameraConfig;
 use camdeck_core::ids::DeviceId;
 use eframe::egui::{self, RichText};
 
@@ -270,13 +269,15 @@ fn rename_msg(cam: &CameraView, typed: &str) -> Option<Msg> {
     if name.is_empty() || name == cam.name {
         return None;
     }
-    let mut cfg = CameraConfig::from(cam);
-    cfg.name = name;
-    Some(Msg::EditCamera(cfg))
+    Some(Msg::RenameCamera {
+        device: cam.id.clone(),
+        name,
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use camdeck_config::model::CameraConfig;
     use camdeck_core::ids::PresetKey;
     use camdeck_core::ids::ProviderId;
 
@@ -306,16 +307,14 @@ mod tests {
     // -----------------------------------------------------------------------------------------
 
     #[test]
-    fn a_new_name_sends_edit_camera_with_the_rest_of_the_camera_unchanged() {
+    fn a_new_name_sends_rename_camera_for_that_camera() {
         let (id, cam) = lan_cam();
         match rename_msg(&cam, "  Back   yard ") {
-            Some(Msg::EditCamera(cfg)) => {
-                assert_eq!(cfg.name, "Back yard");
-                assert_eq!(cfg.id, id);
-                assert_eq!(cfg.host, cam.host);
-                assert_eq!(cfg.provider, cam.provider);
+            Some(Msg::RenameCamera { device, name }) => {
+                assert_eq!(name, "Back yard");
+                assert_eq!(device, id);
             }
-            _ => panic!("expected EditCamera"),
+            _ => panic!("expected RenameCamera"),
         }
     }
 
@@ -332,8 +331,10 @@ mod tests {
         let (_, cam) = lan_cam();
         let long = "x".repeat(200);
         match rename_msg(&cam, &long) {
-            Some(Msg::EditCamera(cfg)) => assert_eq!(cfg.name.chars().count(), NAME_MAX_CHARS),
-            _ => panic!("expected EditCamera"),
+            Some(Msg::RenameCamera { name, .. }) => {
+                assert_eq!(name.chars().count(), NAME_MAX_CHARS);
+            }
+            _ => panic!("expected RenameCamera"),
         }
     }
 
@@ -555,11 +556,11 @@ mod tests {
         }
         h.click_node(egui::accesskit::Role::Button, i18n::t(Key::Save));
         match h.msgs.as_slice() {
-            [Msg::EditCamera(cfg)] => {
-                assert_eq!(cfg.name, "Garage");
-                assert_eq!(cfg.id, id);
+            [Msg::RenameCamera { device, name }] => {
+                assert_eq!(name, "Garage");
+                assert_eq!(device, &id);
             }
-            other => panic!("expected one EditCamera, got {} messages", other.len()),
+            other => panic!("expected one RenameCamera, got {} messages", other.len()),
         }
         assert!(h.action.is_none(), "the strip closes");
     }

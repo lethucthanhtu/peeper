@@ -514,6 +514,11 @@ pub enum Msg {
     NamesUpdated(crate::names::NameBook),
     AddCamera(CameraConfig),
     EditCamera(CameraConfig),
+    /// Changes only a camera's display name; the stream keeps running.
+    RenameCamera {
+        device: DeviceId,
+        name: String,
+    },
     RemoveCamera(DeviceId),
     /// Opens the small dialog that files a camera under a list group.
     OpenCameraGroup(DeviceId),
@@ -2581,6 +2586,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Effect::StartTile(id),
             ]
         }
+        Msg::RenameCamera { device, name } => rename::rename(state, &device, &name),
         Msg::OpenCameraGroup(id) => {
             if state.camera(&id).is_none() {
                 return Vec::new();
@@ -10338,6 +10344,9 @@ mod tests {
         );
     }
 }
+
+#[path = "state_rename.rs"]
+mod rename;
 
 #[cfg(test)]
 #[path = "state_detect_tests.rs"]
