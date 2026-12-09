@@ -30,9 +30,9 @@ impl Arrivals {
         self.phase.insert(id.clone(), Phase::Travelling);
     }
 
-    /// The observer saw camera `id` resting on its active preset.
-    pub fn arrive(&mut self, id: &DeviceId) {
-        self.phase.insert(id.clone(), Phase::Arrived);
+    /// The observer saw camera `id` resting on its active preset. True when this ends a trip.
+    pub fn arrive(&mut self, id: &DeviceId) -> bool {
+        self.phase.insert(id.clone(), Phase::Arrived) == Some(Phase::Travelling)
     }
 
     /// Camera `id` moved somewhere unknown, its observer stopped or it was removed.
@@ -62,10 +62,12 @@ mod tests {
         let id = DeviceId::lan("cam-1");
         let mut a = Arrivals::default();
         assert!(!a.travelling(&id) && !a.arrived(&id));
+        assert!(!a.arrive(&id), "no trip to end");
         a.depart(&id);
         assert!(a.travelling(&id) && !a.arrived(&id));
-        a.arrive(&id);
+        assert!(a.arrive(&id), "the arrival ends the trip");
         assert!(!a.travelling(&id) && a.arrived(&id));
+        assert!(!a.arrive(&id), "a repeated read ends nothing");
         a.depart(&id);
         assert!(a.travelling(&id), "a new move starts a new trip");
         a.forget(&id);

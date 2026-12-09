@@ -168,9 +168,9 @@ fn observed_preset_change_schedules_area_sync() {
         matches!(
             fx.as_slice(),
             [Effect::AreaSyncAfter(d, m, delay)]
-                if d == &id && *m == moves + 1 && *delay == crate::area_sync::SETTLE
+                if d == &id && *m == moves + 1 && delay.is_zero()
         ),
-        "{fx:?}"
+        "two equal reads: the camera rests there, push at once: {fx:?}"
     );
     // The same observation again changes nothing, so nothing is scheduled.
     let fx = update(
@@ -629,6 +629,46 @@ fn a_goto_pushes_the_preset_area_after_it_settles() {
     );
 }
 
+/// QC review 1, item 3: with the observer on, the area is pushed the moment the arrival is
+/// confirmed, not after a fixed settle time. The push scheduled at the goto is only a fallback
+/// for an arrival never seen, and finds nothing left to do.
+#[test]
+fn an_observed_arrival_pushes_the_preset_area_at_once() {
+    let id = DeviceId::lan("cam-1");
+    let (mut st, p1) = syncing(&id);
+    give_position(&mut st, &id, &p1);
+    update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+    let fx = no_thumbs(update(
+        &mut st,
+        Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())),
+    ));
+    assert!(
+        matches!(
+            fx.as_slice(),
+            [Effect::AreaSyncAfter(_, 1, d), Effect::Ptz(..)] if *d == OWN_MOVE_WINDOW
+        ),
+        "travelling: only a fallback push: {fx:?}"
+    );
+    let arrived = || Msg::PtzObserved(id.clone(), PtzObservation::Preset(p1.clone()));
+    let fx = no_thumbs(update(&mut st, arrived()));
+    assert!(
+        matches!(fx.as_slice(), [Effect::AreaSyncAfter(d, 1, delay)] if d == &id && delay.is_zero()),
+        "{fx:?}"
+    );
+    let t = Instant::now();
+    let fx = sync_due(&mut st, &id, t);
+    let [Effect::AreaSyncPush(_, area, seq)] = fx.as_slice() else {
+        panic!("the arrival pushes at once, got {fx:?}");
+    };
+    assert_eq!(area, &left_half());
+    update(&mut st, Msg::AreaSynced(id.clone(), *seq, Ok(left_half())));
+    assert!(
+        update(&mut st, arrived()).is_empty(),
+        "resting re-reads push nothing"
+    );
+    assert!(sync_due(&mut st, &id, t + OWN_MOVE_WINDOW - Duration::from_secs(1)).is_empty());
+}
+
 #[test]
 fn a_push_is_dropped_when_the_camera_moved_again_or_has_no_area() {
     let id = DeviceId::lan("cam-1");
@@ -663,7 +703,7 @@ fn a_push_is_dropped_when_the_camera_moved_again_or_has_no_area() {
 }
 
 #[test]
-fn pushes_wait_for_the_cooldown_and_tracking_stops_them() {
+fn a_repeat_of_the_pushed_area_is_skipped_and_tracking_stops_pushes() {
     let id = DeviceId::lan("cam-1");
     let (mut st, p1) = syncing(&id);
     update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
@@ -674,11 +714,9 @@ fn pushes_wait_for_the_cooldown_and_tracking_stops_them() {
     };
     let seq = *seq;
     update(&mut st, Msg::AreaSynced(id.clone(), seq, Ok(left_half())));
+    // The camera already has this area: no second push inside the cooldown.
     let fx = sync_due(&mut st, &id, t + Duration::from_secs(5));
-    assert!(matches!(
-        fx.as_slice(),
-        [Effect::AreaSyncAfter(_, 1, d)] if *d == Duration::from_secs(25)
-    ));
+    assert!(fx.is_empty(), "{fx:?}");
     update(
         &mut st,
         Msg::Quick(QuickMsg::Read(

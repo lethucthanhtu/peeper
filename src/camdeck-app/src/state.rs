@@ -2210,11 +2210,8 @@ fn area_sync_schedule(state: &AppState, id: &DeviceId) -> Vec<Effect> {
         return Vec::new();
     }
     let moves = state.ptz_moves.get(id).copied().unwrap_or(0);
-    vec![Effect::AreaSyncAfter(
-        id.clone(),
-        moves,
-        crate::area_sync::SETTLE,
-    )]
+    let delay = crate::area_sync::delay(state.arrivals.arrived(id), state.travelling(id));
+    vec![Effect::AreaSyncAfter(id.clone(), moves, delay)]
 }
 
 fn maint_effects(state: &mut AppState, out: Vec<MaintOut>) -> Vec<Effect> {
@@ -2901,12 +2898,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     area_sync_schedule(state, &id)
                 }
                 PtzObservation::Preset(_) => {
-                    // The camera is on the preset it was sent to: detection starts again. Not
-                    // while a scheduled goto is still being sent: the camera has not left yet.
-                    if !state.pending_scheduled.contains_key(&id) {
-                        state.arrivals.arrive(&id);
+                    // On the preset it was sent to: detection starts again, a trip's end pushes the
+                    // area. Not while a scheduled goto is still being sent: it has not left yet.
+                    if state.pending_scheduled.contains_key(&id) || !state.arrivals.arrive(&id) {
+                        return Vec::new();
                     }
-                    Vec::new()
+                    area_sync_schedule(state, &id)
                 }
                 PtzObservation::Elsewhere | PtzObservation::Unknown => Vec::new(),
             }
@@ -4459,13 +4456,15 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let Some(area) = area_sync_target(state, &device) else {
                 return Vec::new();
             };
-            match state.area_sync.due(&device, at) {
+            match state.area_sync.due(&device, &area, at) {
                 crate::area_sync::Due::Wait(d) => vec![Effect::AreaSyncAfter(device, moves, d)],
                 crate::area_sync::Due::Push(seq) => vec![Effect::AreaSyncPush(device, area, seq)],
+                crate::area_sync::Due::Skip => Vec::new(),
             }
         }
         Msg::AreaSynced(device, seq, result) => {
-            if !state.area_sync.done(&device, seq) || state.camera(&device).is_none() {
+            let ours = state.area_sync.done(&device, seq, result.is_ok());
+            if !ours || state.camera(&device).is_none() {
                 return Vec::new();
             }
             match result {
