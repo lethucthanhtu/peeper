@@ -22,6 +22,8 @@ struct CameraTileView: View {
             }
             .foregroundStyle(.white)
             .padding(10)
+            // The text sits on a dark gradient in both modes, so use the dark-mode state colours.
+            .environment(\.colorScheme, .dark)
         }
         .aspectRatio(16 / 9, contentMode: .fit)
         .background(Hearth.bgTile)

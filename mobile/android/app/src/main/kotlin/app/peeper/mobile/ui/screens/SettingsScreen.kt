@@ -2,7 +2,6 @@ package app.peeper.mobile.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -55,9 +55,11 @@ import app.peeper.mobile.ui.theme.PeeperTheme
 
 /**
  * Settings tab: the video decoder choice, the Sharper zoom choice, signed-in cloud accounts,
- * version information and open-source licences. [decoderNow] is what plays right now and
- * [decoderLast] what played last. [sharpAvailable] is false below Android 13, where nothing
- * sharpens and the zoom chip never shows; the Sharper zoom section then says so.
+ * how alerts arrive, language and appearance, version information and open-source licences.
+ * [decoderNow] is what plays right now and [decoderLast] what played last. [sharpAvailable] is
+ * false below Android 13, where nothing sharpens and the zoom chip never shows; the Sharper zoom
+ * section then says so. [onLanguage] opens the system's per-app language page (Android 13 and
+ * newer); without it the section only says the app follows the phone's language.
  */
 @Composable
 fun SettingsScreen(
@@ -73,6 +75,7 @@ fun SettingsScreen(
     sharperZoom: SharperZoomMode = SharperZoomMode.AUTO,
     onSharperZoomChange: (SharperZoomMode) -> Unit = {},
     sharpAvailable: Boolean = true,
+    onLanguage: (() -> Unit)? = null,
 ) {
     val colors = Hearth.colors
     var pendingRemoval by remember { mutableStateOf<AccountUi?>(null) }
@@ -121,6 +124,21 @@ fun SettingsScreen(
             }
         }
 
+        // No push: owner decision D7. Say so where people look for notification settings.
+        Section(stringResource(R.string.settings_alerts)) {
+            Note(stringResource(R.string.notifications_foreground_only))
+        }
+
+        Section(stringResource(R.string.settings_language)) {
+            Note(stringResource(R.string.settings_language_body))
+            Note(stringResource(R.string.settings_theme_body))
+            onLanguage?.let { open ->
+                TextButton(onClick = open, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.settings_language_action))
+                }
+            }
+        }
+
         Section(stringResource(R.string.settings_about)) {
             Text(
                 stringResource(R.string.settings_version, appVersion),
@@ -137,18 +155,14 @@ fun SettingsScreen(
         }
 
         Section(stringResource(R.string.settings_licences)) {
-            Text(
-                stringResource(R.string.settings_licences_body),
-                color = colors.text2,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            stringResource(R.string.settings_licences_body).lines().filter { it.isNotBlank() }.forEach { Note(it) }
         }
     }
 
     pendingRemoval?.let { account ->
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
-            title = { Text(stringResource(R.string.settings_remove_title)) },
+            title = { Text(stringResource(R.string.settings_remove_title, account.label)) },
             text = { Text(stringResource(R.string.settings_remove_body)) },
             confirmButton = {
                 TextButton(onClick = {
@@ -250,6 +264,12 @@ private fun Section(title: String, content: @Composable () -> Unit) {
     }
 }
 
+/** A line of secondary body text. */
+@Composable
+private fun Note(text: String) {
+    Text(text, color = Hearth.colors.text2, style = MaterialTheme.typography.bodyMedium)
+}
+
 /** One radio row; the whole row is the 48 dp touch target and announces as a radio button. */
 @Composable
 private fun ModeOption(label: String, selected: Boolean, onSelect: () -> Unit) {
@@ -283,7 +303,7 @@ private fun AccountRow(account: AccountUi, onRemove: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(account.label, color = colors.text, style = MaterialTheme.typography.titleSmall)
                 Text(
-                    stringResource(R.string.settings_account_row, account.brand.label(), account.cameras),
+                    pluralStringResource(R.plurals.settings_account_row, account.cameras, account.brand.label(), account.cameras),
                     color = colors.text2,
                     style = MaterialTheme.typography.bodyMedium,
                 )

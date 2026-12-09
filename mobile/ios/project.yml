@@ -41,13 +41,19 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Landscape on iPhone too: turning the phone sideways opens the camera full screen (D12).
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         # iOS shows this when the app first touches the local network (RTSP, ONVIF discovery).
         NSLocalNetworkUsageDescription: "Peeper connects to cameras on your home network."
+        # LocalNetworkAccess browses this service only to learn whether Local Network is allowed.
+        NSBonjourServices: [_peeper._tcp]
         NSPhotoLibraryAddUsageDescription: "Peeper saves snapshots you take to your photo library."
     settings:
       base:
@@ -60,12 +66,31 @@ targets:
       - framework: build/camdeck_mobile.xcframework
         embed: false
         link: true
+  # Launch smoke test with screenshots (UX-68). Simulator only; needs no camera or account.
+  PeeperUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: PeeperUITests
+    dependencies:
+      - target: Peeper
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.peeper.mobile.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Peeper
 schemes:
   Peeper:
     build:
       targets:
         Peeper: all
+        PeeperUITests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - PeeperUITests
+      gatherCoverageData: false
     archive:
       config: Release

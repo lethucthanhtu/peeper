@@ -98,6 +98,11 @@ android {
         }
     }
 
+    // Compose smoke tests run on the JVM under Robolectric and need the merged resources.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     lint {
         abortOnError = true
         warningsAsErrors = false
@@ -130,6 +135,11 @@ dependencies {
     implementation(libs.jna) { artifact { type = "aar" } }
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    // The test activity that createComposeRule() launches.
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }

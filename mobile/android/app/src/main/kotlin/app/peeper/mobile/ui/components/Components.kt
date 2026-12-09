@@ -49,6 +49,9 @@ import app.peeper.mobile.ui.icons.vector
 import app.peeper.mobile.ui.theme.Hearth
 import kotlinx.coroutines.delay
 
+/** A camera picture's width over its height, wherever the app lays one out. */
+internal const val PICTURE_RATIO = 16f / 9f
+
 /** Corner radius of a camera tile; the live picture is rounded to match. */
 val TileRadius = 12.dp
 
@@ -88,7 +91,7 @@ fun CameraTile(
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = description },
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(colors.surface3)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(PICTURE_RATIO).background(colors.surface3)) {
             Icon(
                 camera.state.icon().vector(),
                 contentDescription = null,

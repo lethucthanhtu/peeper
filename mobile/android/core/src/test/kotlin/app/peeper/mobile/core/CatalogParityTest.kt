@@ -15,6 +15,17 @@ class CatalogParityTest {
     }
 
     @Test
+    fun bothCataloguesHaveTheSamePluralsWithAnOtherForm() {
+        val vi = XmlCatalog.plurals("")
+        val en = XmlCatalog.plurals("-en")
+        assertEquals(vi.keys, en.keys)
+        // "1 cameras" (UX-82): the camera count is a plural, with "one" in English.
+        assertTrue("cloud_added" in vi.keys)
+        for ((name, forms) in vi + en) assertTrue("$name has no other form", "other" in forms)
+        assertEquals(setOf("one", "other"), en.getValue("cloud_added"))
+    }
+
+    @Test
     fun everyStringKeyExistsInBothCatalogues() {
         for (qualifier in listOf("", "-en")) {
             val catalog = XmlCatalog.load(qualifier)

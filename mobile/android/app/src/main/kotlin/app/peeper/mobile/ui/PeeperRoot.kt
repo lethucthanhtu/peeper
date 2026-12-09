@@ -1,12 +1,12 @@
 package app.peeper.mobile.ui
 
-import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.Settings
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.RowScope
@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,8 +48,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import app.peeper.mobile.R
-import app.peeper.mobile.SnapshotSaver
-import app.peeper.mobile.core.model.CameraUi
 import app.peeper.mobile.core.model.NotificationFilter
 import app.peeper.mobile.core.model.SourceFilter
 import app.peeper.mobile.core.model.sharpPathAvailable
@@ -65,7 +62,6 @@ import app.peeper.mobile.ui.screens.AddCameraScreen
 import app.peeper.mobile.ui.screens.CameraGridScreen
 import app.peeper.mobile.ui.screens.NotificationsScreen
 import app.peeper.mobile.ui.screens.SettingsScreen
-import app.peeper.mobile.ui.screens.SingleCameraScreen
 import app.peeper.mobile.ui.theme.Hearth
 import app.peeper.mobile.video.DecoderSettings
 import app.peeper.mobile.video.LiveVideo
@@ -128,13 +124,15 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
             navController = nav,
             startDestination = Routes.CAMERAS,
             modifier = Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner),
-            // A SurfaceView does not animate with its parent, so screens switch without transitions.
+            // A SurfaceView does not animate with its parent, so screens switch without transitions
+            // (UX-64 checked: a slide would leave the live picture behind for the length of the slide).
             enterTransition = { EnterTransition.None },
             exitTransition = { ExitTransition.None },
             popEnterTransition = { EnterTransition.None },
             popExitTransition = { ExitTransition.None },
         ) {
             composable(Routes.CAMERAS) {
+                val load by repository.load.collectAsStateWithLifecycle()
                 CameraGridScreen(
                     cameras = cameras,
                     catalog = catalog,
@@ -142,6 +140,8 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
                     onSelect = { sourceFilter = it },
                     onOpen = { nav.navigate(Routes.camera(it.id)) },
                     onAdd = { nav.navigate(Routes.ADD) },
+                    load = load,
+                    onRefresh = { scope.launch { repository.refreshCameras() } },
                     tileVideo = { camera ->
                         // Only tiles the grid has composed (the visible ones) ever open a stream.
                         if (camera.hasLive && camera.state.wantsStream()) {
@@ -159,6 +159,7 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
                     onSelect = { notificationFilter = it },
                     onMarkAllRead = { scope.launch { repository.markAllRead() } },
                     picture = repository::picture,
+                    onOpen = { item -> nav.navigate(Routes.camera(item.cameraId)) },
                 )
             }
             composable(Routes.SETTINGS) {
@@ -174,6 +175,11 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
                     sharperZoom = settings.sharperZoom,
                     onSharperZoomChange = settings::updateSharperZoom,
                     sharpAvailable = sharpPathAvailable(Build.VERSION.SDK_INT),
+                    onLanguage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        { context.openAppLanguageSettings() }
+                    } else {
+                        null
+                    },
                 )
             }
             composable(Routes.CAMERA, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
@@ -186,6 +192,10 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
                     snackbar = snackbar,
                     settings = settings,
                     onBack = { nav.popBackStack() },
+                    onRemoved = {
+                        nav.popBackStack()
+                        scope.launch { snackbar.showSnackbar(context.getString(R.string.camera_removed)) }
+                    },
                 )
             }
             composable(Routes.ADD) {
@@ -198,93 +208,13 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
                     onDone = { added ->
                         nav.popBackStack()
                         if (added != null) {
-                            scope.launch { snackbar.showSnackbar(context.getString(R.string.cloud_added, added)) }
+                            scope.launch { snackbar.showSnackbar(context.resources.getQuantityString(R.plurals.cloud_added, added, added)) }
                         }
                     },
                 )
             }
         }
     }
-}
-
-@Composable
-private fun CameraRoute(
-    repository: EngineRepository,
-    decoders: DecoderSettings,
-    cameraId: String,
-    camera: CameraUi?,
-    snackbar: SnackbarHostState,
-    settings: SettingsStore,
-    onBack: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val catalog = rememberCatalog()
-    val decoder by decoders.active.collectAsStateWithLifecycle()
-    var busy by remember { mutableStateOf(false) }
-    // A photo waiting for the storage permission prompt on Android 9 and older.
-    var pending by remember { mutableStateOf<ByteArray?>(null) }
-
-    suspend fun save(jpeg: ByteArray) {
-        val message = runCatching { SnapshotSaver.save(context, jpeg) }.fold(
-            onSuccess = { R.string.snapshot_saved },
-            onFailure = { R.string.snapshot_failed },
-        )
-        snackbar.showSnackbar(context.getString(message))
-    }
-
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val jpeg = pending
-        pending = null
-        scope.launch {
-            if (granted && jpeg != null) {
-                save(jpeg)
-            } else {
-                snackbar.showSnackbar(context.getString(R.string.snapshot_failed))
-            }
-            busy = false
-        }
-    }
-
-    SingleCameraScreen(
-        camera = camera,
-        catalog = catalog,
-        onBack = onBack,
-        decoder = decoder,
-        snapshotBusy = busy,
-        onSnapshot = {
-            if (busy) return@SingleCameraScreen
-            busy = true
-            scope.launch {
-                repository.snapshot(cameraId).fold(
-                    onSuccess = { jpeg ->
-                        val allowed = !SnapshotSaver.needsPermission() ||
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
-                            PackageManager.PERMISSION_GRANTED
-                        if (allowed) {
-                            save(jpeg)
-                            busy = false
-                        } else {
-                            pending = jpeg
-                            permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                        }
-                    },
-                    onFailure = {
-                        snackbar.showSnackbar(context.getString(R.string.snapshot_failed))
-                        busy = false
-                    },
-                )
-            }
-        },
-        onPtzMove = { pan, tilt, zoom -> repository.ptzMove(cameraId, pan, tilt, zoom) },
-        onPtzStop = { repository.ptzStop(cameraId) },
-        sharperZoom = settings.sharperZoom,
-        onSharperZoomChange = settings::updateSharperZoom,
-        sharpAvailable = sharpPathAvailable(Build.VERSION.SDK_INT),
-        video = { m, zoom, sharpen ->
-            LiveVideo(repository, decoders, cameraId, true, m, zoomable = true, zoom = zoom, sharpen = sharpen)
-        },
-    )
 }
 
 @Composable
@@ -322,7 +252,7 @@ private fun RowScope.TabItem(
             BadgedBox(
                 badge = {
                     if (badge > 0) {
-                        Badge(containerColor = colors.accent, contentColor = colors.onAccent) {
+                        Badge(containerColor = colors.accentFill, contentColor = colors.onAccent) {
                             Text(if (badge > 99) "99+" else badge.toString())
                         }
                     }
@@ -348,4 +278,14 @@ private fun Context.appVersionName(): String = try {
     packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
 } catch (_: PackageManager.NameNotFoundException) {
     ""
+}
+
+/** Opens the system page that sets this app's own language (Android 13 and newer). */
+private fun Context.openAppLanguageSettings() {
+    val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", packageName, null))
+    try {
+        startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        // Some builds drop the page; the section text already says the app follows the phone.
+    }
 }

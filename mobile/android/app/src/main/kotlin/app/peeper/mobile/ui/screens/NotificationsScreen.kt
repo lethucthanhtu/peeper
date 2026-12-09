@@ -36,8 +36,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -53,6 +56,7 @@ import app.peeper.mobile.core.time.relativeTime
 import app.peeper.mobile.ui.FakeData
 import app.peeper.mobile.ui.components.ChipRow
 import app.peeper.mobile.ui.components.EmptyState
+import app.peeper.mobile.ui.components.PICTURE_RATIO
 import app.peeper.mobile.ui.components.ScreenHeader
 import app.peeper.mobile.ui.components.hairline
 import app.peeper.mobile.ui.icons.PeeperIcons
@@ -64,7 +68,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * The notification tab: filter chips, a card per event and a mark-all-read action.
- * [picture] returns the stored JPEG for a notification, or null when it has none.
+ * [picture] returns the stored JPEG for a notification, or null when it has none. Tapping a
+ * card opens its camera through [onOpen]. A line under the header says alerts only arrive
+ * while the app is open (owner decision D7: no push alerts).
  */
 @Composable
 fun NotificationsScreen(
@@ -76,6 +82,7 @@ fun NotificationsScreen(
     onMarkAllRead: () -> Unit,
     picture: (String) -> ByteArray?,
     modifier: Modifier = Modifier,
+    onOpen: (NotificationUi) -> Unit = {},
 ) {
     val chips = remember(items) { notificationChips(items) }
     val shown = remember(items, selected) { items.filteredBy(selected) }
@@ -89,6 +96,12 @@ fun NotificationsScreen(
                     Text(stringResource(R.string.notifications_mark_read))
                 }
             },
+        )
+        Text(
+            stringResource(R.string.notifications_foreground_only),
+            color = Hearth.colors.text3,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
         )
         if (items.isEmpty()) {
             EmptyState(title = stringResource(R.string.notifications_empty), body = null)
@@ -105,7 +118,7 @@ fun NotificationsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(shown, key = { it.id }) { item ->
-                NotificationCard(item, catalog, nowSec, picture)
+                NotificationCard(item, catalog, nowSec, picture, onOpen = { onOpen(item) })
             }
         }
     }
@@ -127,6 +140,7 @@ private fun NotificationCard(
     catalog: StringCatalog,
     nowSec: Long,
     picture: (String) -> ByteArray?,
+    onOpen: () -> Unit,
 ) {
     val colors = Hearth.colors
     val kind = catalog.get(item.kind.labelKey())
@@ -135,8 +149,17 @@ private fun NotificationCard(
     val spoken = stringResource(R.string.notif_item_desc, kind, item.cameraName, time) +
         if (item.read) "" else ", $unreadWord"
 
+    val openLabel = stringResource(R.string.notif_open_camera)
     Card(
-        modifier = Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken },
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
+            contentDescription = spoken
+            role = Role.Button
+            onClick(label = openLabel) {
+                onOpen()
+                true
+            }
+        },
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         border = hairline(),
@@ -185,7 +208,7 @@ private fun Thumbnail(id: String, picture: (String) -> ByteArray?, modifier: Mod
         }
     }
     val shape = RoundedCornerShape(8.dp)
-    Box(modifier.aspectRatio(16f / 9f).clip(shape).background(Hearth.colors.surface3), contentAlignment = Alignment.Center) {
+    Box(modifier.aspectRatio(PICTURE_RATIO).clip(shape).background(Hearth.colors.surface3), contentAlignment = Alignment.Center) {
         val shown = bitmap
         if (shown != null) {
             Image(shown, contentDescription = stringResource(R.string.notif_picture_desc), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

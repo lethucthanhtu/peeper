@@ -30,7 +30,12 @@ class HearthColors(
     val warn: Color,
     val bad: Color,
     val off: Color,
+    /** Accent for strokes, focus rings, links, and selected tile borders. */
     val accent: Color,
+    /** Solid fill for primary actions; kept distinct from the outline/link accent. */
+    val accentFill: Color,
+    val accentFillHover: Color,
+    /** Text on accent fills. */
     val onAccent: Color,
     val accentText: Color,
 ) {
@@ -55,9 +60,11 @@ val HearthLight = HearthColors(
     warn = Color(0xFF865000),
     bad = Color(0xFFAE2A2A),
     off = Color(0xFF515C6B),
-    accent = Color(0xFF3570DE),
+    accent = Color(0xFF1A5FCC),
+    accentFill = Color(0xFF2060CE),
+    accentFillHover = Color(0xFF1850B4),
     onAccent = Color(0xFFFFFFFF),
-    accentText = Color(0xFF1D52B4),
+    accentText = Color(0xFF1A5FCC),
 )
 
 val HearthDark = HearthColors(
@@ -73,9 +80,11 @@ val HearthDark = HearthColors(
     warn = Color(0xFFF5B544),
     bad = Color(0xFFF27B7B),
     off = Color(0xFF9AA3B1),
-    accent = Color(0xFF9AB8EF),
-    onAccent = Color(0xFF0B0D10),
-    accentText = Color(0xFF9AB8EF),
+    accent = Color(0xFF5B9BFF),
+    accentFill = Color(0xFF2868D6),
+    accentFillHover = Color(0xFF215CC4),
+    onAccent = Color(0xFFFFFFFF),
+    accentText = Color(0xFF5B9BFF),
 )
 
 private val LocalHearth = staticCompositionLocalOf { HearthLight }
@@ -99,7 +108,7 @@ fun PeeperTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -
     val h = if (dark) HearthDark else HearthLight
     val scheme = if (dark) {
         darkColorScheme(
-            primary = h.accent, onPrimary = h.onAccent,
+            primary = h.accentFill, onPrimary = h.onAccent,
             secondaryContainer = h.surface3, onSecondaryContainer = h.text,
             background = h.bg, onBackground = h.text,
             surface = h.surface, onSurface = h.text, onSurfaceVariant = h.text2,
@@ -109,7 +118,7 @@ fun PeeperTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -
         )
     } else {
         lightColorScheme(
-            primary = h.accent, onPrimary = h.onAccent,
+            primary = h.accentFill, onPrimary = h.onAccent,
             secondaryContainer = h.surface3, onSecondaryContainer = h.text,
             background = h.bg, onBackground = h.text,
             surface = h.surface, onSurface = h.text, onSurfaceVariant = h.text2,
