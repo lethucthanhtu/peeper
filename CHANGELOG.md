@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.38] - 2026-12-09
+
 ### Changed
 - **Build map** places cameras more carefully. With appearance matching on, it tells people apart by the colours of their clothes, so a crowd no longer confuses which person is which. It drops hand-offs that cannot be one person (someone who suddenly walked much faster, or arrived before they left), and keeps only the hand-offs that agree on where the next camera stands. Each link between cameras now counts by how far it is trusted, and links that disagree with the rest are ignored. Which way a camera faces across a stretch no camera sees is still a guess, so set the heading yourself if a camera looks turned.
 
