@@ -67,10 +67,14 @@ mod on {
         }
     }
 
-    /// Collect the object boxes of `frame`; motion regions are not objects and are skipped.
+    /// Most boxes one frame may hand on: association is quadratic, and it runs on the worker.
+    pub const MAX_DETS: usize = 64;
+
+    /// Collect the object boxes of `frame`; motion regions are not objects and are skipped. At
+    /// most [`MAX_DETS`] are kept, the highest scoring, and only those get a histogram.
     pub fn feed(frame: &Bgra<'_>, dets: &[Detection]) -> Feed {
         let appearance = APPEARANCE.load(Ordering::Relaxed);
-        let seen = dets
+        let mut objects: Vec<(Class, [f32; 4], f32)> = dets
             .iter()
             .filter_map(|d| {
                 let class = match d.class {
@@ -80,20 +84,33 @@ mod on {
                     DetClass::Motion => return None,
                 };
                 let rect = [d.rect.x0, d.rect.y0, d.rect.x1, d.rect.y1];
+                Some((class, rect, d.score))
+            })
+            .collect();
+        objects.sort_by(|a, b| rank(b.2).total_cmp(&rank(a.2)));
+        objects.truncate(MAX_DETS);
+        let seen = objects
+            .into_iter()
+            .map(|(class, rect, score)| {
                 let hist = (appearance && class == Class::Person)
                     .then(|| hist(frame, rect))
                     .flatten();
-                Some(Seen {
-                    det: Det {
-                        rect,
-                        class,
-                        score: d.score,
-                    },
+                Seen {
+                    det: Det { rect, class, score },
                     hist,
-                })
+                }
             })
             .collect();
         Feed { seen }
+    }
+
+    /// A score to sort by: one that is not a number ranks below every real one.
+    fn rank(score: f32) -> f32 {
+        if score.is_nan() {
+            f32::NEG_INFINITY
+        } else {
+            score
+        }
     }
 
     fn hist(frame: &Bgra<'_>, rect: [f32; 4]) -> Option<Hist> {
@@ -102,3 +119,6 @@ mod on {
         Hist::from_bgra(frame.data, w, h, frame.stride, rect)
     }
 }
+
+#[cfg(all(test, feature = "story-preview"))]
+mod tests;
