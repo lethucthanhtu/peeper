@@ -56,7 +56,7 @@ serde_json.workspace = true
 sha2.workspace = true
 # Already in the tree through epaint (same version); used to check a font file before egui
 # parses it, because egui panics on bytes it cannot parse.
-skrifa = { version = "0.44.0", default-features = false, features = ["std"] }
+skrifa = { version = "0.49.0", default-features = false, features = ["std"] }
 time.workspace = true
 tract-onnx.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
@@ -104,7 +104,7 @@ embed-resource = "3"
 [dev-dependencies]
 camdeck-core = { workspace = true, features = ["test-support"] }
 camdeck-sync = { workspace = true, features = ["test-support"] }
-egui_kittest = "0.37.0"
+egui_kittest = "0.38.0"
 # Test-only: makes throwaway key pairs and signatures for the update signature tests.
 minisign = { version = "0.10.0", default-features = false }
 # Test-only MCP client for the in-process HTTP server (no TLS feature).

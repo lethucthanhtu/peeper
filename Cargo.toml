@@ -54,7 +54,7 @@ camdeck-bridge-imou = { path = "src/camdeck-bridge-imou" }
 camdeck-sync = { path = "src/camdeck-sync" }
 
 # UI (camdeck-app only). No `persistence`, no `wgpu`; glow comes from `eframe::glow`.
-eframe = { version = "0.37.0", default-features = false, features = ["glow", "accesskit", "default_fonts", "system_fonts", "clipboard", "links"] }
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "accesskit", "default_fonts", "system_fonts", "clipboard", "links"] }
 
 # Media. FFmpeg comes from FFMPEG_DIR; no `build`, no GPL, no avdevice/avfilter. avformat is
 # only used to mux recordings into fragmented MP4 (ADR-0013).
@@ -62,7 +62,7 @@ eframe = { version = "0.37.0", default-features = false, features = ["glow", "ac
 # uses ffmpeg-sys-next directly, as the S1 spike did.
 ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec", "avformat", "swscale"] }
 retina = "0.4.22"
-windows = "0.62.2"
+windows = "0.101.0"
 
 # Gamepad input (camdeck-app only). Default `wgi` backend: Xbox and PlayStation pads (ADR-0022).
 gilrs = "0.11.2"
@@ -104,15 +104,15 @@ serde_json = "1.0.154"
 toml = "1.2.2"
 quick-xml = "0.42.0"
 schemars = "1.2.3"
-jsonschema = { version = "0.63.0", default-features = false }
+jsonschema = { version = "0.64.1", default-features = false }
 base64 = "0.23.1"
 hex = "0.4.3"
 sha1 = "0.11.0"
 sha2 = "0.11.1"
 # Verifies the minisign signature of an update MSI (ADR-0057). MIT, no dependencies.
 minisign-verify = "0.3.0"
-md-5 = "0.10"
-aes = "0.8.4"
+md-5 = "0.11"
+aes = "0.9.4"
 uuid = { version = "1.29.3", features = ["v4"] }
 # OS CSPRNG; already in the lock through uuid. Used for unguessable pipe names.
 getrandom = "0.4.3"
