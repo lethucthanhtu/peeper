@@ -1,4 +1,4 @@
-//! A one-line status under a Settings field: an icon, a word and the message, so the meaning does
+//! A one-line status under a field: an icon, a word and the message, so the meaning does
 //! not rest on colour alone (UX-50).
 
 use eframe::egui::{self, RichText};
@@ -9,7 +9,7 @@ use crate::ui::theme::{self, space, text};
 
 /// How serious a [`status_line`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Severity {
+pub(crate) enum Severity {
     /// The last action failed. Announced at once.
     Error,
     /// Allowed, but worth a look. Announced politely.
@@ -34,7 +34,7 @@ impl Severity {
 
 /// Draws `message` under a field as icon + "Error:" or "Warning:" + the message. The label is a
 /// live region (assertive alert for an error, polite status for a warning).
-pub(super) fn status_line(ui: &mut egui::Ui, severity: Severity, message: &str) {
+pub(crate) fn status_line(ui: &mut egui::Ui, severity: Severity, message: &str) {
     let p = theme::palette();
     let color = match severity {
         Severity::Error => p.error,
