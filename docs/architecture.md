@@ -727,7 +727,12 @@ is not linked.
   histogram is taken only when `detection.story_appearance` is on (default off).
 - **Hub** (`story/hub.rs`): one per-camera tracker per `CameraKey` (LAN and cloud twins share
   a key), the zone and transit model, and the `StoryEngine` from `camdeck-sitemap`. It marks a
-  camera *slow* under 2 fps and *moved* while it is off its preset.
+  camera *slow* under 2 fps and *moved* while it is off its preset. It learns only while
+  `detection.story_tracking` is on (default off, config file only for now); the detection
+  poll follows the setting every frame, and turning it off drops trackers, zones, routes,
+  appearance and stories at once. Per-track histograms are capped at 64 per camera, kept only
+  for live tracks and dropped after 10 minutes or while the camera is paused. The tap keeps
+  at most the 64 highest-scoring detections of a frame.
 - **Site** (`story/site.rs`): a read-only snapshot for the UI: live stories, cameras with
   their display names and hold, and the learned camera links.
 - **UI** (`ui/story_card.rs`, `text.rs`, `graph.rs`): a non-modal "Tracking story" window
@@ -738,7 +743,8 @@ is not linked.
 Privacy limits: tracks, appearance vectors and stories live in RAM only and are cleared after
 10 minutes. They are never written to disk, logged, synced, added to the alarm history or
 exposed to MCP (a test checks the MCP sources). `detection.story_alerts` exists in config
-but is off by default and nothing raises a notification yet: an overdue story only changes
+but is off by default, has no effect unless `story_tracking` is on, and nothing raises a
+notification yet: an overdue story only changes
 colour on its card.
 
 ---

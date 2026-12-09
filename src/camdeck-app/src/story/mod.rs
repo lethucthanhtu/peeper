@@ -14,6 +14,8 @@
 pub mod tap;
 
 #[cfg(feature = "story-preview")]
+mod hists;
+#[cfg(feature = "story-preview")]
 mod hub;
 #[cfg(feature = "story-preview")]
 pub use hub::Hub;

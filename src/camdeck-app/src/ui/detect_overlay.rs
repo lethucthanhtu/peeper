@@ -610,6 +610,7 @@ impl DetectUi {
         let now = self.now();
         self.eco = state.settings.eco;
         self.note_settings(state);
+        self.story.follow_settings(state);
         if !active(cfg) {
             // The worker stops by itself (it is not joined) and frees the model when it ends.
             self.detector = None;

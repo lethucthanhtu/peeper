@@ -1070,8 +1070,9 @@ some cameras to **Motion**.
 Preview builds only: this window is missing from the normal download.
 
 Peeper can follow a person, vehicle or animal that leaves one camera and say where they are
-likely to turn up next. Open it with the **Tracking story** button in the rail; it never opens
-by itself. Detection must be on and the cameras set to **Motion** or **Objects** (see above).
+likely to turn up next. Tracking is off until you add `story_tracking = true` under
+`[detection]` in the config file; turning it off again forgets everything it learned. Open it
+with the **Tracking story** button in the rail; it never opens by itself. Detection must be on and the cameras set to **Motion** or **Objects** (see above).
 Objects are followed even when that camera only alerts on other classes or outside its preset
 area.
 

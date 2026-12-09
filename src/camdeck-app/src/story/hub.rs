@@ -1,6 +1,6 @@
 //! The story hub: per-camera trackers feeding one story engine, on the UI thread.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use camdeck_core::ids::DeviceId;
@@ -8,6 +8,7 @@ use camdeck_sitemap::{
     CameraKey, Det, Hist, Story, StoryEngine, TrackEvent, TrackId, Tracker, View,
 };
 
+use super::hists::TrackHists;
 use super::tap::{self, Feed};
 use crate::state::AppState;
 
@@ -25,7 +26,7 @@ struct Cam {
     view: Option<View>,
     tracker: Tracker,
     /// The last appearance of each live track, handed to the engine when the track ends.
-    hists: HashMap<TrackId, Hist>,
+    hists: TrackHists,
     last: Instant,
     /// Smoothed time between analysed frames.
     interval: Duration,
@@ -37,7 +38,7 @@ impl Cam {
             source,
             view: None,
             tracker: Tracker::new(),
-            hists: HashMap::new(),
+            hists: TrackHists::default(),
             last: t,
             interval: Duration::ZERO,
         }
@@ -78,9 +79,12 @@ impl std::fmt::Debug for Hub {
 }
 
 impl Hub {
-    /// One analysed frame of camera `id` at `t`.
+    /// One analysed frame of camera `id` at `t`. Ignored while `story_tracking` is off.
     pub fn feed(&mut self, state: &AppState, id: &DeviceId, feed: Feed, t: Instant) {
-        self.follow_settings(state);
+        if !self.follow_settings(state) {
+            return;
+        }
+        let appearance = state.settings.detection.story_appearance;
         let key = key_of(state, id);
         let cam = self
             .cams
@@ -106,6 +110,7 @@ impl Hub {
             cam.hists.clear();
         }
         let Some(view) = view.filter(|_| !cam.degraded()) else {
+            cam.hists.clear();
             self.engine.pause_camera(&key);
             self.stories = self.engine.tick(t);
             return;
@@ -113,10 +118,15 @@ impl Hub {
         self.engine.resume_camera(&key);
         let (dets, mut hists): (Vec<Det>, Vec<Option<Hist>>) =
             feed.seen.into_iter().map(|s| (s.det, s.hist)).unzip();
+        if !appearance {
+            // Taken before the worker saw the setting change: not kept.
+            hists.clear();
+        }
         let events = cam.tracker.update(&dets, t);
+        cam.hists.expire(t);
         for &(i, track) in cam.tracker.assignments() {
             if let Some(h) = hists.get_mut(i).and_then(Option::take) {
-                cam.hists.insert(track, h);
+                cam.hists.insert(track, h, t);
             }
         }
         let vk = camdeck_sitemap::ViewKey { camera: key, view };
@@ -132,11 +142,17 @@ impl Hub {
                 }
             }
         }
+        // Tracks that died before they were confirmed end without an event.
+        let live: HashSet<TrackId> = cam.tracker.ids().collect();
+        cam.hists.retain_live(|id| live.contains(id));
         self.stories = self.engine.tick(t);
     }
 
     /// Advance the stories to `t` without a new frame (overdue and expiry need time to pass).
     pub fn tick(&mut self, t: Instant) {
+        for cam in self.cams.values_mut() {
+            cam.hists.expire(t);
+        }
         self.stories = self.engine.tick(t);
     }
 
@@ -165,10 +181,20 @@ impl Hub {
         self.cams.keys()
     }
 
-    /// The `story_appearance` setting decides whether histograms are taken and kept.
-    fn follow_settings(&mut self, state: &AppState) {
-        let on = state.settings.detection.story_appearance;
+    /// Follow the story settings; call it on every UI poll so a change reaches the worker even
+    /// when no frame arrives. `story_tracking` off wipes everything the hub holds; the
+    /// `story_appearance` setting decides whether histograms are taken and kept. Returns whether
+    /// tracking is on.
+    pub fn follow_settings(&mut self, state: &AppState) -> bool {
+        let tracking = state.settings.detection.story_tracking;
+        let on = tracking && state.settings.detection.story_appearance;
         tap::set_appearance(on);
+        if !tracking {
+            if !self.cams.is_empty() || !self.stories.is_empty() {
+                *self = Hub::default();
+            }
+            return false;
+        }
         let store = self.engine.appearance_mut();
         if store.enabled && !on {
             store.clear();
@@ -177,6 +203,13 @@ impl Hub {
             }
         }
         store.enabled = on;
+        true
+    }
+
+    /// Histograms held across all cameras.
+    #[cfg(test)]
+    pub(super) fn held_hists(&self) -> usize {
+        self.cams.values().map(|c| c.hists.len()).sum()
     }
 }
 

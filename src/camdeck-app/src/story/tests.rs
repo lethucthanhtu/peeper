@@ -45,6 +45,7 @@ fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
         cfg.detection.set_camera(id, cam);
     }
     cfg.detection.enabled = true;
+    cfg.detection.story_tracking = true;
     AppState::new(&dir, &cfg, Layout::default())
 }
 
@@ -247,6 +248,7 @@ fn story_never_written_to_alarm_history() {
 #[test]
 fn story_alerts_off_by_default() {
     let d = DetectionConfig::default();
+    assert!(!d.story_tracking);
     assert!(!d.story_alerts);
     assert!(!d.story_appearance);
     let text = serde_json::to_string(&d).unwrap();
@@ -300,4 +302,96 @@ fn site_names_fed_cameras_and_marks_slow_ones() {
     assert!(site.links.is_empty() && site.stories.is_empty());
     let gone = CameraKey("gone".into());
     assert_eq!(super::site::camera_name(&state, &gone), "gone");
+}
+
+#[test]
+fn nothing_is_learned_while_story_tracking_is_off() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_tracking = false;
+    state.settings.detection.story_appearance = true;
+    let mut hub = Hub::default();
+    walk_through(&mut hub, &state, &id, Instant::now());
+    assert!(hub.stories().is_empty());
+    assert_eq!(hub.camera_keys().count(), 0);
+    assert!(
+        feed_of(&[person_at(0.2)]).seen[0].hist.is_none(),
+        "the tap takes no histogram either"
+    );
+}
+
+#[test]
+fn switching_story_tracking_off_wipes_everything() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_appearance = true;
+    let mut hub = Hub::default();
+    let t = walk_through(&mut hub, &state, &id, Instant::now());
+    assert!(!hub.stories().is_empty());
+    assert!(hub.camera_keys().count() > 0);
+    state.settings.detection.story_tracking = false;
+    // The UI poll follows the setting even when no frame arrives.
+    assert!(!hub.follow_settings(&state));
+    assert!(hub.stories().is_empty());
+    assert_eq!(hub.camera_keys().count(), 0);
+    assert_eq!(hub.held_hists(), 0);
+    hub.tick(t + Duration::from_secs(1));
+    assert!(hub.stories().is_empty());
+}
+
+#[test]
+fn appearance_switch_reaches_the_tap_without_a_frame() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_appearance = true;
+    let mut hub = Hub::default();
+    hub.follow_settings(&state);
+    assert!(feed_of(&[person_at(0.2)]).seen[0].hist.is_some());
+    state.settings.detection.story_appearance = false;
+    hub.follow_settings(&state);
+    assert!(feed_of(&[person_at(0.2)]).seen[0].hist.is_none());
+}
+
+#[test]
+fn tracks_that_die_unconfirmed_leave_no_histogram() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_appearance = true;
+    let mut hub = Hub::default();
+    let mut t = Instant::now();
+    // One-frame blips never confirm a track, so they never end with an event.
+    for i in 0..40u8 {
+        let x = 0.02 * f32::from(i % 40);
+        hub.feed(&state, &id, feed_of(&[person_at(x)]), t);
+        t += FAST;
+        hub.feed(&state, &id, feed_of(&[]), t);
+        t += FAST;
+    }
+    for _ in 0..20 {
+        hub.feed(&state, &id, feed_of(&[]), t);
+        t += FAST;
+    }
+    assert_eq!(hub.held_hists(), 0);
+}
+
+#[test]
+fn a_paused_camera_keeps_no_histogram() {
+    let _turn = serial();
+    let id = DeviceId::lan("gate");
+    let mut state = state_with(std::slice::from_ref(&id), vehicles_only());
+    state.settings.detection.story_appearance = true;
+    let mut hub = Hub::default();
+    let mut t = Instant::now();
+    for i in 0..4u8 {
+        hub.feed(&state, &id, feed_of(&[person_at(0.1 * f32::from(i))]), t);
+        t += FAST;
+    }
+    assert!(hub.held_hists() > 0);
+    state.ptz_moves.insert(id.clone(), 1);
+    hub.feed(&state, &id, feed_of(&[person_at(0.5)]), t);
+    assert_eq!(hub.held_hists(), 0);
 }

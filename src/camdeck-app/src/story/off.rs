@@ -17,4 +17,10 @@ impl Hub {
     /// Does nothing without the `story-preview` feature.
     #[inline]
     pub fn feed(&mut self, _state: &AppState, _id: &DeviceId, _feed: Feed, _t: Instant) {}
+
+    /// Tracking is never on without the `story-preview` feature.
+    #[inline]
+    pub fn follow_settings(&mut self, _state: &AppState) -> bool {
+        false
+    }
 }
