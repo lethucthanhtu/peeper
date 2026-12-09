@@ -1013,6 +1013,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "camdeck-geo"
+version = "0.5.31"
+
+[[package]]
 name = "camdeck-lan"
 version = "0.5.31"
 dependencies = [
