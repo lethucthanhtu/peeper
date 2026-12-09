@@ -8,7 +8,7 @@
 //! timeline and the player decides what each action does. [`HeaderAction::msg`] maps the
 //! actions that already have a [`Msg`]; the source switch is left to the caller.
 
-use eframe::egui::{self, Align, Layout, Pos2, Rect, RichText, Sense, Stroke};
+use eframe::egui::{self, Align, Layout, Pos2, Rect, Sense, Stroke};
 
 use super::icons::{self, Icon};
 use super::playback::{format_day, shift_day};
@@ -16,7 +16,9 @@ use super::theme::{self, size, space, text};
 use crate::i18n;
 use crate::state::Msg;
 
+mod calendar;
 mod sources;
+pub use calendar::{note_recorded, recorded_days};
 pub use sources::Listed;
 
 /// Height of the header row (mockup: 52 px).
@@ -53,6 +55,8 @@ pub struct HeaderInput<'a> {
     pub cloud: bool,
     /// Hover text for the SD chip, such as how the card is reached.
     pub sd_hint: Option<&'a str>,
+    /// Days known to have recordings; the calendar puts a dot on each.
+    pub recorded: &'a [(i32, u8, u8)],
 }
 
 /// What the user did in the header.
@@ -149,7 +153,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
         };
         let day_w = size::ICON_BUTTON
             + space::XS
-            + date_w
+            + calendar::trigger_width(date_w)
             + space::XS
             + size::ICON_BUTTON
             + (space::XS + space::XS)
@@ -213,7 +217,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
-                day_picker(ui, input, &date_text, compact, &mut actions);
+                day_picker(ui, input, &date_text, date_w, compact, &mut actions);
                 ui.add_space(space::SM);
                 source_chips(ui, input, &mut actions);
                 ui.add_space(space::SM);
@@ -227,15 +231,15 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
     actions
 }
 
-/// Previous day, the date, next day and "Today", laid out left to right.
+/// Previous day, the date (it opens the calendar), next day and "Today", left to right.
 fn day_picker(
     ui: &mut egui::Ui,
     input: &HeaderInput<'_>,
     date_text: &str,
+    date_w: f32,
     compact: bool,
     actions: &mut Vec<HeaderAction>,
 ) {
-    let p = theme::palette();
     let prev = icons::button(
         ui,
         Icon::ChevronLeft,
@@ -250,14 +254,7 @@ fn day_picker(
             day_start_unix,
         });
     }
-    ui.add(
-        egui::Label::new(
-            RichText::new(date_text)
-                .font(theme::font(text::BODY))
-                .color(p.text),
-        )
-        .wrap_mode(egui::TextWrapMode::Extend),
-    );
+    calendar::date_picker(ui, input, date_text, date_w, actions);
     let next = icons::button(
         ui,
         Icon::ChevronRight,
@@ -372,6 +369,7 @@ mod tests {
             sd_card: None,
             cloud,
             sd_hint: None,
+            recorded: &[],
         }
     }
 
@@ -739,6 +737,7 @@ mod tests {
         let i = input((2026, 3, 9), Source::Sd, true, true);
         let expected = vec![
             i18n::playback_prev_day().to_owned(),
+            i18n::t(Key::PlaybackPickDay).to_owned(),
             i18n::playback_next_day().to_owned(),
             i18n::playback_today().to_owned(),
             sd_label(),
@@ -817,6 +816,7 @@ mod tests {
             let (_, nodes) = render(&i, width, None);
             for label in [
                 i18n::playback_prev_day().to_owned(),
+                i18n::t(Key::PlaybackPickDay).to_owned(),
                 i18n::playback_next_day().to_owned(),
                 i18n::playback_today().to_owned(),
                 sd_label(),

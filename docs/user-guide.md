@@ -664,10 +664,16 @@ whose bridge reports the playback capability.
    The header has a chip only for a source the camera has: a camera with an SD card only
    shows **SD card**, and **Cloud** appears when the camera has a cloud plan or a matching
    cloud device.
-2. Pick the day with **Previous day**, **Next day** or **Today**. Click **Reload recordings**
-   to refresh the list.
+2. Pick the day with **Previous day**, **Next day** or **Today**, or click the date to open a month
+   calendar and click a day. A dot marks days you opened here that had recordings; a day without
+   a dot may still have some, because a camera only lists one day at a time. Days after today are
+   greyed. Click **Reload recordings** to refresh the list.
 3. The timeline covers 24 hours. The message "Select a segment on the timeline below to
    play" appears until you click a recorded segment. **Play latest** jumps to the newest.
+   - To look closer, scroll the mouse wheel or pinch over the timeline: it zooms around the pointer, down
+     to a 10-minute window, and the time labels follow. **Shift** + scroll (or a sideways scroll)
+     moves along the day. With the timeline focused, `+` and `-` zoom and `0` shows the whole day;
+     so does the **Whole day** chip that appears while it is zoomed.
    - Recorded stretches are the blue band; the range that is playing is shaded with a line
      at each end, and the playhead marks where it starts.
    - The day's alarms for this camera are tall marks: red for a person or face, amber for

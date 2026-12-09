@@ -1398,6 +1398,11 @@ define_keys! {
     // --- lane 2: playback ---
     PlaybackZoomReset,
     PlaybackZoomHint,
+    PlaybackPickDay,
+    PlaybackMonthPrev,
+    PlaybackMonthNext,
+    PlaybackDayHasRecordings,
+    PlaybackCalendarNote,
     // --- lane 2: detection, talk and map ---
     TalkToggleIdle,
     TalkToggleHeld,

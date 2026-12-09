@@ -694,6 +694,7 @@ pub fn header_input<'a>(
         sd_card,
         cloud: !pb.cloud_segments.is_empty(),
         sd_hint: via_cloud.then(i18n::playback_via_cloud_badge),
+        recorded: &[],
     }
 }
 
@@ -745,13 +746,19 @@ fn header(
     tiles: &dyn TileSource,
 ) -> Vec<Msg> {
     let camera = state.display_name(&pb.device);
-    let input = header_input(
+    let mut input = header_input(
         &camera,
         pb,
         today_local().0,
         tiles.playback_via_cloud(&pb.device),
         playback_caps_of(tiles, &pb.device),
     );
+    // The calendar marks the days opened here that had recordings.
+    if pb.status == PlaybackStatus::Ready && (!pb.segments.is_empty() || input.cloud) {
+        playback_header::note_recorded(ui.ctx(), &pb.device, pb.day);
+    }
+    let recorded = playback_header::recorded_days(ui.ctx(), &pb.device);
+    input.recorded = &recorded;
     playback_header::show(ui, rect, &input)
         .into_iter()
         .filter_map(header_msg)

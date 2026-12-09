@@ -79,6 +79,7 @@ impl Zoom {
     }
 
     /// The span of the day in view, as day fractions.
+    #[cfg(test)]
     pub fn visible(self) -> (f32, f32) {
         (self.left, self.left + 1.0 / self.scale)
     }

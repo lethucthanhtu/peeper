@@ -1551,6 +1551,11 @@ pub fn lookup(key: Key) -> &'static str {
         // --- lane 2: playback ---
         Key::PlaybackZoomReset => "Whole day",
         Key::PlaybackZoomHint => "Scroll to zoom",
+        Key::PlaybackPickDay => "Pick a day",
+        Key::PlaybackMonthPrev => "Previous month",
+        Key::PlaybackMonthNext => "Next month",
+        Key::PlaybackDayHasRecordings => "Has recordings",
+        Key::PlaybackCalendarNote => "Dots mark days you opened here that had recordings.",
         // --- lane 2: detection, talk and map ---
         Key::TalkToggleIdle => "Talk. Click to start, or hold to talk",
         Key::TalkToggleHeld => "Talking. Release to stop",

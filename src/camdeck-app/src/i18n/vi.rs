@@ -1529,6 +1529,11 @@ pub fn lookup(key: Key) -> &'static str {
         // --- lane 2: playback ---
         Key::PlaybackZoomReset => "Cả ngày",
         Key::PlaybackZoomHint => "Cuộn để phóng to",
+        Key::PlaybackPickDay => "Chọn ngày",
+        Key::PlaybackMonthPrev => "Tháng trước",
+        Key::PlaybackMonthNext => "Tháng sau",
+        Key::PlaybackDayHasRecordings => "Có bản ghi",
+        Key::PlaybackCalendarNote => "Dấu chấm đánh dấu những ngày bạn đã mở ở đây và có bản ghi.",
         // --- lane 2: detection, talk and map ---
         Key::TalkToggleIdle => "Nói. Bấm để bắt đầu, hoặc giữ để nói",
         Key::TalkToggleHeld => "Đang nói. Thả ra để dừng",
