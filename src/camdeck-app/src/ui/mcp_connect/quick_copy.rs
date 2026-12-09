@@ -40,11 +40,11 @@ impl Assistant {
     }
 }
 
-/// The heading, the intro sentence and the two copy buttons.
+/// The intro sentence and the two copy buttons. The "AI assistants" heading belongs to the
+/// settings section that hosts this block, so the page has one heading.
 pub(super) fn assistants(ui: &mut egui::Ui, port: u16, store: &Arc<dyn SecretStore>) {
     let p = theme::palette();
     ui.add_space(space::MD);
-    theme::section_heading(ui, i18n::t(Key::McpAssistantsTitle));
     ui.label(
         egui::RichText::new(i18n::t(Key::McpAssistantsIntro))
             .font(theme::font(text::CAPTION))
@@ -99,11 +99,11 @@ mod tests {
     }
 
     #[test]
-    fn the_block_has_a_heading_and_a_plain_intro() {
+    fn the_block_has_a_plain_intro_and_leaves_the_heading_to_its_section() {
         let store = store_with_token(FAKE);
         let mut h = app_harness(move |ui| assistants(ui, 50000, &store));
         h.run();
-        assert!(h.query_by_label(i18n::t(Key::McpAssistantsTitle)).is_some());
+        assert!(h.query_by_label(i18n::t(Key::McpAssistantsTitle)).is_none());
         assert!(
             h.query_by_label_contains(i18n::t(Key::McpAssistantsIntro))
                 .is_some()

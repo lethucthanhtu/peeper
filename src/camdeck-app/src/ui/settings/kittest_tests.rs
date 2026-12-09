@@ -342,13 +342,17 @@ fn turning_agent_control_off_needs_no_confirmation() {
 }
 
 #[test]
-fn the_ai_assistants_section_has_a_heading_under_advanced() {
-    let h = open(SettingsSection::Advanced, |_| {});
-    // The connect panel may draw the same title while access is on, so ask for at least one.
-    let headings = h
-        .query_all_by_role_and_label(Role::Heading, i18n::t(Key::McpAssistantsTitle))
-        .count();
-    assert!(headings >= 1);
+fn the_ai_assistants_section_has_one_heading_under_advanced() {
+    for allow in [false, true] {
+        let h = open(SettingsSection::Advanced, |s| {
+            s.settings.mcp_allow = allow;
+            s.settings.mcp_http_port = 50000;
+        });
+        let headings = h
+            .query_all_by_role_and_label(Role::Heading, i18n::t(Key::McpAssistantsTitle))
+            .count();
+        assert_eq!(headings, 1, "access on: {allow}");
+    }
 }
 
 #[test]
