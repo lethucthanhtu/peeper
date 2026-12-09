@@ -42,6 +42,11 @@ mod msg;
 pub use effect::Effect;
 pub use msg::Msg;
 
+mod shell;
+
+pub use shell::{Banner, BannerKind, Dialog, Dialogs};
+use shell::{open, push_banner};
+
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CameraView {
@@ -137,54 +142,6 @@ impl From<&CameraView> for CameraConfig {
             group: String::new(),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BannerKind {
-    Info,
-    /// Something the user asked for is done (saved, copied, signed in).
-    Success,
-    Warning,
-    Error,
-}
-
-/// A message across the top of the window (config backup, read-only config, FFmpeg missing…).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Banner {
-    pub kind: BannerKind,
-    pub text: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Dialog {
-    Settings,
-    About,
-    /// The update dialog (ADR-0039): release notes, progress, "Install and restart".
-    Update,
-    AddCamera,
-    Import,
-    Bridges,
-    VerifyCode(DeviceId),
-    SavePreset {
-        device: DeviceId,
-        default_index: usize,
-    },
-    RenamePreset {
-        device: DeviceId,
-        preset: PresetId,
-        initial: String,
-    },
-    PresetSchedule(DeviceId),
-    /// The list group (room) of one camera.
-    CameraGroup(DeviceId),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Dialogs {
-    pub open: Option<Dialog>,
-    /// The bridge whose card Accounts & bridges scrolls to and focuses when it opens, set by a
-    /// bridge row in the sidebar. `None` focuses the first card.
-    pub bridge_focus: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1875,6 +1832,17 @@ fn refresh_key_view(sync: &SyncFlow) -> Vec<Effect> {
     }
 }
 
+/// The fallback of every feature reducer. [`update`] routes each message to the one
+/// reducer that handles it, so this only runs after a routing mistake: it fails debug
+/// builds and logs in release builds. It never logs the message, which may hold a secret.
+fn unrouted(_msg: Msg) -> Vec<Effect> {
+    debug_assert!(false, "a message reached a reducer that does not handle it");
+    tracing::error!("state: a message reached a reducer that does not handle it");
+    Vec::new()
+}
+
+/// Applies `msg` to `state` and returns the effects to run. Each feature module owns the
+/// messages it handles; this only routes them.
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::AddCamera(cam) => {
@@ -2338,16 +2306,23 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Msg::OpenSettings => {
-            state.notifications.open = false;
-            let mut fx = open(state, Dialog::Settings);
-            fx.push(Effect::ReadRunOnStartup);
-            fx
-        }
-        Msg::OpenAbout => {
-            state.notifications.open = false;
-            open(state, Dialog::About)
-        }
+        m @ (Msg::OpenSettings
+        | Msg::OpenAbout
+        | Msg::OpenNotices
+        | Msg::OpenAddCamera
+        | Msg::OpenImport
+        | Msg::OpenBridges
+        | Msg::OpenBridge(..)
+        | Msg::CloseDialog
+        | Msg::Banner(..)
+        | Msg::FileSaved(..)
+        | Msg::OpenFolderOf(..)
+        | Msg::DismissBanner(..)
+        | Msg::ShellActivate
+        | Msg::Resumed
+        | Msg::OpenVerifyCode(..)
+        | Msg::SubmitVerificationCode(..)
+        | Msg::NamesUpdated(..)) => shell::reduce(state, m),
         Msg::SetRunOnStartup(on) => {
             if state.settings.run_on_startup == on {
                 return Vec::new();
@@ -2612,31 +2587,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let (kind, text) =
                 crate::i18n::update_installed(&report, crate::update::Version::current());
             push_banner(state, kind, text);
-            Vec::new()
-        }
-        Msg::OpenNotices => vec![Effect::OpenNotices],
-        Msg::OpenAddCamera => {
-            state.notifications.open = false;
-            open(state, Dialog::AddCamera)
-        }
-        Msg::OpenImport => {
-            state.notifications.open = false;
-            open(state, Dialog::Import)
-        }
-        Msg::OpenBridges => {
-            state.notifications.open = false;
-            state.dialogs.bridge_focus = None;
-            open(state, Dialog::Bridges)
-        }
-        Msg::OpenBridge(id) => {
-            state.notifications.open = false;
-            state.dialogs.bridge_focus = Some(id);
-            open(state, Dialog::Bridges)
-        }
-        Msg::CloseDialog => {
-            state.dialogs.open = None;
-            // A sidebar row's target lasts one opening; the next one starts on the first card.
-            state.dialogs.bridge_focus = None;
             Vec::new()
         }
         Msg::SetLanguage(language) => {
@@ -3044,24 +2994,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::BridgeLoginCancel(b) => vec![Effect::BridgeLoginCancel(b)],
         Msg::BridgeAccount(b, account, op) => vec![Effect::BridgeAccount(b, account, op)],
         Msg::BridgeRetry(b) => vec![Effect::BridgeRetry(b)],
-        Msg::Banner(b) => {
-            if !state.banners.contains(&b) {
-                state.banners.push(b);
-            }
-            Vec::new()
-        }
-        Msg::FileSaved(text, path) => {
-            state.saved_paths.remember(text.clone(), path);
-            push_banner(state, BannerKind::Success, text);
-            Vec::new()
-        }
-        Msg::OpenFolderOf(path) => crate::saved_folder::folder_effects(&path),
-        Msg::DismissBanner(i) => {
-            if i < state.banners.len() {
-                state.banners.remove(i);
-            }
-            Vec::new()
-        }
         Msg::ToggleAudio(id) => {
             // Every speaker click (tile button, fullscreen, shortcut) lands here, so this is
             // where a talk's override is honoured (ADR-0054). A click changes only what the
@@ -3203,8 +3135,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let out = state.maint.update(m);
             maint_effects(state, out)
         }
-        Msg::ShellActivate => vec![Effect::ActivateWindow],
-        Msg::Resumed => vec![Effect::ResumeAll],
         Msg::OpenPlayback {
             device,
             day,
@@ -3493,15 +3423,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             } else {
                 Vec::new()
             }
-        }
-        Msg::OpenVerifyCode(id) => open(state, Dialog::VerifyCode(id)),
-        Msg::SubmitVerificationCode(id, secret) => {
-            state.dialogs.open = None;
-            vec![Effect::SetVerificationCode(id, secret)]
-        }
-        Msg::NamesUpdated(book) => {
-            state.names = book;
-            Vec::new()
         }
         Msg::AlarmReceived(alarm) => receive_alarm(state, alarm, None),
         Msg::LocalAlarm(alarm, preview) => receive_alarm(state, alarm, preview),
@@ -4384,14 +4305,6 @@ fn busy(s: &UpdateStatus) -> bool {
     )
 }
 
-/// Adds a banner unless the same one is already showing.
-fn push_banner(state: &mut AppState, kind: BannerKind, text: String) {
-    let b = Banner { kind, text };
-    if !state.banners.contains(&b) {
-        state.banners.push(b);
-    }
-}
-
 /// Records a finished check. A manual check shows every outcome; an automatic one only an
 /// available release and stays silent on errors. An automatic check that finds a release
 /// downloads it in the background when that is on, Eco mode is off and the connection is not
@@ -4496,11 +4409,6 @@ fn skipped(updates: &UpdatesConfig, release: &crate::update::Release) -> bool {
         .as_deref()
         .and_then(crate::update::Version::parse)
         .is_some_and(|(v, _)| release.version <= v)
-}
-
-fn open(state: &mut AppState, d: Dialog) -> Vec<Effect> {
-    state.dialogs.open = Some(d);
-    Vec::new()
 }
 
 fn clear_preset_name<V>(
