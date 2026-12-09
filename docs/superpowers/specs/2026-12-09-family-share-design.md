@@ -440,7 +440,9 @@ A reader accepts a record only when every rule holds:
    these rows, always fresh).
 4. The author may write this kind (§3.1): for sharer-only kinds the author equals the owner and the
    logged sharer of the camera; for locked cameras the same holds for presets and detection; for
-   `group_meta` the author is an admin at `log_seq`.
+   `group_meta` the author is an admin at `log_seq`. A tombstone of any group-scope kind is also
+   accepted from an admin at `log_seq` when its `log_seq` is at or after the current epoch's
+   `rotate` entry and the copy it replaces was under an older epoch (§4.5 step 3).
 5. For `shared_camera`, a `share` entry by the owner names this record id, and no later `unshare`
    does.
 
@@ -572,10 +574,14 @@ Rotation is split so that cutting someone off never depends on the group's size.
    error, so newer writes cannot stall the re-seal. For a removed sharer's cameras, the admin
    writes `unshare` entries and the server deletes every row of those cameras (no tombstones; the
    `unshare` entry tells every client, and members keep their local copy). Before re-sealing a
-   row, the admin's client runs reader rules 1 to 5 (§4.2) on it; a row that fails any rule is
-   skipped, not re-sealed and not listed in the attestation, and is counted in the diagnostic
-   counter. Such a row stays under the old epoch, so step 4 waits until an admin deletes it with
-   `reseal_chunk` (it accepts a `drop_invalid` list of record ids for this case).
+   row, the admin's client runs reader rules 1 to 5 (§4.2) on it. A row that fails any rule is
+   not re-sealed and never attested, and is counted in the diagnostic counter. Instead the admin's
+   client overwrites it through `put_shared_records` with its own sealed, signed tombstone under
+   the pending epoch (`key_epoch = n + 1`, an `hlc` past the row's, `log_seq` at or after
+   `pending_rotate_seq`). That tombstone is a fresh new-epoch row, so step 4 does not wait on it
+   and the attestation does not list it. Members see "Removed by <admin>" with **Undo**, as for
+   any delete. `reseal_chunk` itself never deletes a group row on the admin's word: the only rows
+   it deletes are those of cameras with an `unshare` entry.
 4. **Finish** (`finish_rotation`). When no `scope = 'group'` row under an older epoch remains, the
    admin signs the reseal attestation (§4.2) over the rows it re-sealed in step 3, and the server
    checks the count, makes `n + 1` the current epoch, sets `rotate_seq := pending_rotate_seq`,
@@ -841,7 +847,7 @@ grant execute on function peeper.<name>(...) to authenticated;
 | `append_log(group_id, expected_seq, op, subject, camera_id, entry, log_head)` | member | `promote`, `demote`, `key_change`, `share`, `unshare`, `camera_undrop` (admin only); the server checks the role rules of §4.4 on the plain columns (compare-and-swap on `log_seq`) | 60 per group per hour |
 | `begin_rotation(group_id, expected_seq, log_entries, log_head, subject, reason)` | admin (`remove`, `confirm_key`, manual), the subject (`leave`), or a member (`confirm_key` for a sole admin, §4.4) | step 1 of §4.5 under `select … for update` on the group row; never removes an admin | 2 log entries; no row writes |
 | `publish_epoch(group_id, new_epoch, wraps)` | admin | step 2 of §4.5: `new_epoch = pending_epoch`, wraps cover exactly the active members, replaces GK wraps, sets `wraps_published` | 16 wraps |
-| `reseal_chunk(group_id, new_epoch, records, unshared_cameras, drop_invalid)` | admin | step 3: each record must be an existing `scope = 'group'` row with `key_epoch < new_epoch` (camera-scope rows are refused); replaces `envelope`, `key_epoch`, sets `resealed_by`; keeps `author_user_id`, `sig`, `hlc`, `log_seq`; rows already at `new_epoch` are skipped. For each camera in `unshared_cameras` that has an `unshare` entry, deletes every row with that `camera_id` (all scopes) and its CK wraps. Deletes each `scope = 'group'` row in `drop_invalid` that is still under an older epoch (rows the admin's client found failing the reader rules) | 100 rows, 1 MiB per call |
+| `reseal_chunk(group_id, new_epoch, records, unshared_cameras)` | admin | step 3: each record must be an existing `scope = 'group'` row with `key_epoch < new_epoch` (camera-scope rows are refused); replaces `envelope`, `key_epoch`, sets `resealed_by`; keeps `author_user_id`, `sig`, `hlc`, `log_seq`; rows already at `new_epoch` are skipped. For each camera in `unshared_cameras` that has an `unshare` entry, deletes every row with that `camera_id` (all scopes) and its CK wraps. Deletes no other row: a group row that fails the reader rules is replaced by the admin's signed tombstone through `put_shared_records` (§4.5 step 3) | 100 rows, 1 MiB per call |
 | `finish_rotation(group_id, new_epoch, attestation)` | admin | step 4: refuses while any `scope = 'group'` row has `key_epoch < new_epoch`; refuses unless the attestation `count` equals the number of rows with `resealed_by` set and `key_epoch = new_epoch`; stores the `reseal` row; `epoch := new_epoch`, `rotate_seq := pending_rotate_seq`, clears pending; deletes tombstones (`deleted = true`) older than 90 days (`updated_at`) whose `owner_user_id` is not an active member. Never reads or changes camera-scope rows | — |
 | `set_camera_recipients(group_id, camera_id, ck_epoch, wraps, records)` | that camera's sharer | `ck_epoch` must be greater than the scope's current CK epoch (1 for a new share); replace every CK wrap of the scope under `ck_epoch` (recipients must be active members with no `camera_drop` in force), clear its stale mark, replace its `camera_address` and `secret` rows (all at this `ck_epoch`) and the `camera_recipients` row | 60 per hour |
 | `drop_camera_recipient(group_id, camera_id, user_id, expected_seq, log_entry, log_head)` | admin or the sharer | delete that user's CK wrap and mark the scope stale. Called by an admin, it also appends the signed `camera_drop` entry (compare-and-swap on `log_seq`); `user_id` must be an active member and not the camera's sharer, else 422 `invalid_drop_subject`; the sharer passes no entry, since it edits its own `camera_recipients` row | 60 per hour |
@@ -876,8 +882,10 @@ Rules of `put_shared_records`:
   `finish_rotation`). A `member_profile` only by the member it describes.
 - When the camera's `shared_camera` row has `locked = true`, `shared_presets` and
   `shared_detection` of that camera may be written only by the sharer.
-- `deleted = true` on any kind needs the row owner. The envelope is still required (a sealed,
-  signed tombstone). An unshare by an admin does not write tombstones: `reseal_chunk` deletes the
+- `deleted = true` on any kind needs the row owner, with one exception: while a rotation is
+  pending, an admin may write a tombstone over a `scope = 'group'` row that is still under an
+  older `key_epoch` (§4.5 step 3; `key_epoch = pending_epoch`, `log_seq` ≥ `pending_rotate_seq`).
+  The envelope is still required (a sealed, signed tombstone). An unshare by an admin does not write tombstones: `reseal_chunk` deletes the
   camera's rows (§4.5 step 3).
 - A `camera_address` or `secret` row needs `holds_scope(group_id, scope)`.
 - Per-kind caps (§3.1), 1000 rows and 4 MiB of envelopes per group, both counting tombstones.
@@ -1025,7 +1033,10 @@ project. That risk already exists for account sync and is not new here.
   - `drop_refuses_sharer_and_non_member` (a `camera_drop` naming the camera's sharer, a removed
     member or a non-member is refused with 422 `invalid_drop_subject`);
   - `reseal_skips_rows_failing_reader_rules` (client: a row with a bad writer signature is not
-    re-sealed and not attested);
+    re-sealed and not attested; the admin's client writes its own signed tombstone over it under
+    the pending epoch, finish succeeds, and members see "Removed by <admin>" with Undo);
+  - `reseal_chunk_deletes_only_unshared_camera_rows` (pgTAP: `reseal_chunk` deletes rows only of
+    cameras with an `unshare` entry; it has no way to delete any other group row);
   - `unshare_deletes_camera_rows_without_tombstones`;
   - `rid_known_answer` (the vectors of §3.1);
   - `account_delete_not_blocked_by_family_rows`;

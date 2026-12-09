@@ -224,7 +224,10 @@ and a group has at most 16 members.
   Tombstones of owners who are gone are deleted after a 90-day retention window, so a device that
   missed the delete cannot bring the record back (a device that has not synced for 90 days does a
   full pull first). Before re-sealing, the admin's client runs the reader rules on each row and
-  skips, never attests, a row that fails them. A member who fills the group cannot block their own removal, and a pgTAP
+  never re-seals or attests a row that fails them; it overwrites that row with its own signed
+  tombstone under the new epoch, which members see as "Removed by <admin>" with Undo. The server
+  never deletes a group row on an admin's word alone: `reseal_chunk` deletes only the rows of
+  cameras with an `unshare` entry. A member who fills the group cannot block their own removal, and a pgTAP
   test proves it.
 - **Credential keys after a removal.** An admin may not hold a camera's `CK`. So the revoke step
   marks every `CK` scope the removed person held as **stale**. Clients hide stale rows. The
