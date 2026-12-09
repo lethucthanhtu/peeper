@@ -24,6 +24,8 @@ pub enum ToastAction {
         slot: usize,
         device: DeviceId,
     },
+    /// Sends the last PTZ command that failed on a camera again (UX-04, `ui::ptz`).
+    RetryPtz { device: DeviceId },
     /// Shows the folder of a file that was just saved (UX-45, lane 2). `path` is the file.
     OpenFolder { path: PathBuf },
 }
@@ -36,6 +38,7 @@ pub fn handle(action: ToastAction) -> Vec<Msg> {
             slot,
             device: Some(device),
         }],
+        ToastAction::RetryPtz { device } => vec![Msg::RetryPtz(device)],
         ToastAction::OpenFolder { path } => vec![Msg::OpenFolderOf(path)],
     }
 }

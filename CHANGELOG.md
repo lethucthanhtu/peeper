@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The clip dialog has a **Browse…** button next to **Folder**, and each field (Start, End, Folder) now has a visible label that screen readers read too. A clip folder on drive C: is allowed, with a warning under the field (UX-40, UX-06).
 - Playback lists only the sources the camera has: a camera with an SD card only no longer shows a dead **Cloud** chip (UX-39).
 - Recordings now go to their own folder, `<data folder>\recordings`, until you pick another, instead of sharing the snapshot folder. Existing choices are kept (UX-45).
+- A PTZ move or preset command that fails now shows a toast with the reason and a **Retry** button, and the tile's pad shows **Not responding. Retry** with a warning icon until a command works again. A held move shows one toast, not one per try (UX-04).
 
 ## [0.5.31] - 2026-12-09
 

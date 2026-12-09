@@ -585,6 +585,8 @@ available the tile says **PTZ unavailable**.
 | Point at a spot | **Tap to point**, then click the video to centre the camera there (**Click video to centre camera**). Only on cameras that support it. |
 | Reset zoom | Double-click the zoom control (**Reset zoom (double-click)**). |
 
+If the camera does not take a move or a preset command (offline, wrong login, or it refuses), Peeper shows a toast with the reason and a **Retry** button. The tile's pad also shows a warning badge, **Not responding. Retry**, which sends the last command again when you click it. The badge goes away as soon as a command works.
+
 ### Presets
 
 Open **Presets** to view your camera's saved positions (**Position {n}**, or **No presets** when none are saved yet). Three view buttons in the picker header switch how positions are shown — **Preset cards** (default), **Preset list**, and **Preset table** — and Peeper remembers your choice across restarts (saved in `config.toml` as `[ui] preset_view_mode = "cards" | "list" | "table"`):

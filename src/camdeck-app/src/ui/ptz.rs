@@ -17,6 +17,8 @@ use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::traits::{Preset, PtzVelocity};
 
+mod failure;
+
 use super::grid::OverlayCtx;
 use super::icons::{self, Icon};
 use super::menu;
@@ -312,6 +314,7 @@ pub fn show(
     );
     // Set when a widget of the chrome holds the keyboard focus this frame.
     let mut focus_in = false;
+    msgs.extend(failure::show(ui, state, id, rect));
 
     if mem.point_mode
         && let Some(vrect) = tile.video_rect

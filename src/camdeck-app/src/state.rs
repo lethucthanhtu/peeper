@@ -884,6 +884,14 @@ pub enum Msg {
     ScheduledPresetReached(DeviceId, PresetId),
     /// A manual preset goto did not reach the camera, so where it looks is unknown.
     PtzGotoFailed(DeviceId, PresetId),
+    /// A PTZ command did not work: marks the pad failing; the tile tells the user once (UX-04).
+    PtzFailed(DeviceId, PtzCmd, crate::ptz_failure::PtzFailReason),
+    /// A PTZ command worked, so the pad is no longer failing.
+    PtzOk(DeviceId),
+    /// The tile showed the toast for the camera's PTZ failure, so it is not shown again.
+    PtzFailureAnnounced(DeviceId),
+    /// Sends the last failed PTZ command again (the toast's and the pad's Retry).
+    RetryPtz(DeviceId),
     /// Saves (`Some`) or removes (`None`) the local detection area of a camera's preset.
     SetPresetArea {
         device: DeviceId,
@@ -1315,6 +1323,8 @@ pub struct AppState {
     /// Preset moves on their way or seen arriving (only cameras whose position is polled, so
     /// the arrival can be seen); see [`DetectView::travelling`] and [`DetectView::arrived`].
     arrivals: crate::preset_arrival::Arrivals,
+    /// Cameras whose PTZ commands fail right now; see [`crate::ptz_failure`].
+    pub ptz_failures: crate::ptz_failure::PtzFailures,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -1433,6 +1443,7 @@ impl AppState {
             pending_scheduled: HashMap::new(),
             ptz_observing: HashSet::new(),
             arrivals: crate::preset_arrival::Arrivals::default(),
+            ptz_failures: crate::ptz_failure::PtzFailures::default(),
             playback: None,
             map_open: false,
             recordings: HashMap::new(),
@@ -4484,6 +4495,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             *state.ptz_moves.entry(device).or_default() += 1;
             Vec::new()
         }
+        Msg::PtzFailed(device, cmd, reason) => crate::ptz_failure::failed(state, device, cmd, reason),
+        Msg::PtzOk(device) => crate::ptz_failure::succeeded(state, &device),
+        Msg::PtzFailureAnnounced(device) => crate::ptz_failure::announced(state, &device),
+        Msg::RetryPtz(device) => crate::ptz_failure::retry(state, device),
         Msg::SetPresetArea {
             device,
             preset,

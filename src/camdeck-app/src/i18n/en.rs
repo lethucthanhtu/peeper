@@ -1523,8 +1523,8 @@ pub fn lookup(key: Key) -> &'static str {
             "{camera} refused the move. It may not support this one. Try another move."
         }
         Key::PtzFailedOther => "The move on {camera} failed. Try again in a moment.",
-        Key::PtzNotResponding => "Not responding",
-        Key::PtzNotRespondingHint => "The camera did not take the last move. Press Retry to send it again.",
+        Key::PtzNotResponding => "Not responding. Retry",
+        Key::PtzNotRespondingHint => "The camera did not take the last move. Click to send it again.",
         // --- lane 2: add camera and import ---
         Key::ImportSkipNoSerial => "No serial number in the Studio list, so it cannot be matched to a camera on your network.",
         Key::ImportSkipNoAddress => "No address: not found on your network and none typed.",
@@ -1533,8 +1533,26 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportSummaryAddedSkipped => "{added} added, {skipped} skipped",
         Key::ImportSummarySkippedHeading => "Skipped cameras",
         Key::ImportSummaryNeedPassword => "Imported cameras still need their password. Open a camera's settings to enter it once; you can reuse it for the other imported cameras.",
+        Key::AddCamDeleteAsk => "Delete {name}? It is removed from the grid, its areas and its schedules. This cannot be undone.",
+        Key::AddCamDeleteYes => "Delete camera",
+        Key::AddCamClearAsk => "Clear the saved password? It is deleted from this PC and cannot be restored, so the camera will ask for a password again.",
+        Key::AddCamTestFailedTitle => "Connection test failed",
+        Key::AddCamTestFailedHint => "You can still add the camera and fix the details later.",
+        Key::AddCamBrandEzviz => "EZVIZ",
+        Key::AddCamBrandImou => "Imou / Dahua",
+        Key::AddCamBrandGeneric => "Other (custom RTSP path)",
+        Key::AddCamScanTipsHeading => "If your camera does not appear:",
+        Key::AddCamScanTipNetwork => "Your PC and the camera must be on the same Wi-Fi or network.",
+        Key::AddCamScanTipPower => "Check that the camera is powered on and has finished starting.",
+        Key::AddCamScanTipOnvif => "Some cameras do not answer scans. Turn on ONVIF or LAN access in the camera app, or add the camera by its IP address.",
+        Key::AddCamScanTipVpn => "A VPN or firewall on this PC can block the scan. Pause it and scan again.",
+        Key::AddCamUseForAll => "Also use this password for the other cameras that need one ({count})",
+        Key::AddCamPasswordSavedFor => "Password saved for {count} cameras.",
         // --- lane 2: playback ---
         // --- lane 2: detection, talk and map ---
+        Key::TalkToggleIdle => "Talk. Click to start, or hold to talk",
+        Key::TalkToggleHeld => "Talking. Release to stop",
+        Key::TalkToggleOn => "Talking. Click to stop",
         Key::AreaDiscardAsk => "Discard changes? Your edits to the detection area are not saved.",
         Key::AreaDiscard => "Discard",
         Key::AreaKeepEditing => "Keep editing",
@@ -1544,6 +1562,3 @@ pub fn lookup(key: Key) -> &'static str {
         }
     }
 }
-        Key::TalkToggleIdle => "Talk. Click to start, or hold to talk",
-        Key::TalkToggleHeld => "Talking. Release to stop",
-        Key::TalkToggleOn => "Talking. Click to stop",

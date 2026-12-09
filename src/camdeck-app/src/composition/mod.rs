@@ -1833,7 +1833,8 @@ mod ptz_login_tests {
     }
 
     /// Regression: a manual goto marks its preset reached when sent; a goto that fails must
-    /// tell the state, also without a cloud fallback.
+    /// tell the state, also without a cloud fallback. It also reports the command, so the pad
+    /// can show it failing and Retry can send it again (UX-04).
     #[test]
     fn a_failed_preset_goto_is_reported_to_the_state() {
         let goto = |fails: bool| {
@@ -1856,11 +1857,17 @@ mod ptz_login_tests {
         };
         let failed = goto(true);
         assert!(
-            matches!(failed.as_slice(), [Msg::PtzGotoFailed(d, p)]
-                if d.as_str() == "lan:fake-ptz" && p.as_str() == "1"),
+            matches!(failed.as_slice(), [Msg::PtzGotoFailed(d, p), Msg::PtzFailed(d2, crate::state::PtzCmd::Goto(p2), reason)]
+                if d.as_str() == "lan:fake-ptz" && p.as_str() == "1"
+                    && d2 == d && p2 == p
+                    && *reason == crate::ptz_failure::PtzFailReason::Unreachable),
             "{failed:?}"
         );
-        assert!(goto(false).is_empty(), "a goto that worked reports nothing");
+        let worked = goto(false);
+        assert!(
+            matches!(worked.as_slice(), [Msg::PtzOk(d)] if d.as_str() == "lan:fake-ptz"),
+            "a goto that worked only reports success: {worked:?}"
+        );
     }
 
     #[test]

@@ -1380,8 +1380,26 @@ define_keys! {
     ImportSummaryAddedSkipped,
     ImportSummarySkippedHeading,
     ImportSummaryNeedPassword,
+    AddCamDeleteAsk,
+    AddCamDeleteYes,
+    AddCamClearAsk,
+    AddCamTestFailedTitle,
+    AddCamTestFailedHint,
+    AddCamBrandEzviz,
+    AddCamBrandImou,
+    AddCamBrandGeneric,
+    AddCamScanTipsHeading,
+    AddCamScanTipNetwork,
+    AddCamScanTipPower,
+    AddCamScanTipOnvif,
+    AddCamScanTipVpn,
+    AddCamUseForAll,
+    AddCamPasswordSavedFor,
     // --- lane 2: playback ---
     // --- lane 2: detection, talk and map ---
+    TalkToggleIdle,
+    TalkToggleHeld,
+    TalkToggleOn,
     AreaDiscardAsk,
     AreaDiscard,
     AreaKeepEditing,
@@ -1397,9 +1415,6 @@ pub fn tr(lang: Lang, key: Key) -> &'static str {
     }
 }
 
-    TalkToggleIdle,
-    TalkToggleHeld,
-    TalkToggleOn,
 /// Looks up `key` in the active language.
 pub fn t(key: Key) -> &'static str {
     tr(current(), key)
@@ -3504,6 +3519,30 @@ pub fn import_summary_title(added: usize, skipped: usize) -> String {
     tr(current(), key)
         .replace("{added}", &added.to_string())
         .replace("{skipped}", &skipped.to_string())
+}
+
+/// The question before a saved LAN camera is deleted.
+pub fn add_cam_delete_ask(name: &str) -> String {
+    fmt1(current(), Key::AddCamDeleteAsk, "{name}", name)
+}
+
+/// The "use it for the others too" checkbox; `count` is how many cameras still wait for a password.
+pub fn add_cam_use_for_all(count: usize) -> String {
+    fmt1(
+        current(),
+        Key::AddCamUseForAll,
+        "{count}",
+        &count.to_string(),
+    )
+}
+
+pub fn add_cam_password_saved_for(count: usize) -> String {
+    fmt1(
+        current(),
+        Key::AddCamPasswordSavedFor,
+        "{count}",
+        &count.to_string(),
+    )
 }
 
 pub fn import_action_count(count: usize) -> String {

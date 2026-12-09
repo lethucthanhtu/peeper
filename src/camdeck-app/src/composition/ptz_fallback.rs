@@ -13,6 +13,7 @@ use super::runtime::Notifier;
 use super::tiles::{TileDevice, preset_device_of, preset_names_of, ptz_device_of};
 use super::{CloudDevices, PTZ_TIMEOUT, fetch_named_presets_tracked};
 use crate::i18n;
+use crate::ptz_failure::PtzFailReason;
 use crate::state::{Msg, PtzCmd};
 
 /// Longest fault code and reason written to the log.
@@ -33,6 +34,7 @@ pub(super) struct PtzFallback {
 /// for the session, the route turns to the cloud twin, and the command is sent there once.
 /// A preset is not retried: preset ids differ between the camera and the cloud. A preset goto
 /// that does not reach the camera is reported to tile `id` with [`Msg::PtzGotoFailed`].
+/// The outcome of every command is reported with [`Msg::PtzOk`] or [`Msg::PtzFailed`].
 pub(super) async fn ptz(
     id: DeviceId,
     dev: Arc<TileDevice>,
@@ -44,39 +46,58 @@ pub(super) async fn ptz(
     if let PtzCmd::Goto(preset) = &cmd
         && !matches!(sent, Some(Ok(())))
     {
-        n.send(Msg::PtzGotoFailed(id, preset.clone()));
+        n.send(Msg::PtzGotoFailed(id.clone(), preset.clone()));
     }
-    let Some(Err(e)) = sent else {
-        return;
+    let outcome = match sent {
+        Some(Ok(())) => Ok(()),
+        // The camera could not be reached at all.
+        None => Err(PtzFailReason::Unreachable),
+        Some(Err(e)) => {
+            let route = if fallback.is_some() { "lan" } else { "direct" };
+            warn_failed("PTZ command failed", &e, route);
+            match fallback {
+                Some(fb) if camera_rejected(&e) && retries_on_cloud(&cmd) => {
+                    through_cloud(fb, &cmd, &e).await
+                }
+                _ => Err(PtzFailReason::of(&e)),
+            }
+        }
     };
-    let route = if fallback.is_some() { "lan" } else { "direct" };
-    warn_failed("PTZ command failed", &e, route);
-    let Some(fb) = fallback else {
-        return;
-    };
-    if !camera_rejected(&e)
-        || matches!(
-            cmd,
-            PtzCmd::Point { .. }
-                | PtzCmd::Goto(_)
-                | PtzCmd::SavePreset(_)
-                | PtzCmd::RenamePreset { .. }
-                | PtzCmd::DeletePreset(_)
-        )
-    {
-        return;
-    }
+    n.send(match outcome {
+        Ok(()) => Msg::PtzOk(id),
+        Err(reason) => Msg::PtzFailed(id, cmd, reason),
+    });
+}
+
+/// Only a move or stop is sent to the cloud twin: points and presets differ between the
+/// camera and the cloud.
+fn retries_on_cloud(cmd: &PtzCmd) -> bool {
+    matches!(cmd, PtzCmd::Move(_) | PtzCmd::Stop)
+}
+
+/// The camera rejected ONVIF PTZ with `rejected`: the LAN PTZ is marked failed, `cmd` is sent
+/// to the cloud twin once, and the presets are read from the cloud from now on.
+async fn through_cloud(
+    fb: PtzFallback,
+    cmd: &PtzCmd,
+    rejected: &Error,
+) -> Result<(), PtzFailReason> {
     fb.lan.mark_ptz_runtime_failed();
     let twin = ptz_device_of(&fb.lan, &fb.tile, &fb.cloud);
     if Arc::ptr_eq(&twin, &fb.tile) {
         tracing::warn!("the camera rejected ONVIF PTZ and no cloud device matches its serial");
         (fb.n.repaint)();
-        return;
+        return Err(PtzFailReason::of(rejected));
     }
     tracing::info!("the camera rejected ONVIF PTZ; PTZ goes through the cloud from now on");
-    if let Some(Err(e)) = send(&twin, &cmd).await {
-        warn_failed("PTZ command failed", &e, "cloud");
-    }
+    let outcome = match send(&twin, cmd).await {
+        Some(Ok(())) => Ok(()),
+        Some(Err(e)) => {
+            warn_failed("PTZ command failed", &e, "cloud");
+            Err(PtzFailReason::of(&e))
+        }
+        None => Err(PtzFailReason::Unreachable),
+    };
     // The PTZ hint, and the presets if the cloud device has them, now come from the cloud.
     let names = preset_names_of(&fb.lan, &fb.tile, &fb.cloud);
     let dev = preset_device_of(&fb.lan, &fb.tile, &fb.cloud);
@@ -87,6 +108,7 @@ pub(super) async fn ptz(
         }
         None => (fb.n.repaint)(),
     }
+    outcome
 }
 
 /// `None` when the device cannot be reached or has no PTZ.
@@ -448,6 +470,12 @@ mod tests {
                 loaded.map(|l| l[0].id.clone()),
                 Some(PresetId::new("cloud-1")),
                 "the presets now come from the twin"
+            );
+
+            let rest: Vec<Msg> = msgs.try_iter().collect();
+            assert!(
+                rest.iter().any(|m| matches!(m, Msg::PtzOk(d) if *d == id)),
+                "the move the twin took counts as worked: {rest:?}"
             );
 
             // A held key repeats the move, then releases with a stop: both go to the twin.
