@@ -16,6 +16,7 @@ struct CameraDetailView: View {
     @StateObject private var session = LiveSession()
     @State private var toastMessage: String?
     @State private var edit: CameraEdit?
+    @State private var newName = ""
     @State private var fullscreenChosen = false
     @State private var controlsHidden = false
     @State private var zoom = ZoomState()
@@ -61,7 +62,7 @@ struct CameraDetailView: View {
             Task { await store.ptzStop(cameraId: cameraId) }
         }
         .toast($toastMessage)
-        .cameraEditing($edit, onRemoved: { dismiss() })
+        .cameraEditing($edit, newName: $newName, onRemoved: { dismiss() })
     }
 
     // MARK: Layouts
@@ -157,7 +158,7 @@ struct CameraDetailView: View {
             } label: {
                 Label(L10n.text("camera.fullscreen"), systemImage: "arrow.up.left.and.arrow.down.right")
             }
-            CameraEditButtons(row: row, edit: $edit)
+            CameraEditButtons(row: row, edit: $edit, newName: $newName)
             Divider()
             MissingFeatureItems(hasPtz: row.hasPtz)
         } label: {

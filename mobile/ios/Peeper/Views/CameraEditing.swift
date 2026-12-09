@@ -18,9 +18,9 @@ enum CameraEdit: Identifiable {
 /// come back as a toast. `onRemoved` runs after a successful removal, for example to go back.
 struct CameraEditingModifier: ViewModifier {
     @Binding var edit: CameraEdit?
+    @Binding var newName: String
     var onRemoved: () -> Void = {}
     @EnvironmentObject private var store: EngineStore
-    @State private var newName = ""
     @State private var message: String?
 
     func body(content: Content) -> some View {
@@ -36,9 +36,6 @@ struct CameraEditingModifier: ViewModifier {
                 Button(L10n.text("action.cancel"), role: .cancel) { edit = nil }
             } message: {
                 Text(L10n.text("camera.remove.body"))
-            }
-            .onChange(of: edit?.id) { _ in
-                if case .rename(let row) = edit { newName = row.name }
             }
             .toast($message)
     }
@@ -83,8 +80,12 @@ struct CameraEditingModifier: ViewModifier {
 
 extension View {
     /// Adds the rename and remove dialogs for `edit`.
-    func cameraEditing(_ edit: Binding<CameraEdit?>, onRemoved: @escaping () -> Void = {}) -> some View {
-        modifier(CameraEditingModifier(edit: edit, onRemoved: onRemoved))
+    func cameraEditing(
+        _ edit: Binding<CameraEdit?>,
+        newName: Binding<String>,
+        onRemoved: @escaping () -> Void = {}
+    ) -> some View {
+        modifier(CameraEditingModifier(edit: edit, newName: newName, onRemoved: onRemoved))
     }
 }
 
@@ -92,9 +93,13 @@ extension View {
 struct CameraEditButtons: View {
     let row: CameraRow
     @Binding var edit: CameraEdit?
+    @Binding var newName: String
 
     var body: some View {
-        Button { edit = .rename(row) } label: {
+        Button {
+            newName = row.name
+            edit = .rename(row)
+        } label: {
             Label(L10n.text("camera.rename"), systemImage: "pencil")
         }
         Button(role: .destructive) { edit = .remove(row) } label: {

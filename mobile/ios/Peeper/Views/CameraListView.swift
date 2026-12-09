@@ -10,6 +10,7 @@ struct CameraListView: View {
     @State private var filter: SourceFilter = .all
     @State private var adding = false
     @State private var edit: CameraEdit?
+    @State private var newName = ""
     /// Tile width that decides the column count; grows with Dynamic Type so large text gets fewer,
     /// wider tiles.
     @ScaledMetric(relativeTo: .subheadline) private var minTileWidth: CGFloat = 160
@@ -37,7 +38,7 @@ struct CameraListView: View {
                                     CameraTileView(row: row)
                                 }
                                 .buttonStyle(.plain)
-                                .contextMenu { CameraEditButtons(row: row, edit: $edit) }
+                                .contextMenu { CameraEditButtons(row: row, edit: $edit, newName: $newName) }
                             }
                         }
                         .padding(16)
@@ -45,7 +46,7 @@ struct CameraListView: View {
                     .refreshable { await store.refresh() }
                 }
             }
-            .cameraEditing($edit)
+            .cameraEditing($edit, newName: $newName)
             .background(Hearth.bgApp)
             .navigationTitle(L10n.text("cameras.title"))
             .navigationDestination(for: String.self) { id in
