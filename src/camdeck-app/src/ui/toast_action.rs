@@ -11,7 +11,7 @@
 
 use camdeck_core::ids::DeviceId;
 
-use crate::state::Msg;
+use crate::state::{AppState, Msg};
 
 /// What a toast button does once pressed. Variants hold plain data only.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,19 +24,32 @@ pub enum ToastAction {
     },
 }
 
-/// Turns a pressed toast button into the messages that carry it out.
-pub fn handle(action: ToastAction) -> Vec<Msg> {
+/// Turns a pressed toast button into the messages that carry it out. `state` is read so an
+/// action that came too late does nothing: Undo never pushes out a camera that was put on the
+/// tile after the removal.
+pub fn handle(state: &AppState, action: ToastAction) -> Vec<Msg> {
     match action {
-        ToastAction::RestoreTile { page, slot, device } => vec![Msg::AssignTile {
-            page,
-            slot,
-            device: Some(device),
-        }],
+        ToastAction::RestoreTile { page, slot, device } => {
+            let taken = state
+                .layout
+                .pages
+                .get(page)
+                .and_then(|p| p.get(slot))
+                .is_some_and(Option::is_some);
+            if taken {
+                return Vec::new();
+            }
+            vec![Msg::AssignTile {
+                page,
+                slot,
+                device: Some(device),
+            }]
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Duration;
 
     use eframe::egui;
@@ -44,6 +57,19 @@ mod tests {
     use super::*;
     use crate::ui::theme;
     use crate::ui::toast::{Notice, ToastEvents, ToastHost, ToastKind, ToastQueue};
+
+    /// A state with an empty grid; the tiles in `restore` are free.
+    pub(crate) fn empty_state() -> AppState {
+        let dir = camdeck_config::paths::DataDir::resolve(
+            Some("E:\\unused".into()),
+            std::path::Path::new("E:\\unused"),
+        );
+        AppState::new(
+            &dir,
+            &camdeck_config::model::Config::default(),
+            Default::default(),
+        )
+    }
 
     fn restore() -> ToastAction {
         ToastAction::RestoreTile {
@@ -55,11 +81,21 @@ mod tests {
 
     #[test]
     fn restoring_a_tile_assigns_the_camera_back_to_its_slot() {
-        let msgs = handle(restore());
+        let msgs = handle(&empty_state(), restore());
         assert!(matches!(
             msgs.as_slice(),
             [Msg::AssignTile { page: 1, slot: 2, device: Some(d) }] if *d == DeviceId::lan("cam-1")
         ));
+    }
+
+    #[test]
+    fn undo_leaves_a_tile_alone_once_another_camera_sits_there() {
+        let mut st = empty_state();
+        st.layout.pages = vec![
+            vec![None; 4],
+            vec![None, None, Some(DeviceId::lan("cam-2")), None],
+        ];
+        assert!(handle(&st, restore()).is_empty());
     }
 
     #[test]

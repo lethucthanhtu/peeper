@@ -108,7 +108,10 @@ mod tests {
         assert_eq!(toast.text, i18n::grid_camera_removed());
         let b = toast.button.clone().expect("an Undo button");
         assert_eq!(b.label, i18n::grid_undo());
-        let msgs = crate::ui::toast_action::handle(b.action);
+        let msgs = crate::ui::toast_action::handle(
+            &crate::ui::toast_action::tests::empty_state(),
+            b.action,
+        );
         assert!(matches!(
             msgs.as_slice(),
             [Msg::AssignTile { page: 1, slot: 3, device: Some(d) }] if *d == cam()
@@ -134,6 +137,7 @@ mod tests {
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
+        let state = crate::ui::toast_action::tests::empty_state();
         let mut msgs = Vec::new();
         for (n, events) in [
             vec![egui::Event::PointerMoved(at)],
@@ -147,7 +151,7 @@ mod tests {
                 .0
                 .actions
             {
-                msgs.extend(crate::ui::toast_action::handle(action));
+                msgs.extend(crate::ui::toast_action::handle(&state, action));
             }
         }
         assert!(
