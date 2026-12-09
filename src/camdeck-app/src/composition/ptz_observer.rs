@@ -1283,4 +1283,191 @@ mod tests {
         );
         observers.shutdown();
     }
+
+    // ---- arrival reaches detection (owner bug 2026-12-09) ----------------------------
+
+    /// Eligible state with a second area on preset 2, observed, and at rest on preset 1.
+    fn resting_on_1(id: &DeviceId) -> AppState {
+        let mut st = eligible_state(id);
+        st.settings
+            .preset_areas
+            .entry(id.as_str().to_owned())
+            .or_default()
+            .insert(
+                "2".into(),
+                PresetArea {
+                    cells: "01".into(),
+                    ..area()
+                },
+            );
+        update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+        update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Goto(PresetId::new("1"))),
+        );
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(PresetId::new("1"))),
+        );
+        st
+    }
+
+    /// A vendor-app move is seen one idle poll plus one fast poll after the camera stops, and
+    /// the reducer marks it arrived: detection takes the new area on the next frame, with no
+    /// second settle time.
+    #[tokio::test(start_paused = true)]
+    async fn an_outside_move_is_seen_within_one_poll_and_is_arrived_at_once() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = resting_on_1(&id);
+        let area_1 = st.detect_view(&id).area;
+        // Reads at 0 s and 5 s on preset 1; the vendor app moves it to preset 2 just after the
+        // 5 s read, so the 10 s read is the first on preset 2.
+        let fake = FakePtz::new(vec![
+            Reply::At(pos(0.0)),
+            Reply::At(pos(0.0)),
+            Reply::At(pos(0.5)),
+        ]);
+        let ctl = controls(st.presets[&id].clone());
+        ctl.set_target(Some(&PresetId::new("1")));
+        let (task, seen) = spawn_run(&fake, &ctl);
+        settle().await;
+        advance(secs(5)).await;
+        let stopped = tokio::time::Instant::now();
+        advance(secs(5)).await;
+        assert_eq!(
+            lock(&seen).last(),
+            Some(&PtzObservation::Preset(PresetId::new("1")))
+        );
+        // The first read on preset 2 differs from the one before: the confirming read is fast.
+        advance(secs(1)).await;
+        assert_eq!(
+            lock(&seen).last(),
+            Some(&PtzObservation::Preset(PresetId::new("2")))
+        );
+        assert!(
+            stopped.elapsed() <= IDLE_POLL + MOVE_POLL,
+            "{:?}",
+            stopped.elapsed()
+        );
+        task.abort();
+
+        let moves = st.detect_view(&id).moves;
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(PresetId::new("2"))),
+        );
+        let view = st.detect_view(&id);
+        assert_ne!(view.area, area_1, "the new preset's area");
+        assert!(view.area.is_some());
+        assert_eq!(view.moves, moves + 1);
+        assert!(view.arrived, "seen at rest: no settle time");
+        assert!(!view.travelling);
+    }
+
+    /// Peeper's own goto switches the area when sent, waits while travelling, and the observed
+    /// arrival ends the wait without counting as another move (which would restart the settle).
+    #[test]
+    fn an_own_goto_arrival_applies_the_new_area_in_the_same_update() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = resting_on_1(&id);
+        update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Goto(PresetId::new("2"))),
+        );
+        let sent = st.detect_view(&id);
+        assert!(sent.travelling && !sent.arrived);
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(PresetId::new("2"))),
+        );
+        let here = st.detect_view(&id);
+        assert!(here.arrived && !here.travelling);
+        assert_eq!(here.area, sent.area);
+        assert_eq!(here.moves, sent.moves, "the arrival is not another move");
+    }
+
+    /// Rapid A -> B -> C: reads of A or B that come in late never replace C.
+    #[test]
+    fn rapid_gotos_keep_the_last_target() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = resting_on_1(&id);
+        st.presets
+            .get_mut(&id)
+            .expect("presets")
+            .push(preset("3", 0.9));
+        let (a, b, c) = (PresetId::new("1"), PresetId::new("2"), PresetId::new("3"));
+        for p in [&a, &b, &c] {
+            update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p.clone())));
+        }
+        let moves = st.detect_view(&id).moves;
+        for late in [&a, &b] {
+            let fx = update(
+                &mut st,
+                Msg::PtzObserved(id.clone(), PtzObservation::Preset(late.clone())),
+            );
+            assert!(fx.is_empty(), "{fx:?}");
+        }
+        assert_eq!(st.active_preset.get(&id), Some(&c));
+        assert_eq!(st.detect_view(&id).moves, moves);
+        assert!(st.detect_view(&id).travelling);
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(c.clone())),
+        );
+        assert!(st.detect_view(&id).arrived);
+        assert_eq!(st.active_preset.get(&id), Some(&c));
+    }
+
+    /// A scheduled goto is "reached" when the camera accepts it, which is when it starts to
+    /// turn: detection waits for the observed arrival, and a read of the old preset taken
+    /// before the camera left does not end the wait.
+    #[test]
+    fn a_scheduled_goto_waits_for_the_observed_arrival() {
+        use time::macros::datetime;
+        let id = DeviceId::lan("cam-1");
+        let mut st = resting_on_1(&id);
+        update(
+            &mut st,
+            Msg::Ptz(id.clone(), PtzCmd::Goto(PresetId::new("2"))),
+        );
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(PresetId::new("2"))),
+        );
+        st.settings
+            .preset_schedules
+            .insert(id.as_str().to_owned(), enabled_schedule());
+        update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 06:59:58 +07:00)),
+        );
+        let fx = update(
+            &mut st,
+            Msg::PresetScheduleTick(datetime!(2026-12-04 07:00:05 +07:00)),
+        );
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, Effect::ScheduledGotoPreset { .. })),
+            "{fx:?}"
+        );
+        assert!(st.detect_view(&id).travelling);
+        // A read from before the camera left.
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(PresetId::new("2"))),
+        );
+        assert!(st.detect_view(&id).travelling, "it has not left yet");
+        update(
+            &mut st,
+            Msg::ScheduledPresetReached(id.clone(), PresetId::new("1")),
+        );
+        let view = st.detect_view(&id);
+        assert!(view.travelling, "accepted is not arrived");
+        assert!(!view.arrived);
+        update(
+            &mut st,
+            Msg::PtzObserved(id.clone(), PtzObservation::Preset(PresetId::new("1"))),
+        );
+        assert!(st.detect_view(&id).arrived);
+    }
 }

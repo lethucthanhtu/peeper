@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Detection area follows a preset move sooner.** After a camera reaches a preset, local detection uses that preset's area on the next frame instead of waiting 2 more seconds. A move made in the EZVIZ app is picked up within one position check (about 6 s). A scheduled move now waits until the camera is really there, and a quick series of moves keeps the last one (ADR-0027).
+
 ## [0.5.28] - 2026-12-09
 
 ### Added

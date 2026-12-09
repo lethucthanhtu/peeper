@@ -545,6 +545,11 @@ impl DetectUi {
             settle.fresh = true;
             return false;
         }
+        if view.arrived {
+            // Seen resting on the preset: the picture is still, so its area applies to this
+            // frame. Waiting out the settle time here would only delay the new area.
+            settle.until = settle.until.min(now);
+        }
         if now < settle.until {
             return false;
         }
@@ -1544,6 +1549,44 @@ mod tests {
         assert!(d.offer_in(cfg, false, &id, test_frame(), on_view(false)));
         assert!(!d.moves[&id].fresh);
         wait_analysed(&d, 2);
+    }
+
+    /// Owner bug (2026-12-09): a move the observer saw arrive at a preset must use the new area
+    /// on the next frame, not after another [`SETTLE_SECS`].
+    #[test]
+    fn an_observed_arrival_uses_the_new_area_on_the_next_frame() {
+        let clock = Clock::default();
+        let (mut d, st, id) = motion_ui(&clock);
+        let cfg = &st.settings.detection;
+        assert!(d.offer_in(cfg, false, &id, test_frame(), DetectView::default()));
+        wait_analysed(&d, 1);
+        // A vendor-app move, seen resting on preset B: the count changes and it has arrived.
+        clock.set(5.0);
+        let arrived = DetectView {
+            moves: 1,
+            arrived: true,
+            ..DetectView::default()
+        };
+        assert!(d.offer_in(cfg, false, &id, test_frame(), arrived.clone()));
+        assert!(!d.moves[&id].fresh, "the first frame is the new reference");
+        wait_analysed(&d, 2);
+        // Peeper's own goto: the count changed when it was sent, the arrival comes 1.2 s later,
+        // inside the settle time; the arrival ends the wait at once.
+        clock.set(10.0);
+        let travelling = DetectView {
+            moves: 2,
+            travelling: true,
+            ..DetectView::default()
+        };
+        assert!(!d.offer_in(cfg, false, &id, test_frame(), travelling));
+        clock.set(11.2);
+        let here = DetectView {
+            moves: 2,
+            arrived: true,
+            ..DetectView::default()
+        };
+        assert!(d.offer_in(cfg, false, &id, test_frame(), here));
+        wait_analysed(&d, 3);
     }
 
     #[test]
