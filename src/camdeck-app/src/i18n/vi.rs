@@ -230,7 +230,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::Close => "Đóng",
         Key::Apply => "Áp dụng",
         Key::ResetDefault => "Mặc định",
-        Key::Delete => "Xoá",
+        Key::Delete => "Xóa",
         Key::Confirm => "Xác nhận",
         Key::Edit => "Sửa",
         Key::Refresh => "Làm mới",
@@ -242,8 +242,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SignInCloud => "Đăng nhập tài khoản đám mây",
 
         // PTZ
-        Key::PtzZoomIn => "Phóng to (+)",
-        Key::PtzZoomOut => "Thu nhỏ (−)",
+        Key::PtzZoomIn => "Zoom vào (+)",
+        Key::PtzZoomOut => "Zoom ra (−)",
         Key::PtzPad => "Xoay camera: giữ để di chuyển, hoặc dùng phím mũi tên",
         Key::PtzSpeed => "Tốc độ PTZ: {label} (bấm để đổi)",
         Key::PtzSpeedSlow => "Chậm",
@@ -267,12 +267,12 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::PtzPreset => "Vị trí đặt sẵn",
         Key::PtzPresetNumbered => "Vị trí {n}",
-        Key::PtzNoPresets => "Chưa có điểm đặt",
+        Key::PtzNoPresets => "Chưa có vị trí đặt sẵn",
         Key::PtzPresetSave => "Lưu vị trí",
         Key::PtzPresetSaveTitle => "Lưu vị trí",
         Key::PtzPresetRename => "Đổi tên",
         Key::PtzPresetRenameTitle => "Đổi tên vị trí",
-        Key::PtzPresetDelete => "Xoá vị trí",
+        Key::PtzPresetDelete => "Xóa vị trí",
         Key::PtzPresetNameHint => "Tên vị trí (tuỳ chọn)",
         Key::PtzPresetSaveFailed => "Không lưu được vị trí đặt sẵn. {error}",
         Key::PtzPresetDeleteFailed => "Không xóa được vị trí đặt sẵn. {error}",
@@ -312,7 +312,7 @@ pub fn lookup(key: Key) -> &'static str {
 
         // Playback
         Key::PlaybackSdBadge => "Thẻ nhớ",
-        Key::PlaybackViaCloudBadge => "Thẻ nhớ · Cloud",
+        Key::PlaybackViaCloudBadge => "Thẻ nhớ · Đám mây",
         Key::PlaybackPrevDay => "Ngày trước",
         Key::PlaybackNextDay => "Ngày sau",
         Key::PlaybackToday => "Hôm nay",
@@ -329,7 +329,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackPickSegment => "Chọn một đoạn trên dòng thời gian bên dưới để phát",
         Key::PlaybackPlayLatest => "Phát bản ghi mới nhất",
         Key::PlaybackSegmentsCount => "{count} đoạn ghi hình",
-        Key::PlaybackCloudLegend => "Cloud",
+        Key::PlaybackCloudLegend => "Đám mây",
         Key::PlaybackCloudNotPlayable => "Bản ghi cloud chưa phát được trong Peeper",
         Key::PlaybackJumpToEvent => "Nhảy tới sự kiện",
         Key::PlaybackEventsLoading => "Đang tải sự kiện…",
@@ -379,7 +379,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsSystemTitleBar => "Dùng thanh tiêu đề hệ thống",
         Key::SettingsPopupsOnTop => "Giữ cửa sổ bật lên trên các cửa sổ khác",
         Key::SettingsPopupsOnTopHint => {
-            "Bật: cửa sổ bật lên luôn nằm trên các ứng dụng khác, kể cả khi bạn chuyển đi. Tắt: chúng đi cùng Peeper và nằm sau ứng dụng khác khi bạn nhấn Alt+Tab."
+            "Bật: cửa sổ bật lên luôn nằm trên các ứng dụng khác, kể cả khi bạn chuyển đi. Tắt: chúng đi cùng Peeper và nằm sau ứng dụng khác khi bạn bấm Alt+Tab."
         }
         Key::SettingsStorage => "Lưu trữ",
         Key::SettingsAdvanced => "Nâng cao",
@@ -458,15 +458,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PadBackground => "Vẫn nhận khi cửa sổ ở nền",
         Key::PadButtons => "Nút bấm",
         Key::PadPressButton => "Bấm một nút…",
-        Key::PadBindTip => "Bấm vào rồi nhấn nút trên tay cầm",
+        Key::PadBindTip => "Bấm vào đây rồi bấm một nút trên tay cầm",
         Key::PadTest => "Thử tay cầm",
         Key::PadReset => "Khôi phục mặc định",
         Key::PadSticks => "Cần trái xoay camera, cần phải dời khung zoom, LT/RT (L2/R2) zoom.",
-        Key::PadPresetHint => "Giữ {button} + D-pad: điểm đặt 1–4",
+        Key::PadPresetHint => "Giữ {button} + D-pad: vị trí đặt sẵn 1–4",
         Key::PadConnected => "Đã kết nối {name}",
         Key::PadDisconnected => "Đã ngắt {name}",
         Key::PadNoPtz => "Camera này không xoay được",
-        Key::PadNoPreset => "Chưa có điểm đặt {n}",
+        Key::PadNoPreset => "Chưa có vị trí đặt sẵn {n}",
         Key::PadActFullscreen => "Toàn màn hình",
         Key::PadActBack => "Quay lại",
         Key::PadActSnapshot => "Chụp ảnh",
@@ -490,12 +490,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ShortcutCatApp => "Ứng dụng",
         Key::ShortcutChange => "Đổi",
         Key::ShortcutResetAll => "Đặt lại mọi phím tắt",
-        Key::ShortcutPress => "Nhấn một phím cho “{action}”. Esc để huỷ.",
+        Key::ShortcutPress => "Bấm một phím cho “{action}”. Bấm Esc để hủy.",
         Key::ShortcutUnbound => "Chưa gán",
         Key::ShortcutReserved => "{key} đã được dành riêng, không dùng được.",
         Key::ShortcutUsedBy => "Trùng phím: {key} đang dùng cho “{action}”.",
         Key::ShortcutHoldHint => "Giữ phím",
-        Key::ShortcutPressKey => "Nhấn một phím…",
+        Key::ShortcutPressKey => "Bấm một phím…",
         Key::ShortcutUseHere => "Dùng {key} ở đây",
         Key::ShortcutConflictUnset => "“{action}” sẽ thành Chưa gán.",
         Key::ShortcutConflictLose => "“{action}” sẽ mất {key}.",
@@ -530,8 +530,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ActPtzDown => "Cúi xuống",
         Key::ActPtzLeft => "Xoay trái",
         Key::ActPtzRight => "Xoay phải",
-        Key::ActPtzZoomIn => "Phóng to",
-        Key::ActPtzZoomOut => "Thu nhỏ",
+        Key::ActPtzZoomIn => "Zoom vào",
+        Key::ActPtzZoomOut => "Zoom ra",
         Key::ActEco => "Bật hoặc tắt chế độ tiết kiệm",
         Key::ActSettings => "Mở cài đặt",
         Key::ActNotifications => "Hiện hoặc ẩn thông báo",
@@ -619,8 +619,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpDirRight => "sang phải",
         Key::McpDirUp => "lên",
         Key::McpDirDown => "xuống",
-        Key::McpDirZoomIn => "phóng to",
-        Key::McpDirZoomOut => "thu nhỏ",
+        Key::McpDirZoomIn => "zoom vào",
+        Key::McpDirZoomOut => "zoom ra",
         Key::SettingsMcpConnected => "Đang có một tác nhân AI kết nối.",
         Key::SettingsMcpConnectTitle => "Kết nối ứng dụng AI",
         Key::SettingsMcpConnectHint => {
@@ -841,9 +841,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamAdd => "Thêm",
         Key::AddCamPasswordSection => "Mật khẩu",
         Key::AddCamNewPasswordHint => "Mật khẩu mới",
-        Key::AddCamClearPassword => "Xoá mật khẩu",
+        Key::AddCamClearPassword => "Xóa mật khẩu",
         Key::AddCamPasswordSaved => "Đã lưu mật khẩu mới.",
-        Key::AddCamPasswordCleared => "Đã xoá mật khẩu đã lưu.",
+        Key::AddCamPasswordCleared => "Đã xóa mật khẩu đã lưu.",
         Key::AddCamErrMissingName => "Nhập tên camera.",
         Key::AddCamErrMissingHost => "Nhập địa chỉ IP hoặc tên máy.",
         Key::AddCamErrBadHost => "Địa chỉ không hợp lệ. Chỉ nhập IP hoặc tên máy.",
@@ -1072,7 +1072,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleInvalidTime => "Dùng định dạng 24 giờ HH:MM (vd. 07:00).",
         Key::PresetScheduleNoDays => "Chọn ít nhất một ngày.",
         Key::PresetScheduleInvalidPreset => "Hãy chọn một vị trí trong danh sách.",
-        Key::PresetScheduleMissingPreset => "Vị trí đã bị xoá",
+        Key::PresetScheduleMissingPreset => "Vị trí đã bị xóa",
         Key::PresetScheduleMissingPresetHint => {
             "Camera không còn vị trí này. Hãy chọn vị trí khác."
         }
@@ -1116,10 +1116,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::WeekdaySatFull => "Thứ Bảy",
         Key::WeekdaySunFull => "Chủ Nhật",
         Key::RailGrid => "Lưới camera",
-        Key::RailSchedule => "Lịch preset của camera",
+        Key::RailSchedule => "Lịch vị trí đặt sẵn của camera",
         Key::ListSearchHint => "Tìm camera",
         Key::ListNoMatch => "Không có camera nào khớp",
-        Key::ListWatching => "{live} trên {total} đang xem",
+        Key::ListWatching => "Đang xem {live}/{total}",
         Key::StateLive => "Trực tiếp",
         Key::StateWaking => "Đang đánh thức",
         Key::StateAlarm => "Báo động",
@@ -1167,16 +1167,16 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ListViewList => "Dạng danh sách",
         Key::ListViewCards => "Dạng thẻ",
         Key::FsBack => "Về lưới",
-        Key::FsExit => "Thu nhỏ (Esc)",
+        Key::FsExit => "Thoát toàn màn hình (Esc)",
         Key::FsTalk => "Giữ để nói",
-        Key::FsSchedule => "Lịch preset",
+        Key::FsSchedule => "Lịch vị trí đặt sẵn",
         Key::FsOthers => "Camera khác",
         Key::StateAttempt => "Lần thử {n}",
         Key::PbHeaderTitle => "Phát lại · {name}",
         Key::PbHeaderClose => "Đóng (Esc)",
         Key::PbSourceGroup => "Nguồn ghi hình",
         Key::PbSourceSd => "Thẻ nhớ",
-        Key::PbSourceCloud => "Cloud",
+        Key::PbSourceCloud => "Đám mây",
         Key::PbSourceMissing => "Nguồn này không có bản ghi",
         Key::PbSourceNoCard => "Không có thẻ SD",
         // Hearth panels & dialogs
@@ -1247,7 +1247,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsGamepadMapLeftStick => "Cần trái",
         Key::SettingsGamepadMapPanTilt => "Xoay camera",
         Key::SettingsGamepadMapTriggers => "LT / RT",
-        Key::SettingsGamepadMapZoom => "Thu nhỏ / phóng to",
+        Key::SettingsGamepadMapZoom => "Zoom ra / vào",
         Key::SettingsGamepadMapDpad => "Nút chéo",
         Key::SettingsGamepadMapSelectCam => "Chọn camera",
         Key::SettingsAdvancedBridges => "Cầu nối",
@@ -1347,7 +1347,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasSuggestReasonAccount => "Cùng tài khoản",
         Key::AreasOpenMap => "Mở sơ đồ 2D",
         Key::AreasOpenMapHint => {
-            "Sắp xếp khu vực và camera trên sơ đồ 2D. Nhấn vào camera để mở xem."
+            "Sắp xếp khu vực và camera trên sơ đồ 2D. Bấm vào camera để mở xem."
         }
         Key::MapTitle => "Sơ đồ khu vực",
         Key::MapSummary => "{areas} · {cameras}",
@@ -1362,7 +1362,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapEmptyCameras => "Hãy thêm camera để đặt lên sơ đồ 2D.",
         Key::MapEmptyAreasTitle => "Chưa có khu vực nào",
         Key::MapEmptyAreasDesc => {
-            "Khu vực nhóm camera theo vị trí — như Sân vườn hay Cổng trước — để bạn sắp xếp trên sơ đồ 2D này và mở xem chỉ với một nhấn."
+            "Khu vực nhóm camera theo vị trí — như Sân vườn hay Cổng trước — để bạn sắp xếp trên sơ đồ 2D này và mở xem chỉ với một lần bấm."
         }
         Key::MapEmptyAreasSuggestHint => {
             "Tạo khu vực mới bên dưới hoặc chấp nhận một gợi ý phía trên. Không có thay đổi nào được tự động áp dụng."
@@ -1378,7 +1378,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::MapCameraInAreaA11y => "{camera}, {state}, thuộc {area}",
         Key::MapCameraUnassignedA11y => "{camera}, {state}, chưa gán khu vực",
-        Key::MapCameraDesc => "Nhấn Enter để mở, phím mũi tên để di chuyển.",
+        Key::MapCameraDesc => "Bấm Enter để mở, dùng phím mũi tên để di chuyển.",
         Key::MapDropInArea => "Thả vào {area}",
         Key::MapDropUnassigned => "Thả ngoài khu vực (chưa gán)",
         Key::MapStatusMovedCamIn => "Đã chuyển {camera} sang {area}",
@@ -1396,15 +1396,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncSignOutAsk => {
             "Đăng xuất tài khoản Peeper khỏi máy này? Camera, bố cục và cài đặt vẫn ở lại trên máy."
         }
-        Key::SyncForgetData => "Đồng thời xoá dữ liệu đồng bộ trên thiết bị này",
+        Key::SyncForgetData => "Đồng thời xóa dữ liệu đồng bộ trên thiết bị này",
         Key::SyncForgetDataHint => {
-            "Xoá khoá đồng bộ của máy này. Để kết nối lại, bạn cần thiết bị khác duyệt hoặc mã khôi phục."
+            "Xóa khoá đồng bộ của máy này. Để kết nối lại, bạn cần thiết bị khác duyệt hoặc mã khôi phục."
         }
-        Key::SyncForgetLocal => "Xoá dữ liệu đồng bộ trên thiết bị này",
+        Key::SyncForgetLocal => "Xóa dữ liệu đồng bộ trên thiết bị này",
         Key::SyncForgetLocalAsk => {
-            "Xoá khoá đồng bộ và mã thiết bị của máy này? Camera và cài đặt vẫn giữ nguyên. Không gửi gì đi."
+            "Xóa khoá đồng bộ và mã thiết bị của máy này? Camera và cài đặt vẫn giữ nguyên. Không gửi gì đi."
         }
-        Key::SyncForgetLocalButton => "Xoá",
+        Key::SyncForgetLocalButton => "Xóa",
         Key::SyncSignInGoogle => "Đăng nhập bằng Google",
         Key::SyncSignInBrowserHint => {
             "Mở trình duyệt của bạn. Peeper không bao giờ thấy mật khẩu Google của bạn."
@@ -1414,7 +1414,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncSignOut => "Đăng xuất",
         Key::SyncNow => "Đồng bộ ngay",
         Key::SyncRetry => "Thử lại",
-        Key::SyncStatusUnavailable => "Chế độ trên máy",
+        Key::SyncStatusUnavailable => "Chưa có đăng nhập",
         Key::SyncStatusSignedOut => "Chế độ trên máy",
         Key::SyncStatusSigningIn => "Đang đăng nhập…",
         Key::SyncStatusSyncing => "Đang đồng bộ…",
@@ -1440,7 +1440,7 @@ pub fn lookup(key: Key) -> &'static str {
             "Đây là thiết bị duy nhất của tài khoản nên không gỡ được. Hãy đăng xuất."
         }
         Key::SyncErrorStorageFull => {
-            "Bộ nhớ đồng bộ đã đầy. Xoá các camera không dùng nữa rồi thử lại."
+            "Bộ nhớ đồng bộ đã đầy. Xóa các camera không dùng nữa rồi thử lại."
         }
         Key::SyncErrorRefused => {
             "Dịch vụ đồng bộ từ chối thay đổi này. Hãy cập nhật Peeper rồi thử lại."

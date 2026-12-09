@@ -1428,7 +1428,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncSignOut => "Sign out",
         Key::SyncNow => "Sync now",
         Key::SyncRetry => "Try again",
-        Key::SyncStatusUnavailable => "Local mode",
+        Key::SyncStatusUnavailable => "Sign-in not available",
         Key::SyncStatusSignedOut => "Local mode",
         Key::SyncStatusSigningIn => "Signing in…",
         Key::SyncStatusSyncing => "Syncing…",

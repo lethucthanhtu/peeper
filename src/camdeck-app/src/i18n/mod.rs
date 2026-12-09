@@ -3728,6 +3728,9 @@ pub fn tray_status(total: usize, live: usize) -> String {
 // lane 1: motion (helpers)
 
 #[cfg(test)]
+mod vi_wording_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
