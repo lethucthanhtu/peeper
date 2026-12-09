@@ -37,13 +37,13 @@ pub struct FixedHeading {
     pub yaw: f32,
 }
 
-/// The owner's heading for `cam`, if one is usable (the last one wins).
-pub(super) fn fixed_yaw(fixed: &[FixedHeading], cam: usize) -> Option<f64> {
-    fixed
-        .iter()
-        .rev()
-        .find(|f| f.cam == cam && f.yaw.is_finite())
-        .map(|f| wrap(f64::from(f.yaw)))
+/// The owner's heading of each of the `cams` cameras, if one is usable (the last one wins).
+pub(super) fn owner_yaws(fixed: &[FixedHeading], cams: usize) -> Vec<Option<f64>> {
+    let mut yaws = vec![None; cams];
+    for f in fixed.iter().filter(|f| f.cam < cams && f.yaw.is_finite()) {
+        yaws[f.cam] = Some(wrap(f64::from(f.yaw)));
+    }
+    yaws
 }
 
 /// `link` with its heading replaced by the owner's exact one.

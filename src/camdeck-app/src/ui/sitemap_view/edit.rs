@@ -4,6 +4,7 @@
 
 use eframe::egui::{self, RichText};
 
+use camdeck_sitemap::build::wrap_deg;
 use camdeck_sitemap::model::OwnerEdit;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
@@ -31,7 +32,7 @@ pub fn parse_positive(text: &str) -> Option<f32> {
 /// A heading typed in degrees, folded into 0..360, or `None`.
 pub(super) fn parse_degrees(text: &str) -> Option<f32> {
     let v = text.trim().replace(',', ".").parse::<f32>().ok()?;
-    v.is_finite().then(|| v.rem_euclid(360.0))
+    v.is_finite().then(|| wrap_deg(v))
 }
 
 fn send(msgs: &mut Vec<Msg>, m: SitemapMsg) {
@@ -46,8 +47,32 @@ fn open_view(cx: &Ctx, mem: &ViewState) -> Option<ViewKey> {
         .or_else(|| cx.site.cameras.keys().next().cloned())
 }
 
-/// A labelled one-number field. The buffer shows `current` until the field is used; the typed
-/// text comes back when the field loses focus without Escape.
+/// A one-line field of one number, named by the label `name`. The buffer shows `shown` while the
+/// field is not in use. Comes back with the text typed when the field loses focus without Escape,
+/// and whether it has focus now.
+pub(super) fn text_field(
+    ui: &mut egui::Ui,
+    name: egui::Id,
+    buf: &mut String,
+    shown: &str,
+    editable: bool,
+) -> (Option<String>, bool) {
+    let resp = ui
+        .add_enabled(
+            editable,
+            egui::TextEdit::singleline(buf).desired_width(NUMBER_W),
+        )
+        .labelled_by(name);
+    let typed =
+        (resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape))).then(|| buf.clone());
+    let focused = resp.has_focus();
+    if !focused && buf != shown {
+        shown.clone_into(buf);
+    }
+    (typed, focused)
+}
+
+/// A labelled field of one positive number that shows `current` until it is used.
 fn number_field(
     ui: &mut egui::Ui,
     label: &str,
@@ -56,17 +81,7 @@ fn number_field(
     editable: bool,
 ) -> Option<String> {
     let name = ui.label(label);
-    let resp = ui
-        .add_enabled(
-            editable,
-            egui::TextEdit::singleline(buf).desired_width(NUMBER_W),
-        )
-        .labelled_by(name.id);
-    let typed =
-        (resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape))).then(|| buf.clone());
-    if !resp.has_focus() {
-        *buf = words::num(current);
-    }
+    let (typed, _) = text_field(ui, name.id, buf, &words::num(current), editable);
     typed.filter(|t| parse_positive(t).is_some())
 }
 

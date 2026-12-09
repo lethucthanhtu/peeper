@@ -6,7 +6,7 @@
 
 use camdeck_geo::solve::{FixedHeading, Placement, WeightedEvidence, solve_fixed};
 
-use crate::geo_metrics::PoseInput;
+use crate::geo_metrics::{PoseInput, pct};
 use crate::noise::Noise;
 use crate::pose;
 use crate::report::{SeedReport, mean};
@@ -109,7 +109,7 @@ fn score(input: &PoseInput, placements: &[Option<Placement>]) -> Score {
     Score {
         pos_m: mean(&e.pos_m),
         yaw_deg: mean(&e.yaw_deg),
-        blind_pct: (b.truth > 0).then(|| b.hits as f64 / b.truth as f64 * 100.0),
+        blind_pct: pct(b.hits, b.truth),
     }
 }
 

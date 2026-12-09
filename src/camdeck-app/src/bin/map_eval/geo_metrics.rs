@@ -246,6 +246,6 @@ fn pose_rows(
     );
 }
 
-fn pct(a: usize, b: usize) -> Option<f64> {
+pub(crate) fn pct(a: usize, b: usize) -> Option<f64> {
     ratio(a, b).map(|r| r * 100.0)
 }

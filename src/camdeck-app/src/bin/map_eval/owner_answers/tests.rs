@@ -17,11 +17,9 @@ fn placed(heading: Heading) -> Option<Placement> {
 }
 
 fn off_deg(f: &FixedHeading, truth: f32) -> f32 {
-    let tau = std::f32::consts::TAU;
-    let d = (f.yaw - truth).rem_euclid(tau);
-    (if d > std::f32::consts::PI { d - tau } else { d })
+    camdeck_geo::solve::wrap(f64::from(f.yaw - truth))
         .to_degrees()
-        .abs()
+        .abs() as f32
 }
 
 #[test]

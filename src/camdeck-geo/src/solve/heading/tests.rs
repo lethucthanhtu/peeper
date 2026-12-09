@@ -1,35 +1,10 @@
 use super::super::*;
 use super::*;
-
-fn pose(tx: f32, ty: f32, yaw: f32) -> Similarity2 {
-    Similarity2 {
-        tx,
-        ty,
-        yaw,
-        scale: 1.0,
-    }
-}
-
-/// A camera's ground point `p` (world frame) seen in the frame of a camera at pose `w`.
-fn in_frame(w: Similarity2, p: [f32; 2]) -> [f32; 2] {
-    let d = [p[0] - w.tx, p[1] - w.ty];
-    let (s, c) = (-w.yaw).sin_cos();
-    [d[0] * c + d[1] * s, -d[0] * s + d[1] * c]
-}
+use crate::solve::tests::{dist, in_frame, pose, seen_by_both};
 
 /// Twelve noise-free ground points both cameras see, around the middle of the two.
 fn overlap(a: usize, b: usize, wa: Similarity2, wb: Similarity2) -> WeightedEvidence {
-    let mid = [(wa.tx + wb.tx) / 2.0, (wa.ty + wb.ty) / 2.0];
-    let pairs = (0..12)
-        .map(|i| {
-            let p = [
-                mid[0] + (i % 4) as f32 * 1.5 - 2.0,
-                mid[1] + (i / 4) as f32 * 1.5 - 2.0,
-            ];
-            (in_frame(wa, p), in_frame(wb, p))
-        })
-        .collect();
-    weighted(a, b, PairEvidence::SharedPoints(pairs))
+    weighted(a, b, seen_by_both(wa, wb, 12))
 }
 
 /// A hand-off: `b`'s pose in `a`'s frame as measured, with `yaw_error` added to the heading.
@@ -59,10 +34,6 @@ fn weighted(a: usize, b: usize, evidence: PairEvidence) -> WeightedEvidence {
         evidence,
         confidence: 1.0,
     }
-}
-
-fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
 fn fix(cam: usize, yaw: f32) -> FixedHeading {

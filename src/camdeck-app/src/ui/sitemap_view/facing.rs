@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, RichText};
 
+use camdeck_core::ids::DeviceId;
 use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::build::{Answer, BuildState, Question};
 use camdeck_sitemap::model::OwnerEdit;
@@ -21,20 +22,36 @@ use crate::ui::side_cards::PreviewCache;
 use crate::ui::story_card::text::fill;
 use crate::ui::theme::{self, ButtonKind, radius, space};
 
-/// Width of the heading field, pixels.
-const FIELD_W: f32 = 80.0;
 /// The tallest the camera's picture gets on the card, pixels.
 const STILL_MAX_H: f32 = 170.0;
 
-/// The camera's still pictures, kept as textures between frames.
+/// The camera's still pictures, kept as textures between frames, and the Peeper camera the
+/// question's camera was last found as (looked up once per camera, not every frame).
 #[derive(Default)]
-pub struct StillCache(PreviewCache);
+pub struct StillCache {
+    pictures: PreviewCache,
+    device: Option<(CameraKey, Option<DeviceId>)>,
+}
 
 impl fmt::Debug for StillCache {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StillCache")
-            .field("pictures", &self.0.len())
+            .field("pictures", &self.pictures.len())
             .finish()
+    }
+}
+
+impl StillCache {
+    /// The Peeper camera `cam` is, if any.
+    fn device_of(&mut self, state: &AppState, cam: &CameraKey) -> Option<DeviceId> {
+        if self.device.as_ref().map(|(k, _)| k) != Some(cam) {
+            let id = state
+                .canonical_cameras()
+                .into_iter()
+                .find(|id| crate::sitemap::key_of(state, id) == *cam);
+            self.device = Some((cam.clone(), id));
+        }
+        self.device.as_ref().and_then(|(_, id)| id.clone())
     }
 }
 
@@ -109,12 +126,11 @@ pub fn card(
 
 /// The latest picture Peeper holds of `cam`, fitted into the card, or a line saying there is none.
 fn still(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, cam: &CameraKey) {
-    let frame = cx
-        .state
-        .canonical_cameras()
-        .into_iter()
-        .find(|id| crate::sitemap::key_of(cx.state, id) == *cam)
-        .and_then(|id| mem.stills.0.get(ui.ctx(), cx.state, &id, Instant::now()));
+    let frame = mem.stills.device_of(cx.state, cam).and_then(|id| {
+        mem.stills
+            .pictures
+            .get(ui.ctx(), cx.state, &id, Instant::now())
+    });
     match frame {
         Some((tex, size)) => {
             let alt = fill(Key::SmHeadingStillAlt, &[("camera", &cx.name(cam))]);
@@ -135,16 +151,12 @@ pub fn field(ui: &mut egui::Ui, buf: &mut String, yaw: f32, editable: bool) -> O
     let name = ui.label(i18n::t(Key::SmHeadingField));
     let mut typed = None;
     ui.horizontal(|ui| {
-        let resp = ui
-            .add_enabled(
-                editable,
-                egui::TextEdit::singleline(buf).desired_width(FIELD_W),
-            )
-            .labelled_by(name.id);
-        if resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            typed = edit::parse_degrees(buf).filter(|d| bearing::shown_deg(*d) != shown);
-        }
-        let point = match edit::parse_degrees(buf).filter(|_| resp.has_focus()) {
+        let (text, focused) = edit::text_field(ui, name.id, buf, &shown.to_string(), editable);
+        typed = text
+            .as_deref()
+            .and_then(edit::parse_degrees)
+            .filter(|d| bearing::shown_deg(*d) != shown);
+        let point = match edit::parse_degrees(buf).filter(|_| focused) {
             Some(deg) => Compass::of(deg),
             None => Compass::of(f32::from(shown)),
         };
@@ -153,9 +165,6 @@ pub fn field(ui: &mut egui::Ui, buf: &mut String, yaw: f32, editable: bool) -> O
                 .size(theme::text::BODY_SM)
                 .color(theme::palette().text_muted),
         );
-        if !resp.has_focus() {
-            *buf = shown.to_string();
-        }
     });
     typed.map(OwnerEdit::CameraYaw)
 }

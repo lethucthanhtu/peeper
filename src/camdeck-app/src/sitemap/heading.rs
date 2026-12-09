@@ -6,6 +6,8 @@
 //! later Build map because it is an owner edit; it is dropped only when the owner changes it or
 //! the camera moved (`SiteFile::forget_heading`).
 
+use std::collections::BTreeSet;
+
 use camdeck_geo::solve::{FixedHeading, Heading};
 use camdeck_geo::{Method, Source};
 use camdeck_sitemap::build::{Confirmed, Question};
@@ -33,7 +35,7 @@ pub(super) fn fixed_headings(
         }
         Question::CameraHeight { .. } | Question::KnownDistance { .. } => None,
     });
-    kept.chain(answered).filter(|f| f.yaw.is_finite()).collect()
+    kept.chain(answered).collect()
 }
 
 /// Where a solved heading came from, as the map records it.
@@ -48,15 +50,17 @@ pub(super) fn yaw_source(heading: Heading) -> Source {
 
 /// The owner's heading of `cam` in degrees: the home view's edit first, else any other view's.
 fn owner_heading(site: &SiteFile, cam: &CameraKey) -> Option<f32> {
-    let views = site.edits.iter().filter(|(view, _)| view.camera == *cam);
-    let (home, others): (Vec<_>, Vec<_>) = views.partition(|(view, _)| view.view == View::Home);
-    home.into_iter()
-        .chain(others)
-        .flat_map(|(_, edits)| edits.iter())
-        .find_map(|e| match e {
-            OwnerEdit::CameraYaw(deg) => Some(*deg),
-            _ => None,
-        })
+    let yaw_of = |home: bool| {
+        site.edits
+            .iter()
+            .filter(|(view, _)| view.camera == *cam && (view.view == View::Home) == home)
+            .flat_map(|(_, edits)| edits.iter())
+            .find_map(|e| match e {
+                OwnerEdit::CameraYaw(deg) => Some(*deg),
+                _ => None,
+            })
+    };
+    yaw_of(true).or_else(|| yaw_of(false))
 }
 
 /// Drops the owner's heading of every camera that moved to a view no stored pose matches
@@ -69,7 +73,8 @@ pub(super) fn forget_moved_headings(s: &mut SitemapState) {
         .poses
         .iter()
         .filter(|(_, state)| matches!(state, PoseState::Unknown { .. }))
-        .map(|(view, _)| &view.camera);
+        .map(|(view, _)| &view.camera)
+        .collect::<BTreeSet<_>>();
     for cam in moved {
         site.forget_heading(cam);
     }

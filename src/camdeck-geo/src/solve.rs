@@ -4,7 +4,7 @@ use crate::estimate::{Estimate, Source};
 use evidence::link_of;
 use fuse::fuse;
 pub use heading::{FixedHeading, Heading};
-use heading::{fixed_yaw, pinned};
+use heading::{owner_yaws, pinned};
 use link::{Link, trace};
 pub use link::{rotate, wrap};
 
@@ -141,7 +141,8 @@ pub fn solve_fixed(
             edges.push((w.b, w.a, link.inverse()));
         }
     }
-    let pin = |cam: usize, link: Link| match fixed_yaw(fixed, cam) {
+    let owner = owner_yaws(fixed, cams);
+    let pin = |cam: usize, link: Link| match owner[cam] {
         Some(yaw) => pinned(link, yaw),
         None => link,
     };
@@ -155,10 +156,7 @@ pub fn solve_fixed(
     world
         .iter()
         .enumerate()
-        .map(|(i, l)| {
-            let owner = fixed_yaw(fixed, i).is_some();
-            l.as_ref().map(|l| placement(i, l, owner))
-        })
+        .map(|(i, l)| l.as_ref().map(|l| placement(i, l, owner[i].is_some())))
         .collect()
 }
 
