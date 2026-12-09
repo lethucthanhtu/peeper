@@ -35,6 +35,7 @@ mod edit;
 mod facing;
 mod markers;
 mod panels;
+mod result;
 mod turn;
 mod words;
 
@@ -144,6 +145,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
             panels::unreadable(ui);
         } else if failed {
             panels::failed(ui, true, &mut msgs);
+            result::show(ui, state, &mut msgs);
         } else {
             panels::empty(ui, !state.canonical_cameras().is_empty(), &mut msgs);
         }

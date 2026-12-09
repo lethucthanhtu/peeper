@@ -129,6 +129,7 @@ pub fn failed(ui: &mut egui::Ui, offer_build: bool, msgs: &mut Vec<Msg>) {
 pub fn side(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site, msgs: &mut Vec<Msg>) {
     ui.set_width(ui.available_width());
     confidence(ui, cx, msgs);
+    super::result::show(ui, cx.state, msgs);
     if let BuildState::Asking(q) = cx.state.sitemap.build.state() {
         match q {
             Question::CameraHeading { cam, guess_deg } => {

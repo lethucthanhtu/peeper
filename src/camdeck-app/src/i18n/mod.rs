@@ -1593,6 +1593,14 @@ define_keys! {
     SmUnlinked,
     SmUnreadable,
     SmStoriesTitle,
+    SmResultPlaced,
+    SmResultPlacedOne,
+    SmResultNight,
+    SmResultNoPicture,
+    SmResultNoGround,
+    SmOpenOnce,
+    SmRetryDaylight,
+    SmRetryWaiting,
 }
 
 /// Looks up `key` in a specific language.
