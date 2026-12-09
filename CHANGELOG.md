@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.41] - 2026-12-10
+
 ### Changed
 - When something fails, Peeper says what went wrong in plain words and gives one thing to try. The original error text is still there behind **Details**.
 - Vietnamese uses one word for each idea everywhere, for example "Vị trí đặt sẵn", "Đám mây", "xóa" and "Bấm", in sentence case. A full grid reads "Đang xem 4/4".
