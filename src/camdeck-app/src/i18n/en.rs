@@ -1513,6 +1513,14 @@ pub fn lookup(key: Key) -> &'static str {
             "This folder is on drive C:, where Windows is installed. Peeper can save here, but a full drive C: slows Windows down. Pick another drive if you have one."
         }
         // --- lane 2: ptz ---
+        Key::PtzPresetDeleteAsk => "Delete {preset}? The preset schedule moves the camera there at:",
+        Key::PtzPresetDeleteYes => "Delete position",
+        Key::PtzPresetDeleteKeep => "Keep position",
+        Key::PresetScheduleSave => "Save schedule",
+        Key::PresetScheduleDiscard => "Discard changes",
+        Key::PtzSavePositionConfirm => "Save position",
+        Key::PtzSavePositionCancel => "Don't save",
+        Key::PtzRenameConfirm => "Save name",
         Key::PtzFailedUnreachable => {
             "{camera} did not get the move. Check that the camera is on and on your network, then try again."
         }

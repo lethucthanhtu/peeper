@@ -1366,6 +1366,14 @@ define_keys! {
     // --- lane 2 ---
     StorageSystemDriveWarning,
     // --- lane 2: ptz ---
+    PtzPresetDeleteAsk,
+    PtzPresetDeleteYes,
+    PtzPresetDeleteKeep,
+    PresetScheduleSave,
+    PresetScheduleDiscard,
+    PtzSavePositionConfirm,
+    PtzSavePositionCancel,
+    PtzRenameConfirm,
     PtzFailedUnreachable,
     PtzFailedAuth,
     PtzFailedRefused,

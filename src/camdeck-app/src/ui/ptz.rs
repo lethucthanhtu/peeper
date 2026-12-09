@@ -18,6 +18,7 @@ use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::traits::{Preset, PtzVelocity};
 
 mod failure;
+mod preset_delete;
 
 use super::grid::OverlayCtx;
 use super::icons::{self, Icon};
@@ -244,6 +245,8 @@ struct PtzMemory {
     editing: Option<InlinePresetEdit>,
     /// Preset whose card should receive focus on the frame after cancelling an inline edit.
     restore_focus: Option<PresetId>,
+    /// The "delete this position?" question, open while a schedule still uses the position.
+    delete: Option<preset_delete::Confirm>,
     /// Tap-to-point mode toggle for this tile.
     point_mode: bool,
     /// Time of the last dispatched tap-to-point command (rate-limit gate).
@@ -403,14 +406,10 @@ pub fn show(
                 });
             }
             Some(PresetAction::Delete(preset)) => {
-                if mem.last_preset.as_ref() == Some(&preset) {
-                    mem.last_preset = None;
+                match preset_delete::ask(state, id, list, user_names, &preset) {
+                    Some(question) => mem.delete = Some(question),
+                    None => msgs.push(preset_delete::delete(mem, thumbs, id, preset)),
                 }
-                thumbs.remove(id, &preset);
-                msgs.push(Msg::DeletePreset {
-                    device: id.clone(),
-                    preset,
-                });
             }
             Some(PresetAction::Save { default_index }) => {
                 msgs.push(Msg::OpenSavePreset {
@@ -427,6 +426,12 @@ pub fn show(
         mem.presets_open = false;
         mem.editing = None;
         mem.restore_focus = None;
+    }
+    match preset_delete::show(ui, rect, id, &mut mem.delete) {
+        Some(preset_delete::Answer::Delete(preset)) => {
+            msgs.push(preset_delete::delete(mem, thumbs, id, preset));
+        }
+        Some(preset_delete::Answer::Keep) | None => {}
     }
     if !controls.arrows {
         if controls.tap_to_point && (show_chrome || mem.point_mode) {

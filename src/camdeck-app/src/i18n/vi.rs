@@ -1491,6 +1491,14 @@ pub fn lookup(key: Key) -> &'static str {
             "Thư mục này nằm trên ổ C:, nơi cài Windows. Peeper vẫn lưu được ở đây, nhưng ổ C: đầy sẽ làm Windows chậm đi. Hãy chọn ổ khác nếu có."
         }
         // --- lane 2: ptz ---
+        Key::PtzPresetDeleteAsk => "Xóa {preset}? Lịch vị trí đặt sẵn đưa camera tới vị trí này lúc:",
+        Key::PtzPresetDeleteYes => "Xóa vị trí",
+        Key::PtzPresetDeleteKeep => "Giữ vị trí",
+        Key::PresetScheduleSave => "Lưu lịch",
+        Key::PresetScheduleDiscard => "Bỏ thay đổi",
+        Key::PtzSavePositionConfirm => "Lưu vị trí",
+        Key::PtzSavePositionCancel => "Không lưu",
+        Key::PtzRenameConfirm => "Lưu tên",
         Key::PtzFailedUnreachable => {
             "{camera} không nhận được lệnh xoay. Kiểm tra camera đã bật và cùng mạng chưa, rồi thử lại."
         }

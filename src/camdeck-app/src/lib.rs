@@ -44,6 +44,7 @@ pub mod popup_owner;
 pub mod preset_arrival;
 pub mod preset_schedule;
 pub mod preset_thumbs;
+pub mod preset_undo;
 pub mod ptz_failure;
 pub mod ptz_observe;
 pub mod quick;

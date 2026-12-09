@@ -892,6 +892,8 @@ pub enum Msg {
     PtzFailureAnnounced(DeviceId),
     /// Sends the last failed PTZ command again (the toast's and the pad's Retry).
     RetryPtz(DeviceId),
+    /// Puts back the name and area of the preset deleted last on the camera (UX-05).
+    UndoDeletePreset(DeviceId),
     /// Saves (`Some`) or removes (`None`) the local detection area of a camera's preset.
     SetPresetArea {
         device: DeviceId,
@@ -1325,6 +1327,7 @@ pub struct AppState {
     arrivals: crate::preset_arrival::Arrivals,
     /// Cameras whose PTZ commands fail right now; see [`crate::ptz_failure`].
     pub ptz_failures: crate::ptz_failure::PtzFailures,
+    pub preset_undo: crate::preset_undo::PresetUndo,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -1444,6 +1447,7 @@ impl AppState {
             ptz_observing: HashSet::new(),
             arrivals: crate::preset_arrival::Arrivals::default(),
             ptz_failures: crate::ptz_failure::PtzFailures::default(),
+            preset_undo: crate::preset_undo::PresetUndo::default(),
             playback: None,
             map_open: false,
             recordings: HashMap::new(),
@@ -3626,6 +3630,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             preset,
             list,
         } => {
+            crate::preset_undo::hold(state, &device, &preset);
             let had_name = clear_preset_name(&mut state.settings.preset_names, &device, &preset);
             let had_area = clear_preset_name(&mut state.settings.preset_areas, &device, &preset);
             state.area.forget_preset(&device, &preset);
@@ -4499,6 +4504,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::PtzOk(device) => crate::ptz_failure::succeeded(state, &device),
         Msg::PtzFailureAnnounced(device) => crate::ptz_failure::announced(state, &device),
         Msg::RetryPtz(device) => crate::ptz_failure::retry(state, device),
+        Msg::UndoDeletePreset(device) => crate::preset_undo::undo(state, &device),
         Msg::SetPresetArea {
             device,
             preset,

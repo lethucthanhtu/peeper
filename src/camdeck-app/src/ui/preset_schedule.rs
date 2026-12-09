@@ -1518,8 +1518,8 @@ pub fn show_body(
 const FOOTER_CANCEL: usize = 0;
 const FOOTER_DONE: usize = 1;
 
-/// What a click on footer button `clicked` does. Cancel drops the edits and closes, the same as
-/// the title bar's X and Esc (which clear the editor when the dialog closes). Done saves when
+/// What a click on footer button `clicked` does. Discard drops the edits and closes, the same as
+/// the title bar's X and Esc (which clear the editor when the dialog closes). Save saves when
 /// every row is valid; the dialog closes once the save is applied.
 fn footer_click(
     clicked: Option<usize>,
@@ -1555,11 +1555,14 @@ pub fn show_footer_outcome(
     let p = theme::palette();
     let can_save = mem.can_save();
     let disabled_tip = first_invalid_reason(&mem.rows);
-    let mut primary = DialogAction::primary(i18n::t(Key::PresetScheduleDone)).enabled(can_save);
+    let mut primary = DialogAction::primary(i18n::t(Key::PresetScheduleSave)).enabled(can_save);
     if let Some(tip) = disabled_tip {
         primary = primary.disabled_tip(tip);
     }
-    let actions = [DialogAction::ghost(i18n::cancel()), primary];
+    let actions = [
+        DialogAction::ghost(i18n::t(Key::PresetScheduleDiscard)),
+        primary,
+    ];
     let mut msgs = body.msgs;
     ui.horizontal(|ui| {
         let buttons_w = 2.0 * (size::DIALOG_BUTTON_MIN_W + 32.0) + space::SM;
@@ -1582,7 +1585,8 @@ pub fn show_footer_outcome(
     msgs
 }
 
-/// Renders the footer: the note on the left, "Cancel" and "Done" (save and close) on the right.
+/// Renders the footer: the note on the left, "Discard changes" and "Save schedule" (save and
+/// close) on the right.
 /// `msgs` are the body's messages, passed on.
 pub fn show_footer(
     ui: &mut egui::Ui,
@@ -2269,6 +2273,31 @@ mod tests {
             cleared.clear();
             cleared
         });
+    }
+
+    #[test]
+    fn the_footer_buttons_are_named_by_what_they_do() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+
+        let (state, a, _) = two_cameras();
+        let h = Harness::builder()
+            .with_size(egui::vec2(820.0, 120.0))
+            .with_context_setup(install_look)
+            .build_ui_state(
+                |ui, mem: &mut ScheduleEditorState| {
+                    let device = DeviceId::lan("cam1");
+                    show_footer(ui, &device, mem, Vec::new());
+                },
+                loaded(&state, &a),
+            );
+        h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::PresetScheduleSave));
+        h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::PresetScheduleDiscard));
+        assert!(
+            h.query_by_role_and_label(egui::Role::Button, i18n::t(Key::PresetScheduleDone))
+                .is_none(),
+            "the vague \"Done\" is gone"
+        );
     }
 
     #[test]
