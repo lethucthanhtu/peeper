@@ -1547,6 +1547,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TrayAlertsOn => "Alerts: On",
         Key::TrayAlertsOff => "Alerts: Off",
         Key::TraySnapshotAll => "Snapshot all cameras",
+        Key::TraySnapshotsSaved => "{saved} of {total} snapshots saved",
         Key::TrayOpenSettings => "Open settings",
         Key::TrayStatusNone => "No cameras",
         Key::TrayStatusOne => "1 camera, {live} live",

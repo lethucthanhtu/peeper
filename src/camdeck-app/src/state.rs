@@ -549,6 +549,9 @@ pub enum Msg {
     PtzObserverActive(DeviceId, bool),
     SceneJumped(DeviceId),
     Snapshot(DeviceId),
+    /// Snapshots of these cameras taken together, then one Windows toast with the count: tray
+    /// "Snapshot all" while the window is hidden, when no in-app toast can be seen.
+    SnapshotBatch(Vec<DeviceId>),
     /// Starts or stops recording a live tile.
     ToggleRecord(DeviceId),
     /// Unmutes a tile (muting the one that played) or mutes it.
@@ -1059,6 +1062,8 @@ pub enum Effect {
     },
     /// Device and the snapshot folder.
     Snapshot(DeviceId, PathBuf),
+    /// Devices and the snapshot folder; ends with one Windows toast (see `Msg::SnapshotBatch`).
+    SnapshotBatch(Vec<DeviceId>, PathBuf),
     /// Device, camera name (for the file name) and the recording folder.
     StartRecording(DeviceId, String, PathBuf),
     StopRecording(DeviceId),
@@ -2958,6 +2963,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
+        Msg::SnapshotBatch(ids) => vec![Effect::SnapshotBatch(ids, state.snapshot_dir())],
         Msg::ToggleRecord(id) => {
             if state.recordings.remove(&id).is_some() {
                 return vec![Effect::StopRecording(id)];

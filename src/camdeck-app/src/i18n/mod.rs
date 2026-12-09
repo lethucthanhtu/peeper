@@ -1398,6 +1398,7 @@ define_keys! {
     TrayAlertsOn,
     TrayAlertsOff,
     TraySnapshotAll,
+    TraySnapshotsSaved,
     TrayOpenSettings,
     TrayStatusNone,
     TrayStatusOne,
@@ -3759,6 +3760,18 @@ pub fn empty_tip3_detail() -> &'static str {
 
 // lane 1: tile (helpers)
 // lane 1: keys (helpers)
+/// "{saved} of {total} snapshots saved": the Windows toast after a tray "Snapshot all".
+pub fn tray_snapshots_saved(saved: usize, total: usize) -> String {
+    fmt2(
+        current(),
+        Key::TraySnapshotsSaved,
+        "{saved}",
+        &saved.to_string(),
+        "{total}",
+        &total.to_string(),
+    )
+}
+
 pub fn tray_status(total: usize, live: usize) -> String {
     let live = live.to_string();
     match total {

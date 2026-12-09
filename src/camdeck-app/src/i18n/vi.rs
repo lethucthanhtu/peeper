@@ -1525,6 +1525,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TrayAlertsOn => "Thông báo: bật",
         Key::TrayAlertsOff => "Thông báo: tắt",
         Key::TraySnapshotAll => "Chụp ảnh mọi camera",
+        Key::TraySnapshotsSaved => "Đã lưu {saved}/{total} ảnh",
         Key::TrayOpenSettings => "Mở cài đặt",
         Key::TrayStatusNone => "Chưa có camera",
         Key::TrayStatusOne => "1 camera, {live} đang phát",

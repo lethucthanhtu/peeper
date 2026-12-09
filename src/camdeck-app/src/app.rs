@@ -368,10 +368,11 @@ impl CamDeckApp {
             Some(tray) => tray.commands().try_iter().collect(),
             None => return,
         };
+        let hidden = self.hidden_to_tray.load(Ordering::Acquire);
         let mut msgs = Vec::new();
         let mut quit = false;
         for cmd in cmds {
-            let plan = tray::plan_command(&self.state, cmd);
+            let plan = tray::plan_command(&self.state, cmd, hidden);
             msgs.extend(plan.msgs);
             quit |= plan.quit;
         }

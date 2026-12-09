@@ -240,8 +240,10 @@ pub struct TrayPlan {
 /// Pure plan for a [`TrayCommand`] given the current [`AppState`].
 ///
 /// "Open settings" first brings the window back (it may be hidden in the tray) and then opens the
-/// page. "Snapshot all" takes one snapshot per live camera.
-pub fn plan_command(state: &AppState, cmd: TrayCommand) -> TrayPlan {
+/// page; when a dialog is already open it only brings the window back, so the dialog and what
+/// was typed in it stay. "Snapshot all" takes one snapshot per live camera; while the window is
+/// `hidden` they go as one batch that ends with a Windows toast, since no in-app toast shows.
+pub fn plan_command(state: &AppState, cmd: TrayCommand, hidden: bool) -> TrayPlan {
     let msgs = match cmd {
         TrayCommand::Open => vec![Msg::ShellActivate],
         TrayCommand::ToggleAlerts => {
@@ -249,7 +251,17 @@ pub fn plan_command(state: &AppState, cmd: TrayCommand) -> TrayPlan {
             cfg.enabled = !cfg.enabled;
             vec![Msg::SetNotificationConfig(cfg)]
         }
-        TrayCommand::SnapshotAll => live_cameras(state).into_iter().map(Msg::Snapshot).collect(),
+        TrayCommand::SnapshotAll => {
+            let live = live_cameras(state);
+            if live.is_empty() {
+                Vec::new()
+            } else if hidden {
+                vec![Msg::SnapshotBatch(live)]
+            } else {
+                live.into_iter().map(Msg::Snapshot).collect()
+            }
+        }
+        TrayCommand::OpenSettings if state.dialogs.open.is_some() => vec![Msg::ShellActivate],
         TrayCommand::OpenSettings => vec![Msg::ShellActivate, Msg::OpenSettings],
         TrayCommand::Quit => {
             return TrayPlan {
@@ -890,11 +902,11 @@ mod tests {
     #[test]
     fn tray_command_plan_maps_open_toggle_alerts_and_quit() {
         let st_on = test_state(true);
-        let plan = plan_command(&st_on, TrayCommand::Open);
+        let plan = plan_command(&st_on, TrayCommand::Open, false);
         assert!(matches!(plan.msgs.as_slice(), [Msg::ShellActivate]));
         assert!(!plan.quit);
 
-        let plan = plan_command(&st_on, TrayCommand::ToggleAlerts);
+        let plan = plan_command(&st_on, TrayCommand::ToggleAlerts, false);
         match plan.msgs.as_slice() {
             [Msg::SetNotificationConfig(cfg)] => {
                 assert!(!cfg.enabled, "toggles enabled from true to false");
@@ -902,10 +914,10 @@ mod tests {
             other => panic!("unexpected msgs: {other:?}"),
         }
 
-        let plan = plan_command(&st_on, TrayCommand::Quit);
+        let plan = plan_command(&st_on, TrayCommand::Quit, false);
         assert!(plan.quit && plan.msgs.is_empty());
 
-        match plan_command(&test_state(false), TrayCommand::ToggleAlerts)
+        match plan_command(&test_state(false), TrayCommand::ToggleAlerts, false)
             .msgs
             .as_slice()
         {
@@ -918,7 +930,7 @@ mod tests {
 
     #[test]
     fn open_settings_brings_the_window_back_before_opening_the_page() {
-        let plan = plan_command(&test_state(true), TrayCommand::OpenSettings);
+        let plan = plan_command(&test_state(true), TrayCommand::OpenSettings, false);
         assert!(
             matches!(
                 plan.msgs.as_slice(),
@@ -932,7 +944,7 @@ mod tests {
     #[test]
     fn snapshot_all_takes_one_snapshot_per_live_camera_and_skips_the_rest() {
         let (st, live) = state_with_cameras(&[Live, Opening, Live, Reconnecting]);
-        let plan = plan_command(&st, TrayCommand::SnapshotAll);
+        let plan = plan_command(&st, TrayCommand::SnapshotAll, false);
         let got: Vec<&DeviceId> = plan
             .msgs
             .iter()
@@ -945,7 +957,41 @@ mod tests {
         assert!(!plan.quit);
 
         let (st, _) = state_with_cameras(&[Opening]);
-        assert!(plan_command(&st, TrayCommand::SnapshotAll).msgs.is_empty());
+        assert!(
+            plan_command(&st, TrayCommand::SnapshotAll, false)
+                .msgs
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn snapshot_all_while_hidden_goes_as_one_batch_of_the_live_cameras() {
+        let (st, live) = state_with_cameras(&[Live, Opening, Live]);
+        let plan = plan_command(&st, TrayCommand::SnapshotAll, true);
+        match plan.msgs.as_slice() {
+            [Msg::SnapshotBatch(ids)] => {
+                assert_eq!(ids.as_slice(), [live[0].clone(), live[2].clone()])
+            }
+            other => panic!("unexpected msgs: {other:?}"),
+        }
+        let (st, _) = state_with_cameras(&[Opening]);
+        assert!(
+            plan_command(&st, TrayCommand::SnapshotAll, true)
+                .msgs
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn open_settings_keeps_a_dialog_that_is_already_open() {
+        let mut st = test_state(true);
+        st.dialogs.open = Some(crate::state::Dialog::About);
+        let plan = plan_command(&st, TrayCommand::OpenSettings, false);
+        assert!(
+            matches!(plan.msgs.as_slice(), [Msg::ShellActivate]),
+            "{:?}",
+            plan.msgs
+        );
     }
 
     // ---- the menu model ----
