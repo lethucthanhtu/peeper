@@ -190,7 +190,10 @@ mod tests {
             hlc: &hlc,
         };
         let env = out.rows[0].envelope.as_deref().expect("envelope");
-        assert_eq!(open_record(&keyring, binding("a"), env).expect("open"), b"x");
+        assert_eq!(
+            open_record(&keyring, binding("a"), env).expect("open"),
+            b"x"
+        );
         // A tombstone is sealed too, so the server cannot make one.
         let env = out.rows[1].envelope.as_deref().expect("tombstone envelope");
         assert_eq!(

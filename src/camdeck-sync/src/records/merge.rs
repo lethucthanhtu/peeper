@@ -735,7 +735,6 @@ mod tests {
         use crate::records::pace::pull_floor;
 
         const NOW: u64 = 1_700_000_000_000;
-        let mut dev = Dev::new();
         // A row too far ahead for the clock, a readable one inside the allowed skew, and an
         // unreadable one far ahead (it only shows up in `max_hlc`).
         let refused = pulled("r2", NOW + MAX_AHEAD_MS + 1, Some("b=1"));
