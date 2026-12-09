@@ -1253,7 +1253,8 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
     indexes.dedup();
     let dismissed = indexes.into_iter().map(Msg::DismissBanner);
     let pressed = events.actions.into_iter().flat_map(toast_action::handle);
-    dismissed.chain(pressed).collect()
+    let lapsed = events.lapsed.into_iter().flat_map(toast_action::lapse);
+    dismissed.chain(pressed).chain(lapsed).collect()
 }
 
 /// `true` for an info banner that asks the user to act: "update available" and "update ready to

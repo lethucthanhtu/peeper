@@ -288,6 +288,9 @@ pub struct ToastEvents {
     pub gone_banners: Vec<Toast>,
     /// Buttons pressed this frame; see [`super::toast_action::handle`].
     pub actions: Vec<ToastAction>,
+    /// Buttons whose toast was closed or ran out without a press; see
+    /// [`super::toast_action::lapse`].
+    pub lapsed: Vec<ToastAction>,
 }
 
 /// The toast queue plus the clock it counts against. Lives in the UI state.
@@ -361,12 +364,23 @@ impl ToastHost {
         if let Some(left) = self.queue.next_expiry() {
             ctx.request_repaint_after(left.min(MAX_FRAME_STEP).max(Duration::from_millis(16)));
         }
+        let lapsed = unpressed(&removed, &actions);
         removed.retain(|t| t.banner);
         ToastEvents {
             gone_banners: removed,
             actions,
+            lapsed,
         }
     }
+}
+
+/// The buttons of the `removed` toasts that were not pressed: their offer ran out.
+fn unpressed(removed: &[Toast], pressed: &[ToastAction]) -> Vec<ToastAction> {
+    removed
+        .iter()
+        .filter_map(|t| t.button.as_ref().map(|b| b.action.clone()))
+        .filter(|a| !pressed.contains(a))
+        .collect()
 }
 
 /// What one drawn toast reports back.

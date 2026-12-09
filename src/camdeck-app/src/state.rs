@@ -892,8 +892,10 @@ pub enum Msg {
     PtzFailureAnnounced(DeviceId),
     /// Sends the last failed PTZ command again (the toast's and the pad's Retry).
     RetryPtz(DeviceId),
-    /// Puts back the name and area of the preset deleted last on the camera (UX-05).
+    /// Drops the camera's held preset delete and puts the preset back in the list (UX-05).
     UndoDeletePreset(DeviceId),
+    /// The Undo toast is gone: sends the camera's held preset delete.
+    CommitPresetDelete(DeviceId),
     /// The tile showed the Undo toast for the camera's last deleted preset.
     PresetUndoAnnounced(DeviceId),
     /// Saves (`Some`) or removes (`None`) the local detection area of a camera's preset.
@@ -2836,6 +2838,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.camera(&id).is_some() {
                 let keep: Vec<PresetId> = list.iter().map(|p| p.id.clone()).collect();
                 state.presets.insert(id.clone(), list);
+                crate::preset_undo::hide_held(state, &id);
                 // An empty list is never trusted to prune pictures: a read that went to the
                 // wrong route or failed looks the same. Deleting a preset removes its picture.
                 if keep.is_empty() {
@@ -3508,7 +3511,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if let Some(list) = list
                 && state.camera(&device).is_some()
             {
-                state.presets.insert(device, list);
+                state.presets.insert(device.clone(), list);
+                crate::preset_undo::hide_held(state, &device);
             }
             Vec::new()
         }
@@ -3612,6 +3616,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     }
                 }
             }
+            crate::preset_undo::saved(state, &device, &preset);
             let mut fx = Vec::new();
             if save_config {
                 fx.push(Effect::SaveConfig);
@@ -3621,18 +3626,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             fx
         }
-        Msg::DeletePreset { device, preset } => {
-            if state.camera(&device).is_none() {
-                return Vec::new();
-            }
-            vec![Effect::Ptz(device, PtzCmd::DeletePreset(preset))]
-        }
+        Msg::DeletePreset { device, preset } => crate::preset_undo::hold(state, device, preset),
         Msg::PresetDeleted {
             device,
             preset,
             list,
         } => {
-            crate::preset_undo::hold(state, &device, &preset);
             let had_name = clear_preset_name(&mut state.settings.preset_names, &device, &preset);
             let had_area = clear_preset_name(&mut state.settings.preset_areas, &device, &preset);
             state.area.forget_preset(&device, &preset);
@@ -4509,6 +4508,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::PtzFailureAnnounced(device) => crate::ptz_failure::announced(state, &device),
         Msg::RetryPtz(device) => crate::ptz_failure::retry(state, device),
         Msg::UndoDeletePreset(device) => crate::preset_undo::undo(state, &device),
+        Msg::CommitPresetDelete(device) => crate::preset_undo::commit(state, &device),
         Msg::PresetUndoAnnounced(device) => crate::preset_undo::announced(state, &device),
         Msg::SetPresetArea {
             device,

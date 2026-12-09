@@ -1536,7 +1536,7 @@ pub fn lookup(key: Key) -> &'static str {
             "The camera did not take the last move. Click to send it again."
         }
         Key::PtzPresetDeletedUndoable => {
-            "Deleted {preset}. Undo puts back its name and detection area."
+            "Deleted {preset}. Undo brings it back until this message goes."
         }
         Key::PtzPresetUndo => "Undo",
         // --- lane 2: add camera and import ---

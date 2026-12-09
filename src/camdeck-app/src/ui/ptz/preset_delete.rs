@@ -2,8 +2,8 @@
 //!
 //! The Presets popup closes on a click, so the question is a small card on the tile, not a popup:
 //! it names the schedule times that go to the position, and Cancel is focused so Enter keeps it.
-//! A position no schedule uses is deleted at once, as before. The delete itself keeps the name and
-//! area for an undo ([`crate::preset_undo`]).
+//! A position no schedule uses is deleted without a question. Either way the delete is held until
+//! the Undo toast goes, so Undo puts the position back exactly ([`crate::preset_undo`]).
 
 use std::collections::BTreeMap;
 
@@ -94,7 +94,7 @@ pub(super) fn delete(
     }
 }
 
-/// Raises the Undo toast once the camera confirmed a delete that left a name or area to put back.
+/// Raises the Undo toast once for the delete the state holds for this camera.
 pub(super) fn announce_undo(
     ctx: &egui::Context,
     state: &AppState,
@@ -323,19 +323,13 @@ mod tests {
     #[test]
     fn a_confirmed_delete_raises_the_undo_toast_once() {
         let mut st = state(1);
-        st.settings
-            .preset_names
-            .entry(cam().as_str().to_owned())
-            .or_default()
-            .insert("2".to_owned(), "Yard".to_owned());
         let ctx = egui::Context::default();
         assert!(announce_undo(&ctx, &st, &cam()).is_none());
         crate::state::update(
             &mut st,
-            Msg::PresetDeleted {
+            Msg::DeletePreset {
                 device: cam(),
                 preset: PresetId::new("2"),
-                list: None,
             },
         );
         let msg = announce_undo(&ctx, &st, &cam()).expect("toast raised");

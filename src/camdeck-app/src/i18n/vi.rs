@@ -1514,7 +1514,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzNotResponding => "Không phản hồi. Thử lại",
         Key::PtzNotRespondingHint => "Camera chưa nhận lệnh vừa rồi. Bấm để gửi lại.",
         Key::PtzPresetDeletedUndoable => {
-            "Đã xóa {preset}. Bấm Hoàn tác để lấy lại tên và vùng phát hiện."
+            "Đã xóa {preset}. Bấm Hoàn tác trước khi thông báo này tắt để lấy lại."
         }
         Key::PtzPresetUndo => "Hoàn tác",
         // --- lane 2: add camera and import ---

@@ -28,8 +28,20 @@ pub enum ToastAction {
     RetryPtz { device: DeviceId },
     /// Shows the folder of a file that was just saved (UX-45, lane 2). `path` is the file.
     OpenFolder { path: PathBuf },
-    /// Puts back the name and area of the preset just deleted (UX-05, `ui::ptz`).
+    /// Keeps the preset just deleted: its delete is held until this toast goes (UX-05,
+    /// `crate::preset_undo`).
     UndoDeletePreset { device: DeviceId },
+}
+
+/// What happens when a toast goes away with its button not pressed. Only a held preset delete
+/// waits on its toast: the camera gets the delete once Undo is no longer offered.
+pub fn lapse(action: ToastAction) -> Vec<Msg> {
+    match action {
+        ToastAction::UndoDeletePreset { device } => vec![Msg::CommitPresetDelete(device)],
+        ToastAction::RestoreTile { .. }
+        | ToastAction::RetryPtz { .. }
+        | ToastAction::OpenFolder { .. } => Vec::new(),
+    }
 }
 
 /// Turns a pressed toast button into the messages that carry it out.
@@ -81,6 +93,18 @@ mod tests {
         assert!(
             matches!(msgs.as_slice(), [Msg::UndoDeletePreset(d)] if *d == DeviceId::lan("cam-1"))
         );
+    }
+
+    #[test]
+    fn an_undo_delete_toast_that_lapses_sends_the_held_delete() {
+        let msgs = lapse(ToastAction::UndoDeletePreset {
+            device: DeviceId::lan("cam-1"),
+        });
+        assert!(
+            matches!(msgs.as_slice(), [Msg::CommitPresetDelete(d)] if *d == DeviceId::lan("cam-1"))
+        );
+        assert!(lapse(restore()).is_empty());
+        assert!(lapse(ToastAction::RetryPtz { device: DeviceId::lan("cam-1") }).is_empty());
     }
 
     #[test]
@@ -199,6 +223,7 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         let mut actions = Vec::new();
+        let mut lapsed = Vec::new();
         for (n, events) in [
             vec![egui::Event::PointerMoved(at)],
             vec![press(true)],
@@ -207,17 +232,31 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            actions.extend(
-                frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events)
-                    .0
-                    .actions,
-            );
+            let (got, _) = frame(&ctx, &mut host, 0.1 * (n + 1) as f64, events);
+            actions.extend(got.actions);
+            lapsed.extend(got.lapsed);
         }
         assert_eq!(actions, [restore()]);
+        assert!(lapsed.is_empty(), "a pressed button did not lapse");
         assert!(
             host.queue().is_empty(),
             "pressing the button closes the toast"
         );
+    }
+
+    #[test]
+    fn a_button_toast_that_runs_out_reports_its_button_as_lapsed_once() {
+        let ctx = setup();
+        let mut host = ToastHost::default();
+        undo_toast(&ctx, &mut host);
+        let mut lapsed = Vec::new();
+        for n in 1..=12 {
+            let (events, _) = frame(&ctx, &mut host, f64::from(n), vec![]);
+            assert!(events.actions.is_empty());
+            lapsed.extend(events.lapsed);
+        }
+        assert_eq!(lapsed, [restore()]);
+        assert!(host.queue().is_empty());
     }
 
     #[test]
