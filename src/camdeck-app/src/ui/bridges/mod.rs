@@ -5,6 +5,9 @@
 //! Secrets typed in the login form live in dialog memory only until Submit or Cancel, then they
 //! are moved into the message (or dropped) and the buffers are emptied.
 
+mod account;
+#[cfg(test)]
+mod kittest_tests;
 mod login;
 mod model;
 mod state;
@@ -12,6 +15,7 @@ mod state;
 mod tests;
 mod view;
 
+use self::account::*;
 pub use self::login::*;
 pub use self::model::*;
 pub use self::state::*;

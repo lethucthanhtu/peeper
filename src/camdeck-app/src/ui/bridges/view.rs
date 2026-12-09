@@ -228,28 +228,7 @@ pub(super) fn bridge_row(
                         .color(p.text),
                     );
                     ui.add_space(space::XS);
-                    ui.horizontal_wrapped(|ui| {
-                        for op in account_actions(link) {
-                            let (kind, label) = match op {
-                                AccountOp::Connect => {
-                                    (ButtonKind::Secondary, i18n::t(i18n::Key::BridgeConnect))
-                                }
-                                AccountOp::Disconnect => {
-                                    (ButtonKind::Secondary, i18n::t(i18n::Key::BridgeDisconnect))
-                                }
-                                AccountOp::Logout => {
-                                    (ButtonKind::Danger, i18n::t(i18n::Key::BridgeSignOut))
-                                }
-                            };
-                            if theme::add_button(ui, kind, label, true).clicked() {
-                                msgs.push(Msg::BridgeAccount(
-                                    row.id.clone(),
-                                    account.account_id.clone(),
-                                    op,
-                                ));
-                            }
-                        }
-                    });
+                    account_actions_row(ui, mem, &mut msgs, row, &account.account_id, link);
                     ui.add_space(space::XS);
                 });
             }

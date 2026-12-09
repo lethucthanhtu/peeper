@@ -62,6 +62,10 @@ pub struct BridgesState {
     pub(super) focus_first: bool,
     pub(super) focused_login: HashMap<String, String>,
     pub(super) captcha: HashMap<String, CaptchaTexture>,
+    /// The account that is being asked "sign out?", if any.
+    pub(super) sign_out: Option<PendingSignOut>,
+    /// Focus Cancel on the next frame (the question just opened).
+    pub(super) focus_cancel: bool,
 }
 
 impl std::fmt::Debug for BridgesState {
@@ -110,5 +114,6 @@ impl BridgesState {
         self.buffers.clear();
         self.focused_login.clear();
         self.captcha.clear();
+        self.sign_out = None;
     }
 }
