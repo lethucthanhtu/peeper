@@ -1,0 +1,146 @@
+# ADR-0064: Spatial site map and blind-spot tracking
+
+- Status: Proposed
+- Date: 2026-12-09
+- Design: [spatial map design](../superpowers/specs/2026-12-09-spatial-map-design.md)
+- Plan: [spatial map plan](../superpowers/plans/2026-12-09-spatial-map.md)
+
+## Context
+
+The owner has a few PTZ cameras (two EZVIZ H8c class today) over a large yard with many blind
+spots, and wants three things: more information from those cameras, detection and prediction of
+movement through the blind spots, and cameras that learn the site by themselves with PTZ and build
+a 2D map (3D later).
+
+What exists:
+
+- [ADR-0060](0060-camera-areas.md): an abstract area sketch (`ui/map2d.rs`), logical units, no
+  metres, no geometry from the cameras. It also defines the canonical camera of a LAN/cloud twin
+  group (`AppState::area_canonical`, `AppState::physical_camera_groups`).
+- [ADR-0046](0046-ptz-panorama-scan.md) (accepted, not implemented): safe owner-started PTZ
+  panorama scans with an out-of-process stitcher helper.
+- `detect/`: YOLOX person / vehicle / animal detections per camera at 416 px input;
+  `detect/track.rs` is display-only box smoothing; `detect/worker.rs` reports `scene_jump`.
+- EZVIZ and Imou PTZ are open loop (no position read back); only ONVIF reports `position()`.
+
+Owner answers (Q-23): the tracking story is the goal and the map is the backdrop (Q1); the map must
+be drafted **automatically from the cameras** with zero required input, a one-tap scale fix and
+hand edits as optional tools, an imported image only as an overlay, no satellite tiles (Q2, Q5c);
+only owner-started sweeps under ADR-0046 budgets now, scheduled quiet-hour exploration later (Q3);
+appearance features RAM-only with a 10-minute wipe and a setting to turn them off (Q4); 3D is a
+research spike (Q5a); heavy work in an opt-in helper with an optional MIT/Apache model download of
+100-400 MB (Q5b).
+
+Since the story is the goal, it can start in **image space** (zones and travel times between
+cameras) before any metric map exists. Metric accuracy from a single camera at 20-25 m is tens of
+percent until measured, so the map must not be a prerequisite for the story.
+
+## Decision
+
+1. **Auto-draft first.** One "Build map" action. Peeper estimates per camera the ground plane,
+   tilt, height and coverage; per camera pair the overlap and the relative placement; and the area
+   extent. Every value carries a confidence and its source (auto, owner, default). When unsure,
+   the UI asks **one** skippable question, never a form.
+2. **Phases.**
+   - P0a: the tracking story in image space (per-camera tracker, learned entry/exit zones,
+     transit-time windows per camera pair, overdue, sink states), no camera moves, no helper.
+   - P0b: the metric draft from the cameras' current views (ground plane, height/tilt, cones,
+     occupancy, placement, named blind spots, one question, edit tools), no camera moves, no
+     helper. **Build map works without the helper.**
+   - P0c: the opt-in helper with depth and segmentation, built **only if** the P0b evaluation
+     shows the draft is not good enough.
+   - P1: owner-approved panorama sweep (ADR-0046) to widen the draft.
+   - P2: opt-in scheduled exploration in owner-set quiet hours.
+   - P3: offline 3D spike.
+3. **Geometry is classic and pure.** A new pure crate `camdeck-geo` holds the camera model with
+   lens distortion, ground homographies, vanishing points, robust fits, **RANSAC and homography
+   (owned here; ADR-0046's `camdeck-pano` depends on it)**, the occupancy grid and a `synth`
+   feature with a synthetic yard for tests. Height and scale come from people of known height
+   range, then from straight lines, then from the depth prior (P0c), then from an optional owner
+   tap. Cross-camera placement comes from shared features when views overlap and from pedestrian
+   transit (time + direction) when they do not. Rotation-only PTZ gives panoramas, not depth.
+4. **Logic in pure crates, thin wiring in the app.** A new pure crate `camdeck-sitemap` holds the
+   tracker, zones, transit model, story filter, ephemeral appearance, poses, file formats and the
+   build state machine. The app gets thin `story/` and `sitemap/` modules, effects in
+   `composition/`, and a `ui/sitemap_view.rs`. peeper.exe stays under its 125 MB budget.
+5. **One helper binary.** Depth and segmentation are new subcommands (`depth`, `segment`) of the
+   ADR-0046 helper next to `stitch`, under ADR-0046's rules (child process, versioned JSON lines,
+   timeout, kill on cancel, no network code, never opens cameras, exits when idle). It starts on
+   `tract` CPU; a faster backend is a later option.
+6. **Poses per view, invalidated by PTZ.** Poses and zones are keyed by (canonical camera, view),
+   where view is home or a preset; the camera key is ADR-0060's canonical twin key. Any manual PTZ,
+   scheduled preset move or tap-to-point sets the pose to unknown; it is restored only after the
+   view settles and matches the stored reference still. While unknown, the camera's story pauses
+   with "camera moved".
+7. **Detection tap.** The story reads detections before the class filter and the per-preset
+   detection-area filter, at ≥2 fps per mapped camera. In P0 only cameras already decoded and
+   detected feed it (background detection for hidden cameras is owner question O8).
+8. **Models.** Only models whose code, **weights and training data terms** allow redistribution
+   under MIT / Apache-2.0 / BSD. First candidate: Depth Anything V2 Metric-Outdoor Small, subject
+   to a model-card and training-data (including Virtual KITTI) check; MoGe-2 ViT-S as the
+   alternative; else no P0c. Non-commercial models (DUSt3R, MASt3R, UniDepth, Depth Pro 2) are
+   excluded. Downloaded only on an owner click, to the data folder, from a pinned URL with a
+   SHA-256 pinned in the release manifest the same way as ADR-0057 pins release assets. Re-ID
+   models trained on Market-1501 or DukeMTMC are not used.
+9. **Privacy.** Everything local.
+   - Appearance vectors (colour histograms) and tracks live in RAM for at most 10 minutes and are
+     never written, logged or synced; the appearance type is neither `Serialize` nor `Debug`.
+     A setting turns appearance matching off (default on).
+   - Story text is never written to the alarm history.
+   - No MCP tool or agent reads tracks, stories, appearance or the map; none of it is synced.
+   - `site.json` holds geometry only; `learned.json` holds aggregates only (zones, transit
+     histograms without time of day, height sums, owner edits). Both are written atomically and
+     tolerate unknown fields.
+   - Tracks outside the owner-marked boundary are dropped.
+   - Build stills are deleted after the build and the helper temp folder is swept on every start;
+     scan images follow ADR-0046 masking.
+10. **PTZ safety.** ADR-0046 budgets and aborts, plus:
+    - an explicit owner approval per session for every real P1 move; no MCP or agent start;
+    - abort on any detector event on that camera not caused by the sweep and on any recording
+      start; never while an event is recorded or a story involving that camera is active;
+    - park at home; Peeper's alerts suppressed on the scanning camera, and the approval dialog
+      says that vendor push alerts and SD-card recording cannot be suppressed;
+    - P2 uses a **standing per-camera opt-in** with quiet hours. This amends ADR-0046 requirement 1
+      (per-session approval) for P2 only. P2 is off by default, stays inside the P1-approved pan
+      range and outside exclusion sectors, and has a daily cap (O7).
+11. **Honesty.**
+    - The UI shows ranges and confidence ("~18 m, ±3 m"; "rough / fair / good"), never bare
+      precise numbers.
+    - Likelihood is ordinal ("likely", "possible"), never a percentage.
+    - A camera pair shows "learning (k of N)" until it has enough transits (N starts at 20).
+    - The story model includes sink states (left the site, went indoors, standing still), so it
+      does not force every missing person into a blind spot.
+    - "Overdue / possibly in blind spot" notifications stay off (map-only) until transit-interval
+      coverage, measured on recorded and synthetic scenes, is acceptable to the owner (O4).
+
+## Consequences
+
+- P0a and P0b are useful without any camera moving, without ADR-0046 being built and without any
+  model download.
+- Map accuracy is metre-level near the cameras and tens of percent at 20-25 m until measured; it
+  improves with people walking through. With no traffic between two cameras they stay unlinked
+  rather than guessed.
+- The ADR-0046 helper grows two subcommands instead of a second helper binary. A model download
+  (P0c only) adds release and licence work: manifest hash and model-card and training-data audit.
+- Two new pure crates (`camdeck-geo`, `camdeck-sitemap`); `camdeck-pano` (ADR-0046) depends on
+  `camdeck-geo` for RANSAC and homography rather than owning them.
+- `ui/settings.rs`, `app.rs` and `state.rs` get one-line wiring only; logic lives in the new crates
+  and modules.
+- The site map sits next to ADR-0060's area sketch and changes neither its file nor its areas. It
+  reuses ADR-0060's canonical twin key and may later suggest areas through the existing
+  suggestion flow.
+- Amends ADR-0046 requirement 1 for P2 only (standing per-camera opt-in).
+- 3D stays research; no 3D UI is promised.
+
+## Alternatives considered
+
+- **Draw-first** (site-map mockups' earlier recommendation): rejected by the owner; kept as an edit
+  tool.
+- **Imported image as base**: kept as an optional overlay only.
+- **Full 3D reconstruction first**: zero-baseline PTZ, little overlap and non-commercial models make
+  it unfit as a product path; P3 spike only.
+- **Satellite tiles**: rejected; Peeper never fetches them.
+- **A second helper binary for vision**: rejected; one helper with subcommands keeps one process
+  protocol, one release artefact and one set of safety rules.
+- **Metric map before the story**: rejected; the story works in image space first and the map is
+  the backdrop (Q1).
