@@ -30,7 +30,7 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
             if let Some(opened) = opened {
                 let site = opened.file;
                 state.sitemap.read_only = opened.read_only;
-                mark_known(&mut state.sitemap, &site);
+                keep_moved(&mut state.sitemap, &site);
                 state.sitemap.site = Some(site);
             }
             Vec::new()
@@ -151,22 +151,32 @@ fn solved(s: &mut SitemapState, site: SiteFile) -> Vec<Effect> {
     forward(s, BuildMsg::Solved(inputs))
 }
 
-/// A freshly built or loaded map: every view without a recorded move is where the map says.
+/// A freshly solved map was built from what the cameras show now: every view is where it says,
+/// even one that moved before the build started.
 fn mark_known(s: &mut SitemapState, site: &SiteFile) {
+    for (view, pose) in &site.cameras {
+        s.poses.insert(view.clone(), known(view, pose));
+    }
+}
+
+/// A map loaded from disk may be older than a move made since: a view with a recorded move keeps
+/// its Settling/Unknown state, the rest are where the map says.
+fn keep_moved(s: &mut SitemapState, site: &SiteFile) {
     for (view, pose) in &site.cameras {
         let moved = s
             .poses
             .get(view)
             .is_some_and(|p| !matches!(p, PoseState::Known { .. }));
         if !moved {
-            s.poses.insert(
-                view.clone(),
-                PoseState::Known {
-                    view: view.view,
-                    pose: pose.clone(),
-                },
-            );
+            s.poses.insert(view.clone(), known(view, pose));
         }
+    }
+}
+
+fn known(view: &ViewKey, pose: &camdeck_sitemap::pose::CameraPose) -> PoseState {
+    PoseState::Known {
+        view: view.view,
+        pose: pose.clone(),
     }
 }
 

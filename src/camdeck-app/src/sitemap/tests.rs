@@ -406,6 +406,46 @@ fn velocity_move_makes_the_camera_settle() {
 }
 
 #[test]
+fn a_rebuild_makes_a_moved_camera_known_again() {
+    let mut st = state_with(1);
+    let site = solved_site(&mut st, 1);
+    run(&mut st, SitemapMsg::Solved(Box::new(site)));
+    run(&mut st, SitemapMsg::Answer(Answer::Skip));
+    let v = PtzVelocity {
+        pan: 0.5,
+        tilt: 0.0,
+        zoom: 0.0,
+    };
+    observe_at(&mut st, &ptz(0, PtzCmd::Move(v)), Instant::now());
+    assert!(settling(&st, 0));
+    let site = solved_site(&mut st, 1);
+    run(&mut st, SitemapMsg::Solved(Box::new(site)));
+    assert!(untouched(&st, 0), "the new map is where the camera is now");
+}
+
+#[test]
+fn a_moved_camera_stays_unknown_when_an_old_map_is_loaded_after_the_move() {
+    let mut st = state_with(1);
+    let site = solved_site(&mut st, 1);
+    let view = site.cameras.keys().next().cloned().expect("a view");
+    st.sitemap.poses.insert(
+        view.clone(),
+        PoseState::Settling {
+            since: Instant::now(),
+            expect: None,
+        },
+    );
+    run(
+        &mut st,
+        SitemapMsg::Loaded(Some(Box::new(Opened {
+            file: site,
+            read_only: false,
+        }))),
+    );
+    assert!(!st.sitemap.poses[&view].is_known());
+}
+
+#[test]
 fn point_and_goto_make_the_camera_settle() {
     for cmd in [
         PtzCmd::Point { x: 0.3, y: 0.6 },
