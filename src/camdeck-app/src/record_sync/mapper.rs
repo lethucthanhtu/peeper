@@ -191,7 +191,8 @@ impl CameraPayload {
         c.name = self.name;
         c.provider = self.provider;
         c.preset = self.preset;
-        c.group = self.group;
+        // Tidied the way the app tidies a typed group, so the marker expects what is kept.
+        c.group = crate::state::clean_group(&self.group).unwrap_or_default();
         if let Some(a) = self.address {
             c.host = a.host;
             c.rtsp_port = a.rtsp_port;

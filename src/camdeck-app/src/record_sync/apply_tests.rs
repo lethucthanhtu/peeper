@@ -301,3 +301,26 @@ fn a_camera_still_asking_for_its_password_forgets_the_old_one_on_every_move() {
     renamed.camera[0].name = "Gate".into();
     assert!(!forgets(&local, &renamed), "a rename moves nothing");
 }
+
+#[test]
+fn the_marker_expects_what_the_app_really_keeps_of_a_messy_group() {
+    // The app tidies a group name as it takes it; the marker must expect the tidy one, or a
+    // stop after applying reads every pulled camera as edited here.
+    let local = Config::default();
+    let mut st = syncing(&local);
+    let mut remote = Config::default();
+    remote.camera.push(cam("lan:aa", "Front door"));
+    remote.camera[0].group = "  Outside   yard ".into();
+    let Pulled(changes, base) = changes_to(&remote);
+    let expect = super::super::applying::expected(&local, &changes);
+    update(&mut st, Msg::SyncPulled(Ok(Pulled(changes, base))));
+    let kept = mapper::items(&st.to_config());
+    assert_eq!(st.group(&DeviceId::new("lan:aa")), Some("Outside yard"));
+    for e in &expect {
+        let now = kept
+            .iter()
+            .find(|i| i.kind == e.kind && i.local_id == e.local_id)
+            .map(|i| camdeck_sync::records::state::digest(&i.payload));
+        assert_eq!(now, e.digest, "{:?} {}", e.kind, e.local_id);
+    }
+}
