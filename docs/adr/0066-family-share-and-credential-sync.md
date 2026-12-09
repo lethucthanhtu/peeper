@@ -193,6 +193,10 @@ and a group has at most 16 members.
      100 rows or 1 MiB per call (a row already rewritten under `n + 1` is skipped, so a member
      cannot stall it by writing newer rows), and finally signs the reseal attestation. The epoch
      becomes current only when no row under epoch `n` remains.
+  `put_shared_records` enforces this (the first draft did not): `key_epoch` must equal the
+  group's `epoch` when no rotation is pending, or `pending_epoch` once its wraps are published;
+  while wraps are not yet published every write is refused with 409 `rotation_pending`, and any
+  other value is 409 `epoch_mismatch` (spec §6).
   The group size is bounded by construction (spec §7): each kind has a row cap, per-camera kinds
   have one row per camera, and the live bytes of a group, tombstones included, are capped at
   4 MiB, which one admin client re-seals in a few calls. A member who fills the group cannot block
