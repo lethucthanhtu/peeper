@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -74,6 +75,29 @@ fn shared_generation() -> Generation {
     GENERATION.get_or_init(Generation::default).clone()
 }
 
+/// Keeps saves in the order the reducer asked for them. Every effect runs on its own task, so two
+/// quick edits could reach the disk swapped and the older map would win. Each runner takes a
+/// ticket when it is made (on the reducer's thread, in order); a save whose ticket is older than
+/// one already written is dropped, and the lock makes the check and the write one step.
+#[derive(Default)]
+struct Saves {
+    next: AtomicU64,
+    /// The newest ticket that reached the disk.
+    written: Mutex<u64>,
+}
+
+impl Saves {
+    fn ticket(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::SeqCst) + 1
+    }
+}
+
+/// The one save order of the process, shared by every effect the app runs.
+fn shared_saves() -> Arc<Saves> {
+    static SAVES: OnceLock<Arc<Saves>> = OnceLock::new();
+    SAVES.get_or_init(Arc::default).clone()
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -87,6 +111,9 @@ pub struct Runner {
     stills: Arc<dyn StillStore>,
     evidence: Arc<dyn Evidence>,
     generation: Generation,
+    saves: Arc<Saves>,
+    /// Where this runner's save stands in the order of the saves.
+    ticket: u64,
     /// One second of waiting between two stills; zero in tests.
     second: Duration,
     now: fn() -> u64,
@@ -95,8 +122,11 @@ pub struct Runner {
 impl Runner {
     /// The production runner: files under `data_root`, stills from `source`.
     pub fn new(data_root: &Path, source: Arc<dyn StillSource>) -> Self {
+        let saves = shared_saves();
         Self {
             source,
+            ticket: saves.ticket(),
+            saves,
             site: Arc::new(FsSiteStore::new(data_root)),
             stills: Arc::new(FsStillStore::new(data_root)),
             evidence: Arc::new(NoEvidence),
@@ -128,14 +158,26 @@ impl Runner {
                     None => SitemapMsg::Failed("no camera could be placed".to_owned()),
                 })
             }
-            SitemapEffect::Save(site) => match self.site.save(&site) {
-                Ok(()) => None,
-                Err(e) => Some(SitemapMsg::Failed(e.to_string())),
-            },
+            SitemapEffect::Save(site) => self.save(&site),
             SitemapEffect::DeleteStills => {
                 self.delete_stills();
                 None
             }
+        }
+    }
+
+    /// Writes the map unless a newer save already reached the disk.
+    fn save(&self, site: &camdeck_sitemap::model::SiteFile) -> Option<SitemapMsg> {
+        let mut written = lock(&self.saves.written);
+        if self.ticket < *written {
+            return None;
+        }
+        match self.site.save(site) {
+            Ok(()) => {
+                *written = self.ticket;
+                None
+            }
+            Err(e) => Some(SitemapMsg::Failed(e.to_string())),
         }
     }
 

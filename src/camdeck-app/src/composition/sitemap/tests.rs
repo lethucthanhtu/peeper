@@ -134,7 +134,15 @@ fn runner(source: FakeSource, site: FakeSite) -> (Runner, Fakes) {
         stills: Arc::new(FakeStills::default()),
         site: Arc::new(site),
     };
-    let runner = Runner {
+    let runner = runner_on(&fakes, Arc::default());
+    (runner, fakes)
+}
+
+/// Another runner over the same fakes, taking the next ticket of `saves` like a second effect.
+fn runner_on(fakes: &Fakes, saves: Arc<Saves>) -> Runner {
+    Runner {
+        ticket: saves.ticket(),
+        saves,
         source: fakes.source.clone(),
         site: fakes.site.clone(),
         stills: fakes.stills.clone(),
@@ -142,8 +150,7 @@ fn runner(source: FakeSource, site: FakeSite) -> (Runner, Fakes) {
         generation: Generation::default(),
         second: Duration::ZERO,
         now: || 7,
-    };
-    (runner, fakes)
+    }
 }
 
 fn grab(c: &CameraKey, n: u8) -> SitemapEffect {
@@ -364,6 +371,41 @@ async fn a_failed_save_is_reported() {
     };
     let msg = r.execute(SitemapEffect::Save(Box::new(site))).await;
     assert!(matches!(msg, Some(SitemapMsg::Failed(_))));
+}
+
+#[tokio::test]
+async fn saves_that_arrive_out_of_order_keep_the_newest_map() {
+    let (_, f) = runner(FakeSource::default(), FakeSite::default());
+    let saves = Arc::new(Saves::default());
+    let older = runner_on(&f, saves.clone());
+    let newer = runner_on(&f, saves);
+    let map = |n: u8| {
+        let analyses: Vec<_> = (0..n).map(|i| CameraAnalysis::unmeasured(cam(i))).collect();
+        Box::new(crate::sitemap::build_site(&analyses, None, None, 0).expect("a map"))
+    };
+    assert!(newer.execute(SitemapEffect::Save(map(2))).await.is_none());
+    assert!(older.execute(SitemapEffect::Save(map(1))).await.is_none());
+    let saved = lock(&f.site.saved);
+    assert_eq!(saved.len(), 1, "the stale save must not reach the disk");
+    assert_eq!(saved[0].cameras.len(), 2);
+}
+
+#[tokio::test]
+async fn saves_in_order_all_reach_the_disk() {
+    let (_, f) = runner(FakeSource::default(), FakeSite::default());
+    let saves = Arc::new(Saves::default());
+    let first = runner_on(&f, saves.clone());
+    let second = runner_on(&f, saves);
+    let Some(site) =
+        crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 0)
+    else {
+        panic!("one camera makes a map");
+    };
+    first
+        .execute(SitemapEffect::Save(Box::new(site.clone())))
+        .await;
+    second.execute(SitemapEffect::Save(Box::new(site))).await;
+    assert_eq!(lock(&f.site.saved).len(), 2);
 }
 
 #[tokio::test]
