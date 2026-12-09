@@ -51,6 +51,11 @@ mod prefs;
 pub use prefs::SettingsView;
 use prefs::mcp_allow_after_migration;
 
+mod bridges;
+
+pub use bridges::AccountOp;
+use bridges::bridge_display_label;
+
 /// One camera as the UI sees it: the [`CameraConfig`] fields (none of them secret).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CameraView {
@@ -253,13 +258,6 @@ pub enum RecordEvent {
     /// Finished; the last file written, `None` when nothing was written.
     Saved(Option<PathBuf>),
     Failed(RecordError),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AccountOp {
-    Connect,
-    Disconnect,
-    Logout,
 }
 
 /// One alarm entry in the notification history.
@@ -2739,20 +2737,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             fx
         }
-        Msg::BridgeEnable(bridge, on) => {
-            state
-                .settings
-                .bridges
-                .entry(bridge.clone())
-                .or_default()
-                .enabled = on;
-            vec![Effect::SaveConfig, Effect::BridgeEnable(bridge, on)]
-        }
-        Msg::BridgeLoginStart(b) => vec![Effect::BridgeLoginStart(b)],
-        Msg::BridgeLoginSubmit(b, fields) => vec![Effect::BridgeLoginSubmit(b, fields)],
-        Msg::BridgeLoginCancel(b) => vec![Effect::BridgeLoginCancel(b)],
-        Msg::BridgeAccount(b, account, op) => vec![Effect::BridgeAccount(b, account, op)],
-        Msg::BridgeRetry(b) => vec![Effect::BridgeRetry(b)],
+        m @ (Msg::BridgeEnable(..)
+        | Msg::BridgeLoginStart(..)
+        | Msg::BridgeLoginSubmit(..)
+        | Msg::BridgeLoginCancel(..)
+        | Msg::BridgeAccount(..)
+        | Msg::BridgeRetry(..)) => bridges::reduce(state, m),
         Msg::ToggleAudio(id) => {
             // Every speaker click (tile button, fullscreen, shortcut) lands here, so this is
             // where a talk's override is honoured (ADR-0054). A click changes only what the
@@ -3981,23 +3971,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 fx.push(Effect::SaveLayout);
             }
             fx
-        }
-    }
-}
-
-/// Human-friendly, non-sensitive display label for a cloud bridge provider id.
-fn bridge_display_label(provider: &str) -> String {
-    match provider.to_ascii_lowercase().as_str() {
-        "ezviz" => "EZVIZ".to_owned(),
-        "imou" => "Imou".to_owned(),
-        "dahua" => "Dahua".to_owned(),
-        "hikvision" => "Hikvision".to_owned(),
-        other => {
-            let mut chars = other.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                None => crate::i18n::t(crate::i18n::Key::SourceCloud).to_owned(),
-            }
         }
     }
 }
