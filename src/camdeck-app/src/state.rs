@@ -3393,7 +3393,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::SetMcpControl(on) => {
-            if state.settings.mcp_control == on {
+            if state.settings.mcp_control == on || (on && !state.settings.mcp_allow) {
                 return Vec::new();
             }
             state.settings.mcp_control = on;
@@ -8848,6 +8848,18 @@ mod tests {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let again = AppState::new(&dir, &cfg, Layout::default());
         assert!(again.settings.mcp_allow && again.settings.mcp_control);
+    }
+
+    #[test]
+    fn control_cannot_go_on_while_agents_are_not_allowed() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        update(&mut st, Msg::SetMcpAllow(false));
+        assert!(update(&mut st, Msg::SetMcpControl(true)).is_empty());
+        update(&mut st, Msg::SetMcpAllow(true));
+        assert!(
+            !st.settings.mcp_control,
+            "allowing agents again must not bring control back without a new confirm"
+        );
     }
 
     #[test]
