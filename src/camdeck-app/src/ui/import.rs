@@ -221,7 +221,7 @@ type ScanResult = Result<Vec<DiscoveredDevice>, String>;
 /// Filled by the scan task when it finishes.
 type ScanSlot = Arc<Mutex<Option<ScanResult>>>;
 
-/// Dialog-local state for Import; reset on explicit cancel/submit.
+/// Dialog-local state for Import; `open` resets it each time the dialog opens, however it closed.
 #[derive(Default)]
 pub struct ImportState {
     opened: bool,
@@ -242,15 +242,29 @@ impl ImportState {
         *self = Self::default();
     }
 
+    /// The dialog opens: start from a fresh scan (Esc or the X do not reset it on close) and
+    /// focus the first field.
     pub fn request_focus(&mut self) {
+        self.opened = false;
         self.focus_first = true;
     }
 }
 
+/// When the cameras were imported before. A Skip is remembered in the same file, but nothing
+/// was imported then.
+fn previous_import(dir: &DataDir) -> Option<String> {
+    read_import_done(dir)
+        .filter(|d| !d.skipped)
+        .map(|d| i18n::format_local_datetime(&d.imported_at))
+}
+
 fn open(mem: &mut ImportState, ctx: &egui::Context, dialogs: &DialogContext<'_>) {
-    mem.opened = true;
-    mem.previous =
-        read_import_done(dialogs.data_dir).map(|d| i18n::format_local_datetime(&d.imported_at));
+    *mem = ImportState {
+        opened: true,
+        focus_first: mem.focus_first,
+        ..ImportState::default()
+    };
+    mem.previous = previous_import(dialogs.data_dir);
     let loaded = load_studio(&studio_roots());
     if let Loaded::Ready { result, .. } = &loaded {
         mem.ips = vec![String::new(); result.cameras.len()];
@@ -1028,6 +1042,30 @@ mod tests {
         };
         write_import_done(&dir, &skip).unwrap();
         assert_eq!(should_offer(&roots, &dir), None);
+        assert_eq!(
+            previous_import(&dir),
+            None,
+            "a skip is not an earlier import"
+        );
+
+        write_import_done(&dir, &import_done(&root, &result)).unwrap();
+        assert!(previous_import(&dir).is_some());
+    }
+
+    #[test]
+    fn opening_again_after_an_esc_close_runs_open_afresh() {
+        let mut mem = ImportState {
+            opened: true,
+            previous: Some("yesterday".to_owned()),
+            summary: Some(ImportSummary::new(1, Vec::new())),
+            ..ImportState::default()
+        };
+        mem.request_focus();
+        assert!(
+            !mem.opened,
+            "the next frame runs `open`, which starts from a clean state"
+        );
+        assert!(mem.focus_first);
     }
 
     #[test]

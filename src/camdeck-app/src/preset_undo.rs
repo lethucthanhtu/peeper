@@ -36,7 +36,7 @@ impl PresetUndo {
 
 /// [`Msg::PresetDeleted`](crate::state::Msg::PresetDeleted), before the name and area are cleared:
 /// keeps them. Deleting another preset replaces the held one; a preset with nothing stored leaves
-/// nothing to undo.
+/// the held one alone, so its toast's Undo still works.
 pub(crate) fn hold(state: &mut AppState, device: &DeviceId, preset: &PresetId) {
     let held = Held {
         preset: preset.clone(),
@@ -44,9 +44,7 @@ pub(crate) fn hold(state: &mut AppState, device: &DeviceId, preset: &PresetId) {
         area: stored(&state.settings.preset_areas, device, preset),
         told: false,
     };
-    if held.name.is_none() && held.area.is_none() {
-        state.preset_undo.0.remove(device);
-    } else {
+    if held.name.is_some() || held.area.is_some() {
         state.preset_undo.0.insert(device.clone(), held);
     }
 }
@@ -208,13 +206,17 @@ mod tests {
     }
 
     #[test]
-    fn a_preset_with_nothing_stored_leaves_nothing_to_undo() {
+    fn a_preset_with_nothing_stored_keeps_the_earlier_undo() {
         let mut st = state();
         name_and_area(&mut st, "3");
         delete(&mut st, "3");
         delete(&mut st, "4");
-        assert!(update(&mut st, Msg::UndoDeletePreset(cam())).is_empty());
-        assert_eq!(name_of(&st, "3"), None, "the older delete is not undone");
+        assert!(!update(&mut st, Msg::UndoDeletePreset(cam())).is_empty());
+        assert_eq!(
+            name_of(&st, "3").as_deref(),
+            Some("Door"),
+            "the toast of 3 still undoes 3"
+        );
     }
 
     #[test]
