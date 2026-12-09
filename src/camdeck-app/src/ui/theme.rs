@@ -1738,7 +1738,7 @@ pub fn font_semibold(size: f32) -> FontId {
 /// Installs both Dark and Light styles into `ctx`. Call once at startup, after the fonts.
 pub fn install(ctx: &egui::Context) {
     apply_styles(ctx);
-    input::FocusRing::install(ctx);
+    input::InputChrome::install(ctx);
     mark_accent_applied();
     ctx.set_theme(egui::Theme::Dark);
     set_mode(ThemeMode::Dark);
@@ -1857,9 +1857,12 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
 
     w.inactive.bg_fill = p.bg_hover;
     w.inactive.weak_bg_fill = p.bg_hover;
-    // The resting edge of a field or button: `border_strong` clears 3:1 against the input fill
-    // and every surface in both themes (UX-61), where `border` is 1.2:1 in dark.
-    w.inactive.bg_stroke = Stroke::new(1.0, p.border_strong);
+    // Buttons rest without an edge in dark and with a quiet one in light. Text fields get their
+    // own 3:1 edge from `input::InputChrome`, so this stays the button look.
+    w.inactive.bg_stroke = match mode {
+        ThemeMode::Dark => Stroke::NONE,
+        ThemeMode::Light => Stroke::new(1.0, p.border),
+    };
     w.inactive.fg_stroke = Stroke::new(1.0, p.text);
     w.inactive.corner_radius = r;
 

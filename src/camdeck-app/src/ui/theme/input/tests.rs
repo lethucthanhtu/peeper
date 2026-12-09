@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Color32, Shape};
 
+use super::edge;
 use crate::ui::theme::{self, DARK, LIGHT, ThemeMode, apply_palette, contrast, install};
 
 const BOUNDARY: f32 = 3.0;
@@ -54,9 +55,7 @@ fn has_ring(shapes: &[Shape]) -> bool {
 #[test]
 fn the_input_boundary_clears_3_to_1_on_every_surface_it_sits_on() {
     for (mode, p) in both() {
-        let mut style = egui::Style::default();
-        apply_palette(&mut style, mode);
-        let edge = style.visuals.widgets.inactive.bg_stroke;
+        let edge = edge(&p);
         assert!(edge.width >= 1.0, "{mode:?}: the boundary is drawn");
         let surfaces: [(&str, Color32); 4] = [
             ("input", p.bg_input),
@@ -94,5 +93,62 @@ fn a_text_edit_without_focus_paints_no_ring() {
             !has_ring(&shapes),
             "{mode:?}: the resting input has no ring"
         );
+    }
+}
+
+/// Whether `shapes` hold a 1 px stroked rectangle in `border_strong`: the resting input edge.
+fn has_edge(shapes: &[Shape]) -> bool {
+    let strong = theme::palette().border_strong;
+    shapes.iter().any(|s| {
+        matches!(s, Shape::Rect(r)
+            if (r.stroke.width - 1.0).abs() < f32::EPSILON && r.stroke.color == strong)
+    })
+}
+
+#[test]
+fn a_resting_text_edit_paints_the_3_to_1_edge() {
+    for (mode, _) in both() {
+        let ctx = ctx_in(mode);
+        frame(&ctx, false);
+        let shapes = frame(&ctx, false);
+        assert!(
+            has_edge(&shapes),
+            "{mode:?}: the resting input has its edge"
+        );
+    }
+}
+
+#[test]
+fn buttons_keep_their_own_resting_look() {
+    for (mode, p) in both() {
+        let mut style = egui::Style::default();
+        apply_palette(&mut style, mode);
+        let rest = style.visuals.widgets.inactive.bg_stroke;
+        assert_ne!(
+            rest.color, p.border_strong,
+            "{mode:?}: the input edge does not leak into the button style"
+        );
+
+        let ctx = ctx_in(mode);
+        let button_frame = || {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 200.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = ui.button("Save");
+                },
+            );
+            out.textures_delta.clear();
+            out.shapes.into_iter().map(|c| c.shape).collect::<Vec<_>>()
+        };
+        button_frame();
+        let shapes = button_frame();
+        assert!(!has_edge(&shapes), "{mode:?}: a button gets no input edge");
+        assert!(!has_ring(&shapes), "{mode:?}: a resting button has no ring");
     }
 }
