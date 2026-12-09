@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Developer checks: `scripts\check.ps1` now runs a file-size ratchet. No `.rs` file may pass 800 lines, and the files already over that may not grow (`scripts\check-file-size.ps1`, baseline in `scripts\file-size-baseline.txt`).
+
 ## [0.5.41] - 2026-12-10
 
 ### Changed

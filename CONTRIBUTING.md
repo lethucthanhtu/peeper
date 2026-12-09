@@ -42,23 +42,24 @@ pull request (see [docs/process.md](docs/process.md)); run it locally first:
 scripts\check.ps1
 ```
 
-`check.ps1` runs 15 steps and stops at the first failure:
+`check.ps1` runs 16 steps and stops at the first failure:
 
-1. `cargo fmt --all -- --check`
-2. `cargo clippy --workspace --all-targets --all-features -- -D warnings`
-3. `typos`
-4. `cargo machete src tests helpers`
-5. `cargo check -p camdeck-bridge --no-default-features`
-6. Build test binaries (one `cargo build` per bridge crate)
-7. Helper fmt / clippy / test / build (per helper, its own target triple)
-8. `scripts\package.ps1 -Profile debug -NoBuild`
-9. Per-bridge conformance (`camdeck-bridge-conformance.exe` against each bridge with its `fake.json`)
-10. `cargo nextest run --workspace --all-features` (bridge crates excluded, `CAMDECK_REQUIRE_HELPER=1`)
-11. `cargo nextest run -p <bridge> --all-features` (`CAMDECK_REQUIRE_CONFORMANCE=1`)
-12. `scripts\deny.ps1` (cargo-deny with bridge crates injected into rustls wrappers)
-13. `cargo audit`
-14. `scripts\check-deps.ps1`
-15. Third-party notices check (FFmpeg version, DLLs, source URL, LGPL not GPL)
+1. `scripts\check-file-size.ps1` (no `.rs` file over 800 lines; baselined larger files may not grow, see `scripts\file-size-baseline.txt`; `-Update` lowers the baseline after a shrink)
+2. `cargo fmt --all -- --check`
+3. `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+4. `typos`
+5. `cargo machete src tests helpers`
+6. `cargo check -p camdeck-bridge --no-default-features`
+7. Build test binaries (one `cargo build` per bridge crate)
+8. Helper fmt / clippy / test / build (per helper, its own target triple)
+9. `scripts\package.ps1 -Profile debug -NoBuild`
+10. Per-bridge conformance (`camdeck-bridge-conformance.exe` against each bridge with its `fake.json`)
+11. `cargo nextest run --workspace --all-features` (bridge crates excluded, `CAMDECK_REQUIRE_HELPER=1`)
+12. `cargo nextest run -p <bridge> --all-features` (`CAMDECK_REQUIRE_CONFORMANCE=1`)
+13. `scripts\deny.ps1` (cargo-deny with bridge crates injected into rustls wrappers)
+14. `cargo audit`
+15. `scripts\check-deps.ps1`
+16. Third-party notices check (FFmpeg version, DLLs, source URL, LGPL not GPL)
 
 Paste the summary line (the last line `check.ps1` prints) into the PR description.
 

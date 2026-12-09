@@ -36,6 +36,8 @@ if ($E2E) {
     Invoke-Step 'web e2e prerequisites' { Assert-CamDeckE2E $repo }
 }
 
+# Cheap and git-only, so it runs before any cargo step. Baseline: scripts\file-size-baseline.txt.
+Invoke-Step 'file size' { & (Join-Path $PSScriptRoot 'check-file-size.ps1') }
 Invoke-Step 'fmt' { cargo fmt --all -- --check }
 Invoke-Step 'clippy' { cargo clippy --workspace --all-targets --all-features -- -D warnings }
 Invoke-Step 'typos' { typos }
