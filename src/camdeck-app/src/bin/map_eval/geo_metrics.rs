@@ -1,13 +1,14 @@
 //! Metrics of calibration, overlap detection, camera placement and blind spots against the truth.
 
 use camdeck_geo::PinholeCamera;
-use camdeck_geo::solve::Placement;
+use camdeck_geo::solve::{Placement, solve_weighted};
 use camdeck_geo::synth::Yard;
 
 use crate::calibrate::CamCalib;
 
 use crate::cues::{cue, true_count};
 use crate::evidence::{Handoff, Matching, PointPairs, shared_points, transit_evidence};
+use crate::owner_answers::{self, Evidence};
 use crate::pose;
 use crate::report::{SeedReport, mean, ratio};
 use crate::scenario::Scenario;
@@ -31,6 +32,8 @@ pub fn push_calibration(report: &mut SeedReport, calibs: &[CamCalib]) {
 
 /// Everything the overlap, placement and blind-spot rows need.
 pub struct PoseInput<'a> {
+    /// The seed of the yard (drives the noise of the owner's answers).
+    pub seed: u64,
     /// The yard with its truth.
     pub yard: &'a Yard,
     /// The scenario's detections.
@@ -103,6 +106,11 @@ pub fn push_pose(report: &mut SeedReport, input: &PoseInput) {
         };
         let placements = placed(input, &shared, used, handoffs);
         pose_rows(report, v.pose_group, input, &placements);
+        if v.oracle_points {
+            let transits = transit_evidence(input.run, handoffs, input.cams);
+            let evidence = pose::trusted(pose::evidence(&shared, used, transits));
+            owner_answers::push_rows(report, input, &evidence, Evidence::TruePairs);
+        }
     }
     for c in &CUED {
         push_cued(report, input, c);
@@ -144,6 +152,7 @@ fn push_cued(report: &mut SeedReport, input: &PoseInput, v: &CuedVariant) {
     let shared = shared_points(input.scenario, input.cams, matching);
     let overlaps = pose::overlaps(&shared.points);
     let cued = cue(run, engine, input.cams, v.appearance);
+    let evidence = pose::weighted_evidence(&shared, &overlaps, cued.offsets);
     handoff_rows(
         report,
         v.handoff_group,
@@ -151,8 +160,14 @@ fn push_cued(report: &mut SeedReport, input: &PoseInput, v: &CuedVariant) {
         &cued.handoffs,
         input.oracle,
     );
-    let placements = pose::place_weighted(input.cams.len(), &shared, &overlaps, cued.offsets);
+    let placements = solve_weighted(input.cams.len(), &evidence);
     pose_rows(report, v.pose_group, input, &placements);
+    let kind = if v.appearance {
+        Evidence::AppearanceOn
+    } else {
+        Evidence::AppearanceOff
+    };
+    owner_answers::push_rows(report, input, &evidence, kind);
 }
 
 /// Recall and precision of the engine's hand-offs before and after the cues.

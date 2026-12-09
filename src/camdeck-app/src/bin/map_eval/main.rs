@@ -8,6 +8,7 @@ mod cues;
 mod evidence;
 mod geo_metrics;
 mod noise;
+mod owner_answers;
 mod pose;
 mod report;
 mod scenario;
@@ -41,6 +42,7 @@ fn evaluate_seed(seed: u64, config: &Config) -> SeedReport {
     geo_metrics::push_pose(
         &mut report,
         &PoseInput {
+            seed,
             yard: &scenario.yard,
             scenario: &scenario,
             run: &run,
