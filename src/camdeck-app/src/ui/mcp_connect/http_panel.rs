@@ -8,7 +8,7 @@ use camdeck_core::secret::SecretStore;
 use super::block;
 use super::quick_copy::assistants;
 use super::setup::HttpSetup;
-use super::token::{describe, live, token_row};
+use super::token::{describe, polite, token_row};
 use crate::i18n::{self, Key};
 use crate::mcp_http::HttpStatus;
 use crate::state::Msg;
@@ -73,7 +73,7 @@ fn status_row(ui: &mut egui::Ui, status: HttpStatus, msgs: &mut Vec<Msg>) {
                 .font(theme::font(text::CAPTION))
                 .color(p.danger),
         );
-        live(ui, &label, egui::accesskit::Live::Polite);
+        polite(ui, &label);
         if restartable(status) {
             let restart = theme::icon_text_button(
                 ui,

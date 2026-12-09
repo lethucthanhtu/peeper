@@ -327,52 +327,20 @@ fn reset_asked(ui: &mut egui::Ui, panel: &mut PadPanel) -> bool {
         }
         return false;
     }
-    let question = i18n::t(Key::PadResetConfirm);
-    let polite = |ui: &egui::Ui, resp: &egui::Response, words: Option<&str>| {
-        ui.ctx().accesskit_node_builder(resp.id, |node| {
-            match words {
-                Some(words) => node.set_description(words.to_owned()),
-                None => node.set_live(egui::accesskit::Live::Polite),
-            };
-        });
-    };
-    let q = ui.add(
-        egui::Label::new(
-            egui::RichText::new(question)
-                .font(theme::font(text::BODY_SM))
-                .color(theme::palette().text),
-        )
-        .wrap(),
+    let answer = crate::ui::confirm::confirm(
+        ui,
+        &mut panel.focus_cancel,
+        i18n::t(Key::PadResetConfirm),
+        i18n::t(Key::PadResetYes),
+        |_| {},
     );
-    polite(ui, &q, None);
-    ui.add_space(space::SM);
-    let mut confirmed = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = space::SM;
-        // Cancel comes first in Tab order and holds the focus: Enter is the safe answer.
-        let cancel =
-            theme::add_button(ui, theme::ButtonKind::Secondary, i18n::t(Key::Cancel), true);
-        polite(ui, &cancel, Some(question));
-        if std::mem::take(&mut panel.focus_cancel) {
-            cancel.request_focus();
-        }
-        if cancel.clicked() {
-            panel.confirm_reset = false;
-            panel.focus_reset = true;
-        }
-        let yes = theme::add_button(
-            ui,
-            theme::ButtonKind::DangerSolid,
-            i18n::t(Key::PadResetYes),
-            true,
-        );
-        polite(ui, &yes, Some(question));
-        if yes.clicked() {
-            panel.confirm_reset = false;
-            confirmed = true;
-        }
-    });
-    confirmed
+    if answer.is_some() {
+        panel.confirm_reset = false;
+    }
+    if answer == Some(false) {
+        panel.focus_reset = true;
+    }
+    answer == Some(true)
 }
 
 /// Two stick dots, two trigger bars and the held buttons.

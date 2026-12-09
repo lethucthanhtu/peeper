@@ -3,12 +3,13 @@
 //! Turning agent control on always asks first (D5); turning it off does not. The question is a
 //! local inline card, so a click on the switch never reaches the state before the answer.
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 use super::SettingsState;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
-use crate::ui::theme::{self, space, text};
+use crate::ui::confirm::confirm;
+use crate::ui::theme;
 use crate::ui::{DialogContext, mcp_connect};
 
 /// The "Let AI agents control Peeper?" question: whether it is open, and whether Cancel still has
@@ -28,44 +29,6 @@ impl ControlAsk {
     fn close(&mut self) {
         *self = Self::default();
     }
-}
-
-/// An inline "are you sure" with Cancel first in Tab order and focused when it opens, and a solid
-/// danger confirm button. `Some(true)` confirms, `Some(false)` cancels. Same look as the confirm in
-/// the account settings.
-fn confirm(ui: &mut egui::Ui, focus_cancel: &mut bool, question: &str, yes: &str) -> Option<bool> {
-    let p = theme::palette();
-    let mut answer = None;
-    ui.add_space(space::SM);
-    let q = ui.add(
-        egui::Label::new(
-            RichText::new(question)
-                .font(theme::font(text::BODY_SM))
-                .color(p.text),
-        )
-        .wrap(),
-    );
-    ui.ctx().accesskit_node_builder(q.id, |node| {
-        node.set_live(egui::accesskit::Live::Polite);
-    });
-    ui.add_space(space::SM);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = space::SM;
-        let cancel =
-            theme::add_button(ui, theme::ButtonKind::Secondary, i18n::t(Key::Cancel), true);
-        if std::mem::take(focus_cancel) {
-            cancel.request_focus();
-        }
-        if cancel.clicked() {
-            answer = Some(false);
-        }
-        let ok = theme::add_button(ui, theme::ButtonKind::DangerSolid, yes, true);
-        if ok.clicked() {
-            answer = Some(true);
-        }
-    });
-    ui.add_space(space::SM);
-    answer
 }
 
 /// The agent control switch. Turning it on opens the question and sends nothing; the message goes
@@ -100,7 +63,7 @@ fn control_row(ui: &mut egui::Ui, state: &AppState, ask: &mut ControlAsk, msgs: 
     if ask.open {
         let question = i18n::t(Key::SettingsMcpControlAsk);
         let yes = i18n::t(Key::SettingsMcpControlAskYes);
-        if let Some(answer) = confirm(ui, &mut ask.focus_cancel, question, yes) {
+        if let Some(answer) = confirm(ui, &mut ask.focus_cancel, question, yes, |_| {}) {
             ask.close();
             if answer {
                 msgs.push(Msg::SetMcpControl(true));

@@ -89,19 +89,7 @@ fn regenerate_ask_id() -> egui::Id {
     egui::Id::unique("camdeck.settings.mcp.http.regenerate_ask")
 }
 
-/// Marks a label as a live region: a screen reader reads it out when it appears.
-pub(super) fn live(ui: &egui::Ui, resp: &egui::Response, mode: egui::accesskit::Live) {
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        node.set_live(mode);
-    });
-}
-
-/// Gives a widget an accessible description, read after its name.
-pub(super) fn describe(ui: &egui::Ui, resp: &egui::Response, description: &str) {
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        node.set_description(description);
-    });
-}
+pub(super) use crate::ui::confirm::{describe, polite};
 
 /// The Regenerate button, or its inline question with Cancel and Confirm. Regenerating cuts off
 /// every connected AI app, so it asks first (as "Reset all shortcuts" does). Only Confirm returns
@@ -144,7 +132,7 @@ fn regenerate(ui: &mut egui::Ui) -> bool {
                 .font(theme::font(text::BODY_SM))
                 .color(p.text),
         );
-        live(ui, &question, egui::accesskit::Live::Polite);
+        polite(ui, &question);
         // Cancel is first in the focus order and holds the focus: Enter is the safe answer.
         let cancel =
             theme::add_button(ui, theme::ButtonKind::Secondary, i18n::t(Key::Cancel), true);

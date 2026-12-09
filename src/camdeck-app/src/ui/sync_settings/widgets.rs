@@ -59,63 +59,7 @@ pub(super) fn code_text(ui: &mut egui::Ui, code: &str, spoken: &str) -> egui::Re
     resp
 }
 
-pub(super) fn polite(ui: &egui::Ui, resp: &egui::Response) {
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        node.set_live(egui::accesskit::Live::Polite);
-    });
-}
-
-pub(super) fn describe(ui: &egui::Ui, resp: &egui::Response, words: &str) {
-    let words = words.to_owned();
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        node.set_description(words);
-    });
-}
-
-/// An inline "are you sure" with Cancel first in Tab order and focused when it opens, so Enter is
-/// the safe answer (UI DNA §3.7). `extra` draws what belongs to the question between the words and
-/// the buttons. `Some(true)` confirms, `Some(false)` cancels.
-pub(super) fn confirm(
-    ui: &mut egui::Ui,
-    focus_cancel: &mut bool,
-    question: &str,
-    yes: &str,
-    extra: impl FnOnce(&mut egui::Ui),
-) -> Option<bool> {
-    let p = theme::palette();
-    let mut answer = None;
-    ui.add_space(space::SM);
-    let q = ui.add(
-        egui::Label::new(
-            RichText::new(question)
-                .font(theme::font(text::BODY_SM))
-                .color(p.text),
-        )
-        .wrap(),
-    );
-    polite(ui, &q);
-    ui.add_space(space::SM);
-    extra(ui);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = space::SM;
-        let cancel =
-            theme::add_button(ui, theme::ButtonKind::Secondary, i18n::t(Key::Cancel), true);
-        describe(ui, &cancel, question);
-        if std::mem::take(focus_cancel) {
-            cancel.request_focus();
-        }
-        if cancel.clicked() {
-            answer = Some(false);
-        }
-        let ok = theme::add_button(ui, theme::ButtonKind::DangerSolid, yes, true);
-        describe(ui, &ok, question);
-        if ok.clicked() {
-            answer = Some(true);
-        }
-    });
-    ui.add_space(space::SM);
-    answer
-}
+pub(super) use crate::ui::confirm::{confirm, describe, polite};
 
 /// "Also forget sync data on this device": a checkbox (role and label for a screen reader) with
 /// the consequence in words under it. Unticked when the question opens.
