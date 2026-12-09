@@ -1712,6 +1712,13 @@ pub(crate) mod tests {
         std::mem::take(&mut *got.borrow_mut())
     }
 
+    /// The tracking story button (feature `story-preview`) is one more rail stop, right after Add.
+    const STORY: usize = if cfg!(feature = "story-preview") {
+        1
+    } else {
+        0
+    };
+
     fn rail_rect() -> egui::Rect {
         egui::Rect::from_min_size(
             egui::pos2(0.0, space::SM),
@@ -1911,14 +1918,15 @@ pub(crate) mod tests {
         st.fullscreen = Some(3);
         let got = RefCell::new(Vec::new());
         let mut run = rail_run(&st, &got);
-        for n in 1..=5 {
+        for n in 1..=5 + STORY {
             let msgs = enter_on(n, &mut run, &got);
             let ok = match (n, msgs.as_slice()) {
                 (1, []) => true, // the list toggle flips a flag and sends nothing
                 (2, [Msg::ToggleFullscreen(3)]) => true,
                 (3, [Msg::OpenAddCamera]) => true,
-                (4, [Msg::OpenSettings]) => true,
-                (5, [Msg::OpenAbout]) => true,
+                (4, []) if STORY == 1 => true, // the story button opens its window, no message
+                (k, [Msg::OpenSettings]) if k == 4 + STORY => true,
+                (k, [Msg::OpenAbout]) if k == 5 + STORY => true,
                 _ => false,
             };
             assert!(ok, "rail stop {n} sent {msgs:?}");
@@ -1999,13 +2007,17 @@ pub(crate) mod tests {
         let d = Driver::default();
         d.settle(&mut run);
         let stops = d.tab_walk(&mut run, 12);
-        assert_eq!(stops.len(), 5, "toggle, grid, add, settings, about");
+        assert_eq!(
+            stops.len(),
+            5 + STORY,
+            "toggle, grid, add, (story,) settings, about"
+        );
         assert!(
             stops.windows(2).all(|w| w[0].center().y < w[1].center().y),
             "Tab goes down the rail: {stops:?}"
         );
         assert!(
-            stops[2].center().y < stops[3].center().y - size::RAIL_BUTTON,
+            stops[2 + STORY].center().y < stops[3 + STORY].center().y - size::RAIL_BUTTON,
             "settings and about sit apart from the top group"
         );
     }
@@ -3726,14 +3738,14 @@ pub(crate) mod tests {
         let mut run = rail_run_bridges(&st, &rows, &open, &filter, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        // toggle, grid, add, All, LAN, EZVIZ, settings, about: top to bottom.
+        // toggle, grid, add, (story,) All, LAN, EZVIZ, settings, about: top to bottom.
         let stops = d.tab_walk(&mut run, 16);
-        assert_eq!(stops.len(), 8, "{stops:?}");
+        assert_eq!(stops.len(), 8 + STORY, "{stops:?}");
         assert!(
             stops.windows(2).all(|w| w[0].top() < w[1].top()),
             "{stops:?}"
         );
-        let (all, ezviz) = (stops[3], stops[5]);
+        let (all, ezviz) = (stops[3 + STORY], stops[5 + STORY]);
         d.click(ezviz.center(), &mut run);
         assert_eq!(*filter.borrow(), Some(SideKey::Bridge("ezviz".into())));
         assert!(open.get(), "filtering opens the folded sidebar");
@@ -3809,7 +3821,7 @@ pub(crate) mod tests {
         let mut run = rail_run_bridges(&st, &rows, &open, &filter, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        d.tab_to(6, &mut run)
+        d.tab_to(6 + STORY, &mut run)
             .expect("the EZVIZ button has the focus");
         shift_f10(&d, &mut run);
         let texts = d.texts(&mut run);
@@ -3852,7 +3864,7 @@ pub(crate) mod tests {
         let mut run = rail_run_bridges(&st, &rows, &open, &filter, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        d.tab_to(6, &mut run);
+        d.tab_to(6 + STORY, &mut run);
         shift_f10(&d, &mut run);
         let sign_out = find_text(&d.texts(&mut run), i18n::t(Key::BridgeSignOut));
         d.click(sign_out.center(), &mut run);
@@ -3914,13 +3926,13 @@ pub(crate) mod tests {
         let d = Driver::default();
         d.settle(&mut run);
         let stops = d.tab_walk(&mut run, 24);
-        // toggle, grid, add, All, the providers that fit, +N, settings, about.
-        assert_eq!(stops.len(), 4 + shown + 3, "{stops:?}");
+        // toggle, grid, add, (story,) All, the providers that fit, +N, settings, about.
+        assert_eq!(stops.len(), 4 + STORY + shown + 3, "{stops:?}");
         for r in &stops {
             assert!(r.bottom() <= rect.bottom() + 0.5, "{r:?} below {rect:?}");
         }
         // +N lists the rest; picking one filters to it.
-        d.click(stops[4 + shown].center(), &mut run);
+        d.click(stops[4 + STORY + shown].center(), &mut run);
         d.settle(&mut run);
         // The first provider that did not fit is the menu's first row.
         let last = &rows[shown];
