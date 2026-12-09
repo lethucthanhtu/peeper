@@ -2,10 +2,11 @@
 //!
 //! When a tile is fullscreen its picture fills the whole area and two bars float over it on
 //! dark scrims: a top bar ("Back to grid", the camera's name, its state, resolution and REC
-//! chips, a clock and the exit button) and a bottom strip with the tool pill (snapshot, record,
+//! chips and a clock) and a bottom strip with the tool pill (snapshot, record,
 //! talk, speaker, playback, preset schedule) in the middle and a filmstrip of the page's other
 //! cameras at the right. The bars fade out after [`HIDE_AFTER_SECS`] without pointer movement
-//! and come back with it. The tile's hover actions and PTZ pad sit on the video between the
+//! and come back with it. The exit button (and a PTZ button for a camera that has PTZ) sit in
+//! the corner on their own pill and outlast the bars ([`exit_overlay`]). The tile's hover actions and PTZ pad sit on the video between the
 //! bars ([`Parts::safe`], ADR-0033).
 //!
 //! The bars overlay the picture, so it never changes size (and the stream choice stays put)
@@ -19,11 +20,14 @@ use camdeck_core::ids::DeviceId;
 
 use super::audio::SpeakerButton;
 use super::icons::{self, Icon};
+use super::motion;
 use super::record::RecordButton;
 use super::theme::{self, color, radius, space, text};
 use super::tile::{self, TileState};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
+
+mod exit_overlay;
 
 /// Height of the top bar.
 pub const TOP_H: f32 = 52.0;
@@ -38,8 +42,6 @@ pub const TOOL: f32 = 42.0;
 pub const PILL_PAD: f32 = space::S6;
 /// The bars hide after this long without pointer movement.
 pub const HIDE_AFTER_SECS: f64 = 3.0;
-/// The bars fade in and out over this long: the one UI DNA motion (§4), shared with tile chrome.
-const FADE_SECS: f32 = tile::FADE_SECS;
 
 /// What the fullscreen view remembers between frames.
 #[derive(Debug, Default)]
@@ -55,6 +57,9 @@ pub struct FullscreenMemory {
     /// A key went down this frame. `ui/mod.rs` sets it before the shortcuts take their key
     /// events, so a key bound to an action still wakes the bars.
     pub key_activity: bool,
+    /// The shown camera can pan and tilt: the corner gets a "PTZ controls" button. `grid.rs`
+    /// sets it each frame; a camera with presets gets the button even when it is not set.
+    pub ptz: bool,
 }
 
 impl FullscreenMemory {
@@ -299,64 +304,103 @@ pub fn show(
         .is_some_and(|r| parts.top.intersects(r.rect) || parts.bottom.intersects(r.rect));
     let pinned = on_bar || focus_in_bar;
     let shown = mem.shown(now, pinned);
-    let opacity = ctx.animate_bool_with_time(
-        ui.scope_id().with("camdeck.fullscreen.chrome"),
-        shown,
-        FADE_SECS,
-    );
-    if let Some(secs) = mem.repaint_in(now, pinned) {
+    let scope = ui.scope_id();
+    let opacity = motion::animate_bool(&ctx, scope.with("camdeck.fullscreen.chrome"), shown);
+    // The corner buttons outlast the bars and stay when motion is reduced.
+    let reduced = motion::reduced(&ctx);
+    let ptz = mem.ptz || tool.presets;
+    let pill = exit_overlay::rect(parts.top, ptz);
+    let corner_shown = exit_overlay::shown(mem.last_activity, now, pinned, reduced);
+    let corner_opacity =
+        motion::animate_bool(&ctx, scope.with("camdeck.fullscreen.corner"), corner_shown);
+    // Repaint only for real deadlines: when the bars and the corner buttons are due to hide.
+    // Pointer and key events wake the app on their own.
+    for secs in [
+        mem.repaint_in(now, pinned),
+        exit_overlay::repaint_in(mem.last_activity, now, pinned, reduced),
+    ]
+    .into_iter()
+    .flatten()
+    {
         ctx.request_repaint_after(Duration::from_secs_f64(secs));
     }
-    if opacity <= 0.0 {
-        return msgs;
-    }
-    // The clock and the REC timer tick.
-    ctx.request_repaint_after(Duration::from_millis(500));
-    let fade = |c: egui::Color32| c.gamma_multiply(opacity);
-    let painter = ui.painter();
-    theme::paint_vertical_fade(
-        painter,
-        top_scrim(&parts),
-        fade(color::FULLSCREEN_SCRIM_TOP),
-        false,
-    );
-    theme::paint_vertical_fade(
-        painter,
-        bottom_scrim(&parts),
-        fade(color::FULLSCREEN_SCRIM_BOTTOM),
-        true,
-    );
-    ui.scope_builder(egui::UiBuilder::new().max_rect(parts.top), |ui| {
-        ui.set_opacity(opacity);
-        msgs.extend(top_bar(ui, parts.top, top));
-    });
-    ui.scope_builder(egui::UiBuilder::new().max_rect(parts.bottom), |ui| {
-        ui.set_opacity(opacity);
-        let inner = parts.bottom.shrink2(egui::vec2(space::MD, space::MD));
-        let tools_r = tool_bar(ui, state, inner, tool, &mut msgs, mem);
-        let strip = Rect::from_min_max(
-            egui::pos2(tools_r.max.x + space::LG, inner.min.y),
-            inner.max,
+    if opacity > 0.0 {
+        // The clock and the REC timer change once a second, so the next repaint is at the next
+        // whole second while the bars show.
+        ctx.request_repaint_after(until_next_second(clock_subsec_nanos()));
+        let fade = |c: egui::Color32| c.gamma_multiply(opacity);
+        let painter = ui.painter();
+        theme::paint_vertical_fade(
+            painter,
+            top_scrim(&parts),
+            fade(color::FULLSCREEN_SCRIM_TOP),
+            false,
         );
-        msgs.extend(filmstrip(ui, strip, thumbs));
-    });
+        theme::paint_vertical_fade(
+            painter,
+            bottom_scrim(&parts),
+            fade(color::FULLSCREEN_SCRIM_BOTTOM),
+            true,
+        );
+        ui.scope_builder(egui::UiBuilder::new().max_rect(parts.top), |ui| {
+            ui.set_opacity(opacity);
+            msgs.extend(top_bar(ui, parts.top, top, pill.width()));
+        });
+    }
+    // Drawn while shown, not only once it has faded in, so the key press that wakes it can
+    // already move the focus onto it.
+    if corner_shown || corner_opacity > 0.0 {
+        // The camera tile's click area, drawn by the grid with this same id (`grid.rs`).
+        let tile_id = scope.with(("camdeck.tile", top.slot));
+        msgs.extend(exit_overlay::show(
+            ui,
+            pill,
+            top.slot,
+            tile_id,
+            ptz,
+            corner_opacity,
+        ));
+    }
+    if opacity > 0.0 {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(parts.bottom), |ui| {
+            ui.set_opacity(opacity);
+            let inner = parts.bottom.shrink2(egui::vec2(space::MD, space::MD));
+            let tools_r = tool_bar(ui, state, inner, tool, &mut msgs, mem);
+            let strip = Rect::from_min_max(
+                egui::pos2(tools_r.max.x + space::LG, inner.min.y),
+                inner.max,
+            );
+            msgs.extend(filmstrip(ui, strip, thumbs));
+        });
+    }
     msgs
+}
+
+/// How long until the wall clock shows the next second, given the nanoseconds into this one.
+/// Never zero, so a repaint is never asked for "now".
+fn until_next_second(subsec_nanos: u32) -> Duration {
+    Duration::from_nanos(1_000_000_000 - u64::from(subsec_nanos.min(999_999_999)))
+}
+
+/// Nanoseconds into the current wall-clock second.
+fn clock_subsec_nanos() -> u32 {
+    time::OffsetDateTime::now_utc().nanosecond()
 }
 
 fn is_key_down(e: &egui::Event) -> bool {
     matches!(e, egui::Event::Key { pressed: true, .. })
 }
 
-/// The top bar: "Back to grid", the name and chips at the left; the clock and exit at the right.
-fn top_bar(ui: &mut egui::Ui, rect: Rect, top: &TopInfo<'_>) -> Vec<Msg> {
+/// The top bar: "Back to grid", the name and chips at the left; the clock at the right, with
+/// `corner_w` left free after it for the corner buttons ([`exit_overlay`]).
+fn top_bar(ui: &mut egui::Ui, rect: Rect, top: &TopInfo<'_>, corner_w: f32) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let inner = rect.shrink2(egui::vec2(space::MD, 0.0));
     let clock = clock_now();
     let clock_galley =
         ui.painter()
             .layout_no_wrap(clock, egui::FontId::monospace(text::MONO), color::TEXT);
-    let exit_w = theme::size::ICON_BUTTON;
-    let right_w = clock_galley.size().x + space::MD + exit_w;
+    let right_w = clock_galley.size().x + space::MD + corner_w;
     let right = Rect::from_min_max(egui::pos2(inner.max.x - right_w, inner.min.y), inner.max);
     let left = Rect::from_min_max(inner.min, egui::pos2(right.min.x - space::MD, inner.max.y));
     ui.scope_builder(
@@ -409,10 +453,6 @@ fn top_bar(ui: &mut egui::Ui, rect: Rect, top: &TopInfo<'_>) -> Vec<Msg> {
             ui.spacing_mut().item_spacing.x = space::MD;
             let (r, _) = ui.allocate_exact_size(clock_galley.size(), egui::Sense::hover());
             ui.painter().galley(r.min, clock_galley, color::TEXT);
-            let tip = i18n::t(Key::FsExit);
-            if icons::button_on_dark(ui, Icon::ExitFullscreen, tip, true, false, exit_w).clicked() {
-                msgs.push(Msg::ToggleFullscreen(top.slot));
-            }
         },
     );
     msgs
@@ -717,8 +757,7 @@ mod tests {
 
     #[test]
     fn the_bars_fade_over_the_one_ui_dna_motion_of_0_12_seconds() {
-        assert_eq!(FADE_SECS, 0.12);
-        assert_eq!(FADE_SECS, tile::FADE_SECS, "one fade for all chrome");
+        assert_eq!(motion::FADE, 0.12);
     }
 
     #[test]
@@ -763,7 +802,7 @@ mod tests {
                 ..egui::RawInput::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                top_bar(ui, rect, &info);
+                top_bar(ui, rect, &info, exit_overlay::rect(rect, false).width());
             });
             out.textures_delta.clear();
             out
@@ -1028,7 +1067,7 @@ mod tests {
             ..egui::RawInput::default()
         };
         let mut out = ctx.run_ui(input, |ui| {
-            top_bar(ui, rect, &info);
+            top_bar(ui, rect, &info, exit_overlay::rect(rect, false).width());
         });
         out.textures_delta.clear();
         let mut clock_font = None;
@@ -1284,7 +1323,19 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_pinned_past_the_deadline_ticks_only_for_the_clock() {
+    fn the_clock_tick_waits_for_the_next_wall_clock_second() {
+        assert_eq!(until_next_second(0), Duration::from_secs(1));
+        assert_eq!(until_next_second(250_000_000), Duration::from_millis(750));
+        let late = until_next_second(u32::MAX);
+        assert!(
+            late > Duration::ZERO && late <= Duration::from_secs(1),
+            "{late:?}"
+        );
+        assert!(clock_subsec_nanos() < 1_000_000_000);
+    }
+
+    #[test]
+    fn a_bar_pinned_past_the_deadline_ticks_only_for_the_clock_second() {
         let a = dev(0);
         let state = super::super::shell::tests::state_with(&[(&a, "Gate")], false);
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
@@ -1325,10 +1376,9 @@ mod tests {
             out.textures_delta.clear();
             delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         }
-        assert_eq!(
-            delay,
-            Duration::from_millis(500),
-            "only the clock's half-second tick, no fast loop"
+        assert!(
+            delay > Duration::ZERO && delay <= Duration::from_secs(1),
+            "only the clock's once-a-second tick, no fast loop: {delay:?}"
         );
     }
 
