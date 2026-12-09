@@ -133,7 +133,7 @@ fn the_theme_hint_uses_the_same_word_as_the_option() {
     let hint = i18n::t(Key::SettingsThemeHintSystem);
     assert!(hint.contains(option), "{hint:?} should say {option:?}");
     h.get_by_label(hint);
-    assert!(h.query_by_label(i18n::t(Key::SettingsThemeHint)).is_none());
+    assert!(h.query_by_label_contains("automatic").is_none());
 }
 
 /// Whether every button named `label` is disabled (and there is at least one).

@@ -1157,7 +1157,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::NotifOpenSchedule => "Mở lịch",
         Key::NotifReconnect => "Kết nối lại",
         Key::NotifCloseLightbox => "Đóng (Esc)",
-        Key::SettingsThemeHint => "Theo hệ thống khi bạn chọn tự động.",
         Key::SettingsAccentPreviewSelected => "Đã chọn",
         Key::SettingsAccentPreviewNote => "Xem trước: nút chính, ô đang chọn, công tắc",
         Key::SettingsAccentShortBlue => "Xanh Peeper",
@@ -1364,7 +1363,6 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncLocalMode => "Chế độ trên máy",
         Key::SyncLocalModeHint => "Dữ liệu của bạn ở lại trên thiết bị này. Không cần tài khoản.",
-        Key::SyncCloudOffTitle => "Tắt hoàn toàn đồng bộ đám mây",
         Key::SyncSignOutAsk => {
             "Đăng xuất tài khoản Peeper khỏi máy này? Camera, bố cục và cài đặt vẫn ở lại trên máy."
         }

@@ -74,7 +74,7 @@ fn cloud_sync_is_a_positive_switch_that_starts_on() {
         "cloud sync is on until the user turns it off"
     );
     assert!(
-        h.query_by_label(i18n::t(Key::SyncCloudOffTitle)).is_none(),
+        h.query_by_label_contains("Turn off cloud sync").is_none(),
         "the old negative wording is gone"
     );
     h.get_by_role_and_label(Role::Switch, i18n::t(Key::SyncCloudSwitchTitle))

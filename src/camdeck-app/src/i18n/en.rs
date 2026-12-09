@@ -1175,7 +1175,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::NotifOpenSchedule => "Open schedule",
         Key::NotifReconnect => "Reconnect",
         Key::NotifCloseLightbox => "Close (Esc)",
-        Key::SettingsThemeHint => "Follows the system when set to automatic.",
         Key::SettingsAccentPreviewSelected => "Selected",
         Key::SettingsAccentPreviewNote => "Preview: primary button, selected tile, switch",
         Key::SettingsAccentShortBlue => "Peeper blue",
@@ -1382,7 +1381,6 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncLocalMode => "Local mode",
         Key::SyncLocalModeHint => "Your data stays on this device. No account is needed.",
-        Key::SyncCloudOffTitle => "Turn off cloud sync completely",
         Key::SyncSignOutAsk => {
             "Sign out of your Peeper account on this PC? Your cameras, layouts and settings stay here."
         }
