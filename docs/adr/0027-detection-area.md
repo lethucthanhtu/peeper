@@ -170,8 +170,8 @@ clocks (tests in `composition/ptz_observer.rs` and `ui/detect_overlay.rs`):
     so quick preset hopping pushes only for the preset the camera stops at.
   `COOLDOWN` (30 s) no longer delays a new area: it only skips pushing the area the camera
   already got, and caps a camera flapping between presets at `BURST` (3) pushes per window; a
-  push over the cap waits for the oldest one to leave the window. A failed push may be retried
-  at once. One push per camera is in flight at a time. The device forces no extra delay.
+  push over the cap waits for the oldest one to leave the window. A failed push is retried for
+  the same move after 1 s, 3 s and 10 s (`RETRY`), then given up until the camera moves again. One push per camera is in flight at a time. The device forces no extra delay.
 - **Not changed.** The tile overlay shows the camera-side area, so it follows only after that
   push (or never, if the push is off); local detection does not wait for it. Frame admission to
   the worker is still rate-limited, which can add one analysis interval.

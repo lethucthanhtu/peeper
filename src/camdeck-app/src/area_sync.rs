@@ -7,7 +7,8 @@
 //! that costs nothing: one push in flight per camera, the area the camera already got is not
 //! sent again within [`COOLDOWN`], and a camera flapping between presets gets at most
 //! [`BURST`] pushes per [`COOLDOWN`]. A push that is not allowed yet is retried later rather
-//! than dropped, so the camera ends up with the area of the preset it looks at last.
+//! than dropped, so the camera ends up with the area of the preset it looks at last. A failed
+//! push is retried a few times with a growing wait ([`RETRY`]).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -22,6 +23,13 @@ pub const SETTLE: Duration = Duration::from_millis(1500);
 pub const COOLDOWN: Duration = Duration::from_secs(30);
 /// The most pushes to one camera within one [`COOLDOWN`]; more mean it flaps between presets.
 pub const BURST: usize = 3;
+/// The waits before retrying a failed push, one per retry; after the last the push is given up
+/// until the camera moves or the area changes.
+pub const RETRY: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+];
 /// The notification kind of a failed push.
 pub const EVENT_KIND: &str = "preset_area_sync";
 
@@ -59,6 +67,8 @@ struct Camera {
     area: Option<DetectionArea>,
     /// When the latest pushes started, oldest first, at most [`BURST`].
     starts: Vec<Instant>,
+    /// The move count the failed pushes belong to, and how many retries it has had.
+    failed: Option<(u64, usize)>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -105,10 +115,24 @@ impl AreaSync {
             return false;
         };
         cam.in_flight = None;
-        if !ok {
+        if ok {
+            cam.failed = None;
+        } else {
             cam.area = None;
         }
         true
+    }
+
+    /// After a failed push to `id` during move `moves`: how long to wait before the next try, or
+    /// `None` once [`RETRY`] is used up. A new move starts a fresh series of retries.
+    pub fn retry(&mut self, id: &DeviceId, moves: u64) -> Option<Duration> {
+        let cam = self.cameras.get_mut(id)?;
+        let tries = match cam.failed {
+            Some((m, tries)) if m == moves => tries,
+            _ => 0,
+        };
+        cam.failed = Some((moves, tries + 1));
+        RETRY.get(tries).copied()
     }
 
     /// Drops everything about a removed camera.
@@ -202,6 +226,23 @@ mod tests {
         assert!(!s.done(&id(), seq + 1, true));
         s.forget(&id());
         push(&mut s, &area(0), t);
+    }
+
+    #[test]
+    fn retries_back_off_per_move_and_a_success_resets_them() {
+        let mut s = AreaSync::default();
+        let t = Instant::now();
+        let seq = push(&mut s, &area(0), t);
+        s.done(&id(), seq, false);
+        assert_eq!(s.retry(&id(), 1), Some(RETRY[0]));
+        assert_eq!(s.retry(&id(), 1), Some(RETRY[1]));
+        assert_eq!(s.retry(&id(), 1), Some(RETRY[2]));
+        assert_eq!(s.retry(&id(), 1), None, "bounded");
+        assert_eq!(s.retry(&id(), 2), Some(RETRY[0]), "a new move starts over");
+        let seq = push(&mut s, &area(0), t);
+        s.done(&id(), seq, true);
+        assert_eq!(s.retry(&id(), 2), Some(RETRY[0]), "a success resets");
+        assert_eq!(s.retry(&DeviceId::new("other"), 1), None, "unknown camera");
     }
 
     #[test]

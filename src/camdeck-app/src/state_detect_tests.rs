@@ -775,6 +775,40 @@ fn a_failed_push_is_one_notification_and_not_supported_is_silent() {
     );
 }
 
+/// QC review 2: a failed push is retried a few times with a growing backoff for the same move,
+/// then given up until something changes.
+#[test]
+fn a_failed_push_is_retried_with_backoff_then_given_up() {
+    let id = DeviceId::lan("cam-1");
+    let (mut st, p1) = syncing(&id);
+    update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+    let moves = st.ptz_moves[&id];
+    let offline = || Err(camdeck_core::error::Error::Offline { device: None });
+    let mut at = Instant::now();
+    let mut fx = sync_due(&mut st, &id, at);
+    for step in crate::area_sync::RETRY {
+        let [Effect::AreaSyncPush(_, area, seq)] = fx.as_slice() else {
+            panic!("expected a push, got {fx:?}");
+        };
+        assert_eq!(area, &left_half());
+        let retry = update(&mut st, Msg::AreaSynced(id.clone(), *seq, offline()));
+        assert!(
+            matches!(retry.as_slice(), [Effect::AreaSyncAfter(d, m, delay)]
+                if d == &id && *m == moves && *delay == step),
+            "{retry:?}"
+        );
+        // Spaced past the burst window so only the retry rule is under test.
+        at += crate::area_sync::COOLDOWN;
+        fx = sync_due(&mut st, &id, at);
+    }
+    let [Effect::AreaSyncPush(_, _, seq)] = fx.as_slice() else {
+        panic!("the last retry pushes, got {fx:?}");
+    };
+    let give_up = update(&mut st, Msg::AreaSynced(id.clone(), *seq, offline()));
+    assert!(give_up.is_empty(), "attempts are bounded: {give_up:?}");
+    assert_eq!(st.notifications.alarms.len(), 1, "one notification row");
+}
+
 #[test]
 fn changing_the_active_presets_area_pushes_it_again() {
     let id = DeviceId::lan("cam-1");

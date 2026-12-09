@@ -4474,6 +4474,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
                 Err(camdeck_core::error::Error::NotSupported { .. }) => Vec::new(),
                 Err(e) => {
+                    let moves = state.ptz_moves.get(&device).copied().unwrap_or(0);
+                    let retry = state.area_sync.retry(&device, moves);
+                    let fx = retry.map(|d| Effect::AreaSyncAfter(device.clone(), moves, d));
                     let id = AlarmId::new(format!("preset-area-sync-fail-{}", device.as_str()));
                     state.notifications.alarms.retain(|a| a.id != id);
                     let cam_name = state.display_name(&device);
@@ -4487,7 +4490,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                         read: false,
                         detail: Some(crate::i18n::preset_area_sync_failed(&e)),
                     });
-                    Vec::new()
+                    fx.into_iter().collect()
                 }
             }
         }
