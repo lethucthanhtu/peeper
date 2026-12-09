@@ -79,8 +79,8 @@ impl ApplyMarker {
         let mut state = self.merged;
         let mut reverted = false;
         for e in self.expect.iter().filter(|e| !e.holds(items)) {
-            let ids = [&committed, &state]
-                .map(|s| s.record_for(e.kind, &e.local_id).map(str::to_owned));
+            let ids =
+                [&committed, &state].map(|s| s.record_for(e.kind, &e.local_id).map(str::to_owned));
             for id in ids.into_iter().flatten() {
                 match committed.records.get(&id) {
                     Some(old) => state.records.insert(id, old.clone()),
