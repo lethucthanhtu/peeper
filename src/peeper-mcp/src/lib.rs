@@ -29,8 +29,14 @@ use serde::Deserialize;
 use tokio::io::{BufReader, ReadHalf, WriteHalf};
 use tokio::sync::Mutex;
 
-/// How long one tool call may wait for Peeper (a snapshot can take a few seconds to start a stream).
-const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long one tool call may wait for Peeper. A snapshot can take a few seconds to start a stream,
+/// and a call the user must confirm waits for the prompt (60 s). The order is: the prompt, then the
+/// app's own limit (65 s), then this, then the HTTP request limit; camdeck-app asserts it.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(70);
+
+/// The name hello carries for the HTTP server's one shared connection. Every HTTP agent uses it,
+/// so the app cannot tell agents apart and never remembers an answer for it.
+pub const HTTP_CLIENT: &str = "http";
 
 /// Opens one connection to Peeper. Boxed so tests can hand out in-memory streams.
 pub type Connector = Arc<

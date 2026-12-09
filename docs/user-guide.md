@@ -1101,8 +1101,11 @@ tools (camera list, pictures, alarms, status). **Let AI agents control Peeper** 
 a camera, layout, recording, Eco mode, detection, PTZ). The server runs inside Peeper, so Peeper
 must be running. AI apps connect to `127.0.0.1` with a token that you copy from the same page;
 nothing outside your PC can reach it. Because any program on this PC could try the port, keep the
-token private and use **Regenerate** if it may have leaked. Pictures an agent asks for go to the AI
-app you connected. Setup steps for each AI app are in [Peeper and AI agents](mcp.md).
+token private and use **Regenerate** if it may have leaked. **Ask before AI actions** can be set to
+**Never**, **Control** (the default), or **All**; the prompt offers **Allow once**, **Allow for this session** and **Deny**, and no answer within 60 seconds denies. Copying the token excludes it from Windows clipboard history
+and cloud sync; Peeper clears it after 30 seconds only if it is still on the clipboard. Pictures an
+agent asks for go to the AI app you connected. Setup steps for each AI app are in
+[Peeper and AI agents](mcp.md).
 
 ## Phone apps (preview)
 
@@ -1158,6 +1161,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Download updates in the background** | On by default. Downloads a found update so it is ready to install. Not in Eco mode or on a metered connection. |
 | | **About Peeper...** | Opens the About dialog. |
 | **MCP** | **Allow AI agents (MCP)** | Off by default. Opens a local port so a connected AI app can read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). Shows the address, the token (**Copy token**, **Regenerate**) and **New port**. |
+| | **Ask before AI actions** | **Control** by default asks before each call that changes something. **All** asks before every tool call; **Never** skips the question. Answers: **Allow once**, **Allow for this session**, **Deny** (also after 60 seconds). |
 | | **Let AI agents control Peeper** | Off by default; needs the switch above. Lets an AI app change things in Peeper. |
 | | **Connect an AI app** | Ready-to-copy setup for Claude Code, Codex, Cursor, VS Code, Gemini CLI and Orca, and **Install in Claude Desktop**. For Orca, paste the setup with its `Authorization` header; the URL alone does not work. See [Peeper and AI agents](mcp.md). |
 | **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |

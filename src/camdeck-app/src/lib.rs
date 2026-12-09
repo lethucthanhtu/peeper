@@ -30,6 +30,7 @@ pub mod logging;
 pub mod maintenance;
 pub mod mcp;
 pub mod mcp_clipboard;
+pub mod mcp_confirm;
 pub mod mcp_http;
 #[allow(unsafe_code)]
 pub mod names;

@@ -553,6 +553,49 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpControlHint => {
             "Cho phép thêm việc mở camera, đổi bố cục, bắt đầu hoặc dừng ghi hình, bật tắt chế độ tiết kiệm và nhận diện, và xoay camera PTZ. Cần bật mục ở trên."
         }
+        Key::McpConfirmation => "Hỏi trước khi AI hành động",
+        Key::McpConfirmationHint => {
+            "Điều khiển: hỏi trước khi ứng dụng AI thay đổi gì đó. Tất cả: hỏi cả khi chỉ đọc. Yêu cầu không trả lời trong 60 giây sẽ bị từ chối."
+        }
+        Key::McpConfirmNever => "Không bao giờ",
+        Key::McpConfirmControl => "Điều khiển",
+        Key::McpConfirmAll => "Tất cả",
+        Key::McpPromptTitle => "Yêu cầu từ tác nhân AI",
+        Key::McpPromptWants => "muốn:",
+        Key::McpAllowOnce => "Cho phép một lần",
+        Key::McpAllowSession => "Cho phép trong phiên này",
+        Key::McpAllowSessionHint => {
+            "Áp dụng cho kết nối của tác nhân này cho đến khi nó đóng hoặc quy tắc thay đổi."
+        }
+        Key::McpDeny => "Từ chối",
+        Key::McpActHello => "Tự giới thiệu",
+        Key::McpActAppStatus => "Đọc trạng thái ứng dụng",
+        Key::McpActListCameras => "Liệt kê các camera",
+        Key::McpActSnapshot => "Chụp ảnh từ {camera}",
+        Key::McpActAlarms => "Đọc {n} cảnh báo mới nhất",
+        Key::McpActAlarmsPictures => "Đọc {n} cảnh báo mới nhất kèm ảnh",
+        Key::McpActGetEco => "Đọc chế độ Eco",
+        Key::McpActUpdateStatus => "Kiểm tra trạng thái cập nhật",
+        Key::McpActFocus => "Hiện {camera} trong cửa sổ chính",
+        Key::McpActLayoutNone => "Đổi bố cục",
+        Key::McpActLayoutGrid => "Hiện {grid} ô mỗi trang",
+        Key::McpActLayoutPage => "Chuyển đến trang {page}",
+        Key::McpActLayoutGridPage => "Hiện {grid} ô mỗi trang và chuyển đến trang {page}",
+        Key::McpActRecordOn => "Bắt đầu ghi hình {camera}",
+        Key::McpActRecordOff => "Dừng ghi hình {camera}",
+        Key::McpActEcoOn => "Bật chế độ Eco",
+        Key::McpActEcoOff => "Tắt chế độ Eco",
+        Key::McpActDetectOn => "Bật phát hiện cho {camera}",
+        Key::McpActDetectOff => "Tắt phát hiện cho {camera}",
+        Key::McpActPtzMove => "Xoay {camera}: {direction}, trong {ms} ms",
+        Key::McpActPtzGoto => "Xoay {camera} đến vị trí {preset}",
+        Key::McpCameraFallback => "một camera",
+        Key::McpDirLeft => "sang trái",
+        Key::McpDirRight => "sang phải",
+        Key::McpDirUp => "lên",
+        Key::McpDirDown => "xuống",
+        Key::McpDirZoomIn => "phóng to",
+        Key::McpDirZoomOut => "thu nhỏ",
         Key::SettingsMcpConnected => "Đang có một tác nhân AI kết nối.",
         Key::SettingsMcpConnectTitle => "Kết nối ứng dụng AI",
         Key::SettingsMcpConnectHint => {
@@ -624,7 +667,12 @@ pub fn lookup(key: Key) -> &'static str {
             "Bản dựng này không có tiện ích Claude Desktop (peeper.mcpb) nằm cạnh peeper.exe."
         }
         Key::McpDesktopOpenFailed => "Không mở được tiện ích. Claude Desktop đã được cài chưa?",
-        Key::McpHttpCopyHint => "Mã bí mật phải được giữ kín. Chỉ dán vào ứng dụng AI của bạn.",
+        Key::McpHttpCopyHint => {
+            "Mã bí mật phải được giữ kín. Chỉ dán vào ứng dụng AI của bạn. Mã được sao chép sẽ không vào lịch sử hay đồng bộ đám mây, rồi bị xóa sau 30 giây nếu vẫn chưa thay đổi."
+        }
+        Key::McpHttpCopyFailed => {
+            "Không thể sao chép mã một cách an toàn. Hãy kiểm tra quyền truy cập clipboard rồi thử lại."
+        }
         Key::McpEcoStopped => {
             "Chế độ tiết kiệm (Eco) đã dừng luồng của camera này vì cửa sổ Peeper không được xem, nên không có ảnh. Hãy tắt chế độ Eco (set_eco_mode) hoặc mở lại cửa sổ rồi thử lại."
         }

@@ -559,6 +559,49 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpControlHint => {
             "Also lets them open a camera, change the layout, start or stop recording, switch Eco mode and detection, and move PTZ cameras. Needs the switch above."
         }
+        Key::McpConfirmation => "Ask before AI actions",
+        Key::McpConfirmationHint => {
+            "Control asks before an AI app changes something. All also asks before it reads. A prompt you do not answer in 60 seconds is denied."
+        }
+        Key::McpConfirmNever => "Never",
+        Key::McpConfirmControl => "Control",
+        Key::McpConfirmAll => "All",
+        Key::McpPromptTitle => "AI agent request",
+        Key::McpPromptWants => "wants to:",
+        Key::McpAllowOnce => "Allow once",
+        Key::McpAllowSession => "Allow for this session",
+        Key::McpAllowSessionHint => {
+            "Applies to this agent connection until it closes or the rules change."
+        }
+        Key::McpDeny => "Deny",
+        Key::McpActHello => "Introduce itself",
+        Key::McpActAppStatus => "Read the app status",
+        Key::McpActListCameras => "List the cameras",
+        Key::McpActSnapshot => "Take a snapshot from {camera}",
+        Key::McpActAlarms => "Read the {n} newest alarms",
+        Key::McpActAlarmsPictures => "Read the {n} newest alarms with their pictures",
+        Key::McpActGetEco => "Read Eco mode",
+        Key::McpActUpdateStatus => "Check the update status",
+        Key::McpActFocus => "Show {camera} in the main window",
+        Key::McpActLayoutNone => "Change the layout",
+        Key::McpActLayoutGrid => "Show {grid} tiles per page",
+        Key::McpActLayoutPage => "Go to page {page}",
+        Key::McpActLayoutGridPage => "Show {grid} tiles per page and go to page {page}",
+        Key::McpActRecordOn => "Start recording {camera}",
+        Key::McpActRecordOff => "Stop recording {camera}",
+        Key::McpActEcoOn => "Turn Eco mode on",
+        Key::McpActEcoOff => "Turn Eco mode off",
+        Key::McpActDetectOn => "Turn detection on for {camera}",
+        Key::McpActDetectOff => "Turn detection off for {camera}",
+        Key::McpActPtzMove => "Move {camera}: {direction}, for {ms} ms",
+        Key::McpActPtzGoto => "Move {camera} to the preset {preset}",
+        Key::McpCameraFallback => "a camera",
+        Key::McpDirLeft => "left",
+        Key::McpDirRight => "right",
+        Key::McpDirUp => "up",
+        Key::McpDirDown => "down",
+        Key::McpDirZoomIn => "zoom in",
+        Key::McpDirZoomOut => "zoom out",
         Key::SettingsMcpConnected => "An AI agent is connected.",
         Key::SettingsMcpConnectTitle => "Connect an AI app",
         Key::SettingsMcpConnectHint => {
@@ -630,7 +673,12 @@ pub fn lookup(key: Key) -> &'static str {
             "The Claude Desktop extension (peeper.mcpb) is not next to peeper.exe in this build."
         }
         Key::McpDesktopOpenFailed => "Could not open the extension. Is Claude Desktop installed?",
-        Key::McpHttpCopyHint => "The token is secret. Paste it only into your AI app.",
+        Key::McpHttpCopyHint => {
+            "The token is secret. Paste it only into your AI app. A copied token is excluded from clipboard history and cloud sync, then cleared after 30 seconds if unchanged."
+        }
+        Key::McpHttpCopyFailed => {
+            "The token could not be copied securely. Check clipboard access and try again."
+        }
         Key::McpEcoStopped => {
             "Eco mode has stopped this camera's stream because the Peeper window is not in view, so there is no picture. Turn Eco mode off (set_eco_mode) or bring the window back, then try again."
         }

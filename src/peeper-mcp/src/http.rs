@@ -46,7 +46,9 @@ pub const MAX_IN_FLIGHT: usize = 8;
 /// Open connections; more are closed at once.
 pub const MAX_CONNECTIONS: usize = 32;
 /// A request that takes longer than this in total is dropped (a tool call is capped lower).
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(75);
+
+const _: () = assert!(REQUEST_TIMEOUT.as_secs() > crate::CALL_TIMEOUT.as_secs());
 /// A client has this long to send each request's headers. hyper also applies it while an idle
 /// keep-alive connection waits for its next request, so such a connection closes after this long
 /// and the client opens a new one. Short on purpose: the agent is on this PC and sends headers at

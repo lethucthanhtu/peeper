@@ -16,9 +16,9 @@ use camdeck_config::areas::{
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
-    DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, ListMode, NotificationConfig,
-    PopupRect, PresetArea, PresetViewMode, ScheduleTime, SharperZoom, ShortcutsConfig, ThemePref,
-    UpdatesConfig,
+    DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, ListMode, McpConfirmation,
+    NotificationConfig, PopupRect, PresetArea, PresetViewMode, ScheduleTime, SharperZoom,
+    ShortcutsConfig, ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
@@ -308,6 +308,7 @@ pub struct SettingsView {
     /// AI agents may also change things (focus, layout, recording, Eco, detection, PTZ). Needs
     /// mcp_allow.
     pub mcp_control: bool,
+    pub mcp_confirmation: McpConfirmation,
     /// The HTTP port; `0` until agents are first allowed, then kept (never changed silently).
     pub mcp_http_port: u16,
     /// "Turn off cloud sync completely": the client never calls the sync backend and the account
@@ -680,6 +681,7 @@ pub enum Msg {
     SetMcpAllow(bool),
     /// Allow or forbid AI agents to change things. Only has an effect while agents are allowed.
     SetMcpControl(bool),
+    SetMcpConfirmation(McpConfirmation),
     /// Pick another HTTP port, after the saved one turned out to be taken.
     McpHttpNewPort,
     /// Replace the HTTP token; the old one stops working at once.
@@ -1388,6 +1390,7 @@ impl AppState {
                 eco: config.performance.eco,
                 mcp_allow: mcp_allow_after_migration(&config.mcp),
                 mcp_control: config.mcp.control && mcp_allow_after_migration(&config.mcp),
+                mcp_confirmation: config.mcp.confirmation,
                 mcp_http_port: config.mcp.http_port,
                 cloud_off: config.sync.cloud_off,
                 run_on_startup: false,
@@ -1508,6 +1511,7 @@ impl AppState {
         c.performance.eco = self.settings.eco;
         c.mcp.allow = self.settings.mcp_allow;
         c.mcp.control = self.settings.mcp_control;
+        c.mcp.confirmation = self.settings.mcp_confirmation;
         // `http` now records that access was granted knowing it opens a port (ADR-0047).
         c.mcp.http = self.settings.mcp_allow;
         c.mcp.http_port = self.settings.mcp_http_port;
@@ -3394,6 +3398,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.settings.mcp_control = on;
             vec![Effect::SaveConfig]
+        }
+        Msg::SetMcpConfirmation(mode) => {
+            let changed = std::mem::replace(&mut state.settings.mcp_confirmation, mode) != mode;
+            changed.then_some(Effect::SaveConfig).into_iter().collect()
         }
         Msg::OpenSavePreset {
             device,

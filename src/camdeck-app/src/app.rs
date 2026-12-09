@@ -21,6 +21,7 @@ use camdeck_core::traits::Discovery;
 
 use crate::eco;
 use crate::i18n;
+use crate::mcp_confirm::McpGate;
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
 use crate::tray::{self, CloseAction, CloseRequest, MenuLabels, TrayIcon, TrayOutcome};
@@ -44,6 +45,7 @@ enum Phase {
 }
 
 mod background;
+mod mcp_agents;
 
 pub struct CamDeckApp {
     pub state: AppState,
@@ -67,7 +69,8 @@ pub struct CamDeckApp {
     /// How the last token replacement ended, until the next frame shows its toast.
     mcp_http_regenerated: Option<bool>,
     /// A tool call panicked: agents are refused and the HTTP server stays off until restart.
-    mcp_broken: bool,
+    /// Agent calls: the switches, the confirmation prompt and the panic latch (ADR-0062).
+    mcp_gate: McpGate,
     /// Windows notification-area icon; `None` in headless tests or if creation failed.
     tray: Option<TrayIcon>,
     /// True once a tray icon is attached; without one the window never hides to the tray.
@@ -108,7 +111,7 @@ impl CamDeckApp {
             mcp_http: crate::mcp_http::HttpHost::default(),
             mcp_http_epoch_seen: 0,
             mcp_http_regenerated: None,
-            mcp_broken: false,
+            mcp_gate: McpGate::default(),
             tray: None,
             tray_available: false,
             hidden_to_tray: Arc::new(AtomicBool::new(false)),
@@ -169,12 +172,14 @@ impl CamDeckApp {
                 tracing::warn!("a new MCP HTTP token could not be saved");
             }
             self.mcp_http_regenerated = Some(saved);
+            self.mcp_gate.reset_sessions();
         }
+        self.mcp_gate.observe(self.mcp_policy());
         let settings = &self.state.settings;
-        let want = (!self.mcp_broken && settings.mcp_allow && settings.mcp_http_port != 0)
+        let want = (!self.mcp_gate.broken() && settings.mcp_allow && settings.mcp_http_port != 0)
             .then_some(settings.mcp_http_port);
         self.mcp_http.sync(want);
-        self.state.mcp_http_status = if self.mcp_broken {
+        self.state.mcp_http_status = if self.mcp_gate.broken() {
             crate::mcp_http::HttpStatus::Broken
         } else {
             self.mcp_http.status()
@@ -191,31 +196,6 @@ impl CamDeckApp {
             log: crate::mcp_http::tracing_log(),
         });
         self.sync_mcp_gates();
-    }
-
-    /// Runs the tool calls AI agents sent since the last frame.
-    fn serve_agents(&mut self) {
-        let jobs = self.mcp.take_jobs();
-        self.run_agent_jobs(jobs, crate::mcp::handle);
-        self.state.mcp_agents = self.mcp.shared.agents();
-    }
-
-    /// Runs `jobs` with `run`, each guarded. After a panic the app may be half changed, so every
-    /// later call is refused and the HTTP server is stopped (without waiting) until restart.
-    fn run_agent_jobs(
-        &mut self,
-        jobs: Vec<crate::mcp::Job>,
-        mut run: impl FnMut(&mut CamDeckApp, crate::mcp::Job),
-    ) {
-        let handle = self.rt.handle.clone();
-        for job in jobs {
-            if self.mcp_broken {
-                crate::mcp::refuse(job);
-            } else if crate::mcp::guarded(self, &handle, job, &mut run) {
-                self.mcp_broken = true;
-                self.sync_mcp_gates();
-            }
-        }
     }
 
     /// Borrows the explicit services context passed to dialog renderers.
@@ -487,6 +467,10 @@ impl eframe::App for CamDeckApp {
         // First, so a fetch Eco held back goes out when the window is back (ADR-0037).
         self.dispatch(vec![Msg::WindowAway(window.away())]);
         self.serve_agents();
+        if !self.ui.mcp_confirmation.prompts.is_empty() {
+            // A waiting prompt times out without a click, even with the window hidden.
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         let incoming = self.incoming();
         self.dispatch(incoming);
         // With the window hidden `ui` does not run, so streams and the detector feed are
@@ -529,6 +513,7 @@ impl eframe::App for CamDeckApp {
             &mut self.ui,
         );
         self.dispatch(msgs);
+        self.resolve_mcp_prompt();
         if first {
             // The skeleton is painted first; then tiles, then bridges on the next frame.
             self.startup();
@@ -537,6 +522,8 @@ impl eframe::App for CamDeckApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // A copied MCP token must not outlive the app: its timer thread dies with the process.
+        crate::mcp_clipboard::clear_now_if_unchanged();
         // Remove the tray icon first so it never lingers while streams/bridges shut down.
         self.tray.take();
         self.ui.grid.detect.shutdown();
@@ -729,7 +716,16 @@ mod tests {
         >,
     ) {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        (crate::mcp::Job { call, reply }, answer)
+        (
+            crate::mcp::Job {
+                call,
+                client: "test".into(),
+                session: 1,
+                remember: true,
+                reply,
+            },
+            answer,
+        )
     }
 
     fn port_is_free(port: u16) -> bool {

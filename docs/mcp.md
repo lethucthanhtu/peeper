@@ -19,6 +19,32 @@ Open **Settings > MCP** in Peeper. There are two switches:
 | **Allow AI agents (MCP)** | Opens the local port. Read-only tools: status, camera list, pictures, alarms, update status. |
 | **Let AI agents control Peeper** | Actions: open a camera, change the layout, start or stop recording, change Eco mode, turn local detection on or off, move a PTZ camera. Needs the first switch as well. |
 
+**Ask before AI actions** (Settings > MCP) decides when Peeper asks you first:
+
+| Mode | Behavior |
+|------|----------|
+| **Never** | Run allowed calls without asking. |
+| **Control** (default) | Ask before calls that change something (PTZ, preset, recording, detection, Eco, layout, open a camera). Reads (snapshot, camera list, alarms, status) run without asking. |
+| **All** | Ask before every tool call, reads included. |
+
+A prompt names the AI app and the action in plain words (for example "Claude Code wants to: Move
+Front door: left, up, for 500 ms") and offers three answers. **Deny** has the focus, so a stray
+Enter allows nothing.
+
+- **Allow once** runs this call only.
+- **Allow for this session** also covers the next calls of the same kind from the same AI app
+  connection. Allowing reads never allows changes; allowing changes also covers reads. It is
+  forgotten when the connection closes, when you change the mode or either switch, and when you
+  replace the token. Agents that connect over the HTTP address share one connection, so Peeper
+  cannot tell them apart: the button is not offered and each call asks.
+- **Deny**, or no answer within 60 seconds, refuses the call. The AI app gets a clear message
+  ("denied by the user" or "timed out while waiting for confirmation").
+
+Confirmation is an additional gate: it never opens a door the switches keep shut. With **Allow AI
+agents** off nothing runs, and with **Let AI agents control Peeper** off no control call runs, and
+no prompt appears. If you turn a switch off while a prompt is open, the call is refused even if you
+then click Allow.
+
 There is no separate HTTP switch. **Allow AI agents (MCP)** is the switch that opens the port, and
 turning it off closes the port and drops every connection at once.
 
@@ -51,11 +77,10 @@ agent is connected." while one is. Every tool call is written to the log (in
 - After **Regenerate**, the old token stops working at once, so update your AI apps. The "new
   token" message appears only after Windows has saved the new token. If saving fails you get an
   error instead.
-- A **Copy** button that includes the token puts it on the clipboard. Peeper clears the clipboard
-  after 60 seconds if it still holds that token. It cannot remove it from **Windows clipboard
-  history (Win+V)** or from a clipboard manager, which may keep a copied token. Turn clipboard
-  history off, delete the entry, or prefer the environment-variable forms below, which keep the
-  token out of the clipboard and out of the client's config file.
+- **Copy token** excludes the token from Windows clipboard history and cloud clipboard sync.
+  Peeper clears the clipboard after 30 seconds only if it still contains that token; if you copied
+  something else meanwhile, Peeper leaves it alone. A clipboard manager may still capture it.
+  Prefer the environment-variable forms below to avoid copying the token at all.
 
 ## Connect your AI app
 
@@ -183,10 +208,9 @@ Peeper uses a fixed token, not OAuth, so Orca needs the header.
 3. Start a new agent session in Orca so it picks up the server.
 
 Unlike the setups above, this one puts the real token into a text box, so it passes through the
-clipboard. Do not save the pasted JSON with the real token to a file, and clear Windows clipboard
-history (Win+V) afterwards if you use it. Orca keeps the old token until you edit the server: after
-**Regenerate** (use it if the token may have leaked) or **New port**, edit the server in Orca and
-enter the new value.
+clipboard. Do not save the pasted JSON with the real token to a file. Orca keeps the old token
+until you edit the server: after **Regenerate** (use it if the token may have leaked) or **New
+port**, edit the server in Orca and enter the new value.
 
 ### Claude Desktop
 
