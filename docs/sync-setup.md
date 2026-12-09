@@ -165,11 +165,11 @@ Run this after step 5 or 6 on a real PC with a Google test user. Every line shou
       "redirect URL not allowed" error. This proves the loopback allow-list (step 4).
 - [ ] Peeper shows **Signed in as** your e-mail address.
 - [ ] On the first device, Peeper shows **Your recovery code** once. After **I saved it**, the group
-      says "Connected. Keys are set up; cameras and settings don't sync yet."
+      shows **Syncing…** and then **Up to date** with a "Last synced" line.
 - [ ] In the Supabase **Table Editor** (schema `peeper`), `devices`, `wrapped_keyrings` and `account_epoch` each have
-      one row for your user, and `recovery` has one row. `records` is empty: record sync is not
-      built yet.
-- [ ] **Sync now** ends in the "keys only" state, with no error.
+      one row for your user, and `recovery` has one row. `records` has one row for each camera
+      you have, and one for your preferences. The rows hold only ciphertext.
+- [ ] **Sync now** ends in **Up to date**, with no error.
 - [ ] Close and start Peeper again. It shows **Signed in as** your e-mail address without asking
       you to sign in.
 - [ ] Click **Sign out**. The button changes back to **Sign in with Google**. In Windows
@@ -182,6 +182,24 @@ Run this after step 5 or 6 on a real PC with a Google test user. Every line shou
 - [ ] Row Level Security: in the Supabase SQL editor, run `select count(*) from peeper.devices;`
       as the `anon` role (**Role** selector, or `set role anon;`). It must fail with a permission
       error, not return rows.
+
+### Two PCs
+
+This check proves that cameras move between PCs. You need two PCs with the same build.
+
+- [ ] Sign in with the same Google account on PC A and PC B. On PC B, approve the PC from PC A
+      (or use the recovery code), as in
+      [Keys and devices](user-guide.md#keys-and-devices).
+- [ ] On PC A, add a camera with a password.
+- [ ] On PC A, click **Sync now**, or wait up to 5 minutes. PC A shows **Up to date**.
+- [ ] On PC B, click **Sync now**, or wait up to 5 minutes. The camera appears in the list and
+      grid with the same name.
+- [ ] The camera on PC B asks for its password. Passwords do not sync. Enter it and the picture
+      opens.
+- [ ] Rename the camera on PC B. Within about 10 seconds PC B starts a round, and the new name
+      reaches PC A on its next round.
+- [ ] In the Supabase **Table Editor**, the new rows in `records` show no camera name, host or
+      user name.
 
 ## Sharing a Supabase project with another app
 

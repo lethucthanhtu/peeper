@@ -60,6 +60,15 @@ and records what changed from it.
     profile starts signed out. On upgrade, only the default data folder (no `CAMDECK_HOME`) takes
     over the old global entries, once; it never overwrites an entry it already has. A damaged id
     file turns sync off instead of creating a new profile.
+14. **Applying pulled changes and pacing.** A round has two phases. First the runner checks the
+    session, then pulls and merges off the UI thread. Then the UI thread applies the result through
+    the normal `AppState` messages (add, edit and remove camera, set theme and so on), so tiles,
+    layout and the saved config react as to a local edit, and the config is saved once per round.
+    Last, the runner pushes. A round runs every 5 minutes and 10 seconds after a local edit to a
+    synced field. Offline, it backs off from 30 s, doubling to 15 min, with jitter, and edits do not
+    shorten that wait. Other errors stop automatic rounds until the user acts. The app timer ticks
+    every 5 s and only while a round is planned. `needs_secret` (the per-PC "password stored"
+    switch) does not sync: a camera pulled to a new PC asks for its password there.
 
 ## What never syncs
 
@@ -83,6 +92,8 @@ see names, hosts, usernames, paths or any setting value.
   known limit). Rows are re-sealed under the current key when next written.
 - The client never logs payloads or decrypted rows, only counts.
 - HLCs reveal when a device edits. Accepted.
+- Round timing (every 5 minutes, and soon after an edit) shows the server roughly when a device is
+  on and when the user edits. Accepted.
 - Profiles on one PC are separated by the profile id, not by the folder path: the id is random,
   is never derived from or logged with the path, and never leaves the device. Anyone who can copy
   a data folder can already read that Windows user's credential store, so a copied folder sharing

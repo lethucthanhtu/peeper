@@ -18,6 +18,11 @@ switch to English under [Settings](#settings).
 - [Peeper account and sync](#peeper-account-and-sync)
   - [Local mode (no account)](#local-mode-no-account)
   - [Sign in and sync](#sign-in-and-sync)
+  - [What syncs](#what-syncs)
+  - [How syncing runs](#how-syncing-runs)
+  - [Status and notices](#status-and-notices)
+  - [If a sync fails](#if-a-sync-fails)
+  - [Keys and devices](#keys-and-devices)
 - [Import from EZVIZ Studio](#import-from-ezviz-studio)
 - [The grid](#the-grid)
 - [Pan, tilt, zoom and presets](#pan-tilt-zoom-and-presets)
@@ -233,8 +238,9 @@ The camera list no longer shows bridge rows under the cameras.
 > **Local mode is the default.** You do not need an account to use Peeper. Without one, Peeper
 > runs in **Local mode**: every feature works, and everything stays on this PC. Sign-in works only
 > in a build that was set up with a sync service; in other builds, **Settings > Accounts &
-> bridges > Peeper account** shows "Local mode" and no sign-in button. This version sets up your
-> keys; your cameras and settings do not sync yet (see [Sign in and sync](#sign-in-and-sync)).
+> bridges > Peeper account** shows "Local mode" and no sign-in button. When you do sign in, your
+> cameras and some settings sync between your PCs, end to end encrypted. Camera passwords never
+> sync (see [What syncs](#what-syncs)).
 
 An account is optional. If you want one, signing in is the only step you must take. There is no
 password to make and no passphrase: you sign in with Google, and Peeper makes the encryption keys
@@ -261,14 +267,16 @@ Nothing is lost by staying in it.
   device id and the sync keys that Peeper saved on this PC. Choose **Cancel** and nothing changes.
   Signing out without the box keeps the keys, so signing in again on this PC needs no new approval.
 - **Forget sync data while signed out.** In Local mode, **Forget sync data on this device**
-  deletes the sync keys and device id that Peeper saved on this PC, for example after a sign-out
-  without the box. It asks you to confirm, works with cloud sync turned off, and sends nothing.
-- **Phones.** The Android and iOS apps have no account and no sync. They are always in Local mode.
+  deletes the sync keys, the device id and the sync record that Peeper saved on this PC, for example
+  after a sign-out without the box. It asks you to confirm, works with cloud sync turned off, and
+  sends nothing.
+- **Phones.** The Android and iOS apps have no account and no sync yet. They are always in Local
+  mode.
 
 ### Sign in and sync
 
-After this section you are signed in, your keys are ready, and you know what Peeper does and does
-not sync today.
+After this section you are signed in, your keys are ready, and your cameras and settings follow
+your account to every PC where you sign in.
 
 1. Open **Settings > Accounts & bridges**. In **Peeper account**, click **Sign in with Google**.
    The hint under the button says "Opens your browser. Peeper never sees your Google password."
@@ -282,17 +290,14 @@ not sync today.
    a new PC it asks you to approve it from a device you already use.
 5. Under **Stored in your account**, Peeper shows how many cameras, cloud accounts and settings
    your account already holds.
-6. From then on Peeper signs you in again when it starts, with no click.
-
-**What works today: keys only.** Once the keys are ready, the group says "Connected. Keys are
-set up; cameras and settings don't sync yet." **Sync now** checks the connection and the keys. It
-does not copy cameras or settings between your PCs yet; that comes in a later version. Until then,
-add your cameras on each PC.
+6. Once the keys are ready, Peeper syncs by itself (see [How syncing runs](#how-syncing-runs)).
+   From then on Peeper also signs you in again when it starts, with no click.
 
 Click **Sign out** to return to [Local mode](#local-mode-no-account). Peeper asks you to confirm.
-Your cameras and settings stay as they are. Signing out also ends the session at the sync
-service, if there is a connection. Tick **Also forget sync data on this device** to delete the
-saved sync keys and device id on this PC as well.
+Your cameras and settings stay as they are. Signing out stops syncing and also ends the session at
+the sync service, if there is a connection. Peeper keeps what it needs to resume, so signing in
+again does not duplicate your cameras. Tick **Also forget sync data on this device** to delete the
+saved sync keys, the device id and the sync record of this PC as well.
 
 Your account has a storage limit. When it is full, a new PC cannot join it: approving the new PC
 is refused until you make room, by removing a device you no longer use.
@@ -309,24 +314,91 @@ If something goes wrong:
 - **Peeper says there is no connection.** The service is unreachable or paused. Your cameras and
   settings keep working from this PC.
 
-The state shows as an icon and a word: **Signing in…**, **Syncing…**, **Up to date**,
-**Needs your attention** or **Sync failed**. A small icon next to the app name in the title bar
-shows the same while you are signed in, with a different shape for each state; hover it to read
-the state.
-
-- If a sync fails, a notice says why (no connection, or the data could not be unlocked on this PC)
-  and **Try again** takes the place of **Sync now**.
-
 The whole page works from the keyboard: Tab moves between the buttons, and a screen reader reads
 the state when it changes and reads errors at once.
 
 ### What syncs
 
-Once camera and settings sync ships, it covers your camera list, names, areas, layouts,
-settings and schedules. Today only the keys are set up. **Camera passwords,
-verification codes and cloud sign-ins do not sync.** Enter them again on each device; the
-**Devices that sync** list says so too. They give direct access to your cameras, so they stay on
-the device where you typed them.
+Peeper syncs two kinds of data between the PCs that are signed in to your account.
+
+- **Cameras.** The id, name, provider, preset and group. The address syncs too, inside the
+  encrypted package: host, RTSP port, ONVIF port, user name, and the main and sub stream paths.
+- **Preferences.** Language, theme, accent colour, list mode and preset view mode. Notification
+  kinds, the kinds you turned off and the Do-not-disturb schedule. Detection frame rate, motion
+  sensitivity, notify and highlight border.
+
+This is the first version, so some things stay on each PC:
+
+- **Camera passwords never sync.** Enter the password again on each PC. A camera that arrives on a
+  new PC shows up without a password and asks for it there. The per-PC switch for storing a
+  password does not sync either.
+- **Cloud accounts.** Bridge accounts and their credentials, app keys and secrets, tokens,
+  verification codes and CAPTCHA answers do not sync. They give direct access to your cameras, so
+  they stay on the device where you typed them. The **Devices that sync** list says so too.
+- **Account keys.** The sign-in session, device keys, the keyring and the recovery code stay on
+  the PC.
+- **This PC's own setup.** Local paths, window state and layout, the decoder and GPU choices,
+  detection hardware settings, per-device switches, per-camera extras and the MCP settings.
+
+When you sign in on a second PC for the first time, Peeper matches your cameras by id, or by
+provider, host and port, so nothing is added twice.
+
+When the same item is edited on two PCs, the newest edit wins for that item. Two edits to
+different fields of one camera keep only the newer one.
+
+Peeper logs only how many items moved, never their content.
+
+### How syncing runs
+
+A round of syncing runs by itself every 5 minutes, and about 10 seconds after you change something
+that syncs. In a round, Peeper checks your session, fetches what is new and applies it, then
+sends your own changes. Changes from another PC show up as if you had made them here: tiles,
+layout and the saved settings update at once.
+
+To sync right away, click **Sync now**. Local mode and **Turn off cloud sync completely** never
+run a round.
+
+If this PC is offline, Peeper tries again by itself after 30 seconds, then waits longer each time,
+up to 15 minutes. Your edits wait in a queue and are not lost. Any other error stops the automatic
+rounds until you click **Try again**.
+
+### Status and notices
+
+The state shows as an icon and a word on **Settings > Accounts & bridges > Peeper account**:
+
+| State | What it means |
+|-------|---------------|
+| **Signing in…** | Peeper is signing you in. |
+| **Syncing…** | A round is running. |
+| **Up to date** | The last round worked. A line under it reads "Last synced" and a time, for example "Last synced 3 hours ago". |
+| **Offline. Peeper will try again by itself.** | This PC cannot reach the sync service. Your cameras and settings keep working. |
+| **Needs your attention** | Peeper needs a key step first (see [Keys and devices](#keys-and-devices)). |
+| **Sync failed** | A round failed. The notice says why. Click **Try again**, which takes the place of **Sync now**. |
+
+A small icon next to the app name in the title bar shows the same while you are signed in, with a
+different shape for each state. **Offline** shows in a warning colour. Hover the icon to read the
+state.
+
+Two notices can appear under the status:
+
+- A plain hint: "{n} edits were made on two devices at once; Peeper kept the newest." Nothing to
+  do. It tells you that some edits were replaced by newer ones from another PC.
+- A red notice: "{n} synced items could not be used on this PC. Update Peeper on all your
+  devices." These items came from a newer version of Peeper, or hold a text that is too long.
+  Update Peeper on every PC. Peeper skips these items and syncs the rest.
+
+### If a sync fails
+
+Click **Try again** after you have done what the notice says.
+
+| What you see | What to do |
+|--------------|------------|
+| Your sync storage is full. Remove cameras you no longer use, then try again. | Your account has a storage limit. Remove cameras you do not need, then click **Try again**. |
+| The sync service refused this change. Update Peeper, then try again. | Install the latest Peeper on this PC, then click **Try again**. |
+| This PC's clock looks wrong. Set the date and time, then try again. | Peeper met an edit stamped more than a day in the future. Check the date, time and time zone on this PC and on your other PCs, then click **Try again**. |
+| Peeper could not save its sync state on this PC. Check free disk space, then try again. | Free some space on the drive that holds Peeper's data, then click **Try again**. |
+| Peeper could not reach the sync service. Check your connection and try again. | Check your connection. Peeper also retries by itself. |
+| The synced data could not be unlocked on this PC. | Finish the key step in [Keys and devices](#keys-and-devices). |
 
 ### Keys and devices
 
@@ -353,6 +425,8 @@ Everything that syncs is encrypted on your device. Only your own devices hold th
 
 If you lose every device and the recovery code, the synced copy cannot be opened by anyone,
 including us. The cameras and settings on each PC stay as they are.
+
+Phones do not sync yet. Peeper for Android and iOS does not take part in account sync.
 
 ## Import from EZVIZ Studio
 
@@ -1064,7 +1138,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
-| **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it sets up your account keys, but cameras and settings do not sync yet. **Turn off cloud sync completely** keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
+| **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it syncs your cameras and some settings between your PCs, end to end encrypted. Camera passwords never sync. **Turn off cloud sync completely** keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |

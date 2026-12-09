@@ -935,6 +935,27 @@ ADR-0011). What it reads ([studio §4]):
   fixtures containing fake names, serials and keys, and the tests assert that no key value
   reaches the output.
 
+### 6.4 Record sync (cameras and preferences)
+
+Signed-in PCs sync cameras and a set of preferences, end to end encrypted (ADR-0051, ADR-0063).
+Passwords and bridge credentials never leave the device, and `needs_secret` stays per PC.
+
+- **Engine.** `src/camdeck-sync/src/records/` is pure: hybrid logical clock, envelope, merge,
+  state, batching and backoff. It does no I/O.
+- **Transport.** `RecordTransport` in `src/camdeck-app/src/cloud/records.rs` talks to the service.
+- **App side.** `src/camdeck-app/src/record_sync/` holds the mapper (the allowlist, and the
+  `SYNC_CAMERA_ADDRESSES` flag), the round, the runner, `apply`, `schedule` and `state_file`.
+  Effects are wired in `src/camdeck-app/src/composition/records.rs`.
+- **A round has two phases.** The runner checks the session, then pulls and merges off the UI
+  thread. The UI thread then applies the pulled changes through the normal app messages (add, edit
+  and remove camera, set theme and so on), so tiles, layout and the saved config react as they do
+  to a local edit, and the config is saved once per round. Last, the runner pushes the result.
+- **Pacing.** A round runs every 5 minutes and 10 seconds after a local edit to a synced field.
+  Offline, it backs off from 30 s to 15 min with jitter. Other errors stop automatic rounds until
+  the user acts. The app timer ticks every 5 s, and only while a round is planned.
+- **Conflicts.** Last writer wins per record by clock. Replayed or rolled-back rows are ignored.
+  A remote clock more than 24 h ahead is refused. Only counts are logged, never payloads.
+
 ---
 
 ## 7. Error model and logging
