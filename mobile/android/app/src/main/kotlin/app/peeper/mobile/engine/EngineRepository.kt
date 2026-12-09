@@ -75,6 +75,8 @@ class EngineRepository(context: Context, private val scope: CoroutineScope) : En
         Engine(appContext.filesDir.absolutePath, KeystoreVault(appContext)).also { it.setListener(this@EngineRepository) }
     }
 
+    private val cameraRefresh = CoalescingRefresh { performCameraRefresh() }
+
     // Runs the engine call on the IO dispatcher and reduces any failure to an [EngineFailure].
     private suspend fun <T> call(
         dispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
@@ -115,7 +117,9 @@ class EngineRepository(context: Context, private val scope: CoroutineScope) : En
     }
 
     /** Reloads the camera list only; the pull-to-refresh and Retry buttons call this. */
-    suspend fun refreshCameras() {
+    suspend fun refreshCameras() = cameraRefresh.run()
+
+    private suspend fun performCameraRefresh() {
         _load.update { it.started() }
         call { it.cameras() to it.cloudAccounts() }
             .onSuccess { (cameras, accounts) ->

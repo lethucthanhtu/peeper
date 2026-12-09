@@ -141,7 +141,7 @@ fun PeeperRoot(repository: EngineRepository, decoders: DecoderSettings) {
                     onOpen = { nav.navigate(Routes.camera(it.id)) },
                     onAdd = { nav.navigate(Routes.ADD) },
                     load = load,
-                    onRefresh = { if (!load.refreshing) scope.launch { repository.refreshCameras() } },
+                    onRefresh = { scope.launch { repository.refreshCameras() } },
                     tileVideo = { camera ->
                         // Only tiles the grid has composed (the visible ones) ever open a stream.
                         if (camera.hasLive && camera.state.wantsStream()) {
