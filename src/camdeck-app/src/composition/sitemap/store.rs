@@ -74,13 +74,13 @@ impl SiteStore for FsSiteStore {
     }
 
     fn save(&self, site: &SiteFile) -> Result<(), StoreError> {
-        self.write(&site.to_bytes())
+        self.write(&site.to_bytes()?)
     }
 }
 
 impl FsSiteStore {
-    /// Replaces the file with `bytes` (temp file, fsync, rename). `SiteFile::to_bytes` yields
-    /// nothing when serialising fails; that must never replace a good file.
+    /// Replaces the file with `bytes` (temp file, fsync, rename). Empty bytes are refused so
+    /// a bug upstream can never replace a good file with nothing.
     pub(super) fn write(&self, bytes: &[u8]) -> Result<(), StoreError> {
         if bytes.is_empty() {
             return Err(StoreError::Empty);

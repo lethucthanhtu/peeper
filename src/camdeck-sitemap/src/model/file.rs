@@ -1,7 +1,6 @@
 //! Shared plumbing of the two files: version check, unknown-field tolerance, map encoding.
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -18,36 +17,28 @@ pub struct Opened<F> {
     pub read_only: bool,
 }
 
-/// Why a file could not be opened.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Why a file could not be opened or written.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FileError {
     /// The bytes are not JSON of the expected shape (the text names the field, never the data).
+    #[error("file is not valid: {0}")]
     Malformed(String),
     /// There is no numeric `version` field.
+    #[error("file has no version")]
     MissingVersion,
     /// A version this app never wrote (0).
+    #[error("file version {0} is not supported")]
     UnsupportedVersion(u64),
     /// A newer file whose shape this build cannot read at all.
+    #[error("file version {found} is newer than this app can read")]
     TooNew {
         /// The version found in the file.
         found: u32,
     },
+    /// The file could not be serialised, so nothing may be written.
+    #[error("file could not be serialised: {0}")]
+    Encode(String),
 }
-
-impl fmt::Display for FileError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Malformed(why) => write!(f, "file is not valid: {why}"),
-            Self::MissingVersion => write!(f, "file has no version"),
-            Self::UnsupportedVersion(v) => write!(f, "file version {v} is not supported"),
-            Self::TooNew { found } => {
-                write!(f, "file version {found} is newer than this app can read")
-            }
-        }
-    }
-}
-
-impl std::error::Error for FileError {}
 
 /// A file type with a format version.
 pub(super) trait Versioned: Serialize + DeserializeOwned {
@@ -55,10 +46,10 @@ pub(super) trait Versioned: Serialize + DeserializeOwned {
     const VERSION: u32;
 }
 
-/// Serialise. Cannot fail for these types (every map is stored as a list of pairs); should it
-/// ever, the empty result fails to open again instead of passing for a valid file.
-pub(super) fn encode<F: Versioned>(file: &F) -> Vec<u8> {
-    serde_json::to_vec(file).unwrap_or_default()
+/// Serialise. Every map is stored as a list of pairs, so this should not fail; if it ever
+/// does, the caller gets an error instead of bytes that would replace a good file.
+pub(super) fn encode<F: Versioned>(file: &F) -> Result<Vec<u8>, FileError> {
+    serde_json::to_vec(file).map_err(|e| FileError::Encode(e.to_string()))
 }
 
 /// Parse, checking the version first so a newer file is tolerated where it is still readable.

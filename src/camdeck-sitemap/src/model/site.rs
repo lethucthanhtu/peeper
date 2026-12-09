@@ -140,7 +140,10 @@ impl SiteFile {
     }
 
     /// The file as JSON bytes.
-    pub fn to_bytes(&self) -> Vec<u8> {
+    ///
+    /// # Errors
+    /// [`FileError::Encode`] when serialisation fails; nothing should be written then.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, FileError> {
         file::encode(self)
     }
 

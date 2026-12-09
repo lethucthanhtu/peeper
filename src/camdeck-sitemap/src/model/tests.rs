@@ -128,48 +128,54 @@ fn roundtrip_v1() {
     let mut original = site();
     original.set_edit(home("a"), OwnerEdit::CameraHeight(3.2));
     original.rename_blind_spot(1, Some("Behind the shed".to_string()));
-    let opened = SiteFile::from_bytes(&original.to_bytes()).expect("site opens");
+    let opened = SiteFile::from_bytes(&original.to_bytes().expect("encodes")).expect("site opens");
     assert!(!opened.read_only);
     assert_eq!(opened.file, original);
 
     let original = learned();
-    let opened = LearnedFile::from_bytes(&original.to_bytes()).expect("learned opens");
+    let opened =
+        LearnedFile::from_bytes(&original.to_bytes().expect("encodes")).expect("learned opens");
     assert!(!opened.read_only);
     assert_eq!(opened.file, original);
 }
 
 #[test]
 fn unknown_fields_are_kept_on_roundtrip() {
-    let bytes = with_json(&site().to_bytes(), |v| {
+    let bytes = with_json(&site().to_bytes().expect("encodes"), |v| {
         v["future_top"] = json!({"a": [1, 2]});
         v["blind_spots"][0]["future_spot"] = json!("x");
     });
     let opened = SiteFile::from_bytes(&bytes).expect("opens");
     assert!(!opened.read_only);
-    let again: Value = serde_json::from_slice(&opened.file.to_bytes()).expect("json");
+    let again: Value =
+        serde_json::from_slice(&opened.file.to_bytes().expect("encodes")).expect("json");
     assert_eq!(again["future_top"], json!({"a": [1, 2]}));
     assert_eq!(again["blind_spots"][0]["future_spot"], json!("x"));
 
-    let bytes = with_json(&learned().to_bytes(), |v| v["future"] = json!(7));
+    let bytes = with_json(&learned().to_bytes().expect("encodes"), |v| {
+        v["future"] = json!(7)
+    });
     let opened = LearnedFile::from_bytes(&bytes).expect("opens");
-    let again: Value = serde_json::from_slice(&opened.file.to_bytes()).expect("json");
+    let again: Value =
+        serde_json::from_slice(&opened.file.to_bytes().expect("encodes")).expect("json");
     assert_eq!(again["future"], json!(7));
 }
 
 #[test]
 fn newer_version_opens_read_only() {
-    let bytes = with_json(&site().to_bytes(), |v| {
+    let bytes = with_json(&site().to_bytes().expect("encodes"), |v| {
         v["version"] = json!(SITE_VERSION + 1);
         v["added_later"] = json!(true);
     });
     let opened = SiteFile::from_bytes(&bytes).expect("a newer file still opens");
     assert!(opened.read_only);
     assert_eq!(opened.file.version, SITE_VERSION + 1);
-    let again: Value = serde_json::from_slice(&opened.file.to_bytes()).expect("json");
+    let again: Value =
+        serde_json::from_slice(&opened.file.to_bytes().expect("encodes")).expect("json");
     assert_eq!(again["version"], json!(SITE_VERSION + 1));
     assert_eq!(again["added_later"], json!(true));
 
-    let bytes = with_json(&learned().to_bytes(), |v| {
+    let bytes = with_json(&learned().to_bytes().expect("encodes"), |v| {
         v["version"] = json!(LEARNED_VERSION + 1);
     });
     assert!(LearnedFile::from_bytes(&bytes).expect("opens").read_only);
@@ -177,7 +183,7 @@ fn newer_version_opens_read_only() {
 
 #[test]
 fn newer_file_with_a_different_shape_is_refused_not_guessed() {
-    let bytes = with_json(&site().to_bytes(), |v| {
+    let bytes = with_json(&site().to_bytes().expect("encodes"), |v| {
         v["version"] = json!(SITE_VERSION + 1);
         v["cameras"] = json!("not a list any more");
     });
@@ -199,12 +205,16 @@ fn bad_files_are_errors() {
         SiteFile::from_bytes(b"{}").err(),
         Some(FileError::MissingVersion)
     );
-    let zero = with_json(&site().to_bytes(), |v| v["version"] = json!(0));
+    let zero = with_json(&site().to_bytes().expect("encodes"), |v| {
+        v["version"] = json!(0)
+    });
     assert_eq!(
         SiteFile::from_bytes(&zero).err(),
         Some(FileError::UnsupportedVersion(0))
     );
-    let broken = with_json(&site().to_bytes(), |v| v["grid"] = json!(3));
+    let broken = with_json(&site().to_bytes().expect("encodes"), |v| {
+        v["grid"] = json!(3)
+    });
     assert!(matches!(
         SiteFile::from_bytes(&broken),
         Err(FileError::Malformed(_))
@@ -299,7 +309,10 @@ fn files_have_no_tracks_or_appearance() {
     }
     let mut full = site();
     full.set_edit(home("a"), OwnerEdit::CameraHeight(3.0));
-    for bytes in [full.to_bytes(), learned().to_bytes()] {
+    for bytes in [
+        full.to_bytes().expect("encodes"),
+        learned().to_bytes().expect("encodes"),
+    ] {
         let mut all = Vec::new();
         keys(&serde_json::from_slice(&bytes).expect("json"), &mut all);
         assert!(!all.is_empty());
