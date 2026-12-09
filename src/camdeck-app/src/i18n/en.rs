@@ -1655,5 +1655,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsReduceMotionHint => {
             "No fades or spinners. Peeper also calms motion while Windows animations are off."
         }
+        // --- lane mapp0b ---
+        Key::SettingsStoryTrackingHint => {
+            "Follows people across cameras. Tracks stay in memory only and are wiped after 10 minutes."
+        }
     }
 }

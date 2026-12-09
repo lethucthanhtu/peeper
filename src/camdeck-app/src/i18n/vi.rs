@@ -1631,5 +1631,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsReduceMotionHint => {
             "Không có hiệu ứng mờ dần hay vòng xoay. Peeper cũng giảm chuyển động khi Windows tắt hiệu ứng hoạt ảnh."
         }
+        // --- lane mapp0b ---
+        Key::SettingsStoryTrackingHint => {
+            "Theo dõi người đi qua các camera. Dữ liệu chỉ nằm trong RAM và tự xóa sau 10 phút."
+        }
     }
 }

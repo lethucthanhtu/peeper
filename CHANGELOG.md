@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Tracking story** is part of the normal build now, with a **Tracking story** switch in **Settings > Detection** (off by default). Tracks stay in memory only and are wiped after 10 minutes; turning the switch off clears everything at once.
+
 ## [0.5.35] - 2026-12-09
 
 ### Added

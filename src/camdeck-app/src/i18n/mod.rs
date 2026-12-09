@@ -1478,6 +1478,8 @@ define_keys! {
     FsPtz,
     SettingsReduceMotion,
     SettingsReduceMotionHint,
+    // --- lane mapp0b ---
+    SettingsStoryTrackingHint,
 }
 
 /// Looks up `key` in a specific language.

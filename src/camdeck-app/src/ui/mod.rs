@@ -48,6 +48,7 @@ pub mod record;
 pub mod row_cue;
 pub mod search_box;
 pub mod settings;
+pub(crate) mod settings_story;
 pub mod sharp_chip;
 pub mod shell;
 pub mod shortcut_settings;

@@ -727,7 +727,7 @@ feature); it stays inert until `detection.story_tracking` is turned on.
 - **Hub** (`story/hub.rs`): one per-camera tracker per `CameraKey` (LAN and cloud twins share
   a key), the zone and transit model, and the `StoryEngine` from `camdeck-sitemap`. It marks a
   camera *slow* under 2 fps and *moved* while it is off its preset. It learns only while
-  `detection.story_tracking` is on (default off, config file only for now); the detection
+  `detection.story_tracking` is on (default off, switch in Settings > Detection); the detection
   poll follows the setting every frame, and turning it off drops trackers, zones, routes,
   appearance and stories at once. Per-track histograms are capped at 64 per camera, kept only
   for live tracks and dropped after 10 minutes or while the camera is paused. The tap keeps
