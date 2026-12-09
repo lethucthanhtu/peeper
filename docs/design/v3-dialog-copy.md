@@ -24,7 +24,7 @@ Layout: Grouped into **Giao diện / Appearance** (Language + Theme, immediate a
 | Theme options | *(missing)* | Theo hệ thống / Sáng / Tối | System / Light / Dark |
 | Section 2 | Thư mục lưu ảnh + Thư mục ghi hình (repeated "Hiện tại: … (mặc định)") | Lưu trữ: Ảnh chụp / Ghi hình *(default path shown in input; tooltip explains rule)* | Storage: Snapshots / Recordings |
 | Folder actions | Mặc định / Áp dụng | Mặc định / Áp dụng | Reset / Apply |
-| Error (C:) | Không thể lưu vào ổ C:. Hãy chọn thư mục trên ổ khác. | Chọn thư mục ngoài ổ C:. | Pick a folder outside drive C:. |
+| Warning (C:) | Không thể lưu vào ổ C:. Hãy chọn thư mục trên ổ khác. | Thư mục này nằm trên ổ C:. Bản ghi có thể làm đầy ổ hệ thống và làm Windows chậm đi. | This folder is on drive C:. Recordings can fill the system drive and slow Windows down. |
 | Error (relative) | Đường dẫn phải là đường dẫn tuyệt đối. | Nhập đường dẫn đầy đủ (vd. E:\CamDeck). | Enter a full path (e.g. E:\CamDeck). |
 | Advanced section | *(flat top-level sections)* | Nâng cao *(collapsed)*: Giải mã (`Tự động` / `CPU`), Nhật ký (`Mặc định`, tooltip: `Áp dụng sau khi mở lại.`), Thư mục dữ liệu | Advanced *(collapsed)*: Decoding (`Auto` / `CPU`), Log level (`Default`, tooltip: `Applies after restart.`), Data folder |
 

@@ -428,7 +428,6 @@ define_keys! {
     SettingsAccounts,
     SettingsBrowse,
     CameraLabelChannel,
-    SettingsMcp,
     SettingsGamepad,
     PadEnable,
     DetectTitle,
@@ -712,14 +711,12 @@ define_keys! {
     SettingsNotifications,
     SettingsNotificationsEnabled,
     SettingsNotificationsDnd,
-    SettingsNotificationsDndRange,
     SettingsNotificationsCameras,
     SettingsNotificationsKinds,
 
     // Notification centre & events
     NotificationsTitle,
     NotificationsBellTooltip,
-    NotificationsEmpty,
     NotificationsMarkAllRead,
     NotificationsFilterAllCameras,
     NotificationsFilterAllKinds,
@@ -1106,7 +1103,6 @@ define_keys! {
     NotifOpenSchedule,
     NotifReconnect,
     NotifCloseLightbox,
-    SettingsThemeHint,
     SettingsAccentPreviewSelected,
     SettingsAccentPreviewNote,
     SettingsAccentShortBlue,
@@ -1286,8 +1282,6 @@ define_keys! {
     SyncAccountHint,
     SyncLocalMode,
     SyncLocalModeHint,
-    SyncCloudOffTitle,
-    SyncCloudOffHint,
     SyncSignOutAsk,
     SyncForgetData,
     SyncForgetDataHint,
@@ -1361,6 +1355,54 @@ define_keys! {
     SyncRegenerateHint,
     SyncRegenerateAsk,
     SyncRegenerateConfirm,
+
+    // --- lane 3 ---
+    SettingsDirOnSystemDrive,
+    UpdateDownloadingButton,
+    UpdateRestartingButton,
+    PadResetConfirm,
+    PadResetYes,
+    PadSwapNote,
+    BridgesSignOutQuestion,
+    SettingsThemeHintSystem,
+    SettingsStatusError,
+    SettingsStatusWarning,
+    SettingsStartMinimizedNeedsRun,
+    SyncCloudSwitchTitle,
+    SyncCloudSwitchHint,
+    SyncNeedsKeyRecovery,
+    SyncNeedsKeyApproval,
+    SyncNeedsKeyCheck,
+    SyncDenyAsk,
+    SyncDevicesRemoveNote,
+    SyncRecoverySaveFile,
+    SyncRecoverySaveFileHint,
+    SyncRecoveryFileSaved,
+    SyncRecoveryFileFailed,
+    McpHttpErrorWord,
+    McpHttpRestart,
+    McpHttpRestartHint,
+    SettingsNotificationsDndStart,
+    SettingsNotificationsDndEnd,
+    SettingsNotificationsHour,
+    SettingsNotificationsMinute,
+    SettingsNotificationsOffReason,
+    McpAssistantsTitle,
+    McpAssistantsIntro,
+    McpCopySetupClaudeDesktop,
+    McpCopySetupVsCode,
+    McpSetupCopied,
+    BridgesInstall,
+    SettingsVideo,
+    SettingsVideoPerformance,
+    SettingsVideoSound,
+    SettingsMcpControlAsk,
+    SettingsMcpControlAskYes,
+    NotificationsEmptyHint,
+    NotificationsEmptyFiltered,
+    SettingsSearchHint,
+    SettingsSearchResults,
+    SettingsSearchNone,
     // --- lane mapp0a ---
     StoryTitle,
     StoryEmpty,
@@ -3656,6 +3698,11 @@ pub fn install_fonts(ctx: &egui::Context) {
 /// "Hold {button} + D-pad: preset 1–4", with the mute button's glyph.
 pub fn pad_preset_hint(button: &str) -> String {
     fmt1(current(), Key::PadPresetHint, "{button}", button)
+}
+
+/// "{a} and {b} traded buttons, so no button has two actions." (a remap that swapped two actions).
+pub fn pad_swap_note(a: &str, b: &str) -> String {
+    fmt2(current(), Key::PadSwapNote, "{a}", a, "{b}", b)
 }
 
 pub fn pad_connected(name: &str) -> String {

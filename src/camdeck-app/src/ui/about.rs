@@ -5,7 +5,8 @@
 //! and policy link cards (all external URLs live in [`crate::links`] and open through the
 //! HTTPS-only opener), "Built with" technology chips, and local-privacy footer. The state of the
 //! update check lives in [`AppState::update`]; this module only draws it and turns clicks into
-//! [`Msg`]s. Every user-visible string goes through [`crate::i18n`].
+//! [`Msg`]s. A found or downloaded update gets one compact card here with a "View update" button
+//! that opens the update dialog, the single place with notes, progress and the install button. Every user-visible string goes through [`crate::i18n`].
 
 use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 
@@ -22,8 +23,6 @@ pub const LICENCE_NAME: &str = env!("CARGO_PKG_LICENSE");
 
 /// Brand mark size in the About hero (Hearth design spec).
 const LOGO_SIZE: f32 = 72.0;
-/// Cap on the scrollable release-notes area inside the Update Available card.
-const NOTES_MAX_HEIGHT: f32 = 150.0;
 /// Maximum text measure for the centred hero tagline so lines stay readable.
 const TAGLINE_MAX_W: f32 = 340.0;
 /// Full-width link row height: matches `DIALOG_BUTTON_H` (34 px), exceeding WCAG 2.5.8 (24 px)
@@ -144,7 +143,7 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut AboutState) -> V
                 .font(theme::font_semibold(theme::text::DISPLAY))
                 .color(p.text),
         );
-        set_heading(ui.ctx(), title_resp.id, 0, brand::APP_NAME);
+        set_heading(ui.ctx(), title_resp.id, HEADING_TITLE, brand::APP_NAME);
         ui.add_space(theme::space::XS);
 
         // Version + copy version info button + concise live status chip row.
@@ -204,7 +203,12 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut AboutState) -> V
                 .font(theme::font_semibold(theme::text::CAPTION))
                 .color(p.text_muted),
         );
-        set_heading(ui.ctx(), built_resp.id, 1, i18n::t(Key::AboutBuiltWith));
+        set_heading(
+            ui.ctx(),
+            built_resp.id,
+            HEADING_SECTION,
+            i18n::t(Key::AboutBuiltWith),
+        );
         ui.add_space(theme::space::SM);
         centered_stack_chips(ui);
 
@@ -226,6 +230,11 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut AboutState) -> V
 
     msgs
 }
+
+/// AccessKit heading level of the dialog title ("Peeper").
+const HEADING_TITLE: usize = 1;
+/// AccessKit heading level of every section under the title (update card, links, "Built with").
+const HEADING_SECTION: usize = 2;
 
 fn set_heading(ctx: &egui::Context, id: egui::Id, level: usize, label: &str) {
     ctx.accesskit_node_builder(id, |node| {
@@ -388,7 +397,7 @@ fn section_heading(ui: &mut egui::Ui, label: &str) {
                 .font(theme::font_semibold(theme::text::CAPTION))
                 .color(p.text_muted),
         );
-        set_heading(ui.ctx(), resp.id, 1, label);
+        set_heading(ui.ctx(), resp.id, HEADING_SECTION, label);
     });
     ui.add_space(theme::space::S6);
 }
@@ -579,123 +588,14 @@ fn link_row(
     }
 }
 
-fn inline_https_link(ui: &mut egui::Ui, label: &str, url: &str) {
-    let p = theme::palette();
-    // Always use `p.accent` (never `accent_fill*` as text); underline stays visible at rest and
-    // on hover/focus so link affordance never relies on colour alone.
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), theme::font(theme::text::BODY), p.accent);
-    let size = egui::vec2(
-        galley.size().x + theme::space::SM,
-        galley.size().y.max(theme::size::BUTTON_H_SM),
-    );
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, label));
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        node.set_description(url.to_owned());
-    });
-    if ui.is_rect_visible(rect) {
-        let text_pos = egui::pos2(
-            rect.left() + theme::space::XS,
-            rect.center().y - galley.size().y / 2.0,
-        );
-        let text_w = galley.size().x;
-        let y = (text_pos.y + galley.size().y).min(rect.bottom() - theme::space::XS);
-        ui.painter().galley(text_pos, galley, p.accent);
-        ui.painter().line_segment(
-            [
-                egui::pos2(text_pos.x, y),
-                egui::pos2(text_pos.x + text_w, y),
-            ],
-            Stroke::new(1.0, p.accent),
-        );
-        theme::paint_focus_ring(ui, &resp, theme::radius::MD);
-    }
-    let resp = resp
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(url);
-    if resp.clicked() {
-        links::open_https(ui.ctx(), url);
-    }
-}
-
+/// The update card (found or downloaded) or the failure notice, when relevant.
 fn update_details(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
-    let p = theme::palette();
     match &state.update {
         UpdateStatus::Available(r) => {
-            ui.add_space(theme::space::MD);
-            egui::Frame::new()
-                .fill(p.bg_card)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(theme::radius::MODAL)
-                .inner_margin(Margin::same(theme::space::MD as i8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let title = i18n::update_available(&r.version.to_string());
-                    let title_resp = ui.label(
-                        RichText::new(&title)
-                            .font(theme::font_semibold(theme::text::TITLE))
-                            .color(p.text),
-                    );
-                    ui.ctx().accesskit_node_builder(title_resp.id, |node| {
-                        node.set_role(egui::accesskit::Role::Heading);
-                        node.set_level(1);
-                        node.set_label(title.clone());
-                        node.set_live(egui::accesskit::Live::Polite);
-                    });
-                    notes(ui, &r.notes);
-                    ui.add_space(theme::space::SM);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing =
-                            egui::vec2(theme::space::SM, theme::space::XS);
-                        if theme::add_button(
-                            ui,
-                            theme::ButtonKind::Primary,
-                            i18n::t(Key::UpdateDownload),
-                            true,
-                        )
-                        .clicked()
-                        {
-                            msgs.push(Msg::DownloadUpdate);
-                        }
-                        inline_https_link(ui, i18n::t(Key::UpdateReleasePage), &r.page_url);
-                    });
-                });
+            update_card(ui, &i18n::update_available(&r.version.to_string()), msgs);
         }
         UpdateStatus::Ready(r, _) => {
-            ui.add_space(theme::space::MD);
-            egui::Frame::new()
-                .fill(p.bg_card)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(theme::radius::MODAL)
-                .inner_margin(Margin::same(theme::space::MD as i8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let title = i18n::update_ready(&r.version.to_string());
-                    let title_resp = ui.label(
-                        RichText::new(&title)
-                            .font(theme::font_semibold(theme::text::TITLE))
-                            .color(p.text),
-                    );
-                    ui.ctx().accesskit_node_builder(title_resp.id, |node| {
-                        node.set_role(egui::accesskit::Role::Heading);
-                        node.set_level(1);
-                        node.set_label(title.clone());
-                        node.set_live(egui::accesskit::Live::Polite);
-                    });
-                    ui.add_space(theme::space::SM);
-                    if theme::add_button(
-                        ui,
-                        theme::ButtonKind::Primary,
-                        i18n::t(Key::UpdateView),
-                        true,
-                    )
-                    .clicked()
-                    {
-                        msgs.push(Msg::OpenUpdate);
-                    }
-                });
+            update_card(ui, &i18n::update_ready(&r.version.to_string()), msgs);
         }
         UpdateStatus::Failed(e) => {
             ui.add_space(theme::space::MD);
@@ -703,6 +603,42 @@ fn update_details(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
         }
         _ => {}
     }
+}
+
+/// A compact card: the polite title and one "View update" button that opens the update dialog.
+fn update_card(ui: &mut egui::Ui, title: &str, msgs: &mut Vec<Msg>) {
+    let p = theme::palette();
+    ui.add_space(theme::space::MD);
+    egui::Frame::new()
+        .fill(p.bg_card)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(theme::radius::MODAL)
+        .inner_margin(Margin::same(theme::space::MD as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let title_resp = ui.label(
+                RichText::new(title)
+                    .font(theme::font_semibold(theme::text::TITLE))
+                    .color(p.text),
+            );
+            ui.ctx().accesskit_node_builder(title_resp.id, |node| {
+                node.set_role(egui::accesskit::Role::Heading);
+                node.set_level(HEADING_SECTION);
+                node.set_label(title.to_owned());
+                node.set_live(egui::accesskit::Live::Polite);
+            });
+            ui.add_space(theme::space::SM);
+            if theme::add_button(
+                ui,
+                theme::ButtonKind::Primary,
+                i18n::t(Key::UpdateView),
+                true,
+            )
+            .clicked()
+            {
+                msgs.push(Msg::OpenUpdate);
+            }
+        });
 }
 
 fn centered_stack_chips(ui: &mut egui::Ui) {
@@ -734,24 +670,6 @@ fn centered_stack_chips(ui: &mut egui::Ui) {
     }
 }
 
-fn notes(ui: &mut egui::Ui, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    ui.add_space(theme::space::XS);
-    ui.label(
-        RichText::new(i18n::t(Key::UpdateNotes))
-            .font(theme::font(theme::text::CAPTION))
-            .color(theme::palette().text_muted),
-    );
-    egui::ScrollArea::vertical()
-        .max_height(NOTES_MAX_HEIGHT)
-        .id_salt("camdeck.about.notes")
-        .show(ui, |ui| {
-            ui.label(text);
-        });
-}
-
 /// The About dialog window. `ModalSpec` comes from the caller.
 pub fn show(
     ctx: &egui::Context,
@@ -778,142 +696,4 @@ pub fn show(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_notices_and_licence_links_use_different_glyphs() {
-        assert_ne!(NOTICES_ICON, LICENCE_ICON);
-    }
-
-    #[test]
-    fn the_credit_is_in_both_languages() {
-        for lang in [i18n::Lang::En, i18n::Lang::Vi] {
-            assert!(i18n::tr(lang, Key::AboutMadeBy).contains("Le Thuc Thanh Tu"));
-        }
-    }
-
-    #[test]
-    fn version_info_contains_version_os_build_and_no_personal_data() {
-        let info = version_info_text();
-        assert!(info.contains(brand::APP_NAME), "missing app name: {info}");
-        assert!(
-            info.contains(env!("CARGO_PKG_VERSION")),
-            "missing version: {info}"
-        );
-        assert!(info.contains("OS:"), "missing OS line: {info}");
-        assert!(
-            info.contains(std::env::consts::ARCH),
-            "missing arch: {info}"
-        );
-        assert!(info.contains("Build:"), "missing Build line: {info}");
-        assert!(
-            !info.contains('@')
-                && !info.contains('\\')
-                && !info.contains(":/")
-                && !info.contains("/Users/")
-                && !info.contains("/home/"),
-            "version info must not contain emails or paths: {info}"
-        );
-        for env_key in ["USERNAME", "USER", "USERPROFILE", "HOME", "COMPUTERNAME"] {
-            if let Ok(val) = std::env::var(env_key)
-                && val.len() >= 3
-            {
-                assert!(
-                    !info
-                        .to_ascii_lowercase()
-                        .contains(&val.to_ascii_lowercase()),
-                    "version info leaked {env_key}: {info}"
-                );
-            }
-        }
-    }
-
-    fn render(status: UpdateStatus) -> Vec<Msg> {
-        use std::path::Path;
-
-        use camdeck_config::model::{Config, Layout};
-        use camdeck_config::paths::DataDir;
-
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
-        let mut state = AppState::new(&dir, &Config::default(), Layout::default());
-        state.update = status;
-        let ctx = egui::Context::default();
-        i18n::install_fonts(&ctx);
-        theme::install(&ctx);
-        let mut mem = AboutState::default();
-        let mut msgs = Vec::new();
-        for _ in 0..2 {
-            theme::run_headless(&ctx, egui::RawInput::default(), |ui| {
-                msgs = show_body(ui, &state, &mut mem);
-            });
-        }
-        msgs
-    }
-
-    #[test]
-    fn the_about_body_renders_in_every_update_state_without_messages() {
-        use crate::update::UpdateError;
-        for status in [
-            UpdateStatus::Idle,
-            UpdateStatus::Checking,
-            UpdateStatus::UpToDate,
-            UpdateStatus::NoReleases,
-            UpdateStatus::Installing,
-            UpdateStatus::Failed(UpdateError::HashMismatch),
-        ] {
-            assert!(render(status).is_empty());
-        }
-    }
-
-    #[test]
-    fn about_renders_hearth_chips_licence_and_up_to_date_badge_without_email() {
-        use std::path::Path;
-
-        use camdeck_config::model::{Config, Layout};
-        use camdeck_config::paths::DataDir;
-
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
-        let mut state = AppState::new(&dir, &Config::default(), Layout::default());
-        state.update = UpdateStatus::UpToDate;
-        let ctx = egui::Context::default();
-        i18n::install_fonts(&ctx);
-        theme::install(&ctx);
-        let mut mem = AboutState::default();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(440.0, 1200.0),
-            )),
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(input, |ui| {
-            let _ = show_body(ui, &state, &mut mem);
-        });
-        out.textures_delta.clear();
-        let mut texts = Vec::new();
-        for clipped in &out.shapes {
-            if let egui::epaint::Shape::Text(t) = &clipped.shape {
-                texts.push(t.galley.text().to_owned());
-            }
-        }
-        for tech in STACK_CHIPS {
-            assert!(
-                texts.iter().any(|t| t == tech),
-                "expected stack chip {tech:?} in {texts:?}"
-            );
-        }
-        assert!(
-            texts.iter().any(|t| t == i18n::t(Key::AboutUpToDateChip)),
-            "expected up-to-date chip in {texts:?}"
-        );
-        assert!(
-            texts.iter().any(|t| t.contains(LICENCE_NAME)),
-            "expected licence name {LICENCE_NAME:?} in {texts:?}"
-        );
-        assert!(
-            texts.iter().all(|t| !t.contains('@')),
-            "About page must not publish any email address: {texts:?}"
-        );
-    }
-}
+mod tests;

@@ -201,3 +201,84 @@ fn a_re_verified_window_keeps_its_place() {
         ]
     );
 }
+
+mod screen_reader {
+    //! Every adopted popup window gets its own screen-reader layer, and loses it on close
+    //! (ADR-0065).
+
+    use super::*;
+    use crate::popup_a11y::PopupA11y;
+    use crate::popup_a11y::test_support::{Call as A11yCall, Fake};
+
+    fn context_with(fake: &Fake) -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.add_plugin(PopupA11y::new(fake.clone()));
+        ctx
+    }
+
+    #[test]
+    fn a_popup_kind_has_its_own_stable_viewport_id() {
+        assert_eq!(popup_viewport_id("bridges"), popup_viewport_id("bridges"));
+        assert_ne!(popup_viewport_id("bridges"), popup_viewport_id("settings"));
+        assert_ne!(popup_viewport_id("bridges"), egui::ViewportId::ROOT);
+    }
+
+    #[test]
+    fn an_adopted_popup_window_gets_one_layer() {
+        let (mut mgr, _) = setup();
+        let fake = Fake::default();
+        let ctx = context_with(&fake);
+        let os = FakeOs::with(&[("Bridges", 7)]);
+        for _ in 0..3 {
+            frame(&mut mgr, &ctx, &os, &[("bridges", "Bridges")]);
+        }
+        assert_eq!(
+            fake.calls(),
+            [A11yCall::Attach(7)],
+            "attached once, not per frame"
+        );
+    }
+
+    #[test]
+    fn a_popup_waiting_for_its_window_has_no_layer() {
+        let (mut mgr, _) = setup();
+        let fake = Fake::default();
+        let ctx = context_with(&fake);
+        frame(
+            &mut mgr,
+            &ctx,
+            &FakeOs::default(),
+            &[("bridges", "Bridges")],
+        );
+        assert!(fake.calls().is_empty());
+    }
+
+    #[test]
+    fn each_popup_window_gets_its_own_layer() {
+        let (mut mgr, _) = setup();
+        let fake = Fake::default();
+        let ctx = context_with(&fake);
+        let os = FakeOs::with(&[("Settings", 3), ("Bridges", 7)]);
+        frame(
+            &mut mgr,
+            &ctx,
+            &os,
+            &[("settings", "Settings"), ("bridges", "Bridges")],
+        );
+        let mut calls = fake.calls();
+        calls.sort_by_key(|c| format!("{c:?}"));
+        assert_eq!(calls, [A11yCall::Attach(3), A11yCall::Attach(7)]);
+    }
+
+    #[test]
+    fn closing_the_popup_drops_its_layer() {
+        let (mut mgr, _) = setup();
+        let fake = Fake::default();
+        let ctx = context_with(&fake);
+        let os = FakeOs::with(&[("Bridges", 7)]);
+        frame(&mut mgr, &ctx, &os, &[("bridges", "Bridges")]);
+        let _ = fake.calls();
+        frame(&mut mgr, &ctx, &os, &[]);
+        assert_eq!(fake.calls(), [A11yCall::Detach(7)]);
+    }
+}

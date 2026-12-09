@@ -884,10 +884,10 @@ username = "admin"               # not secret
 decode = "auto"                  # "auto" | "cpu" (§4.2)
 
 [snapshots]
-dir = 'E:\Applications\CamDeck\data\snapshots'   # default <DataDir>\snapshots; importer may seed from Studio PhotoPath (never C:)
+dir = 'E:\Applications\CamDeck\data\snapshots'   # default <DataDir>\snapshots; importer may seed from Studio PhotoPath (C: is allowed, with a warning)
 
 [recordings]
-dir = 'E:\Videos\CamDeck'   # optional; unset = the snapshot folder (never C:)
+dir = 'E:\Videos\CamDeck'   # optional; unset = the snapshot folder (C: is allowed, with a warning)
 ```
 
 Presets are compiled-in data (`camdeck-lan/presets.toml`, `include_str!`), never code
@@ -908,7 +908,7 @@ template is the fallback when ONVIF is off. ONVIF over HTTPS is not supported in
 the tile is playing (not the tile-sized buffer): the decoder keeps the last decoded frame
 reference and, on request, converts it with swscale and encodes JPEG quality 90 with
 FFmpeg `mjpeg`. File name `<camera name, sanitised>_YYYYMMDD_HHMMSS.jpg`; default folder
-`<DataDir>\snapshots` (nothing CamDeck writes goes on C:; C: paths are rejected). If a device-side snapshot is probed (`device_side`) and
+`<DataDir>\snapshots` (the default is never on C:; a folder the user picks on C: is allowed, and Settings warns about it). If a device-side snapshot is probed (`device_side`) and
 fails, the frame snapshot is used and one WARN is logged.
 
 ### 6.2 Secret store

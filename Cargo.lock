@@ -841,6 +841,7 @@ dependencies = [
 name = "camdeck-app"
 version = "0.5.33"
 dependencies = [
+ "accesskit_windows",
  "anyhow",
  "arboard",
  "base64 0.23.1",

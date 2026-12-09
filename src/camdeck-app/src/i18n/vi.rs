@@ -362,7 +362,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsAccounts => "Tài khoản & cầu nối",
         Key::SettingsBrowse => "Duyệt…",
         Key::CameraLabelChannel => "Kênh",
-        Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Tay cầm",
         Key::PadEnable => "Dùng tay cầm",
         Key::DetectTitle => "Nhận diện",
@@ -540,7 +539,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AccentGraphite => "Xám than",
         Key::AccentWindows => "Theo màu nhấn Windows",
         Key::SettingsSnapshotsDir => "Ảnh chụp",
-        Key::SettingsDirTooltip => "Nhập đường dẫn đầy đủ ngoài ổ C: rồi bấm Áp dụng.",
+        Key::SettingsDirTooltip => {
+            "Nhập đường dẫn đầy đủ rồi bấm Áp dụng. Ổ C: dùng được, nhưng nên chọn ổ khác."
+        }
         Key::SettingsEco => "Chế độ tiết kiệm",
         Key::SettingsEcoHint => {
             "Dùng ít CPU và điện nhất có thể. Cảnh báo vẫn đến. Chất lượng Tự động phát luồng phụ, số lần vẽ lại bị giới hạn, nhận diện cục bộ chạy ở tốc độ Tiết kiệm, và camera không có nhận diện sẽ dừng khi cửa sổ bị ẩn hoặc không được chọn."
@@ -722,14 +723,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotifications => "Thông báo",
         Key::SettingsNotificationsEnabled => "Bật thông báo hệ thống",
         Key::SettingsNotificationsDnd => "Không làm phiền",
-        Key::SettingsNotificationsDndRange => "Khung giờ:",
         Key::SettingsNotificationsCameras => "Camera nhận thông báo",
         Key::SettingsNotificationsKinds => "Loại sự kiện",
 
         // Notification centre & events
         Key::NotificationsTitle => "Thông báo",
         Key::NotificationsBellTooltip => "Thông báo",
-        Key::NotificationsEmpty => "Không có thông báo nào.",
         Key::NotificationsMarkAllRead => "Đánh dấu đã đọc",
         Key::NotificationsFilterAllCameras => "Tất cả camera",
         Key::NotificationsFilterAllKinds => "Tất cả sự kiện",
@@ -1156,7 +1155,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::NotifOpenSchedule => "Mở lịch",
         Key::NotifReconnect => "Kết nối lại",
         Key::NotifCloseLightbox => "Đóng (Esc)",
-        Key::SettingsThemeHint => "Theo hệ thống khi bạn chọn tự động.",
         Key::SettingsAccentPreviewSelected => "Đã chọn",
         Key::SettingsAccentPreviewNote => "Xem trước: nút chính, ô đang chọn, công tắc",
         Key::SettingsAccentShortBlue => "Xanh Peeper",
@@ -1363,10 +1361,6 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncLocalMode => "Chế độ trên máy",
         Key::SyncLocalModeHint => "Dữ liệu của bạn ở lại trên thiết bị này. Không cần tài khoản.",
-        Key::SyncCloudOffTitle => "Tắt hoàn toàn đồng bộ đám mây",
-        Key::SyncCloudOffHint => {
-            "Ẩn đăng nhập và không bao giờ kết nối dịch vụ đồng bộ. Mọi thứ vẫn ở trên máy này."
-        }
         Key::SyncSignOutAsk => {
             "Đăng xuất tài khoản Peeper khỏi máy này? Camera, bố cục và cài đặt vẫn ở lại trên máy."
         }
@@ -1484,6 +1478,78 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncRegenerateHint => "Mất mã khôi phục? Tạo mã mới. Mã cũ sẽ không dùng được nữa.",
         Key::SyncRegenerateAsk => "Tạo mã khôi phục mới? Mã cũ sẽ không dùng được nữa.",
         Key::SyncRegenerateConfirm => "Tạo mã mới",
+
+        // --- lane 3 ---
+        Key::SettingsDirOnSystemDrive => {
+            "Thư mục này nằm trên ổ C:. Bản ghi có thể làm đầy ổ hệ thống và làm Windows chậm đi."
+        }
+        Key::UpdateDownloadingButton => "Đang tải...",
+        Key::UpdateRestartingButton => "Đang khởi động lại...",
+        Key::PadResetConfirm => {
+            "Khôi phục vùng chết, tốc độ, trục Y, nhập liệu nền và các nút về mặc định?"
+        }
+        Key::PadResetYes => "Khôi phục",
+        Key::PadSwapNote => "{a} và {b} đã đổi nút cho nhau, nên không nút nào có hai hành động.",
+        Key::BridgesSignOutQuestion => {
+            "Đăng xuất khỏi tài khoản này? Bạn sẽ phải đăng nhập lại để dùng camera của tài khoản."
+        }
+        Key::SettingsThemeHintSystem => "Theo Windows khi bạn chọn Theo hệ thống.",
+        Key::SettingsStatusError => "Lỗi",
+        Key::SettingsStatusWarning => "Cảnh báo",
+        Key::SettingsStartMinimizedNeedsRun => "Hãy bật công tắc phía trên trước.",
+        Key::SyncCloudSwitchTitle => "Đồng bộ đám mây",
+        Key::SyncCloudSwitchHint => {
+            "Tắt để ẩn đăng nhập và không bao giờ kết nối dịch vụ đồng bộ. Mọi thứ vẫn ở trên máy này."
+        }
+        Key::SyncNeedsKeyRecovery => {
+            "Chưa có gì được đồng bộ. Hãy lưu mã khôi phục mới bên dưới, rồi bấm Tôi đã lưu."
+        }
+        Key::SyncNeedsKeyApproval => {
+            "Chưa có gì được đồng bộ vì máy này chưa được duyệt. Hãy duyệt trên thiết bị đã đăng nhập, hoặc dùng mã khôi phục bên dưới."
+        }
+        Key::SyncNeedsKeyCheck => "Kiểm tra việc duyệt",
+        Key::SyncDenyAsk => {
+            "Từ chối thiết bị này? Thiết bị đó không đồng bộ được dữ liệu của bạn trừ khi nó yêu cầu lại và bạn duyệt."
+        }
+        Key::SyncDevicesRemoveNote => {
+            "Gỡ một thiết bị sẽ tạo mã khôi phục mới. Mã cũ không dùng được nữa."
+        }
+        Key::SyncRecoverySaveFile => "Lưu ra tệp",
+        Key::SyncRecoverySaveFileHint => {
+            "Tệp là văn bản thường. Hãy cất ở nơi riêng tư, như trình quản lý mật khẩu hoặc USB."
+        }
+        Key::SyncRecoveryFileSaved => "Đã lưu vào thư mục bạn chọn.",
+        Key::SyncRecoveryFileFailed => "Không lưu được tệp. Hãy sao chép mã hoặc ghi ra giấy.",
+        Key::McpHttpErrorWord => "Lỗi",
+        Key::McpHttpRestart => "Khởi động lại",
+        Key::McpHttpRestartHint => "Khởi động lại máy chủ ở một cổng khác.",
+        Key::SettingsNotificationsDndStart => "Giờ bắt đầu không làm phiền",
+        Key::SettingsNotificationsDndEnd => "Giờ kết thúc không làm phiền",
+        Key::SettingsNotificationsHour => "giờ",
+        Key::SettingsNotificationsMinute => "phút",
+        Key::SettingsNotificationsOffReason => "Bật thông báo ở trên để đổi các mục này.",
+        Key::McpAssistantsTitle => "Trợ lý AI",
+        Key::McpAssistantsIntro => {
+            "Cho một trợ lý AI như Claude hay VS Code xem và điều khiển camera của bạn. Sao chép cấu hình dựng sẵn bên dưới rồi dán vào trợ lý."
+        }
+        Key::McpCopySetupClaudeDesktop => "Sao chép cấu hình cho Claude Desktop",
+        Key::McpCopySetupVsCode => "Sao chép cấu hình cho VS Code",
+        Key::McpSetupCopied => {
+            "Đã sao chép cấu hình. Cấu hình có chứa mã của bạn, nên chỉ dán vào trợ lý của bạn."
+        }
+        Key::BridgesInstall => "Cài cầu nối",
+        Key::SettingsVideo => "Video và âm thanh",
+        Key::SettingsVideoPerformance => "Hiệu năng",
+        Key::SettingsVideoSound => "Âm thanh",
+        Key::SettingsMcpControlAsk => {
+            "Cho phép tác nhân AI điều khiển Peeper? Chúng có thể mở camera, đổi bố cục, ghi hình và điều khiển camera PTZ."
+        }
+        Key::SettingsMcpControlAskYes => "Bật",
+        Key::NotificationsEmptyHint => "Cảnh báo từ camera sẽ hiện ở đây khi có sự kiện.",
+        Key::NotificationsEmptyFiltered => "Không có thông báo nào khớp với bộ lọc này.",
+        Key::SettingsSearchHint => "Tìm trong cài đặt",
+        Key::SettingsSearchResults => "Kết quả tìm kiếm",
+        Key::SettingsSearchNone => "Không có cài đặt nào khớp với từ khóa.",
         // --- lane mapp0a ---
         Key::StoryTitle => "Theo dõi di chuyển",
         Key::StoryEmpty => "Hiện không theo dõi ai.",

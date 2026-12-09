@@ -9,6 +9,7 @@
 use camdeck_core::ids::DeviceId;
 use eframe::egui::{self, RichText};
 
+use super::confirm;
 use super::icons::Icon;
 use super::menu;
 use super::theme::{self, ButtonKind, radius, space, text};
@@ -222,7 +223,7 @@ fn rename_strip(
     done
 }
 
-/// The confirmation question with Remove and Cancel. Returns whether the strip is finished.
+/// The shared inline question (Cancel first, Esc cancels). Returns whether the strip is finished.
 fn remove_strip(
     ui: &mut egui::Ui,
     cam: &CameraView,
@@ -230,31 +231,18 @@ fn remove_strip(
     focus: &mut bool,
     msgs: &mut Vec<Msg>,
 ) -> bool {
-    let p = theme::palette();
-    ui.label(
-        RichText::new(i18n::shell_remove_ask(name))
-            .font(theme::font(text::BODY_SM))
-            .color(p.text),
+    let question = i18n::shell_remove_ask(name);
+    let answer = confirm::confirm(
+        ui,
+        focus,
+        &question,
+        i18n::t(Key::ShellRemoveConfirm),
+        |_| {},
     );
-    let mut done = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    ui.horizontal(|ui| {
-        if ui
-            .add(theme::button(
-                ButtonKind::DangerSolid,
-                i18n::t(Key::ShellRemoveConfirm),
-            ))
-            .clicked()
-        {
-            msgs.push(Msg::RemoveCamera(cam.id.clone()));
-            done = true;
-        }
-        let cancel = ui.add(theme::button(ButtonKind::Secondary, i18n::cancel()));
-        if std::mem::take(focus) {
-            cancel.request_focus();
-        }
-        done |= cancel.clicked();
-    });
-    done
+    if answer == Some(true) {
+        msgs.push(Msg::RemoveCamera(cam.id.clone()));
+    }
+    answer.is_some()
 }
 
 /// The message that renames `cam` to `typed`, or `None` when the name is blank or unchanged.
@@ -599,6 +587,40 @@ mod tests {
             other => panic!("expected one RemoveCamera, got {} messages", other.len()),
         }
         assert!(h.action.is_none());
+    }
+
+    #[test]
+    fn the_remove_question_is_the_shared_confirm_with_cancel_first() {
+        let (_, cam) = lan_cam();
+        let mut h = Harness::with(cam);
+        h.open_menu();
+        h.click_node(
+            egui::accesskit::Role::MenuItem,
+            i18n::t(Key::ShellRowRemove),
+        );
+        let out = h.settle();
+        let x = |label: &str| {
+            find(&out, egui::accesskit::Role::Button, label)
+                .and_then(|n| n.bounds())
+                .map(|r| r.x0)
+                .unwrap_or_else(|| panic!("no {label:?} button"))
+        };
+        assert!(
+            x(i18n::cancel()) < x(i18n::t(Key::ShellRemoveConfirm)),
+            "Cancel comes before Remove"
+        );
+        let ask = i18n::shell_remove_ask(&h.state.display_name(&h.cam.id));
+        let read_out = out
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .is_some_and(|u| {
+                u.nodes.iter().any(|(_, n)| {
+                    n.value() == Some(ask.as_str())
+                        && n.live() == Some(egui::accesskit::Live::Polite)
+                })
+            });
+        assert!(read_out, "the question is read out when it appears");
     }
 
     #[test]

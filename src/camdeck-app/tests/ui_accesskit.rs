@@ -1591,22 +1591,32 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     harness.run();
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
 
-    // 6. Entering a path on C: is rejected with an accessible error message and leaves state
-    // unchanged. C: is rejected on every machine (whatever `%SystemDrive%` says), and the check
-    // never touches the disk, so this literal needs no particular drive layout.
+    // 6. A path on C: is saved (UX-06) and the field shows an accessible warning about the
+    // system drive. C: counts as the system drive on every machine, and the check never touches
+    // the disk, so this literal needs no particular drive layout.
     {
         let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
         input.focus();
-        input.set_text_value_accesskit(r"C:\ForbiddenSnaps");
+        input.set_text_value_accesskit(r"C:\SystemSnaps");
     }
     harness.run();
+    // The warning is a polite status line: icon, the word "Warning:" and the message (UX-50).
+    let warning = format!(
+        "{}: {}",
+        i18n::t(Key::SettingsStatusWarning),
+        i18n::t(Key::SettingsDirOnSystemDrive)
+    );
+    let _ = harness
+        .get_by(|n| n.role() == Role::Status && n.value().as_deref() == Some(warning.as_str()));
     let apply_buttons: Vec<_> = harness
         .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
         .collect();
     apply_buttons[0].click();
     harness.run();
-    assert_eq!(harness.state().state.settings.snapshot_dir, None);
-    let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
+    assert_eq!(
+        harness.state().state.settings.snapshot_dir,
+        Some(PathBuf::from(r"C:\SystemSnaps"))
+    );
 }
 
 #[test]
@@ -1656,7 +1666,7 @@ fn sharper_zoom_setting_works_via_accesskit() {
         );
     harness.run();
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsVideo))
         .click();
     harness.run();
 
@@ -1697,7 +1707,7 @@ fn sharper_zoom_setting_works_via_accesskit() {
 
 fn mcp_settings() -> SettingsState {
     let mut mem = SettingsState::default();
-    mem.section = SettingsSection::Mcp;
+    mem.section = SettingsSection::Advanced;
     mem
 }
 
@@ -3034,8 +3044,8 @@ fn embedded_confirmation_returns_focus_to_the_opener_when_the_body_autofocuses()
 
 // ---- w4-settings: settings tabs ----
 
-/// Settings item 11: Accounts & bridges and MCP are their own tabs, and the MCP switches live
-/// under MCP only (no longer under Advanced).
+/// Settings item 11 (UX-52, UX-12): Accounts & bridges and Video and sound are their own tabs; the
+/// MCP switches live in the AI assistants block under Advanced and the video switches under Video.
 #[test]
 fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     let _restore = setup_english_dark();
@@ -3090,10 +3100,10 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     let allow = i18n::t(Key::SettingsMcpAllow);
 
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsVideo))
         .click();
     harness.run();
-    assert_eq!(harness.state().mem.section, SettingsSection::Advanced);
+    assert_eq!(harness.state().mem.section, SettingsSection::Video);
     assert!(
         harness
             .query_by_role_and_label(Role::Switch, allow)
@@ -3116,10 +3126,16 @@ fn settings_tabs_give_accounts_and_mcp_their_own_pages() {
     );
 
     harness
-        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsMcp))
+        .get_by_role_and_label(Role::Tab, i18n::t(Key::SettingsAdvanced))
         .click();
     harness.run();
-    assert_eq!(harness.state().mem.section, SettingsSection::Mcp);
+    assert_eq!(harness.state().mem.section, SettingsSection::Advanced);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Switch, i18n::t(Key::SettingsEco))
+            .is_none(),
+        "Eco mode moved to Video and sound"
+    );
     let _ = harness.get_by_role_and_label(Role::Switch, allow);
     let _ = harness.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpControl));
     assert!(
@@ -8433,7 +8449,8 @@ fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
     let alert_node = alert(&harness, &fail_text);
     assert_eq!(alert_node.accesskit_node().live(), Live::Assertive);
 
-    // Available update exposes a polite heading and a safe HTTPS Release page link.
+    // A found update is a "View update" button that opens the one update dialog (UX-53); the
+    // release link lives in that dialog, not in About.
     let release_url = "https://github.com/lethucthanhtu/peeper/releases/tag/v0.6.0".to_owned();
     harness.state_mut().state.update = UpdateStatus::Available(Release {
         version: Version {
@@ -8442,7 +8459,7 @@ fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
             patch: 0,
         },
         notes: "Release highlights.".into(),
-        page_url: release_url.clone(),
+        page_url: release_url,
         msi: Asset {
             name: "Peeper-0.6.0-x64.msi".into(),
             url: "https://github.com/lethucthanhtu/peeper/releases/download/v0.6.0/Peeper-0.6.0-x64.msi"
@@ -8457,20 +8474,16 @@ fn about_dialog_exposes_headings_live_update_statuses_and_no_unnamed_image() {
         },
     });
     harness.run();
-    let rel_link = harness.get_by_role_and_label(Role::Link, i18n::t(Key::UpdateReleasePage));
-    rel_link.click();
-    harness.step();
-    let opened: Vec<String> = harness
-        .output()
-        .platform_output
-        .commands
-        .iter()
-        .filter_map(|cmd| match cmd {
-            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(opened, vec![release_url]);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Link, i18n::t(Key::UpdateReleasePage))
+            .is_none()
+    );
+    harness
+        .get_by_role_and_label(Role::Button, i18n::t(Key::UpdateView))
+        .click();
+    harness.run();
+    assert!(matches!(harness.state().msgs.as_slice(), [Msg::OpenUpdate]));
 }
 
 #[test]
@@ -8605,7 +8618,7 @@ fn cloud_sync_can_be_turned_off_only_while_signed_out_and_hides_sign_in() {
     let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
 
     harness
-        .get_by_role_and_label(Role::Switch, i18n::t(Key::SyncCloudOffTitle))
+        .get_by_role_and_label(Role::Switch, i18n::t(Key::SyncCloudSwitchTitle))
         .click();
     harness.run();
     assert!(
