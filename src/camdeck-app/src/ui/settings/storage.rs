@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use eframe::egui::{self, RichText};
 
-use super::status_line::{Severity, status_line};
 use super::*;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 use crate::ui::folder_picker::{self, FolderPicker, PickSlot};
+use crate::ui::status_line::{Severity, status_line};
 use crate::ui::system_drive::is_on_system_drive;
 use crate::ui::theme::{self, space, text};
 

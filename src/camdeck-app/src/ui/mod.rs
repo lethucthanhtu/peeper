@@ -44,6 +44,7 @@ pub mod shortcut_settings;
 pub mod side_bridges;
 pub mod side_cards;
 pub mod snapshot;
+pub mod status_line;
 pub mod sync_settings;
 pub mod system_drive;
 pub mod talk;

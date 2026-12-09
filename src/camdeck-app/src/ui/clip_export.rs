@@ -1,11 +1,15 @@
 //! Clip export UI: the range dialog, the progress card and the "clip saved" notice. The state lives in [`crate::clip::ClipState`].
 
+use std::path::Path;
+
 use eframe::egui::{self, Align2, RichText, Stroke};
 
 use super::modal::{self, ModalSpec};
+use super::status_line::{Severity, status_line};
+use super::system_drive::is_on_system_drive;
 use super::theme::{self, DialogAction, radius, space, text};
 use crate::clip::{ClipDialog, ClipMsg, ClipState};
-use crate::i18n;
+use crate::i18n::{self, Key};
 use crate::state::Msg;
 
 /// What the clip export UI shows this frame.
@@ -61,7 +65,7 @@ fn dialog(ctx: &egui::Context, d: &ClipDialog, popups: &mut modal::PopupManager)
         i18n::clip_export(),
     )
     .widths(360.0, 460.0)
-    .default_size(440.0, 270.0)
+    .default_size(440.0, 310.0)
     .min_size(360.0, 230.0)
     .resizable(false);
     let outcome = modal::show_window(
@@ -69,7 +73,7 @@ fn dialog(ctx: &egui::Context, d: &ClipDialog, popups: &mut modal::PopupManager)
         popups,
         spec,
         &mut (),
-        |ui, ()| body(ui, d),
+        |ui, ()| body(ui, d, is_on_system_drive),
         |ui, (), (mut out, field_enter): (Vec<ClipMsg>, bool)| {
             let save = DialogAction::primary(i18n::clip_save());
             let cancel = DialogAction::ghost(i18n::cancel());
@@ -89,16 +93,24 @@ fn dialog(ctx: &egui::Context, d: &ClipDialog, popups: &mut modal::PopupManager)
     msgs
 }
 
-/// The three fields; returns their edits and whether one was submitted with Enter.
-fn body(ui: &mut egui::Ui, d: &ClipDialog) -> (Vec<ClipMsg>, bool) {
+/// The three fields; returns their edits and whether one was submitted with Enter. `on_system_drive`
+/// tells whether the typed folder is on the system drive: the dialog then warns but still saves
+/// there (D1).
+fn body(
+    ui: &mut egui::Ui,
+    d: &ClipDialog,
+    on_system_drive: impl Fn(&Path) -> bool,
+) -> (Vec<ClipMsg>, bool) {
     let p = theme::palette();
     let mut out = Vec::new();
     let mut enter = false;
     ui.spacing_mut().item_spacing.y = space::SM;
     let mut field = |ui: &mut egui::Ui, label: &str, value: &str, width: f32| {
-        ui.label(RichText::new(label).size(text::CAPTION).color(p.text_muted));
+        let caption = ui.label(RichText::new(label).size(text::CAPTION).color(p.text_muted));
         let mut buf = value.to_owned();
-        let resp = ui.add(egui::TextEdit::singleline(&mut buf).desired_width(width));
+        let resp = ui
+            .add(egui::TextEdit::singleline(&mut buf).desired_width(width))
+            .labelled_by(caption.id);
         enter |= theme::text_edit_enter(ui, &resp);
         (resp.changed()).then_some(buf)
     };
@@ -116,6 +128,13 @@ fn body(ui: &mut egui::Ui, d: &ClipDialog) -> (Vec<ClipMsg>, bool) {
     });
     if let Some(v) = field(ui, i18n::clip_folder(), &d.dir, ui.available_width()) {
         out.push(ClipMsg::SetDir(v));
+    }
+    if on_system_drive(Path::new(d.dir.trim())) {
+        status_line(
+            ui,
+            Severity::Warning,
+            i18n::t(Key::SettingsDirOnSystemDrive),
+        );
     }
     let (msg, color) = match d.error {
         Some(e) => (i18n::clip_input_error(e), p.danger),
@@ -188,8 +207,15 @@ mod tests {
 
     use camdeck_core::ids::DeviceId;
 
+    #[cfg(windows)]
+    use egui_kittest::Harness;
+    #[cfg(windows)]
+    use egui_kittest::kittest::Queryable;
+
     use super::*;
     use crate::clip::{ClipInputError, ClipJob};
+    #[cfg(windows)]
+    use crate::ui::system_drive::is_on_drive;
 
     fn dialog_state() -> ClipDialog {
         ClipDialog {
@@ -259,5 +285,41 @@ mod tests {
                 assert!(msgs.is_empty(), "{msgs:?}");
             }
         }
+    }
+
+    /// Draws the dialog body with drive C: as the system drive, so the result does not depend on
+    /// this machine's `%SystemDrive%`, and tells whether the drive warning is on screen.
+    #[cfg(windows)]
+    fn warns_for(dir: &str) -> bool {
+        let mut d = dialog_state();
+        d.dir = dir.into();
+        let mut h = Harness::builder()
+            .with_context_setup(|ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .allow_missing_glyphs()
+            .build_ui(move |ui| {
+                body(ui, &d, |p| is_on_drive(p, b'C'));
+            });
+        h.run();
+        let line = format!(
+            "{}: {}",
+            i18n::t(Key::SettingsStatusWarning),
+            i18n::t(Key::SettingsDirOnSystemDrive)
+        );
+        h.query_by(|n| {
+            n.role() == egui::accesskit::Role::Status && n.value().as_deref() == Some(&line)
+        })
+        .is_some()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_on_drive_c_shows_the_warning_and_one_on_e_does_not() {
+        assert!(warns_for(r"C:\Users\x\Videos"));
+        assert!(warns_for(r"c:\clips"));
+        assert!(!warns_for(r"E:\Clips"));
+        assert!(!warns_for(r"\\server\share\clips"));
     }
 }
