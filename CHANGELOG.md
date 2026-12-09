@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- When something fails, Peeper says what went wrong in plain words and gives one thing to try. The original error text is still there behind **Details**.
+- Vietnamese uses one word for each idea everywhere, for example "Vị trí đặt sẵn", "Đám mây", "xóa" and "Bấm", in sentence case. A full grid reads "Đang xem 4/4".
+- Sync tells apart "not available right now" and "signed out", so you know whether to wait or sign in again.
+- Numbers and dates follow your language: Vietnamese uses a decimal comma, English uses its own date order, and times show in your local time. Labels are no longer forced into capitals.
+- The **LAN**, **Cloud** and **REC** labels are translated with the rest of the app.
+- **Add camera** opens with a clearer intro. Plain words come first, with RTSP and ONVIF as the detail in brackets.
+- Screen readers are told which language the window is in.
+- Text boxes have a visible edge and a focus ring, and choice rows (such as the theme picker) have a name and work with the arrow keys, Home and End.
+
+### Fixed
+- Switches that are on, and accent-coloured text on a tinted background, are now readable with every accent colour in light and dark themes.
+- Red danger and error text always comes with an icon, so it does not rely on colour alone.
+
 ## [0.5.40] - 2026-12-10
 
 ### Fixed
