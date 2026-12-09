@@ -5,7 +5,6 @@
 //! as effects only and are never stored in the state.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use camdeck_config::areas::{
@@ -22,7 +21,6 @@ use camdeck_core::caps::{EventKind, QuickControl, StreamId};
 use camdeck_core::ids::{AlarmId, DeviceId, PresetId};
 use camdeck_core::traits::{AlarmEvent, Image, Preset};
 use camdeck_media::path::{GpuAdapter, TileView};
-use camdeck_media::recorder::RecordError;
 use camdeck_media::session::StateKind;
 
 use crate::cam_settings::{CamSettingsMsg, CamSettingsOut};
@@ -66,6 +64,10 @@ mod ptz;
 
 pub(crate) use ptz::OWN_MOVE_WINDOW;
 pub use ptz::{PtzCmd, PtzObservation};
+
+mod recording;
+
+pub use recording::RecordEvent;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaybackListError {
@@ -146,15 +148,6 @@ pub struct AreaSummary {
 pub const PRESET_THUMB_GOTO_SETTLE: Duration = Duration::from_secs(4);
 /// Shorter settle window after `PtzObserved` already confirmed arrival at a preset (ADR-0056).
 pub const PRESET_THUMB_OBSERVED_SETTLE: Duration = Duration::from_millis(1500);
-
-/// What the composition root reports about a tile's recording.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RecordEvent {
-    Started(Instant),
-    /// Finished; the last file written, `None` when nothing was written.
-    Saved(Option<PathBuf>),
-    Failed(RecordError),
-}
 
 /// One alarm entry in the notification history.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -973,31 +966,6 @@ impl AppState {
             .values()
             .any(|s| s.enabled && s.entries.iter().any(|e| e.enabled))
     }
-
-    pub fn snapshot_dir(&self) -> PathBuf {
-        self.settings
-            .snapshot_dir
-            .clone()
-            .unwrap_or_else(|| self.settings.snapshots_default.clone())
-    }
-
-    /// The recording folder: the setting, else `<data folder>\recordings`.
-    pub fn record_dir(&self) -> PathBuf {
-        self.settings
-            .record_dir
-            .clone()
-            .unwrap_or_else(|| self.settings.recordings_default.clone())
-    }
-
-    /// The folder offered for a new clip: the last one, else Videos, else the recording
-    /// folder.
-    pub fn clip_dir(&self) -> PathBuf {
-        crate::clip::default_dir(
-            self.settings.clip_dir.as_deref(),
-            self.settings.videos_dir.as_deref(),
-            &self.record_dir(),
-        )
-    }
 }
 
 /// Turns what the quick-controls state asks for into effects (a failure becomes a banner).
@@ -1447,52 +1415,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::PtzOk(..)
         | Msg::PtzFailureAnnounced(..)
         | Msg::RetryPtz(..)) => ptz::reduce(state, m),
-        Msg::Snapshot(id) => vec![Effect::Snapshot(id, state.snapshot_dir())],
-        Msg::SnapshotBatch(ids) => vec![Effect::SnapshotBatch(ids, state.snapshot_dir())],
-        Msg::ToggleRecord(id) => {
-            if state.recordings.remove(&id).is_some() {
-                return vec![Effect::StopRecording(id)];
-            }
-            let live = state
-                .tiles
-                .get(&id)
-                .is_some_and(|v| matches!(v.state, StateKind::Live | StateKind::Refreshing));
-            if live && state.camera(&id).is_some() {
-                let name = state.display_name(&id);
-                vec![Effect::StartRecording(id, name, state.record_dir())]
-            } else {
-                Vec::new()
-            }
-        }
-        Msg::Recording(id, event) => {
-            let banner = match event {
-                RecordEvent::Started(at) => {
-                    if state.camera(&id).is_some() {
-                        state.recordings.insert(id, at);
-                    }
-                    None
-                }
-                RecordEvent::Saved(path) => {
-                    state.recordings.remove(&id);
-                    path.map(|p| {
-                        let text = crate::i18n::recording_saved(&p);
-                        state.saved_paths.remember(text.clone(), p);
-                        (BannerKind::Success, text)
-                    })
-                }
-                RecordEvent::Failed(e) => {
-                    state.recordings.remove(&id);
-                    Some((BannerKind::Error, crate::i18n::recording_failed(e)))
-                }
-            };
-            if let Some((kind, text)) = banner {
-                let b = Banner { kind, text };
-                if !state.banners.contains(&b) {
-                    state.banners.push(b);
-                }
-            }
-            Vec::new()
-        }
+        m @ (Msg::Snapshot(..)
+        | Msg::SnapshotBatch(..)
+        | Msg::ToggleRecord(..)
+        | Msg::Recording(..)) => recording::reduce(state, m),
         m @ (Msg::OpenSettings
         | Msg::OpenAbout
         | Msg::OpenNotices
