@@ -366,7 +366,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsAccounts => "Accounts & bridges",
         Key::SettingsBrowse => "Browse…",
         Key::CameraLabelChannel => "Ch",
-        Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Gamepad",
         Key::PadEnable => "Use a gamepad",
         Key::DetectTitle => "Detection",
@@ -730,14 +729,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotifications => "Notifications",
         Key::SettingsNotificationsEnabled => "Enable system notifications",
         Key::SettingsNotificationsDnd => "Do Not Disturb",
-        Key::SettingsNotificationsDndRange => "Time range:",
         Key::SettingsNotificationsCameras => "Notify for cameras",
         Key::SettingsNotificationsKinds => "Event kinds",
 
         // Notification centre & events
         Key::NotificationsTitle => "Notifications",
         Key::NotificationsBellTooltip => "Notifications",
-        Key::NotificationsEmpty => "No notifications.",
         Key::NotificationsMarkAllRead => "Mark all read",
         Key::NotificationsFilterAllCameras => "All cameras",
         Key::NotificationsFilterAllKinds => "All kinds",
@@ -1386,9 +1383,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncLocalMode => "Local mode",
         Key::SyncLocalModeHint => "Your data stays on this device. No account is needed.",
         Key::SyncCloudOffTitle => "Turn off cloud sync completely",
-        Key::SyncCloudOffHint => {
-            "Hides sign-in and never contacts the sync service. Everything stays on this PC."
-        }
         Key::SyncSignOutAsk => {
             "Sign out of your Peeper account on this PC? Your cameras, layouts and settings stay here."
         }

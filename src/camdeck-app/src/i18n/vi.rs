@@ -362,7 +362,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsAccounts => "Tài khoản & cầu nối",
         Key::SettingsBrowse => "Duyệt…",
         Key::CameraLabelChannel => "Kênh",
-        Key::SettingsMcp => "MCP",
         Key::SettingsGamepad => "Tay cầm",
         Key::PadEnable => "Dùng tay cầm",
         Key::DetectTitle => "Nhận diện",
@@ -724,14 +723,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotifications => "Thông báo",
         Key::SettingsNotificationsEnabled => "Bật thông báo hệ thống",
         Key::SettingsNotificationsDnd => "Không làm phiền",
-        Key::SettingsNotificationsDndRange => "Khung giờ:",
         Key::SettingsNotificationsCameras => "Camera nhận thông báo",
         Key::SettingsNotificationsKinds => "Loại sự kiện",
 
         // Notification centre & events
         Key::NotificationsTitle => "Thông báo",
         Key::NotificationsBellTooltip => "Thông báo",
-        Key::NotificationsEmpty => "Không có thông báo nào.",
         Key::NotificationsMarkAllRead => "Đánh dấu đã đọc",
         Key::NotificationsFilterAllCameras => "Tất cả camera",
         Key::NotificationsFilterAllKinds => "Tất cả sự kiện",
@@ -1368,9 +1365,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncLocalMode => "Chế độ trên máy",
         Key::SyncLocalModeHint => "Dữ liệu của bạn ở lại trên thiết bị này. Không cần tài khoản.",
         Key::SyncCloudOffTitle => "Tắt hoàn toàn đồng bộ đám mây",
-        Key::SyncCloudOffHint => {
-            "Ẩn đăng nhập và không bao giờ kết nối dịch vụ đồng bộ. Mọi thứ vẫn ở trên máy này."
-        }
         Key::SyncSignOutAsk => {
             "Đăng xuất tài khoản Peeper khỏi máy này? Camera, bố cục và cài đặt vẫn ở lại trên máy."
         }
