@@ -96,3 +96,64 @@ fn with_cloud_sync_off_the_switch_is_off_and_turning_it_on_sends_the_opposite() 
     h.run();
     assert_eq!(h.state().sent, vec!["SetCloudOff(false)".to_owned()]);
 }
+
+/// Signed in as a test account; the key step answered `outcome`.
+pub(super) fn keys_state(state: &mut AppState, outcome: crate::sync_flow::KeyOutcome) {
+    state.sync.restored(
+        true,
+        Some(crate::sync_flow::Account {
+            email: "a@b.c".into(),
+        }),
+    );
+    state.sync.keys_ready(Ok(outcome));
+}
+
+#[test]
+fn needs_your_attention_says_why_after_a_first_recovery_code() {
+    use crate::sync_flow::{KeyOutcome, RecoveryText};
+    let h = open(|s| {
+        keys_state(
+            s,
+            KeyOutcome::NewRecovery(RecoveryText::new("ABCD-EFGH".into())),
+        )
+    });
+    let _ = h.get_by_label(i18n::t(Key::SyncStatusNeedsKey));
+    let _ = h.get_by_label(i18n::t(Key::SyncNeedsKeyRecovery));
+    assert!(
+        h.query_by_role_and_label(Role::Button, i18n::t(Key::SyncNeedsKeyCheck))
+            .is_none(),
+        "there is nothing to check for: the card below holds the actions"
+    );
+}
+
+#[test]
+fn needs_your_attention_while_awaiting_approval_offers_to_check() {
+    use crate::sync_flow::KeyOutcome;
+    let mut h = open(|s| {
+        keys_state(
+            s,
+            KeyOutcome::AwaitingApproval {
+                code: None,
+                confirmed: false,
+            },
+        )
+    });
+    let _ = h.get_by_label(i18n::t(Key::SyncNeedsKeyApproval));
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncNeedsKeyCheck))
+        .click();
+    h.run();
+    assert_eq!(h.state().sent, vec!["SyncCheckApproval".to_owned()]);
+}
+
+#[test]
+fn a_ready_account_shows_no_attention_note() {
+    use crate::sync_flow::KeyOutcome;
+    let h = open(|s| keys_state(s, KeyOutcome::Ready));
+    for key in [Key::SyncNeedsKeyRecovery, Key::SyncNeedsKeyApproval] {
+        assert!(h.query_by_label(i18n::t(key)).is_none());
+    }
+    assert!(
+        h.query_by_role_and_label(Role::Button, i18n::t(Key::SyncNeedsKeyCheck))
+            .is_none()
+    );
+}

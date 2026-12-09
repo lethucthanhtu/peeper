@@ -37,8 +37,8 @@ use approval::approval_card;
 use devices::devices;
 pub use form::SyncForm;
 use recovery::recovery_card;
-use status::status;
 pub use status::{error_text, status_icon, status_text, tone};
+use status::{needs_key_note, status};
 use widgets::{confirm, describe, forget_box, hint};
 
 /// The group: draws it and returns what the user asked for.
@@ -247,6 +247,9 @@ fn signed_in(
             )),
             |_| {},
         );
+    }
+    if sync.status == SyncStatus::NeedsKey {
+        needs_key_note(ui, sync, msgs);
     }
     keys(ui, sync, form, msgs);
     if sync.status == SyncStatus::NeedsKey {

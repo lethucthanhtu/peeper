@@ -4,9 +4,10 @@ use eframe::egui::{self, RichText};
 
 use super::super::icons::Icon;
 use super::super::theme::{self, StatusTone, space, text};
+use super::widgets::hint;
 use crate::i18n::{self, Key};
-use crate::state::AppState;
-use crate::sync_flow::{SyncError, SyncStatusText, Tone};
+use crate::state::{AppState, Msg};
+use crate::sync_flow::{KeyPhase, SyncError, SyncFlow, SyncStatusText, Tone};
 
 /// The translated words of a status.
 pub fn status_text(text: SyncStatusText) -> &'static str {
@@ -80,6 +81,35 @@ pub(super) fn status(ui: &mut egui::Ui, state: &AppState) {
             node.set_live(egui::accesskit::Live::Polite);
         });
     });
+}
+
+/// Under "Needs your attention": one sentence on why nothing syncs yet and what ends it. While this
+/// PC waits for approval a button asks the other device's answer again; after a fresh recovery code
+/// the card right below holds every action, so no second button competes with it.
+pub(super) fn needs_key_note(ui: &mut egui::Ui, sync: &SyncFlow, msgs: &mut Vec<Msg>) {
+    let (words, can_check) = match sync.keys {
+        KeyPhase::ShowRecovery { .. } => (Key::SyncNeedsKeyRecovery, false),
+        KeyPhase::AwaitingApproval { .. } => (Key::SyncNeedsKeyApproval, true),
+        KeyPhase::Unknown | KeyPhase::Ready => return,
+    };
+    ui.add_space(space::XS);
+    hint(ui, i18n::t(words));
+    if can_check {
+        ui.add_space(space::XS);
+        if theme::icon_text_button(
+            ui,
+            theme::ButtonKind::Secondary,
+            Some(Icon::Refresh),
+            i18n::t(Key::SyncNeedsKeyCheck),
+            true,
+            !sync.busy() && !sync.key_busy,
+        )
+        .clicked()
+        {
+            msgs.push(Msg::SyncCheckApproval);
+        }
+    }
+    ui.add_space(space::XS);
 }
 
 #[cfg(test)]
