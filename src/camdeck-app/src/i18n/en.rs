@@ -1538,5 +1538,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaDiscardAsk => "Discard changes? Your edits to the detection area are not saved.",
         Key::AreaDiscard => "Discard",
         Key::AreaKeepEditing => "Keep editing",
+        Key::MapHelpLine => "A sketch of where your cameras are. Click a camera to open it, drag to place it.",
+        Key::MapHelpKeys => {
+            "With a camera or area selected: arrow keys move it, Shift+arrows resize an area, F2 renames an area."
+        }
     }
 }

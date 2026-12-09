@@ -1385,6 +1385,8 @@ define_keys! {
     AreaDiscardAsk,
     AreaDiscard,
     AreaKeepEditing,
+    MapHelpLine,
+    MapHelpKeys,
 }
 
 /// Looks up `key` in a specific language.

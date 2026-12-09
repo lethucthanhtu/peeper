@@ -1516,5 +1516,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaDiscardAsk => "Bỏ thay đổi? Các chỉnh sửa vùng phát hiện chưa được lưu.",
         Key::AreaDiscard => "Bỏ thay đổi",
         Key::AreaKeepEditing => "Tiếp tục chỉnh sửa",
+        Key::MapHelpLine => "Bản phác vị trí các camera. Bấm camera để mở, kéo để đặt vị trí.",
+        Key::MapHelpKeys => {
+            "Khi đã chọn camera hoặc khu vực: phím mũi tên để di chuyển, Shift+mũi tên để đổi kích thước khu vực, F2 để đổi tên khu vực."
+        }
     }
 }

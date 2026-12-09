@@ -1186,6 +1186,10 @@ selected tab shows grouped cards and toggles on the right.
 Open the 2D sketch map at any time from the **Area map** button at the top of the camera sidebar
 (always visible, even before you create any areas), or from **Settings > Areas > Open 2D map**.
 
+The map is a sketch of where your cameras are, not a floor plan: it does not change what any
+camera sees. The line under the map says how to use it; hover over it for the keyboard
+shortcuts.
+
 - **Before you have areas:** When no areas exist yet, the map opens a getting-started screen that
   explains areas and offers **Create area** (plus **Add camera** when no cameras exist yet). Any
   local suggested areas appear above with **Accept** and **Ignore** buttons — nothing is applied
