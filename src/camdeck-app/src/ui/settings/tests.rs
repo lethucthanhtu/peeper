@@ -8,6 +8,7 @@ use super::notifications::*;
 use super::storage::*;
 use super::video::*;
 use super::*;
+use crate::ui::system_drive::is_on_drive;
 
 #[test]
 fn the_settings_pane_pads_28_when_wide_and_18_when_narrow() {
@@ -22,10 +23,10 @@ fn the_settings_pane_pads_28_when_wide_and_18_when_narrow() {
 fn photo_path_on_c_is_accepted_and_flagged() {
     for p in [r"C:\Users\x\Pictures", r"c:\x", r"\\?\C:\x"] {
         assert!(accept_dir(Path::new(p)).is_ok(), "{p}");
-        assert!(is_on_system_drive(Path::new(p)), "{p}");
+        assert!(is_on_drive(Path::new(p), b'C'), "{p}");
     }
-    assert!(!is_on_system_drive(Path::new(r"E:\Photos")));
-    assert!(!is_on_system_drive(Path::new(r"\\server\share\x")));
+    assert!(!is_on_drive(Path::new(r"E:\Photos"), b'C'));
+    assert!(!is_on_drive(Path::new(r"\\server\share\x"), b'C'));
     assert_eq!(
         accept_dir(Path::new("photos")),
         Err(DirRejected::NotAbsolute)

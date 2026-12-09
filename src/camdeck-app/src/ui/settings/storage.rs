@@ -1,7 +1,7 @@
 //! Settings > Storage: the snapshot and recording folder fields, and [`accept_dir`].
 
 use std::fmt;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText};
@@ -11,6 +11,7 @@ use super::*;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 use crate::ui::folder_picker::{self, FolderPicker, PickSlot};
+use crate::ui::system_drive::is_on_system_drive;
 use crate::ui::theme::{self, space, text};
 
 /// Why a typed folder cannot be used.
@@ -33,25 +34,6 @@ impl fmt::Display for DirRejected {
 }
 
 impl std::error::Error for DirRejected {}
-
-pub(super) fn is_system_drive(d: u8) -> bool {
-    let env_letter = std::env::var("SystemDrive")
-        .ok()
-        .and_then(|v| v.bytes().next());
-    d.eq_ignore_ascii_case(&b'C') || env_letter.is_some_and(|e| d.eq_ignore_ascii_case(&e))
-}
-
-/// Whether `path` sits on the Windows system drive (C: or `%SystemDrive%`).
-///
-/// Local stand-in with the exact signature of `crate::storage_drive::is_on_system_drive`; the
-/// call sites switch to that one when it lands.
-pub(super) fn is_on_system_drive(path: &Path) -> bool {
-    matches!(
-        path.components().next(),
-        Some(Component::Prefix(prefix))
-            if matches!(prefix.kind(), Prefix::Disk(d) | Prefix::VerbatimDisk(d) if is_system_drive(d))
-    )
-}
 
 /// A folder CamDeck may write to: any absolute path. A folder on drive C: is allowed; Settings
 /// shows [`Key::SettingsDirOnSystemDrive`] under it.

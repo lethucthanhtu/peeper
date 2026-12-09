@@ -45,6 +45,7 @@ pub mod side_bridges;
 pub mod side_cards;
 pub mod snapshot;
 pub mod sync_settings;
+pub mod system_drive;
 pub mod talk;
 pub mod theme;
 pub mod tile;
