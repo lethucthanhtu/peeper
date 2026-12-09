@@ -6,11 +6,12 @@
 use std::time::Instant;
 
 use camdeck_geo::Estimate;
+use serde::{Deserialize, Serialize};
 
 use crate::key::View;
 
 /// Where one camera view sits in the site and how it looks at the ground.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CameraPose {
     /// Position on the ground plane, metres.
     pub xy: Estimate<[f32; 2]>,
