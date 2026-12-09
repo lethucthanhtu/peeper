@@ -1,6 +1,31 @@
 //! Reducer tests, one file per feature. Shared builders live here.
 
 use super::*;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use camdeck_config::areas::{Area, MapPoint, MapRect};
+use camdeck_config::model::{
+    AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
+    DetectionConfig, Layout, ListMode, PopupRect, PresetViewMode, SharperZoom,
+};
+use camdeck_config::paths::DataDir;
+use camdeck_core::area::DetectionArea;
+use camdeck_core::caps::{DecodeMode, EventKind, LiveQuality, QuickControl, StreamId};
+use camdeck_core::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId};
+use camdeck_core::secret::SecretString;
+use camdeck_core::traits::{AlarmEvent, Preset, PtzVelocity};
+use camdeck_media::path::{GpuAdapter, TileView};
+use camdeck_media::recorder::RecordError;
+use camdeck_media::session::StateKind;
+
+use crate::cam_settings::CamSettingsMsg;
+use crate::clip::ClipMsg;
+use crate::detection_area::AreaMsg;
+
+use crate::quick::QuickMsg;
+use crate::sync_flow::{Account, KeyAction, KeyDone, KeyOutcome, Preview, SyncError, SyncReport};
+use crate::update::{CheckOutcome, Release, UpdateError};
 use camdeck_config::model::DndSchedule;
 use std::path::Path;
 
