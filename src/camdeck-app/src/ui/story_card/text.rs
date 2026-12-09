@@ -39,27 +39,32 @@ pub fn card(story: &Story, site: &Site) -> CardText {
         Class::Vehicle => Key::StoryVehicle,
         Class::Animal => Key::StoryAnimal,
     });
-    let title = t(Key::StoryLeft)
-        .replace("{what}", what)
-        .replace("{camera}", &from);
+    let title = fill(Key::StoryLeft, &[("what", what), ("camera", &from)]);
     let state = match (&story.state, &toward) {
         (StoryState::Learning { k, n }, _) => learning(*k, *n),
-        (StoryState::Expected { window_s: (lo, hi) }, Some(cam)) => t(Key::StoryExpectedAt)
-            .replace("{camera}", cam)
-            .replace("{lo}", &lo.to_string())
-            .replace("{hi}", &hi.to_string()),
-        (StoryState::Expected { window_s: (lo, hi) }, None) => t(Key::StoryExpected)
-            .replace("{lo}", &lo.to_string())
-            .replace("{hi}", &hi.to_string()),
-        (StoryState::Overdue, Some(cam)) => t(Key::StoryOverdueAt).replace("{camera}", cam),
+        (StoryState::Expected { window_s: (lo, hi) }, Some(cam)) => fill(
+            Key::StoryExpectedAt,
+            &[
+                ("camera", cam),
+                ("lo", &lo.to_string()),
+                ("hi", &hi.to_string()),
+            ],
+        ),
+        (StoryState::Expected { window_s: (lo, hi) }, None) => fill(
+            Key::StoryExpected,
+            &[("lo", &lo.to_string()), ("hi", &hi.to_string())],
+        ),
+        (StoryState::Overdue, Some(cam)) => fill(Key::StoryOverdueAt, &[("camera", cam)]),
         (StoryState::Overdue, None) => t(Key::StoryOverdue).to_owned(),
-        (StoryState::Arrived, Some(cam)) => t(Key::StoryArrivedAt).replace("{camera}", cam),
+        (StoryState::Arrived, Some(cam)) => fill(Key::StoryArrivedAt, &[("camera", cam)]),
         (StoryState::Arrived, None) => t(Key::StoryArrived).to_owned(),
-        (StoryState::Paused, _) => match site.hold(&story.from) {
-            Some(Hold::Slow) => t(Key::StorySlow),
-            Some(Hold::Moved) | None => t(Key::StoryMoved),
-        }
-        .replace("{camera}", &from),
+        (StoryState::Paused, _) => fill(
+            match site.hold(&story.from) {
+                Some(Hold::Slow) => Key::StorySlow,
+                Some(Hold::Moved) | None => Key::StoryMoved,
+            },
+            &[("camera", &from)],
+        ),
         (StoryState::Ended, _) => String::new(),
     };
     let places = story
@@ -95,10 +100,14 @@ pub fn link(site: &Site, link: &Link) -> String {
         Learned::Linked => t(Key::StoryLinked).to_owned(),
         Learned::Learning { k, n } => learning(k, n),
     };
-    t(Key::StoryLinkA11y)
-        .replace("{a}", &site.name(&link.a))
-        .replace("{b}", &site.name(&link.b))
-        .replace("{state}", &state)
+    fill(
+        Key::StoryLinkA11y,
+        &[
+            ("a", &site.name(&link.a)),
+            ("b", &site.name(&link.b)),
+            ("state", &state),
+        ],
+    )
 }
 
 fn place(
@@ -109,11 +118,14 @@ fn place(
     node: Node,
 ) -> Option<String> {
     Some(match node {
-        Node::Zone(z) => t(Key::StoryAtCamera).replace("{camera}", &site.name(site.zones.get(&z)?)),
+        Node::Zone(z) => fill(
+            Key::StoryAtCamera,
+            &[("camera", &site.name(site.zones.get(&z)?))],
+        ),
         Node::BlindSpot(_) => match (&story.toward, toward) {
-            (Some(key), Some(name)) if !site.linked(&story.from, key) => t(Key::StoryBetween)
-                .replace("{a}", from)
-                .replace("{b}", name),
+            (Some(key), Some(name)) if !site.linked(&story.from, key) => {
+                fill(Key::StoryBetween, &[("a", from), ("b", name)])
+            }
             _ => t(Key::StoryBlindSpot).to_owned(),
         },
         Node::LeftSite => t(Key::StoryLeftSite).to_owned(),
@@ -123,9 +135,10 @@ fn place(
 }
 
 fn learning(k: u32, n: u32) -> String {
-    t(Key::StoryLearning)
-        .replace("{k}", &k.to_string())
-        .replace("{n}", &n.to_string())
+    fill(
+        Key::StoryLearning,
+        &[("k", &k.to_string()), ("n", &n.to_string())],
+    )
 }
 
 fn word(likelihood: Likelihood) -> &'static str {
@@ -137,4 +150,37 @@ fn word(likelihood: Likelihood) -> &'static str {
 
 fn t(key: Key) -> &'static str {
     i18n::t(key)
+}
+
+/// The sentence of `key` with each `{name}` replaced by its value from `vars`, in one pass.
+///
+/// Values are copied as they are and never scanned again, so a camera called "Gate {b}" prints
+/// as typed. A `{...}` that is not in `vars` stays as it is.
+pub(super) fn fill(key: Key, vars: &[(&str, &str)]) -> String {
+    fill_str(t(key), vars)
+}
+
+pub(super) fn fill_str(template: &str, vars: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some((head, after)) = rest.split_once('{') {
+        out.push_str(head);
+        let known = after.split_once('}').and_then(|(name, tail)| {
+            vars.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| (*v, tail))
+        });
+        match known {
+            Some((value, tail)) => {
+                out.push_str(value);
+                rest = tail;
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }

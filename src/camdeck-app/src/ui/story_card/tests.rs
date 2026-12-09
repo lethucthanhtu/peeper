@@ -179,3 +179,66 @@ fn empty_site_says_nobody_is_followed() {
     harness.get_by_role_and_label(egui::accesskit::Role::Group, "Cameras");
     harness.get_by_label("Gate: not linked yet");
 }
+
+/// A camera name is data: it must never be read as a placeholder of the sentence around it.
+fn braces_site() -> Site {
+    let mut site = site();
+    site.cameras[0].name = "Gate {b} {lo}".to_owned();
+    site.cameras[2].name = "Yard {hi} {a} {camera}".to_owned();
+    site
+}
+
+#[test]
+fn title_prints_a_camera_name_with_braces_literally() {
+    let s = story(StoryState::Ended, None, vec![]);
+    assert_eq!(
+        text::card(&s, &braces_site()).title,
+        "Person left Gate {b} {lo}"
+    );
+}
+
+#[test]
+fn state_prints_a_camera_name_with_braces_literally() {
+    let s = story(
+        StoryState::Expected { window_s: (8, 15) },
+        Some("y"),
+        vec![],
+    );
+    assert_eq!(
+        text::card(&s, &braces_site()).state,
+        "Expected at Yard {hi} {a} {camera} in 8–15 s"
+    );
+}
+
+#[test]
+fn places_print_camera_names_with_braces_literally() {
+    let blind = vec![(Node::BlindSpot(0), Likelihood::Likely)];
+    let s = story(StoryState::Learning { k: 1, n: 20 }, Some("y"), blind);
+    assert_eq!(
+        text::card(&s, &braces_site()).places,
+        ["Between Gate {b} {lo} and Yard {hi} {a} {camera} (likely)"]
+    );
+}
+
+#[test]
+fn link_line_prints_camera_names_with_braces_literally() {
+    let mut site = braces_site();
+    site.links.push(Link {
+        a: key("g"),
+        b: key("y"),
+        learned: Learned::Linked,
+    });
+    assert_eq!(
+        text::graph_lines(&site)[0],
+        "Gate {b} {lo} and Yard {hi} {a} {camera}: linked"
+    );
+}
+
+#[test]
+fn fill_substitutes_in_one_pass_and_keeps_unknown_braces() {
+    let vars = [("a", "{b}"), ("b", "x")];
+    assert_eq!(text::fill_str("{a} and {b}", &vars), "{b} and x");
+    assert_eq!(text::fill_str("{z} {a", &vars), "{z} {a");
+    assert_eq!(text::fill_str("{{a}}", &vars), "{{b}}");
+    assert_eq!(text::fill_str("no braces – ü", &vars), "no braces – ü");
+}
