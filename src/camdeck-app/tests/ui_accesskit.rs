@@ -5631,11 +5631,17 @@ fn hover_tile(harness: &mut Harness<'_, WindowHs>, at: egui::Pos2) {
 
 /// Every talk control in the window, and every other button whose rect covers one of them.
 fn talk_controls_and_overlaps(harness: &Harness<'_, WindowHs>) -> (Vec<egui::Rect>, Vec<String>) {
-    let talk = i18n::talk_hold();
-    let mics: Vec<egui::Rect> = harness.query_all_by_label(talk).map(|n| n.rect()).collect();
+    // The tile's mic toggles (UX-78); the focus view's tool bar is still hold-only.
+    let labels = [i18n::t(Key::TalkToggleIdle), i18n::talk_hold()];
+    let is_talk = |label: Option<String>| label.is_some_and(|l| labels.contains(&l.as_str()));
+    let mics: Vec<egui::Rect> = harness
+        .query_all_by_role(Role::Button)
+        .filter(|n| is_talk(n.accesskit_node().label()))
+        .map(|n| n.rect())
+        .collect();
     let overlaps = harness
         .query_all_by_role(Role::Button)
-        .filter(|n| n.accesskit_node().label().as_deref() != Some(talk))
+        .filter(|n| !is_talk(n.accesskit_node().label()))
         .filter(|n| mics.iter().any(|m| m.intersects(n.rect().shrink(0.5))))
         .map(|n| format!("{:?} {:?}", n.accesskit_node().label(), n.rect()))
         .collect();
