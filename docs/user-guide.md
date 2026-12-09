@@ -473,8 +473,8 @@ tile asks for the verification code the first time it needs it. Peeper reads the
 folder and never writes to it. If you import again, the dialog warns that "Importing again
 adds new cameras."
 
-The import also adopts the Studio snapshot folder, unless it is on drive C: or is not a full
-path.
+The import also adopts the Studio snapshot folder, unless it is not a full path. A folder on
+drive C: is adopted too, and Settings then warns you that a different drive is recommended.
 
 ## The grid
 

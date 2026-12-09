@@ -41,7 +41,7 @@ impl std::error::Error for StartupError {
 }
 
 /// The user's Videos folder (`%USERPROFILE%\Videos`), if the profile is known. Clip export
-/// only uses it when the folder policy accepts it (it is refused on the system drive).
+/// only uses it when the folder policy accepts it (any full path; drive C: is allowed with a warning).
 pub fn videos_dir() -> Option<PathBuf> {
     videos_dir_from(std::env::var_os("USERPROFILE"))
 }

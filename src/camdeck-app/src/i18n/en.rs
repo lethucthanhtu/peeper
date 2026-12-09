@@ -546,7 +546,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AccentGraphite => "Graphite",
         Key::AccentWindows => "Follow Windows accent",
         Key::SettingsSnapshotsDir => "Snapshots",
-        Key::SettingsDirTooltip => "Enter a full path outside drive C:, then click Apply.",
+        Key::SettingsDirTooltip => {
+            "Enter a full path, then click Apply. Drive C: works, but a different drive is recommended."
+        }
         Key::SettingsEco => "Eco mode",
         Key::SettingsEcoHint => {
             "Uses as little CPU and power as possible. Alarms still arrive. Auto quality plays the sub stream, redraws are capped, local detection runs at the Saver speed, and cameras without detection stop while the window is hidden or not in focus."

@@ -327,7 +327,7 @@ pub fn default_range(
 }
 
 /// The clip folder: the last used one if still accepted, else the Videos folder if
-/// accepted (it is refused on the system drive), else `fallback`.
+/// accepted (drive C: is accepted, Settings only warns about it), else `fallback`.
 pub fn default_dir(last: Option<&Path>, videos: Option<&Path>, fallback: &Path) -> PathBuf {
     last.into_iter()
         .chain(videos)
