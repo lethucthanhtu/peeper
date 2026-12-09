@@ -156,7 +156,7 @@ fn t(key: Key) -> &'static str {
 ///
 /// Values are copied as they are and never scanned again, so a camera called "Gate {b}" prints
 /// as typed. A `{...}` that is not in `vars` stays as it is.
-pub(super) fn fill(key: Key, vars: &[(&str, &str)]) -> String {
+pub(crate) fn fill(key: Key, vars: &[(&str, &str)]) -> String {
     fill_str(t(key), vars)
 }
 

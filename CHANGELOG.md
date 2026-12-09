@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A Site map tab** next to **Areas** on the map. **Build map** looks at each camera's picture and places the cameras on a flat ground plan with a 0.25 m grid. It shows camera cones, named blind spots and live stories. Sizes show as **Rough**, **Fair** or **Good** with a range such as "~18 m, ±3 m". It asks at most one question at a time (Yes, "It's ___ m" or Skip). You can drag a camera, or select it and use the arrow keys, set its height and heading, set a known distance to another camera, and name a blind spot. A camera that was moved shows greyed with "moved, waiting to re-locate". The map never moves a camera. Placement and sizes are rough estimates for now.
 - **Tracking story** is part of the normal build now, with a **Tracking story** switch in **Settings > Detection** (off by default). Tracks stay in memory only and are wiped after 10 minutes; turning the switch off clears everything at once.
 
 ## [0.5.35] - 2026-12-09

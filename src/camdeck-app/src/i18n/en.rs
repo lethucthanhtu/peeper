@@ -1659,5 +1659,54 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStoryTrackingHint => {
             "Follows people across cameras. Tracks stay in memory only and are wiped after 10 minutes."
         }
+        Key::SmTitle => "Site map",
+        Key::SmTabsA11y => "Map view",
+        Key::SmEmptyTitle => "No site map yet.",
+        Key::SmEmptyBody => {
+            "Peeper can draw one from your cameras. Nothing moves and nothing leaves this PC."
+        }
+        Key::SmEmptyHint => "Works best after a few people have walked between cameras.",
+        Key::SmNoCameras => "Add at least one camera to build a map.",
+        Key::SmBuild => "Build map",
+        Key::SmRebuild => "Build again",
+        Key::SmBuildingTitle => "Building site map",
+        Key::SmCapturing => "Taking pictures from your cameras...",
+        Key::SmFinding => "Finding the ground... {done} of {n} done",
+        Key::SmPlacing => "Placing the cameras and drawing the map...",
+        Key::SmFailed => "The map could not be built. Try again in a moment.",
+        Key::SmConfidence => "Confidence: {word}",
+        Key::SmRough => "Rough",
+        Key::SmFair => "Fair",
+        Key::SmGood => "Good",
+        Key::SmRange => "{word}, ~{value}{unit}, ±{spread}{unit}",
+        Key::SmSetByYou => "Set by you, {value}{unit}",
+        Key::SmHeightLine => "Height: {range}",
+        Key::SmHeadingLine => "Heading: {range}",
+        Key::SmScaleLine => "Scale: {word}",
+        Key::SmCanvasA11y => "Site map. Cameras: {cams}. Blind spots: {spots}.",
+        Key::SmCameraLabel => "Camera {camera}",
+        Key::SmBlindSpot => "Blind spot \"{name}\"",
+        Key::SmBlindSpotN => "Blind spot {n}",
+        Key::SmBlindDesc => "Not covered by any camera, about {area} m²",
+        Key::SmBlindSpots => "Blind spots",
+        Key::SmNoBlindSpots => "No blind spots found.",
+        Key::SmBlindNameHint => "Name this spot",
+        Key::SmBlindNameA11y => "Name for blind spot {n}",
+        Key::SmQuestionHeight => "One question: is {camera} about {guess} m above the ground?",
+        Key::SmQuestionDistance => "One question: are {a} and {b} about {guess} m apart?",
+        Key::SmYes => "Yes",
+        Key::SmItsValue => "It's ___ m",
+        Key::SmValueA11y => "Value in metres",
+        Key::SmSetValue => "Set",
+        Key::SmEdit => "Edit {camera}",
+        Key::SmEditHint => "Drag a camera to move it, or select it and use the arrow keys.",
+        Key::SmHeightField => "Height (m)",
+        Key::SmHeadingField => "Heading (degrees)",
+        Key::SmDistanceTo => "Known distance to",
+        Key::SmDistanceField => "Distance (m)",
+        Key::SmReadOnly => {
+            "This map was made by a newer Peeper. You can look at it, but changes are not saved."
+        }
+        Key::SmStoriesTitle => "Live stories",
     }
 }

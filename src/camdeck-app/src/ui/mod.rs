@@ -55,6 +55,7 @@ pub mod shortcut_settings;
 pub mod shortcut_sheet;
 pub mod side_bridges;
 pub mod side_cards;
+pub mod sitemap_view;
 pub mod snapshot;
 pub mod status_line;
 pub mod story_card;
@@ -247,6 +248,7 @@ pub struct UiState {
     pub tile_menus: HashSet<DeviceId>,
     pub grid: grid::GridMemory,
     pub map2d: map2d::Map2dState,
+    pub sitemap_view: sitemap_view::ViewState,
     pub playback: playback::PlaybackUiState,
     pub ptz: ptz::PtzState,
     pub dialogs: DialogsState,
@@ -271,6 +273,7 @@ impl Default for UiState {
             tile_menus: HashSet::new(),
             grid: grid::GridMemory::default(),
             map2d: map2d::Map2dState::default(),
+            sitemap_view: sitemap_view::ViewState::default(),
             playback: playback::PlaybackUiState::default(),
             ptz: ptz::PtzState::default(),
             dialogs: DialogsState::default(),
@@ -608,7 +611,13 @@ pub fn draw(
             }
             if state.map_open {
                 ui_state.grid.hide_all(tiles, state);
-                let map_msgs = map2d::show(ui, state, tiles, &mut ui_state.map2d);
+                let map_msgs = sitemap_view::host(
+                    ui,
+                    state,
+                    &mut ui_state.sitemap_view,
+                    &mut ui_state.grid.detect,
+                    |ui| map2d::show(ui, state, tiles, &mut ui_state.map2d),
+                );
                 for m in &map_msgs {
                     if let Msg::OpenCameraFromMap(id) = m {
                         ui_state.grid.selected = Some(id.clone());

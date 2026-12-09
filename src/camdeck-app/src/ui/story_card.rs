@@ -9,7 +9,7 @@
 mod graph;
 #[cfg(test)]
 mod tests;
-mod text;
+pub(crate) mod text;
 
 use std::time::{Duration, Instant};
 
@@ -84,7 +84,7 @@ pub fn show(ui: &mut egui::Ui, site: &Site) {
 }
 
 /// One story as a framed card, read out as a single labelled group.
-fn card(ui: &mut egui::Ui, site: &Site, story: &Story) {
+pub(crate) fn card(ui: &mut egui::Ui, site: &Site, story: &Story) {
     let p = theme::palette();
     let words = text::card(story, site);
     egui::Frame::new()

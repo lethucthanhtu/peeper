@@ -1,0 +1,257 @@
+//! The ground plane of the site map: the transform from metres to pixels and the painting of the
+//! grid, the camera cones and the live stories. Nothing here is interactive; the cameras and the
+//! blind spots you can touch are in `markers`.
+
+use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
+
+use camdeck_geo::grid::CELL_M;
+use camdeck_geo::grid::PackedGrid;
+use camdeck_sitemap::CameraKey;
+use camdeck_sitemap::model::SiteFile;
+use camdeck_sitemap::pose::CameraPose;
+
+use crate::sitemap::reach_m;
+use crate::story::site::Site;
+use crate::ui::story_card::text;
+use crate::ui::theme::{self, radius};
+
+/// Cells smaller than this many pixels are not outlined.
+const MIN_OUTLINE_PX: f32 = 8.0;
+/// Margin around the cameras and the grid, metres.
+const MARGIN_M: f32 = 2.0;
+/// The side of the map when nothing is on it, metres.
+const EMPTY_HALF_M: f32 = 5.0;
+/// Corners on the arc of a camera cone.
+const CONE_STEPS: usize = 12;
+/// A cone never opens wider than this, degrees (a wider one is no longer convex).
+const MAX_CONE_DEG: f32 = 170.0;
+/// Opacity of the cones and of the blind-spot tint.
+const CONE_ALPHA: f32 = 0.18;
+const BLIND_ALPHA: f32 = 0.35;
+/// Radius of the ring that marks a live story, pixels.
+const STORY_RING_PX: f32 = 14.0;
+
+/// Maps site metres to screen pixels and back. Site +y is up on the screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    centre_px: Pos2,
+    centre_m: [f32; 2],
+    px_per_m: f32,
+}
+
+impl Frame {
+    /// The transform that shows the box `min..max` (metres) whole inside `rect`.
+    pub fn fit(rect: Rect, min: [f32; 2], max: [f32; 2]) -> Self {
+        let w = (max[0] - min[0]).max(1.0);
+        let h = (max[1] - min[1]).max(1.0);
+        let scale = (rect.width() / w).min(rect.height() / h);
+        Frame {
+            centre_px: rect.center(),
+            centre_m: [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5],
+            px_per_m: if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            },
+        }
+    }
+
+    /// Where site point `p` (metres) is on the screen.
+    pub fn to_screen(self, p: [f32; 2]) -> Pos2 {
+        Pos2::new(
+            self.centre_px.x + (p[0] - self.centre_m[0]) * self.px_per_m,
+            self.centre_px.y - (p[1] - self.centre_m[1]) * self.px_per_m,
+        )
+    }
+
+    /// The site point (metres) under screen point `p`.
+    pub fn to_site(self, p: Pos2) -> [f32; 2] {
+        [
+            self.centre_m[0] + (p.x - self.centre_px.x) / self.px_per_m,
+            self.centre_m[1] - (p.y - self.centre_px.y) / self.px_per_m,
+        ]
+    }
+
+    /// `metres` as pixels.
+    pub fn px(&self, metres: f32) -> f32 {
+        metres * self.px_per_m
+    }
+}
+
+/// The colour of a camera: a camera that moved and is not located again is drawn greyed.
+pub fn camera_colour(known: bool) -> Color32 {
+    let p = theme::palette();
+    if known { p.accent } else { p.text_faint }
+}
+
+/// The box (metres) that holds the grid and every camera, with a margin.
+pub fn bounds(site: &SiteFile) -> ([f32; 2], [f32; 2]) {
+    let mut lo = [f32::INFINITY; 2];
+    let mut hi = [f32::NEG_INFINITY; 2];
+    let mut take = |p: [f32; 2]| {
+        for i in 0..2 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    };
+    let g = &site.grid;
+    if g.w > 0 && g.h > 0 {
+        take(cell_corner(g.origin[0], g.origin[1]));
+        take(cell_corner(
+            g.origin[0] + g.w as i32,
+            g.origin[1] + g.h as i32,
+        ));
+    }
+    for pose in site.cameras.values() {
+        take(pose.xy.value);
+    }
+    if !lo[0].is_finite() {
+        return ([-EMPTY_HALF_M; 2], [EMPTY_HALF_M; 2]);
+    }
+    (
+        [lo[0] - MARGIN_M, lo[1] - MARGIN_M],
+        [hi[0] + MARGIN_M, hi[1] + MARGIN_M],
+    )
+}
+
+/// The corner of cell `(cx, cy)` with the smallest coordinates, metres.
+pub fn cell_corner(cx: i32, cy: i32) -> [f32; 2] {
+    [cx as f32 * CELL_M, cy as f32 * CELL_M]
+}
+
+/// The screen rectangle of the cells `x0..x1` by `y0..y1` (cell coordinates).
+fn cell_rect(frame: &Frame, x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
+    Rect::from_two_pos(
+        frame.to_screen(cell_corner(x0, y0)),
+        frame.to_screen(cell_corner(x1, y1)),
+    )
+}
+
+/// Paints the whole ground plane: background, cells, blind spots, cones and stories.
+pub fn paint(
+    painter: &egui::Painter,
+    frame: &Frame,
+    site: &SiteFile,
+    known: impl Fn(&camdeck_sitemap::ViewKey) -> bool,
+    stories: &Site,
+) {
+    let p = theme::palette();
+    painter.rect_filled(painter.clip_rect(), radius::MD, p.bg_panel);
+    paint_cells(painter, frame, &site.grid);
+    let tint = p.warning.gamma_multiply(BLIND_ALPHA);
+    for spot in &site.blind_spots {
+        for &(cx, cy) in &spot.spot.cells {
+            painter.rect_filled(cell_rect(frame, cx, cy, cx + 1, cy + 1), 0.0, tint);
+        }
+    }
+    for (view, pose) in &site.cameras {
+        if known(view) {
+            painter.add(cone(frame, pose));
+        }
+    }
+    paint_stories(painter, frame, site, stories);
+}
+
+fn paint_cells(painter: &egui::Painter, frame: &Frame, g: &PackedGrid) {
+    let p = theme::palette();
+    let (w, h) = (g.w as usize, g.h as usize);
+    let kind = |x: usize, y: usize| g.kinds.get(y * w + x).copied().unwrap_or(0);
+    for y in 0..h {
+        let mut x = 0;
+        while x < w {
+            let k = kind(x, y);
+            if k == 0 {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < w && kind(x, y) == k {
+                x += 1;
+            }
+            let fill = if k == 2 { p.border_strong } else { p.bg_card };
+            let (cx, cy) = (g.origin[0] + start as i32, g.origin[1] + y as i32);
+            let run = cell_rect(frame, cx, cy, g.origin[0] + x as i32, cy + 1);
+            painter.rect_filled(run, 0.0, fill);
+        }
+    }
+    if frame.px(CELL_M) >= MIN_OUTLINE_PX && w > 0 && h > 0 {
+        let stroke = Stroke::new(1.0, p.border.gamma_multiply(0.4));
+        let (x0, y0, x1, y1) = (
+            g.origin[0],
+            g.origin[1],
+            g.origin[0] + w as i32,
+            g.origin[1] + h as i32,
+        );
+        for x in x0..=x1 {
+            painter.line_segment(
+                [
+                    frame.to_screen(cell_corner(x, y0)),
+                    frame.to_screen(cell_corner(x, y1)),
+                ],
+                stroke,
+            );
+        }
+        for y in y0..=y1 {
+            painter.line_segment(
+                [
+                    frame.to_screen(cell_corner(x0, y)),
+                    frame.to_screen(cell_corner(x1, y)),
+                ],
+                stroke,
+            );
+        }
+    }
+}
+
+/// The wedge a camera sees: its apex, an arc at `reach_m`, translucent.
+fn cone(frame: &Frame, pose: &CameraPose) -> Shape {
+    let p = theme::palette();
+    let apex = pose.xy.value;
+    let reach = reach_m(pose);
+    let half = (pose.hfov_deg.value * 0.5).clamp(1.0, MAX_CONE_DEG * 0.5);
+    let mut pts = vec![frame.to_screen(apex)];
+    for i in 0..=CONE_STEPS {
+        let t = i as f32 / CONE_STEPS as f32;
+        let a = (pose.yaw_deg.value + (2.0 * t - 1.0) * half).to_radians();
+        pts.push(frame.to_screen([apex[0] + a.sin() * reach, apex[1] + a.cos() * reach]));
+    }
+    Shape::convex_polygon(
+        pts,
+        p.accent.gamma_multiply(CONE_ALPHA),
+        Stroke::new(1.0, p.accent.gamma_multiply(CONE_ALPHA * 2.0)),
+    )
+}
+
+/// The place of camera `key` on the map: its first view.
+pub fn position_of(site: &SiteFile, key: &CameraKey) -> Option<[f32; 2]> {
+    site.cameras
+        .iter()
+        .find(|(view, _)| view.camera == *key)
+        .map(|(_, pose)| pose.xy.value)
+}
+
+/// A ring at the camera a person left through and a line to where they are expected. Overdue is
+/// only a colour; nothing here raises a notification.
+fn paint_stories(painter: &egui::Painter, frame: &Frame, site: &SiteFile, stories: &Site) {
+    let p = theme::palette();
+    for story in &stories.stories {
+        let Some(from) = position_of(site, &story.from).map(|m| frame.to_screen(m)) else {
+            continue;
+        };
+        let colour = if text::card(story, stories).overdue {
+            p.warning
+        } else {
+            p.info
+        };
+        let stroke = Stroke::new(2.0, colour);
+        painter.circle_stroke(from, STORY_RING_PX, stroke);
+        let toward = story
+            .toward
+            .as_ref()
+            .and_then(|k| position_of(site, k))
+            .map(|m| frame.to_screen(m));
+        if let Some(to) = toward {
+            painter.line_segment([from, to], stroke);
+        }
+    }
+}
