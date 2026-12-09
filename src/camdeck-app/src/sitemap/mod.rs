@@ -24,15 +24,17 @@ mod analysis;
 mod edit;
 mod grid;
 mod layout;
+mod pairs;
 mod update;
 
 #[cfg(test)]
 mod tests;
 
-pub use analysis::CameraAnalysis;
+pub use analysis::{CameraAnalysis, Sighting};
 pub use edit::{clean_edit, distance_edit};
 pub use grid::{reach_m, regrid};
 pub use layout::build_site;
+pub use pairs::{MIN_INLIER_SHARE, inlier_share};
 pub(crate) use update::key_of;
 pub use update::{observe, observe_at, update};
 

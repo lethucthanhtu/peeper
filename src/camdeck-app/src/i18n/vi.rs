@@ -1763,6 +1763,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmReadOnly => {
             "Bản đồ này do bản Peeper mới hơn tạo. Bạn có thể xem, nhưng các thay đổi không được lưu."
         }
+        Key::SmUnlinked => {
+            "{n} chưa liên kết được với các camera khác nên tạm xếp thành hàng. Hãy đi bộ từ camera này sang camera kế tiếp, hoặc đặt khoảng cách để xếp đúng chỗ."
+        }
         Key::SmUnreadable => {
             "Không đọc được bản đồ đã lưu nên giữ nguyên tệp đó và không dựng bản đồ mới."
         }

@@ -791,10 +791,20 @@ Known gaps in this version:
   exist but the app never calls them, so a moved camera stays greyed until a rebuild or a
   restart. `pose_watch::sync_story` is not called either, so a moved pose does not
   pause the story engine.
-- Production `Evidence` is `NoEvidence`: no detector yet finds vertical lines or standing people in
-  stills. Analyse uses defaults (height 3 m, tilt 30 degrees, field of view 90 degrees). The app
-  does not call `camdeck_geo::solve::solve_poses` yet; `sitemap/layout.rs` puts camera 0 at the
-  origin and the other cameras in a row 6 m apart. All of these show as Rough.
+- Production `Evidence` is `ImageEvidence` (`composition/sitemap/`): `lines.rs` finds near-vertical
+  segments for `calib::tilt_roll_from_lines`, and `people.rs` runs the shipped `yolox_nano` model
+  (`detect::model`, CPU) on each still for foot and head points that feed
+  `calib::height_from_people`. A still with exactly one person also keeps a `Sighting`.
+  Without the model file the finders return nothing and Analyse uses defaults (height 3 m, tilt
+  30 degrees, field of view 90 degrees). `sitemap/pairs.rs` matches sightings by still number
+  across cameras (all cameras grab still `n` at the same time), projects the feet to the ground and
+  emits `PairEvidence::SharedPoints` when there are at least 3 pairs spread over at least 1 m. A
+  pair is kept only if a 2-camera `solve_poses` gives a shared-feature placement with at least half
+  of the points within 1 m (the same gate `map_eval` uses). `sitemap/layout.rs` feeds the result to
+  `camdeck_geo::solve::solve_poses`. A camera with no evidence chain back to camera 0 keeps the
+  fallback: camera 0 at the origin and the others in a row 6 m apart, with the `SmUnlinked` note.
+  Transit evidence is not available at build time because it needs `pose_watch::sync_story`. The
+  overall scale stays Rough.
 - The app reads and writes `site.json` only; `LearnedFile` is not stored yet.
 
 ---

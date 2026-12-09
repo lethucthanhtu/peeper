@@ -1423,10 +1423,16 @@ of the map has two tabs, **Areas** and **Site map**. Click **Site map** to switc
   off and the file is left as it is.
 - **Privacy:** The site map file stays on this PC. It holds camera poses, the grid and blind spot
   names. It holds no tracks, no appearance data and no per-crossing times.
-- **This version gives a rough estimate:** Peeper cannot yet find poles or standing people in the
-  still pictures. A camera without that evidence gets a default height of 3 m and a default
-  angle. Cameras with no link between them sit in a row, 6 m apart, until you drag them to the
-  right place. Read the map as a rough sketch and use the edit panel to correct it.
+- **How Build map decides:** In each still Peeper looks for upright lines (poles, door frames) to
+  work out the camera angle, and for standing people to work out the camera height. When the same
+  person shows up in the stills of two cameras at the same moment, in at least three stills and
+  across at least 1 m of ground, Peeper links the two cameras and places one next to the other.
+  A link that the numbers do not agree on is dropped. This needs the person detector model
+  (`yolox_nano.onnx`) to be installed.
+- **This version gives a rough estimate:** A camera without enough evidence gets a default height
+  of 3 m and a default angle. A camera with no link to the others sits in a row, 6 m apart, and the
+  panel says "not linked to the others yet, so placed in a row". Sizes stay **Rough** until you set
+  a known distance. Read the map as a rough sketch and use the edit panel to correct it.
 
 ### Sharper zoom
 

@@ -1,5 +1,6 @@
 //! Camera placement from the evidence, its error, and the blind spots of the resulting map.
 
+use camdeck_app::sitemap::{MIN_INLIER_SHARE, inlier_share};
 use camdeck_geo::grid::{BlindSpot as GridSpot, OccupancyGrid};
 use camdeck_geo::solve::{PairEvidence, Placement, solve_poses};
 use camdeck_geo::synth::{SEE_RANGE_M, Yard};
@@ -7,10 +8,6 @@ use camdeck_geo::{Method, PinholeCamera, Source};
 
 use crate::evidence::PointPairs;
 
-/// A shared point pair is an inlier when the placement maps it this close to its partner, metres.
-const INLIER_M: f32 = 1.0;
-/// Share of inliers an overlap needs to be believed; `solve_poses` has no such check of its own.
-const MIN_INLIER_SHARE: f32 = 0.5;
 /// A blind spot is found when an estimated one lies this close to the middle of the true gap.
 const BLIND_HIT_M: f32 = 4.0;
 /// Margin around the cameras the occupancy grid covers, metres.
@@ -42,26 +39,6 @@ pub fn overlaps(shared: &PointPairs) -> Overlaps {
         }
     }
     out
-}
-
-/// A point of camera b's frame in camera a's frame.
-fn to_a(p: &Placement, b: [f32; 2]) -> [f32; 2] {
-    let (s, c) = p.yaw.sin_cos();
-    [
-        c * b[0] + s * b[1] + p.position.value[0],
-        -s * b[0] + c * b[1] + p.position.value[1],
-    ]
-}
-
-fn inlier_share(pairs: &[([f32; 2], [f32; 2])], p: &Placement) -> f32 {
-    let inliers = pairs
-        .iter()
-        .filter(|(a, b)| {
-            let m = to_a(p, *b);
-            (m[0] - a[0]).hypot(m[1] - a[1]) <= INLIER_M
-        })
-        .count();
-    inliers as f32 / pairs.len().max(1) as f32
 }
 
 /// Places the cameras from the shared points of the pairs in `overlapping` and the transits.

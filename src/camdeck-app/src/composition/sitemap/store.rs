@@ -46,6 +46,12 @@ pub trait StillStore: Send + Sync {
     fn put(&self, cam: &CameraKey, index: u8, jpeg: &[u8]) -> io::Result<()>;
     /// The stills of `cam`, in the order they were taken.
     fn get(&self, cam: &CameraKey) -> Vec<Vec<u8>>;
+    /// The stills of `cam` with the number each was taken as, which is how two cameras' stills of
+    /// the same moment are lined up. A still that could not be grabbed leaves a gap in the numbers.
+    /// The default numbers `get` from 0, which is right when nothing was missed.
+    fn get_numbered(&self, cam: &CameraKey) -> Vec<(u8, Vec<u8>)> {
+        (0..).zip(self.get(cam)).collect()
+    }
     /// Deletes every still of every camera.
     fn clear(&self) -> io::Result<()>;
 }
@@ -138,6 +144,26 @@ impl StillStore for FsStillStore {
             .into_iter()
             .filter_map(|p| std::fs::read(p).ok())
             .collect()
+    }
+
+    fn get_numbered(&self, cam: &CameraKey) -> Vec<(u8, Vec<u8>)> {
+        let prefix = Self::prefix(cam);
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let mut found: Vec<(u8, Vec<u8>)> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let number = name
+                    .strip_prefix(&prefix)?
+                    .strip_prefix('-')?
+                    .strip_suffix(".jpg")?;
+                Some((number.parse().ok()?, std::fs::read(e.path()).ok()?))
+            })
+            .collect();
+        found.sort_by_key(|(n, _)| *n);
+        found
     }
 
     fn clear(&self) -> io::Result<()> {

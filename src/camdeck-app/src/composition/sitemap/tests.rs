@@ -72,6 +72,27 @@ impl StillSource for FakeSource {
     }
 }
 
+/// Evidence that finds nothing in any picture.
+struct NoFindings;
+
+impl Evidence for NoFindings {
+    fn find(&self, _jpeg: &[u8], _size: (u32, u32)) -> analyse::Findings {
+        analyse::Findings::default()
+    }
+}
+
+/// Evidence that sees one person in every still, always at the same foot point.
+struct OnePerson;
+
+impl Evidence for OnePerson {
+    fn find(&self, _jpeg: &[u8], _size: (u32, u32)) -> analyse::Findings {
+        analyse::Findings {
+            lines: Vec::new(),
+            people: vec![([30.0, 40.0], [30.0, 10.0])],
+        }
+    }
+}
+
 #[derive(Default)]
 struct FakeStills {
     files: Mutex<BTreeMap<(CameraKey, u8), Vec<u8>>>,
@@ -88,6 +109,13 @@ impl StillStore for FakeStills {
             .iter()
             .filter(|((c, _), _)| c == cam)
             .map(|(_, v)| v.clone())
+            .collect()
+    }
+    fn get_numbered(&self, cam: &CameraKey) -> Vec<(u8, Vec<u8>)> {
+        lock(&self.files)
+            .iter()
+            .filter(|((c, _), _)| c == cam)
+            .map(|((_, n), v)| (*n, v.clone()))
             .collect()
     }
     fn clear(&self) -> io::Result<()> {
@@ -146,7 +174,7 @@ fn runner_on(fakes: &Fakes, saves: Arc<Saves>) -> Runner {
         source: fakes.source.clone(),
         site: fakes.site.clone(),
         stills: fakes.stills.clone(),
-        evidence: Arc::new(NoEvidence),
+        evidence: Arc::new(NoFindings),
         generation: Generation::default(),
         second: Duration::ZERO,
         now: || 7,
@@ -220,7 +248,28 @@ async fn analyse_without_a_detector_gives_default_rough_values() {
     else {
         panic!("expected an analysis");
     };
-    assert_eq!(*a, CameraAnalysis::unmeasured(c));
+    let mut expected = CameraAnalysis::unmeasured(c);
+    expected.size = (64, 48);
+    assert_eq!(*a, expected);
+}
+
+#[tokio::test]
+async fn a_still_with_one_person_is_kept_as_a_sighting_under_its_number() {
+    let c = cam(0);
+    let (mut r, f) = runner(FakeSource::default(), FakeSite::default());
+    r.evidence = Arc::new(OnePerson);
+    // Still 1 is missing: it could not be grabbed.
+    f.stills.put(&c, 0, &day()).expect("put");
+    f.stills.put(&c, 2, &day()).expect("put");
+    let Some(SitemapMsg::Analysed {
+        analysis: Some(a), ..
+    }) = r.execute(SitemapEffect::Analyse(c)).await
+    else {
+        panic!("expected an analysis");
+    };
+    let numbers: Vec<u8> = a.lone.iter().map(|s| s.still).collect();
+    assert_eq!(numbers, vec![0, 2]);
+    assert_eq!(a.size, (64, 48));
 }
 
 #[tokio::test]
@@ -503,6 +552,13 @@ fn fs_stills_are_kept_in_order_and_cleared() {
         stills.get(&cam(0)),
         vec![b"first".to_vec(), b"second".to_vec()]
     );
+    assert_eq!(
+        stills.get_numbered(&cam(0)),
+        vec![(0, b"first".to_vec()), (1, b"second".to_vec())]
+    );
+    // A gap keeps the number of the still after it.
+    stills.put(&cam(2), 3, b"late").expect("put");
+    assert_eq!(stills.get_numbered(&cam(2)), vec![(3, b"late".to_vec())]);
     // No camera id on disk.
     let names: Vec<String> = std::fs::read_dir(dir.path().join("sitemap").join("stills"))
         .expect("dir")

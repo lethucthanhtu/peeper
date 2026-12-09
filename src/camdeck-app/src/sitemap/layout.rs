@@ -15,6 +15,7 @@ use super::analysis::CameraAnalysis;
 use super::default_estimate;
 use super::edit::{clean_edit, distance_edit, views_of};
 use super::grid::{draw, regrid};
+use super::pairs::pair_evidence;
 
 /// Spacing of cameras that no evidence links to camera 0, metres. They sit on a row beside it
 /// and are drawn Rough until a link is found or the owner sets a distance.
@@ -26,9 +27,9 @@ const SCALE_SIGMA: f32 = 0.5;
 
 /// The site map for `analyses`, or `None` when there is no camera to place.
 ///
-/// Cameras are ordered by key so a rebuild keeps the same bit per camera. Pair links are not
-/// available yet (see `composition::sitemap`), so `solve_poses` places camera 0 at the origin
-/// and the others go on a row beside it. `previous` carries the owner's edits and the names of
+/// Cameras are ordered by key so a rebuild keeps the same bit per camera. `solve_poses` places
+/// camera 0 at the origin and every camera the pictures link to it (see `pairs`). A camera with
+/// no chain of evidence goes on a row beside camera 0, drawn Rough. `previous` carries the owner's edits and the names of
 /// blind spots over; `confirmed` (an answer to the question card) is recorded as an owner edit.
 pub fn build_site(
     analyses: &[CameraAnalysis],
@@ -43,7 +44,7 @@ pub fn build_site(
     let origin = Origin {
         camera: sorted.first()?.cam.clone(),
     };
-    let placements = solve_poses(sorted.len(), &[]);
+    let placements = solve_poses(sorted.len(), &pair_evidence(&sorted));
     let cameras: BTreeMap<ViewKey, CameraPose> = sorted
         .iter()
         .zip(placements)

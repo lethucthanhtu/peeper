@@ -25,13 +25,15 @@ use crate::sitemap::{self, SitemapEffect, SitemapMsg, build_site};
 use crate::state::{AppState, Msg};
 
 mod analyse;
+mod lines;
 mod night;
+mod people;
 mod store;
 
 #[cfg(test)]
 mod tests;
 
-pub use analyse::{Evidence, NoEvidence, analyse};
+pub use analyse::{Evidence, ImageEvidence, analyse};
 pub use store::{FsSiteStore, FsStillStore, SiteStore, StillStore};
 
 /// Takes one still of a camera.
@@ -129,7 +131,7 @@ impl Runner {
             saves,
             site: Arc::new(FsSiteStore::new(data_root)),
             stills: Arc::new(FsStillStore::new(data_root)),
-            evidence: Arc::new(NoEvidence),
+            evidence: Arc::new(ImageEvidence::default()),
             generation: shared_generation(),
             second: Duration::from_secs(1),
             now: unix_now,
@@ -237,10 +239,11 @@ impl Runner {
             Arc::clone(&self.evidence),
             cam.clone(),
         );
-        let analysis =
-            blocking(move || analyse(&key, &stills.get(&key), evidence.as_ref()).map(Box::new))
-                .await
-                .flatten();
+        let analysis = blocking(move || {
+            analyse(&key, &stills.get_numbered(&key), evidence.as_ref()).map(Box::new)
+        })
+        .await
+        .flatten();
         Some(SitemapMsg::Analysed { cam, analysis })
     }
 }

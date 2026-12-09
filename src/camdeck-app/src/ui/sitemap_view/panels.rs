@@ -144,6 +144,13 @@ fn confidence(ui: &mut egui::Ui, cx: &Ctx, msgs: &mut Vec<Msg>) {
             .font(theme::font_semibold(theme::text::BODY)),
     );
     note(ui, &words::scale_line(&cx.site.scale));
+    let unlinked: Vec<String> = words::unlinked(cx.site)
+        .into_iter()
+        .map(|k| cx.name(k))
+        .collect();
+    if !unlinked.is_empty() {
+        note(ui, &words::unlinked_line(&unlinked));
+    }
     let read_only = cx.state.sitemap.read_only;
     if read_only {
         note(ui, i18n::t(Key::SmReadOnly));

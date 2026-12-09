@@ -407,6 +407,24 @@ fn live_stories_show_on_the_map_as_cards() {
 }
 
 #[test]
+fn a_camera_placed_without_evidence_is_named_as_not_linked() {
+    let rig = rig(state_with_map(2), empty_site());
+    // Camera 0 is the origin; camera 1 ("Yard") has no evidence tying it to it.
+    rig.harness
+        .get_by_label_contains("Yard not linked to the others yet");
+}
+
+#[test]
+fn a_single_camera_is_not_called_unlinked() {
+    let rig = rig(state_with_map(1), empty_site());
+    assert!(
+        rig.harness
+            .query_by_label_contains("not linked to the others")
+            .is_none()
+    );
+}
+
+#[test]
 fn read_only_map_says_changes_are_not_saved() {
     let mut state = state_with_map(2);
     state.sitemap.read_only = true;

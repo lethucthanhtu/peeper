@@ -1787,6 +1787,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmReadOnly => {
             "This map was made by a newer Peeper. You can look at it, but changes are not saved."
         }
+        Key::SmUnlinked => {
+            "{n} not linked to the others yet, so placed in a row. Place it by walking from one camera to the next, or set a distance."
+        }
         Key::SmUnreadable => {
             "The saved site map could not be read, so it is left as it is and no new map is built."
         }

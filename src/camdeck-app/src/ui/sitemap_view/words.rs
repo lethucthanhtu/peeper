@@ -4,7 +4,7 @@
 use camdeck_geo::{ConfidenceLabel, Estimate, Source};
 use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::build::Question;
-use camdeck_sitemap::model::BlindSpotEntry;
+use camdeck_sitemap::model::{BlindSpotEntry, SiteFile};
 
 use crate::i18n::{self, Key};
 use crate::ui::story_card::text::fill;
@@ -72,6 +72,26 @@ pub fn scale_line(scale: &Estimate<f32>) -> String {
 /// "Confidence: Rough" for the whole map.
 pub fn confidence_line(scale: &Estimate<f32>) -> String {
     fill(Key::SmConfidence, &[("word", word(scale.label()))])
+}
+
+/// The cameras the build could not link to the others: placed in a row, not measured. The
+/// origin camera is a default by design and the owner's own placement counts as measured.
+pub fn unlinked(site: &SiteFile) -> Vec<&CameraKey> {
+    let mut names: Vec<&CameraKey> = site
+        .cameras
+        .iter()
+        .filter(|(view, pose)| {
+            pose.xy.source == Source::Default && view.camera != site.origin.camera
+        })
+        .map(|(view, _)| &view.camera)
+        .collect();
+    names.dedup();
+    names
+}
+
+/// "Gate, Yard not linked to the others yet, so placed in a row. ..." for the cameras `names`.
+pub fn unlinked_line(names: &[String]) -> String {
+    fill(Key::SmUnlinked, &[("n", &names.join(", "))])
 }
 
 /// The label of a camera on the map; a camera whose pose no longer applies says so.
