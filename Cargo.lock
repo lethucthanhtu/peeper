@@ -1017,6 +1017,9 @@ dependencies = [
 [[package]]
 name = "camdeck-geo"
 version = "0.5.35"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "camdeck-lan"
@@ -1100,6 +1103,7 @@ dependencies = [
 name = "camdeck-sitemap"
 version = "0.5.35"
 dependencies = [
+ "camdeck-geo",
  "serde",
  "serde_json",
  "static_assertions",
