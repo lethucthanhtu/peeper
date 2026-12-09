@@ -1,15 +1,17 @@
 //! Windows notification-area (system tray) icon and background close/startup logic.
 //!
 //! Pure decisions ([`decide_close`], [`command_from_menu_id`], [`mouse_action`],
-//! [`dispatch_command`], [`MenuLabels`]) live at module level without `unsafe`. The thin Win32
-//! `Shell_NotifyIconW` / `TrackPopupMenu` glue sits in [`win`] on its own message-loop thread
-//! (`camdeck-tray`), so a popup menu never stalls the egui UI thread or the single-instance
-//! activation window.
+//! [`plan_command`], [`MenuLabels`], [`menu_entries`]) live at module level without `unsafe`.
+//! The thin Win32 `Shell_NotifyIconW` / `TrackPopupMenu` glue sits in [`win`] on its own
+//! message-loop thread (`camdeck-tray`), so a popup menu never stalls the egui UI thread or the
+//! single-instance activation window.
 
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
+use camdeck_core::ids::DeviceId;
 use camdeck_core::sync::lock;
+use camdeck_media::session::StateKind;
 
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
@@ -18,6 +20,10 @@ use crate::state::{AppState, Msg};
 pub const MENU_OPEN: u16 = 1001;
 pub const MENU_TOGGLE_ALERTS: u16 = 1002;
 pub const MENU_QUIT: u16 = 1003;
+pub const MENU_SNAPSHOT_ALL: u16 = 1004;
+pub const MENU_OPEN_SETTINGS: u16 = 1005;
+/// The greyed status line. It never reports a command.
+pub const MENU_STATUS: u16 = 1006;
 
 /// Mouse message constants decoded from the tray callback's `lparam` low word.
 pub const MSG_LBUTTONDBLCLK: u32 = 0x0203;
@@ -76,8 +82,12 @@ pub fn secondary_should_activate(minimized_arg: bool) -> bool {
 pub enum TrayCommand {
     /// Double-click on the tray icon or "Open Peeper" menu item.
     Open,
-    /// "Pause all alerts" / "Resume all alerts" menu item.
+    /// "Alerts: On" / "Alerts: Off" menu item.
     ToggleAlerts,
+    /// "Snapshot all cameras" menu item.
+    SnapshotAll,
+    /// "Open settings" menu item.
+    OpenSettings,
     /// "Quit" menu item.
     Quit,
 }
@@ -87,6 +97,8 @@ pub fn command_from_menu_id(id: u16) -> Option<TrayCommand> {
     match id {
         MENU_OPEN => Some(TrayCommand::Open),
         MENU_TOGGLE_ALERTS => Some(TrayCommand::ToggleAlerts),
+        MENU_SNAPSHOT_ALL => Some(TrayCommand::SnapshotAll),
+        MENU_OPEN_SETTINGS => Some(TrayCommand::OpenSettings),
         MENU_QUIT => Some(TrayCommand::Quit),
         _ => None,
     }
@@ -115,47 +127,138 @@ pub fn mouse_action(msg: u32) -> TrayMouseAction {
 /// Labels rendered in the tray context menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuLabels {
+    /// The greyed status line ("3 cameras, 2 live"). `None` leaves it out.
+    pub status: Option<String>,
     pub open: String,
+    /// "Alerts: On" or "Alerts: Off": the state the alerts are in now.
     pub toggle_alerts: String,
+    pub snapshot_all: String,
+    pub open_settings: String,
     pub quit: String,
+    /// "Snapshot all cameras" can run: at least one camera is live.
+    pub can_snapshot: bool,
 }
 
 impl MenuLabels {
-    /// Builds menu labels in the active UI language for the current alert switch state.
+    /// Builds menu labels in the active UI language for the current alert switch state, without
+    /// a status line. Use [`MenuLabels::for_state`] when the application state is at hand.
     pub fn current(alerts_enabled: bool) -> Self {
         Self {
+            status: None,
             open: i18n::t(Key::TrayOpen).to_owned(),
             toggle_alerts: i18n::t(if alerts_enabled {
-                Key::TrayPauseAlerts
+                Key::TrayAlertsOn
             } else {
-                Key::TrayResumeAlerts
+                Key::TrayAlertsOff
             })
             .to_owned(),
+            snapshot_all: i18n::t(Key::TraySnapshotAll).to_owned(),
+            open_settings: i18n::t(Key::TrayOpenSettings).to_owned(),
             quit: i18n::t(Key::TrayQuit).to_owned(),
+            can_snapshot: true,
+        }
+    }
+
+    /// Builds the menu labels for the application as it is now: the status line counts the
+    /// cameras and the live ones, and "Snapshot all" is greyed out when none is live.
+    pub fn for_state(state: &AppState) -> Self {
+        let live = live_cameras(state).len();
+        Self {
+            status: Some(i18n::tray_status(state.cameras.len(), live)),
+            can_snapshot: live > 0,
+            ..Self::current(state.settings.notifications.enabled)
         }
     }
 }
 
-/// Outcome of dispatching a [`TrayCommand`] in pure logic.
-#[derive(Debug)]
-pub enum TrayOutcome {
-    /// Dispatch a normal app reducer message.
-    AppMsg(Box<Msg>),
-    /// Quit Peeper unconditionally (bypasses close-to-tray).
-    Quit,
+/// The cameras whose picture is live now, in list order.
+fn live_cameras(state: &AppState) -> Vec<DeviceId> {
+    state
+        .cameras
+        .iter()
+        .filter(|c| {
+            state
+                .tiles
+                .get(&c.id)
+                .is_some_and(|v| v.state == StateKind::Live)
+        })
+        .map(|c| c.id.clone())
+        .collect()
 }
 
-/// Pure dispatch for a [`TrayCommand`] given the current [`AppState`].
-pub fn dispatch_command(state: &AppState, cmd: TrayCommand) -> TrayOutcome {
-    match cmd {
-        TrayCommand::Open => TrayOutcome::AppMsg(Box::new(Msg::ShellActivate)),
+/// One line of the tray context menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuEntry {
+    /// A text item. A greyed one cannot be chosen. The default one is drawn bold and is what a
+    /// double-click does.
+    Item {
+        id: u16,
+        label: String,
+        enabled: bool,
+        default: bool,
+    },
+    Separator,
+}
+
+/// The menu to show, top to bottom: the status line, then the actions, then Quit. Pure, so the
+/// layout is tested without a Win32 menu.
+pub fn menu_entries(labels: &MenuLabels) -> Vec<MenuEntry> {
+    let item = |id: u16, label: &str, enabled: bool, default: bool| MenuEntry::Item {
+        id,
+        label: label.to_owned(),
+        enabled,
+        default,
+    };
+    let mut entries = Vec::new();
+    if let Some(status) = &labels.status {
+        entries.push(item(MENU_STATUS, status, false, false));
+        entries.push(MenuEntry::Separator);
+    }
+    entries.push(item(MENU_OPEN, &labels.open, true, true));
+    entries.push(item(
+        MENU_SNAPSHOT_ALL,
+        &labels.snapshot_all,
+        labels.can_snapshot,
+        false,
+    ));
+    entries.push(item(MENU_OPEN_SETTINGS, &labels.open_settings, true, false));
+    entries.push(item(MENU_TOGGLE_ALERTS, &labels.toggle_alerts, true, false));
+    entries.push(MenuEntry::Separator);
+    entries.push(item(MENU_QUIT, &labels.quit, true, false));
+    entries
+}
+
+/// What the app does with one [`TrayCommand`].
+#[derive(Debug, Default)]
+pub struct TrayPlan {
+    /// Messages for the reducer, in order.
+    pub msgs: Vec<Msg>,
+    /// Quit Peeper unconditionally (bypasses close-to-tray).
+    pub quit: bool,
+}
+
+/// Pure plan for a [`TrayCommand`] given the current [`AppState`].
+///
+/// "Open settings" first brings the window back (it may be hidden in the tray) and then opens the
+/// page. "Snapshot all" takes one snapshot per live camera.
+pub fn plan_command(state: &AppState, cmd: TrayCommand) -> TrayPlan {
+    let msgs = match cmd {
+        TrayCommand::Open => vec![Msg::ShellActivate],
         TrayCommand::ToggleAlerts => {
             let mut cfg = state.settings.notifications.clone();
             cfg.enabled = !cfg.enabled;
-            TrayOutcome::AppMsg(Box::new(Msg::SetNotificationConfig(cfg)))
+            vec![Msg::SetNotificationConfig(cfg)]
         }
-        TrayCommand::Quit => TrayOutcome::Quit,
-    }
+        TrayCommand::SnapshotAll => live_cameras(state).into_iter().map(Msg::Snapshot).collect(),
+        TrayCommand::OpenSettings => vec![Msg::ShellActivate, Msg::OpenSettings],
+        TrayCommand::Quit => {
+            return TrayPlan {
+                msgs: Vec::new(),
+                quit: true,
+            };
+        }
+    };
+    TrayPlan { msgs, quit: false }
 }
 
 /// Live handle to the Windows notification-area icon.
@@ -217,20 +320,20 @@ mod win {
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
         DispatchMessageW, GWL_STYLE, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongW,
-        HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW, LoadImageW, MF_SEPARATOR,
-        MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-        SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, SetMenuDefaultItem, SetWindowLongW,
-        TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
-        UnregisterClassW, WM_APP, WM_CLOSE, WM_DESTROY, WM_NULL, WNDCLASSW, WS_EX_TOOLWINDOW,
-        WS_MINIMIZE, WS_OVERLAPPED,
+        HICON, HMENU, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
+        MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+        RegisterWindowMessageW, SM_CXSMICON, SM_CYSMICON, SetForegroundWindow, SetMenuDefaultItem,
+        SetWindowLongW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+        TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE, WM_DESTROY, WM_NULL, WNDCLASSW,
+        WS_EX_TOOLWINDOW, WS_MINIMIZE, WS_OVERLAPPED,
     };
     use windows::core::PCWSTR;
 
     use camdeck_core::sync::lock;
 
     use super::{
-        MENU_OPEN, MENU_QUIT, MENU_TOGGLE_ALERTS, MenuLabels, TrayCommand, TrayMouseAction,
-        command_from_menu_id, mouse_action,
+        MenuEntry, MenuLabels, TrayCommand, TrayMouseAction, command_from_menu_id, menu_entries,
+        mouse_action,
     };
     use crate::brand::APP_NAME;
 
@@ -428,6 +531,42 @@ mod win {
         });
     }
 
+    /// Adds one [`MenuEntry`] to the popup menu.
+    fn append_entry(hmenu: HMENU, entry: &MenuEntry) {
+        match entry {
+            MenuEntry::Separator => {
+                // SAFETY: `hmenu` is a valid menu handle; a separator takes no text.
+                let _ = unsafe { AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null()) };
+            }
+            MenuEntry::Item {
+                id,
+                label,
+                enabled,
+                default,
+            } => {
+                let text = wide_null(label);
+                let flags = if *enabled {
+                    MF_STRING
+                } else {
+                    MF_STRING | MF_GRAYED
+                };
+                // SAFETY: `hmenu` is a valid menu handle and `text` is NUL-terminated UTF-16 that
+                // outlives the call (the menu copies it).
+                unsafe {
+                    let _ = AppendMenuW(
+                        hmenu,
+                        flags,
+                        usize::from(*id),
+                        PCWSTR::from_raw(text.as_ptr()),
+                    );
+                    if *default {
+                        let _ = SetMenuDefaultItem(hmenu, u32::from(*id), 0);
+                    }
+                }
+            }
+        }
+    }
+
     fn show_context_menu(hwnd: HWND) {
         let labels = STATE.with(|cell| cell.borrow().as_ref().map(|st| lock(&st.labels).clone()));
         let Some(labels) = labels else {
@@ -439,32 +578,8 @@ mod win {
             return;
         };
 
-        let open_w = wide_null(&labels.open);
-        let alerts_w = wide_null(&labels.toggle_alerts);
-        let quit_w = wide_null(&labels.quit);
-
-        // SAFETY: `hmenu` is a valid menu handle and every label buffer is NUL-terminated UTF-16.
-        unsafe {
-            let _ = AppendMenuW(
-                hmenu,
-                MF_STRING,
-                MENU_OPEN as usize,
-                PCWSTR::from_raw(open_w.as_ptr()),
-            );
-            let _ = SetMenuDefaultItem(hmenu, u32::from(MENU_OPEN), 0);
-            let _ = AppendMenuW(
-                hmenu,
-                MF_STRING,
-                MENU_TOGGLE_ALERTS as usize,
-                PCWSTR::from_raw(alerts_w.as_ptr()),
-            );
-            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(
-                hmenu,
-                MF_STRING,
-                MENU_QUIT as usize,
-                PCWSTR::from_raw(quit_w.as_ptr()),
-            );
+        for entry in menu_entries(&labels) {
+            append_entry(hmenu, &entry);
         }
 
         let mut pt = POINT::default();
@@ -664,8 +779,36 @@ mod tests {
     use camdeck_config::model::{Config, Layout};
     use camdeck_config::paths::DataDir;
 
+    use camdeck_core::caps::StreamId;
+    use camdeck_media::path::TileView;
+    use camdeck_media::session::StateKind::{Live, Opening, Reconnecting};
+
     use super::*;
     use crate::i18n::{self, Lang};
+    use crate::ui::shell::tests::state_with;
+
+    /// A state with one camera per entry, each with a tile in that state. Returns the camera ids.
+    fn state_with_cameras(kinds: &[StateKind]) -> (AppState, Vec<DeviceId>) {
+        let ids: Vec<DeviceId> = (0..kinds.len())
+            .map(|i| DeviceId::lan(&format!("cam-{i}")))
+            .collect();
+        let cams: Vec<(&DeviceId, &str)> = ids.iter().map(|id| (id, "Camera")).collect();
+        let mut st = state_with(&cams, false);
+        for (id, kind) in ids.iter().zip(kinds) {
+            st.tiles.insert(
+                id.clone(),
+                TileView {
+                    state: *kind,
+                    path: None,
+                    decoder: None,
+                    hint: None,
+                    stream: StreamId::Main,
+                    retry: None,
+                },
+            );
+        }
+        (st, ids)
+    }
 
     fn test_state(alerts_enabled: bool) -> AppState {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
@@ -717,9 +860,22 @@ mod tests {
             command_from_menu_id(MENU_TOGGLE_ALERTS),
             Some(TrayCommand::ToggleAlerts)
         );
+        assert_eq!(
+            command_from_menu_id(MENU_SNAPSHOT_ALL),
+            Some(TrayCommand::SnapshotAll)
+        );
+        assert_eq!(
+            command_from_menu_id(MENU_OPEN_SETTINGS),
+            Some(TrayCommand::OpenSettings)
+        );
         assert_eq!(command_from_menu_id(MENU_QUIT), Some(TrayCommand::Quit));
         assert_eq!(command_from_menu_id(0), None);
         assert_eq!(command_from_menu_id(9999), None);
+        assert_eq!(
+            command_from_menu_id(MENU_STATUS),
+            None,
+            "the status line is not a command"
+        );
     }
 
     #[test]
@@ -732,35 +888,156 @@ mod tests {
     }
 
     #[test]
-    fn tray_command_dispatch_maps_open_toggle_alerts_and_quit() {
+    fn tray_command_plan_maps_open_toggle_alerts_and_quit() {
         let st_on = test_state(true);
-        assert!(matches!(
-            dispatch_command(&st_on, TrayCommand::Open),
-            TrayOutcome::AppMsg(msg) if matches!(*msg, Msg::ShellActivate)
-        ));
-        match dispatch_command(&st_on, TrayCommand::ToggleAlerts) {
-            TrayOutcome::AppMsg(msg) => match *msg {
-                Msg::SetNotificationConfig(cfg) => {
-                    assert!(!cfg.enabled, "toggles enabled from true to false");
-                }
-                other => panic!("unexpected msg: {other:?}"),
-            },
-            other => panic!("unexpected outcome: {other:?}"),
-        }
-        assert!(matches!(
-            dispatch_command(&st_on, TrayCommand::Quit),
-            TrayOutcome::Quit
-        ));
+        let plan = plan_command(&st_on, TrayCommand::Open);
+        assert!(matches!(plan.msgs.as_slice(), [Msg::ShellActivate]));
+        assert!(!plan.quit);
 
-        let st_off = test_state(false);
-        match dispatch_command(&st_off, TrayCommand::ToggleAlerts) {
-            TrayOutcome::AppMsg(msg) => match *msg {
-                Msg::SetNotificationConfig(cfg) => {
-                    assert!(cfg.enabled, "toggles enabled from false to true");
-                }
+        let plan = plan_command(&st_on, TrayCommand::ToggleAlerts);
+        match plan.msgs.as_slice() {
+            [Msg::SetNotificationConfig(cfg)] => {
+                assert!(!cfg.enabled, "toggles enabled from true to false");
+            }
+            other => panic!("unexpected msgs: {other:?}"),
+        }
+
+        let plan = plan_command(&st_on, TrayCommand::Quit);
+        assert!(plan.quit && plan.msgs.is_empty());
+
+        match plan_command(&test_state(false), TrayCommand::ToggleAlerts)
+            .msgs
+            .as_slice()
+        {
+            [Msg::SetNotificationConfig(cfg)] => {
+                assert!(cfg.enabled, "toggles enabled from false to true");
+            }
+            other => panic!("unexpected msgs: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn open_settings_brings_the_window_back_before_opening_the_page() {
+        let plan = plan_command(&test_state(true), TrayCommand::OpenSettings);
+        assert!(
+            matches!(
+                plan.msgs.as_slice(),
+                [Msg::ShellActivate, Msg::OpenSettings]
+            ),
+            "{:?}",
+            plan.msgs
+        );
+    }
+
+    #[test]
+    fn snapshot_all_takes_one_snapshot_per_live_camera_and_skips_the_rest() {
+        let (st, live) = state_with_cameras(&[Live, Opening, Live, Reconnecting]);
+        let plan = plan_command(&st, TrayCommand::SnapshotAll);
+        let got: Vec<&DeviceId> = plan
+            .msgs
+            .iter()
+            .map(|m| match m {
+                Msg::Snapshot(id) => id,
                 other => panic!("unexpected msg: {other:?}"),
-            },
-            other => panic!("unexpected outcome: {other:?}"),
+            })
+            .collect();
+        assert_eq!(got, [&live[0], &live[2]]);
+        assert!(!plan.quit);
+
+        let (st, _) = state_with_cameras(&[Opening]);
+        assert!(plan_command(&st, TrayCommand::SnapshotAll).msgs.is_empty());
+    }
+
+    // ---- the menu model ----
+
+    fn items(entries: &[MenuEntry]) -> Vec<(u16, &str, bool, bool)> {
+        entries
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Item {
+                    id,
+                    label,
+                    enabled,
+                    default,
+                } => Some((*id, label.as_str(), *enabled, *default)),
+                MenuEntry::Separator => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_starts_with_a_greyed_status_line_then_the_actions_then_quit() {
+        i18n::set_lang(Lang::En);
+        let (st, _) = state_with_cameras(&[Live, Opening, Live]);
+        let entries = menu_entries(&MenuLabels::for_state(&st));
+        assert_eq!(
+            items(&entries),
+            [
+                (MENU_STATUS, "3 cameras, 2 live", false, false),
+                (MENU_OPEN, "Open Peeper", true, true),
+                (MENU_SNAPSHOT_ALL, "Snapshot all cameras", true, false),
+                (MENU_OPEN_SETTINGS, "Open settings", true, false),
+                (MENU_TOGGLE_ALERTS, "Alerts: On", true, false),
+                (MENU_QUIT, "Quit", true, false),
+            ]
+        );
+        assert_eq!(entries[1], MenuEntry::Separator, "a line under the status");
+        assert_eq!(
+            entries[entries.len() - 2],
+            MenuEntry::Separator,
+            "a line above Quit"
+        );
+    }
+
+    #[test]
+    fn snapshot_all_is_greyed_out_when_no_camera_is_live() {
+        i18n::set_lang(Lang::En);
+        let (st, _) = state_with_cameras(&[Opening]);
+        let labels = MenuLabels::for_state(&st);
+        assert_eq!(labels.status.as_deref(), Some("1 camera, 0 live"));
+        let entries = menu_entries(&labels);
+        let snap = items(&entries)
+            .into_iter()
+            .find(|i| i.0 == MENU_SNAPSHOT_ALL)
+            .expect("the item is still listed");
+        assert!(!snap.2, "greyed out, not hidden");
+
+        let none = MenuLabels::for_state(&test_state(true));
+        assert_eq!(none.status.as_deref(), Some("No cameras"));
+        assert!(!none.can_snapshot);
+    }
+
+    #[test]
+    fn a_menu_without_a_status_has_no_status_line() {
+        let entries = menu_entries(&MenuLabels::current(true));
+        assert!(items(&entries).iter().all(|i| i.0 != MENU_STATUS));
+        assert_eq!(
+            entries
+                .first()
+                .map(|e| matches!(e, MenuEntry::Item { id, .. } if *id == MENU_OPEN)),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn only_the_open_item_is_the_default_and_every_item_has_its_own_id() {
+        let entries = menu_entries(&MenuLabels::for_state(&test_state(true)));
+        let list = items(&entries);
+        let defaults: Vec<u16> = list.iter().filter(|i| i.3).map(|i| i.0).collect();
+        assert_eq!(defaults, [MENU_OPEN]);
+        let mut ids: Vec<u16> = list.iter().map(|i| i.0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), list.len());
+        for (id, _, enabled, _) in list {
+            assert_eq!(
+                command_from_menu_id(id).is_some(),
+                id != MENU_STATUS,
+                "{id}"
+            );
+            if id == MENU_STATUS {
+                assert!(!enabled);
+            }
         }
     }
 
@@ -769,11 +1046,11 @@ mod tests {
         i18n::set_lang(Lang::En);
         let en_on = MenuLabels::current(true);
         assert_eq!(en_on.open, "Open Peeper");
-        assert_eq!(en_on.toggle_alerts, "Pause all alerts");
+        assert_eq!(en_on.toggle_alerts, "Alerts: On");
         assert_eq!(en_on.quit, "Quit");
 
         let en_off = MenuLabels::current(false);
-        assert_eq!(en_off.toggle_alerts, "Resume all alerts");
+        assert_eq!(en_off.toggle_alerts, "Alerts: Off");
 
         i18n::set_lang(Lang::Vi);
         let vi_on = MenuLabels::current(true);
@@ -781,5 +1058,7 @@ mod tests {
         assert_ne!(vi_on.toggle_alerts, en_on.toggle_alerts);
         let vi_off = MenuLabels::current(false);
         assert_ne!(vi_on.toggle_alerts, vi_off.toggle_alerts);
+        assert_ne!(vi_on.snapshot_all, en_on.snapshot_all);
+        i18n::set_lang(Lang::En);
     }
 }

@@ -11,6 +11,8 @@ use super::{ActionId, Chord};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keymap {
     chords: BTreeMap<ActionId, Vec<Chord>>,
+    /// The "single-key shortcuts" switch is off, see [`super::single_key`].
+    single_keys_off: bool,
 }
 
 impl Default for Keymap {
@@ -20,6 +22,7 @@ impl Default for Keymap {
                 .into_iter()
                 .map(|a| (a, a.defaults().to_vec()))
                 .collect(),
+            single_keys_off: false,
         }
     }
 }
@@ -48,7 +51,10 @@ impl Keymap {
 
     /// The keymap, and for each chord a later action lost the pair (loser, keeper).
     fn build(saved: &ShortcutsConfig) -> (Keymap, Vec<(ActionId, ActionId)>) {
-        let mut map = Keymap::default();
+        let mut map = Keymap {
+            single_keys_off: saved.single_keys_off,
+            ..Keymap::default()
+        };
         for (id, texts) in &saved.bindings {
             if let Some(a) = ActionId::from_id(id) {
                 let mut list: Vec<Chord> = Vec::new();
@@ -79,10 +85,11 @@ impl Keymap {
 
     /// Only the actions whose chords differ from the defaults; an empty list means unbound.
     /// The pinned bar buttons share the `[shortcuts]` section but are not part of the keymap,
-    /// so they are carried over from `saved` as they are.
+    /// so they are carried over from `saved` as they are. The single-key switch is the map's own.
     pub fn to_config(&self, saved: &ShortcutsConfig) -> ShortcutsConfig {
         ShortcutsConfig {
             pinned: saved.pinned.clone(),
+            single_keys_off: self.single_keys_off,
             bindings: ActionId::ALL
                 .into_iter()
                 .filter(|a| !self.is_default(*a))
@@ -92,6 +99,16 @@ impl Keymap {
                 })
                 .collect(),
         }
+    }
+
+    /// Whether the user switched the single-key shortcuts off ([`super::single_key`]).
+    pub fn single_keys_off(&self) -> bool {
+        self.single_keys_off
+    }
+
+    /// Switches the single-key shortcuts off or on again. The bindings stay as they are.
+    pub fn set_single_keys_off(&mut self, off: bool) {
+        self.single_keys_off = off;
     }
 
     pub fn chords(&self, a: ActionId) -> &[Chord] {
@@ -132,6 +149,9 @@ impl Keymap {
     /// bound to Snapshot does not.
     pub fn is_held(&self, a: ActionId, m: Modifiers, key_down: impl Fn(Key) -> bool) -> bool {
         self.chords(a).iter().any(|c| {
+            if !super::single_key::fires(*c, a, false, self.single_keys_off) {
+                return false;
+            }
             let held = Chord::from_event(c.key, m);
             key_down(c.key)
                 && (!c.ctrl || held.ctrl)
@@ -158,7 +178,10 @@ impl Keymap {
     }
 
     pub fn reset_all(&mut self) {
-        *self = Keymap::default();
+        *self = Keymap {
+            single_keys_off: self.single_keys_off,
+            ..Keymap::default()
+        };
     }
 }
 
@@ -168,11 +191,11 @@ mod tests {
 
     fn saved(pairs: &[(&str, &[&str])]) -> ShortcutsConfig {
         ShortcutsConfig {
-            pinned: None,
             bindings: pairs
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect()))
                 .collect(),
+            ..ShortcutsConfig::default()
         }
     }
 
@@ -275,6 +298,17 @@ mod tests {
         let cfg = map.to_config(&saved);
         assert_eq!(cfg.pinned, saved.pinned);
         assert_eq!(cfg.bindings["camera.snapshot"], vec!["Ctrl+S".to_string()]);
+    }
+
+    #[test]
+    fn a_rebound_shortcut_keeps_the_single_key_switch() {
+        let saved = ShortcutsConfig {
+            single_keys_off: true,
+            ..ShortcutsConfig::default()
+        };
+        let mut map = Keymap::from_config(&saved);
+        map.bind(ActionId::Snapshot, Chord::ctrl(Key::S));
+        assert!(map.to_config(&saved).single_keys_off);
     }
 
     #[test]

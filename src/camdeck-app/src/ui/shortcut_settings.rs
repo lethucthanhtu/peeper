@@ -232,6 +232,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut ShortcutPanel) -> V
     }
 
     muted(ui, i18n::t(Key::ShortcutsIntro), p.text_muted);
+    single_keys_switch(ui, &mut map);
 
     for cat in Category::ALL {
         ui.add_space(space::MD);
@@ -264,6 +265,22 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut ShortcutPanel) -> V
     } else {
         Vec::new()
     }
+}
+
+/// The switch for the single-key shortcuts (owner D8). On by default. It sits above the lists so
+/// the one control that silences many rows is found first.
+fn single_keys_switch(ui: &mut egui::Ui, map: &mut Keymap) {
+    ui.add_space(space::MD);
+    let mut on = !map.single_keys_off();
+    theme::settings_group(ui, |ui| {
+        theme::toggle_row(
+            ui,
+            i18n::t(Key::ShortcutSingleKeys),
+            Some(i18n::t(Key::ShortcutSingleKeysHint)),
+            &mut on,
+        );
+    });
+    map.set_single_keys_off(!on);
 }
 
 /// The reset-all button, or its inline question with Confirm and Cancel.
@@ -555,7 +572,7 @@ pub(crate) fn spoken(c: Chord) -> String {
 }
 
 /// The keys of an action for a screen reader: "S, Control plus S" or "Not set".
-fn keys_text(chords: &[Chord]) -> String {
+pub(crate) fn keys_text(chords: &[Chord]) -> String {
     if chords.is_empty() {
         i18n::t(Key::ShortcutUnbound).to_owned()
     } else {
@@ -719,6 +736,96 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(checked);
+    }
+
+    /// One frame of the shortcut page; returns what it asked for and the accessibility tree.
+    fn page_frame(
+        ctx: &egui::Context,
+        state: &AppState,
+        panel: &mut ShortcutPanel,
+        time: f64,
+        events: Vec<Event>,
+    ) -> (Vec<Msg>, egui::FullOutput) {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(700.0, 900.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let mut msgs = Vec::new();
+        let mut out = ctx.run_ui(raw, |ui| msgs = show(ui, state, panel));
+        out.textures_delta.clear();
+        (msgs, out)
+    }
+
+    #[test]
+    fn the_single_key_switch_is_named_and_turns_the_shortcuts_off_and_on() {
+        i18n::set_lang(i18n::Lang::En);
+        let ctx = egui::Context::default();
+        i18n::install_fonts(&ctx);
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let mut panel = ShortcutPanel::default();
+        let mut state = crate::ui::shell::tests::state_with(&[], false);
+        let name = i18n::t(Key::ShortcutSingleKeys);
+        let switch = |out: &egui::FullOutput| {
+            out.platform_output
+                .accesskit_update
+                .as_ref()
+                .and_then(|u| {
+                    u.nodes.iter().find(|(_, n)| {
+                        n.role() == egui::accesskit::Role::Switch && n.label() == Some(name)
+                    })
+                })
+                .map(|(_, n)| (n.toggled(), n.bounds().unwrap_or_default()))
+        };
+        page_frame(&ctx, &state, &mut panel, 0.0, vec![]);
+        let out = page_frame(&ctx, &state, &mut panel, 0.1, vec![]).1;
+        let (toggled, b) = switch(&out).expect("a switch named for the setting");
+        assert_eq!(
+            toggled,
+            Some(egui::accesskit::Toggled::True),
+            "on by default"
+        );
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut sent = Vec::new();
+        for (n, events) in [
+            vec![Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![button(false)],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            sent.extend(page_frame(&ctx, &state, &mut panel, 0.2 + 0.1 * n as f64, events).0);
+        }
+        let [Msg::SetShortcuts(cfg)] = sent.as_slice() else {
+            panic!("one save expected: {sent:?}");
+        };
+        assert!(cfg.single_keys_off, "the click turns them off");
+        assert!(
+            Keymap::from_config(cfg) == {
+                let mut m = Keymap::default();
+                m.set_single_keys_off(true);
+                m
+            },
+            "and changes no binding"
+        );
+
+        state.settings.shortcuts = cfg.clone();
+        page_frame(&ctx, &state, &mut panel, 1.0, vec![]);
+        let out = page_frame(&ctx, &state, &mut panel, 1.1, vec![]).1;
+        let (toggled, _) = switch(&out).expect("the switch");
+        assert_eq!(toggled, Some(egui::accesskit::Toggled::False), "shows off");
     }
 
     #[test]
