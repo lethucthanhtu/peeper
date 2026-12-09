@@ -1,6 +1,6 @@
 # ADR-0067: Map placement cues and the weighted solve (P0c)
 
-- Status: Proposed 2026-12-09 (W14 lane mapp0c, owner-approved lane)
+- Status: Proposed 2026-12-09 (owner-approved P0c work)
 - Date: 2026-12-09
 - Builds on: ADR-0064 (spatial map and blind-spot tracking)
 - Research: [map depth model](../research/map-depth-model.md)
