@@ -65,15 +65,16 @@ pub enum ConfidenceLabel {
 }
 
 impl Estimate<f32> {
-    /// Standard deviation divided by the magnitude of the value; infinite when the value is zero.
+    /// Standard deviation divided by the magnitude of the value; infinite when the value is zero
+    /// or when the value or variance is not finite.
     pub fn relative_sigma(&self) -> f32 {
-        if self.value == 0.0 {
+        if self.value == 0.0 || !self.value.is_finite() || !self.cov.is_finite() {
             return f32::INFINITY;
         }
         self.cov.max(0.0).sqrt() / self.value.abs()
     }
 
-    /// Confidence label for the relative sigma (NaN counts as `Rough`).
+    /// Confidence label for the relative sigma (non-finite inputs count as `Rough`).
     pub fn label(&self) -> ConfidenceLabel {
         let s = self.relative_sigma();
         if s < 0.10 {
@@ -113,6 +114,21 @@ mod tests {
             source: Source::Default,
         };
         assert_eq!(e.label(), ConfidenceLabel::Rough);
+    }
+
+    #[test]
+    fn non_finite_value_or_variance_is_rough() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for (value, cov) in [(bad, 1.0), (10.0, bad), (bad, bad)] {
+                let e = Estimate {
+                    value,
+                    cov,
+                    source: Source::Default,
+                };
+                assert_eq!(e.relative_sigma(), f32::INFINITY, "{value} {cov}");
+                assert_eq!(e.label(), ConfidenceLabel::Rough, "{value} {cov}");
+            }
+        }
     }
 
     #[test]

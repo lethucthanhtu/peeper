@@ -7,5 +7,5 @@
 pub mod camera;
 pub mod estimate;
 
-pub use camera::PinholeCamera;
+pub use camera::{CalibError, PinholeCamera};
 pub use estimate::{ConfidenceLabel, CovOf, Estimate, Method, Source};
