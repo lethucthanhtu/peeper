@@ -26,7 +26,8 @@ impl ControlAsk {
         self.focus_cancel = true;
     }
 
-    fn close(&mut self) {
+    /// Drops the question unanswered (also when the section is left or Settings reopens).
+    pub(super) fn close(&mut self) {
         *self = Self::default();
     }
 }

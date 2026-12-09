@@ -269,14 +269,14 @@ fn notification_settings_are_disabled_with_a_reason_while_notifications_are_off(
 }
 
 /// Opens Advanced with agent access on and agent control as given.
-fn open_agents(control: bool) -> Harness<'static, Hs> {
+pub(super) fn open_agents(control: bool) -> Harness<'static, Hs> {
     open(SettingsSection::Advanced, |s| {
         s.settings.mcp_allow = true;
         s.settings.mcp_control = control;
     })
 }
 
-fn click_control_switch(h: &mut Harness<'static, Hs>) {
+pub(super) fn click_control_switch(h: &mut Harness<'static, Hs>) {
     h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsMcpControl))
         .click();
     h.run();

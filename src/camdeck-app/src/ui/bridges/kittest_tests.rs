@@ -184,6 +184,17 @@ fn cancelling_the_sign_out_question_does_nothing() {
 }
 
 #[test]
+fn reopening_the_dialog_drops_an_unanswered_sign_out_question() {
+    let mut h = open(1, &["account-one"], None);
+    click_button(&mut h, SIGN_OUT);
+    assert!(has_button(&h, YES), "the question is open");
+    h.state_mut().mem.request_focus();
+    h.run();
+    assert!(!has_button(&h, YES), "a reopened dialog asks nothing");
+    assert!(sign_outs(&h).is_empty());
+}
+
+#[test]
 fn confirming_the_sign_out_question_sends_the_sign_out() {
     let mut h = open(1, &["account-one", "account-two"], None);
     // Two accounts: the question is about the one whose button was pressed.

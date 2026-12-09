@@ -40,6 +40,7 @@ pub(super) fn devices(
             );
             describe(ui, &approve, &format!("{title}. {words}"));
             if approve.clicked() {
+                form.close_questions();
                 msgs.push(Msg::SyncKeyAction(KeyAction::Approve(pending.id.clone())));
             }
             if pending.code.is_none() {
@@ -51,6 +52,7 @@ pub(super) fn devices(
                 );
                 describe(ui, &check, &title);
                 if check.clicked() {
+                    form.close_questions();
                     msgs.push(Msg::SyncRefreshDevices);
                 }
             }

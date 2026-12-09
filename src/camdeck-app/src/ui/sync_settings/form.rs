@@ -101,7 +101,10 @@ impl SyncForm {
         self.focus_cancel = true;
     }
 
-    pub(super) fn close_questions(&mut self) {
+    /// Closes every open question unanswered: before a new one opens, after an unrelated action
+    /// (Approve, Check), and when Settings leaves the section or reopens.
+    pub fn close_questions(&mut self) {
+        self.focus_cancel = false;
         self.confirm_remove = None;
         self.confirm_deny = None;
         self.confirm_regenerate = false;
@@ -125,6 +128,15 @@ mod tests {
             Some(Msg::SyncKeyAction(KeyAction::Recover(_)))
         ));
         assert!(f.recovery.is_empty(), "the code does not stay in the form");
+    }
+
+    #[test]
+    fn closing_the_questions_drops_the_open_one_and_its_focus() {
+        let mut f = SyncForm::default();
+        f.ask_deny("d3");
+        f.close_questions();
+        assert_eq!(f.confirm_deny, None);
+        assert!(!f.focus_cancel);
     }
 
     #[test]

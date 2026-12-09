@@ -96,8 +96,11 @@ impl BridgesState {
             .collect()
     }
 
+    /// The dialog opens: focus its first field, and drop a sign-out question left from last time.
     pub fn request_focus(&mut self) {
         self.focus_first = true;
+        self.sign_out = None;
+        self.focus_cancel = false;
     }
 
     pub(super) fn forget_login(&mut self, bridge_id: &str) {

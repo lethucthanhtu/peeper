@@ -160,8 +160,24 @@ impl SettingsState {
         self.picker = PickerHandle(picker);
     }
 
+    /// Moves to `section`. Leaving a section drops its open questions unanswered.
+    fn go_to(&mut self, section: SettingsSection) {
+        if section != self.section {
+            self.close_questions();
+        }
+        self.section = section;
+    }
+
+    /// Closes every inline "are you sure?" question, so none waits on a page the user has left.
+    fn close_questions(&mut self) {
+        self.control_ask.close();
+        self.sync.close_questions();
+        self.pad.close_questions();
+    }
+
     pub fn request_focus(&mut self) {
         self.focus_first = true;
+        self.close_questions();
         // A reopened dialog never waits for a key or inline area edit left over from the last visit.
         self.shortcuts.clear();
         self.areas.clear();
@@ -240,14 +256,14 @@ pub fn show_body(
                     ui.set_min_height((avail_h - 24.0).max(0.0));
                     ui.spacing_mut().item_spacing.y = 2.0;
                     if let Some(sec) = mem.search.show_box(ui) {
-                        mem.section = sec;
+                        mem.go_to(sec);
                     }
                     ui.add_space(space::SM);
                     for sec in SettingsSection::ALL {
                         if theme::nav_item(ui, Some(sec.icon()), sec.label(), mem.section == sec)
                             .clicked()
                         {
-                            mem.section = sec;
+                            mem.go_to(sec);
                         }
                     }
                 });
@@ -313,7 +329,7 @@ pub fn show_body(
                             }
                             if searching {
                                 if let Some(sec) = mem.search.show_results(ui) {
-                                    mem.section = sec;
+                                    mem.go_to(sec);
                                 }
                             } else {
                                 show_section(ui, state, dialogs, mem, &mut msgs);
@@ -383,6 +399,8 @@ fn show_section(
 mod kittest_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod question_tests;
 #[cfg(test)]
 mod search_tests;
 

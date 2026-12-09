@@ -285,6 +285,23 @@ fn cancelling_the_deny_question_sends_nothing() {
 }
 
 #[test]
+fn approving_closes_an_open_deny_question() {
+    let mut h = open(|s| ready_with_pending(s, one_pending()));
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncDeny))
+        .click();
+    h.run();
+    let _ = h.get_by_label(i18n::t(Key::SyncDenyAsk));
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncApprove))
+        .click();
+    h.run();
+    assert!(h.query_by_label(i18n::t(Key::SyncDenyAsk)).is_none());
+    assert_eq!(
+        h.state().sent,
+        vec![r#"SyncKeyAction(Approve("d3"))"#.to_owned()]
+    );
+}
+
+#[test]
 fn the_device_list_says_removing_makes_a_new_recovery_code() {
     let h = open(|s| ready_with_pending(s, Vec::new()));
     let _ = h.get_by_label(i18n::t(Key::SyncDevicesRemoveNote));

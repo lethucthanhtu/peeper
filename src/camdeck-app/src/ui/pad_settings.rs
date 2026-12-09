@@ -48,6 +48,12 @@ fn swapped(before: &Bindings, after: &Bindings) -> Option<(Action, Action)> {
 }
 
 impl PadPanel {
+    /// Drops the "Reset?" question unanswered (Settings left the section or reopened).
+    pub fn close_questions(&mut self) {
+        self.confirm_reset = false;
+        self.focus_cancel = false;
+    }
+
     /// Notes what the saved bindings changed since the last frame; a capture clears the note.
     fn track(&mut self, now: &Bindings) {
         if let Some(before) = &self.seen
@@ -467,6 +473,20 @@ mod tests {
             });
             assert!(named, "no named slider for {name:?}");
         }
+    }
+
+    #[test]
+    fn closing_the_questions_drops_an_unanswered_reset() {
+        let mut h = harness();
+        h.run();
+        h.get_by_label(i18n::t(Key::PadReset)).click();
+        h.run();
+        let question = i18n::t(Key::PadResetConfirm);
+        assert!(h.query_by_label(question).is_some());
+        h.state_mut().1.close_questions();
+        h.run();
+        assert!(h.query_by_label(question).is_none());
+        assert!(h.state().2.is_empty());
     }
 
     #[test]
