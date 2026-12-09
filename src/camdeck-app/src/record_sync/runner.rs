@@ -184,6 +184,7 @@ impl RecordSync for Records {
             cfg,
             (self.now_ms)(),
             first,
+            &|| self.epoch() == seen,
         )
         .map_err(sync_error)?;
         let mut round = self.round();

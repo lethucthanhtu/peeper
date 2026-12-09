@@ -49,8 +49,20 @@ impl Device {
         }
     }
 
+    fn start(&self, keyring: &Keyring, now: u64) -> Result<Started, RoundError> {
+        start(
+            &self.t,
+            keyring,
+            &self.file,
+            &self.cfg,
+            now,
+            self.first,
+            &|| true,
+        )
+    }
+
     fn sync(&mut self, keyring: &Keyring, now: u64) -> Result<SyncReport, RoundError> {
-        let started = start(&self.t, keyring, &self.file, &self.cfg, now, self.first)?;
+        let started = self.start(keyring, now)?;
         mapper::apply(&mut self.cfg, &started.changes);
         let out = finish(
             &self.t,
@@ -63,6 +75,13 @@ impl Device {
         )?;
         self.first = false;
         Ok(out)
+    }
+
+    /// A round the app dies in: the pulled changes reach the config, the state is never saved.
+    fn crash_after_apply(&mut self, keyring: &Keyring, now: u64) {
+        let started = self.start(keyring, now).expect("the first phase");
+        mapper::apply(&mut self.cfg, &started.changes);
+        drop(started.pending);
     }
 
     fn file_path(&self) -> std::path::PathBuf {
@@ -241,4 +260,72 @@ fn a_damaged_state_file_fails_the_round_instead_of_starting_blank() {
     // The set-aside file is out of the way: the next round starts fresh without deletes.
     a.sync(&keyring, NOW + 2_000).expect("fresh start");
     assert!(a.camera("lan:aa").is_some());
+}
+
+#[test]
+fn a_stop_before_applying_pulls_again() {
+    let (_mock, keyring, mut a, mut b) = setup();
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    a.sync(&keyring, NOW).expect("a");
+    b.sync(&keyring, NOW + 1_000).expect("b");
+    a.cfg.camera[0].name = "Porch".to_owned();
+    a.sync(&keyring, NOW + 2_000).expect("a edit");
+
+    // B pulled but the app stopped before the changes reached its config.
+    drop(b.start(&keyring, NOW + 3_000).expect("first phase").pending);
+    assert_eq!(
+        b.camera("lan:aa").map(|c| c.name.as_str()),
+        Some("Front door")
+    );
+
+    let out = b.sync(&keyring, NOW + 4_000).expect("b restart");
+    assert_eq!(out.pushed, 0);
+    assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Porch"));
+}
+
+#[test]
+fn an_edit_after_a_crash_in_the_gap_is_still_an_edit() {
+    let (_mock, keyring, mut a, mut b) = setup();
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    a.sync(&keyring, NOW).expect("a");
+    b.sync(&keyring, NOW + 1_000).expect("b");
+    a.cfg.camera[0].name = "Porch".to_owned();
+    a.sync(&keyring, NOW + 2_000).expect("a edit");
+
+    b.crash_after_apply(&keyring, NOW + 3_000);
+    b.cfg.camera[0].name = "Mine".to_owned();
+    let out = b.sync(&keyring, NOW + 4_000).expect("b restart");
+    assert_eq!(out.pushed, 1, "the user's own edit goes out");
+    a.sync(&keyring, NOW + 5_000).expect("a");
+    assert_eq!(a.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
+}
+
+#[test]
+fn a_crash_after_applying_does_not_turn_pulled_data_into_a_local_edit() {
+    let (mock, keyring, mut a, mut b) = setup();
+    let mut c = Device::new(&mock);
+    a.cfg.camera.push(cam("lan:aa", "Front door"));
+    a.sync(&keyring, NOW).expect("a");
+    b.sync(&keyring, NOW + 1_000).expect("b");
+    c.sync(&keyring, NOW + 1_500).expect("c");
+
+    a.cfg.camera[0].name = "Porch".to_owned();
+    a.sync(&keyring, NOW + 2_000).expect("a edit");
+
+    // B pulls and applies A's edit, then the app dies before the state is saved.
+    b.crash_after_apply(&keyring, NOW + 3_000);
+    assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Porch"));
+
+    // Meanwhile a third PC makes a newer edit.
+    c.sync(&keyring, NOW + 3_500).expect("c pull");
+    c.cfg.camera[0].name = "Gate".to_owned();
+    assert_eq!(c.sync(&keyring, NOW + 4_000).expect("c edit").pushed, 1);
+
+    // B starts again. The applied "Porch" is the remote's, not B's edit: nothing goes out, and
+    // the newer "Gate" is pulled instead of being overwritten.
+    let out = b.sync(&keyring, NOW + 5_000).expect("b restart");
+    assert_eq!(out.pushed, 0, "pulled data was pushed back as a local edit");
+    assert_eq!(b.camera("lan:aa").map(|c| c.name.as_str()), Some("Gate"));
+    c.sync(&keyring, NOW + 6_000).expect("c");
+    assert_eq!(c.camera("lan:aa").map(|c| c.name.as_str()), Some("Gate"));
 }

@@ -2,21 +2,24 @@
 //!
 //! [`start`] stamps local edits, pulls and merges; the app then applies the returned changes on
 //! its own thread and hands back the config it ended with to [`finish`], which settles, pushes
-//! and saves. The state file is written only in [`finish`], after the changes are in the config:
-//! if the app stops in between, the next round simply runs again. Saving earlier would let the
-//! next round take the old local values as fresh edits and roll the other device back.
+//! and saves. The merged state is saved only in [`finish`], after the changes are in the config.
+//! Saving it earlier would let the next round take the old local values as fresh edits and roll
+//! the other device back. [`start`] saves just the old state and a marker (see
+//! [`applying`](super::applying)), so that if the app stops after applying but before [`finish`],
+//! the next round knows the applied data is the remote's and not a local edit.
 
 use camdeck_config::model::Config;
 use camdeck_sync::Keyring;
 use camdeck_sync::records::batch::{batches, mark_pushed, outgoing};
-use camdeck_sync::records::merge::{Change, detect, merge, settle};
+use camdeck_sync::records::merge::{Change, LocalItem, detect, merge, settle};
 use camdeck_sync::records::open::{open_rows, wanted};
 use camdeck_sync::records::pace::{needs_full, pull_floor};
 use camdeck_sync::records::{HlcClock, HlcError, RecordError, SyncState};
 use thiserror::Error;
 
+use super::applying::ApplyMarker;
 use super::mapper::{ConfigCodec, KINDS, items};
-use super::state_file::StateFile;
+use super::state_file::{Loaded, StateFile};
 use crate::cloud::records::{RecordTransport, TransportError};
 use crate::sync_flow::SyncReport;
 
@@ -65,8 +68,34 @@ fn user_of(t: &dyn RecordTransport) -> Result<String, TransportError> {
     t.user_id().ok_or(TransportError::SignIn)
 }
 
+/// The state to start a round from. A marker left by a round that stopped after applying (see
+/// [`ApplyMarker`]) is resolved against `local` and dropped from the file first.
+fn load(
+    file: &StateFile,
+    user_id: &str,
+    local: &[LocalItem],
+    mine: &dyn Fn() -> bool,
+) -> Result<SyncState, RoundError> {
+    let Some(Loaded { state, applying }) = file.load_round(user_id).map_err(RoundError::Load)?
+    else {
+        return Ok(SyncState::new(uuid::Uuid::new_v4().to_string()));
+    };
+    let Some(marker) = applying else {
+        return Ok(state);
+    };
+    let resolved = marker.resolve(state, local);
+    match file.save_if(user_id, &resolved, mine) {
+        Ok(true) => Ok(resolved),
+        Ok(false) => Err(RoundError::Cancelled),
+        Err(e) => Err(RoundError::Save(e)),
+    }
+}
+
 /// Phase one: stamp what changed in `cfg` since the last round, pull and merge. `first_round` is
 /// true for the first round of this app run, which always pulls everything.
+///
+/// When the merge plans changes, a marker is saved before they are returned, so a stop before
+/// [`finish`] is not mistaken for a local edit next time. `live` is checked as in [`finish`].
 pub fn start(
     t: &dyn RecordTransport,
     keyring: &Keyring,
@@ -74,14 +103,14 @@ pub fn start(
     cfg: &Config,
     now_ms: u64,
     first_round: bool,
+    live: &dyn Fn() -> bool,
 ) -> Result<Started, RoundError> {
     let user_id = user_of(t)?;
-    let mut state = file
-        .load(&user_id)
-        .map_err(RoundError::Load)?
-        .unwrap_or_else(|| SyncState::new(uuid::Uuid::new_v4().to_string()));
-    let mut clock = state.clock()?;
+    let mine = || live() && t.user_id().as_deref() == Some(user_id.as_str());
     let local = items(cfg);
+    let mut state = load(file, &user_id, &local, &mine)?;
+    let committed = state.clone();
+    let mut clock = state.clock()?;
     detect(&mut state, &local, &mut clock, now_ms);
     let full = needs_full(&state, first_round, now_ms);
     // A listing carries no envelopes: list (everything, or only what is newer than the floor),
@@ -102,6 +131,14 @@ pub fn start(
         unreadable: plan.unreadable,
         ..SyncReport::default()
     };
+    if !plan.changes.is_empty() {
+        let marker = ApplyMarker::new(&state, &plan.changes);
+        match file.save_applying_if(&user_id, &committed, &marker, mine) {
+            Ok(true) => {}
+            Ok(false) => return Err(RoundError::Cancelled),
+            Err(e) => return Err(RoundError::Save(e)),
+        }
+    }
     Ok(Started {
         changes: plan.changes,
         pending: Pending {

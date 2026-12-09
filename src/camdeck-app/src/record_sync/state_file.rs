@@ -13,6 +13,8 @@ use camdeck_config::atomic::write_atomic;
 use camdeck_sync::records::SyncState;
 use serde::{Deserialize, Serialize};
 
+use super::applying::ApplyMarker;
+
 /// File name in the data folder.
 pub const STATE_FILE: &str = "record-sync.json";
 
@@ -20,6 +22,18 @@ pub const STATE_FILE: &str = "record-sync.json";
 struct OnDisk {
     user_id: String,
     state: SyncState,
+    /// A round that applied pulled changes and did not finish (see [`ApplyMarker`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    applying: Option<ApplyMarker>,
+}
+
+/// What a round starts from.
+#[derive(Debug)]
+pub struct Loaded {
+    /// The saved state.
+    pub state: SyncState,
+    /// The marker of a round that stopped between applying and saving, if one did.
+    pub applying: Option<ApplyMarker>,
 }
 
 /// Where the sync state of one data folder lives. Clones share one lock, so every read, write
@@ -52,6 +66,11 @@ impl StateFile {
     /// [`io::ErrorKind::InvalidData`]; the next load then finds no file. A read that fails for
     /// any other reason (locked, no permission) leaves the file alone and reports that error.
     pub fn load(&self, user_id: &str) -> io::Result<Option<SyncState>> {
+        Ok(self.load_round(user_id)?.map(|l| l.state))
+    }
+
+    /// As [`StateFile::load`], with the marker of a round that stopped before it saved.
+    pub fn load_round(&self, user_id: &str) -> io::Result<Option<Loaded>> {
         let _op = self.guard();
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
@@ -59,7 +78,10 @@ impl StateFile {
             Err(e) => return Err(e),
         };
         match serde_json::from_slice::<OnDisk>(&bytes) {
-            Ok(disk) => Ok((disk.user_id == user_id).then_some(disk.state)),
+            Ok(disk) => Ok((disk.user_id == user_id).then_some(Loaded {
+                state: disk.state,
+                applying: disk.applying,
+            })),
             Err(e) => {
                 self.set_aside()?;
                 Err(io::Error::new(io::ErrorKind::InvalidData, e))
@@ -92,9 +114,32 @@ impl StateFile {
         state: &SyncState,
         live: impl FnOnce() -> bool,
     ) -> io::Result<bool> {
+        self.write_if(user_id, state, None, live)
+    }
+
+    /// As [`StateFile::save_if`], keeping `state` as the saved state and adding `marker` for a
+    /// round about to hand pulled changes to the app. A later plain save drops the marker.
+    pub fn save_applying_if(
+        &self,
+        user_id: &str,
+        state: &SyncState,
+        marker: &ApplyMarker,
+        live: impl FnOnce() -> bool,
+    ) -> io::Result<bool> {
+        self.write_if(user_id, state, Some(marker), live)
+    }
+
+    fn write_if(
+        &self,
+        user_id: &str,
+        state: &SyncState,
+        marker: Option<&ApplyMarker>,
+        live: impl FnOnce() -> bool,
+    ) -> io::Result<bool> {
         let disk = OnDisk {
             user_id: user_id.to_owned(),
             state: state.clone(),
+            applying: marker.cloned(),
         };
         let bytes = serde_json::to_vec(&disk).map_err(io::Error::other)?;
         let _op = self.guard();
