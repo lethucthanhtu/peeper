@@ -17,85 +17,57 @@ use camdeck_media::path::{GpuAdapter, TileView};
 
 use crate::sync_flow::SyncFlow;
 
-mod effect;
-mod msg;
-
-pub use effect::Effect;
-pub use msg::Msg;
-
-mod shell;
-
-pub use shell::{Banner, BannerKind, Dialog, Dialogs};
-
-mod prefs;
-
-pub use prefs::SettingsView;
-use prefs::mcp_allow_after_migration;
-
+mod alarms;
+mod app_update;
+mod areas;
+mod audio;
 mod bridges;
-
-pub use bridges::AccountOp;
-
 mod cameras;
-
-use cameras::load_groups;
-pub use cameras::{CameraView, GROUP_MAX_CHARS, clean_group};
-
+mod controls;
+mod detection;
+mod effect;
 mod live;
-
+mod map;
+mod msg;
+mod playback;
+mod prefs;
+mod presets;
 mod ptz;
-
-pub(crate) use ptz::OWN_MOVE_WINDOW;
-pub use ptz::{PtzCmd, PtzObservation};
-
 mod recording;
-
-pub use recording::RecordEvent;
-
+mod rename;
+mod schedule;
+mod shell;
 mod sync;
 
-mod app_update;
-
-pub use app_update::UpdateStatus;
-
-mod audio;
-
-pub use audio::AudioState;
-
-mod controls;
-
-use controls::quick_effects;
-
-mod playback;
-
-use playback::day_events_request;
-pub use playback::{PlaybackListError, PlaybackState, PlaybackStatus};
-
-mod alarms;
-
-use alarms::autoplay_alarm;
 pub use alarms::{
     AlarmView, CLOCK_SKEW_TOLERANCE, HISTORY_WINDOW, NotificationCenter, STARTUP_SUMMARY_DELAY,
     ThumbFailure, ThumbPixels, ThumbState,
 };
-
-mod presets;
-
-pub use presets::{PRESET_THUMB_GOTO_SETTLE, PRESET_THUMB_OBSERVED_SETTLE};
-
-mod detection;
-
-pub use detection::DetectView;
-use detection::{area_sync_schedule, set_preset_area};
-
-mod schedule;
-
-mod areas;
-
+pub use app_update::UpdateStatus;
 pub use areas::AreaSummary;
+pub use audio::AudioState;
+pub use bridges::AccountOp;
+pub use cameras::{CameraView, GROUP_MAX_CHARS, clean_group};
+pub use detection::DetectView;
+pub use effect::Effect;
+pub use msg::Msg;
+pub use playback::{PlaybackListError, PlaybackState, PlaybackStatus};
+pub use prefs::SettingsView;
+pub use presets::{PRESET_THUMB_GOTO_SETTLE, PRESET_THUMB_OBSERVED_SETTLE};
+pub(crate) use ptz::OWN_MOVE_WINDOW;
+pub use ptz::{PtzCmd, PtzObservation};
+pub use recording::RecordEvent;
+pub use shell::{Banner, BannerKind, Dialog, Dialogs};
 
-mod map;
+use alarms::autoplay_alarm;
+use cameras::load_groups;
+use controls::quick_effects;
+use detection::{area_sync_schedule, set_preset_area};
+use playback::day_events_request;
+use prefs::mcp_allow_after_migration;
 
+/// Everything the UI draws from. [`update`] changes it; the app also sets a few live
+/// fields (such as `mcp_agents`) each frame.
 #[derive(Clone, Debug)]
 pub struct AppState {
     pub cameras: Vec<CameraView>,
@@ -591,8 +563,6 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::OpenCameraFromMap(..)) => map::reduce(state, m),
     }
 }
-
-mod rename;
 
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,6 @@
 use crate::cam_settings::{CamSettingsMsg, CamSettingsOut};
 use crate::detection_area::{AreaMsg, AreaOut};
 use crate::maintenance::{MaintMsg, MaintOut};
-
 use crate::quick::{QuickMsg, QuickOut};
 
 use super::effect::Effect;
