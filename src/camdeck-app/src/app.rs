@@ -12,7 +12,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 
 use eframe::egui;
 
@@ -22,7 +21,7 @@ use camdeck_core::traits::Discovery;
 
 use crate::eco;
 use crate::i18n;
-use crate::mcp_confirm::{Admission, Confirmation, PromptQueue};
+use crate::mcp_confirm::McpGate;
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
 use crate::tray::{self, CloseAction, CloseRequest, MenuLabels, TrayIcon, TrayOutcome};
@@ -44,6 +43,8 @@ enum Phase {
     TilesStarted,
     Running,
 }
+
+mod mcp_agents;
 
 pub struct CamDeckApp {
     pub state: AppState,
@@ -67,9 +68,8 @@ pub struct CamDeckApp {
     /// How the last token replacement ended, until the next frame shows its toast.
     mcp_http_regenerated: Option<bool>,
     /// A tool call panicked: agents are refused and the HTTP server stays off until restart.
-    mcp_broken: bool,
-    /// Calls waiting for the user's answer, and the sessions allowed to skip the question.
-    mcp_confirm: Box<dyn Confirmation>,
+    /// Agent calls: the switches, the confirmation prompt and the panic latch (ADR-0062).
+    mcp_gate: McpGate,
     /// Windows notification-area icon; `None` in headless tests or if creation failed.
     tray: Option<TrayIcon>,
     /// True once a tray icon is attached; without one the window never hides to the tray.
@@ -110,8 +110,7 @@ impl CamDeckApp {
             mcp_http: crate::mcp_http::HttpHost::default(),
             mcp_http_epoch_seen: 0,
             mcp_http_regenerated: None,
-            mcp_broken: false,
-            mcp_confirm: Box::<PromptQueue>::default(),
+            mcp_gate: McpGate::default(),
             tray: None,
             tray_available: false,
             hidden_to_tray: Arc::new(AtomicBool::new(false)),
@@ -172,12 +171,14 @@ impl CamDeckApp {
                 tracing::warn!("a new MCP HTTP token could not be saved");
             }
             self.mcp_http_regenerated = Some(saved);
+            self.mcp_gate.reset_sessions();
         }
+        self.mcp_gate.observe(self.mcp_policy());
         let settings = &self.state.settings;
-        let want = (!self.mcp_broken && settings.mcp_allow && settings.mcp_http_port != 0)
+        let want = (!self.mcp_gate.broken() && settings.mcp_allow && settings.mcp_http_port != 0)
             .then_some(settings.mcp_http_port);
         self.mcp_http.sync(want);
-        self.state.mcp_http_status = if self.mcp_broken {
+        self.state.mcp_http_status = if self.mcp_gate.broken() {
             crate::mcp_http::HttpStatus::Broken
         } else {
             self.mcp_http.status()
@@ -196,91 +197,6 @@ impl CamDeckApp {
         self.sync_mcp_gates();
     }
 
-    /// Runs the tool calls AI agents sent since the last frame.
-    fn serve_agents(&mut self) {
-        for session in self.mcp.take_closed_sessions() {
-            self.mcp_confirm.close_session(session);
-        }
-        let jobs = self.mcp.take_jobs();
-        self.run_agent_jobs(jobs, crate::mcp::handle);
-        self.state.mcp_agents = self.mcp.shared.agents();
-        self.sync_mcp_prompts();
-    }
-
-    /// Runs `jobs` with `run`, each guarded. After a panic the app may be half changed, so every
-    /// later call is refused and the HTTP server is stopped (without waiting) until restart.
-    /// Calls the confirmation mode asks about wait in `mcp_confirm` (ADR-0062).
-    fn run_agent_jobs(
-        &mut self,
-        jobs: Vec<crate::mcp::Job>,
-        mut run: impl FnMut(&mut CamDeckApp, crate::mcp::Job),
-    ) {
-        for job in jobs {
-            if self.mcp_broken {
-                crate::mcp::refuse(job);
-                continue;
-            }
-            if let Err(failure) = job.call.check_gate(
-                self.state.settings.mcp_allow,
-                self.state.settings.mcp_control,
-            ) {
-                let _ = job.reply.send(Err(failure));
-                continue;
-            }
-            let state = &self.state;
-            let admission = self.mcp_confirm.admit(
-                state.settings.mcp_confirmation,
-                job,
-                &|call| crate::ui::mcp_confirmation::action(call, state),
-                Instant::now(),
-            );
-            if let Admission::Run(job) = admission {
-                self.run_guarded(job, &mut run);
-            }
-        }
-        self.mcp_confirm.expire(Instant::now());
-        self.sync_mcp_prompts();
-    }
-
-    fn run_guarded(
-        &mut self,
-        job: crate::mcp::Job,
-        run: impl FnOnce(&mut CamDeckApp, crate::mcp::Job),
-    ) {
-        let handle = self.rt.handle.clone();
-        if crate::mcp::guarded(self, &handle, job, run) {
-            self.mcp_broken = true;
-            self.sync_mcp_gates();
-            for job in self.mcp_confirm.drain() {
-                crate::mcp::refuse(job);
-            }
-        }
-    }
-
-    /// Applies the user's answer to the prompt on screen, then expires old prompts.
-    fn resolve_mcp_prompt(&mut self) {
-        if let Some((id, choice)) = self.ui.mcp_confirmation.choice.take()
-            && let Some(job) = self.mcp_confirm.answer(id, choice)
-        {
-            // The switches and the panic latch may have changed while the prompt was open.
-            if self.mcp_broken {
-                crate::mcp::refuse(job);
-            } else if let Err(failure) = job.call.check_gate(
-                self.state.settings.mcp_allow,
-                self.state.settings.mcp_control,
-            ) {
-                let _ = job.reply.send(Err(failure));
-            } else {
-                self.run_guarded(job, crate::mcp::handle);
-            }
-        }
-        self.mcp_confirm.expire(Instant::now());
-        self.sync_mcp_prompts();
-    }
-
-    fn sync_mcp_prompts(&mut self) {
-        self.ui.mcp_confirmation.prompts = self.mcp_confirm.prompts();
-    }
     /// Borrows the explicit services context passed to dialog renderers.
     pub fn dialog_context(&self) -> DialogContext<'_> {
         DialogContext {
@@ -559,6 +475,10 @@ impl eframe::App for CamDeckApp {
         // First, so a fetch Eco held back goes out when the window is back (ADR-0037).
         self.dispatch(vec![Msg::WindowAway(window.away())]);
         self.serve_agents();
+        if !self.ui.mcp_confirmation.prompts.is_empty() {
+            // A waiting prompt times out without a click, even with the window hidden.
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         let incoming = self.incoming();
         self.dispatch(incoming);
         // With the window hidden `ui` does not run, so streams and the detector feed are
@@ -610,6 +530,8 @@ impl eframe::App for CamDeckApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // A copied MCP token must not outlive the app: its timer thread dies with the process.
+        crate::mcp_clipboard::clear_now_if_unchanged();
         // Remove the tray icon first so it never lingers while streams/bridges shut down.
         self.tray.take();
         self.ui.grid.detect.shutdown();
@@ -807,72 +729,11 @@ mod tests {
                 call,
                 client: "test".into(),
                 session: 1,
+                remember: true,
                 reply,
             },
             answer,
         )
-    }
-
-    #[test]
-    fn control_confirmation_can_be_allowed_once_for_one_connection_session() {
-        use crate::ui::mcp_confirmation::Choice;
-        use camdeck_config::model::McpConfirmation;
-        use camdeck_mcp_proto::Call;
-
-        let tokio = tokio_rt();
-        let home = tempfile::tempdir().unwrap();
-        let mut app = app(&tokio, home.path());
-        app.state.settings.mcp_allow = true;
-        app.state.settings.mcp_control = true;
-        app.state.settings.mcp_confirmation = McpConfirmation::Control;
-        app.sync_mcp_gates();
-
-        let (first, first_answer) = agent_job(Call::SetEco { on: true });
-        app.run_agent_jobs(vec![first], crate::mcp::handle);
-        assert_eq!(app.ui.mcp_confirmation.prompts.len(), 1);
-        assert_eq!(app.ui.mcp_confirmation.prompts[0].client, "test");
-        app.ui.mcp_confirmation.choice = Some((1, Choice::Session));
-        app.resolve_mcp_prompt();
-        assert!(app.state.settings.eco);
-        assert!(tokio.block_on(first_answer).unwrap().is_ok());
-
-        let (second, second_answer) = agent_job(Call::SetEco { on: false });
-        app.run_agent_jobs(vec![second], crate::mcp::handle);
-        assert!(app.ui.mcp_confirmation.prompts.is_empty());
-        assert!(!app.state.settings.eco);
-        assert!(tokio.block_on(second_answer).unwrap().is_ok());
-
-        let (other, _) = {
-            let (reply, answer) = tokio::sync::oneshot::channel();
-            (
-                crate::mcp::Job {
-                    call: Call::SetEco { on: true },
-                    client: "other".into(),
-                    session: 2,
-                    reply,
-                },
-                answer,
-            )
-        };
-        app.run_agent_jobs(vec![other], crate::mcp::handle);
-        assert_eq!(app.ui.mcp_confirmation.prompts.len(), 1);
-    }
-
-    #[test]
-    fn a_panicked_app_refuses_before_creating_a_confirmation_prompt() {
-        use camdeck_mcp_proto::{Call, ErrorCode};
-        let tokio = tokio_rt();
-        let home = tempfile::tempdir().unwrap();
-        let mut app = app(&tokio, home.path());
-        app.state.settings.mcp_allow = true;
-        app.state.settings.mcp_control = true;
-        app.state.settings.mcp_confirmation = camdeck_config::model::McpConfirmation::All;
-        app.mcp_broken = true;
-        let (job, answer) = agent_job(Call::AppStatus);
-        app.run_agent_jobs(vec![job], crate::mcp::handle);
-        let failure = tokio.block_on(answer).unwrap().unwrap_err();
-        assert_eq!(failure.code, ErrorCode::Internal);
-        assert!(app.ui.mcp_confirmation.prompts.is_empty());
     }
 
     fn port_is_free(port: u16) -> bool {

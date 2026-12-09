@@ -42,7 +42,7 @@ use crate::state::{AppState, Msg, PtzCmd, UpdateStatus};
 use crate::ui::TileSource;
 
 /// Longest a tool call may take before the agent gets a timeout.
-const CALL_TIMEOUT: Duration = Duration::from_secs(65);
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(65);
 /// Most agents connected at once; one more is turned away.
 const MAX_AGENTS: usize = 8;
 /// Alarm pictures attached to one answer, and the largest one attached. With base64 the six of
@@ -55,8 +55,13 @@ const MAX_SNAPSHOT_BYTES: usize = 5 * 1024 * 1024;
 /// One tool call on its way to the UI thread, and where its answer goes.
 pub struct Job {
     pub call: Call,
+    /// The agent's self-reported name, cleaned for display.
     pub client: String,
+    /// The connection the call came in on.
     pub session: u64,
+    /// False when other agents share this connection (the HTTP server's), so an answer to one of
+    /// them must never be remembered for the connection.
+    pub remember: bool,
     pub reply: oneshot::Sender<Result<Reply, Failure>>,
 }
 
@@ -129,6 +134,13 @@ pub struct Ctx {
     pub jobs: Sender<Job>,
     closed_sessions: Sender<u64>,
     pub repaint: RepaintFn,
+}
+
+/// Who a call on one connection comes from.
+struct Who {
+    client: String,
+    session: u64,
+    remember: bool,
 }
 
 struct SessionGuard {
@@ -255,6 +267,7 @@ where
         id: session,
     };
     let mut client = "AI agent".to_owned();
+    let mut remember = true;
     loop {
         // The clock runs only while we wait for the next request, not while one is answered.
         let next = tokio::time::timeout(idle, read_frame(&mut r, MAX_REQUEST_LINE)).await;
@@ -271,9 +284,15 @@ where
             }
         };
         if let Call::Hello { client: name, .. } = &req.call {
-            client = crate::ui::mcp_confirmation::plain_client(name);
+            client = crate::mcp_confirm::describe::plain_client(name);
+            remember = name != peeper_mcp::HTTP_CLIENT;
         }
-        let out = match answer(ctx, req.call, client.clone(), session).await {
+        let who = Who {
+            client: client.clone(),
+            session,
+            remember,
+        };
+        let out = match answer(ctx, req.call, who).await {
             Ok(reply) => Response::ok(req.id, reply),
             Err(failure) => Response::err(req.id, failure),
         };
@@ -284,7 +303,7 @@ where
 }
 
 /// Answers `hello`, applies the switches, then waits for the UI thread.
-async fn answer(ctx: &Ctx, call: Call, client: String, session: u64) -> Result<Reply, Failure> {
+async fn answer(ctx: &Ctx, call: Call, who: Who) -> Result<Reply, Failure> {
     let (allow, control) = ctx.shared.gates();
     if call.is_hello() {
         return Ok(hello(allow, control));
@@ -299,8 +318,9 @@ async fn answer(ctx: &Ctx, call: Call, client: String, session: u64) -> Result<R
         .jobs
         .send(Job {
             call,
-            client,
-            session,
+            client: who.client,
+            session: who.session,
+            remember: who.remember,
             reply,
         })
         .is_err()
@@ -387,6 +407,7 @@ pub fn guarded<A>(
         call,
         client,
         session,
+        remember,
         reply,
     } = job;
     let tool = call.name();
@@ -398,6 +419,7 @@ pub fn guarded<A>(
                 call,
                 client,
                 session,
+                remember,
                 reply: inner,
             },
         );
@@ -1407,6 +1429,7 @@ mod tests {
                 call,
                 client: "test".into(),
                 session: 1,
+                remember: true,
                 reply,
             },
             answer,
@@ -1466,16 +1489,85 @@ mod tests {
     }
 
     fn ctx(allow: bool, control: bool) -> (Arc<Ctx>, Receiver<Job>) {
+        let (ctx, jobs, _closed) = ctx_with_closed(allow, control);
+        (ctx, jobs)
+    }
+
+    fn ctx_with_closed(allow: bool, control: bool) -> (Arc<Ctx>, Receiver<Job>, Receiver<u64>) {
         let (tx, rx) = std::sync::mpsc::channel();
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared::default());
         shared.set_gates(allow, control);
         let ctx = Arc::new(Ctx {
             shared,
             jobs: tx,
-            closed_sessions: std::sync::mpsc::channel().0,
+            closed_sessions: closed_tx,
             repaint: Arc::new(|| {}),
         });
-        (ctx, rx)
+        (ctx, rx, closed_rx)
+    }
+
+    /// Sends `hello` as `name`, then one `set_eco_mode` call, and returns the job the UI thread
+    /// would get. The connection is left open.
+    async fn first_job_from(name: &str, ctx: &Arc<Ctx>, rx: &Receiver<Job>) -> Job {
+        let (mut w, mut r, server) = pair();
+        let c = ctx.clone();
+        tokio::spawn(async move { connection(server, &c).await });
+        let hello = Call::Hello {
+            client: name.into(),
+            protocol: PROTOCOL,
+        };
+        let _ = ask(&mut w, &mut r, 1, hello).await;
+        write_frame(
+            &mut w,
+            &Request {
+                id: 2,
+                call: Call::SetEco { on: true },
+            },
+        )
+        .await
+        .unwrap();
+        loop {
+            if let Ok(job) = rx.try_recv() {
+                // Keep the connection alive until the job is read.
+                std::mem::forget((w, r));
+                return job;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_named_agent_may_be_remembered_and_its_name_is_cleaned() {
+        let (ctx, rx) = ctx(true, true);
+        let job = first_job_from("Claude\u{202E} Code", &ctx, &rx).await;
+        assert_eq!(job.client, "Claude Code");
+        assert!(job.remember);
+    }
+
+    #[tokio::test]
+    async fn the_shared_http_connection_is_never_remembered() {
+        let (ctx, rx) = ctx(true, true);
+        let job = first_job_from(peeper_mcp::HTTP_CLIENT, &ctx, &rx).await;
+        assert!(!job.remember);
+    }
+
+    #[tokio::test]
+    async fn a_closed_connection_reports_its_session_once() {
+        let (ctx, rx, closed) = ctx_with_closed(true, true);
+        let (w, mut r, server) = pair();
+        let c = ctx.clone();
+        let task = tokio::spawn(async move { connection(server, &c).await });
+        let hello = Call::Hello {
+            client: "x".into(),
+            protocol: PROTOCOL,
+        };
+        let mut w = w;
+        let _ = ask(&mut w, &mut r, 1, hello).await;
+        drop((w, r));
+        task.await.unwrap();
+        assert_eq!(closed.try_iter().count(), 1);
+        drop(rx);
     }
 
     /// Plays the UI thread: answers every job with `Done`.
@@ -1731,6 +1823,7 @@ mod tests {
                     call: Call::SetEco { on: true },
                     client: "test".into(),
                     session: 1,
+                    remember: true,
                     reply,
                 })
                 .unwrap();

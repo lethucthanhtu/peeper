@@ -160,7 +160,9 @@ pub struct PerformanceConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpConfig {
-    /// Which MCP requests require user confirmation before execution.
+    /// Which MCP requests need the user's confirmation. An unknown value means `Control`, never
+    /// `Never`: a hand-edited or newer file must not silently switch the question off.
+    #[serde(deserialize_with = "lenient_confirmation")]
     pub confirmation: McpConfirmation,
     /// Read-only tools: status, camera list, snapshots, recent alarms, update status. Also starts
     /// the loopback HTTP server.
@@ -177,14 +179,27 @@ pub struct McpConfig {
     pub http_port: u16,
 }
 
-/// MCP confirmation policy. Missing config values use `Control` for a cautious default.
+/// MCP confirmation policy. A missing or unknown value means `Control`, the cautious default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum McpConfirmation {
+    /// Never ask.
     Never,
+    /// Ask before calls that change something.
     #[default]
     Control,
+    /// Ask before every call, reads included.
     All,
+}
+
+/// A `confirmation` this version does not know is logged and read as `Control`, so one bad value
+/// does not make the whole file fail to load.
+fn lenient_confirmation<'de, D: Deserializer<'de>>(d: D) -> Result<McpConfirmation, D::Error> {
+    let raw = toml::Value::deserialize(d)?;
+    Ok(raw.try_into().unwrap_or_else(|e: toml::de::Error| {
+        tracing::warn!(error = %e.message(), "[mcp] confirmation ignored: unknown value");
+        McpConfirmation::Control
+    }))
 }
 
 /// `[sync]`: how Peeper treats the optional account (ADR-0051). Local mode, with no account and no
@@ -1600,6 +1615,24 @@ future = 1
         assert_eq!(back.mcp.confirmation, McpConfirmation::All);
         let never: McpConfig = toml::from_str("confirmation = \"never\"\n").unwrap();
         assert_eq!(never.confirmation, McpConfirmation::Never);
+    }
+
+    #[test]
+    fn an_unknown_confirmation_value_falls_back_to_control_and_keeps_the_rest_of_the_file() {
+        for bad in [
+            "confirmation = \"sometimes\"",
+            "confirmation = 3",
+            "confirmation = [1]",
+        ] {
+            let text =
+                format!("version = 1\n[performance]\neco = true\n[mcp]\nallow = true\n{bad}\n");
+            let c: Config = toml::from_str(&text).unwrap();
+            assert_eq!(c.mcp.confirmation, McpConfirmation::Control, "{bad}");
+            assert!(
+                c.mcp.allow && c.performance.eco,
+                "the rest of the file stays: {bad}"
+            );
+        }
     }
 
     #[test]

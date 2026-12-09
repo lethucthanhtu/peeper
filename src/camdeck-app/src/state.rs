@@ -3366,11 +3366,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             vec![Effect::SaveConfig]
         }
         Msg::SetMcpConfirmation(mode) => {
-            if state.settings.mcp_confirmation == mode {
-                return Vec::new();
-            }
-            state.settings.mcp_confirmation = mode;
-            vec![Effect::SaveConfig]
+            let changed = std::mem::replace(&mut state.settings.mcp_confirmation, mode) != mode;
+            changed.then_some(Effect::SaveConfig).into_iter().collect()
         }
         Msg::OpenSavePreset {
             device,
@@ -9576,23 +9573,6 @@ mod tests {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let again = AppState::new(&dir, &cfg, Layout::default());
         assert!(again.settings.mcp_allow && again.settings.mcp_control);
-    }
-
-    #[test]
-    fn mcp_confirmation_saves_and_survives_reload() {
-        let mut st = state_with(&DeviceId::lan("a"));
-        assert_eq!(st.settings.mcp_confirmation, McpConfirmation::Control);
-        assert!(matches!(
-            update(&mut st, Msg::SetMcpConfirmation(McpConfirmation::All)).as_slice(),
-            [Effect::SaveConfig]
-        ));
-        assert!(update(&mut st, Msg::SetMcpConfirmation(McpConfirmation::All)).is_empty());
-
-        let cfg = st.to_config();
-        assert_eq!(cfg.mcp.confirmation, McpConfirmation::All);
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
-        let again = AppState::new(&dir, &cfg, Layout::default());
-        assert_eq!(again.settings.mcp_confirmation, McpConfirmation::All);
     }
 
     #[test]

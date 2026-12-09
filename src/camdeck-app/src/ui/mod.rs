@@ -20,6 +20,7 @@ pub mod icons;
 pub mod import;
 pub mod live_quality;
 pub mod map2d;
+pub mod mcp_confirm_row;
 pub mod mcp_confirmation;
 pub mod mcp_connect;
 pub mod menu;

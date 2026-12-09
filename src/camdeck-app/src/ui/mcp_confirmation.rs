@@ -1,14 +1,24 @@
-//! Runtime approval prompt for MCP tool calls.
+//! The approval prompt for AI agent tool calls (ADR-0062). It draws the oldest waiting prompt and
+//! records the user's choice; the queue, the timeout and the policy live in `crate::mcp_confirm`.
 
 use eframe::egui;
 
+use crate::i18n::{self, Key};
+
+/// One call waiting for the user's answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prompt {
     pub id: u64,
+    /// The agent's name, already cleaned for display.
     pub client: String,
+    /// What the call would do, in plain words.
     pub action: String,
+    /// Whether "Allow for this session" may be offered. It is not when other agents share the
+    /// connection, because one answer would then cover all of them.
+    pub can_remember: bool,
 }
 
+/// What the user chose for a prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Once,
@@ -16,6 +26,7 @@ pub enum Choice {
     Deny,
 }
 
+/// The prompts on screen and the answer the user just gave.
 #[derive(Default)]
 pub struct State {
     pub prompts: Vec<Prompt>,
@@ -23,26 +34,14 @@ pub struct State {
     focused: Option<u64>,
 }
 
-/// The agent's self-reported name without control or bidi characters, or a neutral fallback.
-pub fn plain_client(value: &str) -> String {
-    let clean = clean(value);
-    if clean.is_empty() {
-        "AI agent".into()
-    } else {
-        clean
-    }
-}
+/// Draws the oldest prompt as a modal dialog. Deny holds the focus first, so a stray Enter never
+/// allows anything.
 pub fn show(ctx: &egui::Context, state: &mut State) {
-    let Some(prompt) = state.prompts.first() else {
-        state.choice = None;
+    let Some(prompt) = state.prompts.first().cloned() else {
         state.focused = None;
         return;
     };
-    ctx.request_repaint_after(std::time::Duration::from_secs(1));
-    let (title, wants) = match crate::i18n::current() {
-        crate::i18n::Lang::Vi => ("Yêu cầu từ tác nhân AI", "muốn thực hiện:"),
-        crate::i18n::Lang::En => ("AI agent request", "wants to:"),
-    };
+    let title = i18n::t(Key::McpPromptTitle);
     egui::Window::new(title)
         .id(egui::Id::unique("camdeck.mcp.confirmation"))
         .collapsible(false)
@@ -53,216 +52,70 @@ pub fn show(ctx: &egui::Context, state: &mut State) {
                 node.set_label(title);
                 node.set_modal();
             });
-            ui.label(format!("{} {wants}", prompt.client));
+            ui.label(format!(
+                "{} {}",
+                prompt.client,
+                i18n::t(Key::McpPromptWants)
+            ));
             ui.label(&prompt.action);
             ui.horizontal(|ui| {
-                let (once, session, deny) = match crate::i18n::current() {
-                    crate::i18n::Lang::Vi => ("Cho phép một lần", "Cho phép phiên này", "Từ chối"),
-                    crate::i18n::Lang::En => ("Allow once", "Allow for session", "Deny"),
-                };
-                let once_response = ui.button(once);
-                if once_response.clicked() {
+                if ui.button(i18n::t(Key::McpAllowOnce)).clicked() {
                     state.choice = Some((prompt.id, Choice::Once));
                 }
-                let session_response = ui.button(session);
-                if session_response.clicked() {
-                    state.choice = Some((prompt.id, Choice::Session));
+                if prompt.can_remember {
+                    let session = ui.button(i18n::t(Key::McpAllowSession));
+                    ui.ctx().accesskit_node_builder(session.id, |node| {
+                        node.set_description(i18n::t(Key::McpAllowSessionHint));
+                    });
+                    if session.clicked() {
+                        state.choice = Some((prompt.id, Choice::Session));
+                    }
                 }
-                let deny_response = ui.button(deny);
+                let deny = ui.button(i18n::t(Key::McpDeny));
                 if state.focused != Some(prompt.id) {
-                    deny_response.request_focus();
+                    deny.request_focus();
                     state.focused = Some(prompt.id);
                 }
-                if deny_response.clicked()
-                    || (deny_response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                {
+                if deny.clicked() {
                     state.choice = Some((prompt.id, Choice::Deny));
                 }
             });
         });
 }
 
-fn clean(value: &str) -> String {
-    let value: String = value
-        .chars()
-        .filter(|c| {
-            !c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-        .take(80)
-        .collect();
-    value.trim().to_owned()
-}
-
-pub fn action(call: &camdeck_mcp_proto::Call, state: &crate::state::AppState) -> String {
-    let vi = crate::i18n::current() == crate::i18n::Lang::Vi;
-    let camera_name = |id: &str| {
-        state
-            .cameras
-            .iter()
-            .find(|camera| camdeck_mcp_proto::camera_id(camera.id.as_str()) == id)
-            .map(|camera| clean(&state.display_name(&camera.id)))
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "selected camera".into())
-    };
-    match call {
-        camdeck_mcp_proto::Call::AppStatus => {
-            if vi {
-                "Đọc trạng thái ứng dụng".into()
-            } else {
-                "Read app status".into()
-            }
-        }
-        camdeck_mcp_proto::Call::ListCameras => {
-            if vi {
-                "Liệt kê camera".into()
-            } else {
-                "List cameras".into()
-            }
-        }
-        camdeck_mcp_proto::Call::Snapshot { camera } => format!(
-            "{} {}",
-            if vi {
-                "Chụp ảnh camera"
-            } else {
-                "Take a snapshot from"
-            },
-            camera_name(camera)
-        ),
-        camdeck_mcp_proto::Call::RecentAlarms { limit, pictures } => {
-            if vi {
-                format!(
-                    "Xem {limit} cảnh báo gần đây{}",
-                    if *pictures { " kèm ảnh" } else { "" }
-                )
-            } else {
-                format!(
-                    "Read {limit} recent alarms{}",
-                    if *pictures { " with pictures" } else { "" }
-                )
-            }
-        }
-        camdeck_mcp_proto::Call::GetEco => {
-            if vi {
-                "Đọc chế độ Eco".into()
-            } else {
-                "Read Eco mode".into()
-            }
-        }
-        camdeck_mcp_proto::Call::UpdateStatus => {
-            if vi {
-                "Kiểm tra trạng thái cập nhật".into()
-            } else {
-                "Check update status".into()
-            }
-        }
-        camdeck_mcp_proto::Call::FocusCamera { camera } => format!(
-            "{} {}",
-            if vi {
-                "Hiển thị camera"
-            } else {
-                "Focus camera"
-            },
-            camera_name(camera)
-        ),
-        camdeck_mcp_proto::Call::SetLayout { grid, page } => {
-            if vi {
-                format!("Đổi bố cục (lưới {grid:?}, trang {page:?})")
-            } else {
-                format!("Change layout (grid {grid:?}, page {page:?})")
-            }
-        }
-        camdeck_mcp_proto::Call::Recording { camera, on } => {
-            if vi {
-                format!(
-                    "{} ghi hình {}",
-                    if *on { "Bắt đầu" } else { "Dừng" },
-                    camera_name(camera)
-                )
-            } else {
-                format!(
-                    "{} recording on {}",
-                    if *on { "Start" } else { "Stop" },
-                    camera_name(camera)
-                )
-            }
-        }
-        camdeck_mcp_proto::Call::SetEco { on } => format!(
-            "{} Eco {}",
-            if vi { "Chuyển" } else { "Turn" },
-            if vi {
-                if *on { "bật" } else { "tắt" }
-            } else if *on {
-                "on"
-            } else {
-                "off"
-            }
-        ),
-        camdeck_mcp_proto::Call::SetDetection { camera, on } => {
-            if vi {
-                format!(
-                    "{} phát hiện trên {}",
-                    if *on { "Bật" } else { "Tắt" },
-                    camera_name(camera)
-                )
-            } else {
-                format!(
-                    "{} detection on {}",
-                    if *on { "Enable" } else { "Disable" },
-                    camera_name(camera)
-                )
-            }
-        }
-        camdeck_mcp_proto::Call::PtzMove { camera, .. } => format!(
-            "{} {}",
-            if vi {
-                "Di chuyển camera"
-            } else {
-                "Move camera"
-            },
-            camera_name(camera)
-        ),
-        camdeck_mcp_proto::Call::PtzGoto { camera, preset } => format!(
-            "{} {} {} {}",
-            if vi {
-                "Di chuyển camera"
-            } else {
-                "Move camera"
-            },
-            camera_name(camera),
-            if vi { "đến vị trí" } else { "to preset" },
-            clean(preset)
-        ),
-        _ => format!("{} {}", if vi { "Thực hiện" } else { "Run" }, call.name()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
     use egui_kittest::kittest::Queryable;
 
-    #[test]
-    fn prompt_is_an_accessible_dialog_and_enter_activates_default_deny() {
+    use super::*;
+
+    fn harness(can_remember: bool) -> egui_kittest::Harness<'static, State> {
+        i18n::set_lang(i18n::Lang::En);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(640.0, 360.0))
             .with_context_setup(|ctx| {
-                crate::i18n::install_fonts(ctx);
+                i18n::install_fonts(ctx);
                 crate::ui::theme::install(ctx);
             })
             .build_ui_state(
-                |ui, state: &mut State| {
-                    show(ui.ctx(), state);
-                },
+                |ui, state: &mut State| show(ui.ctx(), state),
                 State {
                     prompts: vec![Prompt {
                         id: 7,
                         client: "Test client".into(),
-                        action: "Turn Eco on".into(),
+                        action: "Turn Eco mode on".into(),
+                        can_remember,
                     }],
                     ..State::default()
                 },
             );
         harness.run();
+        harness
+    }
+
+    #[test]
+    fn the_prompt_is_a_modal_dialog_with_deny_focused() {
+        let mut harness = harness(true);
         assert!(
             harness
                 .query_all_by_role(egui::accesskit::Role::Dialog)
@@ -272,5 +125,31 @@ mod tests {
         harness.key_press(egui::Key::Enter);
         harness.run();
         assert_eq!(harness.state().choice, Some((7, Choice::Deny)));
+    }
+
+    #[test]
+    fn each_button_records_its_choice() {
+        i18n::set_lang(i18n::Lang::En);
+        for (label, expected) in [
+            (i18n::t(Key::McpAllowOnce), Choice::Once),
+            (i18n::t(Key::McpAllowSession), Choice::Session),
+            (i18n::t(Key::McpDeny), Choice::Deny),
+        ] {
+            let mut harness = harness(true);
+            harness.get_by_label(label).click();
+            harness.run();
+            assert_eq!(harness.state().choice, Some((7, expected)));
+        }
+    }
+
+    #[test]
+    fn a_shared_connection_is_not_offered_allow_for_session() {
+        let harness = harness(false);
+        assert!(
+            harness
+                .query_by_label(i18n::t(Key::McpAllowSession))
+                .is_none()
+        );
+        assert!(harness.query_by_label(i18n::t(Key::McpAllowOnce)).is_some());
     }
 }

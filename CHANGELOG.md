@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Ask before AI actions** (Settings > MCP): an AI app now needs your answer before it acts. **Control** (the default) asks before it changes something (move a camera, record, layout, Eco, detection, open a camera); **All** also asks before it reads (snapshot, camera list, alarms, status); **Never** asks for nothing. The prompt names the AI app and the action in plain words and offers **Allow once**, **Allow for this session** and **Deny** (Deny has the focus first). A prompt you do not answer within 60 seconds is denied, and the AI app is told so. **Allow for this session** covers one AI app connection and one kind of call: allowing reads does not allow changes, and it is forgotten when the connection closes, the mode or a switch changes, or the token is replaced. AI apps that connect over the shared HTTP address cannot be told apart, so they are asked every time. The two switches and the panic latch always win (ADR-0062).
+
 ### Changed
-- MCP can ask for confirmation before control calls (**Control**, the default), before every call (**All**), or never (**Never**). Copying the MCP token now excludes it from Windows clipboard history and cloud sync; Peeper clears it after 30 seconds only if it is still on the clipboard, and fails closed if protected clipboard access is unavailable.
+- Copying the MCP token now excludes it from Windows clipboard history and cloud sync; Peeper clears it after 30 seconds only if it is still on the clipboard (also when you quit Peeper first, and with one retry), and fails closed if protected clipboard access is unavailable. The Settings hint says the 30 seconds.
 
 ## [0.5.28] - 2026-12-09
 

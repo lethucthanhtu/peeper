@@ -19,16 +19,31 @@ Open **Settings > MCP** in Peeper. There are two switches:
 | **Allow AI agents (MCP)** | Opens the local port. Read-only tools: status, camera list, pictures, alarms, update status. |
 | **Let AI agents control Peeper** | Actions: open a camera, change the layout, start or stop recording, change Eco mode, turn local detection on or off, move a PTZ camera. Needs the first switch as well. |
 
-Control calls also have a **Confirmation** mode:
+**Ask before AI actions** (Settings > MCP) decides when Peeper asks you first:
 
 | Mode | Behavior |
 |------|----------|
 | **Never** | Run allowed calls without asking. |
-| **Control** (default) | Ask before control calls; read-only calls do not need confirmation. |
-| **All** | Ask before every tool call, including read-only calls. |
+| **Control** (default) | Ask before calls that change something (PTZ, preset, recording, detection, Eco, layout, open a camera). Reads (snapshot, camera list, alarms, status) run without asking. |
+| **All** | Ask before every tool call, reads included. |
 
-Confirmation is an additional gate; control calls remain unavailable while **Let AI agents
-control Peeper** is off.
+A prompt names the AI app and the action in plain words (for example "Claude Code wants to: Move
+Front door: left, up, for 500 ms") and offers three answers. **Deny** has the focus, so a stray
+Enter allows nothing.
+
+- **Allow once** runs this call only.
+- **Allow for this session** also covers the next calls of the same kind from the same AI app
+  connection. Allowing reads never allows changes; allowing changes also covers reads. It is
+  forgotten when the connection closes, when you change the mode or either switch, and when you
+  replace the token. Agents that connect over the HTTP address share one connection, so Peeper
+  cannot tell them apart: the button is not offered and each call asks.
+- **Deny**, or no answer within 60 seconds, refuses the call. The AI app gets a clear message
+  ("denied by the user" or "timed out while waiting for confirmation").
+
+Confirmation is an additional gate: it never opens a door the switches keep shut. With **Allow AI
+agents** off nothing runs, and with **Let AI agents control Peeper** off no control call runs, and
+no prompt appears. If you turn a switch off while a prompt is open, the call is refused even if you
+then click Allow.
 
 There is no separate HTTP switch. **Allow AI agents (MCP)** is the switch that opens the port, and
 turning it off closes the port and drops every connection at once.
