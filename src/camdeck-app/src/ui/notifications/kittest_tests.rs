@@ -4,7 +4,7 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-use super::tests::{NoTiles, empty_state, view};
+use super::tests::{FakeTiles, empty_state, view};
 use super::*;
 
 /// What a notification panel frame works on.
@@ -47,7 +47,7 @@ fn open(alarms: &[(&str, &str)]) -> Harness<'static, Hs> {
                 let msgs = show_panel(
                     ui.ctx(),
                     &hs.state,
-                    &NoTiles,
+                    &FakeTiles::default(),
                     &mut hs.ui_state,
                     &mut hs.popups,
                 );
