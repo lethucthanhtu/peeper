@@ -4,6 +4,7 @@ use camdeck_core::secret::InMemorySecretStore;
 
 use super::*;
 use crate::cloud::auth;
+use crate::cloud::http::{ApiHttp, ApiRequest, ApiResponse, NetError};
 use crate::cloud::mock::MockSupabase;
 use crate::cloud::pkce::challenge_of;
 
@@ -151,4 +152,62 @@ fn server_refusals_map_to_what_the_user_can_do() {
     mock.revoke_refresh();
     assert_eq!(t.list(None), Err(TransportError::SignIn));
     assert_eq!(t.user_id(), None);
+}
+
+fn many(n: usize, envelope: Option<&[u8]>) -> Vec<Row> {
+    (0..n).map(|i| row(i, NOW, envelope)).collect()
+}
+
+#[test]
+fn a_listing_is_capped() {
+    let (mock, t) = setup();
+    mock.seed(MockSupabase::USER, many(MAX_LIST_ROWS, None));
+    assert_eq!(t.list(None).map(|rows| rows.len()), Ok(MAX_LIST_ROWS));
+    mock.seed(MockSupabase::USER, vec![row(MAX_LIST_ROWS, NOW, None)]);
+    assert_eq!(t.list(None), Err(TransportError::Rejected));
+}
+
+#[test]
+fn a_fetch_is_capped_in_bytes() {
+    let (mock, t) = setup();
+    let envelope = vec![7_u8; 256 * 1024];
+    let rows = many(MAX_PULL_BYTES / envelope.len() + 1, Some(&envelope));
+    let ids: Vec<_> = rows.iter().map(|r| r.record_id.clone()).collect();
+    mock.seed(MockSupabase::USER, rows);
+    let (all_but_one, _) = ids.split_at(ids.len() - 1);
+    assert_eq!(t.fetch(all_but_one).map(|r| r.len()), Ok(all_but_one.len()));
+    assert_eq!(t.fetch(&ids), Err(TransportError::Rejected));
+}
+
+/// A server that answers a fetch with every row, not just the ones asked for.
+struct Greedy(Arc<MockSupabase>);
+
+impl ApiHttp for Greedy {
+    fn send(&self, req: &ApiRequest) -> Result<ApiResponse, NetError> {
+        let mut req = req.clone();
+        if let Some((head, _)) = req.path_and_query.split_once("&record_id=in.(") {
+            req.path_and_query = head.to_owned();
+        }
+        self.0.send(&req)
+    }
+}
+
+#[test]
+fn rows_nobody_asked_for_are_dropped() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let s = Arc::new(Sessions::new(
+        Arc::new(Greedy(mock.clone())),
+        Arc::new(InMemorySecretStore::new()),
+    ));
+    let code = mock.issue_code_as(&challenge_of(VERIFIER), MockSupabase::USER);
+    let tokens = auth::exchange(s.http(), &code, VERIFIER, s.now()).expect("exchange");
+    s.begin(tokens).expect("begin");
+    let t = SupabaseRecords::new(s);
+    let rows = many(5, Some(b"e"));
+    mock.seed(MockSupabase::USER, rows.clone());
+    assert_eq!(
+        t.fetch(&[id(1), id(3)]),
+        Ok(vec![rows[1].clone(), rows[3].clone()])
+    );
 }

@@ -236,6 +236,15 @@ impl MockSupabase {
         }
     }
 
+    /// Gives `user` these rows as they are, bypassing the RPC and its limits: a server that
+    /// holds, or answers with, more than the real one would.
+    pub fn seed(&self, user: &str, rows: Vec<Row>) {
+        let mut s = lock(&self.state);
+        for row in rows {
+            s.records.insert(user, row);
+        }
+    }
+
     /// Every row account `user` holds.
     pub fn records_of(&self, user: &str) -> Vec<Row> {
         lock(&self.state).records.of(user)

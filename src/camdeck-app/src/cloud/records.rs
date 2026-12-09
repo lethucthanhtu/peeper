@@ -23,6 +23,11 @@ pub const LIST_PAGE: usize = 500;
 /// Live rows per fetch. An envelope is at most 256 KiB, twice that as hex text, so this many fit
 /// the client's 8 MiB answer limit with room to spare.
 pub const FETCH_CHUNK: usize = 12;
+/// Rows one listing may return in all. The server holds at most 10 000 rows per account, so more
+/// than this is a server (or a man in the middle) feeding the client without end.
+pub const MAX_LIST_ROWS: usize = 10_000;
+/// Envelope bytes one fetch may return in all: the account's whole storage quota.
+pub const MAX_PULL_BYTES: usize = 32 * 1024 * 1024;
 
 /// Why a transport call failed. Each maps to one thing the user can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -174,6 +179,9 @@ impl RecordTransport for SupabaseRecords {
             ))?;
             let n = page.len();
             out.extend(page);
+            if out.len() > MAX_LIST_ROWS {
+                return Err(TransportError::Rejected);
+            }
             if n < LIST_PAGE {
                 return Ok(out);
             }
@@ -185,11 +193,20 @@ impl RecordTransport for SupabaseRecords {
             return Err(TransportError::Rejected);
         }
         let mut out = Vec::new();
+        let mut bytes = 0_usize;
         for chunk in ids.chunks(FETCH_CHUNK) {
-            out.extend(self.rows(&format!(
+            let rows = self.rows(&format!(
                 "records?select=record_id,kind,hlc,deleted,envelope&record_id=in.({})",
                 chunk.join(",")
-            ))?);
+            ))?;
+            // A row nobody asked for is dropped, not trusted and not counted.
+            for row in rows.into_iter().filter(|r| chunk.contains(&r.record_id)) {
+                bytes += row.envelope.as_ref().map_or(0, Vec::len);
+                if bytes > MAX_PULL_BYTES {
+                    return Err(TransportError::Rejected);
+                }
+                out.push(row);
+            }
         }
         Ok(out)
     }
