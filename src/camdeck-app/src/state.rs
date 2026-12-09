@@ -6059,26 +6059,6 @@ mod tests {
     }
 
     #[test]
-    fn reduce_motion_survives_a_save_and_reload() {
-        let mut cfg = Config::default();
-        cfg.ui.reduce_motion = true;
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
-        let st = AppState::new(&dir, &cfg, Layout::default());
-        assert!(st.settings.reduce_motion);
-        assert!(st.to_config().ui.reduce_motion);
-    }
-
-    #[test]
-    fn single_key_switch_survives_a_save_and_reload() {
-        let mut cfg = Config::default();
-        cfg.shortcuts.single_keys_off = true;
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
-        let st = AppState::new(&dir, &cfg, Layout::default());
-        assert!(st.settings.shortcuts.single_keys_off);
-        assert!(st.to_config().shortcuts.single_keys_off);
-    }
-
-    #[test]
     fn shortcut_overrides_save_and_survive_a_reload() {
         let id = DeviceId::lan("a");
         let mut st = state_with(&id);
@@ -10351,3 +10331,7 @@ mod rename;
 #[cfg(test)]
 #[path = "state_detect_tests.rs"]
 mod detect_tests;
+
+#[cfg(test)]
+#[path = "state_settings_tests.rs"]
+mod settings_tests;
