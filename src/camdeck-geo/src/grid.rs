@@ -14,6 +14,14 @@ pub use packed::{PackedGrid, PackedGridError};
 
 /// Side of one grid cell in metres.
 pub const CELL_M: f32 = 0.25;
+/// Most cells along either side of a grid: 2048 cells, 512 m at [`CELL_M`]. A site is a car park
+/// or a campus, not a city; the cap keeps a wild coordinate from asking for gigabytes. Larger
+/// requests are cut to it ([`OccupancyGrid::new`], [`OccupancyGrid::covering`]) and larger
+/// stored grids are refused ([`PackedGridError::TooLarge`]).
+pub const MAX_SIDE_CELLS: u32 = 2048;
+/// Furthest an origin index may lie from cell 0 on either axis. With a side of at most
+/// [`MAX_SIDE_CELLS`] it keeps every cell index of a grid inside `i32`.
+pub const MAX_ORIGIN_CELLS: i32 = 1 << 30;
 /// Cameras per grid: one bit each in the per-cell `u32` mask.
 pub const MAX_CAMERAS: u8 = 32;
 /// Distance between samples along a cast ray; half a cell so no cell on the ray is skipped.
@@ -72,8 +80,14 @@ pub struct OccupancyGrid {
 }
 
 impl OccupancyGrid {
-    /// An all-unknown grid of `w` x `h` cells whose first cell is `origin`.
+    /// An all-unknown grid of `w` x `h` cells whose first cell is `origin`. A side over
+    /// [`MAX_SIDE_CELLS`] is cut to it and an origin beyond [`MAX_ORIGIN_CELLS`] is moved to it.
     pub fn new(origin: (i32, i32), w: u32, h: u32) -> Self {
+        let origin = (
+            origin.0.clamp(-MAX_ORIGIN_CELLS, MAX_ORIGIN_CELLS),
+            origin.1.clamp(-MAX_ORIGIN_CELLS, MAX_ORIGIN_CELLS),
+        );
+        let (w, h) = (w.min(MAX_SIDE_CELLS), h.min(MAX_SIDE_CELLS));
         let n = w as usize * h as usize;
         Self {
             origin,
@@ -85,7 +99,8 @@ impl OccupancyGrid {
     }
 
     /// An all-unknown grid holding the metre rectangle `min_m`..`max_m` (corners may be given in
-    /// any order); an empty grid when a coordinate is not finite.
+    /// any order); an empty grid when a coordinate is not finite. A rectangle wider or taller than
+    /// [`MAX_SIDE_CELLS`] keeps its lower corner and is cut to that size.
     pub fn covering(min_m: [f32; 2], max_m: [f32; 2]) -> Self {
         if min_m.iter().chain(&max_m).any(|v| !v.is_finite()) {
             return Self::new((0, 0), 0, 0);

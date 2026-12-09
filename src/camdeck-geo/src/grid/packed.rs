@@ -2,11 +2,23 @@
 
 use core::fmt;
 
-use super::{Cell, OccupancyGrid};
+use super::{Cell, MAX_ORIGIN_CELLS, MAX_SIDE_CELLS, OccupancyGrid};
 
 /// Why a [`PackedGrid`] could not be turned back into an [`OccupancyGrid`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PackedGridError {
+    /// A side is longer than [`MAX_SIDE_CELLS`].
+    TooLarge {
+        /// Columns the grid declares.
+        w: u32,
+        /// Rows the grid declares.
+        h: u32,
+    },
+    /// The origin is further than [`MAX_ORIGIN_CELLS`] from cell 0.
+    OriginOutOfRange {
+        /// The origin the grid declares.
+        origin: [i32; 2],
+    },
     /// A plane does not hold exactly `w * h` entries.
     SizeMismatch {
         /// Cells the grid declares (`w * h`), `None` when that overflows.
@@ -28,6 +40,13 @@ pub enum PackedGridError {
 impl fmt::Display for PackedGridError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::TooLarge { w, h } => write!(
+                f,
+                "packed grid is {w} x {h} cells, more than {MAX_SIDE_CELLS} on a side"
+            ),
+            Self::OriginOutOfRange { origin } => {
+                write!(f, "packed grid origin {origin:?} is out of range")
+            }
             Self::SizeMismatch {
                 expected,
                 kinds,
@@ -83,6 +102,21 @@ impl TryFrom<&PackedGrid> for OccupancyGrid {
     type Error = PackedGridError;
 
     fn try_from(packed: &PackedGrid) -> Result<Self, Self::Error> {
+        if packed.w > MAX_SIDE_CELLS || packed.h > MAX_SIDE_CELLS {
+            return Err(PackedGridError::TooLarge {
+                w: packed.w,
+                h: packed.h,
+            });
+        }
+        if packed
+            .origin
+            .iter()
+            .any(|v| !(-MAX_ORIGIN_CELLS..=MAX_ORIGIN_CELLS).contains(v))
+        {
+            return Err(PackedGridError::OriginOutOfRange {
+                origin: packed.origin,
+            });
+        }
         let expected = (packed.w as usize).checked_mul(packed.h as usize);
         if expected != Some(packed.kinds.len()) || expected != Some(packed.cams.len()) {
             return Err(PackedGridError::SizeMismatch {

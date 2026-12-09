@@ -215,3 +215,90 @@ fn packed_grid_rejects_bad_data() {
     };
     assert!(OccupancyGrid::try_from(&huge).is_err());
 }
+
+#[test]
+fn a_new_grid_is_cut_to_the_maximum_size() {
+    let grid = OccupancyGrid::new((0, 0), u32::MAX, u32::MAX);
+    assert_eq!(
+        (grid.width(), grid.height()),
+        (MAX_SIDE_CELLS, MAX_SIDE_CELLS)
+    );
+    let thin = OccupancyGrid::new((0, 0), 10, 3);
+    assert_eq!(
+        (thin.width(), thin.height()),
+        (10, 3),
+        "small grids are kept"
+    );
+}
+
+#[test]
+fn covering_a_huge_rectangle_is_cut_to_the_maximum_size() {
+    let grid = OccupancyGrid::covering([-1.0e9, -1.0e9], [1.0e9, 1.0e9]);
+    assert_eq!(
+        (grid.width(), grid.height()),
+        (MAX_SIDE_CELLS, MAX_SIDE_CELLS)
+    );
+    let max_m = MAX_SIDE_CELLS as f32 * CELL_M;
+    let exact = OccupancyGrid::covering([0.0, 0.0], [max_m, 4.0]);
+    assert_eq!((exact.width(), exact.height()), (MAX_SIDE_CELLS, 16));
+}
+
+#[test]
+fn a_grid_far_from_the_origin_can_be_scanned_for_blind_spots() {
+    let mut grid = OccupancyGrid::new((i32::MAX, i32::MIN), 16, 8);
+    let (ox, oy) = grid.origin();
+    paint(&mut grid, 0, ox..ox + 4, oy..oy + 8);
+    paint(&mut grid, 1, ox + 12..ox + 16, oy..oy + 8);
+    let spots = grid.blind_spots();
+    assert_eq!(spots.len(), 1, "{spots:?}");
+    assert_eq!(spots[0].cells.len(), 8 * 8);
+    assert!(
+        spots[0]
+            .cells
+            .iter()
+            .all(|&(x, _)| (ox + 4..ox + 12).contains(&x))
+    );
+}
+
+#[test]
+fn packed_grid_rejects_a_size_over_the_maximum() {
+    let wide = PackedGrid {
+        origin: [0, 0],
+        w: MAX_SIDE_CELLS + 1,
+        h: 1,
+        kinds: vec![0; MAX_SIDE_CELLS as usize + 1],
+        cams: vec![0; MAX_SIDE_CELLS as usize + 1],
+    };
+    assert_eq!(
+        OccupancyGrid::try_from(&wide),
+        Err(PackedGridError::TooLarge {
+            w: MAX_SIDE_CELLS + 1,
+            h: 1
+        })
+    );
+    let widest = PackedGrid {
+        w: MAX_SIDE_CELLS,
+        kinds: vec![0; MAX_SIDE_CELLS as usize],
+        cams: vec![0; MAX_SIDE_CELLS as usize],
+        h: 1,
+        ..wide
+    };
+    assert!(OccupancyGrid::try_from(&widest).is_ok());
+}
+
+#[test]
+fn packed_grid_rejects_an_origin_that_would_overflow() {
+    let packed = PackedGrid {
+        origin: [i32::MAX, 0],
+        w: 2,
+        h: 1,
+        kinds: vec![0; 2],
+        cams: vec![0; 2],
+    };
+    assert_eq!(
+        OccupancyGrid::try_from(&packed),
+        Err(PackedGridError::OriginOutOfRange {
+            origin: [i32::MAX, 0]
+        })
+    );
+}

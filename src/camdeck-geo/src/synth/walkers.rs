@@ -51,7 +51,7 @@ struct Walker {
 }
 
 /// Walks `walkers` people along the yard's route and returns what every camera detects, `fps`
-/// frames per second for `secs` seconds, ordered by time then camera then walker.
+/// frames per second for `secs` seconds, ordered by time then walker then camera.
 ///
 /// Each walker starts at a random time in the first half of the walk, walks the whole route once
 /// (either way) at 1.1 to 1.5 m/s, and is detected in a camera whenever the feet are in view and

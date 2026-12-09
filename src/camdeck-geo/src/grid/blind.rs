@@ -50,6 +50,8 @@ impl OccupancyGrid {
     /// The 4-connected region of `region` cells containing flat index `start`, as sorted cell
     /// indices.
     fn flood(&self, start: usize, region: &[bool], seen: &mut [bool]) -> Vec<(i32, i32)> {
+        // `w`, `h` and `origin` are bounded (`MAX_SIDE_CELLS`, `MAX_ORIGIN_CELLS`), so a cell index
+        // never leaves `i32`.
         let w = self.w as usize;
         let mut cells = Vec::new();
         let mut stack = vec![start];
