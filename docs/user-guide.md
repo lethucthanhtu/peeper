@@ -42,6 +42,8 @@ switch to English under [Settings](#settings).
 - [AI agents (MCP)](#ai-agents-mcp)
 - [Phone apps (preview)](#phone-apps-preview)
 - [Settings](#settings)
+  - [Search settings](#search-settings)
+  - [Screen readers](#screen-readers)
 - [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
 - [Troubleshooting](#troubleshooting)
@@ -137,8 +139,12 @@ Lechange accounts).
    **Stopped**.
 3. Click **Sign in** (or **Sign in to {brand}** from the empty state) and complete the form.
 
-The sign-in form is supplied by the bridge. At the time of writing its field labels are
-Vietnamese, because the bridges ship fixed text.
+If no bridge is installed, the list says "No bridges installed." Click **Install a bridge** to
+open the documentation, which explains how to add one.
+
+The sign-in form is supplied by the bridge. Each field has a visible label, and **Cancel** and
+**Submit** sit at the bottom. Press Enter in a field to submit. At the time of writing the field
+labels are Vietnamese, because the bridges ship fixed text.
 
 ### EZVIZ
 
@@ -175,8 +181,9 @@ After sign-in, the dialog lists the account's cameras:
   added. Peeper then uses the LAN video and the cloud only for PTZ when needed ("Uses LAN
   video; cloud PTZ when needed."). Peeper matches the two by serial number.
 
-Use **Sign out** to forget the account and delete its stored credentials. **Disconnect**
-stops the bridge but keeps the credentials.
+Use **Sign out** to forget the account and delete its stored credentials. It asks first: "Sign
+out of this account? You will need to sign in again to use its cameras." **Disconnect** stops
+the bridge but keeps the credentials.
 
 ### Bridge states
 
@@ -188,7 +195,7 @@ stops the bridge but keeps the credentials.
 | **Incompatible** | The bridge speaks a protocol version Peeper does not support. Reinstall a matching build. |
 | **Crashed** | The bridge exited unexpectedly. |
 | **Retry in {s} s** | Peeper restarts the bridge after a delay: 2, 5, 15 and 30 seconds, then every minute. |
-| **Disabled** | "Disabled after repeated errors." After 5 crashes in 10 minutes Peeper stops restarting the bridge. Hover the log tooltip for the log path, fix the cause, then click **Connect**. |
+| **Disabled** | "Disabled after repeated errors." After 5 crashes in 10 minutes Peeper stops restarting the bridge. The card shows the log path as text. Fix the cause, then click **Connect**. |
 
 A crashing bridge never takes the app down. Other cameras keep playing.
 
@@ -257,11 +264,13 @@ Nothing is lost by staying in it.
 - **See it.** **Settings > Accounts & bridges > Peeper account** says "Local mode", and the title-bar
   status reads "Local mode". **Sign in with Google** is a quiet option below it, in builds that
   have a sync service.
-- **Turn off cloud sync completely.** While you are signed out, this switch makes Local mode
-  permanent on this PC. The sign-in button disappears, Peeper never calls the sync service, and at
-  start it does not try to restore an old session. Turn the switch off again to bring sign-in
-  back; a session saved before is restored then. The switch is not offered while you are signed
-  in: sign out first. It is off by default.
+- **The Cloud sync switch.** While you are signed out, **Cloud sync** is a plain on and off
+  switch. It is on by default. Turn it off to make Local mode permanent on this PC: the sign-in
+  button disappears, Peeper never calls the sync service, and at start it does not try to
+  restore an old session. The hint reads "Turn off to hide sign-in and never contact the sync
+  service. Everything stays on this PC." Turn the switch on again to bring sign-in back; a
+  session saved before is restored then. The switch is not offered while you are signed in: sign
+  out first.
 - **Sign out.** **Sign out** asks you to confirm. Your cameras and settings stay as they are. The
   box **Also forget sync data on this device** is not ticked by default; tick it to also delete the
   device id and the sync keys that Peeper saved on this PC. Choose **Cancel** and nothing changes.
@@ -305,8 +314,8 @@ is refused until you make room, by removing a device you no longer use.
 If something goes wrong:
 
 - **There is no sign-in button; Peeper says "Local mode".** Either this build has no sync service
-  (install a build from the project releases that has one), or **Turn off cloud sync completely**
-  is on (turn it off in the same group).
+  (install a build from the project releases that has one), or **Cloud sync**
+  is off (turn it on in the same group).
 - **The browser page says the sign-in failed, or nothing happens.** Click **Cancel sign-in** and try
   again. Check that your PC can open the sign-in page in the browser.
 - **Peeper signed you out after a while.** The sync service refused to renew your session, for
@@ -357,7 +366,7 @@ that syncs. In a round, Peeper checks your session, fetches what is new and appl
 sends your own changes. Changes from another PC show up as if you had made them here: tiles,
 layout and the saved settings update at once.
 
-To sync right away, click **Sync now**. Local mode and **Turn off cloud sync completely** never
+To sync right away, click **Sync now**. Local mode and a **Cloud sync** switch that is off never
 run a round.
 
 If this PC is offline, Peeper tries again by itself after 30 seconds, then waits longer each time,
@@ -374,8 +383,16 @@ The state shows as an icon and a word on **Settings > Accounts & bridges > Peepe
 | **Syncing…** | A round is running. |
 | **Up to date** | The last round worked. A line under it reads "Last synced" and a time, for example "Last synced 3 hours ago". |
 | **Offline. Peeper will try again by itself.** | This PC cannot reach the sync service. Your cameras and settings keep working. |
-| **Needs your attention** | Peeper needs a key step first (see [Keys and devices](#keys-and-devices)). |
+| **Needs your attention** | Peeper needs a key step first (see [Keys and devices](#keys-and-devices)). A line under it says why and what ends it (see below). |
 | **Sync failed** | A round failed. The notice says why. Click **Try again**, which takes the place of **Sync now**. |
+
+Under **Needs your attention**, one sentence says why nothing syncs yet:
+
+- After a new recovery code: "Nothing syncs yet. Save your new recovery code below, then press I
+  saved it."
+- While this PC waits for approval: "Nothing syncs yet because this PC is not approved. Approve it
+  on a device that is already signed in, or use your recovery code below." A **Check for
+  approval** button asks the other device's answer again.
 
 A small icon next to the app name in the title bar shows the same while you are signed in, with a
 different shape for each state. **Offline** shows in a warning colour. Hover the icon to read the
@@ -408,15 +425,21 @@ Everything that syncs is encrypted on your device. Only your own devices hold th
 
 - **First device: the recovery code.** When you sign in for the first time, Peeper shows
   **Your recovery code** once. Write it down or keep it in a password manager (**Copy** puts it
-  on the clipboard), then click **I saved it**. The first sync waits for this click. If you
+  on the clipboard, and **Save to file** writes it to a text file in a folder you choose), then
+  click **I saved it**. The file is plain text, so keep it somewhere private, such as a password
+  manager or a USB stick. There is no print button. If the file cannot be saved, Peeper says
+  "Could not save the file. Copy the code or write it down instead." The first sync waits for this click. If you
   close Peeper before it, the code is gone; make a new one later with **New recovery code**.
 - **A new PC: approve it.** Sign in on the new PC. It shows **Approve this PC on another
   device** and a code such as `ABCD-EFGH`. On a device that is already signed in, open
   **Settings > Accounts & bridges**: the request says "<name> wants to sync" with a code. Click
-  **Approve** only if the codes match, else **Deny**. Then click **Check again** on the new PC.
+  **Approve** only if the codes match. **Approve** is the main button on that card. **Deny**
+  asks first: "Deny this device? It cannot sync your data unless it asks again and you approve
+  it." Then click **Check again** on the new PC.
 - **No other device left: use the recovery code.** On the new PC, type it under **No other
   device? Use your recovery code** and click **Unlock**.
-- **Remove a device.** In **Devices that sync**, click **Remove** next to it and confirm. It
+- **Remove a device.** In **Devices that sync**, click **Remove** next to it and confirm. A note above the list says
+  that removing a device makes a new recovery code and the old one stops working. The device
   stops syncing and has to be approved again to come back. Peeper changes the key at the same
   time. The device you are on, if it is the only one, cannot be removed; sign out instead.
 - **New recovery code.** Lost the code? Click **New recovery code** and confirm. Peeper shows the
@@ -635,7 +658,8 @@ preset `#1`, `17:00` to preset `#3`).
 
 Both go to folders you can set in [Settings](#settings). By default snapshots go to
 `<data folder>\snapshots`, and recordings go to the snapshot folder. Folders must be full
-paths and may not be on drive C:.
+paths. A folder on drive C: is allowed, but Settings warns you that recordings can fill the
+system drive.
 
 ## Playback and clips
 
@@ -722,7 +746,7 @@ folder.
   and other tiles are muted. When you let go, every tile goes back to the sound and volume it
   had before. Press **Mute** while talking to silence the camera for that talk only.
 - If the camera hears itself and you get an echo, use headphones or turn on
-  **Settings > Advanced > Mute live audio while talking**. Then the talking tile is muted while
+  **Settings > Video and sound > Mute live audio while talking (reduces echo)**. Then the talking tile is muted while
   you talk, as in earlier versions.
 - If Windows blocks the microphone, allow it in Settings > Privacy > Microphone.
 
@@ -862,8 +886,13 @@ centre.
   and an unread accent dot) or icon cards for pictureless events. Use **Mark all read** in the
   header to clear the badge.
 - Filter quickly with the **All**, **People**, **Motion** and **System** chips, narrow to one
-  camera with the **Camera** menu, or pick a single event type (such as Doorbell or Offline) from
-  the **Kind** menu.
+  camera with the **Camera** menu (it reads **All cameras** until you pick one), or pick a single
+  event type (such as Doorbell or Offline) from the **Kind** menu (it reads **All kinds** until
+  you pick one). Each filter has a name that a screen reader reads out.
+- An empty list says what to do. If no alarm has arrived yet, it reads "Alarms from your cameras
+  show up here when they happen." with an **Open settings** button. If your filters hide
+  everything, it reads "No notifications match this filter." with a **Show all** button that
+  clears the filters.
 - Click a card's picture or **View picture** to open the full-viewport **Picture Lightbox**.
   Press `Esc` (or click the backdrop) to close, use `Left`/`Right` arrow keys or the side buttons
   to step through pictures, click **Save picture** to save a copy to your snapshot folder, or
@@ -888,7 +917,9 @@ In **Settings > Notifications**:
 
 - **General**
   - **Enable system notifications** shows Windows toasts for events.
-  - **Do Not Disturb** with a **Time range:** silences toasts during those hours.
+  - **Do Not Disturb** silences toasts during quiet hours. When it is on, two rows appear:
+    **Quiet hours start** and **Quiet hours end**. Each row has an hour field and a minute field.
+    The default is 22:00 to 07:00.
   - **At startup** decides what happens with events from while Peeper was closed:
     **Summary** (default) shows one toast such as "3 events while Peeper was closed", and
     nothing when there were none. **Nothing** shows no startup toast.
@@ -899,6 +930,9 @@ In **Settings > Notifications**:
   apply to every camera.
 - **Notify for cameras** has one switch per camera. Turn a camera off to silence it; the
   event kinds apply to the cameras left on.
+
+When **Enable system notifications** is off, the options below it are dimmed and a line says
+"Turn on notifications above to change these."
 
 A toast shows a small picture of the event when Peeper has one: the event picture from the
 cloud, or for local detection the frame that was analysed. Peeper keeps these pictures on
@@ -942,10 +976,16 @@ L2/R2) zoom. Hold the preset button and press a D-pad direction to recall preset
 Settings under **Gamepad**:
 
 - **Deadzone**: how far a stick must move before it counts.
-- **PTZ speed** and **Invert Y**.
+- **PTZ speed** and **Invert Y**. The two sliders have names, so a screen reader reads
+  **Deadzone** and **PTZ speed** with their values.
 - **Work in the background**: keep reading the controller while Peeper is not focused.
 - **Buttons**: click a button name (**Click, then press a pad button**), press the new pad
-  button, and repeat. **Test** shows live input. **Reset to default** restores the table.
+  button, and repeat. **Test** shows live input. If you give a button an action that another button already had, the
+  two buttons trade actions so no button has two. A note under the list then says "{a} and {b}
+  traded buttons, so no button has two actions."
+- **Reset to default** asks first: "Reset the deadzone, speed, Y axis, background input and
+  buttons to their defaults?" Choose **Reset** to restore the table and the other settings above, or
+  cancel to keep them.
 
 ## Keyboard shortcuts
 
@@ -1067,8 +1107,8 @@ some cameras to **Motion**.
 ## Eco mode
 
 Eco mode uses as little CPU, graphics and network as Peeper can while alarms keep arriving.
-Turn it on in **Settings > Advanced > Eco mode**, with the leaf button in the grid header, with
-or with `Ctrl+E`. While it is on, a small **Eco** badge
+Turn it on in **Settings > Video and sound > Eco mode**, with the leaf button in the grid header, or
+with `Ctrl+E`. While it is on, a small **Eco** badge
 shows in the title bar; click it to turn Eco mode off again. It applies at once, with no restart.
 
 | What changes | Notes |
@@ -1096,15 +1136,29 @@ as usual, so the window never disappears with no way back.
 
 Peeper can let an AI app such as Claude Code, Codex, Claude Desktop, Cursor, Gemini CLI or Orca look at
 your cameras and, if you allow it, control Peeper. It is off by default. Turn it on in
-**Settings > MCP**: **Allow AI agents (MCP)** opens a local port on this PC and gives read-only
+**Settings > Advanced > AI assistants**: **Allow AI agents (MCP)** opens a local port on this PC and gives read-only
 tools (camera list, pictures, alarms, status). **Let AI agents control Peeper** adds actions (open
-a camera, layout, recording, Eco mode, detection, PTZ). The server runs inside Peeper, so Peeper
-must be running. AI apps connect to `127.0.0.1` with a token that you copy from the same page;
+a camera, layout, recording, Eco mode, detection, PTZ). When you turn **Let AI agents control
+Peeper** on, Peeper asks first: "Let AI agents control Peeper? They can open cameras, change the
+layout, record and move PTZ cameras." The **Cancel** button has focus, so pressing Enter does not
+turn it on; choose **Turn on** to confirm. Turning it off does not ask. The server runs inside
+Peeper, so Peeper must be running. AI apps connect to `127.0.0.1` with a token that you copy from the same page;
 nothing outside your PC can reach it. Because any program on this PC could try the port, keep the
 token private and use **Regenerate** if it may have leaked. **Ask before AI actions** can be set to
 **Never**, **Control** (the default), or **All**; the prompt offers **Allow once**, **Allow for this session** and **Deny**, and no answer within 60 seconds denies. Copying the token excludes it from Windows clipboard history
 and cloud sync; Peeper clears it after 30 seconds only if it is still on the clipboard. Pictures an
-agent asks for go to the AI app you connected. Setup steps for each AI app are in
+agent asks for go to the AI app you connected.
+
+To connect an assistant in one step, use **Copy setup for Claude Desktop** or **Copy setup for
+VS Code** in **AI assistants**. Paste the copy into the assistant. The copy contains your token
+and Peeper treats it as a secret, so it never shows the token on screen. After you copy, Peeper
+says "Setup copied. It contains your token, so paste it only into your assistant." The Claude
+Desktop setup needs Node.js (`npx`) on this PC. For other AI apps, the **Connect an AI app**
+block has the settings to copy, with **Copy token** and **Regenerate**.
+
+If the server fails, **AI assistants** shows an icon, the
+word **Error** and what went wrong. Click **Restart** ("Restarts the server on another port.")
+to try again on a new port. Setup steps for each AI app are in
 [Peeper and AI agents](mcp.md).
 
 ## Phone apps (preview)
@@ -1134,22 +1188,33 @@ has no chip or setting.
 ## Settings
 
 Open **Settings** from the toolbar. The left sidebar lists the tabs in this order:
-**Appearance**, **Accounts & bridges**, **Areas**, **Storage**, **Notifications**, **Gamepad**,
-**Shortcuts**, **Local detection**, **Start-up and updates**, **MCP**, **Advanced**. The
-selected tab shows grouped cards and toggles on the right.
+**Appearance**, **Accounts & bridges**, **Areas**, **Storage**, **Video and sound**,
+**Notifications**, **Gamepad**, **Shortcuts**, **Local detection**, **Start-up and updates**,
+**Advanced**. The selected tab shows grouped cards and toggles on the right. To find a setting
+without knowing its tab, use [Search settings](#search-settings).
+
+Each tab title is a heading, so a screen reader can jump to it. **Apply** is the primary
+button and stays off until you change something. An error shows an icon and the
+word **Error**, so you do not have to rely on colour.
 
 | Section | Setting | Notes |
 |---------|---------|-------|
 | **Appearance** | **Language** | **System**, **Tiếng Việt** or **English**. |
-| | **Theme** | **System**, **Light** or **Dark**. |
+| | **Theme** | **System**, **Light** or **Dark**. The hint for **System** reads "Matches Windows when set to System." |
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
-| **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it syncs your cameras and some settings between your PCs, end to end encrypted. Camera passwords never sync. **Turn off cloud sync completely** keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
+| **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it syncs your cameras and some settings between your PCs, end to end encrypted. Camera passwords never sync. Turning the **Cloud sync** switch off keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
-| **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
+| **Storage** | **Snapshots** | Type a full path and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. A folder on drive C: is allowed, with a warning. |
 | | **Recordings** | Same rules. Empty means the snapshot folder. |
+| | **Data folder** | Shows where Peeper keeps its data. Read-only, and the last item on the tab. |
+| **Video and sound** | **Performance**: **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
+| | **Performance**: **Decoding** | **Auto** (default), **GPU** or **CPU**; see [Decoding](#decoding). Changing it restarts the live pictures. |
+| | **Performance**: **Decoding GPU** | Shown only when the PC has two or more graphics cards, and hidden in CPU mode. **System default** (default) or a card by name. See [Decoding](#decoding). |
+| | **Performance**: **Sharper zoom** | **Auto** (default) or **Off**. "Sharpens a zoomed-in camera. Off uses the plain picture and the least CPU." See [Sharper zoom](#sharper-zoom). |
+| | **Sound**: **Mute live audio while talking (reduces echo)** | Off by default. Mutes the talking tile while you talk; see [Audio and push-to-talk](#audio-and-push-to-talk). |
 | **Notifications** | See [Notifications](#notifications). | |
 | **Gamepad** | See [Gamepad](#gamepad). | |
 | **Shortcuts** | See [Keyboard shortcuts](#keyboard-shortcuts). | |
@@ -1160,16 +1225,22 @@ selected tab shows grouped cards and toggles on the right.
 | | **Check for updates automatically** | On by default. Checks at start and every 6 hours. See [About and updates](#about-and-updates). |
 | | **Download updates in the background** | On by default. Downloads a found update so it is ready to install. Not in Eco mode or on a metered connection. |
 | | **About Peeper...** | Opens the About dialog. |
-| **MCP** | **Allow AI agents (MCP)** | Off by default. Opens a local port so a connected AI app can read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). Shows the address, the token (**Copy token**, **Regenerate**) and **New port**. |
-| | **Ask before AI actions** | **Control** by default asks before each call that changes something. **All** asks before every tool call; **Never** skips the question. Answers: **Allow once**, **Allow for this session**, **Deny** (also after 60 seconds). |
-| | **Let AI agents control Peeper** | Off by default; needs the switch above. Lets an AI app change things in Peeper. |
-| | **Connect an AI app** | Ready-to-copy setup for Claude Code, Codex, Cursor, VS Code, Gemini CLI and Orca, and **Install in Claude Desktop**. For Orca, paste the setup with its `Authorization` header; the URL alone does not work. See [Peeper and AI agents](mcp.md). |
-| **Advanced** | **Eco mode** | Off by default. Uses as little CPU and power as it can while alarms keep arriving; see [Eco mode](#eco-mode). Applies at once. |
-| | **Decoding** | **Auto** (default), **GPU** or **CPU**; see [Decoding](#decoding). Changing it restarts the live pictures. |
-| | **Decoding GPU** | Shown only when the PC has two or more graphics cards, and hidden in CPU mode. **System default** (default) or a card by name. See [Decoding](#decoding). |
-| | **Log level** | **Default**, or a level. "Applies after restart." |
-| | **Sharper zoom** | **Auto** (default) or **Off**. "Sharpens a zoomed-in camera. Off uses the plain picture and the least CPU." See [Sharper zoom](#sharper-zoom). |
-| | **Data folder** | Shows where Peeper keeps its data. |
+| **Advanced** | **Log level** | **Default**, or a level. "Applies after restart." |
+| | **AI assistants** | The home of the AI agent settings, which used to be the **MCP** tab. **Allow AI agents (MCP)** is off by default and opens a local port so a connected AI app can read cameras, pictures and alarms; see [AI agents (MCP)](#ai-agents-mcp). **Let AI agents control Peeper** asks before it turns on. **Ask before AI actions** is **Control** by default and asks before each call that changes something; **All** asks before every tool call and **Never** skips the question. Answers: **Allow once**, **Allow for this session**, **Deny** (also after 60 seconds). **Copy setup for Claude Desktop** and **Copy setup for VS Code** copy a ready setup that includes your token. **Connect an AI app** has the setup for Claude Code, Codex, Cursor, Gemini CLI and Orca (for Orca, paste the setup with its `Authorization` header; the URL alone does not work), plus **Copy token**, **Regenerate** and **Restart** for the server. See [Peeper and AI agents](mcp.md). |
+
+### Search settings
+
+The **Search settings** box sits above the tab list. Type a word and the right side shows
+**Search results**: every setting whose name or tab matches all the words you typed. Click a
+result to jump to its tab and clear the box, or press `Enter` to jump to the first result. If nothing matches, it says "No setting matches your search."
+
+Matching is on plain text and ignores upper and lower case, but not accents. In Vietnamese, type
+the accents ("thông báo", not "thong bao").
+
+### Screen readers
+
+Each popup window has its own accessibility tree. A screen reader such as Narrator or NVDA can
+read and focus the controls in a popup. See [ADR-0065](adr/0065-popup-window-accesskit-layers.md).
 
 ### 2D area sketch map
 
@@ -1227,11 +1298,12 @@ A zoomed tile shows its zoom level at the top right. Under it, a **Sharp** chip 
 zoom is working on that tile. If the sharpening filter cannot run on your graphics card, the
 chip says **Sharp: decode only** (only the zoomed decode helps) or **Sharp unavailable** (Local
 detection is on, so nothing sharpens). Click the chip to turn Sharper zoom off. To turn it back
-on, right-click the zoom level and tick **Sharper zoom**, or use **Settings > Advanced**. Click
+on, right-click the zoom level and tick **Sharper zoom**, or use **Settings > Video and sound**. Click
 the zoom level, or choose **Reset zoom** in its right-click menu, to zoom back out.
 
 A folder you enter or pick must be a full path such as `E:\Peeper`. Peeper rejects relative
-paths ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").
+paths ("Enter a full path (e.g. E:\Peeper)."). A folder on drive C: is allowed, but Peeper warns
+you: "This folder is on drive C:. Recordings can fill the system drive and slow Windows down."
 
 ### Browse for a folder
 
@@ -1240,8 +1312,8 @@ Each storage folder has a **Browse…** button next to **Reset** and **Apply**.
 1. Click **Browse…**. The Windows folder dialog opens. Peeper keeps running while it is open, and
    both **Browse…** buttons stay off until you close the dialog.
 2. Pick a folder and confirm. Peeper puts the path in the field and applies it, as if you had
-   clicked **Apply**. If the folder is not allowed (for example, it is on drive C:), the field
-   shows the same message as for a typed path.
+   clicked **Apply**. If the folder is not allowed (for example, it is not a full path), the field
+   shows the same message as for a typed path. A folder on drive C: is applied, with the warning.
 3. If you cancel the dialog, nothing changes.
 
 The text field stays editable, so you can still type or paste a path and click **Apply**.
@@ -1259,7 +1331,7 @@ This applies to **Notify for cameras** in **Settings > Notifications**, **Settin
 
 ### Decoding
 
-**Settings > Advanced > Decoding** chooses which part of the PC turns the camera stream into a
+**Settings > Video and sound > Decoding** chooses which part of the PC turns the camera stream into a
 picture.
 
 - **Auto** (default) uses the graphics card (GPU) when it can decode the stream, and the CPU
@@ -1296,7 +1368,8 @@ OS/architecture and build type (with no personal data or file paths) for bug rep
 Under **Project** and **Policies and licences**, Peeper links to its official GitHub pages
 (**Repository**, **Documentation**, **Release notes**, **Report a bug**, **Request a feature**,
 **Security policy**, **Privacy**, and **Licence** — opened over HTTPS only in your browser) and
-**Third-party licences** (opens `THIRD_PARTY_NOTICES.md`, next to `peeper.exe`).
+**Third-party licences** (opens `THIRD_PARTY_NOTICES.md`, next to `peeper.exe`). Every link in
+**About** looks the same, and each group has a proper heading so a screen reader can jump to it.
 
 **Check for updates** asks GitHub for the newest release of Peeper. When **Check for updates
 automatically** is on, Peeper also checks when it starts and every 6 hours; that automatic check
@@ -1311,11 +1384,15 @@ that the file is a Peeper installer, and its signature (see
 [The signature check](#the-signature-check)); anything else is deleted.
 
 When the download is ready, a notice, a dot on the **About** button and a Windows notification
-say **Peeper X.Y.Z is ready to install**. Click any of them to open the update dialog: it shows
-your current version, the installer size, what's new, the download progress and these
-choices.
+say **Peeper X.Y.Z is ready to install**. Click any of them to open the one update dialog. Its title is
+"Update Peeper" and it says "Peeper {version} is ready to install". It shows your current
+version, the installer size, a plain list of **What's new** (release notes without markup),
+the download progress and a line that says the installer's signature and SHA-256 are checked
+before it runs. The **About** dialog also has a **View update** card that opens the same
+dialog. Its choices are these.
 
-- **Install and restart** closes Peeper (cameras and cloud connections stop cleanly), installs
+- **Install and restart** is the main button. Its label says what it does and changes as it
+  works: **Downloading...**, then **Restarting...**. It closes Peeper (cameras and cloud connections stop cleanly), installs
   the update silently into the folder Peeper runs from and starts Peeper again. Your data and
   settings stay. If the install fails, Windows puts the old version back, Peeper starts again
   and tells you the error code and where the install log is (`<data folder>\logs`).
@@ -1384,7 +1461,7 @@ All state lives in one data folder:
 - If the environment variable `CAMDECK_HOME` is set and not empty, Peeper uses that folder
   instead.
 
-You can see the active path in **Settings > Advanced > Data folder**.
+You can see the active path in **Settings > Storage > Data folder**.
 
 ```text
 <data folder>
@@ -1427,7 +1504,7 @@ use the per-user MSI default or set `CAMDECK_HOME`.
 
 ### Video glitches or colours are wrong
 
-Open **Settings > Advanced** and switch **Decoding** to **CPU**. If you have more than one graphics
+Open **Settings > Video and sound** and switch **Decoding** to **CPU**. If you have more than one graphics
 card, you can first try another card with **Decoding GPU**. The line under **Decoding** says what
 Peeper is using now and, when a camera is on the CPU, why. See [Decoding](#decoding).
 

@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Search in Settings.** A search box above the tab list finds a setting in any tab. Type a few letters and a **Search results** list appears. Click a result, or press Enter for the first one, and Settings jumps to that tab. Matching is plain text, so Vietnamese needs the accents.
+- **A Video and sound tab** in Settings. It holds **Eco mode**, **Decoding**, **Decoding GPU** and **Sharper zoom** under **Performance**, and **Mute live audio while talking (reduces echo)** under **Sound**.
+- **AI assistants block with one-click setup** (Settings > Advanced). **Copy setup for Claude Desktop** and **Copy setup for VS Code** put a ready-made setup on the clipboard. The copy includes your token and is marked as a secret for Windows, and Peeper never shows the token on screen. The Claude Desktop setup needs Node.js (`npx`).
+- **Turning on Let AI agents control Peeper now asks first.** The dialog lists what an AI app can then do, and **Cancel** has the focus. Turning it off does not ask.
+- **A Restart button for the AI server.** When the local AI server fails, Settings shows an icon, the word **Error** and **Restart**. Restart starts the server on another port.
+- **A Cloud sync switch** in **Settings > Accounts & bridges > Peeper account**. It reads as a plain on and off switch instead of the old "turn off" wording.
+- **Save the recovery code to a file.** **Save to file** sits next to **Copy**. The file is plain text, so keep it somewhere private.
+- **A reason and a next step under Needs your attention.** The card now says whether you need to save a new recovery code, approve this PC on another device, or check for approval, and offers the button for it.
+- **Install a bridge** in an empty bridge list opens the bridge install guide.
+- **View update** card in **About Peeper** opens the one update dialog.
+
+### Changed
+- **Settings tabs.** **Eco mode**, **Decoding**, **Decoding GPU** and **Sharper zoom** moved from **Advanced** to **Video and sound**, and **Mute live audio while talking** moved there too. **Data folder** moved to **Storage**. **Advanced** keeps **Log level** and now holds the AI assistants section. The **MCP** tab is gone.
+- **Settings controls are clearer.** **Apply** is the main button and works only after you change something. An error shows an icon and the word **Error**, not colour alone. The system theme reads **System** everywhere. Page and group titles are real headings for screen readers.
+- **Quiet hours are two named rows**, **Quiet hours start** and **Quiet hours end**, each with hour and minute fields. When system notifications are off, the options below them say "Turn on notifications above to change these."
+- **A folder on drive C: is allowed.** Peeper used to refuse it. It now shows a warning that recordings can fill the system drive.
+- **One update dialog.** The main button says what it does: **Install and restart**, then **Downloading...**, then **Restarting...**. **Skip this version** and **Later** are real buttons. Release notes show as a plain list. **About Peeper** has one link style and proper heading levels.
+- **Gamepad.** Each slider has a name for screen readers. **Reset to default** asks before it resets. When you give a button an action another button had, a note says the two buttons traded places.
+- **Bridges.** **Sign out** of a bridge account asks first. The sign-in form has a label on each field and **Cancel** and **Submit** at the bottom. Hints that appeared only on hover are now visible text.
+- **Cloud sync approval.** The device approval card has one main button, **Approve**. **Deny** asks first. **Remove** says that a removed device makes a new recovery code. The recovery code can no longer be printed, and the storage-usage line is gone.
+- **Notifications centre.** An empty list now says what to do: **Open settings** when no alarm has arrived, **Show all** when the filters hide everything. The camera filter reads **All cameras**, and each filter has a name for screen readers.
+- **Destructive confirmations** are solid red buttons. The note about reserved keys has an icon.
+- **Screen readers can read popup windows** (ADR-0065). Each popup now has its own accessibility tree, so Narrator and NVDA can read and focus the controls inside it.
+
+### Fixed
+- The AI assistants section in Settings has one heading, not two.
+
 ## [0.5.31] - 2026-12-09
 
 ### Added
