@@ -9,7 +9,6 @@ use std::collections::HashSet;
 use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke};
 
 use camdeck_config::model::{Grid, ListMode};
-use camdeck_core::caps::{CameraSettingKey, CameraSettingValue, DefenceMode};
 use camdeck_core::ids::DeviceId;
 
 use super::icons::{self, Icon};
@@ -17,7 +16,6 @@ use super::side_bridges::{SideBridge, SideKey};
 use super::theme::{self, radius, size, space, text};
 use super::tile::{self, TileState};
 use super::{GRIDS, TileSource, page_of, page_steps};
-use crate::cam_settings::CamSettingsMsg;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Dialog, Msg};
 
@@ -42,6 +40,8 @@ pub struct ListState {
     pub filter: Option<SideKey>,
     /// Card mode's preview pictures, refreshed at most every few seconds (ADR-0058).
     pub previews: super::side_cards::PreviewCache,
+    /// A Rename or Remove chosen in a row's menu that still waits for the user's answer.
+    pub row_action: Option<super::camera_row_menu::RowAction>,
 }
 
 /// Drops the list's provider filter when its provider is gone (disabled, or its last camera
@@ -479,32 +479,6 @@ pub fn matches_query(name: &str, query: &str) -> bool {
     q.is_empty() || name.to_lowercase().contains(&q.to_lowercase())
 }
 
-/// The camera whose defence mode the list footer toggles, with its current mode.
-fn defence_target(state: &AppState, tiles: &dyn TileSource) -> Option<(DeviceId, DefenceMode)> {
-    let id = state
-        .cameras
-        .iter()
-        .find(|c| {
-            tiles
-                .capabilities(&c.id)
-                .is_some_and(|caps| caps.controls.defence_mode)
-        })?
-        .id
-        .clone();
-    let mode = state
-        .cam_settings
-        .defence_mode(&id)
-        .unwrap_or(DefenceMode::Off);
-    Some((id, mode))
-}
-
-/// off -> home -> away -> sleep -> off.
-pub fn next_defence_mode(mode: DefenceMode) -> DefenceMode {
-    let modes = DefenceMode::ALL;
-    let at = modes.iter().position(|&m| m == mode).unwrap_or(0);
-    modes[(at + 1) % modes.len()]
-}
-
 /// The camera list: header with the list/card switch, search, one row or card per camera (only
 /// the rail's provider when it filters), then the quiet actions.
 #[allow(clippy::too_many_arguments)]
@@ -588,36 +562,12 @@ pub fn list(
     }
     ui.add_space(space::SM);
 
-    let search = ui.add(
-        egui::TextEdit::singleline(&mut ls.query)
-            .hint_text(i18n::list_search_hint())
-            .font(theme::font(text::BODY))
-            .desired_width(f32::INFINITY)
-            .margin(egui::Margin {
-                left: 30,
-                right: 10,
-                top: 6,
-                bottom: 6,
-            }),
-    );
-    if ls.focus_search {
-        ls.focus_search = false;
-        search.request_focus();
-    }
-    if ui.is_rect_visible(search.rect) {
-        icons::paint(
-            ui.painter(),
-            egui::Rect::from_center_size(
-                search.rect.left_center() + egui::vec2(16.0, 0.0),
-                egui::vec2(14.0, 14.0),
-            ),
-            Icon::Search,
-            p.text_faint,
-        );
-    }
+    super::search_box::show(ui, &mut ls.query, &mut ls.focus_search);
     ui.add_space(space::SM);
+    // A Rename or Remove chosen in a row's menu asks its question here, right under the search.
+    msgs.extend(super::camera_row_menu::strip(ui, state, &mut ls.row_action));
 
-    let defence = defence_target(state, tiles);
+    let defence = super::alerts_button::target(state, tiles);
     // Accounts & bridges, then the defence toggle when a camera offers it (Import lives inside
     // Add camera, so it takes no row here).
     let rows = 1 + usize::from(defence.is_some());
@@ -715,70 +665,14 @@ pub fn list(
                         )
                     }
                 };
-                // Right click, or Shift+F10 on a focused row/card: when areas exist offer "Move to
-                // area" directly; otherwise keep legacy "Set group…" (ADR-0060).
-                let ctx = ui.ctx();
-                let menu_id = egui::Popup::default_response_id(&row);
-                let keyboard_menu = row.has_focus()
-                    && ui.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
-                if !state.areas().is_empty() {
-                    if keyboard_menu {
-                        egui::Popup::open_id(ctx, menu_id);
-                    }
-                    let mut popup = egui::Popup::context_menu(&row);
-                    if egui::Popup::position_of_id(ctx, menu_id).is_none() {
-                        popup = popup.anchor(row.rect);
-                    }
-                    let current_area = state.area_of(&cam.id).map(|a| a.id.as_str());
-                    super::menu::list(popup, ctx, ("camdeck.list.row", &cam.id), |ui| {
-                        super::menu::inset(ui, |ui| {
-                            super::menu::heading(ui, i18n::t(Key::ListMoveToArea));
-                        });
-                        for area in state.areas() {
-                            let in_this = current_area == Some(area.id.as_str());
-                            if super::menu::choice_action(ui, Icon::Areas, &area.name, in_this)
-                                .clicked()
-                                && !in_this
-                            {
-                                msgs.push(Msg::AssignCameraToArea {
-                                    camera: cam.id.clone(),
-                                    area_id: Some(area.id.clone()),
-                                });
-                            }
-                        }
-                        if current_area.is_some() {
-                            super::menu::separator(ui);
-                            if super::menu::action(
-                                ui,
-                                Icon::Close,
-                                i18n::t(Key::ListRemoveFromArea),
-                            )
-                            .clicked()
-                            {
-                                msgs.push(Msg::AssignCameraToArea {
-                                    camera: cam.id.clone(),
-                                    area_id: None,
-                                });
-                            }
-                        }
-                    });
-                } else {
-                    if keyboard_menu {
-                        msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
-                    }
-                    super::menu::list(
-                        egui::Popup::context_menu(&row),
-                        ctx,
-                        ("camdeck.list.row", &cam.id),
-                        |ui| {
-                            if super::menu::action(ui, Icon::Edit, i18n::t(Key::ListSetGroup))
-                                .clicked()
-                            {
-                                msgs.push(Msg::OpenCameraGroup(cam.id.clone()));
-                            }
-                        },
-                    );
-                }
+                // Right click, or Shift+F10 on a focused row/card (ADR-0060).
+                msgs.extend(super::camera_row_menu::attach(
+                    ui,
+                    state,
+                    &row,
+                    cam,
+                    &mut ls.row_action,
+                ));
                 if row.clicked() {
                     *selected = Some(cam.id.clone());
                     if let Some(pb) = &state.playback {
@@ -803,23 +697,12 @@ pub fn list(
                 );
             }
         });
-    if mode == ListMode::Cards {
-        // The previews refresh on their own clock even when nothing else moves.
-        ui.ctx().request_repaint_after(super::side_cards::REFRESH);
-    }
-
     ui.add_space(space::SM);
     if side_action(ui, Icon::Link, i18n::accounts_and_bridges()).clicked() {
         msgs.push(Msg::OpenBridges);
     }
-    if let Some((id, mode)) = defence
-        && side_action(ui, Icon::Shield, i18n::defence_mode_label(mode)).clicked()
-    {
-        msgs.push(Msg::CamSettings(CamSettingsMsg::Set(
-            id,
-            CameraSettingKey::DefenceMode,
-            CameraSettingValue::DefenceMode(next_defence_mode(mode)),
-        )));
+    if let Some(t) = &defence {
+        msgs.extend(super::alerts_button::show(ui, state, t));
     }
     // The mockup's `.sf` footer: a line, then the full-width cream Add camera button.
     let (line, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
@@ -871,10 +754,11 @@ fn area_map_row(ui: &mut egui::Ui, active: bool) -> egui::Response {
     resp
 }
 
-/// One of the two list/card switches in the list header: a 26 px icon button announced as a
-/// selected or unselected button, so a screen reader hears which view is on.
+/// One of the two list/card switches in the list header: an icon button with a 32 px hit area
+/// (the icon stays 16 px), announced as a selected or unselected button, so a screen reader hears
+/// which view is on.
 fn view_toggle(ui: &mut egui::Ui, icon: Icon, label: &str, active: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(size::MIN_HIT), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     let resp = resp.on_hover_text(label);
     if ui.is_rect_visible(rect) {
@@ -981,13 +865,10 @@ fn group_header(ui: &mut egui::Ui, name: &str, count: usize, open: bool) -> egui
     resp
 }
 
-/// How long a list row's hover tint takes to fade in or out (Beeper uses 0.1 s).
-const HOVER_FADE_SECS: f32 = 0.1;
-
-/// The strength of a row's hover tint, 0 to 1, eased over [`HOVER_FADE_SECS`].
+/// The strength of a row's hover tint, 0 to 1, eased over the shared [`super::motion::FADE`]
+/// (at once while motion is reduced).
 pub(crate) fn hover_fade(ui: &egui::Ui, id: egui::Id, hovered: bool) -> f32 {
-    ui.ctx()
-        .animate_bool_with_time(id.with("hover"), hovered, HOVER_FADE_SECS)
+    super::motion::animate_bool(ui.ctx(), id.with("hover"), hovered)
 }
 
 /// Where a group header's count starts: right after the name and a small gap.
@@ -1038,7 +919,7 @@ fn camera_row(
             egui::Role::ListItem,
             true,
             selected,
-            format!("{name}, {status}"),
+            super::row_cue::accessible_name(name, status, in_grid),
         )
     });
     // The mockup's rows carry no LAN/Cloud chip; the source is in the hover text instead, and a
@@ -1049,7 +930,7 @@ fn camera_row(
     let pal = theme::palette();
     let p = ui.painter();
     let r = egui::CornerRadius::same(radius::CONTROL);
-    // The hover tint fades in over HOVER_FADE_SECS, as Beeper's list rows do, instead of snapping.
+    // The hover tint fades in over motion::FADE, as Beeper's list rows do, instead of snapping.
     let hover = hover_fade(ui, resp.id, resp.hovered());
     if selected {
         p.rect_filled(rect, r, pal.accent_soft);
@@ -1099,18 +980,19 @@ fn camera_row(
         state.icon(),
         tone,
     );
-    p.text(
+    super::row_cue::paint_status(
+        p,
         egui::pos2(name_left + 16.0, low_y),
-        egui::Align2::LEFT_CENTER,
         status,
-        theme::font(text::CAPTION),
+        in_grid,
+        rect.right() - 8.0 - (name_left + 16.0),
         pal.text_muted,
     );
     resp
 }
 
 /// A full-width quiet action at the bottom of the list.
-fn side_action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
+pub(super) fn side_action(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     let w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, size::ICON_BUTTON), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
@@ -1182,8 +1064,6 @@ const SWITCH_H: f32 = size::BUTTON_H_SM + 2.0 * SWITCH_PAD;
 
 /// The width of the layout switch: four grid-icon segments on a track.
 pub const SWITCH_W: f32 = 4.0 * SEGMENT_W + 3.0 * SWITCH_GAP + 2.0 * SWITCH_PAD;
-/// The width of the header tools after the switch: Eco, refresh and fullscreen.
-const TOOLS_W: f32 = 3.0 * size::ICON_BUTTON + 2.0 * space::XS;
 
 /// The cameras on the current page whose tile offers Retry: failed or offline. These are what
 /// the header's refresh button reconnects.
@@ -1217,110 +1097,14 @@ pub fn fullscreen_slot(state: &AppState, selected: Option<&DeviceId>) -> Option<
         .or_else(|| slots.iter().position(Option::is_some))
 }
 
-/// The header above the grid: title, the grid summary, the page buttons, the 1/4/9/16 switch,
-/// then the Eco leaf, refresh and fullscreen at the right edge.
+/// The header above the grid. It lives in [`super::header_overflow`], which also folds the tools
+/// into a "More actions" menu when the window is narrow.
 pub fn content_header(
     ui: &mut egui::Ui,
     state: &AppState,
     selected: Option<&DeviceId>,
 ) -> Vec<Msg> {
-    let p = theme::palette();
-    let mut msgs = Vec::new();
-    let pages = state.layout.pages.len().max(1);
-    let page_label = (pages > 1).then(|| i18n::page_of(state.page + 1, pages));
-    let page_label_w = page_label.as_ref().map_or(0.0, |s| {
-        ui.painter()
-            .layout_no_wrap(s.clone(), theme::font(text::CAPTION), p.text_muted)
-            .size()
-            .x
-    });
-    let gap = space::XS;
-    let nav_w = if page_label.is_some() {
-        2.0 * size::ICON_BUTTON + page_label_w + 2.0 * gap + space::SM
-    } else {
-        0.0
-    };
-    let cells = tiles_of(state.layout.grid);
-
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), HEADER_H),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            ui.label(
-                RichText::new(i18n::content_title())
-                    .font(theme::font_semibold(text::HEADING))
-                    .color(p.text),
-            );
-            ui.add_space(space::SM);
-            ui.label(
-                RichText::new(i18n::content_grid_summary(grid_side(cells)))
-                    .font(theme::font(text::BODY_SM))
-                    .color(p.text_muted),
-            );
-            let right = nav_w + SWITCH_W + space::SM + gap + TOOLS_W;
-            ui.add_space((ui.available_width() - right - gap).max(0.0));
-
-            if let Some(label) = page_label {
-                if icons::button(
-                    ui,
-                    Icon::ChevronLeft,
-                    i18n::prev_page(),
-                    state.page > 0,
-                    false,
-                )
-                .clicked()
-                {
-                    msgs.push(Msg::PrevPage);
-                }
-                ui.label(
-                    RichText::new(label)
-                        .font(theme::font(text::CAPTION))
-                        .color(p.text_muted),
-                );
-                if icons::button(
-                    ui,
-                    Icon::ChevronRight,
-                    i18n::next_page(),
-                    state.page + 1 < pages,
-                    false,
-                )
-                .clicked()
-                {
-                    msgs.push(Msg::NextPage);
-                }
-                ui.add_space(space::SM);
-            }
-            msgs.extend(layout_switch(ui, state));
-            ui.add_space(space::SM);
-
-            if eco_toggle(ui, state.settings.eco).clicked() {
-                msgs.push(Msg::SetEco(!state.settings.eco));
-            }
-            let retry = refresh_targets(state);
-            let tip = if retry.is_empty() {
-                i18n::t(Key::HeaderRefreshNone)
-            } else {
-                i18n::t(Key::HeaderRefresh)
-            };
-            if icons::button(ui, Icon::Refresh, tip, !retry.is_empty(), false).clicked() {
-                msgs.extend(retry.into_iter().map(Msg::Retry));
-            }
-            let slot = fullscreen_slot(state, selected);
-            let full = state.fullscreen.is_some();
-            let (icon, tip) = if full {
-                (Icon::ExitFullscreen, i18n::t(Key::ExitFullscreen))
-            } else {
-                (Icon::Fullscreen, i18n::t(Key::HeaderFullscreen))
-            };
-            if icons::button(ui, icon, tip, slot.is_some(), full).clicked()
-                && let Some(slot) = slot
-            {
-                msgs.push(Msg::ToggleFullscreen(slot));
-            }
-        },
-    );
-    msgs
+    super::header_overflow::header(ui, state, selected)
 }
 
 /// The Eco toggle: a leaf that is outlined when Eco mode is off and filled on a tinted square
@@ -1837,25 +1621,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_defence_button_cycles_off_home_away_sleep() {
-        let mut mode = DefenceMode::Off;
-        let mut seen = Vec::new();
-        for _ in 0..4 {
-            mode = next_defence_mode(mode);
-            seen.push(mode);
-        }
-        assert_eq!(
-            seen,
-            [
-                DefenceMode::Home,
-                DefenceMode::Away,
-                DefenceMode::Sleep,
-                DefenceMode::Off
-            ]
-        );
-    }
-
-    #[test]
     fn the_schedule_button_works_on_playback_then_selection_then_the_first_camera() {
         let (a, b) = two_cameras();
         let mut st = state_with(&[(&a, "Front"), (&b, "Back")], false);
@@ -2312,7 +2077,7 @@ pub(crate) mod tests {
             d.settle(&mut run);
             assert_eq!(
                 d.tab_walk(&mut run, 12).len(),
-                2 + 1 + 1 + rows + 2,
+                2 + 1 + 1 + 1 + rows + 2,
                 "query {query:?}"
             );
         }
@@ -3965,6 +3730,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_list_and_card_switches_have_a_32_px_hit_area() {
+        use egui::accesskit::Role;
+        let st = two_cams_state();
+        let ls = RefCell::new(ListState::default());
+        let got = RefCell::new(Vec::new());
+        let nodes = kit_nodes(&mut list_run_bridges(&st, &[], &ls, &got));
+        for key in [Key::ListViewList, Key::ListViewCards] {
+            let node = nodes
+                .iter()
+                .find(|n| n.role() == Role::Button && n.label() == Some(i18n::t(key)))
+                .expect("the view switch");
+            let b = node.bounds().expect("bounds");
+            let (w, h) = ((b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32);
+            assert!(
+                w >= size::MIN_HIT - 0.5 && h >= size::MIN_HIT - 0.5,
+                "{w} x {h}"
+            );
+        }
+    }
+
+    #[test]
     fn card_view_keeps_selection_groups_and_the_context_menu() {
         use egui::accesskit::Role;
         let mut st = two_cams_state();
@@ -3995,6 +3781,10 @@ pub(crate) mod tests {
         );
         got.borrow_mut().clear();
         shift_f10(&d, &mut run);
+        let texts = d.texts(&mut run);
+        let set_group = find_text(&texts, i18n::t(Key::ListSetGroup));
+        d.click(set_group.center(), &mut run);
+        d.settle(&mut run);
         assert!(
             got.borrow()
                 .iter()
