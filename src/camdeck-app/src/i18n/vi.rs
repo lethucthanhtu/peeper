@@ -1685,6 +1685,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmReadOnly => {
             "Bản đồ này do bản Peeper mới hơn tạo. Bạn có thể xem, nhưng các thay đổi không được lưu."
         }
+        Key::SmUnreadable => {
+            "Không đọc được bản đồ đã lưu nên giữ nguyên tệp đó và không dựng bản đồ mới."
+        }
         Key::SmStoriesTitle => "Theo dõi đang diễn ra",
     }
 }

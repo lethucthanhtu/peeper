@@ -128,7 +128,9 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     }
     let failed = matches!(build, BuildState::Failed(_));
     let Some(site) = state.sitemap.site.as_ref() else {
-        if failed {
+        if state.sitemap.read_only {
+            panels::unreadable(ui);
+        } else if failed {
             panels::failed(ui, true, &mut msgs);
         } else {
             panels::empty(ui, !state.canonical_cameras().is_empty(), &mut msgs);

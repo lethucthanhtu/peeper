@@ -140,15 +140,15 @@ impl Runner {
     }
 
     /// Startup: sweeps stills a crash left behind, then reads the saved map. A file that cannot
-    /// be opened is logged and treated as no map (it is left on disk until the owner builds a
-    /// new one).
+    /// be opened is logged and reported as [`SitemapMsg::Unreadable`]: the map is locked and the
+    /// file stays untouched, so no later build or edit can overwrite it.
     fn load(&self) -> SitemapMsg {
         self.delete_stills();
         match self.site.load() {
             Ok(opened) => SitemapMsg::Loaded(opened.map(Box::new)),
             Err(e) => {
                 tracing::warn!(error = %e, "site map: the saved map was not loaded");
-                SitemapMsg::Loaded(None)
+                SitemapMsg::Unreadable
             }
         }
     }

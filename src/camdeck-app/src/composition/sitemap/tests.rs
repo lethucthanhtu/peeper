@@ -102,10 +102,15 @@ struct FakeSite {
     saved: Mutex<Vec<SiteFile>>,
     stored: Mutex<Option<Opened<SiteFile>>>,
     fail: bool,
+    /// `load` finds a file it cannot open.
+    broken: bool,
 }
 
 impl SiteStore for FakeSite {
     fn load(&self) -> Result<Option<Opened<SiteFile>>, StoreError> {
+        if self.broken {
+            return Err(io::Error::other("unreadable").into());
+        }
         Ok(lock(&self.stored).clone())
     }
     fn save(&self, site: &SiteFile) -> Result<(), StoreError> {
@@ -368,6 +373,32 @@ async fn load_sweeps_leftover_stills_and_returns_the_saved_map() {
     let msg = r.execute(SitemapEffect::Load).await;
     assert!(matches!(msg, Some(SitemapMsg::Loaded(None))));
     assert!(lock(&f.stills.files).is_empty());
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_opened_locks_the_map() {
+    let (r, _) = runner(
+        FakeSource::default(),
+        FakeSite {
+            broken: true,
+            ..FakeSite::default()
+        },
+    );
+    let msg = r.execute(SitemapEffect::Load).await;
+    assert!(matches!(msg, Some(SitemapMsg::Unreadable)));
+}
+
+#[tokio::test]
+async fn loading_a_broken_file_leaves_its_bytes_alone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("sitemap").join("site.json");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+    std::fs::write(&path, b"{ not json").expect("write");
+    let (mut r, _) = runner(FakeSource::default(), FakeSite::default());
+    r.site = Arc::new(FsSiteStore::new(dir.path()));
+    let msg = r.execute(SitemapEffect::Load).await;
+    assert!(matches!(msg, Some(SitemapMsg::Unreadable)));
+    assert_eq!(std::fs::read(&path).expect("read"), b"{ not json");
 }
 
 fn site_path(root: &Path) -> PathBuf {

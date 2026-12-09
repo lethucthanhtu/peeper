@@ -22,8 +22,17 @@ fn send(msgs: &mut Vec<Msg>, m: SitemapMsg) {
 
 /// A button that also tells a screen reader its name.
 fn button(ui: &mut egui::Ui, kind: ButtonKind, label: &str) -> egui::Response {
-    let resp = theme::add_button(ui, kind, label, true);
+    button_if(ui, kind, label, true)
+}
+
+/// Like [`button`], but greyed out and marked disabled for a screen reader when `enabled` is false.
+fn button_if(ui: &mut egui::Ui, kind: ButtonKind, label: &str, enabled: bool) -> egui::Response {
+    let resp = theme::add_button(ui, kind, label, enabled);
     set_a11y(ui, &resp, egui::Role::Button, label, None);
+    if !enabled {
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |node| node.set_disabled());
+    }
     resp
 }
 
@@ -62,6 +71,14 @@ pub fn empty(ui: &mut egui::Ui, has_cameras: bool, msgs: &mut Vec<Msg>) {
         } else {
             note(ui, i18n::t(Key::SmNoCameras));
         }
+    });
+}
+
+/// The saved map could not be read: say so and offer nothing that would replace the file.
+pub fn unreadable(ui: &mut egui::Ui) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(space::LG * 2.0);
+        note(ui, i18n::t(Key::SmUnreadable));
     });
 }
 
@@ -127,11 +144,19 @@ fn confidence(ui: &mut egui::Ui, cx: &Ctx, msgs: &mut Vec<Msg>) {
             .font(theme::font_semibold(theme::text::BODY)),
     );
     note(ui, &words::scale_line(&cx.site.scale));
-    if cx.state.sitemap.read_only {
+    let read_only = cx.state.sitemap.read_only;
+    if read_only {
         note(ui, i18n::t(Key::SmReadOnly));
     }
     ui.add_space(space::SM);
-    if button(ui, ButtonKind::Secondary, i18n::t(Key::SmRebuild)).clicked() {
+    if button_if(
+        ui,
+        ButtonKind::Secondary,
+        i18n::t(Key::SmRebuild),
+        !read_only,
+    )
+    .clicked()
+    {
         send(msgs, SitemapMsg::StartBuild);
     }
 }

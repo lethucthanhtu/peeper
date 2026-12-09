@@ -35,6 +35,10 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        SitemapMsg::Unreadable => {
+            state.sitemap.read_only = true;
+            Vec::new()
+        }
         SitemapMsg::SetMode(mode) => {
             state.sitemap.mode = mode;
             Vec::new()

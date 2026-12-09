@@ -55,7 +55,8 @@ pub struct SitemapState {
     pub build: Build,
     /// The map, once built or loaded.
     pub site: Option<SiteFile>,
-    /// The file on disk is from a newer version: show it, never write it.
+    /// The file on disk is from a newer version or could not be opened: show what there is,
+    /// never write the file.
     pub read_only: bool,
     /// Whether each camera view's pose still applies (a PTZ move makes it stale).
     pub poses: BTreeMap<ViewKey, PoseState>,
@@ -70,6 +71,9 @@ pub enum SitemapMsg {
     Load,
     /// The result of reading `site.json` (`None` when there is no usable file).
     Loaded(Option<Box<camdeck_sitemap::model::Opened<SiteFile>>>),
+    /// `site.json` exists but could not be opened (broken, or unreadable right now). The file is
+    /// kept as it is: the map is locked read-only so a build or an edit cannot overwrite it.
+    Unreadable,
     /// The owner switched between the Areas and Site map tabs.
     SetMode(Mode),
     /// The owner pressed "Build map".

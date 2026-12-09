@@ -1524,6 +1524,7 @@ define_keys! {
     SmDistanceTo,
     SmDistanceField,
     SmReadOnly,
+    SmUnreadable,
     SmStoriesTitle,
 }
 

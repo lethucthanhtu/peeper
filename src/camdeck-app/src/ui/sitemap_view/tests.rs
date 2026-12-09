@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use eframe::egui;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use camdeck_config::model::{CameraConfig, Config, Layout};
 use camdeck_config::paths::DataDir;
@@ -412,6 +412,38 @@ fn read_only_map_says_changes_are_not_saved() {
     state.sitemap.read_only = true;
     let rig = rig(state, empty_site());
     rig.harness.get_by_label_contains("made by a newer Peeper");
+}
+
+#[test]
+fn read_only_map_cannot_be_built_again() {
+    let mut state = state_with_map(2);
+    state.sitemap.read_only = true;
+    let mut rig = rig(state, empty_site());
+    rig.harness.get_by_label_contains("made by a newer Peeper");
+    let button = rig
+        .harness
+        .get_by_role_and_label(Role::Button, "Build again");
+    assert!(button.accesskit_node().is_disabled());
+    button.click();
+    rig.harness.run();
+    assert!(
+        !sent(&rig).iter().any(|m| m.contains("StartBuild")),
+        "{:?}",
+        sent(&rig)
+    );
+}
+
+#[test]
+fn an_unreadable_file_shows_a_note_and_no_build_button() {
+    let mut state = state_with(2);
+    effects(&mut state, SitemapMsg::Unreadable);
+    let rig = rig(state, empty_site());
+    rig.harness.get_by_label_contains("could not be read");
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, "Build map")
+            .is_none()
+    );
 }
 
 #[test]

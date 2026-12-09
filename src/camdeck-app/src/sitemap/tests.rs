@@ -247,6 +247,16 @@ fn a_newer_file_is_never_rebuilt_or_edited() {
 }
 
 #[test]
+fn an_unreadable_file_locks_the_map_so_a_build_cannot_overwrite_it() {
+    let mut st = state_with(1);
+    assert!(run(&mut st, SitemapMsg::Unreadable).is_empty());
+    assert!(st.sitemap.read_only);
+    assert!(st.sitemap.site.is_none());
+    assert!(run(&mut st, SitemapMsg::StartBuild).is_empty());
+    assert!(matches!(st.sitemap.build.state(), BuildState::Idle));
+}
+
+#[test]
 fn editing_a_camera_updates_the_map_and_saves() {
     let mut st = state_with(1);
     let site = solved_site(&mut st, 1);
