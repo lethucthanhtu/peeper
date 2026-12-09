@@ -3238,7 +3238,7 @@ pub(crate) mod tests {
         vec![
             SideBridge {
                 key: SideKey::Lan,
-                name: "LAN / ONVIF".into(),
+                name: i18n::t(Key::SideLanName).to_owned(),
                 status: LinkStatus::Connected,
                 cameras: 1,
                 alerts: 0,
