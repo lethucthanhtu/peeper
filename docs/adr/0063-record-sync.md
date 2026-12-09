@@ -116,8 +116,12 @@ see names, hosts, usernames, paths or any setting value.
 Good: cameras and settings follow the account with no schema change; offline edits survive;
 first sync on a second PC does not duplicate cameras; secrets stay on the device.
 
-Bad: two edits to different fields of one camera keep one (LWW per record). Per-camera extras and
-bridge accounts do not sync yet. Migration: tombstones written by an older client carry no
+Bad: two edits to different fields of one camera keep one (LWW per record). Settings are worse:
+all synced settings are one `prefs` record, so if two devices change different settings between
+two rounds, the device with the older stamp loses all its changes, not only the setting both
+touched. The user sees a setting go back to its old value after a sync. Splitting `prefs` into one
+record per setting group would fix it and is not done yet. Per-camera extras and bridge accounts do
+not sync yet. Migration: tombstones written by an older client carry no
 envelope, so a client with sealed tombstones reads them as unreadable and ignores them. Such a
 delete does not reach the new client until the record is deleted again, and the record counts in
 the unreadable total until then. Update all devices of an account together.
