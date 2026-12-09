@@ -155,7 +155,9 @@ clocks (tests in `composition/ptz_observer.rs` and `ui/detect_overlay.rs`):
 - **A scheduled goto travels until observed.** On `ScheduledPresetReached` an observed camera
   starts travelling again, and reads of other presets are ignored while the schedule waits.
 - **The newest move wins.** While travelling, a read of a preset other than the target is ignored,
-  so an older move's result never replaces a newer target.
+  so an older move's result never replaces a newer target. The rule holds only within the 30 s
+  own-move window (`OWN_MOVE_WINDOW`): if the camera never reaches the target (rejected goto, or
+  moved in the EZVIZ app meanwhile), a later read of another preset is taken as the truth.
 - **Not changed.** The P3 camera push stays async (`SETTLE` 1.5 s, `COOLDOWN` 30 s). The tile
   overlay shows the camera-side area, so it follows only after that push (or never, if the push is
   off); local detection does not wait for it. Frame admission to the worker is still rate-limited,

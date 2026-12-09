@@ -310,6 +310,33 @@ fn the_travel_wait_ends_with_the_own_move_window_and_with_a_failed_goto() {
     assert!(!st.detect_view(&id).travelling);
 }
 
+/// A read of another preset during an own trip is stale and ignored, but only within the
+/// fast-poll window: a goto the camera never completes must not hide a later outside move.
+#[test]
+fn a_stale_preset_read_is_ignored_only_while_the_trip_is_recent() {
+    let id = DeviceId::lan("cam-1");
+    let mut st = state_with(&id);
+    let (p1, p2) = (PresetId::new("1"), PresetId::new("2"));
+    give_position(&mut st, &id, &p1);
+    update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+    update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+    let seen_on_p2 = || Msg::PtzObserved(id.clone(), PtzObservation::Preset(p2.clone()));
+    update(&mut st, seen_on_p2());
+    assert_eq!(
+        st.active_preset.get(&id),
+        Some(&p1),
+        "a stale read keeps the target"
+    );
+    age_own_move(&mut st, &id, OWN_MOVE_WINDOW + Duration::from_secs(1));
+    update(&mut st, seen_on_p2());
+    assert_eq!(
+        st.active_preset.get(&id),
+        Some(&p2),
+        "a later outside move wins"
+    );
+    assert!(st.detect_view(&id).arrived);
+}
+
 #[test]
 fn scene_jump_clears_stale_preset_but_not_after_a_recent_own_move() {
     let id = DeviceId::lan("cam-1");

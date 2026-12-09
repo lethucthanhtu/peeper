@@ -1584,17 +1584,25 @@ impl AppState {
                 .and_then(|p| self.preset_area(id, p))
                 .map(std::sync::Arc::new)
         };
-        let travelling = self.arrivals.travelling(id)
-            && self
-                .ptz_activity
-                .get(id)
-                .is_some_and(|at| at.elapsed() < OWN_MOVE_WINDOW);
         DetectView {
             area,
             moves: self.ptz_moves.get(id).copied().unwrap_or(0),
-            travelling,
+            travelling: self.travelling(id),
             arrived: self.arrivals.arrived(id),
         }
+    }
+
+    /// Whether Peeper moved camera `id` within the observer's fast-poll window.
+    fn recent_own_move(&self, id: &DeviceId) -> bool {
+        self.ptz_activity
+            .get(id)
+            .is_some_and(|at| at.elapsed() < OWN_MOVE_WINDOW)
+    }
+
+    /// Whether camera `id` is on an own trip to a preset, not seen there yet. Bounded by the
+    /// fast-poll window, so a goto the camera never completes cannot hold the camera forever.
+    fn travelling(&self, id: &DeviceId) -> bool {
+        self.arrivals.travelling(id) && self.recent_own_move(id)
     }
 
     /// Camera `id` starts a trip to `preset`, when the observer can confirm the arrival: it polls
@@ -2873,7 +2881,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 // A newer own move is on its way: this read is from before it, or the camera
                 // passing another preset, and must never overwrite the newer target.
                 PtzObservation::Preset(preset) if state.active_preset.get(&id) != Some(&preset) => {
-                    if state.arrivals.travelling(&id) {
+                    if state.travelling(&id) {
                         return Vec::new();
                     }
                     state.note_move(&id, Some(preset.clone()));
@@ -2917,12 +2925,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             // A large frame change may be a vendor-app move, but also an IR switch, an exposure
             // change or a slow camera still turning after Peeper's own goto. Clear the preset
             // only where polling can find it again, and never while our own move settles.
-            let recent_move = state
-                .ptz_activity
-                .get(&id)
-                .is_some_and(|at| at.elapsed() < OWN_MOVE_WINDOW);
             if state.ptz_observing.contains(&id)
-                && !recent_move
+                && !state.recent_own_move(&id)
                 && !state.pending_scheduled.contains_key(&id)
             {
                 state.note_move(&id, None);
