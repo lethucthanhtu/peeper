@@ -715,7 +715,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsLogDefault => "Mặc định",
         Key::SettingsLogRestartTip => "Áp dụng sau khi khởi động lại.",
         Key::SettingsDataDir => "Thư mục dữ liệu",
-        Key::DirRejectedSystemDrive => "Chọn thư mục ngoài ổ C:.",
         Key::DirRejectedNotAbsolute => "Nhập đường dẫn đầy đủ (vd. E:\\Peeper).",
 
         // Notification settings
@@ -887,7 +886,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportLayout => "Bố cục Studio: {cells} ô, {assigned} camera",
         Key::ImportPhotoAccepted => "Thư mục ảnh: {path}",
         Key::ImportPhotoSkipped => "Bỏ qua thư mục ảnh {path} ({reason}).",
-        Key::ImportSkipReasonCDrive => "ổ hệ thống C:",
         Key::ImportSkipReasonRelative => "đường dẫn chưa đầy đủ",
         Key::ImportActionCount => "Nhập ({count})",
         Key::ImportNeedIpTip => "Cần ít nhất 1 địa chỉ IP.",

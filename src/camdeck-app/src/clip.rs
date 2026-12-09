@@ -327,7 +327,8 @@ pub fn default_range(
 }
 
 /// The clip folder: the last used one if still accepted, else the Videos folder if
-/// accepted (it is refused on the system drive), else `fallback`.
+/// accepted, else `fallback`. A folder on the system drive is accepted (owner decision D1);
+/// the dialog warns about it.
 pub fn default_dir(last: Option<&Path>, videos: Option<&Path>, fallback: &Path) -> PathBuf {
     last.into_iter()
         .chain(videos)
@@ -453,11 +454,11 @@ mod tests {
             Some(ClipInputError::BadTime)
         );
         st.update(ClipMsg::SetTo("00:02:00".into()));
-        st.update(ClipMsg::SetDir(r"C:\Users\x\Videos".into()));
+        st.update(ClipMsg::SetDir("videos".into()));
         st.update(ClipMsg::Confirm);
         assert_eq!(
             st.dialog.as_ref().unwrap().error,
-            Some(ClipInputError::Folder(DirRejected::SystemDrive))
+            Some(ClipInputError::Folder(DirRejected::NotAbsolute))
         );
         assert!(!st.busy());
     }

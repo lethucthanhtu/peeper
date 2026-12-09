@@ -2,8 +2,8 @@
 //!
 //! Owner decision D1 (UX-06): Peeper may save snapshots, recordings, clips and imported photos
 //! on the system drive, but it says so next to the folder, because a full system drive slows
-//! Windows down. `ui::settings::accept_dir` decides whether a folder is usable at all; this
-//! module only answers "show the warning?" for every flow that picks a folder (clip export, the
+//! Windows down. `ui::settings::accept_dir` only refuses a path that is not absolute; this
+//! module answers "show the warning?" for every flow that picks a folder (clip export, the
 //! Studio import, Settings > Storage) so they all agree.
 
 use std::path::{Component, Path, Prefix};

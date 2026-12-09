@@ -1179,7 +1179,7 @@ selected tab shows grouped cards and toggles on the right.
 | **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it syncs your cameras and some settings between your PCs, end to end encrypted. Camera passwords never sync. **Turn off cloud sync completely** keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
-| **Storage** | **Snapshots** | Type a full path outside drive C: and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
+| **Storage** | **Snapshots** | Type a full path and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. |
 | | **Recordings** | Same rules. Empty means `<data folder>\recordings`. |
 | **Notifications** | See [Notifications](#notifications). | |
 | **Gamepad** | See [Gamepad](#gamepad). | |
@@ -1266,7 +1266,8 @@ on, right-click the zoom level and tick **Sharper zoom**, or use **Settings > Ad
 the zoom level, or choose **Reset zoom** in its right-click menu, to zoom back out.
 
 A folder you enter or pick must be a full path such as `E:\Peeper`. Peeper rejects relative
-paths ("Enter a full path") and paths on drive C: ("Pick a folder outside drive C:.").
+paths ("Enter a full path"). A folder on the system drive (usually C:) is allowed, with a warning
+under the field, because a full system drive slows Windows down.
 
 ### Browse for a folder
 
@@ -1275,8 +1276,8 @@ Each storage folder has a **Browse…** button next to **Reset** and **Apply**.
 1. Click **Browse…**. The Windows folder dialog opens. Peeper keeps running while it is open, and
    both **Browse…** buttons stay off until you close the dialog.
 2. Pick a folder and confirm. Peeper puts the path in the field and applies it, as if you had
-   clicked **Apply**. If the folder is not allowed (for example, it is on drive C:), the field
-   shows the same message as for a typed path.
+   clicked **Apply**. If the folder is not allowed, the field shows the same
+   message as for a typed path.
 3. If you cancel the dialog, nothing changes.
 
 The text field stays editable, so you can still type or paste a path and click **Apply**.

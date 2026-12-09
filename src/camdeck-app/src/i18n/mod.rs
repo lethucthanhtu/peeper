@@ -705,7 +705,6 @@ define_keys! {
     SettingsLogDefault,
     SettingsLogRestartTip,
     SettingsDataDir,
-    DirRejectedSystemDrive,
     DirRejectedNotAbsolute,
 
     // Notification settings
@@ -871,7 +870,6 @@ define_keys! {
     ImportLayout,
     ImportPhotoAccepted,
     ImportPhotoSkipped,
-    ImportSkipReasonCDrive,
     ImportSkipReasonRelative,
     ImportActionCount,
     ImportNeedIpTip,
@@ -2652,7 +2650,6 @@ pub fn clip_input_error(e: crate::clip::ClipInputError) -> &'static str {
         ClipInputError::BadTime => Key::ClipBadTime,
         ClipInputError::Order => Key::ClipOrder,
         ClipInputError::TooLong => Key::ClipTooLong,
-        ClipInputError::Folder(DirRejected::SystemDrive) => Key::DirRejectedSystemDrive,
         ClipInputError::Folder(DirRejected::NotAbsolute) => Key::DirRejectedNotAbsolute,
     })
 }

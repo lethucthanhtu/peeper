@@ -721,7 +721,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsLogDefault => "Default",
         Key::SettingsLogRestartTip => "Applies after restart.",
         Key::SettingsDataDir => "Data folder",
-        Key::DirRejectedSystemDrive => "Pick a folder outside drive C:.",
         Key::DirRejectedNotAbsolute => "Enter a full path (e.g. E:\\Peeper).",
 
         // Notification settings
@@ -895,7 +894,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportLayout => "Studio layout: {cells} tiles, {assigned} cameras",
         Key::ImportPhotoAccepted => "Snapshot folder: {path}",
         Key::ImportPhotoSkipped => "Skipped snapshot folder {path} ({reason}).",
-        Key::ImportSkipReasonCDrive => "system drive C:",
         Key::ImportSkipReasonRelative => "not a full path",
         Key::ImportActionCount => "Import ({count})",
         Key::ImportNeedIpTip => "Enter at least one IP address.",

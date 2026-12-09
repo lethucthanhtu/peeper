@@ -159,7 +159,6 @@ fn photo_warning(photo: &PhotoDir, on_system_drive: bool) -> Option<&'static str
 
 fn skipped_reason(why: DirRejected) -> &'static str {
     match why {
-        DirRejected::SystemDrive => i18n::t(Key::ImportSkipReasonCDrive),
         DirRejected::NotAbsolute => i18n::t(Key::ImportSkipReasonRelative),
     }
 }
@@ -885,17 +884,14 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn photo_dir_on_c_is_skipped_and_other_drive_accepted() {
+    fn photo_dir_on_c_is_accepted_like_any_other_drive() {
         let with = |p: &str| ImportResult {
             photo_path: Some(PathBuf::from(p)),
             ..ImportResult::default()
         };
         assert_eq!(
             photo_dir(&with(r"C:\Users\x\Pictures")),
-            PhotoDir::Skipped(
-                PathBuf::from(r"C:\Users\x\Pictures"),
-                DirRejected::SystemDrive
-            )
+            PhotoDir::Accepted(PathBuf::from(r"C:\Users\x\Pictures"))
         );
         assert_eq!(
             photo_dir(&with(r"E:\Photos")),
@@ -1102,12 +1098,9 @@ mod tests {
     }
 
     #[test]
-    fn skip_reasons_come_from_the_catalogue_and_differ() {
-        let c = skipped_reason(DirRejected::SystemDrive);
+    fn the_skip_reason_comes_from_the_catalogue() {
         let rel = skipped_reason(DirRejected::NotAbsolute);
-        assert_eq!(c, i18n::t(Key::ImportSkipReasonCDrive));
         assert_eq!(rel, i18n::t(Key::ImportSkipReasonRelative));
-        assert_ne!(c, rel);
     }
 
     #[test]

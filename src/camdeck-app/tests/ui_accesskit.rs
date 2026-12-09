@@ -83,8 +83,8 @@ fn a_test_holds_the_globals_lock_until_it_has_restored_them() {
     assert_eq!(theme::current_accent(), AccentPref::default());
 }
 
-/// A folder path that the settings accept: absolute and on a drive that is neither C: nor
-/// `%SystemDrive%`. The check is pure path logic and nothing is created there, so the drive
+/// A folder path that the settings accept without the system-drive warning: absolute and on a
+/// drive that is not `%SystemDrive%`. The check is pure path logic and nothing is created there, so the drive
 /// does not need to exist on the test machine.
 fn accepted_folder(name: &str) -> String {
     let system = std::env::var("SystemDrive")
@@ -101,6 +101,10 @@ fn the_accepted_test_folder_is_never_on_the_system_drive() {
     let path = accepted_folder("CustomSnaps");
     assert!(
         camdeck_app::ui::settings::accept_dir(Path::new(&path)).is_ok(),
+        "{path}"
+    );
+    assert!(
+        !camdeck_app::storage_drive::is_on_system_drive(Path::new(&path)),
         "{path}"
     );
 }
@@ -1580,13 +1584,11 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     harness.run();
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
 
-    // 6. Entering a path on C: is rejected with an accessible error message and leaves state
-    // unchanged. C: is rejected on every machine (whatever `%SystemDrive%` says), and the check
-    // never touches the disk, so this literal needs no particular drive layout.
+    // 6. A relative path is refused with an accessible error and leaves state unchanged.
     {
         let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
         input.focus();
-        input.set_text_value_accesskit(r"C:\ForbiddenSnaps");
+        input.set_text_value_accesskit("RelativeSnaps");
     }
     harness.run();
     let apply_buttons: Vec<_> = harness
@@ -1595,7 +1597,36 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     apply_buttons[0].click();
     harness.run();
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
-    let _ = harness.get_by_label(i18n::t(Key::DirRejectedSystemDrive));
+    let _ = harness.get_by_label(i18n::t(Key::DirRejectedNotAbsolute));
+
+    // 7. A folder on the system drive is accepted, with the system-drive warning under it
+    // (owner decision D1). The check never touches the disk.
+    let on_system = format!(r"{}\SystemSnaps", system_drive_root());
+    {
+        let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
+        input.focus();
+        input.set_text_value_accesskit(&on_system);
+    }
+    harness.run();
+    let _ = harness.get_by_label(i18n::t(Key::StorageSystemDriveWarning));
+    let apply_buttons: Vec<_> = harness
+        .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
+        .collect();
+    apply_buttons[0].click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.settings.snapshot_dir,
+        Some(PathBuf::from(&on_system))
+    );
+    let _ = harness.get_by_label(i18n::t(Key::StorageSystemDriveWarning));
+}
+
+/// `%SystemDrive%` as `X:`, falling back to `C:`.
+fn system_drive_root() -> String {
+    std::env::var("SystemDrive")
+        .ok()
+        .filter(|v| v.len() == 2 && v.ends_with(':'))
+        .unwrap_or_else(|| "C:".to_owned())
 }
 
 #[test]

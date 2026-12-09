@@ -6,11 +6,12 @@
 //! with grouped rounded cards and pill toggles. Each folder field stays editable (type or paste a
 //! path, then Apply) and has a Browse… action that opens the Windows folder dialog on a worker
 //! thread ([`super::folder_picker`]); a picked folder is applied like Apply, a cancel changes
-//! nothing. [`accept_dir`] decides whether CamDeck may write there; it is also used by the
-//! Studio import for `PhotoPath`. Every user-visible string goes through [`crate::i18n`].
+//! nothing. [`accept_dir`] decides whether CamDeck may write there (any absolute folder; one on
+//! the system drive gets a warning from [`crate::storage_drive`], owner decision D1); it is also
+//! used by the Studio import for `PhotoPath`. Every user-visible string goes through [`crate::i18n`].
 
 use std::fmt;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
@@ -27,17 +28,16 @@ use crate::camera_label::camera_labels_for;
 use crate::decode_status;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
+use crate::storage_drive;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirRejected {
-    SystemDrive,
     NotAbsolute,
 }
 
 impl fmt::Display for DirRejected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            DirRejected::SystemDrive => "folder is on the system drive",
             DirRejected::NotAbsolute => "folder path is not absolute",
         })
     }
@@ -45,23 +45,11 @@ impl fmt::Display for DirRejected {
 
 impl std::error::Error for DirRejected {}
 
-fn is_system_drive(d: u8) -> bool {
-    let env_letter = std::env::var("SystemDrive")
-        .ok()
-        .and_then(|v| v.bytes().next());
-    d.eq_ignore_ascii_case(&b'C') || env_letter.is_some_and(|e| d.eq_ignore_ascii_case(&e))
-}
-
-/// A folder CamDeck may write to: absolute and not on the system drive (C:).
+/// A folder CamDeck may write to: any absolute path. The system drive is allowed (owner
+/// decision D1); the caller shows [`storage_drive::system_drive_warning`] next to it.
 pub fn accept_dir(p: &Path) -> Result<PathBuf, DirRejected> {
     if !p.is_absolute() {
         return Err(DirRejected::NotAbsolute);
-    }
-    if let Some(Component::Prefix(prefix)) = p.components().next()
-        && let Prefix::Disk(d) | Prefix::VerbatimDisk(d) = prefix.kind()
-        && is_system_drive(d)
-    {
-        return Err(DirRejected::SystemDrive);
     }
     Ok(camdeck_config::paths::collapse_separators(p))
 }
@@ -72,7 +60,6 @@ fn snapshot_dir_msg(input: &str) -> Result<Msg, DirRejected> {
 
 fn rejected_text(e: DirRejected) -> &'static str {
     i18n::t(match e {
-        DirRejected::SystemDrive => Key::DirRejectedSystemDrive,
         DirRejected::NotAbsolute => Key::DirRejectedNotAbsolute,
     })
 }
@@ -297,12 +284,20 @@ fn folder_field(
     }
 }
 
-fn error_line(ui: &mut egui::Ui, error: Option<DirRejected>) {
-    if let Some(e) = error {
+/// Under a folder field: why the typed folder was refused, else the system-drive warning when
+/// the typed folder is on that drive (owner decision D1: allowed, but said).
+fn error_line(ui: &mut egui::Ui, error: Option<DirRejected>, input: &str) {
+    let p = theme::palette();
+    let line = match error {
+        Some(e) => Some((rejected_text(e), p.error)),
+        None => storage_drive::is_on_system_drive(Path::new(input.trim()))
+            .then(|| (storage_drive::system_drive_warning(), p.warning)),
+    };
+    if let Some((msg, color)) = line {
         ui.label(
-            RichText::new(rejected_text(e))
+            RichText::new(msg)
                 .font(theme::font(text::CAPTION))
-                .color(theme::palette().error),
+                .color(color),
         );
     }
 }
@@ -348,7 +343,7 @@ fn record_dir_row(
             field.loaded = false;
             msg = Some(Msg::SetRecordDir(None));
         }
-        error_line(ui, field.error);
+        error_line(ui, field.error, &field.input);
     });
     msg
 }
@@ -758,7 +753,7 @@ fn storage_section(
             mem.loaded = false;
             msgs.push(Msg::SetSnapshotDir(None));
         }
-        error_line(ui, mem.error);
+        error_line(ui, mem.error, &mem.input);
 
         theme::settings_divider(ui);
         msgs.extend(record_dir_row(
@@ -1447,13 +1442,9 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn photo_path_on_c_is_skipped() {
+    fn a_folder_on_c_is_accepted_like_any_other_drive() {
         for p in [r"C:\Users\x\Pictures", r"c:\x", r"\\?\C:\x"] {
-            assert_eq!(
-                accept_dir(Path::new(p)),
-                Err(DirRejected::SystemDrive),
-                "{p}"
-            );
+            assert_eq!(accept_dir(Path::new(p)), Ok(PathBuf::from(p)), "{p}");
         }
         assert_eq!(
             accept_dir(Path::new("photos")),
@@ -1494,24 +1485,20 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn snapshot_dir_msg_accepts_trimmed_path_and_rejects_c() {
+    fn snapshot_dir_msg_accepts_trimmed_path_and_c() {
         let msg = snapshot_dir_msg(r"  E:\Photos ").unwrap();
         assert!(matches!(msg, Msg::SetSnapshotDir(Some(p)) if p == Path::new(r"E:\Photos")));
-        assert_eq!(
-            snapshot_dir_msg(r"C:\Pictures").unwrap_err(),
-            DirRejected::SystemDrive
-        );
+        let msg = snapshot_dir_msg(r"C:\Pictures").unwrap();
+        assert!(matches!(msg, Msg::SetSnapshotDir(Some(p)) if p == Path::new(r"C:\Pictures")));
     }
 
     #[cfg(windows)]
     #[test]
-    fn record_dir_msg_accepts_trimmed_path_and_rejects_c() {
+    fn record_dir_msg_accepts_trimmed_path_and_c() {
         let msg = record_dir_msg(r"  E:\Videos ").unwrap();
         assert!(matches!(msg, Msg::SetRecordDir(Some(p)) if p == Path::new(r"E:\Videos")));
-        assert_eq!(
-            record_dir_msg(r"C:\Videos").unwrap_err(),
-            DirRejected::SystemDrive
-        );
+        let msg = record_dir_msg(r"C:\Videos").unwrap();
+        assert!(matches!(msg, Msg::SetRecordDir(Some(p)) if p == Path::new(r"C:\Videos")));
         assert_eq!(record_dir_msg(" ").unwrap_err(), DirRejected::NotAbsolute);
     }
 
