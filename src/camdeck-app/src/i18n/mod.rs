@@ -4,11 +4,13 @@
 //! variant to [`Lang`] / `LanguagePref`, and wiring one match arm in [`tr`]. Every key is
 //! checked exhaustively at compile time.
 
+mod access;
 mod en;
 mod errors;
 mod format;
 mod vi;
 
+pub use access::announce_language;
 pub use errors::{
     account_action_failed, add_cam_scan_failed, add_cam_test_failed, area_read_failed,
     area_read_failed_in, area_save_failed, area_save_failed_in, error_kind, error_kind_in,
