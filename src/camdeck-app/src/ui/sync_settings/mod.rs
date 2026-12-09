@@ -46,6 +46,13 @@ use widgets::{confirm, describe, forget_box, hint};
 pub fn show(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let sync = &state.sync;
+    let code_on_screen = sync.account.is_some()
+        && sync.available
+        && matches!(sync.keys, KeyPhase::ShowRecovery { .. });
+    if !code_on_screen {
+        // A folder answer that comes late must never write a code that is gone, or the next one.
+        form.save.reset();
+    }
     theme::settings_group(ui, |ui| match &sync.account {
         Some(account) if sync.available => {
             form.confirm_forget = false;
@@ -309,10 +316,6 @@ fn last_round(ui: &mut egui::Ui, report: &SyncReport) {
 
 /// The key part of the group: whatever the keys need from the user right now.
 fn keys(ui: &mut egui::Ui, sync: &SyncFlow, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
-    if !matches!(sync.keys, KeyPhase::ShowRecovery { .. }) {
-        // The code is off the screen: a folder answer that comes late must not write it.
-        form.save.reset();
-    }
     match &sync.keys {
         KeyPhase::ShowRecovery { code, replaced } => {
             recovery_card(ui, code, *replaced, form, msgs);

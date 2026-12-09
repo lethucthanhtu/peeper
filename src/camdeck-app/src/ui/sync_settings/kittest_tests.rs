@@ -360,3 +360,61 @@ fn a_cancelled_folder_dialog_changes_nothing() {
         "a cancel is not an error"
     );
 }
+
+/// A folder picker that answers only once the test lets it.
+struct GatedPicker {
+    folder: PathBuf,
+    go: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl FolderPicker for GatedPicker {
+    fn pick(&self, _start: Option<&Path>, _owner: Option<Owner>) -> Option<PathBuf> {
+        let go = self.go.lock().ok()?;
+        go.recv().ok()?;
+        Some(self.folder.clone())
+    }
+}
+
+#[test]
+fn a_folder_picked_after_signing_out_never_gets_the_next_recovery_code() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (go, gate) = std::sync::mpsc::channel();
+    let picker = GatedPicker {
+        folder: dir.path().to_owned(),
+        go: std::sync::Mutex::new(gate),
+    };
+    let form = SyncForm {
+        save: SaveCode::with(Arc::new(picker), Arc::new(FsCodeWriter)),
+        ..SyncForm::default()
+    };
+    let mut h = open_with(form, |s| {
+        keys_state(
+            s,
+            KeyOutcome::NewRecovery(RecoveryText::new("OLD1-CODE".into())),
+        )
+    });
+    h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncRecoverySaveFile))
+        .click();
+    h.run();
+    // Signed out while the folder dialog is still open.
+    h.state_mut().state.sync.account = None;
+    h.run();
+    go.send(()).expect("the picker waits");
+    for _ in 0..30 {
+        h.run();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // Signed in again: a new recovery code is on screen.
+    keys_state(
+        &mut h.state_mut().state,
+        KeyOutcome::NewRecovery(RecoveryText::new("NEW2-CODE".into())),
+    );
+    for _ in 0..10 {
+        h.run();
+    }
+    assert!(
+        !dir.path().join("peeper-recovery-code.txt").exists(),
+        "the old answer must not write the new code"
+    );
+    assert_eq!(h.state().form.save.result, SaveResult::Idle);
+}
