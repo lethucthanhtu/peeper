@@ -1555,5 +1555,20 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpErrorWord => "Error",
         Key::McpHttpRestart => "Restart",
         Key::McpHttpRestartHint => "Restarts the server on another port.",
+        Key::SettingsNotificationsDndStart => "Quiet hours start",
+        Key::SettingsNotificationsDndEnd => "Quiet hours end",
+        Key::SettingsNotificationsHour => "hour",
+        Key::SettingsNotificationsMinute => "minute",
+        Key::SettingsNotificationsOffReason => "Turn on notifications above to change these.",
+        Key::McpAssistantsTitle => "AI assistants",
+        Key::McpAssistantsIntro => {
+            "Let an AI assistant such as Claude or VS Code see and control your cameras. Copy a ready-made setup below and paste it into the assistant."
+        }
+        Key::McpCopySetupClaudeDesktop => "Copy setup for Claude Desktop",
+        Key::McpCopySetupVsCode => "Copy setup for VS Code",
+        Key::McpSetupCopied => {
+            "Setup copied. It contains your token, so paste it only into your assistant."
+        }
+        Key::BridgesInstall => "Install a bridge",
     }
 }

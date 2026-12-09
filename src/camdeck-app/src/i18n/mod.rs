@@ -1390,6 +1390,17 @@ define_keys! {
     McpHttpErrorWord,
     McpHttpRestart,
     McpHttpRestartHint,
+    SettingsNotificationsDndStart,
+    SettingsNotificationsDndEnd,
+    SettingsNotificationsHour,
+    SettingsNotificationsMinute,
+    SettingsNotificationsOffReason,
+    McpAssistantsTitle,
+    McpAssistantsIntro,
+    McpCopySetupClaudeDesktop,
+    McpCopySetupVsCode,
+    McpSetupCopied,
+    BridgesInstall,
 }
 
 /// Looks up `key` in a specific language.

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use camdeck_core::secret::SecretStore;
 
 use super::block;
+use super::quick_copy::assistants;
 use super::setup::HttpSetup;
 use super::token::{describe, live, token_row};
 use crate::i18n::{self, Key};
@@ -97,6 +98,7 @@ pub fn http_panel(ui: &mut egui::Ui, view: &HttpView<'_>) -> Vec<Msg> {
     let p = theme::palette();
     let mut msgs = Vec::new();
     let setup = HttpSetup::new(view.port);
+    assistants(ui, view.port, view.store);
     ui.add_space(space::MD);
     ui.label(
         RichText::new(i18n::t(Key::McpHttpTitle))

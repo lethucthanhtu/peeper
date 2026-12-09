@@ -4,13 +4,16 @@
 //! the loopback address, its port and the token; [`panel`] gives a ready-to-paste setup for Claude
 //! Code, Codex, Cursor, VS Code, Gemini CLI and Orca, each with a Copy button, and an Install button for
 //! Claude Desktop that opens the `peeper.mcpb` extension next to `peeper.exe`. The text of each
-//! setup is built by [`HttpSetup`], a pure value, so it is unit-tested without a window. None of
-//! the setups holds the token: they read it from an environment variable, ask for it or show a
-//! placeholder. The snippets are configuration for other programs, so they stay in English
-//! whatever the app language is; only the captions go through [`crate::i18n`].
+//! setup is built by [`HttpSetup`], a pure value, so it is unit-tested without a window. The setups
+//! in [`panel`] hold no token: they read it from an environment variable, ask for it or show a
+//! placeholder. Only the two one-click copies in the "AI assistants" block of [`http_panel`] carry
+//! the real token; they go through the secret clipboard like Copy token. The snippets are
+//! configuration for other programs, so they stay in English whatever the app language is; only the
+//! captions go through [`crate::i18n`].
 
 mod desktop;
 mod http_panel;
+mod quick_copy;
 mod setup;
 #[cfg(test)]
 pub(crate) mod test_support;

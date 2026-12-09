@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use camdeck_core::secret::SecretStore;
 use eframe::egui::{self, RichText};
 use secrecy::{ExposeSecret as _, SecretString};
 
@@ -204,6 +205,50 @@ pub fn sweep_revealed(ctx: &egui::Context) {
     }
 }
 
+/// What a copy of a text that holds the token came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TokenCopy {
+    /// The text is on the clipboard.
+    Done,
+    /// The clipboard would not take it.
+    ClipboardRefused,
+    /// There is no token to put in it: the Credential Manager has none or would not answer.
+    NoToken,
+}
+
+/// Builds a text from the stored token with `make` and hands it to `put` (the clipboard). The
+/// token is read only now, when the user asked, never made here, so the text always matches the
+/// token the server checks. The text leaves as a [`SecretString`] so it is wiped after use.
+pub(super) fn copy_with_token(
+    store: &dyn SecretStore,
+    make: impl FnOnce(&str) -> String,
+    put: impl FnOnce(SecretString) -> bool,
+) -> TokenCopy {
+    let Ok(token) = mcp_http::stored_token(store) else {
+        return TokenCopy::NoToken;
+    };
+    let text = SecretString::from(make(token.expose_secret()));
+    if put(text) {
+        TokenCopy::Done
+    } else {
+        TokenCopy::ClipboardRefused
+    }
+}
+
+/// Tells the user how a [`copy_with_token`] went with a toast; `done` is the success sentence.
+/// True when the text was copied.
+pub(super) fn announce_copy(ctx: &egui::Context, outcome: TokenCopy, done: Key) -> bool {
+    use crate::ui::toast::{ToastKind, notify};
+    match outcome {
+        TokenCopy::Done => notify(ctx, ToastKind::Success, i18n::t(done)),
+        TokenCopy::ClipboardRefused => {
+            notify(ctx, ToastKind::Error, i18n::t(Key::McpHttpCopyFailed));
+        }
+        TokenCopy::NoToken => notify(ctx, ToastKind::Error, i18n::t(Key::McpHttpStatusNoToken)),
+    }
+    outcome == TokenCopy::Done
+}
+
 /// The token, masked or revealed, with Reveal/Hide, Copy token and Regenerate.
 pub(super) fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<Msg>) {
     let p = theme::palette();
@@ -274,33 +319,10 @@ pub(super) fn token_row(ui: &mut egui::Ui, view: &HttpView<'_>, msgs: &mut Vec<M
         }
         let ctx = ui.ctx().clone();
         crate::ui::copy_button::show(ui, "token", Some(i18n::t(Key::McpHttpCopyToken)), || {
-            match mcp_http::stored_token(view.store.as_ref()) {
-                Ok(token) => {
-                    if copy(&ctx, Copied::Secret(token)) {
-                        crate::ui::toast::notify(
-                            &ctx,
-                            crate::ui::toast::ToastKind::Success,
-                            i18n::t(Key::SettingsMcpCopied),
-                        );
-                        true
-                    } else {
-                        crate::ui::toast::notify(
-                            &ctx,
-                            crate::ui::toast::ToastKind::Error,
-                            i18n::t(Key::McpHttpCopyFailed),
-                        );
-                        false
-                    }
-                }
-                Err(_) => {
-                    crate::ui::toast::notify(
-                        &ctx,
-                        crate::ui::toast::ToastKind::Error,
-                        i18n::t(Key::McpHttpStatusNoToken),
-                    );
-                    false
-                }
-            }
+            let outcome = copy_with_token(view.store.as_ref(), str::to_owned, |token| {
+                copy(&ctx, Copied::Secret(token))
+            });
+            announce_copy(&ctx, outcome, Key::SettingsMcpCopied)
         });
         if regenerate(ui) {
             hide(ui.ctx());
@@ -458,5 +480,48 @@ mod tests {
         harness.run();
         assert!(harness.query_by_label(i18n::t(Key::Cancel)).is_some());
         assert!(harness.query_by_label(i18n::t(Key::Confirm)).is_some());
+    }
+
+    /// What `copy_with_token` put on the clipboard, or `None` when `put` was never called.
+    fn copied_with(
+        store: &dyn SecretStore,
+        make: impl FnOnce(&str) -> String,
+        accept: bool,
+    ) -> (TokenCopy, Option<String>) {
+        let mut put_text = None;
+        let outcome = copy_with_token(store, make, |text| {
+            put_text = Some(text.expose_secret().to_owned());
+            accept
+        });
+        (outcome, put_text)
+    }
+
+    #[test]
+    fn a_copy_builds_its_text_from_the_stored_token() {
+        let store = crate::ui::mcp_connect::test_support::store_with_token("pmcp_fake_token_a");
+        let (outcome, text) = copied_with(store.as_ref(), |t| format!("Bearer {t}"), true);
+        assert_eq!(outcome, TokenCopy::Done);
+        assert_eq!(text.as_deref(), Some("Bearer pmcp_fake_token_a"));
+    }
+
+    #[test]
+    fn a_copy_without_a_token_puts_nothing_on_the_clipboard() {
+        let store = camdeck_core::secret::InMemorySecretStore::new();
+        let (outcome, text) = copied_with(&store, str::to_owned, true);
+        assert_eq!(outcome, TokenCopy::NoToken);
+        assert_eq!(text, None);
+        store.set_unavailable(true);
+        assert_eq!(
+            copied_with(&store, str::to_owned, true).0,
+            TokenCopy::NoToken,
+            "a Credential Manager that will not answer"
+        );
+    }
+
+    #[test]
+    fn a_refused_clipboard_is_not_reported_as_copied() {
+        let store = crate::ui::mcp_connect::test_support::store_with_token("pmcp_fake_token_b");
+        let (outcome, _) = copied_with(store.as_ref(), str::to_owned, false);
+        assert_eq!(outcome, TokenCopy::ClipboardRefused);
     }
 }

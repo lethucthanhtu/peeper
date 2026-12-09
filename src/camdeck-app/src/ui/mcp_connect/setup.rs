@@ -10,9 +10,9 @@ const TOKEN_PLACEHOLDER: &str = "<token>";
 /// The environment variable the `${...}` snippets read the token from.
 const TOKEN_ENV: &str = "PEEPER_MCP_TOKEN";
 
-/// The setups for clients that connect to the loopback HTTP address. None of them holds the
+/// The setups for clients that connect to the loopback HTTP address. The block setups hold no
 /// token: they read it from an environment variable, ask for it, or show a placeholder to
-/// replace.
+/// replace. Only the `*_with_token` builders put the real token in, for the one-click copies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HttpSetup {
     port: u16,
@@ -96,6 +96,29 @@ impl HttpSetup {
             } },
         });
         serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
+    }
+
+    /// Claude Desktop's `claude_desktop_config.json` with the real `token`. Claude Desktop cannot
+    /// call a local HTTP address itself, so the `mcp-remote` helper (started by `npx`, needs
+    /// Node.js) bridges it. The header goes through an environment variable so its argument has
+    /// no space, which Windows would split.
+    pub fn claude_desktop_with_token(&self, token: &str) -> String {
+        let doc = json!({ "mcpServers": { SERVER_NAME: {
+            "command": "npx",
+            "args": ["-y", "mcp-remote", self.url(), "--header", "Authorization:${PEEPER_AUTH}"],
+            "env": { "PEEPER_AUTH": format!("Bearer {token}") },
+        } } });
+        format!("{doc:#}")
+    }
+
+    /// VS Code's `mcp.json` with the real `token` in the header, so it asks for nothing.
+    pub fn vscode_with_token(&self, token: &str) -> String {
+        let doc = json!({ "servers": { SERVER_NAME: {
+            "type": "http",
+            "url": self.url(),
+            "headers": { "Authorization": format!("Bearer {token}") },
+        } } });
+        format!("{doc:#}")
     }
 
     /// Cursor's `mcp.json`, reading the token from the environment.
@@ -201,5 +224,33 @@ mod tests {
             assert!(!text.contains("peeper-mcp"), "{text}");
             assert!(!text.contains("\"command\""), "{text}");
         }
+    }
+
+    #[test]
+    fn the_claude_desktop_setup_bridges_the_url_and_carries_the_token() {
+        let text = HttpSetup::new(12345).claude_desktop_with_token("fake-token-1");
+        let doc: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+        let server = &doc["mcpServers"]["peeper"];
+        assert_eq!(server["command"], "npx");
+        let args = server["args"].as_array().expect("args");
+        assert!(args.iter().any(|a| a == "mcp-remote"), "{args:?}");
+        assert!(args.iter().any(|a| a == "http://127.0.0.1:12345/mcp"));
+        assert_eq!(server["env"]["PEEPER_AUTH"], "Bearer fake-token-1");
+        assert!(
+            args.iter()
+                .all(|a| !a.as_str().unwrap_or("").contains("fake-token-1")),
+            "the token is in the env, not in the argument list"
+        );
+    }
+
+    #[test]
+    fn the_vscode_setup_with_a_token_has_no_prompt_and_the_bearer_header() {
+        let text = HttpSetup::new(12345).vscode_with_token("fake-token-2");
+        let doc: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+        let server = &doc["servers"]["peeper"];
+        assert_eq!(server["type"], "http");
+        assert_eq!(server["url"], "http://127.0.0.1:12345/mcp");
+        assert_eq!(server["headers"]["Authorization"], "Bearer fake-token-2");
+        assert!(doc.get("inputs").is_none(), "{text}");
     }
 }

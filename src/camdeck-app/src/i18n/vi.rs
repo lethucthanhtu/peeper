@@ -1531,5 +1531,20 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpHttpErrorWord => "Lỗi",
         Key::McpHttpRestart => "Khởi động lại",
         Key::McpHttpRestartHint => "Khởi động lại máy chủ ở một cổng khác.",
+        Key::SettingsNotificationsDndStart => "Giờ bắt đầu không làm phiền",
+        Key::SettingsNotificationsDndEnd => "Giờ kết thúc không làm phiền",
+        Key::SettingsNotificationsHour => "giờ",
+        Key::SettingsNotificationsMinute => "phút",
+        Key::SettingsNotificationsOffReason => "Bật thông báo ở trên để đổi các mục này.",
+        Key::McpAssistantsTitle => "Trợ lý AI",
+        Key::McpAssistantsIntro => {
+            "Cho một trợ lý AI như Claude hay VS Code xem và điều khiển camera của bạn. Sao chép cấu hình dựng sẵn bên dưới rồi dán vào trợ lý."
+        }
+        Key::McpCopySetupClaudeDesktop => "Sao chép cấu hình cho Claude Desktop",
+        Key::McpCopySetupVsCode => "Sao chép cấu hình cho VS Code",
+        Key::McpSetupCopied => {
+            "Đã sao chép cấu hình. Cấu hình có chứa mã của bạn, nên chỉ dán vào trợ lý của bạn."
+        }
+        Key::BridgesInstall => "Cài cầu nối",
     }
 }
