@@ -5,6 +5,7 @@ use std::sync::{OnceLock, Weak};
 use camdeck_config::model::{CameraConfig, LanguagePref};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::secret::InMemorySecretStore;
+use camdeck_sync::records::Row;
 
 use super::*;
 use crate::cloud::auth;
@@ -249,6 +250,80 @@ fn a_push_cut_by_a_sign_out_does_not_count() {
     arm.store(true, Ordering::Release);
     assert_eq!(r.push(&cfg), Err(SyncError::Cancelled));
     assert!(r.dirty(&cfg), "the next account pushes again");
+}
+
+/// A transport that runs `forget` on its records right after the first batch is stored, the way
+/// a sign-out with "remove sync data" lands while a push is on the wire.
+struct ForgetAfterPut {
+    inner: Arc<SupabaseRecords>,
+    victim: Arc<OnceLock<Weak<Records>>>,
+    armed: AtomicBool,
+}
+
+impl RecordTransport for ForgetAfterPut {
+    fn user_id(&self) -> Option<String> {
+        self.inner.user_id()
+    }
+    fn list(&self, since: Option<&str>) -> Result<Vec<Row>, TransportError> {
+        self.inner.list(since)
+    }
+    fn fetch(&self, ids: &[String]) -> Result<Vec<Row>, TransportError> {
+        self.inner.fetch(ids)
+    }
+    fn put(&self, rows: &[Row]) -> Result<usize, TransportError> {
+        let stored = self.inner.put(rows);
+        if self.armed.swap(false, Ordering::AcqRel)
+            && let Some(r) = self.victim.get().and_then(Weak::upgrade)
+        {
+            r.forget();
+        }
+        stored
+    }
+}
+
+fn puts(mock: &MockSupabase) -> usize {
+    mock.log()
+        .iter()
+        .filter(|l| l.starts_with("POST /rest/v1/rpc/put_records"))
+        .count()
+}
+
+#[test]
+fn a_forget_during_a_push_leaves_no_state_file_and_no_more_batches() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let dir = tempfile::tempdir().expect("dir");
+    let victim: Arc<OnceLock<Weak<Records>>> = Arc::new(OnceLock::new());
+    let trap = Arc::new(ForgetAfterPut {
+        inner: transport(&mock),
+        victim: victim.clone(),
+        armed: AtomicBool::new(false),
+    });
+    let r = Arc::new(Records::with_clock(
+        trap.clone(),
+        Arc::new(Fixed(Keyring::generate().expect("keyring"))),
+        StateFile::in_home(dir.path()),
+        Box::new(|| NOW),
+    ));
+    assert!(victim.set(Arc::downgrade(&r)).is_ok());
+
+    // More than one batch of rows (100 a batch), so a second put is there to be refused.
+    let mut cfg = Config::default();
+    for n in 0..101 {
+        let mut c = cam(&format!("lan:{n:03}"));
+        c.host = format!("192.0.2.{}", n + 1);
+        cfg.camera.push(c);
+    }
+    r.pull(&cfg).expect("pull");
+    trap.armed.store(true, Ordering::Release);
+    assert_eq!(r.push(&cfg), Err(SyncError::Cancelled));
+    assert_eq!(puts(&mock), 1, "the batches after the forget are not sent");
+    assert!(
+        !dir.path()
+            .join(super::super::state_file::STATE_FILE)
+            .exists(),
+        "the old round does not bring the state file back"
+    );
 }
 
 #[test]

@@ -38,9 +38,9 @@ pub enum RoundError {
     /// The state file could not be written.
     #[error("the sync state could not be saved")]
     Save(#[source] std::io::Error),
-    /// `finish` was handed the state of another account (the user switched accounts mid-round).
-    #[error("the account changed during the round")]
-    AccountChanged,
+    /// A cancel or forget, or a switch of account, cut the round after it began.
+    #[error("the round was cancelled")]
+    Cancelled,
 }
 
 /// A round between its two phases. Holds counts and stamps, no payloads.
@@ -116,6 +116,10 @@ pub fn start(
 
 /// Phase two: `cfg` is the config after the changes of [`start`] were applied. Settle, save,
 /// push in batches and save again.
+///
+/// `live` says whether the round is still wanted (no cancel or forget since it began). It and the
+/// signed-in account are checked before every save and every push, so a round cut by a sign-out
+/// neither brings the state file back nor sends the old account's rows to the next session.
 pub fn finish(
     t: &dyn RecordTransport,
     keyring: &Keyring,
@@ -123,6 +127,7 @@ pub fn finish(
     pending: Pending,
     cfg: &Config,
     now_ms: u64,
+    live: &dyn Fn() -> bool,
 ) -> Result<SyncReport, RoundError> {
     let Pending {
         user_id,
@@ -131,9 +136,14 @@ pub fn finish(
         full,
         mut outcome,
     } = pending;
-    if user_of(t)? != user_id {
-        return Err(RoundError::AccountChanged);
-    }
+    let mine = || live() && t.user_id().as_deref() == Some(user_id.as_str());
+    let check = || mine().then_some(()).ok_or(RoundError::Cancelled);
+    let save = |state: &SyncState| match file.save_if(&user_id, state, mine) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(RoundError::Cancelled),
+        Err(e) => Err(RoundError::Save(e)),
+    };
+    check()?;
     let local = items(cfg);
     settle(&mut state, &local, &mut clock, now_ms, || {
         uuid::Uuid::new_v4().to_string()
@@ -142,15 +152,16 @@ pub fn finish(
         state.last_full_ms = Some(now_ms);
     }
     state.save_clock(&clock);
-    file.save(&user_id, &state).map_err(RoundError::Save)?;
+    save(&state)?;
     let out = outgoing(&state, &local, keyring, &user_id)?;
     outcome.too_large = out.too_large;
     for batch in batches(out.rows) {
+        check()?;
         let stored = t.put(&batch);
         if stored.is_ok() {
             mark_pushed(&mut state, &batch);
         }
-        file.save(&user_id, &state).map_err(RoundError::Save)?;
+        save(&state)?;
         outcome.pushed += stored?;
     }
     Ok(outcome)

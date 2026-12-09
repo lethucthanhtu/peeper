@@ -59,6 +59,7 @@ impl Device {
             started.pending,
             &self.cfg,
             now,
+            &|| true,
         )?;
         self.first = false;
         Ok(out)

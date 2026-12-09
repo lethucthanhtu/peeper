@@ -6,6 +6,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use camdeck_config::atomic::write_atomic;
@@ -21,10 +22,12 @@ struct OnDisk {
     state: SyncState,
 }
 
-/// Where the sync state of one data folder lives.
+/// Where the sync state of one data folder lives. Clones share one lock, so every read, write
+/// and delete of the file is serialized: a delete never interleaves with a half-done save.
 #[derive(Clone, Debug)]
 pub struct StateFile {
     path: PathBuf,
+    ops: Arc<Mutex<()>>,
 }
 
 impl StateFile {
@@ -32,7 +35,12 @@ impl StateFile {
     pub fn in_home(home: &Path) -> StateFile {
         StateFile {
             path: home.join(STATE_FILE),
+            ops: Arc::new(Mutex::new(())),
         }
+    }
+
+    fn guard(&self) -> MutexGuard<'_, ()> {
+        self.ops.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The saved state of `user_id`: `Ok(None)` when there is none for that account (no file, or
@@ -44,6 +52,7 @@ impl StateFile {
     /// [`io::ErrorKind::InvalidData`]; the next load then finds no file. A read that fails for
     /// any other reason (locked, no permission) leaves the file alone and reports that error.
     pub fn load(&self, user_id: &str) -> io::Result<Option<SyncState>> {
+        let _op = self.guard();
         let bytes = match std::fs::read(&self.path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -70,16 +79,35 @@ impl StateFile {
 
     /// Save `state` for `user_id`, replacing the file in one step.
     pub fn save(&self, user_id: &str, state: &SyncState) -> io::Result<()> {
+        self.save_if(user_id, state, || true).map(drop)
+    }
+
+    /// As [`StateFile::save`], but only when `live` still holds once the file is locked.
+    /// `Ok(false)` means nothing was written. A cancel or forget that bumps what `live` reads
+    /// before it deletes the file therefore cannot be followed by a stale save: the save either
+    /// finished first (and the delete removes it) or sees the change and writes nothing.
+    pub fn save_if(
+        &self,
+        user_id: &str,
+        state: &SyncState,
+        live: impl FnOnce() -> bool,
+    ) -> io::Result<bool> {
         let disk = OnDisk {
             user_id: user_id.to_owned(),
             state: state.clone(),
         };
         let bytes = serde_json::to_vec(&disk).map_err(io::Error::other)?;
-        write_atomic(&self.path, &bytes)
+        let _op = self.guard();
+        if !live() {
+            return Ok(false);
+        }
+        write_atomic(&self.path, &bytes)?;
+        Ok(true)
     }
 
     /// Remove the file ("Remove sync data from this PC", sign-out with forget).
     pub fn delete(&self) -> io::Result<()> {
+        let _op = self.guard();
         match std::fs::remove_file(&self.path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -111,6 +139,17 @@ mod tests {
         file.delete().expect("delete");
         file.delete().expect("deleting twice is fine");
         assert_eq!(file.load(ME).expect("load"), None);
+    }
+
+    #[test]
+    fn a_save_that_is_no_longer_live_writes_nothing() {
+        let dir = tempfile::tempdir().expect("dir");
+        let file = StateFile::in_home(dir.path());
+        let s = SyncState::new("00000000-0000-4000-8000-000000000001".to_owned());
+        assert!(!file.save_if(ME, &s, || false).expect("save"));
+        assert!(!dir.path().join(STATE_FILE).exists());
+        assert!(file.save_if(ME, &s, || true).expect("save"));
+        assert_eq!(file.load(ME).expect("load"), Some(s));
     }
 
     fn aside(dir: &Path) -> Vec<PathBuf> {

@@ -168,7 +168,7 @@ fn sync_error(e: RoundError) -> SyncError {
         RoundError::Clock(_) => SyncError::Clock,
         RoundError::Record(_) => SyncError::Refused,
         RoundError::Load(_) | RoundError::Save(_) => SyncError::Disk,
-        RoundError::AccountChanged => SyncError::Cancelled,
+        RoundError::Cancelled => SyncError::Cancelled,
     }
 }
 
@@ -205,8 +205,17 @@ impl RecordSync for Records {
         };
         let now = (self.now_ms)();
         self.still(seen)?;
-        let mut report = finish(&*self.transport, &keyring, &self.file, pending, cfg, now)
-            .map_err(sync_error)?;
+        let live = || self.epoch() == seen;
+        let mut report = finish(
+            &*self.transport,
+            &keyring,
+            &self.file,
+            pending,
+            cfg,
+            now,
+            &live,
+        )
+        .map_err(sync_error)?;
         self.still(seen)?;
         self.first.store(false, Ordering::Release);
         *self.pushed() = Some(digest(cfg));
