@@ -126,9 +126,14 @@ and a group has at most 16 members.
   `GK` for each member's `IK_dh`.
 - **Key wraps reuse ADR-0051 wrap v2 unchanged.** A wrap is made by `device::seal_to` and opened
   by `device::open_from` (`src/camdeck-sync/src/device.rs`), exactly as for device keyrings:
-  mode 1 (sender-authenticated), the sender's `IK_dh` as the static sender key, the share epoch in
-  the header's epoch field, and the same `peeper-sync/v2 keyring-wrap` HKDF info. No new key
-  schedule is added. The share binding goes into the AEAD context argument instead:
+  mode 1 (sender-authenticated): the sender calls `seal_to(&DevicePublic(recipient IK_dh),
+  WrapAuth::Device(&DeviceSecret::from_bytes(sender IK_dh)), epoch, &context, &key)` and the
+  recipient calls `open_from(&own IK_dh secret, &wrapped, WrapCheck::Devices(&[DevicePublic(pinned
+  sender IK_dh)]), &context)`, where the pinned sender is the admin for a `GK` and the sharer for a
+  `CK`. `WrapAuth::Psk` is never used. `IK_dh` is a key of its own, never one of the ADR-0051
+  device keys. The header's epoch field carries `key_epoch` for a `GK` and the scope's `ck_epoch`
+  for a `CK`, with the same `peeper-sync/v2 keyring-wrap` HKDF info. No new key schedule is
+  added. The share binding goes into the AEAD context argument instead:
   `lp("peeper-share-wrap/v1") lp(group_id) lp(scope) lp(key_id) lp(epoch) lp(sender_user_id)
   lp(recipient_user_id)`, where `lp` is a 4-byte big-endian length followed by the bytes. The
   context is part of the associated data together with the wrap header, so a wrap cannot be
@@ -143,8 +148,12 @@ and a group has at most 16 members.
   ciphertext and tag`, XChaCha20-Poly1305) under `GK`, or under `CK` for a camera's address and
   credentials. The associated data uses the label `peeper-share/v3` and binds, each
   length-prefixed, `group_id`, `scope`, `kind`, `record_id`, `hlc`, `owner_user_id`,
-  `author_user_id` and `key_epoch`. The spec (§4.1) holds the one normative table of every label,
-  and each label has a known-answer test.
+  `author_user_id`, `key_epoch` and `ck_epoch`. A group-scope row sets `key_epoch` (the GK
+  epoch) and leaves `ck_epoch` empty; a camera-scope row sets `ck_epoch` (that camera's CK epoch)
+  and leaves `key_epoch` empty, so a GK rotation never touches CK rows. The spec (§4.1) holds the
+  one normative table of every label, and §4.2 the normative byte encoding (`lp` = u32
+  big-endian length, UUIDs as 16 raw bytes, integers as u64 big-endian, strings UTF-8); every
+  label and `rid()` has a known-answer test.
 - **Writer signatures bound to a log position.** The author signs the record's stable content with
   `IK_sig`: `group_id`, `scope`, `kind`, `record_id`, `hlc`, `owner_user_id`, `author_user_id`,
   the author's identity epoch, the membership log `seq` the author had verified when writing, the
@@ -152,12 +161,17 @@ and a group has at most 16 members.
   ciphertext, so it survives re-sealing. A reader accepts it only if the key was the author's
   current, confirmed key at that log position, and the position is not older than the current
   epoch's `rotate` entry unless the latest reseal attestation lists the row. Validity is decided
-  by log position and identity epoch, never by the `hlc` the writer chose. Signatures use Ed25519
-  strict verification.
+  by log position and identity epoch, never by the `hlc` the writer chose. The server keeps a
+  plain copy of the signed `log_seq` and refuses a group-scope write whose `log_seq` is before
+  the current (or pending) epoch's `rotate` entry; readers ignore a row whose copy and signed
+  value differ. Signatures use Ed25519 strict verification.
 - **Reseal attestation.** When an admin finishes a rotation, it signs an attestation over the
   group, the new epoch, the `rotate` entry's seq and the sorted list of `(record_id, hlc,
-  SHA-256(plaintext))` for every live row and tombstone. New devices and new members check what
-  they pull against it, so a server cannot roll them back to older valid rows from before the last
+  SHA-256(plaintext))` for the rows this admin re-sealed in this rotation (live rows and
+  tombstones), and the server checks the count. Rows that members wrote fresh under the new epoch
+  are not listed and must carry a `log_seq` at or after the `rotate` entry instead, so a back-dated
+  fresh row cannot borrow the attestation. New devices and new members check what they pull
+  against it, so a server cannot roll them back to older valid rows from before the last
   rotation.
 - **Author and physical writer.** The server keeps two columns: `author_user_id`, which must be
   the caller on a normal write and is copied unchanged when an admin re-seals a row, and
@@ -185,32 +199,43 @@ and a group has at most 16 members.
      `confirm_key` entry and a `rotate` intent, turns the membership row into a `removed`
      tombstone (for remove and leave), deletes every wrap the subject held, marks the subject's
      `CK` scopes stale and sets `pending_epoch = n + 1`. From then on the server refuses every
-     write sealed under epoch `n` and every write by a non-member, and clients hold their outbox
+     group-scope write sealed under epoch `n` and every write by a non-member, and clients hold their outbox
      for that group. This also closes the window after a `leave` where others would keep writing
      under the old key.
   2. **Re-key (resumable).** An admin publishes the `GK_{n+1}` wraps for the remaining members, so
-     new writes resume under the new epoch. It then re-seals the old rows in chunks of at most
+     new writes resume under the new epoch. It then re-seals the old group-scope rows in chunks of at most
      100 rows or 1 MiB per call (a row already rewritten under `n + 1` is skipped, so a member
      cannot stall it by writing newer rows), and finally signs the reseal attestation. The epoch
-     becomes current only when no row under epoch `n` remains.
-  `put_shared_records` enforces this (the first draft did not): `key_epoch` must equal the
+     becomes current only when no group-scope row under epoch `n` remains. Camera-scope rows are
+     sealed under a `CK` the admin does not hold: they are never re-sealed, never counted by the
+     finish step, and keep their own `ck_epoch` until the sharer re-keys (next bullet). A family
+     that shares a password can therefore always finish a rotation.
+  `put_shared_records` enforces this (the first draft did not): `key_epoch` of a group-scope row must equal the
   group's `epoch` when no rotation is pending, or `pending_epoch` once its wraps are published;
   while wraps are not yet published every write is refused with 409 `rotation_pending`, and any
-  other value is 409 `epoch_mismatch` (spec §6).
+  other value is 409 `epoch_mismatch`. A camera-scope row's `ck_epoch` must equal the epoch of
+  the scope's current CK wraps (spec §6).
   The group size is bounded by construction (spec §7): each kind has a row cap, per-camera kinds
   have one row per camera, and the live bytes of a group, tombstones included, are capped at
-  4 MiB, which one admin client re-seals in a few calls. A member who fills the group cannot block
-  their own removal, and a pgTAP test proves it.
+  4 MiB, which one admin client re-seals in a few calls. A member who is not an admin may author
+  at most a third of each cap; admins are exempt, and the finish step deletes the tombstones of
+  authors who are gone. A member who fills the group cannot block their own removal, and a pgTAP
+  test proves it.
 - **Credential keys after a removal.** An admin may not hold a camera's `CK`. So the revoke step
   marks every `CK` scope the removed person held as **stale**. Clients hide stale rows. The
-  sharer's client, at its next sync, makes a new `CK`, wraps it for the members listed in its own
-  signed `camera_recipients` record (the only source of the list) minus anyone no longer in the
-  group, and re-publishes the address and secret under it. The sharer also gets the "change the
-  camera password" card (§6). An admin can take a recipient off a camera (which marks the scope
-  stale) but can never add one or write a wrap.
+  sharer's client, at its next sync, makes a new `CK` under a higher `ck_epoch`, wraps it for the
+  members listed in its own signed `camera_recipients` record (the only source of the list) minus
+  anyone no longer in the group or dropped by an admin, and re-publishes the address and secret
+  under it. The sharer also gets the "change the camera password" card (§6). An admin can take a
+  recipient off a camera but can never add one or write a wrap. Taking someone off writes a signed
+  `camera_drop` log entry (and marks the scope stale); the sharer's client removes that person
+  from its `camera_recipients` record and the server refuses a CK wrap for them, until an admin
+  writes `camera_undrop` (**Allow again**). So the sharer's next re-key cannot quietly undo the
+  admin's decision.
 - **A removed sharer's cameras.** When the removed or leaving person shared cameras, the rotating
-  admin unshares them: it writes `unshare` log entries and sealed tombstones over their GK
-  records, and the server deletes their CK rows and wraps. Remaining members are told "Mai's camera
+  admin unshares them: it writes `unshare` log entries, and the server deletes every row of those
+  cameras (GK and CK) and their wraps outright, with no tombstones; the `unshare` entry is the
+  signal every client acts on. Remaining members are told "Mai's camera
   *Gate* is no longer shared" and keep a personal copy of the names and presets, as with any
   unshare.
 - **Device loss.** Removing one of your own devices (ADR-0051) already rotates the account keyring
@@ -380,11 +405,11 @@ ordinary local credentials.
 | **Compromised server** | Sees only ciphertext, sizes and timing. Cannot add a member (no admin signature), swap keys (pinned from the invite or a signed log), learn a joiner's keys or name (encrypted post), forge records or ownership (signatures and the `share` entry), or plant a clock more than 10 minutes ahead. Clients refuse an older log head, and new devices check the reseal attestation. | It can withhold records and wraps (denial of service), roll a new device back to older valid rows written since the last rotation, and learn the metadata below. |
 | **Metadata the server sees** | Contents, names, addresses and keys are encrypted. | Who is in which family (the social graph); which cameras have a CK scope, and so a shared address or password (rows of kind `camera_address` or `secret`); each camera's recipient set (from the wraps); row sizes, counts and timing. |
 | **Lost or stolen device** | ADR-0051 removal plus session revoke, identity rotation, a server identity epoch and a re-seal of account-scope secrets. A confirmed key change rotates `GK` and marks the person's `CK` scopes stale. Signatures from the old key are refused for any log position after the change. | Until the key change is confirmed and the rotation runs, the thief can read with the keys on the device. The ADR-0051 fork with server collusion stays. Credentials already on the device are exposed within the limits of DPAPI. |
-| **Compromised admin** | Cannot remove or demote other admins, cannot add itself to a camera's recipients or read credentials or addresses of cameras it was not picked for, cannot edit a camera's address, and every removal is a signed, visible log entry. | It can remove members, invite someone, unshare cameras and read all GK-sealed shared settings. Other admins see it in the log and can leave and re-form the family. |
+| **Compromised admin** | Cannot remove or demote other admins, cannot add itself to a camera's recipients (it can only take people off, through a signed `camera_drop` the sharer's client honours) or read credentials or addresses of cameras it was not picked for, cannot edit a camera's address, and every removal is a signed, visible log entry. | It can remove members, invite someone, unshare cameras and read all GK-sealed shared settings. Other admins see it in the log and can leave and re-form the family. |
 | **Invite link seen by someone else** | Single use, 48 hours, an encrypted joiner post, a commit-then-reveal 80-bit join code, and the admin sees the joiner's name and fingerprint before approving. | An admin who approves without comparing the code can let the wrong person in. |
 | **Server-triggered wipe** | A client deletes or converts shared data only after a signed `remove` (readable through `my_removal`) or its own `leave`. A 403 or an empty read only pauses sync. | The server can still hide the group (denial of service). |
 | **Camera address redirect** (credential phishing) | The address is sharer-only and sealed under `CK`. Clients pin the address per device and camera and always ask, showing the host, on first use and on any change. | A compromised sharer can still point a camera elsewhere; the user's confirmation is the check. |
-| **Group filled to block removal** | Revoke is a small call with no size dependency; the re-seal is chunked and resumable; per-kind and byte caps bound the group. | A member can fill the group up to its caps until removed. |
+| **Group filled to block removal** | Revoke is a small call with no size dependency; the re-seal is chunked, resumable and covers only group-scope rows, so live CK rows never stall it; per-kind and byte caps bound the group, and a member who is not an admin may author at most a third of each. | A member can fill their third until removed; three colluding members can fill the group. |
 | **Log or invite spam** | Rate limits per member, a cap of 5 pending joiners, per-kind caps per group. | Spam continues until the member is removed. |
 | **Vendor revokes the share** | Shown on the tile. Nothing is auto-deleted. A Peeper share never grants stream access. | The member keeps the camera's name and settings until someone unshares it. |
 
@@ -398,8 +423,8 @@ ordinary local credentials.
 - The server can see who is in a family with whom, and which cameras carry shared credentials. The
   privacy notice must say so.
 - Each group is bounded by construction (16 people, 30 cameras, per-kind caps, 4 MiB of live
-  data, spec §7), so re-sealing on every rotation stays cheap. If groups ever grow large, this
-  needs revisiting.
+  data, a per-member third of each cap for non-admins, spec §7), so re-sealing on every rotation
+  stays cheap. If groups ever grow large, this needs revisiting.
 - ADR-0051 gains prerequisites: removing a device must also revoke its Peeper session, bump the
   identity epoch and re-seal account-scope secrets; the bundle v1 to v2 upgrade bumps the account
   epoch.

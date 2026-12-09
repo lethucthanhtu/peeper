@@ -92,8 +92,22 @@ before any lane starts).
    `owner_only_kinds`, `sharer_only_kinds`, `locked_camera_sharer_only`,
    `kind_scope_camera_immutable`, `rid_must_match` (Task B2); `changed_host_asks_before_password`
    (Task R2).
-9. **Key epoch is enforced on every write:** pgTAP `key_epoch_must_match_current_or_published_epoch`
-   (Task B2); `old_epoch_row_rejected_after_new_key_held` (Task C4).
+9. **Key epoch is enforced on every write:** pgTAP `key_epoch_must_match_current_or_published_epoch`,
+   `ck_epoch_must_match_scope_wraps` (Task B2); `old_epoch_row_rejected_after_new_key_held` (Task C4).
+10. **A GK rotation finishes in a family that shares a password** (round-2 review N1): GK and CK
+    rows carry separate `key_epoch` / `ck_epoch` columns; re-seal and finish touch only
+    `scope = 'group'` rows. Tests: pgTAP `rotate_with_live_ck_rows` (Task B2),
+    `gk_rotation_keeps_ck_rows_readable` (Task C4).
+11. **An admin's drop survives the sharer's re-key** (N2): pgTAP `admin_drop_survives_sharer_rekey`
+    (Task B2), `camera_drop_honoured_by_sharer_client` (Task C4).
+12. **A fresh row cannot borrow the attestation** (N3): pgTAP `backdated_fresh_row_refused`,
+    `finish_attestation_count_must_match_resealed_rows` (Task B2); `backdated_fresh_row_ignored`,
+    `log_seq_column_mismatch_ignored` (Task C4).
+13. **One member cannot fill the group** (N4): pgTAP `member_sub_quota_enforced_admin_exempt`,
+    `finish_purges_tombstones_of_removed_authors`, `unshare_deletes_camera_rows_without_tombstones`
+    (Task B2).
+14. **Record ids agree byte for byte between Rust and SQL** (N5): `rid_known_answer` in
+    `share/rid.rs` (Task C1) and in pgTAP (Task B2), with the vectors of spec §3.1.
 
 ## Lanes for Orca workers
 
@@ -133,7 +147,7 @@ crates already in the lock.
   - `impl PublicIdentity { pub fn verify_self(&self, user_id, epoch) -> Result<()>; pub fn verify(&self, label, msg, sig) -> Result<()> }` (Ed25519 `verify_strict` only)
   - `pub fn safety_code(a: &PublicIdentity, b: &PublicIdentity) -> String` (100 bits, 20 base32 chars in groups of 4, same result whichever side computes it)
   - `labels.rs`: every label from spec §4.1 as a `const`, nothing else, plus `lp()` length-prefix encoding.
-  - `rid.rs`: `pub fn rid(group, parts: &[&[u8]]) -> Uuid` = first 16 bytes of `SHA-256(lp("peeper-share-rid/v1") …)` as a UUIDv8 (spec §3.1).
+  - `rid.rs`: `pub fn rid(group, parts: &[&[u8]]) -> Uuid` = first 16 bytes of `SHA-256(lp("peeper-share-rid/v1") …)` as a UUIDv8 (spec §3.1), with the byte encoding of spec §4.2 (`lp` = u32 BE length; UUIDs as 16 raw bytes; kind strings UTF-8; version nibble 0x8, variant `10`). Test `rid_known_answer` checks both vectors of spec §3.1.
 - Bundle v2: identity and the pinned log heads `(group_id, seq, head hash)` are added to the ADR-0051 key bundle (`keys.rs` stays owned by the sync crate; C adds a `BundleV2` struct in `share/identity.rs` and a version check). A v1 bundle loads, gets an identity on first unlock, and the upgrade bumps the account epoch so a v1 bundle cannot be served back.
 
 - [ ] **Step 1: Write failing tests**
@@ -184,8 +198,8 @@ crates already in the lock.
 
 **Interfaces:**
 - `pub struct GroupKey { id: u32, epoch: u64, key: Zeroizing<[u8; 32]> }` (current key only; no old keys).
-- `pub fn wrap_for(sender: &Identity, recipient: &PublicIdentity, wc: &WrapContext, key) -> Vec<u8>`: calls `device::seal_to(recipient IK_dh, WrapAuth::Sender(sender IK_dh), epoch, context, key)` from `src/camdeck-sync/src/device.rs` **unchanged** (mode 1, fixed `peeper-sync/v2 keyring-wrap` info, same header). The share binding is only the context: `lp("peeper-share-wrap/v1") lp(group) lp(scope) lp(key_id) lp(epoch) lp(sender) lp(recipient)` (spec §4.1). No new HKDF label.
-- `pub fn unwrap(..., allowed_sender: &dyn Fn(UserId, Scope) -> bool)` via `device::open_from` (GK only from an admin, CK only from the camera's sharer).
+- `pub fn wrap_for(sender: &Identity, recipient: &PublicIdentity, wc: &WrapContext, key) -> Vec<u8>`: calls `device::seal_to(&DevicePublic(recipient_ik_dh), WrapAuth::Device(&DeviceSecret::from_bytes(&sender_ik_dh_secret)?), epoch, &context, &key)` from `src/camdeck-sync/src/device.rs` **unchanged** (mode 1, fixed `peeper-sync/v2 keyring-wrap` info, same header). The share binding is only the context: `lp("peeper-share-wrap/v1") lp(group) lp(scope) lp(key_id) lp(epoch) lp(sender) lp(recipient)` (spec §4.1). No new HKDF label.
+- `pub fn unwrap(..., allowed_sender: &dyn Fn(UserId, Scope) -> bool)` via `device::open_from(&DeviceSecret::from_bytes(&own_ik_dh_secret)?, &wrapped, WrapCheck::Devices(&[DevicePublic(pinned_sender_ik_dh)]), &context)` (GK only from an admin, CK only from the camera's sharer; `WrapAuth::Psk` / `WrapCheck::Psk` are never used). `IK_dh` is its own key, never an ADR-0051 device key.
 - `pub enum Scope { Group, Camera(Uuid) }`.
 
 - [ ] **Step 1: Tests** `wrap_roundtrip`, `wrap_bound_to_every_context_field` (swap group, scope, key id, epoch, sender or recipient → Err), `wrap_context_kat`, `wrap_context_cannot_collide_with_device_or_recovery` (first byte 0x00), `wrap_uses_device_seal_to_unchanged` (a wrap opens with plain `device::open_from` and the same context), `wrap_from_unknown_sender_fails`, `gk_wrap_from_non_admin_refused`, `ck_wrap_from_non_sharer_refused` (an admin's CK wrap is refused too), `secret_needs_camera_key_not_group_key`.
@@ -201,12 +215,12 @@ crates already in the lock.
 - Rotation is split into four steps (spec §4.5), each a pure planner:
   - `pub fn plan_revoke(view, op, subject) -> RevokeBatch` (log entries for `begin_rotation`);
   - `pub fn plan_publish(view, new_epoch) -> PublishBatch` (new GK, one wrap per active member);
-  - `pub fn plan_reseal_chunk(rows: &[SharedRow], new_gk, view, limits) -> ResealChunk` (≤ 100 rows and ≤ 1 MiB; skips rows already at the new epoch; for a removed sharer's cameras, `unshare` entries and admin-signed tombstones instead of a re-seal);
-  - `pub fn plan_finish(rows, signer) -> Reseal` (attestation over every row at the new epoch, with each row's `hlc` and envelope hash).
+  - `pub fn plan_reseal_chunk(rows: &[SharedRow], new_gk, view, limits) -> ResealChunk` (only `scope = 'group'` rows; ≤ 100 rows and ≤ 1 MiB; skips rows already at the new epoch; for a removed sharer's cameras, `unshare` entries and the camera ids for the server to delete, no tombstones);
+  - `pub fn plan_finish(resealed: &[ResealedRow], signer) -> Reseal` (attestation over only the rows this admin re-sealed in this rotation, with each row's `hlc` and plaintext hash; the server checks the count).
   Only an admin may call publish, reseal and finish.
 - `pub fn rekey_camera(sharer: &Identity, scope, own_recipients_record, view, secrets, address) -> RecipientsBatch` for `set_camera_recipients`: recipients come only from the sharer's own signed `camera_recipients` record, filtered to active members.
 
-- [ ] **Step 1: Tests** `tamper_any_aad_field_fails` (loop over every field), `aad_fields_cannot_shift_across_boundaries`, `signature_from_non_member_is_ignored`, `author_id_mismatch_fails`, `signature_binds_epoch_seq_locked_deleted_scope`, `owner_only_kind_from_non_owner_ignored`, `foreign_camera_address_ignored`, `second_secret_row_for_camera_refused`, `tombstone_is_sealed_and_signed`, `writer_sig_survives_reseal`, `reseal_without_admin_attestation_ignored`, `removed_member_cannot_open_rows_after_rotation`, `rotation_reseals_all_live_rows`, `rotation_refused_for_non_admin`, `removed_members_ck_scopes_marked_stale`, `removed_sharers_cameras_unshared_and_tombstoned`, `sharer_rekeys_stale_scope`, `admin_self_wrap_not_rekeyed`, `reseal_chunk_respects_100_rows_and_1_mib`, `reseal_skips_rows_already_at_new_epoch`, `second_revoke_bumps_pending_epoch`, `old_epoch_row_rejected_after_new_key_held`.
+- [ ] **Step 1: Tests** `tamper_any_aad_field_fails` (loop over every field), `aad_fields_cannot_shift_across_boundaries`, `signature_from_non_member_is_ignored`, `author_id_mismatch_fails`, `signature_binds_epoch_seq_locked_deleted_scope`, `owner_only_kind_from_non_owner_ignored`, `foreign_camera_address_ignored`, `second_secret_row_for_camera_refused`, `tombstone_is_sealed_and_signed`, `writer_sig_survives_reseal`, `reseal_without_admin_attestation_ignored`, `removed_member_cannot_open_rows_after_rotation`, `rotation_reseals_all_live_rows`, `rotation_refused_for_non_admin`, `removed_members_ck_scopes_marked_stale`, `removed_sharers_cameras_unshared_and_deleted`, `gk_rotation_keeps_ck_rows_readable`, `reseal_plan_skips_camera_scope_rows`, `attestation_lists_only_resealed_rows`, `backdated_fresh_row_ignored`, `log_seq_column_mismatch_ignored`, `camera_drop_honoured_by_sharer_client`, `ck_rekey_uses_higher_ck_epoch`, `sharer_rekeys_stale_scope`, `admin_self_wrap_not_rekeyed`, `reseal_chunk_respects_100_rows_and_1_mib`, `reseal_skips_rows_already_at_new_epoch`, `second_revoke_bumps_pending_epoch`, `old_epoch_row_rejected_after_new_key_held`.
 - [ ] **Steps 2-5:** fail → implement → pass → commit `feat(sync): shared envelopes and key rotation`.
 
 ### Task C5: field-clock merge
@@ -234,7 +248,7 @@ crates already in the lock.
 - [ ] Every function: `security definer`, `set search_path = ''`, `require_uid()` first (anonymous refused), `revoke all … from public, anon` + `grant execute … to authenticated`, limits as constants at the top, one advisory lock per group, `author_user_id = auth.uid()`, server-set `owner_user_id`. Helper functions in `peeper_private`: `revoke all … from public, anon, authenticated`.
 - [ ] Tables: `revoke all … from public, anon, authenticated` then `grant select … to authenticated` (not `share_invites`), as in `20261208000000_sync_init.sql`. Policies use `(select auth.uid())`. Columns `camera_id`, `locked`, `author_user_id`, `resealed_by`; `envelope` NOT NULL; membership state includes `removed` with `removed_seq`.
 - [ ] Foreign keys to `auth.users` use `on delete cascade` or `set null`, never `restrict`.
-- [ ] Functions from the spec §6 table: `put_identity`, `create_group`, `create_invite`, `list_invites`, `cancel_invite`, `redeem_invite`, `answer_invite`, `invite_state`, `reveal_invite`, `approve_member`, `deny_member`, `append_log`, `begin_rotation`, `publish_epoch`, `reseal_chunk`, `finish_rotation`, `set_camera_recipients` (sharer only), `drop_camera_recipient`, `put_shared_records` (with the `key_epoch` rule: current epoch, or `pending_epoch` once wraps are published; 409 `rotation_pending` / `epoch_mismatch`; `rid` check with `extensions.digest`), `my_removal`, `delete_group`.
+- [ ] Functions from the spec §6 table: `put_identity`, `create_group`, `create_invite`, `list_invites`, `cancel_invite`, `redeem_invite`, `answer_invite`, `invite_state`, `reveal_invite`, `approve_member`, `deny_member`, `append_log`, `begin_rotation`, `publish_epoch`, `reseal_chunk`, `finish_rotation`, `set_camera_recipients` (sharer only; higher `ck_epoch`; refuses members with a `camera_drop` in force), `drop_camera_recipient` (an admin call appends `camera_drop`), `put_shared_records` (with the `key_epoch` rule for `scope = 'group'` rows: current epoch, or `pending_epoch` once wraps are published; 409 `rotation_pending` / `epoch_mismatch`; the `ck_epoch` rule for camera rows; the `log_seq` rule, 409 `stale_log_seq`; the per-member sub-quota, 413 `member_quota`; `rid` check with `extensions.digest`), `my_removal`, `delete_group`. `reseal_chunk` and `finish_rotation` touch only `scope = 'group'` rows; `finish_rotation` checks the attestation count and purges tombstones of removed authors.
 - [ ] `begin_rotation` locks the group row `for update`, does no row writes, and must succeed whatever the group holds.
 - [ ] Header comment: `-- Not applied. Owner gate 3 (plan 2026-12-09-family-share).`
 - [ ] Commit `feat(db): family share schema draft (not applied)`.
@@ -243,12 +257,12 @@ crates already in the lock.
 
 **Files:** Create `supabase/tests/database/family_share.test.sql`.
 
-- [ ] **Tests** (local stack only): `non_member_reads_nothing`, `pending_member_reads_no_records`, `removed_member_reads_nothing`, `removed_member_reads_only_own_removal` (`my_removal`), `secret_rows_hidden_from_non_recipient`, `wraps_only_for_recipient`, `invites_admin_only`, `redeem_once_and_expired_404`, `redeem_rate_limit`, `answer_and_reveal_once_in_order`, `pending_cap_5_counts_toward_16`, `owner_only_unshare`, `owner_set_by_server`, `owner_only_kinds`, `sharer_only_kinds`, `locked_camera_sharer_only`, `kind_scope_camera_immutable`, `rid_must_match`, `kind_check_refuses_unknown`, `secret_scope_must_be_camera`, `envelope_required_on_tombstone`, `stale_scope_secret_hidden`, `author_must_be_caller`, `rotation_steps_admin_only`, `begin_rotation_cas_conflict_409`, `key_epoch_must_match_current_or_published_epoch`, `old_epoch_write_refused_after_leave`, `member_filling_group_cannot_block_removal`, `reseal_skips_rows_already_at_new_epoch`, `finish_refused_while_old_rows_remain`, `publish_wraps_cover_exactly_active_members`, `admin_cannot_remove_admin`, `log_role_rules`, `set_camera_recipients_sharer_only`, `drop_camera_recipient_admin_or_sharer`, `per_kind_caps`, `group_rows_1000_and_4_mib`, `member_cap_16`, `group_cap_8`, `identities_need_both_active`, `anon_refused_everywhere` (reads and every function), `has_function_privilege_every_function` (public, anon, authenticated; `peeper` and `peeper_private`), `no_direct_insert_update_delete`, `account_delete_not_blocked_by_family_rows`.
+- [ ] **Tests** (local stack only): `non_member_reads_nothing`, `pending_member_reads_no_records`, `removed_member_reads_nothing`, `removed_member_reads_only_own_removal` (`my_removal`), `secret_rows_hidden_from_non_recipient`, `wraps_only_for_recipient`, `invites_admin_only`, `redeem_once_and_expired_404`, `redeem_rate_limit`, `answer_and_reveal_once_in_order`, `pending_cap_5_counts_toward_16`, `owner_only_unshare`, `owner_set_by_server`, `owner_only_kinds`, `sharer_only_kinds`, `locked_camera_sharer_only`, `kind_scope_camera_immutable`, `rid_must_match`, `kind_check_refuses_unknown`, `secret_scope_must_be_camera`, `envelope_required_on_tombstone`, `stale_scope_secret_hidden`, `author_must_be_caller`, `rotation_steps_admin_only`, `begin_rotation_cas_conflict_409`, `key_epoch_must_match_current_or_published_epoch`, `old_epoch_write_refused_after_leave`, `member_filling_group_cannot_block_removal`, `reseal_skips_rows_already_at_new_epoch`, `finish_refused_while_old_rows_remain`, `rotate_with_live_ck_rows`, `ck_epoch_must_match_scope_wraps`, `set_camera_recipients_requires_higher_ck_epoch`, `admin_drop_survives_sharer_rekey`, `backdated_fresh_row_refused`, `finish_attestation_count_must_match_resealed_rows`, `member_sub_quota_enforced_admin_exempt`, `finish_purges_tombstones_of_removed_authors`, `unshare_deletes_camera_rows_without_tombstones`, `rid_known_answer`, `publish_wraps_cover_exactly_active_members`, `admin_cannot_remove_admin`, `log_role_rules`, `set_camera_recipients_sharer_only`, `drop_camera_recipient_admin_or_sharer`, `per_kind_caps`, `group_rows_1000_and_4_mib`, `member_cap_16`, `group_cap_8`, `identities_need_both_active`, `anon_refused_everywhere` (reads and every function), `has_function_privilege_every_function` (public, anon, authenticated; `peeper` and `peeper_private`), `no_direct_insert_update_delete`, `account_delete_not_blocked_by_family_rows`.
 - [ ] Run `supabase test db` against the local stack. Commit `test(db): family share RLS and limits`.
 
 ### Task K1: cloud client and mock
 
-**Files:** Create `cloud/share.rs` (trait `ShareDirectory` + HTTP impl), `cloud/share_wire.rs` (request/response structs), `cloud/mock_share.rs` (in-memory impl that enforces the same rules as spec §6, including the `key_epoch` rule, `rid`, per-kind caps and sharer-only kinds), `cloud/share_tests.rs`.
+**Files:** Create `cloud/share.rs` (trait `ShareDirectory` + HTTP impl), `cloud/share_wire.rs` (request/response structs), `cloud/mock_share.rs` (in-memory impl that enforces the same rules as spec §6, including the `key_epoch` and `ck_epoch` rules, the `log_seq` rule, `camera_drop`, `rid`, per-kind caps, the per-member sub-quota and sharer-only kinds), `cloud/share_tests.rs`.
 
 - [ ] **Tests** against the mock: `pull_group_reads_since_hlc`, `put_respects_100_rows_and_1_mib`, `reseal_chunk_respects_limits`, `403_maps_to_paused_not_removed`, `409_rotation_pending_holds_outbox`, `409_epoch_mismatch_refetches_wraps`, `409_maps_to_retry`, `413_maps_to_full`, `my_removal_returns_only_up_to_removed_seq`, `wire_never_contains_plaintext` (serialize every request with a known plaintext and search for it), `errors_carry_no_payload`. Commit `feat(cloud): family share directory client`.
 
