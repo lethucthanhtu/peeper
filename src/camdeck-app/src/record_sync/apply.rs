@@ -29,7 +29,7 @@ fn live(state: &AppState) -> bool {
 
 /// Phase one answered: apply the changes and go on to phase two, or end the round.
 pub fn pulled(state: &mut AppState, result: Result<Pulled, SyncError>) -> Vec<Effect> {
-    if !live(state) {
+    if !live(state) || stale(&result) {
         return Vec::new();
     }
     match result {
@@ -44,11 +44,20 @@ pub fn pulled(state: &mut AppState, result: Result<Pulled, SyncError>) -> Vec<Ef
 
 /// A round ended: show the result and plan the next automatic round.
 pub fn round_finished(state: &mut AppState, result: Result<SyncReport, SyncError>) -> Vec<Effect> {
+    if stale(&result) {
+        return Vec::new();
+    }
     if live(state) {
         state.sync_auto.finished(&result);
     }
     state.sync.finished(result);
     Vec::new()
+}
+
+/// A phase that a sign-out cut short: it belongs to a round that is gone, so it must not end
+/// the round that runs now.
+fn stale<T>(result: &Result<T, SyncError>) -> bool {
+    matches!(result, Err(SyncError::Cancelled))
 }
 
 /// One timer tick: start a round when one is due and none runs.
@@ -92,6 +101,10 @@ fn apply_changes(state: &mut AppState, changes: &[Change]) -> Vec<Effect> {
             None => fx.extend(update(state, Msg::AddCamera(cam.clone()))),
             Some(old) if old == cam => {}
             Some(old) => {
+                if cam.needs_secret && !old.needs_secret && cam.provider.is_lan() {
+                    // Before the save and the restart below, so the tile never sends it.
+                    fx.push(Effect::ForgetLanSecret(cam.id.clone()));
+                }
                 if without_group(old) != without_group(cam) {
                     fx.extend(update(state, Msg::EditCamera(cam.clone())));
                 }

@@ -143,9 +143,11 @@ impl CameraPayload {
             })
     }
 
-    /// Write this payload over `local`, or make a new camera when there is none. The password
-    /// switch is kept as it is here; a new camera asks for its password. Without an address the
-    /// local one is kept.
+    /// Write this payload over `local`, or make a new camera when there is none. A new camera
+    /// asks for its password, and so does one whose host, ports or user name changed: the
+    /// password stored here belongs to the old target and must not be sent to the new one.
+    /// Otherwise the password switch is kept as it is here. Without an address the local one
+    /// is kept.
     pub fn into_camera(self, local: Option<&CameraConfig>) -> CameraConfig {
         let id = DeviceId::new(self.device_id);
         let mut c = match local {
@@ -168,6 +170,9 @@ impl CameraPayload {
         c.preset = self.preset;
         c.group = self.group;
         if let Some(a) = self.address {
+            if local.is_some_and(|l| !a.same_target(l)) {
+                c.needs_secret = true;
+            }
             c.host = a.host;
             c.rtsp_port = a.rtsp_port;
             c.onvif_port = a.onvif_port;
@@ -176,6 +181,16 @@ impl CameraPayload {
             c.sub_path = a.sub_path;
         }
         c
+    }
+}
+
+impl Address {
+    /// Whether this address reaches `c` as the same login: host, ports and user name.
+    fn same_target(&self, c: &CameraConfig) -> bool {
+        self.host == c.host
+            && self.rtsp_port == c.rtsp_port
+            && self.onvif_port == c.onvif_port
+            && self.username == c.username
     }
 }
 

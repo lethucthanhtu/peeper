@@ -240,3 +240,21 @@ fn the_codec_matches_cameras_by_id_and_address() {
     );
     assert_eq!(ConfigCodec.local_id(RecordKind::Layout, &prefs), None);
 }
+
+#[test]
+fn a_new_target_asks_for_the_password_again() {
+    let local = cam("lan:aa", "192.0.2.10");
+    let moved = |f: fn(&mut CameraConfig)| {
+        let mut remote = local.clone();
+        f(&mut remote);
+        CameraPayload::of(&remote).into_camera(Some(&local))
+    };
+    assert!(moved(|c| c.host = "198.51.100.7".to_owned()).needs_secret);
+    assert!(moved(|c| c.rtsp_port = 8554).needs_secret);
+    assert!(moved(|c| c.onvif_port = 8080).needs_secret);
+    assert!(moved(|c| c.username = Some("admin".to_owned())).needs_secret);
+    assert!(
+        !moved(|c| c.main_path = Some("/live".to_owned())).needs_secret,
+        "a new stream path on the same camera keeps the password"
+    );
+}

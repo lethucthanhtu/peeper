@@ -994,6 +994,9 @@ pub enum Effect {
     /// Deletes this PC's sync keys, device id and device secret without an account. Sends no
     /// request, so it also runs while cloud sync is turned off.
     SyncForgetLocal,
+    /// Deletes a LAN camera's stored password before anything after it runs (a pulled new
+    /// address: the old password must not reach the new target).
+    ForgetLanSecret(DeviceId),
     SaveConfig,
     SaveLayout,
     WriteImportDone(ImportDone),

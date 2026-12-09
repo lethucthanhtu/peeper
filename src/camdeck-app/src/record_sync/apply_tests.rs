@@ -166,3 +166,39 @@ fn pulled_debug_hides_payloads() {
     let text = format!("{:?}", changes_to(&remote));
     assert!(!text.contains("Front door") && !text.contains("192.0.2.10"));
 }
+
+#[test]
+fn a_cancelled_result_from_before_a_sign_out_leaves_the_new_round_alone() {
+    let mut st = syncing(&Config::default());
+    assert!(update(&mut st, Msg::SyncPulled(Err(SyncError::Cancelled))).is_empty());
+    update(&mut st, Msg::SyncFinished(Err(SyncError::Cancelled)));
+    assert_eq!(st.sync.status, SyncStatus::Syncing, "the new round goes on");
+}
+
+#[test]
+fn a_pulled_new_host_forgets_the_password_before_the_camera_reopens() {
+    let mut local = Config::default();
+    local.camera.push(cam("lan:aa", "Front door"));
+    let mut st = syncing(&local);
+    let mut remote = local.clone();
+    remote.camera[0].host = "198.51.100.7".into();
+    let fx = update(&mut st, Msg::SyncPulled(Ok(changes_to(&remote))));
+    let id = DeviceId::new("lan:aa");
+    let at = |want: fn(&Effect) -> bool| fx.iter().position(want);
+    let forget = at(|e| matches!(e, Effect::ForgetLanSecret(d) if d.as_str() == "lan:aa"));
+    let save = at(|e| matches!(e, Effect::SaveConfig));
+    let start = at(|e| matches!(e, Effect::StartTile(_)));
+    assert!(
+        forget.is_some() && forget < save && forget < start,
+        "{fx:?}"
+    );
+    assert!(st.camera(&id).expect("kept").needs_secret);
+
+    let mut renamed = remote.clone();
+    renamed.camera[0].name = "Gate".into();
+    let fx = update(&mut st, Msg::SyncPulled(Ok(changes_to(&renamed))));
+    assert!(
+        !fx.iter().any(|e| matches!(e, Effect::ForgetLanSecret(_))),
+        "a rename keeps the password"
+    );
+}

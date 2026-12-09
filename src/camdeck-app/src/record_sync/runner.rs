@@ -3,10 +3,14 @@
 //! [`RecordSync::pull`] runs phase one off the UI thread and returns the changes; the app applies
 //! them through its normal messages, then calls [`RecordSync::push`] with the config it ended
 //! with. The round in between is held here, with the keyring it was opened with, and is dropped
-//! when [`RecordSync::forget`] runs or the next pull replaces it.
+//! when [`RecordSync::cancel`] or [`RecordSync::forget`] runs or the next pull replaces it.
+//!
+//! A sign-out can land while a phase runs on its worker thread. Each cancel bumps an epoch; a
+//! phase that started before it answers [`SyncError::Cancelled`] and leaves no round, push or
+//! digest behind, so the next account never finishes the old one's round.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -35,7 +39,9 @@ pub trait RecordSync: Send + Sync {
     fn push(&self, cfg: &Config) -> Result<SyncReport, SyncError>;
     /// Whether `cfg` holds synced fields that changed since the last push.
     fn dirty(&self, cfg: &Config) -> bool;
-    /// Drops the round in flight and deletes this data folder's sync state.
+    /// Drops the round in flight. A phase still running answers [`SyncError::Cancelled`].
+    fn cancel(&self);
+    /// As [`RecordSync::cancel`], and deletes this data folder's sync state.
     fn forget(&self);
 }
 
@@ -52,6 +58,7 @@ impl RecordSync for NoRecords {
     fn dirty(&self, _: &Config) -> bool {
         false
     }
+    fn cancel(&self) {}
     fn forget(&self) {}
 }
 
@@ -82,6 +89,8 @@ pub struct Records {
     first: AtomicBool,
     /// Digest of the synced items at the last push.
     pushed: Mutex<Option<u64>>,
+    /// Bumped by every cancel; a phase that saw an older value is dropped.
+    epoch: AtomicU64,
 }
 
 impl Records {
@@ -109,6 +118,7 @@ impl Records {
             round: Mutex::new(None),
             first: AtomicBool::new(true),
             pushed: Mutex::new(None),
+            epoch: AtomicU64::new(0),
         }
     }
 
@@ -118,6 +128,19 @@ impl Records {
 
     fn pushed(&self) -> MutexGuard<'_, Option<u64>> {
         self.pushed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+
+    /// [`SyncError::Cancelled`] when a cancel ran since `seen`.
+    fn still(&self, seen: u64) -> Result<(), SyncError> {
+        if self.epoch() == seen {
+            Ok(())
+        } else {
+            Err(SyncError::Cancelled)
+        }
     }
 }
 
@@ -151,6 +174,7 @@ fn sync_error(e: RoundError) -> SyncError {
 
 impl RecordSync for Records {
     fn pull(&self, cfg: &Config) -> Result<Vec<Change>, SyncError> {
+        let seen = self.epoch();
         let keyring = self.keys.keyring()?;
         let first = self.first.load(Ordering::Acquire);
         let started = start(
@@ -162,7 +186,9 @@ impl RecordSync for Records {
             first,
         )
         .map_err(sync_error)?;
-        *self.round() = Some(InFlight {
+        let mut round = self.round();
+        self.still(seen)?;
+        *round = Some(InFlight {
             pending: started.pending,
             keyring,
         });
@@ -170,12 +196,18 @@ impl RecordSync for Records {
     }
 
     fn push(&self, cfg: &Config) -> Result<SyncReport, SyncError> {
-        let Some(InFlight { pending, keyring }) = self.round().take() else {
-            return Err(SyncError::Cancelled);
+        let (seen, InFlight { pending, keyring }) = {
+            let mut round = self.round();
+            let Some(taken) = round.take() else {
+                return Err(SyncError::Cancelled);
+            };
+            (self.epoch(), taken)
         };
         let now = (self.now_ms)();
+        self.still(seen)?;
         let mut report = finish(&*self.transport, &keyring, &self.file, pending, cfg, now)
             .map_err(sync_error)?;
+        self.still(seen)?;
         self.first.store(false, Ordering::Release);
         *self.pushed() = Some(digest(cfg));
         report.at = i64::try_from(now / 1000).unwrap_or(0);
@@ -186,8 +218,14 @@ impl RecordSync for Records {
         *self.pushed() != Some(digest(cfg))
     }
 
+    fn cancel(&self) {
+        let mut round = self.round();
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        round.take();
+    }
+
     fn forget(&self) {
-        self.round().take();
+        self.cancel();
         *self.pushed() = None;
         self.first.store(true, Ordering::Release);
         if let Err(e) = self.file.delete() {

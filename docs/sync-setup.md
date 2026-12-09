@@ -198,6 +198,8 @@ This check proves that cameras move between PCs. You need two PCs with the same 
       opens.
 - [ ] Rename the camera on PC B. Within about 10 seconds PC B starts a round, and the new name
       reaches PC A on its next round.
+- [ ] On PC A, change the camera's host or user name. After both PCs have synced, the camera on
+      PC B asks for its password again.
 - [ ] In the Supabase **Table Editor**, the new rows in `records` show no camera name, host or
       user name.
 

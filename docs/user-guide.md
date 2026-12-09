@@ -331,7 +331,9 @@ This is the first version, so some things stay on each PC:
 
 - **Camera passwords never sync.** Enter the password again on each PC. A camera that arrives on a
   new PC shows up without a password and asks for it there. The per-PC switch for storing a
-  password does not sync either.
+  password does not sync either. If another PC changes a camera's host, ports or user name, this
+  PC deletes the password it stored for that camera and asks for it again, so the old password is
+  never sent to the new address.
 - **Cloud accounts.** Bridge accounts and their credentials, app keys and secrets, tokens,
   verification codes and CAPTCHA answers do not sync. They give direct access to your cameras, so
   they stay on the device where you typed them. The **Devices that sync** list says so too.

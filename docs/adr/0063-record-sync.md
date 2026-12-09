@@ -50,8 +50,10 @@ and records what changed from it.
     seeded randomised property tests and no new dependencies. Transport is `RecordTransport` in
     `cloud/records.rs`; the app wiring is `record_sync/`. Remote changes go through existing
     `AppState` messages, so the config is saved by the normal path.
-11. **Sign-out** stops rounds and keeps the per-user state, so signing in again resumes without
-    duplicates; "remove sync data from this PC" also deletes it. **Local mode** never runs a round.
+11. **Sign-out** stops rounds and cancels the round in flight: a phase still running returns
+    `Cancelled` and stores nothing, so it cannot finish under the next account. It keeps the
+    per-user state, so signing in again resumes without duplicates; "remove sync data from this
+    PC" also deletes it. **Local mode** never runs a round.
 12. **Mobile** is not in this lane; `camdeck-mobile` has no key step yet.
 13. **One account per data folder.** The OS credential store is shared by every Peeper profile of
     a Windows user, so each data folder (`CAMDECK_HOME`) gets a random profile id in its
@@ -68,7 +70,11 @@ and records what changed from it.
     synced field. Offline, it backs off from 30 s, doubling to 15 min, with jitter, and edits do not
     shorten that wait. Other errors stop automatic rounds until the user acts. The app timer ticks
     every 5 s and only while a round is planned. `needs_secret` (the per-PC "password stored"
-    switch) does not sync: a camera pulled to a new PC asks for its password there.
+    switch) does not sync: a camera pulled to a new PC asks for its password there. When a pulled
+    change moves a LAN camera (host, RTSP or ONVIF port, or user name), the UI thread deletes the
+    stored password before the config is saved and the tile reopens, so the old password never
+    goes to the new target. An edit saved while a round runs makes the next round come 10 s after
+    it instead of 5 minutes.
 
 ## What never syncs
 

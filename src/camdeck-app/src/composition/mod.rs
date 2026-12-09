@@ -543,9 +543,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::SyncRun(account) => records::run(state, rt, account),
         Effect::SyncPushRecords => records::push(state, rt),
         Effect::SyncSignOut { forget_data } => {
-            if forget_data {
-                records::forget(rt);
-            }
+            records::signed_out(rt, forget_data);
             let service = rt.sync.clone();
             let keys = rt.sync_keys.clone();
             rt.handle.spawn_blocking(move || {
@@ -557,6 +555,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                 }
             });
         }
+        Effect::ForgetLanSecret(id) => records::forget_lan_secret(rt, &id),
         Effect::SyncForgetLocal => {
             records::forget(rt);
             let keys = rt.sync_keys.clone();

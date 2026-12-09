@@ -1,5 +1,7 @@
 //! [`Records`] against the mock backend.
 
+use std::sync::{OnceLock, Weak};
+
 use camdeck_config::model::{CameraConfig, LanguagePref};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::secret::InMemorySecretStore;
@@ -53,6 +55,29 @@ fn records(
         StateFile::in_home(dir.path()),
         Box::new(|| NOW),
     )
+}
+
+/// Records whose clock signs out once while `arm` is set, the way a sign-out lands while a
+/// phase runs on its worker thread.
+fn racing(mock: &Arc<MockSupabase>, dir: &tempfile::TempDir) -> (Arc<Records>, Arc<AtomicBool>) {
+    let arm = Arc::new(AtomicBool::new(false));
+    let slot: Arc<OnceLock<Weak<Records>>> = Arc::new(OnceLock::new());
+    let (a, s) = (arm.clone(), slot.clone());
+    let r = Arc::new(Records::with_clock(
+        transport(mock),
+        Arc::new(Fixed(Keyring::generate().expect("keyring"))),
+        StateFile::in_home(dir.path()),
+        Box::new(move || {
+            if a.swap(false, Ordering::AcqRel)
+                && let Some(r) = s.get().and_then(Weak::upgrade)
+            {
+                r.cancel();
+            }
+            NOW
+        }),
+    ));
+    assert!(slot.set(Arc::downgrade(&r)).is_ok());
+    (r, arm)
 }
 
 fn cam(id: &str) -> CameraConfig {
@@ -178,4 +203,56 @@ fn errors_map_to_what_the_user_can_do() {
         Some(SyncError::Unavailable)
     );
     assert!(!NoRecords.dirty(&Config::default()));
+}
+
+#[test]
+fn a_pull_cut_by_a_sign_out_is_refused() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let dir = tempfile::tempdir().expect("dir");
+    let (r, arm) = racing(&mock, &dir);
+    let cfg = Config::default();
+    arm.store(true, Ordering::Release);
+    assert_eq!(r.pull(&cfg).err(), Some(SyncError::Cancelled));
+    assert_eq!(
+        r.push(&cfg),
+        Err(SyncError::Cancelled),
+        "nothing left to push"
+    );
+    r.pull(&cfg).expect("the next round runs");
+}
+
+#[test]
+fn a_push_cut_by_a_sign_out_does_not_count() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let dir = tempfile::tempdir().expect("dir");
+    let (r, arm) = racing(&mock, &dir);
+    let cfg = Config::default();
+    r.pull(&cfg).expect("pull");
+    arm.store(true, Ordering::Release);
+    assert_eq!(r.push(&cfg), Err(SyncError::Cancelled));
+    assert!(r.dirty(&cfg), "the next account pushes again");
+}
+
+#[test]
+fn cancel_drops_the_round_but_keeps_the_state_file() {
+    let mock = Arc::new(MockSupabase::new());
+    mock.set_now_ms(NOW);
+    let dir = tempfile::tempdir().expect("dir");
+    let r = records(
+        &mock,
+        Arc::new(Fixed(Keyring::generate().expect("keyring"))),
+        &dir,
+    );
+    let mut cfg = Config::default();
+    round(&r, &mut cfg).expect("round");
+    r.pull(&cfg).expect("pull");
+    r.cancel();
+    assert_eq!(r.push(&cfg), Err(SyncError::Cancelled));
+    assert!(
+        dir.path()
+            .join(super::super::state_file::STATE_FILE)
+            .exists()
+    );
 }

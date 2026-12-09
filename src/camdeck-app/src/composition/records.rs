@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use camdeck_core::ids::DeviceId;
+
 use super::Runtime;
 use crate::record_sync::apply::Pulled;
 use crate::record_sync::schedule::TICK_SECS;
@@ -50,10 +52,27 @@ pub(super) fn saved(state: &AppState, rt: &Runtime) {
     }
 }
 
+/// The account signed out: drop the round in flight now, so a phase still running cannot
+/// finish it under the next account, and with `forget_data` the record sync state too.
+pub(super) fn signed_out(rt: &Runtime, forget_data: bool) {
+    rt.records.cancel();
+    if forget_data {
+        forget(rt);
+    }
+}
+
 /// Drops the round in flight and this data folder's record sync state.
 pub(super) fn forget(rt: &Runtime) {
     let records = rt.records.clone();
     rt.handle.spawn_blocking(move || records.forget());
+}
+
+/// Deletes the stored password of LAN camera `id` now, on this thread: the save and tile restart
+/// that follow must not find it.
+pub(super) fn forget_lan_secret(rt: &Runtime, id: &DeviceId) {
+    if crate::ui::add_camera::clear_secret(id, &*rt.store).is_err() {
+        tracing::warn!("could not delete a camera password after its address changed");
+    }
 }
 
 /// Sends [`Msg::SyncTick`] every `period` while `planned` is set.
