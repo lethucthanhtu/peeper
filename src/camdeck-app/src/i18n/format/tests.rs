@@ -36,6 +36,19 @@ fn dates_follow_the_language() {
 }
 
 #[test]
+fn months_follow_the_language() {
+    assert_eq!(month_text(Lang::Vi, 2026, 12), "12/2026");
+    assert_eq!(month_text(Lang::Vi, 2026, 3), "03/2026");
+    assert_eq!(month_text(Lang::En, 2026, 12), "Dec 2026");
+    assert_eq!(month_text(Lang::En, 2026, 3), "Mar 2026");
+}
+
+#[test]
+fn a_month_out_of_range_still_reads_as_numbers() {
+    assert_eq!(month_text(Lang::En, 2026, 13), "13/2026");
+}
+
+#[test]
 fn a_stored_timestamp_reads_as_local_date_and_time() {
     set_lang(Lang::Vi);
     // The raw form the import writes, 7 fraction digits and a Z.

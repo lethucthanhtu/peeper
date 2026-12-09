@@ -44,6 +44,18 @@ pub fn date_text(lang: Lang, date: Date) -> String {
     }
 }
 
+/// A month of a year: `12/2026` in Vietnamese, `Dec 2026` in English. A month outside
+/// `1..=12` falls back to the numeric form rather than guessing a name.
+pub fn month_text(lang: Lang, year: i32, month: u8) -> String {
+    let name = usize::from(month)
+        .checked_sub(1)
+        .and_then(|i| EN_MONTHS.get(i));
+    match (lang, name) {
+        (Lang::En, Some(name)) => format!("{name} {year}"),
+        _ => format!("{month:02}/{year}"),
+    }
+}
+
 /// The PC's UTC offset at `at`, or `None` when the system will not say.
 pub fn local_offset(at: OffsetDateTime) -> Option<UtcOffset> {
     UtcOffset::local_offset_at(at)

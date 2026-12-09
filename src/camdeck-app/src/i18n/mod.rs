@@ -21,7 +21,7 @@ pub use errors::{
 };
 pub use format::{
     alarm_day_heading, date_text, decimal, format_clock_hhmm, format_datetime_at,
-    format_local_datetime, localize_decimal, number,
+    format_local_datetime, localize_decimal, month_text, number,
 };
 
 use std::path::Path;

@@ -350,8 +350,16 @@ fn shift_day_with_offset(
     (out, day_start_with_offset(out, offset))
 }
 
+/// `day` in the active language's date style; a day that is not a real date keeps the numeric
+/// `dd/MM/yyyy` form.
 pub fn format_day(day: (i32, u8, u8)) -> String {
-    format!("{:02}/{:02}/{:04}", day.2, day.1, day.0)
+    Month::try_from(day.1)
+        .ok()
+        .and_then(|m| Date::from_calendar_date(day.0, m, day.2).ok())
+        .map_or_else(
+            || format!("{:02}/{:02}/{:04}", day.2, day.1, day.0),
+            |date| i18n::date_text(i18n::current(), date),
+        )
 }
 
 /// Formats `unix` as `HH:MM:SS` relative to `day_start_unix`, clamped to `00:00:00..=24:00:00`.
@@ -3822,9 +3830,16 @@ mod tests {
     }
 
     #[test]
-    fn format_day_uses_dd_mm_yyyy() {
+    fn format_day_follows_the_language() {
+        i18n::set_lang(i18n::Lang::Vi);
         assert_eq!(format_day((2026, 11, 24)), "24/11/2026");
         assert_eq!(format_day((2026, 1, 5)), "05/01/2026");
+        i18n::set_lang(i18n::Lang::En);
+        assert_eq!(format_day((2026, 11, 24)), "Nov 24, 2026");
+        assert_eq!(format_day((2026, 1, 5)), "Jan 5, 2026");
+        // Not a real date: the numbers are kept rather than dropped.
+        assert_eq!(format_day((2026, 2, 30)), "30/02/2026");
+        i18n::set_lang(i18n::Lang::Vi);
     }
 
     #[test]
