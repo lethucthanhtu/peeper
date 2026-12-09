@@ -526,6 +526,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpControlHint => {
             "Also lets them open a camera, change the layout, start or stop recording, switch Eco mode and detection, and move PTZ cameras. Needs the switch above."
         }
+        Key::McpConfirmation => "Confirm MCP requests",
+        Key::McpConfirmNever => "Never",
+        Key::McpConfirmControl => "Control",
+        Key::McpConfirmAll => "All",
         Key::SettingsMcpConnected => "An AI agent is connected.",
         Key::SettingsMcpConnectTitle => "Connect an AI app",
         Key::SettingsMcpConnectHint => {

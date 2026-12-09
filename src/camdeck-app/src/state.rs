@@ -14,8 +14,9 @@ use camdeck_config::areas::{
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
-    DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, ListMode, NotificationConfig,
-    PopupRect, PresetArea, ScheduleTime, SharperZoom, ShortcutsConfig, ThemePref, UpdatesConfig,
+    DetectionConfig, GamepadConfig, Grid, LanguagePref, Layout, ListMode, McpConfirmation,
+    NotificationConfig, PopupRect, PresetArea, ScheduleTime, SharperZoom, ShortcutsConfig,
+    ThemePref, UpdatesConfig,
 };
 use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
@@ -299,6 +300,7 @@ pub struct SettingsView {
     /// AI agents may also change things (focus, layout, recording, Eco, detection, PTZ). Needs
     /// mcp_allow.
     pub mcp_control: bool,
+    pub mcp_confirmation: McpConfirmation,
     /// The HTTP port; `0` until agents are first allowed, then kept (never changed silently).
     pub mcp_http_port: u16,
     /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved
@@ -631,6 +633,7 @@ pub enum Msg {
     SetMcpAllow(bool),
     /// Allow or forbid AI agents to change things. Only has an effect while agents are allowed.
     SetMcpControl(bool),
+    SetMcpConfirmation(McpConfirmation),
     /// Pick another HTTP port, after the saved one turned out to be taken.
     McpHttpNewPort,
     /// Replace the HTTP token; the old one stops working at once.
@@ -1259,6 +1262,7 @@ impl AppState {
                 eco: config.performance.eco,
                 mcp_allow: mcp_allow_after_migration(&config.mcp),
                 mcp_control: config.mcp.control && mcp_allow_after_migration(&config.mcp),
+                mcp_confirmation: config.mcp.confirmation,
                 mcp_http_port: config.mcp.http_port,
                 run_on_startup: false,
                 detection: config.detection.clone(),
@@ -1367,6 +1371,7 @@ impl AppState {
         c.performance.eco = self.settings.eco;
         c.mcp.allow = self.settings.mcp_allow;
         c.mcp.control = self.settings.mcp_control;
+        c.mcp.confirmation = self.settings.mcp_confirmation;
         // `http` now records that access was granted knowing it opens a port (ADR-0047).
         c.mcp.http = self.settings.mcp_allow;
         c.mcp.http_port = self.settings.mcp_http_port;
@@ -2981,6 +2986,13 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             state.settings.mcp_control = on;
+            vec![Effect::SaveConfig]
+        }
+        Msg::SetMcpConfirmation(mode) => {
+            if state.settings.mcp_confirmation == mode {
+                return Vec::new();
+            }
+            state.settings.mcp_confirmation = mode;
             vec![Effect::SaveConfig]
         }
         Msg::OpenSavePreset {
@@ -8596,6 +8608,23 @@ mod tests {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let again = AppState::new(&dir, &cfg, Layout::default());
         assert!(again.settings.mcp_allow && again.settings.mcp_control);
+    }
+
+    #[test]
+    fn mcp_confirmation_saves_and_survives_reload() {
+        let mut st = state_with(&DeviceId::lan("a"));
+        assert_eq!(st.settings.mcp_confirmation, McpConfirmation::Control);
+        assert!(matches!(
+            update(&mut st, Msg::SetMcpConfirmation(McpConfirmation::All)).as_slice(),
+            [Effect::SaveConfig]
+        ));
+        assert!(update(&mut st, Msg::SetMcpConfirmation(McpConfirmation::All)).is_empty());
+
+        let cfg = st.to_config();
+        assert_eq!(cfg.mcp.confirmation, McpConfirmation::All);
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let again = AppState::new(&dir, &cfg, Layout::default());
+        assert_eq!(again.settings.mcp_confirmation, McpConfirmation::All);
     }
 
     #[test]

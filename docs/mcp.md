@@ -19,6 +19,17 @@ Open **Settings > MCP** in Peeper. There are two switches:
 | **Allow AI agents (MCP)** | Opens the local port. Read-only tools: status, camera list, pictures, alarms, update status. |
 | **Let AI agents control Peeper** | Actions: open a camera, change the layout, start or stop recording, change Eco mode, turn local detection on or off, move a PTZ camera. Needs the first switch as well. |
 
+Control calls also have a **Confirmation** mode:
+
+| Mode | Behavior |
+|------|----------|
+| **Never** | Run allowed calls without asking. |
+| **Control** (default) | Ask before control calls; read-only calls do not need confirmation. |
+| **All** | Ask before every tool call, including read-only calls. |
+
+Confirmation is an additional gate; control calls remain unavailable while **Let AI agents
+control Peeper** is off.
+
 There is no separate HTTP switch. **Allow AI agents (MCP)** is the switch that opens the port, and
 turning it off closes the port and drops every connection at once.
 
@@ -51,11 +62,10 @@ agent is connected." while one is. Every tool call is written to the log (in
 - After **Regenerate**, the old token stops working at once, so update your AI apps. The "new
   token" message appears only after Windows has saved the new token. If saving fails you get an
   error instead.
-- A **Copy** button that includes the token puts it on the clipboard. Peeper clears the clipboard
-  after 60 seconds if it still holds that token. It cannot remove it from **Windows clipboard
-  history (Win+V)** or from a clipboard manager, which may keep a copied token. Turn clipboard
-  history off, delete the entry, or prefer the environment-variable forms below, which keep the
-  token out of the clipboard and out of the client's config file.
+- **Copy token** excludes the token from Windows clipboard history and cloud clipboard sync.
+  Peeper clears the clipboard after 30 seconds only if it still contains that token; if you copied
+  something else meanwhile, Peeper leaves it alone. A clipboard manager may still capture it.
+  Prefer the environment-variable forms below to avoid copying the token at all.
 
 ## Connect your AI app
 
@@ -183,10 +193,9 @@ Peeper uses a fixed token, not OAuth, so Orca needs the header.
 3. Start a new agent session in Orca so it picks up the server.
 
 Unlike the setups above, this one puts the real token into a text box, so it passes through the
-clipboard. Do not save the pasted JSON with the real token to a file, and clear Windows clipboard
-history (Win+V) afterwards if you use it. Orca keeps the old token until you edit the server: after
-**Regenerate** (use it if the token may have leaked) or **New port**, edit the server in Orca and
-enter the new value.
+clipboard. Do not save the pasted JSON with the real token to a file. Orca keeps the old token
+until you edit the server: after **Regenerate** (use it if the token may have leaked) or **New
+port**, edit the server in Orca and enter the new value.
 
 ### Claude Desktop
 

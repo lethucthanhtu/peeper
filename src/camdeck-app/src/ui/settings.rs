@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Align, Layout, RichText, Stroke};
 
-use camdeck_config::model::{AccentPref, LanguagePref, SharperZoom, ThemePref};
+use camdeck_config::model::{AccentPref, LanguagePref, McpConfirmation, SharperZoom, ThemePref};
 use camdeck_core::caps::{DecodeMode, EventKind};
 
 use super::folder_picker::{self, FolderPicker, PickSlot};
@@ -1193,6 +1193,33 @@ fn mcp_section(
                 msgs.push(Msg::SetMcpControl(control));
             }
         });
+        theme::settings_divider(ui);
+        let options = [
+            (McpConfirmation::Never, None, i18n::t(Key::McpConfirmNever)),
+            (
+                McpConfirmation::Control,
+                None,
+                i18n::t(Key::McpConfirmControl),
+            ),
+            (McpConfirmation::All, None, i18n::t(Key::McpConfirmAll)),
+        ];
+        let width = theme::segmented_width(ui, &options.map(|(_, _, label)| (None, label)));
+        theme::settings_row_fit(
+            ui,
+            i18n::t(Key::McpConfirmation),
+            None,
+            width,
+            |ui, _rev| {
+                if let Some(mode) = theme::segmented_control(
+                    ui,
+                    "camdeck.settings.mcp_confirmation",
+                    Some(state.settings.mcp_confirmation),
+                    &options,
+                ) {
+                    msgs.push(Msg::SetMcpConfirmation(mode));
+                }
+            },
+        );
         // With agent access on and a port chosen, show the connection and how to connect an AI
         // app.
         let port = state.settings.mcp_http_port;
@@ -1957,6 +1984,14 @@ mod tests {
                 .any(|(t, _)| t.starts_with("Lets an AI app")),
             "the hint says what agents can read"
         );
+        for key in [
+            Key::McpConfirmation,
+            Key::McpConfirmNever,
+            Key::McpConfirmControl,
+            Key::McpConfirmAll,
+        ] {
+            let _ = text_rect(&painted, i18n::t(key));
+        }
     }
 
     #[test]

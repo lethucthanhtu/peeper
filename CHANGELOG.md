@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- MCP can ask for confirmation before control calls (**Control**, the default), before every call (**All**), or never (**Never**). Copying the MCP token now excludes it from Windows clipboard history and cloud sync; Peeper clears it after 30 seconds only if it is still on the clipboard, and fails closed if protected clipboard access is unavailable.
+
 ## [0.5.16] - 2026-12-08
 
 ### Fixed

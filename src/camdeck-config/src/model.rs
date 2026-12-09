@@ -147,6 +147,8 @@ pub struct PerformanceConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpConfig {
+    /// Which MCP requests require user confirmation before execution.
+    pub confirmation: McpConfirmation,
     /// Read-only tools: status, camera list, snapshots, recent alarms, update status. Also starts
     /// the loopback HTTP server.
     pub allow: bool,
@@ -160,6 +162,16 @@ pub struct McpConfig {
     /// The HTTP port, chosen once at first enable from 49152-65535 and never changed silently.
     /// `0` means none has been chosen yet.
     pub http_port: u16,
+}
+
+/// MCP confirmation policy. Missing config values use `Control` for a cautious default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum McpConfirmation {
+    Never,
+    #[default]
+    Control,
+    All,
 }
 
 /// `[gamepad]`: game controller input (ADR-0022).
@@ -1393,13 +1405,18 @@ pinned = [5, \"camera.mute\"]
         let c: Config = toml::from_str("version = 1\n").unwrap();
         assert_eq!(c.mcp, McpConfig::default());
         assert!(!c.mcp.allow && !c.mcp.control, "agents are opt-in");
+        assert_eq!(c.mcp.confirmation, McpConfirmation::Control);
 
         let mut c = Config::default();
         c.mcp.allow = true;
+        c.mcp.confirmation = McpConfirmation::All;
         let text = toml::to_string(&c).unwrap();
         assert!(text.contains("[mcp]"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
         assert!(back.mcp.allow && !back.mcp.control);
+        assert_eq!(back.mcp.confirmation, McpConfirmation::All);
+        let never: McpConfig = toml::from_str("confirmation = \"never\"\n").unwrap();
+        assert_eq!(never.confirmation, McpConfirmation::Never);
     }
 
     #[test]

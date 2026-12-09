@@ -42,7 +42,7 @@ use crate::state::{AppState, Msg, PtzCmd, UpdateStatus};
 use crate::ui::TileSource;
 
 /// Longest a tool call may take before the agent gets a timeout.
-const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+const CALL_TIMEOUT: Duration = Duration::from_secs(65);
 /// Most agents connected at once; one more is turned away.
 const MAX_AGENTS: usize = 8;
 /// Alarm pictures attached to one answer, and the largest one attached. With base64 the six of
@@ -55,6 +55,8 @@ const MAX_SNAPSHOT_BYTES: usize = 5 * 1024 * 1024;
 /// One tool call on its way to the UI thread, and where its answer goes.
 pub struct Job {
     pub call: Call,
+    pub client: String,
+    pub session: u64,
     pub reply: oneshot::Sender<Result<Reply, Failure>>,
 }
 
@@ -72,6 +74,7 @@ pub struct Shared {
     allow: AtomicBool,
     control: AtomicBool,
     agents: AtomicUsize,
+    next_session: AtomicU64,
 }
 
 impl Shared {
@@ -91,6 +94,10 @@ impl Shared {
 
     pub fn agents(&self) -> usize {
         self.agents.load(Ordering::Relaxed)
+    }
+
+    fn new_session(&self) -> u64 {
+        self.next_session.fetch_add(1, Ordering::Relaxed) + 1
     }
 }
 
@@ -120,7 +127,19 @@ impl Drop for AgentGuard {
 pub struct Ctx {
     pub shared: Arc<Shared>,
     pub jobs: Sender<Job>,
+    closed_sessions: Sender<u64>,
     pub repaint: RepaintFn,
+}
+
+struct SessionGuard {
+    tx: Sender<u64>,
+    id: u64,
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        let _ = self.tx.send(self.id);
+    }
 }
 
 /// Answers "is my command still the newest one for this camera?".
@@ -131,6 +150,8 @@ pub struct Mcp {
     pub shared: Arc<Shared>,
     tx: Sender<Job>,
     rx: Mutex<Receiver<Job>>,
+    closed_rx: Mutex<Receiver<u64>>,
+    closed_tx: Sender<u64>,
     /// Per camera, how many timed PTZ moves an agent has started.
     moves: Mutex<HashMap<DeviceId, Arc<AtomicU64>>>,
 }
@@ -138,10 +159,13 @@ pub struct Mcp {
 impl Default for Mcp {
     fn default() -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
         Mcp {
             shared: Arc::default(),
             tx,
             rx: Mutex::new(rx),
+            closed_rx: Mutex::new(closed_rx),
+            closed_tx,
             moves: Mutex::default(),
         }
     }
@@ -154,6 +178,7 @@ impl Mcp {
         let ctx = Arc::new(Ctx {
             shared: self.shared.clone(),
             jobs: self.tx.clone(),
+            closed_sessions: self.closed_tx.clone(),
             repaint,
         });
         Arc::new(move || {
@@ -178,6 +203,10 @@ impl Mcp {
             .try_iter()
             .filter(|job| !job.is_stale())
             .collect()
+    }
+
+    pub fn take_closed_sessions(&self) -> Vec<u64> {
+        lock(&self.closed_rx).try_iter().collect()
     }
 }
 
@@ -220,6 +249,12 @@ where
 {
     let (r, mut w) = tokio::io::split(io);
     let mut r = BufReader::new(r);
+    let session = ctx.shared.new_session();
+    let _session_guard = SessionGuard {
+        tx: ctx.closed_sessions.clone(),
+        id: session,
+    };
+    let mut client = "AI agent".to_owned();
     loop {
         // The clock runs only while we wait for the next request, not while one is answered.
         let next = tokio::time::timeout(idle, read_frame(&mut r, MAX_REQUEST_LINE)).await;
@@ -235,7 +270,10 @@ where
                 return;
             }
         };
-        let out = match answer(ctx, req.call).await {
+        if let Call::Hello { client: name, .. } = &req.call {
+            client = crate::ui::mcp_confirmation::plain_client(name);
+        }
+        let out = match answer(ctx, req.call, client.clone(), session).await {
             Ok(reply) => Response::ok(req.id, reply),
             Err(failure) => Response::err(req.id, failure),
         };
@@ -246,7 +284,7 @@ where
 }
 
 /// Answers `hello`, applies the switches, then waits for the UI thread.
-async fn answer(ctx: &Ctx, call: Call) -> Result<Reply, Failure> {
+async fn answer(ctx: &Ctx, call: Call, client: String, session: u64) -> Result<Reply, Failure> {
     let (allow, control) = ctx.shared.gates();
     if call.is_hello() {
         return Ok(hello(allow, control));
@@ -257,7 +295,16 @@ async fn answer(ctx: &Ctx, call: Call) -> Result<Reply, Failure> {
     }
     tracing::info!(tool = call.name(), "AI agent tool call");
     let (reply, wait) = oneshot::channel();
-    if ctx.jobs.send(Job { call, reply }).is_err() {
+    if ctx
+        .jobs
+        .send(Job {
+            call,
+            client,
+            session,
+            reply,
+        })
+        .is_err()
+    {
         return Err(Failure::new(
             ErrorCode::Unavailable,
             "Peeper is shutting down.",
@@ -283,6 +330,17 @@ fn hello(allowed: bool, control: bool) -> Reply {
         protocol: PROTOCOL,
         allowed,
         control,
+    }
+}
+
+pub(crate) fn confirmation_required(
+    mode: camdeck_config::model::McpConfirmation,
+    call: &Call,
+) -> bool {
+    match mode {
+        camdeck_config::model::McpConfirmation::Never => false,
+        camdeck_config::model::McpConfirmation::Control => call.needs_control(),
+        camdeck_config::model::McpConfirmation::All => !call.is_hello(),
     }
 }
 
@@ -336,11 +394,24 @@ pub fn guarded<A>(
     job: Job,
     run: impl FnOnce(&mut A, Job),
 ) -> bool {
-    let Job { call, reply } = job;
+    let Job {
+        call,
+        client,
+        session,
+        reply,
+    } = job;
     let tool = call.name();
     let (inner, mut answer) = oneshot::channel();
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run(app, Job { call, reply: inner });
+        run(
+            app,
+            Job {
+                call,
+                client,
+                session,
+                reply: inner,
+            },
+        );
     }));
     let panicked = ran.is_err();
     if panicked {
@@ -381,7 +452,7 @@ fn internal_failure() -> Failure {
 
 /// Runs one call on the UI thread. The answer goes to the agent, possibly later.
 pub fn handle(app: &mut CamDeckApp, job: Job) {
-    let Job { call, reply } = job;
+    let Job { call, reply, .. } = job;
     // The switches in the settings are the truth; the endpoint's copy may be a frame old.
     if let Err(refused) =
         call.check_gate(app.state.settings.mcp_allow, app.state.settings.mcp_control)
@@ -913,6 +984,26 @@ mod tests {
     use camdeck_core::ids::{PresetId, PresetKey, ProviderId};
     use camdeck_core::traits::Preset;
     use camdeck_mcp_proto::Outcome;
+
+    #[test]
+    fn confirmation_modes_classify_read_only_and_control_calls() {
+        use camdeck_config::model::McpConfirmation;
+        let read = Call::AppStatus;
+        let control = Call::SetEco { on: true };
+        assert!(!confirmation_required(McpConfirmation::Never, &read));
+        assert!(!confirmation_required(McpConfirmation::Never, &control));
+        assert!(!confirmation_required(McpConfirmation::Control, &read));
+        assert!(confirmation_required(McpConfirmation::Control, &control));
+        assert!(confirmation_required(McpConfirmation::All, &read));
+        assert!(confirmation_required(McpConfirmation::All, &control));
+        assert!(!confirmation_required(
+            McpConfirmation::All,
+            &Call::Hello {
+                client: "x".into(),
+                protocol: PROTOCOL
+            }
+        ));
+    }
     use camdeck_media::path::TileView;
 
     use super::*;
@@ -1340,7 +1431,15 @@ mod tests {
 
     fn job(call: Call) -> (Job, oneshot::Receiver<Result<Reply, Failure>>) {
         let (reply, answer) = oneshot::channel();
-        (Job { call, reply }, answer)
+        (
+            Job {
+                call,
+                client: "test".into(),
+                session: 1,
+                reply,
+            },
+            answer,
+        )
     }
 
     fn rt() -> tokio::runtime::Runtime {
@@ -1402,6 +1501,7 @@ mod tests {
         let ctx = Arc::new(Ctx {
             shared,
             jobs: tx,
+            closed_sessions: std::sync::mpsc::channel().0,
             repaint: Arc::new(|| {}),
         });
         (ctx, rx)
@@ -1657,6 +1757,8 @@ mod tests {
             mcp.tx
                 .send(Job {
                     call: Call::SetEco { on: true },
+                    client: "test".into(),
+                    session: 1,
                     reply,
                 })
                 .unwrap();

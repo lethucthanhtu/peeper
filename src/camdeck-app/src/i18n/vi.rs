@@ -520,6 +520,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsMcpControlHint => {
             "Cho phép thêm việc mở camera, đổi bố cục, bắt đầu hoặc dừng ghi hình, bật tắt chế độ tiết kiệm và nhận diện, và xoay camera PTZ. Cần bật mục ở trên."
         }
+        Key::McpConfirmation => "Xác nhận yêu cầu MCP",
+        Key::McpConfirmNever => "Không bao giờ",
+        Key::McpConfirmControl => "Điều khiển",
+        Key::McpConfirmAll => "Tất cả",
         Key::SettingsMcpConnected => "Đang có một tác nhân AI kết nối.",
         Key::SettingsMcpConnectTitle => "Kết nối ứng dụng AI",
         Key::SettingsMcpConnectHint => {
