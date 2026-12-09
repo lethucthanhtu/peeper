@@ -997,8 +997,10 @@ enum RowAction {
     SetPresetViewMode(PresetViewMode),
 }
 
-/// Circles `resp` in the 2 px danger border: the field holds a value that cannot be saved.
+/// Circles `resp` in the 2 px danger border: the field holds a value that cannot be saved. The
+/// input chrome keeps its edge off the border and rings the field outside it when focused.
 fn flag_invalid(ui: &egui::Ui, resp: &egui::Response) {
+    theme::input::paints_own_edge(ui.ctx(), resp.id);
     ui.painter().rect_stroke(
         resp.rect,
         CornerRadius::same(radius::CONTROL),

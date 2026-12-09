@@ -17,7 +17,8 @@ use crate::ui::theme::{self, space, text};
 pub(super) fn time_picker(ui: &mut egui::Ui, label: &str, time: &mut (u8, u8)) -> bool {
     let mut changed = false;
     let mut field = |ui: &mut egui::Ui, v: &mut u8, max: u8, unit: Key| {
-        let resp = ui.add(
+        let resp = theme::input::drag_value(
+            ui,
             egui::DragValue::new(v)
                 .range(0..=max)
                 .custom_formatter(|n, _| format!("{:02}", n.round() as u8)),

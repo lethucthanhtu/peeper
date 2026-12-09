@@ -299,7 +299,7 @@ pub fn set_mode(mode: ThemeMode) {
 
 mod accent;
 pub use accent::*;
-mod input;
+pub(crate) mod input;
 mod segmented;
 pub use segmented::*;
 mod status;
