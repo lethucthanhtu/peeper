@@ -1489,7 +1489,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Xóa {preset}? Lịch vị trí đặt sẵn đưa camera tới vị trí này lúc:"
         }
         Key::PtzPresetDeleteYes => "Xóa vị trí",
-        Key::PtzPresetDeleteKeep => "Giữ vị trí",
         Key::PresetScheduleSave => "Lưu lịch",
         Key::PresetScheduleDiscard => "Bỏ thay đổi",
         Key::PtzSavePositionConfirm => "Lưu vị trí",

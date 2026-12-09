@@ -9,6 +9,7 @@ pub mod area_settings;
 pub mod audio;
 pub mod bridges;
 pub mod clip_export;
+pub(crate) mod confirm;
 pub mod copy_button;
 pub mod detect_overlay;
 pub mod detection_area;

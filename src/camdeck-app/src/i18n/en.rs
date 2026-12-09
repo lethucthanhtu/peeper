@@ -1511,7 +1511,6 @@ pub fn lookup(key: Key) -> &'static str {
             "Delete {preset}? The preset schedule moves the camera there at:"
         }
         Key::PtzPresetDeleteYes => "Delete position",
-        Key::PtzPresetDeleteKeep => "Keep position",
         Key::PresetScheduleSave => "Save schedule",
         Key::PresetScheduleDiscard => "Discard changes",
         Key::PtzSavePositionConfirm => "Save position",

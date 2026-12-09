@@ -1364,7 +1364,6 @@ define_keys! {
     // --- lane 2: ptz ---
     PtzPresetDeleteAsk,
     PtzPresetDeleteYes,
-    PtzPresetDeleteKeep,
     PresetScheduleSave,
     PresetScheduleDiscard,
     PtzSavePositionConfirm,

@@ -150,12 +150,11 @@ pub(super) fn show(
                         focus_cancel,
                         ..
                     } = confirm;
-                    yes = confirm_card(
+                    yes = crate::ui::confirm::confirm(
                         ui,
                         focus_cancel,
                         question,
                         i18n::t(Key::PtzPresetDeleteYes),
-                        i18n::t(Key::PtzPresetDeleteKeep),
                         |ui| {
                             for line in schedules.iter() {
                                 ui.label(
@@ -178,63 +177,6 @@ pub(super) fn show(
     };
     *open = None;
     Some(answer)
-}
-
-/// An inline "are you sure" with Cancel first in Tab order and focused when it opens, so Enter is
-/// the safe answer (UI DNA 3.7). `extra` draws what belongs to the question between the words and
-/// the buttons. `Some(true)` confirms, `Some(false)` cancels. A copy of the one in
-/// `ui::sync_settings`, which is private there, with the button words passed in.
-fn confirm_card(
-    ui: &mut egui::Ui,
-    focus_cancel: &mut bool,
-    question: &str,
-    yes: &str,
-    keep: &str,
-    extra: impl FnOnce(&mut egui::Ui),
-) -> Option<bool> {
-    let p = theme::palette();
-    let mut answer = None;
-    let q = ui.add(
-        egui::Label::new(
-            RichText::new(question)
-                .font(theme::font(text::BODY_SM))
-                .color(p.text),
-        )
-        .wrap(),
-    );
-    polite(ui, &q);
-    ui.add_space(space::SM);
-    extra(ui);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = space::SM;
-        let cancel = theme::add_button(ui, theme::ButtonKind::Secondary, keep, true);
-        describe(ui, &cancel, question);
-        if std::mem::take(focus_cancel) {
-            cancel.request_focus();
-        }
-        if cancel.clicked() {
-            answer = Some(false);
-        }
-        let ok = theme::add_button(ui, theme::ButtonKind::DangerSolid, yes, true);
-        describe(ui, &ok, question);
-        if ok.clicked() {
-            answer = Some(true);
-        }
-    });
-    answer
-}
-
-fn polite(ui: &egui::Ui, resp: &egui::Response) {
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        node.set_live(egui::accesskit::Live::Polite);
-    });
-}
-
-fn describe(ui: &egui::Ui, resp: &egui::Response, words: &str) {
-    let words = words.to_owned();
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        node.set_description(words);
-    });
 }
 
 #[cfg(test)]
@@ -437,7 +379,7 @@ mod tests {
         press_delete(&mut h, "Gate");
         assert_eq!(deleted(&h), ["1"]);
         assert!(
-            h.query_by_role_and_label(egui::Role::Button, i18n::t(Key::PtzPresetDeleteKeep))
+            h.query_by_role_and_label(egui::Role::Button, i18n::t(Key::Cancel))
                 .is_none()
         );
     }
@@ -451,7 +393,7 @@ mod tests {
             "nothing is deleted before the answer"
         );
         h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::PtzPresetDeleteYes));
-        h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::PtzPresetDeleteKeep));
+        h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::Cancel));
         h.get_by_label_contains("07:00");
         h.get_by_label_contains("18:00");
     }
@@ -460,7 +402,7 @@ mod tests {
     fn keeping_sends_nothing_and_closes_the_question() {
         let mut h = harness(1);
         press_delete(&mut h, "Gate");
-        h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::PtzPresetDeleteKeep))
+        h.get_by_role_and_label(egui::Role::Button, i18n::t(Key::Cancel))
             .click();
         h.run();
         assert!(deleted(&h).is_empty());
