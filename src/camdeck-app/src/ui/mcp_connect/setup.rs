@@ -47,40 +47,36 @@ impl HttpSetup {
 
     /// Gemini CLI's `settings.json`. Its documentation does not promise variables in headers, so
     /// the token is a placeholder to replace.
-    #[allow(clippy::expect_used)] // a JSON value of strings always serializes
     pub fn gemini(&self) -> String {
         let doc = json!({ "mcpServers": { SERVER_NAME: {
             "httpUrl": self.url(),
             "headers": { "Authorization": format!("Bearer {TOKEN_PLACEHOLDER}") },
         } } });
-        serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
+        pretty(&doc)
     }
 
     /// Orca's "Add a server" paste. Orca stores the header as its own credential; a bare URL
     /// fails there, because Orca probes without a token, gets 401 and finds no OAuth.
-    #[allow(clippy::expect_used)] // a JSON value of strings always serializes
     pub fn orca(&self) -> String {
         let doc = json!({ "mcpServers": { SERVER_NAME: {
             "type": "http",
             "url": self.url(),
             "headers": { "Authorization": format!("Bearer {TOKEN_PLACEHOLDER}") },
         } } });
-        serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
+        pretty(&doc)
     }
 
     /// Claude Code's `.mcp.json`, reading the token from the environment.
-    #[allow(clippy::expect_used)] // a JSON value of strings always serializes
     pub fn claude_code_json(&self) -> String {
         let doc = json!({ "mcpServers": { SERVER_NAME: {
             "type": "http",
             "url": self.url(),
             "headers": { "Authorization": format!("Bearer ${{{TOKEN_ENV}}}") },
         } } });
-        serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
+        pretty(&doc)
     }
 
     /// VS Code's `mcp.json`: it asks for the token once and hides it.
-    #[allow(clippy::expect_used)] // a JSON value of strings always serializes
     pub fn vscode(&self) -> String {
         let doc = json!({
             "inputs": [{
@@ -95,7 +91,7 @@ impl HttpSetup {
                 "headers": { "Authorization": "Bearer ${input:peeper-token}" },
             } },
         });
-        serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
+        pretty(&doc)
     }
 
     /// Claude Desktop's `claude_desktop_config.json` with the real `token`. Claude Desktop cannot
@@ -122,14 +118,18 @@ impl HttpSetup {
     }
 
     /// Cursor's `mcp.json`, reading the token from the environment.
-    #[allow(clippy::expect_used)] // a JSON value of strings always serializes
     pub fn cursor(&self) -> String {
         let doc = json!({ "mcpServers": { SERVER_NAME: {
             "url": self.url(),
             "headers": { "Authorization": format!("Bearer ${{env:{TOKEN_ENV}}}") },
         } } });
-        serde_json::to_string_pretty(&doc).expect("a JSON value always serializes")
+        pretty(&doc)
     }
+}
+
+/// `doc` as indented JSON. Printing a `Value` cannot fail, unlike `to_string_pretty`.
+fn pretty(doc: &serde_json::Value) -> String {
+    format!("{doc:#}")
 }
 
 #[cfg(test)]
