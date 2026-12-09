@@ -12,9 +12,9 @@
 use std::collections::HashMap;
 
 use camdeck_core::ids::{DeviceId, PresetId};
-use camdeck_core::traits::{Preset, PtzCmd};
+use camdeck_core::traits::Preset;
 
-use crate::state::{AppState, Effect};
+use crate::state::{AppState, Effect, PtzCmd};
 
 /// One delete that was confirmed but not sent yet.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,7 +46,7 @@ pub(crate) fn hold(state: &mut AppState, device: DeviceId, preset: PresetId) -> 
     if state.camera(&device).is_none() {
         return Vec::new();
     }
-    let mut fx = commit(state, &device);
+    let fx = commit(state, &device);
     let entry = state.presets.get_mut(&device).and_then(|list| {
         let at = list.iter().position(|p| p.id == preset)?;
         Some((at, list.remove(at)))
