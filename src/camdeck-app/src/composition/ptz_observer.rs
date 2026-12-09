@@ -28,7 +28,7 @@ use tokio::time::Instant;
 use super::runtime::Runtime;
 use super::tiles::TileDevice;
 use crate::ptz_observe::{Stabilizer, resolve_preset};
-use crate::state::{AppState, Msg, PtzObservation};
+use crate::state::{AppState, Msg, OWN_MOVE_WINDOW, PtzObservation};
 
 /// Poll period while nothing recently moved the camera. A vendor-app move is only noticed at
 /// the next poll, so this bounds how late the detection area can follow it.
@@ -37,8 +37,9 @@ const IDLE_POLL: Duration = Duration::from_secs(5);
 /// read shows the camera moving or a new preset is not confirmed yet: the area follows the
 /// arrival within about two of these.
 const MOVE_POLL: Duration = Duration::from_secs(1);
-/// How long after Peeper's own move [`MOVE_POLL`] applies.
-const MOVE_WINDOW: Duration = Duration::from_secs(30);
+/// How long after Peeper's own move [`MOVE_POLL`] applies and reads other than the goto
+/// target count as travel. The same window as the reducer's, so both sides agree.
+const MOVE_WINDOW: Duration = OWN_MOVE_WINDOW;
 /// Waits after consecutive failed reads; the last one repeats.
 const BACKOFF: [Duration; 3] = [
     Duration::from_secs(30),
@@ -168,6 +169,9 @@ async fn run<S: PositionSource>(
     let mut last_position: Option<PtzPosition> = None;
     let mut hurry = false;
     let mut fast_polls = 0_u32;
+    // The move generation whose goto target was seen stable: the trip is over, and any later
+    // read is a real position again, even inside the move window.
+    let mut arrived: Option<u64> = None;
     loop {
         let generation = ctl.move_generation();
         let read = source.position().await;
@@ -185,23 +189,25 @@ async fn run<S: PositionSource>(
                     reported = true;
                     on_active(true);
                 }
+                let target = lock(&ctl.target).clone();
                 let mut observed = resolve_preset(position, &lock(&ctl.presets));
                 // While the camera travels after our own move, it is between presets or still
-                // on the one it left: only the goto target says anything.
-                if ctl.since_move().is_some_and(|age| age < MOVE_WINDOW) {
-                    let target = lock(&ctl.target).clone();
-                    let travelling = match &observed {
-                        PtzObservation::Elsewhere => true,
-                        PtzObservation::Preset(p) => target.as_ref() != Some(p),
-                        PtzObservation::Unknown => false,
-                    };
-                    if travelling {
-                        observed = PtzObservation::Unknown;
-                    }
+                // on the one it left: only the goto target says anything until it is reached.
+                let travelling = arrived != Some(generation)
+                    && ctl.since_move().is_some_and(|age| age < MOVE_WINDOW);
+                if travelling && off_target(&observed, target.as_ref()) {
+                    observed = PtzObservation::Unknown;
                 }
                 let unknown = observed == PtzObservation::Unknown;
                 match stabilizer.observe(observed) {
-                    Some(stable) => emit(stable),
+                    Some(stable) => {
+                        if !off_target(&stable, target.as_ref())
+                            && stable != PtzObservation::Unknown
+                        {
+                            arrived = Some(generation);
+                        }
+                        emit(stable);
+                    }
                     // Seen once: the second read that confirms it should not wait a full period.
                     None => hurry |= !unknown,
                 }
@@ -227,6 +233,15 @@ async fn run<S: PositionSource>(
                 }
             }
         }
+    }
+}
+
+/// Whether `observed` is a known position other than the goto target.
+fn off_target(observed: &PtzObservation, target: Option<&PresetId>) -> bool {
+    match observed {
+        PtzObservation::Preset(p) => target != Some(p),
+        PtzObservation::Elsewhere => true,
+        PtzObservation::Unknown => false,
     }
 }
 
@@ -1384,6 +1399,51 @@ mod tests {
         assert!(here.arrived && !here.travelling);
         assert_eq!(here.area, sent.area);
         assert_eq!(here.moves, sent.moves, "the arrival is not another move");
+    }
+
+    /// QC review 1, blocker 1: once the goto target is confirmed, a move made outside Peeper
+    /// inside the own-move window is no stale read. It is reported within two fast polls and
+    /// the reducer applies its area at once, instead of up to 30 s later.
+    #[tokio::test(start_paused = true)]
+    async fn an_outside_move_right_after_a_confirmed_arrival_is_not_suppressed() {
+        let id = DeviceId::lan("cam-1");
+        let mut st = resting_on_1(&id);
+        let (p1, p2) = (PresetId::new("1"), PresetId::new("2"));
+        update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p2.clone())));
+        // Read before the goto, two reads on preset 2, then the vendor app moves it to 1.
+        let fake = FakePtz::new(vec![
+            Reply::At(pos(0.5)),
+            Reply::At(pos(0.5)),
+            Reply::At(pos(0.5)),
+            Reply::At(pos(0.0)),
+        ]);
+        let ctl = controls(st.presets[&id].clone());
+        let (task, seen) = spawn_run(&fake, &ctl);
+        settle().await;
+        ctl.set_target(Some(&p2));
+        ctl.note_move();
+        settle().await;
+        run_for(2).await;
+        assert_eq!(
+            lock(&seen).last(),
+            Some(&PtzObservation::Preset(p2.clone()))
+        );
+        run_for(2).await;
+        assert_eq!(
+            lock(&seen).last(),
+            Some(&PtzObservation::Preset(p1.clone()))
+        );
+        assert!(ctl.since_move().is_some_and(|age| age < MOVE_WINDOW));
+        task.abort();
+
+        let observed: Vec<PtzObservation> = lock(&seen).clone();
+        for obs in observed {
+            update(&mut st, Msg::PtzObserved(id.clone(), obs));
+        }
+        let view = st.detect_view(&id);
+        assert_eq!(st.active_preset.get(&id), Some(&p1));
+        assert_eq!(view.area, st.preset_area(&id, &p1).map(Arc::new));
+        assert!(view.arrived && !view.travelling);
     }
 
     /// Rapid A -> B -> C: reads of A or B that come in late never replace C.

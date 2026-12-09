@@ -1619,13 +1619,9 @@ impl AppState {
         self.arrivals.forget(id);
         *self.ptz_moves.entry(id.clone()).or_default() += 1;
         match preset {
-            Some(p) => {
-                self.active_preset.insert(id.clone(), p);
-            }
-            None => {
-                self.active_preset.remove(id);
-            }
-        }
+            Some(p) => self.active_preset.insert(id.clone(), p),
+            None => self.active_preset.remove(id),
+        };
     }
 
     /// When Peeper last moved camera `id` by hand (move, point or goto), if it did.
@@ -2897,7 +2893,10 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     });
                     fx
                 }
-                PtzObservation::Elsewhere if state.active_preset.contains_key(&id) => {
+                // Off the preset while an own trip travels is the trip itself, not news.
+                PtzObservation::Elsewhere
+                    if state.active_preset.contains_key(&id) && !state.travelling(&id) =>
+                {
                     state.note_move(&id, None);
                     area_sync_schedule(state, &id)
                 }
@@ -2924,9 +2923,9 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::SceneJumped(id) => {
             // A large frame change may be a vendor-app move, but also an IR switch, an exposure
             // change or a slow camera still turning after Peeper's own goto. Clear the preset
-            // only where polling can find it again, and never while our own move settles.
+            // only where polling can find it again, and not while an own move is still on its way.
             if state.ptz_observing.contains(&id)
-                && !state.recent_own_move(&id)
+                && (state.arrivals.arrived(&id) || !state.recent_own_move(&id))
                 && !state.pending_scheduled.contains_key(&id)
             {
                 state.note_move(&id, None);
@@ -4501,6 +4500,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             at,
         } => {
             state.pending_scheduled.remove(&device);
+            state.arrivals.forget(&device);
             // One notification per (camera, schedule entry): a failing entry would otherwise add
             // a new row every day. A repeat replaces the older row, refreshed and unread.
             let id = AlarmId::new(format!(

@@ -451,6 +451,86 @@ fn a_failed_goto_forgets_its_preset_but_not_a_newer_one() {
     assert_eq!(st.detect_view(&id).moves, 4);
 }
 
+/// QC review 1, blocker 1: once the camera was seen on its goto target, a large scene change is
+/// news again at once, not only after the own-move window: the trip is over.
+#[test]
+fn a_scene_jump_after_a_confirmed_arrival_clears_the_preset_at_once() {
+    let id = DeviceId::lan("cam-1");
+    let mut st = state_with(&id);
+    let p1 = PresetId::new("1");
+    give_position(&mut st, &id, &p1);
+    set_area(&mut st, &id, &p1);
+    update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+    update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+    update(&mut st, Msg::SceneJumped(id.clone()));
+    assert_eq!(st.active_preset.get(&id), Some(&p1), "still turning");
+    update(
+        &mut st,
+        Msg::PtzObserved(id.clone(), PtzObservation::Preset(p1.clone())),
+    );
+    assert!(st.detect_view(&id).arrived);
+
+    update(&mut st, Msg::SceneJumped(id.clone()));
+    assert_eq!(st.active_preset.get(&id), None, "moved outside Peeper");
+    assert_eq!(st.detect_view(&id).area, None);
+}
+
+/// QC review 1, items 5 and 6: during an own trip the camera is between presets, so an
+/// `Elsewhere` read is the travel itself and keeps the target. After the own-move window it
+/// is a real outside move again and clears it.
+#[test]
+fn an_elsewhere_read_during_a_goto_keeps_the_target() {
+    let id = DeviceId::lan("cam-1");
+    let mut st = state_with(&id);
+    let p1 = PresetId::new("1");
+    give_position(&mut st, &id, &p1);
+    update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+    update(&mut st, Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())));
+    let elsewhere = || Msg::PtzObserved(id.clone(), PtzObservation::Elsewhere);
+    update(&mut st, elsewhere());
+    assert_eq!(st.active_preset.get(&id), Some(&p1));
+    assert!(st.detect_view(&id).travelling);
+
+    age_own_move(&mut st, &id, OWN_MOVE_WINDOW + Duration::from_secs(1));
+    update(&mut st, elsewhere());
+    assert_eq!(st.active_preset.get(&id), None);
+}
+
+/// QC review 1, items 5 and 8: a scheduled goto that fails ends the travel wait at once, so
+/// detection does not stay paused for the whole own-move window.
+#[test]
+fn a_failed_scheduled_goto_ends_the_travel_wait() {
+    use time::macros::datetime;
+    let id = DeviceId::lan("a");
+    let mut st = state_with(&id);
+    schedule_at_07(&id, &mut st);
+    give_position(&mut st, &id, &PresetId::new("1"));
+    update(&mut st, Msg::PtzObserverActive(id.clone(), true));
+    let _ = update(
+        &mut st,
+        Msg::PresetScheduleTick(datetime!(2026-12-04 06:59:58 +07:00)),
+    );
+    let fx = update(
+        &mut st,
+        Msg::PresetScheduleTick(datetime!(2026-12-04 07:00:05 +07:00)),
+    );
+    assert_eq!(scheduled_gotos(&fx), 1, "{fx:?}");
+    assert!(st.detect_view(&id).travelling);
+
+    update(
+        &mut st,
+        Msg::PresetScheduleFailed {
+            device: id.clone(),
+            preset: 1,
+            scheduled: camdeck_config::model::ScheduleTime::new(7, 0).unwrap(),
+            error: camdeck_core::error::Error::Offline { device: None },
+            at: std::time::UNIX_EPOCH,
+        },
+    );
+    assert!(!st.detect_view(&id).travelling);
+    assert!(st.pending_scheduled.is_empty());
+}
+
 /// A camera with preset 1's area saved and preset-area sync on.
 fn syncing(id: &DeviceId) -> (AppState, PresetId) {
     let mut st = state_with(id);
