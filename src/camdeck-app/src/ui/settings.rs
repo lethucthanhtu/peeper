@@ -267,12 +267,14 @@ pub fn show_body(
                             let inner_w =
                                 (content_w - 2.0 * f32::from(pane_pad_x)).clamp(160.0, 620.0);
                             ui.set_width(inner_w);
-                            ui.label(
-                                RichText::new(mem.section.label())
+                            let title = mem.section.label();
+                            let heading = ui.label(
+                                RichText::new(title)
                                     .font(theme::font(text::HEADING))
                                     .color(pal.text)
                                     .strong(),
                             );
+                            theme::mark_heading(ui.ctx(), heading.id, 1, title);
                             if mem.section == SettingsSection::Detection {
                                 ui.add_space(4.0);
                                 ui.horizontal_wrapped(|ui| {
@@ -347,6 +349,8 @@ pub fn show_body(
     msgs
 }
 
+#[cfg(test)]
+mod kittest_tests;
 #[cfg(test)]
 mod layout_tests;
 

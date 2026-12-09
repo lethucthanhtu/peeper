@@ -1118,8 +1118,18 @@ pub fn toggle_switch(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> egui
 pub fn section_heading(ui: &mut egui::Ui, title: &str) {
     let p = palette();
     let (size, color) = section_heading_style(p);
-    ui.label(RichText::new(title).font(font(size)).color(color).strong());
+    let resp = ui.label(RichText::new(title).font(font(size)).color(color).strong());
+    mark_heading(ui.ctx(), resp.id, 2, title);
     ui.add_space(space::XS);
+}
+
+/// Tells assistive technology that the label `id` is a heading of `level` (1 is the page title).
+pub fn mark_heading(ctx: &egui::Context, id: egui::Id, level: usize, title: &str) {
+    ctx.accesskit_node_builder(id, |node| {
+        node.set_role(egui::accesskit::Role::Heading);
+        node.set_level(level);
+        node.set_label(title.to_owned());
+    });
 }
 
 /// The size and colour of a [`section_heading`] in palette `p` (bold in both).

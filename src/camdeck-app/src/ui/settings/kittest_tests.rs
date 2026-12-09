@@ -1,0 +1,110 @@
+//! AccessKit-level tests of the whole Settings body (`show_body`), driven by `egui_kittest`.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use camdeck_config::model::{Config, Layout};
+use camdeck_config::paths::DataDir;
+use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+use egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+use super::*;
+
+/// Everything `show_body` needs besides the app state, kept alive for the harness.
+struct Env {
+    _home: tempfile::TempDir,
+    data_dir: DataDir,
+    store: Arc<dyn SecretStore>,
+    tokio: tokio::runtime::Runtime,
+    states: crate::ui::bridges::StateLookup,
+    login_steps: Arc<Mutex<HashMap<String, camdeck_bridge::host::LoginStep>>>,
+    bridges_root: std::path::PathBuf,
+}
+
+impl Env {
+    fn new() -> Self {
+        let home = tempfile::tempdir().expect("tempdir");
+        Self {
+            data_dir: DataDir::resolve(Some(home.path().join("data").into()), home.path()),
+            store: Arc::new(InMemorySecretStore::new()),
+            tokio: tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime"),
+            states: Arc::new(|_| None),
+            login_steps: Arc::new(Mutex::new(HashMap::new())),
+            bridges_root: home.path().join("bridges"),
+            _home: home,
+        }
+    }
+
+    fn dialogs(&self) -> DialogContext<'_> {
+        DialogContext {
+            data_dir: &self.data_dir,
+            store: &self.store,
+            discovery: None,
+            runtime_handle: self.tokio.handle(),
+            bridges_root: &self.bridges_root,
+            bridge_states: &self.states,
+            login_steps: &self.login_steps,
+        }
+    }
+}
+
+/// The state a Settings harness frame works on.
+pub(super) struct Hs {
+    pub state: AppState,
+    pub mem: SettingsState,
+    /// Every message the body returned, in order.
+    pub msgs: Vec<Msg>,
+    env: Env,
+}
+
+/// Opens Settings on `section` (English) after `mutate` changed the app state.
+pub(super) fn open(
+    section: SettingsSection,
+    mutate: impl FnOnce(&mut AppState),
+) -> Harness<'static, Hs> {
+    crate::i18n::set_lang(crate::i18n::Lang::En);
+    let env = Env::new();
+    let mut state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    mutate(&mut state);
+    let hs = Hs {
+        state,
+        mem: SettingsState {
+            section,
+            ..SettingsState::default()
+        },
+        msgs: Vec::new(),
+        env,
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(900.0, 1400.0))
+        .allow_missing_glyphs()
+        .with_context_setup(|ctx| {
+            i18n::install_fonts(ctx);
+            theme::install(ctx);
+        })
+        .build_ui_state(
+            |ui, hs: &mut Hs| {
+                let dialogs = hs.env.dialogs();
+                let msgs = show_body(ui, &hs.state, &dialogs, &mut hs.mem);
+                hs.msgs.extend(msgs);
+            },
+            hs,
+        );
+    h.run();
+    h
+}
+
+#[test]
+fn the_page_title_and_each_group_title_are_headings() {
+    let h = open(SettingsSection::Startup, |_| {});
+    let title = h.get_by_role_and_label(Role::Heading, i18n::t(Key::SettingsStartup));
+    assert_eq!(title.accesskit_node().data().level(), Some(1));
+    let group = h.get_by_role_and_label(Role::Heading, i18n::t(Key::SettingsStartupGroup));
+    assert_eq!(group.accesskit_node().data().level(), Some(2));
+    h.get_by_role_and_label(Role::Heading, i18n::t(Key::SettingsUpdatesGroup));
+}
