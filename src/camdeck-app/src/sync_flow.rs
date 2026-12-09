@@ -47,14 +47,6 @@ pub struct SyncReport {
     pub at: i64,
 }
 
-impl SyncReport {
-    /// Whether the user should see a notice: an edit lost to another device, or items that
-    /// could not be synced.
-    pub fn has_notice(&self) -> bool {
-        self.conflicts > 0 || self.unreadable > 0 || self.too_large > 0
-    }
-}
-
 /// Why a sign-in or a sync failed. The UI maps each to a sentence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncError {
@@ -822,33 +814,6 @@ mod tests {
         f.finished(Ok(SyncReport::default()));
         assert_eq!(f.indicator(), (Tone::Good, SyncStatusText::UpToDate));
         assert_eq!(f.begin_sync(), Some(account()), "Sync now still works");
-    }
-
-    #[test]
-    fn only_lost_edits_or_skipped_items_raise_a_notice() {
-        let quiet = SyncReport {
-            pulled: 3,
-            pushed: 2,
-            at: 1,
-            ..SyncReport::default()
-        };
-        assert!(!quiet.has_notice());
-        for r in [
-            SyncReport {
-                conflicts: 1,
-                ..quiet
-            },
-            SyncReport {
-                unreadable: 1,
-                ..quiet
-            },
-            SyncReport {
-                too_large: 1,
-                ..quiet
-            },
-        ] {
-            assert!(r.has_notice());
-        }
     }
 
     #[test]
