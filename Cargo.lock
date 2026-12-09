@@ -1095,6 +1095,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "camdeck-sitemap"
+version = "0.5.31"
+dependencies = [
+ "serde",
+ "serde_json",
+ "static_assertions",
+]
+
+[[package]]
 name = "camdeck-sync"
 version = "0.5.31"
 dependencies = [
