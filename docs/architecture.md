@@ -746,6 +746,57 @@ but is off by default, has no effect unless `story_tracking` is on, and nothing 
 notification yet: an overdue story only changes
 colour on its card.
 
+### 4.11 Spatial site map (ADR-0064)
+
+The site map is a ground-plane plan of the cameras: poses, an occupancy grid, camera cones and
+blind spots. It is built on demand by **Build map**; nothing builds or moves a camera on its own.
+It ships in the default build.
+
+- **`camdeck-geo`** (pure, no I/O): `homography` and `ransac` (plane maths), `calib` (tilt and roll
+  from vertical lines, height from people), `grid` (0.25 m `CELL_M` occupancy grid, per-cell camera
+  bitmask, blind spots) and `solve` (pairwise placement). `Estimate { value, cov, source }` carries
+  every uncertain number; the UI maps it to Rough, Fair or Good, never a percentage. `synth`
+  (synthetic yards, behind feature `synth`) is used by tests and `map_eval` only.
+- **`camdeck-sitemap`** (pure, shared with 4.10): `pose` and `pose_watch` hold `PoseState`
+  (`Known`, `Settling`, `Unknown`) and react to PTZ moves. `build` is the Build-map state machine
+  (`Idle`, `Capturing`, `Analysing`, `Draft`, `Asking`, `Ready`, `Failed`). It returns
+  `BuildEffect`s (`GrabStills`, `Analyse`, `Solve`, `Save`, `DeleteStills`, `Ask`); none of them
+  can move a camera. It asks at most one question per build. `model` has `SiteFile`
+  (`site.json`) and `LearnedFile` (zones, transit histograms, height sums); both are versioned,
+  keep unknown fields, and a newer version opens read-only. The grid size is checked on open. `SiteFile::rebuilt` carries owner
+  edits and blind-spot names over a new build.
+- **App wiring** (`camdeck-app/src/sitemap/`): `Msg::Sitemap(SitemapMsg)` and
+  `Effect::Sitemap(SitemapEffect)` follow the usual reducer path. `sitemap::observe` reads PTZ
+  effects (`Effect::Ptz`, `Effect::ScheduledGotoPreset`) before they run and calls
+  `pose_watch::on_ptz` for every view of that camera. It only reads; it produces no effect.
+- **Composition** (`composition/sitemap/`): the traits `StillSource`, `Evidence`, `SiteStore` and
+  `StillStore` isolate the camera, the detector and the disk, so tests use fakes. `FsSiteStore`
+  writes `<DataDir>/sitemap/site.json` through `camdeck_config::atomic::write_atomic` and refuses
+  empty bytes. Saves carry an ordered ticket, so an older save never overwrites a newer one. A
+  file that cannot be read locks the map read-only instead of being treated as missing. `FsStillStore` keeps stills under `<DataDir>/sitemap/stills` and clears them when
+  the build ends, fails or is cancelled. Night and infrared stills are skipped.
+- **UI** (`ui/sitemap_view`): the `[Areas] [Site map]` tabs, canvas, camera and blind-spot
+  markers, the question card, the edit panel and the live-story list. A camera whose pose is not
+  `Known` is drawn greyed with the `StoryMoved` text.
+- **Dev tool**: `map_eval` (`camdeck-app/src/bin/map_eval/`, feature `dev-eval`, not shipped) runs
+  the real tracker, story engine, `solve_poses`, `calib` and `grid` on synthetic yards and prints
+  the error against the truth. `--clips` is not implemented yet.
+
+Privacy limits: `site.json` has poses, the grid and blind-spot names. `learned.json` holds
+aggregates only. Neither has tracks, appearance data or per-crossing times.
+
+Known gaps in this version:
+
+- Re-matching after a PTZ move settles is not wired. `pose_watch::ready_to_match` and `on_settled`
+  exist but the app never calls them, so a moved camera stays greyed until a rebuild or a
+  restart. `pose_watch::sync_story` is not called either, so a moved pose does not
+  pause the story engine.
+- Production `Evidence` is `NoEvidence`: no detector yet finds vertical lines or standing people in
+  stills. Analyse uses defaults (height 3 m, tilt 30 degrees, field of view 90 degrees). The app
+  does not call `camdeck_geo::solve::solve_poses` yet; `sitemap/layout.rs` puts camera 0 at the
+  origin and the other cameras in a row 6 m apart. All of these show as Rough.
+- The app reads and writes `site.json` only; `LearnedFile` is not stored yet.
+
 ---
 
 ## 5. Bridge host
