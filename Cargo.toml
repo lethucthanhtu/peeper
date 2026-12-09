@@ -42,7 +42,6 @@ undocumented_unsafe_blocks = "warn"
 # Every dependency of every crate is declared here; crates opt into features locally.
 [workspace.dependencies]
 camdeck-core = { path = "src/camdeck-core" }
-camdeck-geo = { path = "src/camdeck-geo" }
 camdeck-media = { path = "src/camdeck-media" }
 camdeck-lan = { path = "src/camdeck-lan" }
 camdeck-bridge = { path = "src/camdeck-bridge", default-features = false }
