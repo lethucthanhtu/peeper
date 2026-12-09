@@ -185,6 +185,24 @@ impl CameraPayload {
 }
 
 impl Address {
+    /// The key two devices match one camera by when their ids differ. It names every field that
+    /// picks the stream (provider, preset, host, ports, user, stream paths), so the channels of
+    /// one NVR, which share a host and port, keep apart. It is only compared on this device and
+    /// never sent anywhere.
+    fn natural_key(&self, provider: &ProviderId, preset: &PresetKey) -> String {
+        format!(
+            "addr:{}|{}|{}|{}|{}|{}|{}|{}",
+            provider.as_str(),
+            self.host,
+            self.rtsp_port,
+            self.onvif_port,
+            self.username.as_deref().unwrap_or(""),
+            preset.as_str(),
+            self.main_path.as_deref().unwrap_or(""),
+            self.sub_path.as_deref().unwrap_or(""),
+        )
+    }
+
     /// Whether this address reaches `c` as the same login: host, ports and user name.
     fn same_target(&self, c: &CameraConfig) -> bool {
         self.host == c.host
@@ -340,12 +358,7 @@ impl Codec for ConfigCodec {
             Some(Decoded::Camera(p)) => {
                 let mut keys = vec![format!("id:{}", p.device_id)];
                 if let Some(a) = p.address.filter(|a| !a.host.is_empty()) {
-                    keys.push(format!(
-                        "addr:{}|{}|{}",
-                        p.provider.as_str(),
-                        a.host,
-                        a.rtsp_port
-                    ));
+                    keys.push(a.natural_key(&p.provider, &p.preset));
                 }
                 keys
             }

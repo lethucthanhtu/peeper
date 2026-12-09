@@ -1,4 +1,5 @@
 use super::*;
+use camdeck_sync::records::SyncState;
 
 fn cam(id: &str, host: &str) -> CameraConfig {
     let mut c = CameraConfig::new(
@@ -222,10 +223,17 @@ fn unusable_payloads_are_left_alone() {
 
 #[test]
 fn the_codec_matches_cameras_by_id_and_address() {
-    let payload = encode(&CameraPayload::of(&cam("lan:aa", "192.0.2.10")));
+    let camera = cam("lan:aa", "192.0.2.10");
+    let payload = encode(&CameraPayload::of(&camera));
     assert_eq!(
         ConfigCodec.match_keys(RecordKind::Camera, &payload),
-        ["id:lan:aa", "addr:lan|192.0.2.10|554"]
+        [
+            "id:lan:aa".to_owned(),
+            format!(
+                "addr:lan|192.0.2.10|554|{}|viewer|generic||",
+                camera.onvif_port
+            )
+        ]
     );
     assert_eq!(
         ConfigCodec
@@ -239,6 +247,70 @@ fn the_codec_matches_cameras_by_id_and_address() {
         [PREFS_ID]
     );
     assert_eq!(ConfigCodec.local_id(RecordKind::Layout, &prefs), None);
+}
+
+/// One round on a device holding `local`: the `remote` cameras arrive as pulled records.
+fn pull_into(local: &mut Config, remote: &[CameraConfig]) -> SyncState {
+    use camdeck_sync::records::Hlc;
+    use camdeck_sync::records::merge::merge;
+    use camdeck_sync::records::open::{Opened, Pulled};
+    let mut state = SyncState::new("00000000-0000-4000-8000-000000000001".to_owned());
+    let mut clock = state.clock().expect("clock");
+    let rows: Vec<Pulled> = remote
+        .iter()
+        .enumerate()
+        .map(|(n, c)| Pulled {
+            record_id: format!("r{n}"),
+            kind: RecordKind::Camera,
+            hlc: Hlc::parse(&format!(
+                "{:013}-000000-00000000-0000-4000-8000-000000000002",
+                50 + n
+            ))
+            .expect("hlc"),
+            payload: Some(encode(&CameraPayload::of(c))),
+        })
+        .collect();
+    let opened = Opened {
+        max_hlc: rows.iter().map(|r| r.hlc.clone()).max(),
+        rows,
+        unreadable: Vec::new(),
+    };
+    let plan = merge(
+        &mut state,
+        &items(local),
+        opened,
+        &ConfigCodec,
+        &mut clock,
+        100,
+    );
+    apply(local, &plan.changes);
+    state
+}
+
+#[test]
+fn nvr_channels_on_one_host_and_port_all_survive_a_round() {
+    let channel = |id: &str, path: &str| {
+        let mut c = cam(id, "192.0.2.50");
+        c.main_path = Some(path.to_owned());
+        c
+    };
+    let one = channel("lan:ch1", "/Streaming/Channels/101");
+    let two = channel("lan:ch2", "/Streaming/Channels/201");
+    let keys = |c: &CameraConfig| {
+        ConfigCodec.match_keys(RecordKind::Camera, &encode(&CameraPayload::of(c)))
+    };
+    assert_ne!(keys(&one)[1], keys(&two)[1], "one natural key per stream");
+
+    // The second device already has the first channel, added by hand under another id.
+    let mut local = Config::default();
+    local
+        .camera
+        .push(channel("lan:mine", "/Streaming/Channels/101"));
+    let state = pull_into(&mut local, &[one, two]);
+    // Both records stay live, each held by its own camera; none was folded into the other.
+    let held: Vec<_> = state.records.values().map(|e| e.live_local()).collect();
+    assert!(held.iter().all(Option::is_some), "a record was tombstoned");
+    assert_ne!(held[0], held[1]);
 }
 
 #[test]
