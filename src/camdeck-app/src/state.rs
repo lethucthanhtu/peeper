@@ -276,6 +276,8 @@ pub struct SettingsView {
     pub close_to_tray: bool,
     /// Launch Peeper minimised to the tray when Windows start-up runs it.
     pub start_minimized: bool,
+    /// Calmer motion: no fades or spinners (`[ui] reduce_motion`).
+    pub reduce_motion: bool,
     /// Camera sidebar display mode: rows or cards with a preview (ADR-0058).
     pub list_mode: ListMode,
     /// PTZ preset picker display mode: thumbnail cards, compact list, or table.
@@ -1372,6 +1374,7 @@ impl AppState {
                 popups_on_top: config.ui.popups_on_top,
                 close_to_tray: config.ui.close_to_tray,
                 start_minimized: config.ui.start_minimized,
+                reduce_motion: config.ui.reduce_motion,
                 list_mode: config.ui.list_mode,
                 preset_view_mode: config.ui.preset_view_mode,
                 decode: config.media.decode,
@@ -1497,6 +1500,7 @@ impl AppState {
         c.ui.popups_on_top = self.settings.popups_on_top;
         c.ui.close_to_tray = self.settings.close_to_tray;
         c.ui.start_minimized = self.settings.start_minimized;
+        c.ui.reduce_motion = self.settings.reduce_motion;
         c.media.decode = self.settings.decode;
         c.media.decode_adapter = self.settings.decode_adapter.clone();
         c.media.mute_live_while_talking = self.settings.mute_live_while_talking;
@@ -6046,6 +6050,26 @@ mod tests {
         let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
         let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
         assert_eq!(reloaded.settings.gamepad, cfg);
+    }
+
+    #[test]
+    fn reduce_motion_survives_a_save_and_reload() {
+        let mut cfg = Config::default();
+        cfg.ui.reduce_motion = true;
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        assert!(st.settings.reduce_motion);
+        assert!(st.to_config().ui.reduce_motion);
+    }
+
+    #[test]
+    fn single_key_switch_survives_a_save_and_reload() {
+        let mut cfg = Config::default();
+        cfg.shortcuts.single_keys_off = true;
+        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let st = AppState::new(&dir, &cfg, Layout::default());
+        assert!(st.settings.shortcuts.single_keys_off);
+        assert!(st.to_config().shortcuts.single_keys_off);
     }
 
     #[test]
