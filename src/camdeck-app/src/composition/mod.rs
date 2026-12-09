@@ -707,7 +707,9 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             cmd => {
                 if let Some(dev) = rt.tiles.ptz_target(&id, &cmd) {
                     let fallback = rt.tiles.ptz_fallback(&id, &dev, n.clone());
-                    rt.handle.spawn(ptz(id, dev, cmd, n.clone(), fallback));
+                    let recovering = state.ptz_failures.is_failing(&id);
+                    rt.handle
+                        .spawn(ptz(id, dev, cmd, n.clone(), fallback, recovering));
                 }
             }
         },
@@ -1828,6 +1830,7 @@ mod ptz_login_tests {
             crate::state::PtzCmd::Move(v),
             n,
             None,
+            false,
         ));
         assert_eq!(*lock(&cam.timeouts), vec![Duration::from_secs(1)]);
     }
@@ -1837,7 +1840,7 @@ mod ptz_login_tests {
     /// can show it failing and Retry can send it again (UX-04).
     #[test]
     fn a_failed_preset_goto_is_reported_to_the_state() {
-        let goto = |fails: bool| {
+        let goto = |fails: bool, recovering: bool| {
             let cam = Arc::new(FakePtz {
                 id: DeviceId::new("lan:fake-ptz"),
                 presets: true,
@@ -1852,10 +1855,11 @@ mod ptz_login_tests {
                 crate::state::PtzCmd::Goto(p),
                 n,
                 None,
+                recovering,
             ));
             rx.try_iter().collect::<Vec<_>>()
         };
-        let failed = goto(true);
+        let failed = goto(true, false);
         assert!(
             matches!(failed.as_slice(), [Msg::PtzGotoFailed(d, p), Msg::PtzFailed(d2, crate::state::PtzCmd::Goto(p2), reason)]
                 if d.as_str() == "lan:fake-ptz" && p.as_str() == "1"
@@ -1863,10 +1867,15 @@ mod ptz_login_tests {
                     && *reason == crate::ptz_failure::PtzFailReason::Unreachable),
             "{failed:?}"
         );
-        let worked = goto(false);
+        let worked = goto(false, true);
         assert!(
             matches!(worked.as_slice(), [Msg::PtzOk(d)] if d.as_str() == "lan:fake-ptz"),
-            "a goto that worked only reports success: {worked:?}"
+            "a goto that worked while the camera was failing reports the recovery: {worked:?}"
+        );
+        let quiet = goto(false, false);
+        assert!(
+            quiet.is_empty(),
+            "a command that worked while all was well posts nothing: {quiet:?}"
         );
     }
 

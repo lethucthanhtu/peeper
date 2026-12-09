@@ -1,8 +1,9 @@
 //! A PTZ command that did not work: what the user is told once, whether the camera's PTZ pad
 //! shows it is failing, and which command a Retry sends again (audit UX-04).
 //!
-//! The composition root reports each outcome with [`Msg::PtzFailed`] or [`Msg::PtzOk`]; a held
-//! move fails many times a second, so only the first failure of a streak raises a toast.
+//! The composition root reports each failure with [`Msg::PtzFailed`], and a success with
+//! [`Msg::PtzOk`] only while the camera is failing; a held move fails many times a second, so
+//! only the first failure of a streak raises a toast.
 
 use std::collections::HashMap;
 
