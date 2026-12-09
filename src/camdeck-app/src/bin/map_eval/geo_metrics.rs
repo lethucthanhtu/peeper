@@ -5,7 +5,9 @@ use camdeck_geo::solve::Placement;
 use camdeck_geo::synth::Yard;
 
 use crate::calibrate::CamCalib;
-use crate::evidence::{Handoff, PointPairs, shared_points, transit_evidence};
+
+use crate::cues::{cue, true_count};
+use crate::evidence::{Handoff, Matching, PointPairs, shared_points, transit_evidence};
 use crate::pose;
 use crate::report::{SeedReport, mean, ratio};
 use crate::scenario::Scenario;
@@ -41,6 +43,10 @@ pub struct PoseInput<'a> {
     pub engine: &'a [Handoff],
     /// The true hand-offs.
     pub oracle: &'a [Handoff],
+    /// The engine run with appearance on.
+    pub looked: &'a Run,
+    /// The hand-offs that run linked.
+    pub looked_engine: &'a [Handoff],
 }
 
 /// One way of building the evidence.
@@ -77,7 +83,12 @@ const VARIANTS: [Variant; 3] = [
 /// Adds the overlap, placement and blind-spot rows of every variant.
 pub fn push_pose(report: &mut SeedReport, input: &PoseInput) {
     for v in &VARIANTS {
-        let shared = shared_points(input.scenario, input.cams, v.oracle_points);
+        let matching = if v.oracle_points {
+            Matching::Truth
+        } else {
+            Matching::Lone
+        };
+        let shared = shared_points(input.scenario, input.cams, matching).points;
         let overlaps = pose::overlaps(&shared);
         let used = if v.gated {
             &overlaps.gated
@@ -93,6 +104,85 @@ pub fn push_pose(report: &mut SeedReport, input: &PoseInput) {
         let placements = placed(input, &shared, used, handoffs);
         pose_rows(report, v.pose_group, input, &placements);
     }
+    for c in &CUED {
+        push_cued(report, input, c);
+    }
+}
+
+/// One way of building the evidence with the P0c cues and the weighted solve.
+struct CuedVariant {
+    handoff_group: &'static str,
+    pose_group: &'static str,
+    /// The owner's appearance setting.
+    appearance: bool,
+}
+
+const CUED: [CuedVariant; 2] = [
+    CuedVariant {
+        handoff_group: "hand-offs, appearance off, motion cue",
+        pose_group: "placement, appearance off: lone pairs, motion cue, weighted solve",
+        appearance: false,
+    },
+    CuedVariant {
+        handoff_group: "hand-offs, appearance on, look and motion cues",
+        pose_group: "placement, appearance on: look pairs, look and motion cues, weighted solve",
+        appearance: true,
+    },
+];
+
+fn push_cued(report: &mut SeedReport, input: &PoseInput, v: &CuedVariant) {
+    let (run, engine) = if v.appearance {
+        (input.looked, input.looked_engine)
+    } else {
+        (input.run, input.engine)
+    };
+    let matching = if v.appearance {
+        Matching::Look
+    } else {
+        Matching::Lone
+    };
+    let shared = shared_points(input.scenario, input.cams, matching);
+    let overlaps = pose::overlaps(&shared.points);
+    let cued = cue(run, engine, input.cams, v.appearance);
+    handoff_rows(
+        report,
+        v.handoff_group,
+        engine,
+        &cued.handoffs,
+        input.oracle,
+    );
+    let placements = pose::place_weighted(input.cams.len(), &shared, &overlaps, cued.offsets);
+    pose_rows(report, v.pose_group, input, &placements);
+}
+
+/// Recall and precision of the engine's hand-offs before and after the cues.
+fn handoff_rows(
+    report: &mut SeedReport,
+    group: &'static str,
+    engine: &[Handoff],
+    kept: &[Handoff],
+    truth: &[Handoff],
+) {
+    let (hit, kept_hit) = (true_count(engine, truth), true_count(kept, truth));
+    report.push(group, "engine hand-off recall", "%", pct(hit, truth.len()));
+    report.push(
+        group,
+        "engine hand-off precision",
+        "%",
+        pct(hit, engine.len()),
+    );
+    report.push(
+        group,
+        "hand-off recall after cues",
+        "%",
+        pct(kept_hit, truth.len()),
+    );
+    report.push(
+        group,
+        "hand-off precision after cues",
+        "%",
+        pct(kept_hit, kept.len()),
+    );
 }
 
 fn placed(

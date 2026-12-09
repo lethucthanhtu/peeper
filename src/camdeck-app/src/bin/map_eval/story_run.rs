@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 
 use camdeck_geo::synth::SynthDetection;
 use camdeck_sitemap::{
-    CameraKey, Class, Det, StoryEngine, StoryId, StoryState, TrackEvent, TrackId, Tracker, View,
-    ViewKey,
+    CameraKey, Class, Det, Hist, StoryEngine, StoryId, StoryState, TrackEvent, TrackId, Tracker,
+    View, ViewKey,
 };
 
 use crate::scenario::{IMAGE_PX, Scenario};
 
+/// Side of the patch a look is taken from, pixels.
+const LOOK_PX: usize = 8;
 /// Seconds simulated after the last detection so that the last tracks end.
 const TAIL_S: f32 = 10.0;
 
@@ -32,6 +34,10 @@ pub struct TrackRec {
     pub ended: Option<f32>,
     /// Foot pixel at each assigned detection.
     pub obs: Vec<(f32, [f32; 2])>,
+    /// Clothing colour at the first assigned detection.
+    pub first_colour: [u8; 3],
+    /// Clothing colour at the latest assigned detection.
+    pub last_colour: [u8; 3],
 }
 
 impl TrackRec {
@@ -105,9 +111,10 @@ impl Run {
     }
 }
 
-/// Runs the engine over `scenario`.
-pub fn run(scenario: &Scenario) -> Run {
-    let mut d = Driver::new(scenario.cameras());
+/// Runs the engine over `scenario`. With `appearance` the engine gets every track's look (as
+/// with the owner's appearance setting on); without it, it pairs on time, direction and class.
+pub fn run(scenario: &Scenario, appearance: bool) -> Run {
+    let mut d = Driver::new(scenario.cameras(), appearance);
     let tail = (TAIL_S * scenario.fps).ceil() as usize;
     for f in 0..scenario.frames() + tail {
         let dets = if f < scenario.frames() {
@@ -127,14 +134,15 @@ struct Driver {
     engine: StoryEngine,
     base: Instant,
     run: Run,
+    appearance: bool,
     track_ix: HashMap<TrackId, usize>,
     story_ix: HashMap<StoryId, usize>,
 }
 
 impl Driver {
-    fn new(cameras: usize) -> Self {
+    fn new(cameras: usize, appearance: bool) -> Self {
         let mut engine = StoryEngine::new();
-        engine.appearance_mut().enabled = false;
+        engine.appearance_mut().enabled = appearance;
         Self {
             keys: (0..cameras)
                 .map(|c| ViewKey {
@@ -146,6 +154,7 @@ impl Driver {
             engine,
             base: Instant::now(),
             run: Run::default(),
+            appearance,
             track_ix: HashMap::new(),
             story_ix: HashMap::new(),
         }
@@ -180,6 +189,8 @@ impl Driver {
                     started: None,
                     ended: None,
                     obs: Vec::new(),
+                    first_colour: det.colour,
+                    last_colour: det.colour,
                 });
                 self.run.tracks.len() - 1
             });
@@ -187,6 +198,7 @@ impl Driver {
             *rec.votes.entry(det.track_truth).or_insert(0) += 1;
             rec.last_t = t_s;
             rec.obs.push((t_s, foot(det)));
+            rec.last_colour = det.colour;
         }
     }
 
@@ -198,7 +210,8 @@ impl Driver {
                     return;
                 };
                 self.run.tracks[ti].started = Some(t_s);
-                let linked = self.engine.on_start(key, ev, None, now);
+                let hist = self.look(self.run.tracks[ti].first_colour);
+                let linked = self.engine.on_start(key, ev, hist, now);
                 if let Some(&si) = linked.and_then(|(sid, _)| self.story_ix.get(&sid)) {
                     self.run.links.push(Link {
                         story: si,
@@ -211,7 +224,8 @@ impl Driver {
                     return;
                 };
                 self.run.tracks[ti].ended = Some(t_s);
-                if let Some(sid) = self.engine.on_end(key, ev, None, now) {
+                let hist = self.look(self.run.tracks[ti].last_colour);
+                if let Some(sid) = self.engine.on_end(key, ev, hist, now) {
                     self.story_ix.insert(sid, self.run.stories.len());
                     self.run.stories.push(StoryRec {
                         track: ti,
@@ -223,6 +237,11 @@ impl Driver {
                 }
             }
         }
+    }
+
+    /// The histogram the engine gets for a track, when appearance is on.
+    fn look(&self, colour: [u8; 3]) -> Option<Hist> {
+        self.appearance.then(|| look(colour)).flatten()
     }
 
     fn tick(&mut self, t_s: f32, now: Instant) {
@@ -254,6 +273,21 @@ fn det_of(d: &SynthDetection) -> Det {
         class: Class::Person,
         score: 0.9,
     }
+}
+
+/// The colour histogram of a person in `colour`, as the app takes it from a frame.
+pub fn look(colour: [u8; 3]) -> Option<Hist> {
+    let [r, g, b] = colour;
+    let px: Vec<u8> = (0..LOOK_PX * LOOK_PX)
+        .flat_map(|_| [b, g, r, 255])
+        .collect();
+    Hist::from_bgra(
+        &px,
+        LOOK_PX as u32,
+        LOOK_PX as u32,
+        LOOK_PX * 4,
+        [0.0, 0.0, 1.0, 1.0],
+    )
 }
 
 /// The foot pixel of a detection box.
