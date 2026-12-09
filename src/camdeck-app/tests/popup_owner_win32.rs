@@ -249,3 +249,32 @@ fn a_topmost_popup_is_not_placed_and_stays_topmost() {
     // SAFETY: the main window was created on this thread; the owned popup goes with it.
     let _ = unsafe { DestroyWindow(main) };
 }
+
+/// QC review 1, blocker 2: a second popup goes above the first, not between it and the owner,
+/// and a popup that is already above its owner is left where it is.
+#[test]
+fn a_second_popup_is_placed_above_the_first_and_stays_there() {
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    // Created first, so both popups start below the main window.
+    let second = make_window(&format!("camdeck-test-second-{id}"), WS_EX_APPWINDOW);
+    let first = make_window(&format!("camdeck-test-first-{id}"), WS_EX_APPWINDOW);
+    let main = make_window(&format!("camdeck-test-two-main-{id}"), WINDOW_EX_STYLE(0));
+    assert!(adopt(raw(first), raw(main)));
+    assert!(place_above_owner(raw(first), raw(main)));
+    assert!(adopt(raw(second), raw(main)));
+    assert!(place_above_owner(raw(second), raw(main)));
+    // SAFETY: reads z-order neighbours of live windows; the previous window is the one above.
+    let above = |w: HWND| unsafe { GetWindow(w, GW_HWNDPREV) }.ok();
+    assert_eq!(
+        above(main),
+        Some(first),
+        "the first popup stays on the owner"
+    );
+    assert_eq!(above(first), Some(second), "the newer popup goes on top");
+    assert!(place_above_owner(raw(second), raw(main)), "already above");
+    assert!(place_above_owner(raw(first), raw(main)), "already above");
+    assert_eq!(above(first), Some(second), "placing again reorders nothing");
+    assert_eq!(above(main), Some(first));
+    // SAFETY: the main window was created on this thread; the owned popups go with it.
+    let _ = unsafe { DestroyWindow(main) };
+}

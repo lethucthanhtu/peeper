@@ -196,13 +196,20 @@ pub fn adopt(popup: isize, main: isize) -> bool {
     owner.is_ok_and(|owner| owner == main)
 }
 
-/// Puts the owned `popup` directly above its owner `main` in the z-order, without activating it.
+/// The most windows [`place_above_owner`] walks up the z-order; real desktops have far fewer.
+#[cfg(windows)]
+const MAX_Z_WALK: usize = 4096;
+
+/// Puts the owned `popup` above its owner `main` and above the popups `main` already owns, in
+/// the z-order, without activating it.
 ///
 /// Setting the owner does not reorder windows, so a popup that was created while another window
-/// (the main window) was brought forward would stay behind its owner. Stacking it right after the
-/// owner fixes that without raising it over other applications. Does nothing for a popup that
-/// is topmost (see [`should_place_above_owner`]) or for a stale handle. Returns whether it moved
-/// the popup.
+/// (the main window) was brought forward would stay behind its owner. Stacking it on top of the
+/// owner's run of popups fixes that without raising it over other applications, and the newest
+/// popup is not hidden behind an older one. A popup that is already above its owner is left where
+/// it is: the user may have ordered the popups. Does nothing for a popup that is topmost (see
+/// [`should_place_above_owner`]) or for a stale handle. Returns whether the popup ends up above
+/// its owner.
 #[cfg(windows)]
 pub fn place_above_owner(popup: isize, main: isize) -> bool {
     if popup == 0 || main == 0 || popup == main {
@@ -218,15 +225,27 @@ pub fn place_above_owner(popup: isize, main: isize) -> bool {
     if !should_place_above_owner(ex) {
         return false;
     }
-    // `SetWindowPos` puts a window *below* its insert-after window, so the popup goes after the
-    // window directly above `main`. With none, or a topmost one, `main` is the highest
-    // non-topmost window and `HWND_TOP` lands the popup right above it.
-    // SAFETY: reads the z-order neighbour of the live window `main`.
-    let above_main = unsafe { GetWindow(main, GW_HWNDPREV) }.ok();
-    if above_main == Some(popup) {
-        return true;
+    // SAFETY: reads the z-order neighbour of a live window; a stale one ends the walk.
+    let above = |w: HWND| unsafe { GetWindow(w, GW_HWNDPREV) }.ok();
+    // SAFETY: reads the owner of a live window.
+    let owned = |w: HWND| unsafe { GetWindow(w, GW_OWNER) }.ok() == Some(main);
+    // Walk up from `main`: `top` ends as the highest of the popups stacked right on it.
+    let (mut top, mut run, mut next) = (main, true, above(main));
+    for _ in 0..MAX_Z_WALK {
+        let Some(w) = next else { break };
+        if w == popup {
+            return true;
+        }
+        run = run && owned(w);
+        if run {
+            top = w;
+        }
+        next = above(w);
     }
-    let after = above_main
+    // `SetWindowPos` puts a window *below* its insert-after window, so the popup goes after the
+    // window directly above `top`. With none, or a topmost one, `top` is the highest
+    // non-topmost window and `HWND_TOP` lands the popup right above it.
+    let after = above(top)
         // SAFETY: reads the extended style of a live window.
         .filter(|&w| should_place_above_owner(unsafe { GetWindowLongPtrW(w, GWL_EXSTYLE) } as u32))
         .unwrap_or(HWND_TOP);

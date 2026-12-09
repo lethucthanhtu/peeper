@@ -45,9 +45,10 @@ onto another monitor.
     - The focus goes back to the main window (`reactivate_owner` and the root `Focus` command)
       only when the **last** popup closed. Settings -> Manage closes Settings and opens Bridges in
       one frame; a popup is still open, so the main window is not raised over it.
-    - The first time a popup window is found and owned, it is stacked directly above the main
-      window (`SetWindowPos` after the window just above the owner, or `HWND_TOP`; no
-      activation, no move). Setting the owner alone
+    - The first time a popup window is found and owned, it is stacked above the main window and
+      the popups it already has (`SetWindowPos` after the window just above the highest of them,
+      or `HWND_TOP`; no activation, no move), so a new popup never opens behind an older one. A
+      popup that is already above the main window keeps its place. Setting the owner alone
       does not reorder windows. A topmost popup (keep-on-top) is left alone, and a popup that is
       only re-verified keeps its place.
     - The decision (`focus_handoff`) is pure; the window calls sit behind the `PopupOs` trait in

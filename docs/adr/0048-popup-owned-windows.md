@@ -145,11 +145,14 @@ Decision, at the shared popup layer so every popup behaves the same:
 - **The handoff only happens when no popup is left.** `focus_handoff(closed, hiding, popups_left)` in
   `popup_os.rs` is a pure function; a popup that is still open, or opened in the same frame, keeps
   the focus. Closing the last popup (Q-20) and the tray-hide exception are unchanged.
-- **First adoption stacks the popup directly above its owner**
-  (`popup_owner::place_above_owner`: `SetWindowPos` after the window directly above the main
-  window, or `HWND_TOP` when there is none or it is topmost, with
+- **First adoption stacks the popup above its owner and the owner's other popups**
+  (`popup_owner::place_above_owner`: walk up from the main window over the run of popups it
+  already owns, then `SetWindowPos` after the window directly above the highest of them, or
+  `HWND_TOP` when there is none or it is topmost, with
   `SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE`; inserting after the main window itself would put
-  the popup below it). It does not raise over other applications and gives
+  the popup below it). A newer popup is so never hidden behind an older one. A popup that is
+  already anywhere above its owner is not moved, so the order the user gave the popups stays.
+  It does not raise over other applications and gives
   no extra Alt+Tab or taskbar entry. A topmost popup (keep-on-top) is skipped, because inserting it
   after a non-topmost window would drop its topmost state. A popup that is only re-verified (title
   bar change) keeps its place.
