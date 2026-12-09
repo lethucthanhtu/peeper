@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use camdeck_bridge::host::LoginStep;
+use camdeck_bridge::host::{LoginField, LoginStep};
 use camdeck_config::model::{AccountMeta, BridgeConfig, Config, Layout};
 use camdeck_config::paths::DataDir;
 use camdeck_core::secret::{InMemorySecretStore, SecretStore};
@@ -61,6 +61,8 @@ pub(super) struct Hs {
     cloud: CloudSnapshot,
     /// Every message the body returned, in order.
     msgs: Vec<Msg>,
+    /// Every URL the body asked the browser to open.
+    opened: Vec<String>,
     env: Env,
 }
 
@@ -104,6 +106,7 @@ pub(super) fn open(
         },
         cloud: CloudSnapshot::default(),
         msgs: Vec::new(),
+        opened: Vec::new(),
         env,
     };
     let mut h = Harness::builder()
@@ -118,6 +121,16 @@ pub(super) fn open(
                 let dialogs = hs.env.dialogs();
                 let msgs = show_body(ui, &hs.state, &dialogs, &hs.cloud, &mut hs.mem);
                 hs.msgs.extend(msgs);
+                let urls = ui.ctx().output(|o| {
+                    o.commands
+                        .iter()
+                        .filter_map(|c| match c {
+                            egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                });
+                hs.opened.extend(urls);
             },
             hs,
         );
@@ -187,4 +200,124 @@ fn confirming_the_sign_out_question_sends_the_sign_out() {
         "{sent:?}"
     );
     assert!(!has_button(&h, YES), "the question closes after the answer");
+}
+
+/// Puts a sign-in step with a text and a secret field on the "ezviz" card.
+fn start_sign_in(h: &mut Harness<'static, Hs>) {
+    let field = |name: &str, label: &str, kind| LoginField {
+        name: name.into(),
+        label: label.into(),
+        kind,
+        image: None,
+    };
+    lock(&h.state().env.login_steps).insert(
+        "ezviz".into(),
+        LoginStep::UserInput {
+            login_id: "login-1".into(),
+            fields: vec![
+                field("username", "Phone or email", FieldKind::Text),
+                field("password", "Password", FieldKind::Secret),
+            ],
+            error: None,
+        },
+    );
+    h.run();
+}
+
+/// Adds `d` to the cloud list and tells the name book its vendor name, as the app does.
+fn list_cloud_device(h: &mut Harness<'static, Hs>, d: CloudDeviceView) {
+    let hs = h.state_mut();
+    hs.state.names.insert(
+        d.id.clone(),
+        crate::names::VendorInfo {
+            name: Some(d.name.clone()),
+            model: d.model.clone(),
+            serial: d.serial.clone(),
+        },
+    );
+    hs.cloud.devices.push(d);
+}
+
+fn cloud_device() -> CloudDeviceView {
+    CloudDeviceView {
+        bridge_id: "ezviz".into(),
+        id: DeviceId::from("bridge:ezviz:cloud-one"),
+        name: "Garage".into(),
+        model: Some("C6N".into()),
+        serial: None,
+        online: true,
+        ptz: false,
+    }
+}
+
+#[test]
+fn every_sign_in_field_is_named_for_a_screen_reader() {
+    let mut h = open(1, &[], None);
+    start_sign_in(&mut h);
+    for label in ["Phone or email", "Password"] {
+        let named = h
+            .query_all_by_role_and_label(Role::TextInput, label)
+            .count()
+            + h.query_all_by_role_and_label(Role::PasswordInput, label)
+                .count();
+        assert_eq!(named, 1, "the field labelled {label:?} has that name");
+    }
+}
+
+#[test]
+fn submit_is_the_last_thing_on_the_card() {
+    let mut h = open(1, &[], None);
+    list_cloud_device(&mut h, cloud_device());
+    start_sign_in(&mut h);
+    let submit = h
+        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::Submit))
+        .rect();
+    let camera = h.get_by_label("Garage").rect();
+    assert!(
+        submit.top() > camera.bottom(),
+        "Submit ({submit:?}) sits below the cloud cameras ({camera:?})"
+    );
+}
+
+#[test]
+fn a_disabled_bridge_shows_where_its_log_is() {
+    let h = open(1, &[], Some(BridgeState::Disabled));
+    assert!(
+        h.query_all_by_label_contains("bridge-ezviz.log").count() > 0,
+        "the log file is named on screen, not only in a tooltip"
+    );
+}
+
+#[test]
+fn the_empty_state_offers_to_install_a_bridge() {
+    let mut h = open(0, &[], None);
+    assert!(h.query_by_label(i18n::t(i18n::Key::BridgesNone)).is_some());
+    assert!(h.state().opened.is_empty());
+    click_button(&mut h, i18n::t(i18n::Key::BridgesInstall));
+    assert_eq!(
+        h.state().opened,
+        vec![crate::links::ProjectLink::Documentation.url().to_owned()],
+        "the button opens the documentation"
+    );
+}
+
+#[test]
+fn a_camera_linked_to_a_lan_twin_says_what_that_means() {
+    let mut h = open(1, &[], None);
+    let linked = CloudDeviceView {
+        serial: Some("SERIAL1234".into()),
+        ..cloud_device()
+    };
+    list_cloud_device(&mut h, linked);
+    h.state_mut().cloud.lan.push(LanCamera {
+        id: DeviceId::from("lan-one"),
+        name: "Porch".into(),
+        serial: Some("SERIAL1234".into()),
+    });
+    h.run();
+    assert!(
+        h.query_by_label(i18n::cloud_matches_lan_tooltip())
+            .is_some(),
+        "the explanation is on screen, not only in a tooltip"
+    );
 }

@@ -108,6 +108,19 @@ pub fn show_body(
         theme::focus_if(ui, &refresh, std::mem::take(&mut mem.focus_first));
         ui.add_space(space::SM);
         muted(ui, i18n::t(i18n::Key::BridgesNone));
+        ui.add_space(space::SM);
+        if theme::icon_text_button(
+            ui,
+            ButtonKind::Primary,
+            Some(Icon::Plus),
+            i18n::t(i18n::Key::BridgesInstall),
+            true,
+            true,
+        )
+        .clicked()
+        {
+            crate::links::open_project_link(ui.ctx(), crate::links::ProjectLink::Documentation);
+        }
     }
     for row in &rows {
         ui.add_space(space::MD);
@@ -182,8 +195,8 @@ pub(super) fn bridge_row(
             split_row(
                 ui,
                 |ui| {
-                    muted(ui, i18n::t(i18n::Key::BridgeDisabledHint))
-                        .on_hover_text(i18n::bridge_log_tooltip(&path));
+                    muted(ui, i18n::t(i18n::Key::BridgeDisabledHint));
+                    muted(ui, &i18n::bridge_log_tooltip(&path));
                 },
                 |ui| {
                     if theme::icon_text_button(
@@ -234,6 +247,9 @@ pub(super) fn bridge_row(
             }
         }
 
+        cloud_devices(ui, state, cloud, &row.id, &mut msgs);
+
+        // Last, so the form's Submit is the bottom of the card, below everything it refers to.
         if row.login.has_accounts() {
             theme::settings_divider(ui);
             ui.add_space(space::SM);
@@ -265,8 +281,6 @@ pub(super) fn bridge_row(
                 &mut msgs,
             );
         }
-
-        cloud_devices(ui, state, cloud, &row.id, &mut msgs);
         ui.add_space(space::SM);
     });
     msgs
@@ -299,6 +313,8 @@ pub(super) fn cloud_devices(
         }
         ui.push_id(i, |ui| {
             ui.add_space(space::XS);
+            let in_grid = state.camera(&d.id).is_some();
+            let row_state = cloud_row_state(d.serial.as_deref(), in_grid, &cloud.lan);
             split_row(
                 ui,
                 |ui| {
@@ -326,44 +342,41 @@ pub(super) fn cloud_devices(
                                     .font(theme::font(theme::text::CAPTION))
                                     .color(p.text_muted),
                             );
+                            if matches!(row_state, CloudRowState::MatchesLan(_)) {
+                                muted(ui, i18n::cloud_matches_lan_tooltip());
+                            }
                         });
                     });
                 },
-                |ui| {
-                    let in_grid = state.camera(&d.id).is_some();
-                    match cloud_row_state(d.serial.as_deref(), in_grid, &cloud.lan) {
-                        CloudRowState::Addable => {
-                            if theme::icon_text_button(
-                                ui,
-                                ButtonKind::Secondary,
-                                Some(Icon::Plus),
-                                i18n::cloud_add(),
-                                true,
-                                true,
-                            )
-                            .on_hover_text(i18n::cloud_add_tooltip())
-                            .clicked()
-                            {
-                                msgs.push(Msg::AddCamera(cloud_camera(d)));
-                            }
+                |ui| match &row_state {
+                    CloudRowState::Addable => {
+                        if theme::icon_text_button(
+                            ui,
+                            ButtonKind::Secondary,
+                            Some(Icon::Plus),
+                            i18n::cloud_add(),
+                            true,
+                            true,
+                        )
+                        .on_hover_text(i18n::cloud_add_tooltip())
+                        .clicked()
+                        {
+                            msgs.push(Msg::AddCamera(cloud_camera(d)));
                         }
-                        CloudRowState::InGrid => {
-                            ui.label(
-                                RichText::new(i18n::cloud_in_grid())
-                                    .font(theme::font(theme::text::CAPTION))
-                                    .color(p.text_muted),
-                            );
-                        }
-                        CloudRowState::MatchesLan(lan_id) => {
-                            ui.label(
-                                RichText::new(i18n::cloud_matches_lan(
-                                    &state.display_name(&lan_id),
-                                ))
+                    }
+                    CloudRowState::InGrid => {
+                        ui.label(
+                            RichText::new(i18n::cloud_in_grid())
                                 .font(theme::font(theme::text::CAPTION))
                                 .color(p.text_muted),
-                            )
-                            .on_hover_text(i18n::cloud_matches_lan_tooltip());
-                        }
+                        );
+                    }
+                    CloudRowState::MatchesLan(lan_id) => {
+                        ui.label(
+                            RichText::new(i18n::cloud_matches_lan(&state.display_name(lan_id)))
+                                .font(theme::font(theme::text::CAPTION))
+                                .color(p.text_muted),
+                        );
                     }
                 },
             );

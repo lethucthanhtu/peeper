@@ -172,13 +172,15 @@ pub(super) fn login_form(
                     });
                     ui.end_row();
                 }
-                ui.label(
+                let name = ui.label(
                     RichText::new(&f.label)
                         .font(theme::font(theme::text::BODY_SM))
                         .color(theme::palette().text_muted),
                 );
                 let buf = bufs.entry(f.name.clone()).or_default();
-                let edit = ui.add(egui::TextEdit::singleline(buf).password(f.secret));
+                let edit = ui
+                    .add(egui::TextEdit::singleline(buf).password(f.secret))
+                    .labelled_by(name.id);
                 if i == 0 {
                     theme::focus_if(ui, &edit, should_focus_login);
                 }
