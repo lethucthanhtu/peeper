@@ -7,7 +7,7 @@ pub fn lookup(key: Key) -> &'static str {
         // Tile status & hints
         Key::TileHintEncryptionKey => "Missing or wrong verification code",
         Key::TileHintImageEncryption => {
-            "Video is encrypted — enter verification code or check RTSP settings"
+            "Video is encrypted — enter the verification code or check the camera's LAN video (RTSP) settings"
         }
         Key::TileHintFfmpegMissing => "FFmpeg missing",
         Key::TileHintEnterPassword => "Re-enter password / verification code",
@@ -29,7 +29,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileReasonKicked => "Opened elsewhere",
         Key::TileCantConnect => "Can't connect. Try again.",
         Key::ImageEncryptionDetail => {
-            "Check the camera verification code or LAN RTSP encryption settings, then retry."
+            "Check the camera verification code or its LAN video (RTSP) encryption settings, then retry."
         }
         Key::EncryptionKeyDetail => {
             "Image encryption is on. Enter the verification code on the camera label."
@@ -714,7 +714,7 @@ pub fn lookup(key: Key) -> &'static str {
             "Auto uses the GPU when it can, otherwise the CPU. GPU always tries the GPU. CPU never uses it."
         }
         Key::SettingsDecodeGpu => "GPU",
-        Key::SettingsDecodeAdapter => "Decoding GPU",
+        Key::SettingsDecodeAdapter => "Graphics card for video",
         Key::SettingsDecodeAdapterDefault => "System default",
         Key::SettingsDecodeAdapterMissing => "Chosen GPU not found, using {name}",
         Key::DecodeNowGpuAll => "Now: GPU ({adapter}) on all {n} cameras",
@@ -729,8 +729,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DecodeReasonNoHardwareGpu => "no hardware GPU found",
         Key::DecodeReasonSoftwareAdapter => "the graphics adapter is software only",
         Key::DecodeReasonUnsupported => "{what} not supported by this GPU",
-        Key::DecodeReasonOpenFailed => "the GPU decoder could not start",
-        Key::DecodeReasonNoFirstFrame => "the GPU decoder showed no picture",
+        Key::DecodeReasonOpenFailed => "the GPU could not start playing video",
+        Key::DecodeReasonNoFirstFrame => "the GPU showed no picture",
         Key::DecodeReasonDeviceLost => "the GPU stopped responding",
         Key::SettingsSharperZoom => "Sharper zoom",
         Key::SettingsSharperZoomAuto => "Auto",
@@ -829,17 +829,17 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamPasswordOptional => "Optional",
         Key::AddCamAdvanced => "Advanced",
         Key::AddCamUsername => "Username",
-        Key::AddCamRtspPort => "RTSP port",
-        Key::AddCamOnvifPort => "ONVIF port",
+        Key::AddCamRtspPort => "Video port (RTSP)",
+        Key::AddCamOnvifPort => "Control port (ONVIF)",
         Key::AddCamMainPath => "Main path",
         Key::AddCamSubPath => "Sub path",
         Key::AddCamPresetHintEzviz => {
-            "Enable RTSP in the EZVIZ app (LAN). Password is the 6-character code on the camera label."
+            "Turn on LAN video streaming (RTSP) in the EZVIZ app. Password is the 6-character code on the camera label."
         }
         Key::AddCamPresetHintImou => {
             "Password is the Safety Code on the camera label, or your custom device password."
         }
-        Key::AddCamPresetHintGeneric => "Enter the RTSP path from your camera manual.",
+        Key::AddCamPresetHintGeneric => "Enter the video path (RTSP) from your camera manual.",
         Key::AddCamTest => "Test",
         Key::AddCamTesting => "Testing connection…",
         Key::AddCamTestOk => "Connected. {summary}",
@@ -1165,7 +1165,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SideLinkDisabled => "Disabled after repeated errors",
         Key::SideLinkNotInstalled => "Not installed",
         Key::SideLinkIdle => "Not playing",
-        Key::SideLanName => "LAN / ONVIF",
+        Key::SideLanName => "Home network (LAN)",
         Key::SideBridgeCameras => "{n} cameras",
         Key::SideBridgeCamerasOne => "1 camera",
         Key::SideBridgeReconnect => "Reconnect",
@@ -1278,13 +1278,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamStepConnect => "Connect",
         Key::AddCamStepFinish => "Finish",
         Key::AddCamStepOf => "Step {step} of 3",
-        Key::AddCamLead => {
-            "Choose how to add a camera. Peeper needs no account and sends nothing outside your home network."
-        }
+        Key::AddCamLead => "LAN cameras need no account. Vendor bridges use the vendor's cloud.",
         Key::AddCamMethodScan => "Scan my network",
         Key::AddCamMethodScanDesc => "Finds cameras on the same Wi-Fi.",
         Key::AddCamMethodManual => "Enter manually",
-        Key::AddCamMethodManualDesc => "Type the IP address or RTSP URL.",
+        Key::AddCamMethodManualDesc => "Type the camera's IP address or video link (RTSP).",
         Key::AddCamMethodBridge => "Through a vendor bridge",
         Key::AddCamMethodBridgeDesc => "EZVIZ, Imou and cloud-only cameras.",
         Key::AddCamMethodImport => "Import from EZVIZ Studio",
@@ -1417,11 +1415,11 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncForgetData => "Also forget sync data on this device",
         Key::SyncForgetDataHint => {
-            "Removes this PC's sync keys. To connect it again you need approval from another device or your recovery code."
+            "Disconnects this PC from sync and removes its sync keys. To connect it again you need approval from another device or your recovery code."
         }
         Key::SyncForgetLocal => "Forget sync data on this device",
         Key::SyncForgetLocalAsk => {
-            "Forget this PC's sync keys and device id? Your cameras and settings stay. Nothing is sent."
+            "Disconnect this PC from sync? Its sync keys and device id are removed. Your cameras and settings stay. Nothing is sent."
         }
         Key::SyncForgetLocalButton => "Forget",
         Key::SyncSignInGoogle => "Sign in with Google",
@@ -1584,12 +1582,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamTestFailedHint => "You can still add the camera and fix the details later.",
         Key::AddCamBrandEzviz => "EZVIZ",
         Key::AddCamBrandImou => "Imou / Dahua",
-        Key::AddCamBrandGeneric => "Other (custom RTSP path)",
+        Key::AddCamBrandGeneric => "Other, with your own video path (RTSP)",
         Key::AddCamScanTipsHeading => "If your camera does not appear:",
         Key::AddCamScanTipNetwork => "Your PC and the camera must be on the same Wi-Fi or network.",
         Key::AddCamScanTipPower => "Check that the camera is powered on and has finished starting.",
         Key::AddCamScanTipOnvif => {
-            "Some cameras do not answer scans. Turn on ONVIF or LAN access in the camera app, or add the camera by its IP address."
+            "Some cameras do not answer scans. Turn on LAN access (ONVIF) in the camera app, or add the camera by its IP address."
         }
         Key::AddCamScanTipVpn => {
             "A VPN or firewall on this PC can block the scan. Pause it and scan again."

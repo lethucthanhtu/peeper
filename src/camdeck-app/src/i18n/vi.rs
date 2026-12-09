@@ -7,7 +7,7 @@ pub fn lookup(key: Key) -> &'static str {
         // Tile status & hints
         Key::TileHintEncryptionKey => "Sai hoặc thiếu mã xác minh camera",
         Key::TileHintImageEncryption => {
-            "Video bị mã hóa — cần mã xác minh hoặc kiểm tra cài đặt RTSP"
+            "Video bị mã hóa — cần mã xác minh hoặc kiểm tra cài đặt video LAN (RTSP) của camera"
         }
         Key::TileHintFfmpegMissing => "Thiếu FFmpeg",
         Key::TileHintEnterPassword => "Nhập lại mật khẩu / mã xác minh",
@@ -29,7 +29,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileReasonKicked => "Đang mở ở nơi khác",
         Key::TileCantConnect => "Không kết nối được. Hãy thử lại.",
         Key::ImageEncryptionDetail => {
-            "Kiểm tra mã xác minh camera hoặc cài đặt Mã hóa hình ảnh cho RTSP LAN rồi thử lại."
+            "Kiểm tra mã xác minh camera hoặc cài đặt Mã hóa hình ảnh của video LAN (RTSP) rồi thử lại."
         }
         Key::EncryptionKeyDetail => {
             "Camera đang bật Mã hóa hình ảnh. Nhập mã xác minh in trên nhãn camera để giải mã."
@@ -708,7 +708,7 @@ pub fn lookup(key: Key) -> &'static str {
             "Tự động dùng GPU nếu được, không thì dùng CPU. GPU luôn thử dùng GPU. CPU không dùng GPU."
         }
         Key::SettingsDecodeGpu => "GPU",
-        Key::SettingsDecodeAdapter => "GPU giải mã",
+        Key::SettingsDecodeAdapter => "Card đồ họa xử lý video",
         Key::SettingsDecodeAdapterDefault => "Mặc định của hệ thống",
         Key::SettingsDecodeAdapterMissing => "Không tìm thấy GPU đã chọn, đang dùng {name}",
         Key::DecodeNowGpuAll => "Hiện tại: GPU ({adapter}) cho cả {n} camera",
@@ -723,8 +723,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DecodeReasonNoHardwareGpu => "không tìm thấy GPU phần cứng",
         Key::DecodeReasonSoftwareAdapter => "card đồ họa chỉ chạy bằng phần mềm",
         Key::DecodeReasonUnsupported => "GPU này không hỗ trợ {what}",
-        Key::DecodeReasonOpenFailed => "bộ giải mã GPU không khởi động được",
-        Key::DecodeReasonNoFirstFrame => "bộ giải mã GPU không ra hình",
+        Key::DecodeReasonOpenFailed => "GPU không bắt đầu phát được video",
+        Key::DecodeReasonNoFirstFrame => "GPU không ra hình",
         Key::DecodeReasonDeviceLost => "GPU ngừng phản hồi",
         Key::SettingsSharperZoom => "Phóng to sắc nét",
         Key::SettingsSharperZoomAuto => "Tự động",
@@ -821,17 +821,19 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamPasswordOptional => "Không bắt buộc",
         Key::AddCamAdvanced => "Nâng cao",
         Key::AddCamUsername => "Tài khoản",
-        Key::AddCamRtspPort => "Cổng RTSP",
-        Key::AddCamOnvifPort => "Cổng ONVIF",
+        Key::AddCamRtspPort => "Cổng video (RTSP)",
+        Key::AddCamOnvifPort => "Cổng điều khiển (ONVIF)",
         Key::AddCamMainPath => "Luồng chính",
         Key::AddCamSubPath => "Luồng phụ",
         Key::AddCamPresetHintEzviz => {
-            "Bật RTSP trong ứng dụng EZVIZ (Mạng LAN). Mật khẩu là mã xác minh 6 ký tự trên nhãn camera."
+            "Bật phát video qua mạng LAN (RTSP) trong ứng dụng EZVIZ. Mật khẩu là mã xác minh 6 ký tự trên nhãn camera."
         }
         Key::AddCamPresetHintImou => {
             "Mật khẩu là mã an toàn (Safety Code) trên nhãn camera hoặc mật khẩu bạn đã đặt."
         }
-        Key::AddCamPresetHintGeneric => "Nhập đường dẫn RTSP theo tài liệu của hãng camera.",
+        Key::AddCamPresetHintGeneric => {
+            "Nhập đường dẫn video (RTSP) theo tài liệu của hãng camera."
+        }
         Key::AddCamTest => "Thử",
         Key::AddCamTesting => "Đang thử kết nối…",
         Key::AddCamTestOk => "Kết nối được. {summary}",
@@ -1150,7 +1152,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SideLinkDisabled => "Đã tắt do lỗi liên tiếp",
         Key::SideLinkNotInstalled => "Chưa cài đặt",
         Key::SideLinkIdle => "Không phát",
-        Key::SideLanName => "LAN / ONVIF",
+        Key::SideLanName => "Mạng nhà (LAN)",
         Key::SideBridgeCameras => "{n} camera",
         Key::SideBridgeCamerasOne => "1 camera",
         Key::SideBridgeReconnect => "Kết nối lại",
@@ -1261,12 +1263,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamStepFinish => "Hoàn tất",
         Key::AddCamStepOf => "Bước {step} trên 3",
         Key::AddCamLead => {
-            "Chọn cách thêm camera. Peeper không cần tài khoản và không gửi gì ra ngoài mạng nhà bạn."
+            "Camera LAN không cần tài khoản. Cầu nối của hãng dùng đám mây của hãng."
         }
         Key::AddCamMethodScan => "Tìm trong mạng nhà",
         Key::AddCamMethodScanDesc => "Tự tìm camera đang bật trong cùng Wi-Fi.",
         Key::AddCamMethodManual => "Nhập thủ công",
-        Key::AddCamMethodManualDesc => "Điền địa chỉ IP hoặc đường dẫn RTSP.",
+        Key::AddCamMethodManualDesc => "Điền địa chỉ IP của camera hoặc đường dẫn video (RTSP).",
         Key::AddCamMethodBridge => "Qua cầu nối hãng",
         Key::AddCamMethodBridgeDesc => "EZVIZ, Imou và các camera chỉ dùng đám mây.",
         Key::AddCamMethodImport => "Nhập từ EZVIZ Studio",
@@ -1401,11 +1403,11 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SyncForgetData => "Đồng thời xóa dữ liệu đồng bộ trên thiết bị này",
         Key::SyncForgetDataHint => {
-            "Xóa khoá đồng bộ của máy này. Để kết nối lại, bạn cần thiết bị khác duyệt hoặc mã khôi phục."
+            "Ngắt đồng bộ trên máy này và xóa khóa đồng bộ của máy. Để kết nối lại, bạn cần thiết bị khác duyệt hoặc mã khôi phục."
         }
         Key::SyncForgetLocal => "Xóa dữ liệu đồng bộ trên thiết bị này",
         Key::SyncForgetLocalAsk => {
-            "Xóa khoá đồng bộ và mã thiết bị của máy này? Camera và cài đặt vẫn giữ nguyên. Không gửi gì đi."
+            "Ngắt đồng bộ trên máy này? Khóa đồng bộ và mã thiết bị của máy sẽ bị xóa. Camera và cài đặt vẫn giữ nguyên. Không gửi gì đi."
         }
         Key::SyncForgetLocalButton => "Xóa",
         Key::SyncSignInGoogle => "Đăng nhập bằng Google",
@@ -1564,12 +1566,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamTestFailedHint => "Bạn vẫn có thể thêm camera và sửa thông tin sau.",
         Key::AddCamBrandEzviz => "EZVIZ",
         Key::AddCamBrandImou => "Imou / Dahua",
-        Key::AddCamBrandGeneric => "Hãng khác (đường dẫn RTSP tự nhập)",
+        Key::AddCamBrandGeneric => "Hãng khác, tự nhập đường dẫn video (RTSP)",
         Key::AddCamScanTipsHeading => "Nếu không thấy camera:",
         Key::AddCamScanTipNetwork => "Máy tính và camera phải dùng cùng Wi-Fi hoặc cùng mạng.",
         Key::AddCamScanTipPower => "Kiểm tra camera đã cấp nguồn và khởi động xong.",
         Key::AddCamScanTipOnvif => {
-            "Một số camera không trả lời khi quét. Bật ONVIF hoặc truy cập LAN trong ứng dụng của camera, hoặc thêm camera bằng địa chỉ IP."
+            "Một số camera không trả lời khi quét. Bật truy cập LAN (ONVIF) trong ứng dụng của camera, hoặc thêm camera bằng địa chỉ IP."
         }
         Key::AddCamScanTipVpn => {
             "VPN hoặc tường lửa trên máy này có thể chặn việc quét. Tạm tắt rồi quét lại."
