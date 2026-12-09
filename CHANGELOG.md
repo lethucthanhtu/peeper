@@ -13,6 +13,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Copying the MCP token now excludes it from Windows clipboard history and cloud sync; Peeper clears it after 30 seconds only if it is still on the clipboard (also when you quit Peeper first, and with one retry), and fails closed if protected clipboard access is unavailable. The Settings hint says the 30 seconds.
 
+## [0.5.29] - 2026-12-09
+
+### Changed
+
+- **Sign-in page in the browser.** After Google sign-in, the page you land on now looks like
+  Peeper, follows your light or dark theme, and speaks Vietnamese or English like the app.
+  When sign-in does not finish, it says why in plain words and what to do next. The page loads
+  nothing from the internet and shows nothing from the address.
+
+### Fixed
+
+- **Windows opened from another window no longer hide behind Peeper.** **Settings > Accounts & bridges > Manage** opened the bridges manager behind the main window. It now opens in front of it, and closing it still brings the main window back. A window opened while another one is open now also opens in front of that one.
+- **Detection area follows a preset move sooner.** After a camera reaches a preset, local detection uses that preset's area on the next frame instead of waiting 2 more seconds. A move made in the EZVIZ app is picked up within one position check (about 6 s). A scheduled move now waits until the camera is really there, and a quick series of moves keeps the last one. A move right after the camera reached a preset is picked up at once. With **Also set the camera's own area** on, the camera gets the preset's area as soon as it is seen on the preset, instead of after a wait of up to 30 s; only the same area is not sent again within 30 s, and a write the camera rejects is tried again a few times (ADR-0027).
+
 ## [0.5.28] - 2026-12-09
 
 ### Added
