@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Shortcut sheet.** Press `?` to see every keyboard shortcut in one sheet (action **Show shortcuts**).
+- **Single-key shortcuts switch** (Settings > Shortcuts, on by default). Shortcuts made of one letter never fire while a text field has the focus; turn the switch off to stop them everywhere.
+- **Reduce motion.** Peeper follows the Windows **Show animations** setting, or `reduce_motion = true` under `[ui]` in `config.toml`: fades and the tile spinner stop and the waiting bar stands still.
+- **Undo after removing a tile.** **Remove from grid** shows a **Camera removed** notice with **Undo** for 10 seconds. Notices with an action (Undo, Retry) now have a button for it and a close button.
+- **Empty grid help.** An empty tile opens **Assign camera** on click (double-click no longer goes fullscreen). With no cameras yet, the grid shows **Add camera** and three tips.
+- **Camera list.** A **Clear search** (x) button and `Esc` clear the search. Right-click or `Shift+F10` on a LAN camera offers **Rename**, **Edit camera…** and **Remove camera…**. A camera on no page says **Not in grid** in words, also to screen readers.
+- **Fullscreen corner buttons.** **Exit full screen** and, for a PTZ camera, **PTZ controls** stay in the top-right corner for 5 seconds after any input.
+- **Tray menu.** The tray now shows a status line, **Alerts: On/Off**, **Snapshot all** and **Open Settings**.
+- **FFmpeg help.** A tile that cannot find FFmpeg shows **How to fix**.
+
+### Changed
+- The header **Defence** button is now **Alerts: On** / **Alerts: Off** at the foot of the camera list; its tooltip names the camera and mode it acts on.
+- **Small windows.** Below 900 points wide the camera list folds away once; the header summary, then **Eco** and **Refresh**, then **Fullscreen** move into a **More actions** menu as room runs out. Narrow tiles move their last hover buttons into **More actions** too.
+- **Keyboard and screen readers in the grid.** `Tab` reaches the grid and the arrow keys, `Home` and `End` move between tiles; each tile reads as "camera name, state".
+- Buttons have a hit area of at least 32 points; icons keep their size.
+- The tile resolution chip comes from the stream the tile plays, and a waiting tile shows a spinner.
+
 ## [0.5.31] - 2026-12-09
 
 ### Added

@@ -476,6 +476,22 @@ The main window shows your cameras as tiles.
   or card (or press `Shift+F10`) for **Move to area** (pick any area, or **Remove from area**).
   When you have not created any areas yet, the older **Set group…** menu and per-camera groups keep
   working as before. Point at a camera to see whether it is a LAN or cloud camera.
+- **Search.** While the search box holds text, a **Clear search** (x) button sits at its right;
+  `Esc` in the box clears it too.
+- **Camera row menu.** For a camera you added by hand (LAN), the right-click or `Shift+F10` menu
+  also has **Rename**, **Edit camera…** and **Remove camera…**. Rename asks for the new name in a
+  small strip under the search box; Remove asks you to confirm there first. Cloud cameras keep
+  their names from the cloud account.
+- **Not in grid.** A camera that is on no page of the grid has a grey name and the words
+  **Not in grid** on its row, which screen readers read as well.
+- **Alerts.** The **Alerts: On** / **Alerts: Off** button at the foot of the list switches the
+  defence mode of the first camera that has one (Off, Home, Away, Sleep). Point at it to see which
+  camera and mode it acts on.
+- **Narrow windows.** Below 900 points wide, the camera list folds away once so the grid keeps
+  the room; the **Cameras** button still opens it, and widening the window brings it back if it
+  was open. In a narrow window the header summary hides first, then **Eco** and **Refresh** move
+  into a **More actions** (…) menu, and last **Fullscreen**. The page buttons and the layout switch
+  always stay.
 - **Header buttons.** Right of the layout switch are three buttons:
   - the **Eco** leaf turns [Eco mode](#eco-mode) on or off (outlined when off, filled when on;
     `Ctrl+E` does the same);
@@ -490,8 +506,18 @@ The main window shows your cameras as tiles.
   playback and preset schedule buttons (those the camera supports) and a filmstrip of the
   page's other cameras. Click a thumbnail to switch camera. The thumbnails show each camera's
   last picture, not live video. The bars hide after 3 seconds without mouse movement or a key
-  press and come back when you move the mouse.
-- **Remove a camera from a tile:** **Remove from grid**.
+  press and come back when you move the mouse. Two buttons in the top-right corner, **Exit full
+  screen** and, for a camera that can pan and tilt, **PTZ controls**, stay for 5 seconds after
+  any input, longer than the bars, so the way out is always easy to find.
+- **Remove a camera from a tile:** **Remove from grid**. A **Camera removed** notice with an
+  **Undo** button shows for 10 seconds; **Undo** puts the camera back on the same tile.
+- **Empty tiles.** Click an empty tile to open **Assign camera** and pick a camera from the
+  menu. Double-clicking an empty tile does nothing (it does not go fullscreen). With no cameras
+  yet, the grid shows a short card with **Add camera** and three tips below it.
+- **Keyboard.** `Tab` reaches the grid; the arrow keys, `Home` and `End` then move between
+  tiles. Screen readers hear each tile as "camera name, state", and an empty tile by its number.
+- **Narrow tiles.** When a tile is too narrow for all its hover buttons, the last ones move into
+  a **More actions** menu.
 - **Window.** Peeper has its own title bar. Turn on **Use system title bar** in Settings to
   get the standard Windows one. Dialogs and the Notification Centre open in their own windows,
   owned by Peeper. Alt+Tab shows a single Peeper entry, and you can Alt+Tab away from any popup
@@ -552,13 +578,18 @@ A tile shows its state in the middle of the picture:
 | **Paused** | The tile is paused. |
 | **Waking the camera** | A battery camera is waking up. A moon and a moving bar show it is working; it can take up to a minute. |
 | **Offline** | The camera is off or unreachable. |
-| **Waiting for video…** | Connected, no picture yet. |
+| **Waiting for video…** | Connected, no picture yet. A small spinner shows that Peeper is still working. |
 | **Opened elsewhere** | Another client took the cloud stream. |
 | **Can't connect** | See the detail line, and [Troubleshooting](#troubleshooting). The tile shows this after three failures for the same reason, but it does not give up: an offline camera or a timeout is retried once a minute for as long as the tile is on screen, with the countdown. |
 | **Bridge unavailable** | The cloud bridge is not running. Open **Accounts & bridges**. |
-| **FFmpeg missing** | The FFmpeg libraries beside `peeper.exe` are missing. Reinstall. |
+| **FFmpeg missing** | The FFmpeg libraries beside `peeper.exe` are missing. Reinstall. **How to fix** opens the documentation. |
 | **Credential store unavailable** | Windows Credential Manager cannot be used. Peeper tries again every minute. |
 | **Missing or wrong verification code** | Enter the code again. See below. |
+
+The resolution chip in a tile's header (such as **1080p** or **4K**) is the height of the
+stream the camera sends, not the size the tile is drawn at. It is hidden while the camera has
+not said. When a camera that had pan and tilt earlier in the session stops reporting it, the
+tile shows an orange note.
 
 ### Verification code prompt
 
@@ -971,6 +1002,15 @@ the selected tile.
 | | **Zoom in** / **Zoom out** | `+` or `=` / `-` (hold) |
 | **App** | **Eco mode on or off** | `Ctrl+E` |
 | | **Open settings** | `Ctrl+,` |
+| | **Show keyboard shortcuts** | `?` |
+
+Press `?` to see every shortcut with its current keys, grouped as above. `Esc`, **Close** or a
+click outside closes the list.
+
+Single-letter keys (letters, digits and punctuation without `Ctrl` or `Alt`) never act while you
+type in a text field. To turn them off altogether, switch off **Single-key shortcuts** in
+**Settings > Shortcuts** (on by default). Shortcuts with `Ctrl` or `Alt`, the arrow keys,
+`Space` and `?` keep working.
 
 Change them in **Settings > Shortcuts**. Each action shows its keys as key caps; actions marked
 **Hold** work while the key is held down.
@@ -1087,8 +1127,9 @@ not typing in counts as not in focus.
 ## Tray icon
 
 Peeper shows an icon in the Windows notification area. Double-click it to show the window.
-Right-click it for **Open Peeper**, **Pause all alerts** (or **Resume all alerts**) and
-**Quit**. With **Close button keeps Peeper running in the tray** on, closing the window only
+Right-click it for a status line ("3 cameras, 2 live"), **Open Peeper**, **Alerts: On** (or
+**Alerts: Off**; click to switch), **Snapshot all cameras** (one snapshot per live camera; greyed
+out when none is live), **Open settings** and **Quit**. With **Close button keeps Peeper running in the tray** on, closing the window only
 hides it; use **Quit** to stop Peeper. If the icon cannot be created, closing the window quits
 as usual, so the window never disappears with no way back.
 
@@ -1145,6 +1186,7 @@ selected tab shows grouped cards and toggles on the right.
 | | **Accent colour** | **Blue** (default), **Teal**, **Green**, **Amber**, **Rose**, **Violet**, **Graphite** or **Follow Windows accent** (blue when Windows does not report one). Applies at once. Colours for errors, warnings and success never change. |
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
+| | **Reduce motion** | Follows the Windows setting **Show animations in Windows** (Accessibility > Visual effects). When Windows turns animations off, or `reduce_motion = true` is set under `[ui]` in `config.toml`, fades and the tile spinner stop and the waiting bar stands still. |
 | **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it syncs your cameras and some settings between your PCs, end to end encrypted. Camera passwords never sync. **Turn off cloud sync completely** keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
