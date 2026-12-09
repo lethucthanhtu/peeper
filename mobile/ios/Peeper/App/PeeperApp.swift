@@ -7,12 +7,15 @@ import SwiftUI
 struct PeeperApp: App {
     @StateObject private var store = EngineStore()
     @Environment(\.scenePhase) private var scenePhase
+    /// Light, dark or follow iOS; chosen in Settings.
+    @AppStorage(AppearanceChoice.storageKey) private var appearance = AppearanceChoice.system.rawValue
 
     var body: some Scene {
         WindowGroup {
             RootTabView()
                 .environmentObject(store)
                 .tint(Hearth.accent)
+                .preferredColorScheme(AppearanceChoice(rawValue: appearance)?.colorScheme)
                 // Cameras and notices may have changed while the app was in the background.
                 .onChange(of: scenePhase) { phase in
                     if phase == .active { Task { await store.refresh() } }

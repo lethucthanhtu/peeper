@@ -2,8 +2,9 @@ import PeeperKit
 import SwiftUI
 
 /// Add a camera: segmented LAN / Cloud. LAN shows per-field validation after the first submit.
-/// Discovery fills the form via `LanForm.apply`. Cloud has a brand picker, account, secret and
-/// region, then a second step for the verification code.
+/// Discovery fills the form via `LanForm.apply`; the stream paths sit in an Advanced section most
+/// people skip. Cloud has a brand picker, account, secret and region, then a second step for the
+/// verification code. Fields carry content types so Password AutoFill and code AutoFill work.
 struct AddCameraView: View {
     enum Mode: String, CaseIterable, Identifiable {
         case lan, cloud
@@ -55,6 +56,8 @@ struct AddCameraView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Hearth.bgApp)
             .navigationTitle(L10n.text("add.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -71,7 +74,7 @@ struct AddCameraView: View {
     private var problems: [LanForm.Problem] { submitted ? form.problems : [] }
 
     @ViewBuilder private var lanSections: some View {
-        Section {
+        Section(footer: LocalNetworkNotice()) {
             Button {
                 discover()
             } label: {
@@ -99,9 +102,13 @@ struct AddCameraView: View {
                   keyboard: .numberPad, prompt: L10n.format("add.lan.portDefault", Int(LanForm.defaultRtspPort)))
             field("add.lan.onvifPort", text: $form.onvifPort, errors: [.onvifPortInvalid],
                   keyboard: .numberPad, prompt: L10n.format("add.lan.portDefault", Int(LanForm.defaultOnvifPort)))
-            field("add.lan.username", text: $form.username, errors: [], prompt: L10n.text("add.lan.optional"))
+            field("add.lan.username", text: $form.username, errors: [], prompt: L10n.text("add.lan.optional"),
+                  contentType: .username)
             SecureField(L10n.text("add.lan.password"), text: $form.password,
                         prompt: Text(L10n.text("add.lan.optional")))
+                .textContentType(.password)
+        }
+        Section(header: Text(L10n.text("add.advanced")), footer: Text(L10n.text("add.advanced.footer"))) {
             field("add.lan.mainPath", text: $form.mainPath, errors: [], prompt: L10n.text("add.lan.optional"))
             field("add.lan.subPath", text: $form.subPath, errors: [], prompt: L10n.text("add.lan.optional"))
         }
@@ -114,11 +121,13 @@ struct AddCameraView: View {
     /// A labelled text field with its validation message underneath. The message is text, not
     /// only a red border.
     private func field(_ key: String, text: Binding<String>, errors: [LanForm.Problem],
-                       keyboard: UIKeyboardType = .default, prompt: String? = nil) -> some View {
+                       keyboard: UIKeyboardType = .default, prompt: String? = nil,
+                       contentType: UITextContentType? = nil) -> some View {
         let failing = errors.first { problems.contains($0) }
         return VStack(alignment: .leading, spacing: 4) {
             TextField(L10n.text(key), text: text, prompt: prompt.map { Text($0) })
                 .keyboardType(keyboard)
+                .textContentType(contentType)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
             if let failing {
@@ -159,16 +168,18 @@ struct AddCameraView: View {
 
     @ViewBuilder private var cloudSections: some View {
         if challengeId == nil {
-            Section(header: Text(L10n.text("cloud.title"))) {
+            Section(header: Text(L10n.text("cloud.title")), footer: Text(L10n.text("cloud.help"))) {
                 Picker(L10n.text("cloud.brand"), selection: $brand) {
                     Text("EZVIZ").tag(CloudBrand.ezviz)
                     Text("Imou").tag(CloudBrand.imou)
                 }
                 .pickerStyle(.segmented)
                 TextField(L10n.text(brand == .ezviz ? "cloud.account.ezviz" : "cloud.account.imou"), text: $account)
+                    .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 SecureField(L10n.text(brand == .ezviz ? "cloud.secret.ezviz" : "cloud.secret.imou"), text: $secret)
+                    .textContentType(.password)
                 TextField(L10n.text("cloud.region"), text: $region,
                           prompt: Text(L10n.text("cloud.region.hint")))
                     .textInputAutocapitalization(.never)
@@ -183,6 +194,7 @@ struct AddCameraView: View {
                     footer: Text(L10n.text("cloud.code.hint"))) {
                 TextField(L10n.text("cloud.code.field"), text: $code)
                     .keyboardType(.numberPad)
+                    .textContentType(.oneTimeCode)
             }
             Section {
                 Button(L10n.text("cloud.code.verify")) { verify() }

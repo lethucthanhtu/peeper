@@ -18,13 +18,27 @@ final class EngineStore: ObservableObject {
     @Published private(set) var engineVersion = ""
     /// Set when the engine could not start; the UI then shows it instead of the tabs' content.
     @Published private(set) var startupError: String?
+    /// False until the first list load finishes, so the grid shows a spinner, not "No cameras yet".
+    @Published private(set) var hasLoaded = false
+    /// The last list load failed; the grid shows it with Try again. Cleared by the next success.
+    @Published private(set) var refreshError: String?
 
-    private let engine: Engine?
+    private var engine: Engine?
     private var listener: ListenerBridge?
 
     var unreadCount: Int { NoticeFilters.unreadCount(notices) }
 
     init() {
+        start()
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.engine?.shutdown() }
+        }
+    }
+
+    /// Starts the engine; on failure `startupError` is set and the UI offers `retryStart()`.
+    private func start() {
         do {
             let dir = try Self.dataDirectory()
             try KeychainVault.prepareForInstall(dataDirectory: dir)
@@ -37,13 +51,16 @@ final class EngineStore: ObservableObject {
             engineVersion = engine.version()
             Task { await refresh() }
         } catch {
-            engine = nil
             startupError = ErrorText.message(error)
             NSLog("Engine start failed: %@", String(describing: error))
         }
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.willTerminateNotification, object: nil, queue: nil
-        ) { [engine] _ in engine?.shutdown() }
+    }
+
+    /// Tries to start the engine again after a startup failure (for example a locked keychain).
+    func retryStart() {
+        guard engine == nil else { return }
+        startupError = nil
+        start()
     }
 
     private static func dataDirectory() throws -> URL {
@@ -70,9 +87,12 @@ final class EngineStore: ObservableObject {
             cameras = cams.map(\.row)
             notices = items.map(\.row).sorted { $0.at > $1.at }
             accounts = accts
+            refreshError = nil
         } catch {
+            refreshError = ErrorText.message(error)
             NSLog("Refresh failed: %@", String(describing: error))
         }
+        hasLoaded = true
     }
 
     func camera(id: String) -> CameraRow? { cameras.first { $0.id == id } }
