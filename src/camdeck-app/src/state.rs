@@ -338,6 +338,8 @@ pub struct SettingsView {
     pub map_cameras: BTreeMap<String, MapPoint>,
     /// `DataDir::snapshots_default()`, used when `snapshot_dir` is `None`.
     pub snapshots_default: PathBuf,
+    /// `DataDir::recordings_default()`, used when `record_dir` is `None`.
+    pub recordings_default: PathBuf,
     /// `DataDir::detect_gpu_marker()`: the GPU crash marker of the detection worker.
     pub detect_gpu_marker: PathBuf,
 }
@@ -526,6 +528,8 @@ pub enum Msg {
     /// group dialog.
     SetCameraGroup(DeviceId, String),
     ImportCameras(Vec<CameraConfig>, ImportDone),
+    /// Skip on the import dialog: remembers it so the offer does not come back.
+    SkipImport(ImportDone),
     SetGrid(Grid),
     AssignTile {
         page: usize,
@@ -774,6 +778,10 @@ pub enum Msg {
     BridgeAccount(String, String, AccountOp),
     BridgeRetry(String),
     Banner(Banner),
+    /// A file was saved: raises the success banner and keeps the path for **Open folder**.
+    FileSaved(String, PathBuf),
+    /// Opens the folder of this file (or the folder itself, when the path is one).
+    OpenFolderOf(PathBuf),
     /// Index into `AppState::banners`.
     DismissBanner(usize),
     ShellActivate,
@@ -888,6 +896,20 @@ pub enum Msg {
     ScheduledPresetReached(DeviceId, PresetId),
     /// A manual preset goto did not reach the camera, so where it looks is unknown.
     PtzGotoFailed(DeviceId, PresetId),
+    /// A PTZ command did not work: marks the pad failing; the tile tells the user once (UX-04).
+    PtzFailed(DeviceId, PtzCmd, crate::ptz_failure::PtzFailReason),
+    /// A PTZ command worked, so the pad is no longer failing.
+    PtzOk(DeviceId),
+    /// The tile showed the toast for the camera's PTZ failure, so it is not shown again.
+    PtzFailureAnnounced(DeviceId),
+    /// Sends the last failed PTZ command again (the toast's and the pad's Retry).
+    RetryPtz(DeviceId),
+    /// Drops the camera's held preset delete and puts the preset back in the list (UX-05).
+    UndoDeletePreset(DeviceId),
+    /// The Undo toast is gone: sends the camera's held preset delete.
+    CommitPresetDelete(DeviceId),
+    /// The tile showed the Undo toast for the camera's last deleted preset.
+    PresetUndoAnnounced(DeviceId),
     /// Saves (`Some`) or removes (`None`) the local detection area of a camera's preset.
     SetPresetArea {
         device: DeviceId,
@@ -1250,6 +1272,8 @@ pub struct AppState {
     /// Fullscreen slot on the current page.
     pub fullscreen: Option<usize>,
     pub banners: Vec<Banner>,
+    /// The file behind each "saved" banner, for the toast's **Open folder** button (UX-45).
+    pub saved_paths: crate::saved_folder::SavedPaths,
     pub tiles: HashMap<DeviceId, TileView>,
     /// Hardware GPUs found at startup (empty until [`Msg::GpuAdaptersFound`] arrives, and on
     /// machines without one). The Settings picker shows when there are two or more.
@@ -1319,6 +1343,9 @@ pub struct AppState {
     /// Preset moves on their way or seen arriving (only cameras whose position is polled, so
     /// the arrival can be seen); see [`DetectView::travelling`] and [`DetectView::arrived`].
     arrivals: crate::preset_arrival::Arrivals,
+    /// Cameras whose PTZ commands fail right now; see [`crate::ptz_failure`].
+    pub ptz_failures: crate::ptz_failure::PtzFailures,
+    pub preset_undo: crate::preset_undo::PresetUndo,
     /// Pure scheduler for timed PTZ preset moves.
     pub preset_scheduler: crate::preset_schedule::PresetScheduler,
     playback_seq: u64,
@@ -1375,6 +1402,7 @@ impl AppState {
             page: 0,
             fullscreen: None,
             banners: Vec::new(),
+            saved_paths: Default::default(),
             tiles: HashMap::new(),
             gpu_adapters: Vec::new(),
             dialogs: Dialogs::default(),
@@ -1423,6 +1451,7 @@ impl AppState {
                     .filter_map(|(k, v)| v.sanitize().map(|p| (k.clone(), p)))
                     .collect(),
                 snapshots_default: dir.snapshots_default(),
+                recordings_default: dir.recordings_default(),
                 detect_gpu_marker: dir.detect_gpu_marker(),
             },
             chosen: HashMap::new(),
@@ -1436,6 +1465,8 @@ impl AppState {
             pending_scheduled: HashMap::new(),
             ptz_observing: HashSet::new(),
             arrivals: crate::preset_arrival::Arrivals::default(),
+            ptz_failures: crate::ptz_failure::PtzFailures::default(),
+            preset_undo: crate::preset_undo::PresetUndo::default(),
             playback: None,
             map_open: false,
             recordings: HashMap::new(),
@@ -2055,12 +2086,12 @@ impl AppState {
             .unwrap_or_else(|| self.settings.snapshots_default.clone())
     }
 
-    /// The recording folder: the setting, else the snapshot folder.
+    /// The recording folder: the setting, else `<data folder>\recordings`.
     pub fn record_dir(&self) -> PathBuf {
         self.settings
             .record_dir
             .clone()
-            .unwrap_or_else(|| self.snapshot_dir())
+            .unwrap_or_else(|| self.settings.recordings_default.clone())
     }
 
     /// The folder offered for a new clip: the last one, else Videos, else the recording
@@ -2747,6 +2778,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             out.extend(fx);
             out
         }
+        Msg::SkipImport(done) => vec![Effect::WriteImportDone(done)],
         Msg::SetGrid(grid) => {
             if grid == state.layout.grid {
                 return Vec::new();
@@ -2823,6 +2855,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.camera(&id).is_some() {
                 let keep: Vec<PresetId> = list.iter().map(|p| p.id.clone()).collect();
                 state.presets.insert(id.clone(), list);
+                crate::preset_undo::hide_held(state, &id);
                 // An empty list is never trusted to prune pictures: a read that went to the
                 // wrong route or failed looks the same. Deleting a preset removes its picture.
                 if keep.is_empty() {
@@ -2991,7 +3024,11 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
                 RecordEvent::Saved(path) => {
                     state.recordings.remove(&id);
-                    path.map(|p| (BannerKind::Success, crate::i18n::recording_saved(&p)))
+                    path.map(|p| {
+                        let text = crate::i18n::recording_saved(&p);
+                        state.saved_paths.remember(text.clone(), p);
+                        (BannerKind::Success, text)
+                    })
                 }
                 RecordEvent::Failed(e) => {
                     state.recordings.remove(&id);
@@ -3499,7 +3536,8 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if let Some(list) = list
                 && state.camera(&device).is_some()
             {
-                state.presets.insert(device, list);
+                state.presets.insert(device.clone(), list);
+                crate::preset_undo::hide_held(state, &device);
             }
             Vec::new()
         }
@@ -3603,6 +3641,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     }
                 }
             }
+            crate::preset_undo::saved(state, &device, &preset);
             let mut fx = Vec::new();
             if save_config {
                 fx.push(Effect::SaveConfig);
@@ -3612,12 +3651,7 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             fx
         }
-        Msg::DeletePreset { device, preset } => {
-            if state.camera(&device).is_none() {
-                return Vec::new();
-            }
-            vec![Effect::Ptz(device, PtzCmd::DeletePreset(preset))]
-        }
+        Msg::DeletePreset { device, preset } => crate::preset_undo::hold(state, device, preset),
         Msg::PresetDeleted {
             device,
             preset,
@@ -3721,6 +3755,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::FileSaved(text, path) => {
+            state.saved_paths.remember(text.clone(), path);
+            push_banner(state, BannerKind::Success, text);
+            Vec::new()
+        }
+        Msg::OpenFolderOf(path) => crate::saved_folder::folder_effects(&path),
         Msg::DismissBanner(i) => {
             if i < state.banners.len() {
                 state.banners.remove(i);
@@ -3830,7 +3870,12 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 | AreaMsg::Edit(id)
                 | AreaMsg::EditPreset { id, .. }
                 | AreaMsg::Saved(id, ..) => state.camera(id).is_some(),
-                AreaMsg::Paint { .. } | AreaMsg::Fill(_) | AreaMsg::Save | AreaMsg::Close => true,
+                AreaMsg::Paint { .. }
+                | AreaMsg::Fill(_)
+                | AreaMsg::Save
+                | AreaMsg::Close
+                | AreaMsg::Discard
+                | AreaMsg::KeepEditing => true,
             };
             if !known {
                 return Vec::new();
@@ -4481,6 +4526,15 @@ pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             *state.ptz_moves.entry(device).or_default() += 1;
             Vec::new()
         }
+        Msg::PtzFailed(device, cmd, reason) => {
+            crate::ptz_failure::failed(state, device, cmd, reason)
+        }
+        Msg::PtzOk(device) => crate::ptz_failure::succeeded(state, &device),
+        Msg::PtzFailureAnnounced(device) => crate::ptz_failure::announced(state, &device),
+        Msg::RetryPtz(device) => crate::ptz_failure::retry(state, device),
+        Msg::UndoDeletePreset(device) => crate::preset_undo::undo(state, &device),
+        Msg::CommitPresetDelete(device) => crate::preset_undo::commit(state, &device),
+        Msg::PresetUndoAnnounced(device) => crate::preset_undo::announced(state, &device),
         Msg::SetPresetArea {
             device,
             preset,
@@ -6890,11 +6944,12 @@ mod tests {
 
         live(&id, &mut st, StateKind::Live);
         let fx = update(&mut st, Msg::ToggleRecord(id.clone()));
-        // No recording folder set: it falls back to the snapshot folder.
-        let snap = st.snapshot_dir();
+        // No recording folder set: it records into the default recordings folder (UX-45).
+        let rec = st.settings.recordings_default.clone();
+        assert_ne!(rec, st.snapshot_dir());
         assert!(matches!(
             fx.as_slice(),
-            [Effect::StartRecording(d, name, dir)] if d == &id && name == "Front" && dir == &snap
+            [Effect::StartRecording(d, name, dir)] if d == &id && name == "Front" && dir == &rec
         ));
         assert!(
             st.recordings.is_empty(),
@@ -6926,7 +6981,7 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::StartRecording(_, _, d)] if d == &dir));
 
         update(&mut st, Msg::SetRecordDir(None));
-        assert_eq!(st.record_dir(), st.snapshot_dir());
+        assert_eq!(st.record_dir(), st.settings.recordings_default);
         assert_eq!(st.to_config().recordings.dir, None);
     }
 

@@ -26,7 +26,7 @@ use super::modal::{self, PanelSpec};
 use super::theme::{self, ButtonKind, radius, space, text};
 use crate::i18n::{self, Key};
 use crate::picture_cache::PictureCache;
-use crate::state::{AlarmView, AppState, Banner, BannerKind, Msg, ThumbState};
+use crate::state::{AlarmView, AppState, Msg, ThumbState};
 
 use self::card::*;
 use self::empty::*;

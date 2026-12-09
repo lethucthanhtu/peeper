@@ -335,6 +335,7 @@ fn sentinel_never_reaches_disk() {
         imported_at: "2026-11-23T00:00:00Z".into(),
         source_root: studio.clone(),
         serials: result.cameras.iter().map(|c| c.serial.clone()).collect(),
+        skipped: false,
     };
     app.send(Msg::ImportCameras(cams, done));
     app.pump();

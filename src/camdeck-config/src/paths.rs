@@ -74,6 +74,11 @@ impl DataDir {
         self.root.join("snapshots")
     }
 
+    /// Where recordings go until the user picks a folder: apart from the snapshots.
+    pub fn recordings_default(&self) -> PathBuf {
+        self.root.join("recordings")
+    }
+
     /// Exists while the GPU detection model loads, so a native crash there is noticed at the
     /// next start (ADR-0030).
     pub fn detect_gpu_marker(&self) -> PathBuf {
@@ -228,6 +233,7 @@ mod tests {
         assert_eq!(d.logs(), Path::new("E:\\x\\logs"));
         assert_eq!(d.bridge_data("fake"), Path::new("E:\\x\\bridges\\fake"));
         assert_eq!(d.snapshots_default(), Path::new("E:\\x\\snapshots"));
+        assert_eq!(d.recordings_default(), Path::new("E:\\x\\recordings"));
         assert_eq!(
             d.detect_gpu_marker(),
             Path::new("E:\\x\\detect-gpu-loading.marker")

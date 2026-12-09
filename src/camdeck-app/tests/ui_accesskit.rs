@@ -83,8 +83,8 @@ fn a_test_holds_the_globals_lock_until_it_has_restored_them() {
     assert_eq!(theme::current_accent(), AccentPref::default());
 }
 
-/// A folder path that the settings accept: absolute and on a drive that is neither C: nor
-/// `%SystemDrive%`. The check is pure path logic and nothing is created there, so the drive
+/// A folder path that the settings accept without the system-drive warning: absolute and on a
+/// drive that is not `%SystemDrive%`. The check is pure path logic and nothing is created there, so the drive
 /// does not need to exist on the test machine.
 fn accepted_folder(name: &str) -> String {
     let system = std::env::var("SystemDrive")
@@ -101,6 +101,10 @@ fn the_accepted_test_folder_is_never_on_the_system_drive() {
     let path = accepted_folder("CustomSnaps");
     assert!(
         camdeck_app::ui::settings::accept_dir(Path::new(&path)).is_ok(),
+        "{path}"
+    );
+    assert!(
+        !camdeck_app::storage_drive::is_on_system_drive(Path::new(&path)),
         "{path}"
     );
 }
@@ -1591,15 +1595,45 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     harness.run();
     assert_eq!(harness.state().state.settings.snapshot_dir, None);
 
-    // 6. A path on C: is saved (UX-06) and the field shows an accessible warning about the
-    // system drive. C: counts as the system drive on every machine, and the check never touches
-    // the disk, so this literal needs no particular drive layout.
+    // 6. A relative path is refused with an accessible error and leaves state unchanged.
     {
         let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
         input.focus();
-        input.set_text_value_accesskit(r"C:\SystemSnaps");
+        input.set_text_value_accesskit("RelativeSnaps");
     }
     harness.run();
+    let apply_buttons: Vec<_> = harness
+        .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
+        .collect();
+    apply_buttons[0].click();
+    harness.run();
+    assert_eq!(harness.state().state.settings.snapshot_dir, None);
+    let error = format!(
+        "{}: {}",
+        i18n::t(Key::SettingsStatusError),
+        i18n::t(Key::DirRejectedNotAbsolute)
+    );
+    let _ =
+        harness.get_by(|n| n.role() == Role::Alert && n.value().as_deref() == Some(error.as_str()));
+
+    // 7. A folder on the system drive is saved (owner decision D1, UX-06) and the field shows an
+    // accessible warning about it. The check never touches the disk.
+    let on_system = format!(r"{}\SystemSnaps", system_drive_root());
+    {
+        let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
+        input.focus();
+        input.set_text_value_accesskit(&on_system);
+    }
+    harness.run();
+    let apply_buttons: Vec<_> = harness
+        .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
+        .collect();
+    apply_buttons[0].click();
+    harness.run();
+    assert_eq!(
+        harness.state().state.settings.snapshot_dir,
+        Some(PathBuf::from(&on_system))
+    );
     // The warning is a polite status line: icon, the word "Warning:" and the message (UX-50).
     let warning = format!(
         "{}: {}",
@@ -1608,15 +1642,14 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     );
     let _ = harness
         .get_by(|n| n.role() == Role::Status && n.value().as_deref() == Some(warning.as_str()));
-    let apply_buttons: Vec<_> = harness
-        .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
-        .collect();
-    apply_buttons[0].click();
-    harness.run();
-    assert_eq!(
-        harness.state().state.settings.snapshot_dir,
-        Some(PathBuf::from(r"C:\SystemSnaps"))
-    );
+}
+
+/// `%SystemDrive%` as `X:`, falling back to `C:`.
+fn system_drive_root() -> String {
+    std::env::var("SystemDrive")
+        .ok()
+        .filter(|v| v.len() == 2 && v.ends_with(':'))
+        .unwrap_or_else(|| "C:".to_owned())
 }
 
 #[test]
@@ -5661,15 +5694,21 @@ fn hover_tile(harness: &mut Harness<'_, WindowHs>, at: egui::Pos2) {
 
 /// Every talk control in the window, and every other button whose rect covers one of them.
 fn talk_controls_and_overlaps(harness: &Harness<'_, WindowHs>) -> (Vec<egui::Rect>, Vec<String>) {
-    let talk = i18n::talk_hold();
-    let mics: Vec<egui::Rect> = harness.query_all_by_label(talk).map(|n| n.rect()).collect();
+    // The tile's mic toggles (UX-78); the focus view's tool bar is still hold-only.
+    let labels = [i18n::t(Key::TalkToggleIdle), i18n::talk_hold()];
+    let is_talk = |label: Option<String>| label.is_some_and(|l| labels.contains(&l.as_str()));
+    let mics: Vec<egui::Rect> = harness
+        .query_all_by_role(Role::Button)
+        .filter(|n| is_talk(n.accesskit_node().label()))
+        .map(|n| n.rect())
+        .collect();
     // The tile itself is a focusable button ("<camera>, <state>") that the controls sit on;
     // it is the backdrop, not a cover.
     let tile_prefix = format!("{CAMERA_NAME}, ");
     let is_tile = |label: Option<&str>| label.is_some_and(|l| l.starts_with(&tile_prefix));
     let overlaps = harness
         .query_all_by_role(Role::Button)
-        .filter(|n| n.accesskit_node().label().as_deref() != Some(talk))
+        .filter(|n| !is_talk(n.accesskit_node().label()))
         .filter(|n| !is_tile(n.accesskit_node().label().as_deref()))
         .filter(|n| mics.iter().any(|m| m.intersects(n.rect().shrink(0.5))))
         .map(|n| format!("{:?} {:?}", n.accesskit_node().label(), n.rect()))

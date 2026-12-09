@@ -704,7 +704,6 @@ define_keys! {
     SettingsLogDefault,
     SettingsLogRestartTip,
     SettingsDataDir,
-    DirRejectedSystemDrive,
     DirRejectedNotAbsolute,
 
     // Notification settings
@@ -868,7 +867,6 @@ define_keys! {
     ImportLayout,
     ImportPhotoAccepted,
     ImportPhotoSkipped,
-    ImportSkipReasonCDrive,
     ImportSkipReasonRelative,
     ImportActionCount,
     ImportNeedIpTip,
@@ -1010,7 +1008,6 @@ define_keys! {
     PresetScheduleEveryDay,
     PresetScheduleDayRange,
     PresetScheduleStripLabel,
-    PresetScheduleDone,
     PresetScheduleUnsavedKept,
     WeekdayMon,
     WeekdayTue,
@@ -1262,7 +1259,6 @@ define_keys! {
     MapEmptyAreasDesc,
     MapEmptyAreasSuggestHint,
     MapEmptyCreateArea,
-    MapFooterHelp,
     MapAreaA11y,
     MapAreaDesc,
     MapResizeA11y,
@@ -1355,6 +1351,62 @@ define_keys! {
     SyncRegenerateHint,
     SyncRegenerateAsk,
     SyncRegenerateConfirm,
+    // --- lane 2: ptz ---
+    PtzPresetDeleteAsk,
+    PtzPresetDeleteYes,
+    PresetScheduleSave,
+    PresetScheduleDiscard,
+    PtzSavePositionConfirm,
+    PtzSavePositionCancel,
+    PtzRenameConfirm,
+    PtzFailedUnreachable,
+    PtzFailedAuth,
+    PtzFailedRefused,
+    PtzFailedOther,
+    PtzNotResponding,
+    PtzNotRespondingHint,
+    PtzPresetDeletedUndoable,
+    PtzPresetUndo,
+    // --- lane 2: add camera and import ---
+    ImportSkipNoSerial,
+    ImportSkipNoAddress,
+    ImportSkipDuplicate,
+    ImportSummaryAdded,
+    ImportSummaryAddedSkipped,
+    ImportSummarySkippedHeading,
+    ImportSummaryNeedPassword,
+    AddCamDeleteAsk,
+    AddCamDeleteYes,
+    AddCamClearAsk,
+    AddCamTestFailedTitle,
+    AddCamTestFailedHint,
+    AddCamBrandEzviz,
+    AddCamBrandImou,
+    AddCamBrandGeneric,
+    AddCamScanTipsHeading,
+    AddCamScanTipNetwork,
+    AddCamScanTipPower,
+    AddCamScanTipOnvif,
+    AddCamScanTipVpn,
+    AddCamUseForAll,
+    AddCamPasswordSavedFor,
+    // --- lane 2: playback ---
+    PlaybackZoomReset,
+    PlaybackZoomHint,
+    PlaybackPickDay,
+    PlaybackMonthPrev,
+    PlaybackMonthNext,
+    PlaybackDayHasRecordings,
+    PlaybackCalendarNote,
+    // --- lane 2: detection, talk and map ---
+    TalkToggleIdle,
+    TalkToggleHeld,
+    TalkToggleOn,
+    AreaDiscardAsk,
+    AreaDiscard,
+    AreaKeepEditing,
+    MapHelpLine,
+    MapHelpKeys,
 
     // --- lane 3 ---
     SettingsDirOnSystemDrive,
@@ -2708,7 +2760,6 @@ pub fn clip_input_error(e: crate::clip::ClipInputError) -> &'static str {
         ClipInputError::BadTime => Key::ClipBadTime,
         ClipInputError::Order => Key::ClipOrder,
         ClipInputError::TooLong => Key::ClipTooLong,
-        ClipInputError::Folder(DirRejected::SystemDrive) => Key::DirRejectedSystemDrive,
         ClipInputError::Folder(DirRejected::NotAbsolute) => Key::DirRejectedNotAbsolute,
     })
 }
@@ -3579,6 +3630,42 @@ pub fn import_photo_skipped(path: &Path, reason: &str) -> String {
         &path.display().to_string(),
         "{reason}",
         reason,
+    )
+}
+
+/// "{added} added" or "{added} added, {skipped} skipped" for the end of an import.
+pub fn import_summary_title(added: usize, skipped: usize) -> String {
+    let key = if skipped == 0 {
+        Key::ImportSummaryAdded
+    } else {
+        Key::ImportSummaryAddedSkipped
+    };
+    tr(current(), key)
+        .replace("{added}", &added.to_string())
+        .replace("{skipped}", &skipped.to_string())
+}
+
+/// The question before a saved LAN camera is deleted.
+pub fn add_cam_delete_ask(name: &str) -> String {
+    fmt1(current(), Key::AddCamDeleteAsk, "{name}", name)
+}
+
+/// The "use it for the others too" checkbox; `count` is how many cameras still wait for a password.
+pub fn add_cam_use_for_all(count: usize) -> String {
+    fmt1(
+        current(),
+        Key::AddCamUseForAll,
+        "{count}",
+        &count.to_string(),
+    )
+}
+
+pub fn add_cam_password_saved_for(count: usize) -> String {
+    fmt1(
+        current(),
+        Key::AddCamPasswordSavedFor,
+        "{count}",
+        &count.to_string(),
     )
 }
 

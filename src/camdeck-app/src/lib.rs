@@ -45,14 +45,18 @@ pub mod popup_owner;
 pub mod preset_arrival;
 pub mod preset_schedule;
 pub mod preset_thumbs;
+pub mod preset_undo;
+pub mod ptz_failure;
 pub mod ptz_observe;
 pub mod quick;
 pub mod record_sync;
+pub mod saved_folder;
 #[allow(unsafe_code)]
 pub mod single_instance;
 #[allow(unsafe_code)]
 pub mod snap_layouts;
 pub mod state;
+pub mod storage_drive;
 pub mod story;
 pub mod sync_flow;
 pub mod sync_keys;
