@@ -312,11 +312,7 @@ pub fn menu_section(
             out.push(Msg::Area(AreaMsg::Toggle(id.clone())));
         }
         if let Some(e) = state.area.overlay_error(id) {
-            ui.label(
-                RichText::new(i18n::area_read_failed(e))
-                    .size(text::CAPTION)
-                    .color(theme::palette().danger),
-            );
+            theme::danger_line(ui, &i18n::area_read_failed(e), text::CAPTION);
         }
     });
     match offer {
@@ -459,7 +455,11 @@ fn body(ui: &mut egui::Ui, state: &AppState, textures: &TileTextures, out: &mut 
     let p = theme::palette();
     target_row(ui, state, ed, out);
     if let Some((line, color)) = status(&ed.phase, ed.preset.is_some()) {
-        ui.label(RichText::new(line).size(text::BODY).color(color));
+        if color == p.danger {
+            theme::danger_line(ui, &line, text::BODY);
+        } else {
+            ui.label(RichText::new(line).size(text::BODY).color(color));
+        }
     }
     let Some(area) = ed.draft.as_ref() else {
         return;

@@ -488,10 +488,10 @@ pub fn chip_list(top: &TopInfo<'_>) -> Vec<TopChip> {
     if let Some(elapsed) = top.recording {
         let dark = theme::dark();
         out.push(TopChip {
-            text: format!("REC {}", i18n::record_elapsed(elapsed)),
+            text: i18n::rec_badge(elapsed),
             fg: dark.on_danger,
             bg: dark.danger_fill,
-            dot: None,
+            dot: Some(dark.on_danger),
         });
     }
     out
@@ -1098,7 +1098,7 @@ mod tests {
         let chips = chip_list(&top);
         let rec = chips
             .iter()
-            .find(|c| c.text.starts_with("REC "))
+            .find(|c| c.text.starts_with(i18n::t(Key::RecBadge)))
             .expect("REC chip present while recording");
         assert_eq!(rec.fg, dark.on_danger);
         assert_eq!(rec.bg, dark.danger_fill);
@@ -1123,7 +1123,11 @@ mod tests {
         assert_eq!(chips[0].text, TileState::Live.label());
         assert!(chips[0].dot.is_some(), "the state has a dot and a word");
         assert_eq!(chips[1].text, "1080p");
-        assert!(chips[2].text.starts_with("REC "));
+        assert!(chips[2].text.starts_with(i18n::t(Key::RecBadge)));
+        assert!(
+            chips[2].dot.is_some(),
+            "REC has its dot as well as its word"
+        );
         let bare = TopInfo {
             resolution: None,
             recording: None,

@@ -168,11 +168,18 @@ fn body(
     if on_system_drive(Path::new(d.dir.trim())) {
         status_line(ui, Severity::Warning, storage_drive::system_drive_warning());
     }
-    let (msg, color) = match d.error {
-        Some(e) => (i18n::clip_input_error(e), p.danger),
-        None => (i18n::clip_hint(), p.text_faint),
-    };
-    ui.label(RichText::new(msg).size(text::CAPTION).color(color));
+    match d.error {
+        Some(e) => {
+            theme::danger_line(ui, i18n::clip_input_error(e), text::CAPTION);
+        }
+        None => {
+            ui.label(
+                RichText::new(i18n::clip_hint())
+                    .size(text::CAPTION)
+                    .color(p.text_faint),
+            );
+        }
+    }
     (out, enter)
 }
 

@@ -6,6 +6,7 @@ use eframe::egui::{self, Margin, RichText, Stroke};
 use super::TestState;
 use crate::i18n::{self, Key};
 use crate::ui::icons::{self, Icon};
+use crate::ui::raw_details;
 use crate::ui::theme;
 
 /// What the Finish banner says, decided from the test result alone.
@@ -46,7 +47,11 @@ pub(super) fn show_result(ui: &mut egui::Ui, test: &TestState) {
             return;
         }
         TestState::Done(Ok(summary)) => (Icon::Check, p.online, i18n::add_cam_test_ok(summary)),
-        TestState::Done(Err(e)) => (Icon::Warning, p.danger, i18n::add_cam_test_failed(e)),
+        TestState::Done(Err(_)) => (
+            Icon::Warning,
+            p.danger,
+            i18n::add_cam_test_failed().to_owned(),
+        ),
     };
     icons::glyph(ui, icon, 14.0, color);
     let label = ui.label(
@@ -71,12 +76,12 @@ pub(super) fn show_banner(ui: &mut egui::Ui, banner: &Banner) {
             summary.as_str(),
             None,
         ),
-        Banner::Failed(reason) => (
+        Banner::Failed(_) => (
             Icon::Warning,
             p.danger_bg,
             p.danger,
             i18n::t(Key::AddCamTestFailedTitle),
-            reason.as_str(),
+            "",
             Some(i18n::t(Key::AddCamTestFailedHint)),
         ),
         Banner::Testing => (
@@ -121,6 +126,9 @@ pub(super) fn show_banner(ui: &mut egui::Ui, banner: &Banner) {
                                     .color(p.text_muted),
                             );
                         }
+                    }
+                    if let Banner::Failed(reason) = banner {
+                        raw_details::show(ui, "camdeck.add_cam.banner.details", reason);
                     }
                 });
             });

@@ -5056,7 +5056,7 @@ fn bridge_display_label(provider: &str) -> String {
             let mut chars = other.chars();
             match chars.next() {
                 Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                None => "Cloud".to_owned(),
+                None => crate::i18n::t(crate::i18n::Key::SourceCloud).to_owned(),
             }
         }
     }
@@ -8819,7 +8819,7 @@ mod tests {
             Msg::UpdateInstalled(report(Version::current(), InstallResult::Failed(1603))),
         );
         assert_eq!(st.banners[0].kind, BannerKind::Error);
-        assert!(st.banners[0].text.contains("1603"));
+        assert!(!st.banners[0].text.contains("1603"));
         assert!(st.banners[0].text.contains("update.log"));
 
         // Exit code 3010: installed, but Windows must restart; not shown as plain "Updated".

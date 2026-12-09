@@ -115,7 +115,7 @@ impl MonthView {
     }
 
     fn label(self) -> String {
-        format!("{:02}/{:04}", self.month, self.year)
+        i18n::month_text(i18n::current(), self.year, self.month)
     }
 }
 
@@ -428,9 +428,14 @@ mod tests {
     }
 
     #[test]
-    fn the_month_label_is_numeric() {
+    fn the_month_label_follows_the_language() {
+        i18n::set_lang(i18n::Lang::Vi);
         assert_eq!(month(2026, 12).label(), "12/2026");
         assert_eq!(month(2026, 3).label(), "03/2026");
+        i18n::set_lang(i18n::Lang::En);
+        assert_eq!(month(2026, 12).label(), "Dec 2026");
+        assert_eq!(month(2026, 3).label(), "Mar 2026");
+        i18n::set_lang(i18n::Lang::Vi);
     }
 
     #[test]

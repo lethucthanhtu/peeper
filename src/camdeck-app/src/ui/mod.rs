@@ -44,6 +44,7 @@ pub mod playback_header;
 pub mod preset_schedule;
 pub mod ptz;
 pub mod quick;
+pub mod raw_details;
 pub mod record;
 pub mod row_cue;
 pub mod search_box;
@@ -412,7 +413,8 @@ pub fn draw(
     ui_state: &mut UiState,
 ) -> Vec<Msg> {
     let ctx = ui.ctx().clone();
-    i18n::sync_lang(state.settings.language);
+    let lang = i18n::sync_lang(state.settings.language);
+    i18n::announce_language(&ctx, lang);
     theme::sync_theme(&ctx, state.settings.theme);
     theme::sync_accent(&ctx, state.settings.accent);
     motion::set_from_config(&ctx, state.settings.reduce_motion);

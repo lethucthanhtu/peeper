@@ -3,17 +3,12 @@
 //! Every colour, spacing step, radius and text size of the UI comes from here, so the
 //! screens never pick their own. See `docs/design/ui-redesign.md` and ADR-0014.
 
-use std::cell::Cell;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use camdeck_config::model::{AccentPref, ThemePref};
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Shadow, Stroke,
 };
-
-use camdeck_core::sync::lock;
 
 /// Active visual theme mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -302,309 +297,13 @@ pub fn set_mode(mode: ThemeMode) {
     ACTIVE_MODE.with(|m| m.store(mode as u8, Ordering::Relaxed));
 }
 
-/// The palette of `mode` with the user's accent colour. Blue is the built-in [`DARK`] / [`LIGHT`]
-/// token set; every other accent is derived once from its seed (see [`derive_accent`]) and cached.
-///
-/// Called many times per frame, so the common path takes no lock: each thread remembers the
-/// palette it last got per mode, keyed by the packed effective seed.
-pub fn palette_for(mode: ThemeMode) -> &'static Palette {
-    let base = match mode {
-        ThemeMode::Dark => &DARK,
-        ThemeMode::Light => &LIGHT,
-    };
-    let Some(seed) = effective_seed() else {
-        return base;
-    };
-    let key = pack_seed(seed);
-    let slot = mode as usize;
-    if let Some((k, p)) = LAST_PALETTE.with(|c| c.get()[slot])
-        && k == key
-    {
-        return p;
-    }
-    let p = derived_palette(mode, seed, base);
-    LAST_PALETTE.with(|c| {
-        let mut all = c.get();
-        all[slot] = Some((key, p));
-        c.set(all);
-    });
-    p
-}
-
-/// The active palette for chrome, dialogs, sidebar, toolbar and empty slots.
-pub fn palette() -> &'static Palette {
-    palette_for(current_mode())
-}
-
-/// The dark palette, for surfaces that stay dark in both modes (video overlays, tile chrome).
-pub fn dark() -> &'static Palette {
-    palette_for(ThemeMode::Dark)
-}
-
-// ---------------------------------------------------------------------------------------------
-// Accent colour
-// ---------------------------------------------------------------------------------------------
-
-/// Text drawn on a light accent fill (amber, green): near-black, never pure black.
-const ACCENT_INK: Color32 = Color32::from_rgb(15, 18, 24);
-
-/// The four accent tokens of one theme mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AccentTokens {
-    /// Strokes, focus rings, links, selected tile border.
-    pub accent: Color32,
-    /// Fill behind `on_accent` text (primary buttons, toggle track, selection).
-    pub accent_fill: Color32,
-    pub accent_fill_hover: Color32,
-    /// Text on `accent_fill`: white or near-black, whichever contrasts more.
-    pub on_accent: Color32,
-}
-
-ui_global! {
-    static ACTIVE_ACCENT: AtomicU8 = AtomicU8::new(0);
-}
-ui_global! {
-    /// `0` = unknown; otherwise `0x0100_0000 | 0xRRGGBB`.
-    static WINDOWS_ACCENT: AtomicU32 = AtomicU32::new(0);
-}
-ui_global! {
-    /// Accent seed last applied to egui's styles; `u32::MAX` = never applied.
-    static APPLIED_ACCENT: AtomicU32 = AtomicU32::new(u32::MAX);
-}
-type DerivedKey = (ThemeMode, [u8; 3]);
-/// Derived palettes by seed. Shared by every thread: the same seed always gives the same palette.
-static DERIVED: Mutex<Vec<(DerivedKey, &'static Palette)>> = Mutex::new(Vec::new());
-ui_global! {
-    static WINDOWS_ACCENT_READ: Mutex<Option<Instant>> = Mutex::new(None);
-}
-
-thread_local! {
-    /// The derived palette this thread last used per [`ThemeMode`], with its packed seed key.
-    static LAST_PALETTE: Cell<[Option<(u32, &'static Palette)>; 2]> = const { Cell::new([None; 2]) };
-    /// How often this thread had to take the locked slow path of [`palette_for`].
-    #[cfg(test)]
-    static SLOW_LOOKUPS: Cell<usize> = const { Cell::new(0) };
-}
-
-/// How often the Windows accent colour is re-read while "Follow Windows accent" is selected.
-const WINDOWS_ACCENT_REFRESH: Duration = Duration::from_secs(2);
-
-pub fn current_accent() -> AccentPref {
-    AccentPref::ALL
-        .get(usize::from(
-            ACTIVE_ACCENT.with(|a| a.load(Ordering::Relaxed)),
-        ))
-        .copied()
-        .unwrap_or_default()
-}
-
-pub fn set_accent(pref: AccentPref) {
-    let index = AccentPref::ALL.iter().position(|p| *p == pref).unwrap_or(0);
-    ACTIVE_ACCENT.with(|a| a.store(index as u8, Ordering::Relaxed));
-}
-
-/// Records the Windows accent colour (`None` = never read, which falls back to blue).
-pub fn set_windows_accent(rgb: Option<[u8; 3]>) {
-    WINDOWS_ACCENT.with(|a| a.store(rgb.map_or(0, pack_seed), Ordering::Relaxed));
-}
-
-fn windows_accent() -> Option<[u8; 3]> {
-    let v = WINDOWS_ACCENT.with(|a| a.load(Ordering::Relaxed));
-    (v != 0).then_some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
-}
-
-/// The seed colour of an accent choice; `None` means the built-in blue tokens.
-pub fn accent_seed(pref: AccentPref, windows: Option<[u8; 3]>) -> Option<[u8; 3]> {
-    match pref {
-        AccentPref::Blue => None,
-        AccentPref::Teal => Some([13, 148, 136]),
-        AccentPref::Green => Some([22, 163, 74]),
-        AccentPref::Amber => Some([245, 158, 11]),
-        AccentPref::Rose => Some([225, 29, 72]),
-        AccentPref::Violet => Some([124, 58, 237]),
-        AccentPref::Graphite => Some([100, 110, 125]),
-        AccentPref::Windows => windows,
-    }
-}
-
-fn effective_seed() -> Option<[u8; 3]> {
-    accent_seed(current_accent(), windows_accent())
-}
-
-fn derived_palette(mode: ThemeMode, seed: [u8; 3], base: &Palette) -> &'static Palette {
-    #[cfg(test)]
-    SLOW_LOOKUPS.with(|n| n.set(n.get() + 1));
-    let mut cache = lock(&DERIVED);
-    if let Some((_, p)) = cache.iter().find(|(k, _)| *k == (mode, seed)) {
-        return p;
-    }
-    let t = derive_accent(seed, mode);
-    // Bounded by the presets plus the few colours Windows reports in one session.
-    let p: &'static Palette = Box::leak(Box::new(Palette {
-        accent: t.accent,
-        accent_fill: t.accent_fill,
-        accent_fill_hover: t.accent_fill_hover,
-        on_accent: t.on_accent,
-        accent_soft: accent_soft(t.accent, base.bg_panel, mode),
-        ..*base
-    }));
-    cache.push(((mode, seed), p));
-    p
-}
-
-/// The accent tint of selected rows and chips: 16 % (dark) or 12 % (light) of `accent` over
-/// `surface`, opaque so text contrast can be checked against it.
-pub fn accent_soft(accent: Color32, surface: Color32, mode: ThemeMode) -> Color32 {
-    let t = match mode {
-        ThemeMode::Dark => 0.16,
-        ThemeMode::Light => 0.12,
-    };
-    mix(surface, accent, t)
-}
-
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
-    let ch = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
-    Color32::from_rgb(ch(a.r(), b.r()), ch(a.g(), b.g()), ch(a.b(), b.b()))
-}
-
-/// Derives the accent tokens of `mode` from one seed colour so that
-/// - `accent` is >= 4.5:1 on every surface text sits on and >= 3:1 on hover / selected rows,
-/// - `on_accent` is >= 4.5:1 on `accent_fill` and on `accent_fill_hover`.
-///
-/// The seed is moved toward white (dark mode) or black (light mode) only as far as needed, so a
-/// seed that already passes is kept as is.
-pub fn derive_accent(seed: [u8; 3], mode: ThemeMode) -> AccentTokens {
-    let seed = Color32::from_rgb(seed[0], seed[1], seed[2]);
-    let (base, toward) = match mode {
-        ThemeMode::Dark => (&DARK, Color32::WHITE),
-        ThemeMode::Light => (&LIGHT, Color32::BLACK),
-    };
-    let text_surfaces = [
-        base.bg_app,
-        base.bg_panel,
-        base.bg_raised,
-        base.bg_card,
-        base.bg_input,
-    ];
-    let row_surfaces = [base.bg_hover, base.bg_active];
-    let min_contrast = |c: Color32, surfaces: &[Color32]| {
-        surfaces
-            .iter()
-            .map(|s| contrast(c, *s))
-            .fold(f32::MAX, f32::min)
-    };
-    let accent = (0..=50)
-        .map(|i| mix(seed, toward, i as f32 * 0.02))
-        .find(|c| min_contrast(*c, &text_surfaces) >= 4.5 && min_contrast(*c, &row_surfaces) >= 3.0)
-        .unwrap_or(toward);
-
-    let text_on = |fill: Color32| {
-        if contrast(Color32::WHITE, fill) >= contrast(ACCENT_INK, fill) {
-            Color32::WHITE
-        } else {
-            ACCENT_INK
-        }
-    };
-    // The fill must carry its text at 4.5:1 and still stand out from the dialog surface, so a
-    // near-white seed in light mode or a near-black seed in dark mode cannot vanish. Darker
-    // steps come first, then lighter ones; if no step does both, text contrast wins.
-    let text_ok = |f: &Color32| contrast(text_on(*f), *f) >= 4.5;
-    let steps: Vec<Color32> = (0..=50)
-        .map(|i| mix(seed, Color32::BLACK, i as f32 * 0.02))
-        .chain((1..=50).map(|i| mix(seed, Color32::WHITE, i as f32 * 0.02)))
-        .collect();
-    let accent_fill = steps
-        .iter()
-        .copied()
-        .find(|f| text_ok(f) && contrast(*f, base.bg_raised) >= 1.8)
-        .or_else(|| steps.iter().copied().find(text_ok))
-        .unwrap_or(Color32::BLACK);
-    let on_accent = text_on(accent_fill);
-    // Hover moves away from the text colour, so the text contrast only grows.
-    let away = if on_accent == Color32::WHITE {
-        Color32::BLACK
-    } else {
-        Color32::WHITE
-    };
-    AccentTokens {
-        accent,
-        accent_fill,
-        accent_fill_hover: mix(accent_fill, away, 0.12),
-        on_accent,
-    }
-}
-
-/// The primary-fill colour of `pref` in `mode`, for the Settings swatches. The Windows swatch
-/// refreshes the cached Windows accent first (throttled), so it is right before Windows is picked.
-pub fn accent_preview(pref: AccentPref, mode: ThemeMode) -> Color32 {
-    let base = match mode {
-        ThemeMode::Dark => &DARK,
-        ThemeMode::Light => &LIGHT,
-    };
-    if pref == AccentPref::Windows {
-        refresh_windows_accent();
-    }
-    match accent_seed(pref, windows_accent()) {
-        None => base.accent_fill,
-        Some(seed) => derive_accent(seed, mode).accent_fill,
-    }
-}
-
-/// Re-reads the Windows accent at most every [`WINDOWS_ACCENT_REFRESH`].
-fn refresh_windows_accent() {
-    refresh_windows_accent_at(Instant::now(), crate::single_instance::system_accent_colour);
-}
-
-/// [`refresh_windows_accent`] with the clock and the registry read passed in, for tests.
-fn refresh_windows_accent_at(now: Instant, read: impl FnOnce() -> Option<[u8; 3]>) {
-    let due = WINDOWS_ACCENT_READ.with(|m| {
-        let mut last = lock(m);
-        if last.is_some_and(|t| now.saturating_duration_since(t) < WINDOWS_ACCENT_REFRESH) {
-            return false;
-        }
-        *last = Some(now);
-        true
-    });
-    if due {
-        set_windows_accent(keep_last_good(read(), windows_accent()));
-    }
-}
-
-/// A failed read keeps the last colour that was read; blue is used only while none ever was.
-fn keep_last_good(read: Option<[u8; 3]>, last: Option<[u8; 3]>) -> Option<[u8; 3]> {
-    read.or(last)
-}
-
-/// `0x0100_0000 | 0xRRGGBB`; `0` is reserved for "no seed" (blue).
-fn pack_seed([r, g, b]: [u8; 3]) -> u32 {
-    0x0100_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
-}
-
-/// The packed effective seed; changes exactly when the applied accent colour changes.
-fn applied_accent_key() -> u32 {
-    effective_seed().map_or(0, pack_seed)
-}
-
-/// Syncs the active accent with the user's [`AccentPref`] and, when the effective colour changed,
-/// rewrites egui's dark and light styles so it shows on the next frame. Cheap when nothing changed.
-pub fn sync_accent(ctx: &egui::Context, pref: AccentPref) {
-    if pref == AccentPref::Windows {
-        refresh_windows_accent();
-        // The registry is polled, so wake up even when the app is otherwise idle.
-        ctx.request_repaint_after(WINDOWS_ACCENT_REFRESH);
-    }
-    set_accent(pref);
-    let key = applied_accent_key();
-    if APPLIED_ACCENT.with(|a| a.swap(key, Ordering::Relaxed)) != key {
-        apply_styles(ctx);
-        ctx.request_repaint();
-    }
-}
-
-fn apply_styles(ctx: &egui::Context) {
-    ctx.style_mut_of(egui::Theme::Dark, |s| apply_palette(s, ThemeMode::Dark));
-    ctx.style_mut_of(egui::Theme::Light, |s| apply_palette(s, ThemeMode::Light));
-}
+mod accent;
+pub use accent::*;
+pub(crate) mod input;
+mod segmented;
+pub use segmented::*;
+mod status;
+pub use status::*;
 
 /// Resolves a theme preference against egui's live system theme and Windows `AppsUseLightTheme`.
 pub fn resolve_theme(
@@ -808,10 +507,11 @@ pub enum ButtonKind {
     Secondary,
     /// Text-only button in the accent colour (blueprint 5.1).
     Ghost,
-    /// Outline: transparent fill, 1 px danger border and danger text. For destructive actions that
-    /// are not the final confirm, and so never competes with the accent toggle for attention.
+    /// Outline: transparent fill, 1 px danger border, danger text and a warning icon (the red never
+    /// stands alone). For destructive actions that are not the final confirm, and so never
+    /// competes with the accent toggle for attention.
     Danger,
-    /// Filled danger button for the final confirm of a destructive action.
+    /// Filled danger button, with a warning icon, for the final confirm of a destructive action.
     DangerSolid,
 }
 
@@ -896,15 +596,20 @@ pub fn button_with_palette<'a>(p: &Palette, kind: ButtonKind, label: &'a str) ->
             .stroke(Stroke::NONE)
             .corner_radius(radius::CONTROL)
             .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::Danger => egui::Button::new(button_label(label).color(p.danger))
-            .stroke(Stroke::new(1.0, p.danger))
-            .corner_radius(radius::CONTROL)
-            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
-        ButtonKind::DangerSolid => egui::Button::new(button_label(label).color(p.on_danger))
-            .fill(p.danger_fill)
-            .stroke(Stroke::NONE)
-            .corner_radius(radius::CONTROL)
-            .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
+        ButtonKind::Danger => {
+            egui::Button::new((danger_icon(p.danger), button_label(label).color(p.danger)))
+                .stroke(Stroke::new(1.0, p.danger))
+                .corner_radius(radius::CONTROL)
+                .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H))
+        }
+        ButtonKind::DangerSolid => egui::Button::new((
+            danger_icon(p.on_danger),
+            button_label(label).color(p.on_danger),
+        ))
+        .fill(p.danger_fill)
+        .stroke(Stroke::NONE)
+        .corner_radius(radius::CONTROL)
+        .min_size(egui::vec2(0.0, size::DIALOG_BUTTON_H)),
     }
 }
 
@@ -1058,8 +763,9 @@ pub fn add_button(
 ///
 /// Off is a `bg_hover` track with a 1 px `border_strong` rim and a `border_strong` knob, so it
 /// reads as a control on both themes; hovering it deepens the track to `bg_active`. On is the
-/// solid `accent_fill` with the `toggle_knob` knob and no rim. Disabled keeps the shape but
-/// drops to the faint knob.
+/// solid `accent` (>= 3:1 on every surface for every accent, which `accent_fill` is not in dark)
+/// with no rim and the `toggle_knob` knob, or `bg_app` where white would be under 3:1 on the
+/// track. Disabled keeps the shape but drops to the faint knob.
 pub fn toggle_colors(
     p: &Palette,
     on: bool,
@@ -1075,7 +781,12 @@ pub fn toggle_colors(
         };
     }
     if on {
-        (p.accent_fill, Stroke::NONE, p.toggle_knob)
+        let knob = if contrast(p.toggle_knob, p.accent) >= 3.0 {
+            p.toggle_knob
+        } else {
+            p.bg_app
+        };
+        (p.accent, Stroke::NONE, knob)
     } else {
         let fill = if hovered { p.bg_active } else { p.bg_hover };
         (fill, Stroke::new(1.0, p.border_strong), p.border_strong)
@@ -1151,9 +862,6 @@ pub const SETTINGS_ROW_PAD: f32 = space::S6;
 
 /// The inner margin of a [`status_chip`]: 10 x 5, 26 high with a caption line.
 pub const STATUS_CHIP_MARGIN: Margin = Margin::symmetric(10, 5);
-
-/// The line height inside a [`status_chip`].
-const STATUS_CHIP_LINE: f32 = 16.0;
 
 /// The inner margin of an [`error_notice`].
 pub const ERROR_NOTICE_MARGIN: Margin = Margin::symmetric(12, 10);
@@ -1233,105 +941,6 @@ pub fn settings_divider(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
     ui.painter()
         .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, p.border));
-}
-
-/// How a state reads at a glance: the colour of a [`status_dot`] or [`status_chip`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StatusTone {
-    /// Working: green.
-    Good,
-    /// Coming up or backing off: amber.
-    Warn,
-    /// Failed: red.
-    Bad,
-    /// Off or not started: the `offline` grey.
-    Idle,
-}
-
-impl StatusTone {
-    /// The palette colour of the tone.
-    pub fn color(self) -> Color32 {
-        let p = palette();
-        match self {
-            Self::Good => p.online,
-            Self::Warn => p.warning,
-            Self::Bad => p.danger,
-            Self::Idle => p.offline,
-        }
-    }
-}
-
-/// A filled dot 8 px across, in the colour of `tone`, laid out inline with text.
-pub fn status_dot(ui: &mut egui::Ui, tone: StatusTone) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), 4.0, tone.color());
-    resp
-}
-
-/// A pill with a status dot and a short label (the state of a bridge, say).
-pub fn status_chip(ui: &mut egui::Ui, tone: StatusTone, label: &str) -> egui::Response {
-    let p = palette();
-    egui::Frame::new()
-        .fill(if tone == StatusTone::Bad {
-            p.danger_bg
-        } else {
-            p.bg_input
-        })
-        .corner_radius(radius::PILL)
-        .inner_margin(STATUS_CHIP_MARGIN)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = space::SM;
-            // A 16 px line, not the 28 px control row, so the chip is 26 high.
-            ui.spacing_mut().interact_size.y = STATUS_CHIP_LINE;
-            ui.horizontal(|ui| {
-                status_dot(ui, tone);
-                ui.label(
-                    RichText::new(label)
-                        .font(font(text::CAPTION))
-                        .color(p.text_muted),
-                );
-            });
-        })
-        .response
-}
-
-/// A red notice box with `message` wrapped inside, for a failure the user can read and act on.
-pub fn error_notice(ui: &mut egui::Ui, message: &str) {
-    error_notice_label(ui, message);
-}
-
-/// [`error_notice`] that a screen reader announces as soon as it appears: the message is an
-/// assertive live region with the alert role. For an error that follows a user action (sign-in),
-/// where nothing else tells a screen-reader user that the action failed.
-pub fn error_alert(ui: &mut egui::Ui, message: &str) -> egui::Response {
-    let label = error_notice_label(ui, message);
-    ui.ctx().accesskit_node_builder(label.id, |node| {
-        node.set_role(egui::accesskit::Role::Alert);
-        node.set_live(egui::accesskit::Live::Assertive);
-    });
-    label
-}
-
-/// Draws the notice box and returns the response of the message label inside it.
-fn error_notice_label(ui: &mut egui::Ui, message: &str) -> egui::Response {
-    let p = palette();
-    egui::Frame::new()
-        .fill(p.danger_bg)
-        .stroke(Stroke::new(1.0, p.danger))
-        .corner_radius(radius::CONTROL)
-        .inner_margin(ERROR_NOTICE_MARGIN)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(
-                egui::Label::new(
-                    RichText::new(message)
-                        .font(font(text::BODY_SM))
-                        .color(p.text),
-                )
-                .wrap(),
-            )
-        })
-        .inner
 }
 
 /// The label column of a settings row: the title and the optional muted subtitle. Both wrap at the
@@ -1720,144 +1329,6 @@ pub fn icon_text_button(
     } else {
         resp
     }
-}
-
-/// Measures the total width of a Hearth [`segmented_control`] for layout-fit decisions.
-pub fn segmented_width(ui: &egui::Ui, options: &[(Option<super::icons::Icon>, &str)]) -> f32 {
-    let font_id = font(text::BODY_SM);
-    let inner: f32 = options
-        .iter()
-        .map(|(ic, lbl)| {
-            let g = ui
-                .painter()
-                .layout_no_wrap((*lbl).to_owned(), font_id.clone(), Color32::WHITE);
-            let ic_w = if ic.is_some() { 13.0 + 5.0 } else { 0.0 };
-            (22.0 + ic_w + g.size().x).ceil()
-        })
-        .sum();
-    let gaps = 2.0 * options.len().saturating_sub(1) as f32;
-    inner + gaps + 6.0
-}
-
-/// Hearth segmented radio control: rounded `bg_rail` pill container with a raised `bg_panel`
-/// active segment. Always lays segments left-to-right so Tab order equals reading order.
-///
-/// The segments sit in an unnamed radio group; prefer [`segmented_control_named`] where the row
-/// has a label.
-pub fn segmented_control<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    current: Option<T>,
-    options: &[(T, Option<super::icons::Icon>, &str)],
-) -> Option<T> {
-    segmented_control_in_group(ui, id, None, current, options)
-}
-
-/// [`segmented_control`] whose radio group is named `name` (the row label, e.g. "At startup"), so
-/// a screen reader announces the choice as "<name>, radio group" with the segments inside it.
-pub fn segmented_control_named<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    name: &str,
-    current: Option<T>,
-    options: &[(T, Option<super::icons::Icon>, &str)],
-) -> Option<T> {
-    segmented_control_in_group(ui, id, Some(name), current, options)
-}
-
-fn segmented_control_in_group<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + std::fmt::Debug,
-    name: Option<&str>,
-    current: Option<T>,
-    options: &[(T, Option<super::icons::Icon>, &str)],
-) -> Option<T> {
-    let p = palette();
-    let mut picked = None;
-    let total_w = segmented_width(
-        ui,
-        &options
-            .iter()
-            .map(|(_, ic, lbl)| (*ic, *lbl))
-            .collect::<Vec<_>>(),
-    );
-    ui.push_id(id, |ui| {
-        // The group node is the accessibility parent of the segments (Role::RadioButton).
-        let mut group = egui::UiBuilder::new().accessibility_role(egui::Role::RadioGroup);
-        if let Some(name) = name {
-            group = group.accessibility_label(name);
-        }
-        ui.scope_builder(group, |ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(total_w, 34.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    egui::Frame::new()
-                        .fill(p.bg_rail)
-                        .stroke(Stroke::new(1.0, p.border))
-                        .corner_radius(radius::CONTROL)
-                        .inner_margin(Margin::same(2))
-                        .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            let font_id = font(text::BODY_SM);
-                            for &(val, icon, label) in options {
-                                let active = current == Some(val);
-                                let fg = if active { p.text } else { p.text_muted };
-                                let galley = ui.painter().layout_no_wrap(
-                                    label.to_owned(),
-                                    font_id.clone(),
-                                    fg,
-                                );
-                                let ic_w = if icon.is_some() { 13.0 + 5.0 } else { 0.0 };
-                                let w = (22.0 + ic_w + galley.size().x).ceil();
-                                let (rect, resp) = ui
-                                    .allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::click());
-                                resp.widget_info(|| {
-                                    egui::WidgetInfo::selected(
-                                        egui::Role::RadioButton,
-                                        ui.is_enabled(),
-                                        active,
-                                        label,
-                                    )
-                                });
-                                if ui.is_rect_visible(rect) {
-                                    let seg_r =
-                                        CornerRadius::same(radius::CONTROL.saturating_sub(2));
-                                    if active {
-                                        ui.painter().rect_filled(rect, seg_r, p.bg_panel);
-                                        ui.painter().rect_stroke(
-                                            rect,
-                                            seg_r,
-                                            Stroke::new(1.0, p.border),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    } else if resp.hovered() && ui.is_enabled() {
-                                        ui.painter().rect_filled(rect, seg_r, p.bg_active);
-                                    }
-                                    let mut x = rect.left() + 11.0;
-                                    if let Some(ic) = icon {
-                                        let ic_rect = egui::Rect::from_center_size(
-                                            egui::pos2(x + 6.5, rect.center().y),
-                                            egui::vec2(13.0, 13.0),
-                                        );
-                                        super::icons::paint(ui.painter(), ic_rect, ic, fg);
-                                        x += 18.0;
-                                    }
-                                    let text_pos =
-                                        egui::pos2(x, rect.center().y - galley.size().y / 2.0);
-                                    ui.painter().galley(text_pos, galley, fg);
-                                    paint_focus_ring(ui, &resp, radius::CONTROL.saturating_sub(2));
-                                }
-                                if resp.clicked() && !active {
-                                    picked = Some(val);
-                                }
-                            }
-                        });
-                },
-            );
-        });
-    });
-    picked
 }
 
 /// Hearth labelled accent swatch (30 px circle + outer selection ring + short caption below).
@@ -2267,7 +1738,8 @@ pub fn font_semibold(size: f32) -> FontId {
 /// Installs both Dark and Light styles into `ctx`. Call once at startup, after the fonts.
 pub fn install(ctx: &egui::Context) {
     apply_styles(ctx);
-    APPLIED_ACCENT.with(|a| a.store(applied_accent_key(), Ordering::Relaxed));
+    input::InputChrome::install(ctx);
+    mark_accent_applied();
     ctx.set_theme(egui::Theme::Dark);
     set_mode(ThemeMode::Dark);
 }
@@ -2385,6 +1857,8 @@ pub fn apply_palette(style: &mut egui::Style, mode: ThemeMode) {
 
     w.inactive.bg_fill = p.bg_hover;
     w.inactive.weak_bg_fill = p.bg_hover;
+    // Buttons rest without an edge in dark and with a quiet one in light. Text fields get their
+    // own 3:1 edge from `input::InputChrome`, so this stays the button look.
     w.inactive.bg_stroke = match mode {
         ThemeMode::Dark => Stroke::NONE,
         ThemeMode::Light => Stroke::new(1.0, p.border),
@@ -3178,371 +2652,6 @@ mod tests {
         }
         assert!(checked, "clicking toggle_switch must flip checked");
     }
-
-    /// Resets the process-wide accent when a test ends, also on panic.
-    struct RestoreBlue;
-    impl Drop for RestoreBlue {
-        fn drop(&mut self) {
-            set_windows_accent(None);
-            set_accent(AccentPref::Blue);
-            WINDOWS_ACCENT_READ.with(|m| *lock(m) = None);
-        }
-    }
-
-    #[test]
-    fn palette_for_takes_the_cheap_path_and_still_follows_every_accent_change() {
-        let _restore = RestoreBlue;
-        let slow = || SLOW_LOOKUPS.with(Cell::get);
-        let derived = |pref, mode| derive_accent(accent_seed(pref, None).unwrap(), mode);
-        let before = slow();
-
-        set_accent(AccentPref::Teal);
-        let teal = palette_for(ThemeMode::Dark);
-        assert_eq!(slow(), before + 1, "first use derives the palette");
-        for _ in 0..1000 {
-            assert!(std::ptr::eq(palette_for(ThemeMode::Dark), teal));
-        }
-        assert_eq!(slow(), before + 1, "repeat calls must not search the cache");
-
-        // The other mode has its own entry.
-        let light = palette_for(ThemeMode::Light);
-        assert!(!std::ptr::eq(light, teal));
-        assert_eq!(
-            light.accent_fill,
-            derived(AccentPref::Teal, ThemeMode::Light).accent_fill
-        );
-
-        // Switching accent returns the right palette, also when going back to an earlier one.
-        set_accent(AccentPref::Rose);
-        let rose = palette_for(ThemeMode::Dark);
-        assert_eq!(
-            rose.accent_fill,
-            derived(AccentPref::Rose, ThemeMode::Dark).accent_fill
-        );
-        assert_ne!(rose.accent_fill, teal.accent_fill);
-        set_accent(AccentPref::Teal);
-        assert!(std::ptr::eq(palette_for(ThemeMode::Dark), teal));
-
-        // A new Windows reading is a new key; blue bypasses the cache and is the built-in set.
-        set_accent(AccentPref::Windows);
-        set_windows_accent(Some([200, 40, 90]));
-        let first = palette_for(ThemeMode::Dark).accent_fill;
-        set_windows_accent(Some([20, 160, 60]));
-        assert_ne!(palette_for(ThemeMode::Dark).accent_fill, first);
-        set_accent(AccentPref::Blue);
-        let slow_before_blue = slow();
-        assert_eq!(palette_for(ThemeMode::Dark).accent_fill, DARK.accent_fill);
-        assert_eq!(slow(), slow_before_blue, "blue never derives a palette");
-    }
-
-    fn windows_read_stamp() -> Option<Instant> {
-        WINDOWS_ACCENT_READ.with(|m| *lock(m))
-    }
-
-    #[test]
-    fn the_windows_swatch_preview_refreshes_the_cached_accent_before_windows_is_selected() {
-        let _restore = RestoreBlue;
-        assert!(windows_read_stamp().is_none());
-        set_accent(AccentPref::Blue);
-
-        // Other swatches never touch the registry.
-        accent_preview(AccentPref::Teal, ThemeMode::Dark);
-        assert!(windows_read_stamp().is_none(), "Teal refreshed the accent");
-
-        // The Windows swatch reads it, and shows what it read (blue when nothing was readable).
-        let preview = accent_preview(AccentPref::Windows, ThemeMode::Dark);
-        assert!(windows_read_stamp().is_some(), "the swatch never refreshed");
-        let expected = windows_accent().map_or(DARK.accent_fill, |seed| {
-            derive_accent(seed, ThemeMode::Dark).accent_fill
-        });
-        assert_eq!(preview, expected);
-
-        // A fresh reading is not read again until the refresh interval has passed.
-        set_windows_accent(Some([200, 40, 90]));
-        let shown = accent_preview(AccentPref::Windows, ThemeMode::Dark);
-        assert_eq!(
-            shown,
-            derive_accent([200, 40, 90], ThemeMode::Dark).accent_fill
-        );
-    }
-
-    #[test]
-    fn windows_accent_refresh_is_throttled_and_keeps_the_last_good_reading() {
-        let _restore = RestoreBlue;
-        let t0 = Instant::now();
-        let reads = std::cell::Cell::new(0);
-        let refresh = |at: Duration, reading: Option<[u8; 3]>| {
-            refresh_windows_accent_at(t0 + at, || {
-                reads.set(reads.get() + 1);
-                reading
-            });
-        };
-        let (red, green) = ([200, 40, 90], [20, 160, 60]);
-
-        // Nothing was ever read: a failed read leaves blue.
-        refresh(Duration::ZERO, None);
-        assert_eq!(windows_accent(), None);
-        assert_eq!(reads.get(), 1);
-
-        // Within the interval the registry is not read at all.
-        refresh(Duration::from_secs(1), Some(red));
-        assert_eq!(reads.get(), 1);
-        assert_eq!(windows_accent(), None);
-
-        refresh(Duration::from_secs(2), Some(red));
-        assert_eq!(reads.get(), 2);
-        assert_eq!(windows_accent(), Some(red));
-
-        // A transient failure keeps the last good colour instead of dropping to blue.
-        refresh(Duration::from_secs(4), None);
-        assert_eq!(reads.get(), 3);
-        assert_eq!(windows_accent(), Some(red));
-        set_accent(AccentPref::Windows);
-        assert_ne!(palette_for(ThemeMode::Dark), &DARK);
-
-        // A later good read replaces it.
-        refresh(Duration::from_secs(6), Some(green));
-        assert_eq!(windows_accent(), Some(green));
-    }
-
-    #[test]
-    fn a_failed_read_keeps_the_last_good_value_and_blue_only_if_there_never_was_one() {
-        let a = Some([1, 2, 3]);
-        let b = Some([4, 5, 6]);
-        assert_eq!(keep_last_good(b, a), b);
-        assert_eq!(keep_last_good(None, a), a);
-        assert_eq!(keep_last_good(b, None), b);
-        assert_eq!(keep_last_good(None, None), None);
-    }
-
-    /// The repaint delay egui reports for the frame in which `sync_accent` ran.
-    fn repaint_delay_after_sync(ctx: &egui::Context, pref: AccentPref) -> Duration {
-        let c = ctx.clone();
-        let mut out = ctx.run_ui(egui::RawInput::default(), |_ui| sync_accent(&c, pref));
-        out.textures_delta.clear();
-        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
-    }
-
-    #[test]
-    fn only_the_windows_accent_asks_for_a_repaint_while_idle() {
-        let _restore = RestoreBlue;
-        let ctx = egui::Context::default();
-        install(&ctx);
-        // No registry read in this test.
-        set_windows_accent(Some([200, 40, 90]));
-        WINDOWS_ACCENT_READ.with(|m| {
-            *lock(m) = Some(Instant::now());
-        });
-
-        // Let the first frames settle (applying the accent asks for an immediate repaint).
-        for _ in 0..3 {
-            repaint_delay_after_sync(&ctx, AccentPref::Windows);
-        }
-        assert_eq!(
-            repaint_delay_after_sync(&ctx, AccentPref::Windows),
-            WINDOWS_ACCENT_REFRESH
-        );
-
-        for _ in 0..3 {
-            repaint_delay_after_sync(&ctx, AccentPref::Teal);
-        }
-        assert_eq!(
-            repaint_delay_after_sync(&ctx, AccentPref::Teal),
-            Duration::MAX,
-            "a preset accent must not schedule repaints"
-        );
-        for _ in 0..3 {
-            repaint_delay_after_sync(&ctx, AccentPref::Blue);
-        }
-        assert_eq!(
-            repaint_delay_after_sync(&ctx, AccentPref::Blue),
-            Duration::MAX
-        );
-    }
-
-    /// Colours Windows might report, on top of the presets: extremes and mid tones.
-    const WINDOWS_SAMPLES: [[u8; 3]; 8] = [
-        [0, 120, 215],
-        [0, 0, 0],
-        [255, 255, 255],
-        [128, 128, 128],
-        [255, 0, 0],
-        [255, 255, 0],
-        [0, 255, 255],
-        [70, 70, 80],
-    ];
-
-    /// Every colour of a coarse RGB grid: 8 steps per channel, 512 seeds in all.
-    fn rgb_grid() -> impl Iterator<Item = [u8; 3]> {
-        const STEPS: u32 = 8;
-        let level = |i: u32| (i * 255 / (STEPS - 1)) as u8;
-        (0..STEPS).flat_map(move |r| {
-            (0..STEPS).flat_map(move |g| (0..STEPS).map(move |b| [level(r), level(g), level(b)]))
-        })
-    }
-
-    #[test]
-    fn the_rgb_grid_covers_8_steps_per_channel_from_black_to_white() {
-        let grid: Vec<[u8; 3]> = rgb_grid().collect();
-        assert_eq!(grid.len(), 512);
-        assert_eq!(grid.first(), Some(&[0, 0, 0]));
-        assert_eq!(grid.last(), Some(&[255, 255, 255]));
-        let mut reds: Vec<u8> = grid.iter().map(|c| c[0]).collect();
-        reds.dedup();
-        assert_eq!(reds, [0, 36, 72, 109, 145, 182, 218, 255]);
-    }
-
-    fn assert_accent_tokens_pass_wcag(name: &str, base: &Palette, t: AccentTokens) {
-        let stand_out = contrast(t.accent_fill, base.bg_raised);
-        assert!(
-            stand_out >= 1.8,
-            "{name}: fill vs dialog surface is {stand_out:.2}:1, needs 1.8:1"
-        );
-        for (what, fill) in [("fill", t.accent_fill), ("hover", t.accent_fill_hover)] {
-            let c = contrast(t.on_accent, fill);
-            assert!(c >= 4.5, "{name}: text on {what} is {c:.2}:1, needs 4.5:1");
-        }
-        for (surface, bg) in [
-            ("app", base.bg_app),
-            ("panel", base.bg_panel),
-            ("raised", base.bg_raised),
-            ("card", base.bg_card),
-            ("input", base.bg_input),
-        ] {
-            let c = contrast(t.accent, bg);
-            assert!(
-                c >= 4.5,
-                "{name}: accent on {surface} is {c:.2}:1, needs 4.5:1"
-            );
-        }
-        for (surface, bg) in [("hover", base.bg_hover), ("active", base.bg_active)] {
-            let c = contrast(t.accent, bg);
-            assert!(
-                c >= 3.0,
-                "{name}: accent on {surface} is {c:.2}:1, needs 3:1"
-            );
-        }
-        // The selected list row: the accent tint carries the text and the accent mark.
-        let mode = if base == &DARK {
-            ThemeMode::Dark
-        } else {
-            ThemeMode::Light
-        };
-        let soft = accent_soft(t.accent, base.bg_panel, mode);
-        let c = contrast(base.text, soft);
-        assert!(c >= 7.0, "{name}: text on accent_soft is {c:.2}:1");
-        let c = contrast(base.text_muted, soft);
-        assert!(c >= 4.5, "{name}: text_muted on accent_soft is {c:.2}:1");
-        let c = contrast(t.accent, soft);
-        assert!(
-            c >= 3.0,
-            "{name}: accent on accent_soft is {c:.2}:1, needs 3:1"
-        );
-    }
-
-    #[test]
-    fn every_accent_meets_wcag_aa_in_both_themes() {
-        for (mode_name, mode, base) in ALL_PALETTES {
-            // The built-in blue tokens.
-            assert_accent_tokens_pass_wcag(
-                &format!("blue {mode_name}"),
-                base,
-                AccentTokens {
-                    accent: base.accent,
-                    accent_fill: base.accent_fill,
-                    accent_fill_hover: base.accent_fill_hover,
-                    on_accent: base.on_accent,
-                },
-            );
-            // Every preset, plus Windows with a coarse grid of every RGB region and some samples.
-            for pref in AccentPref::ALL {
-                let seeds: Vec<[u8; 3]> = if pref == AccentPref::Windows {
-                    rgb_grid().chain(WINDOWS_SAMPLES).collect()
-                } else {
-                    accent_seed(pref, None).into_iter().collect()
-                };
-                for seed in seeds {
-                    assert_accent_tokens_pass_wcag(
-                        &format!("{pref:?} {seed:?} {mode_name}"),
-                        base,
-                        derive_accent(seed, mode),
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn windows_accent_without_a_reading_falls_back_to_blue() {
-        let _restore = RestoreBlue;
-        set_windows_accent(None);
-        set_accent(AccentPref::Windows);
-        assert_eq!(palette_for(ThemeMode::Dark), &DARK);
-        assert_eq!(palette_for(ThemeMode::Light), &LIGHT);
-        set_windows_accent(Some([200, 40, 90]));
-        assert_ne!(palette_for(ThemeMode::Dark).accent_fill, DARK.accent_fill);
-    }
-
-    #[test]
-    fn accent_only_changes_accent_tokens_and_never_semantic_colours() {
-        let _restore = RestoreBlue;
-        for pref in AccentPref::ALL {
-            set_windows_accent(Some([200, 40, 90]));
-            set_accent(pref);
-            for (name, mode, base) in ALL_PALETTES {
-                let p = palette_for(mode);
-                let same_but_accent = Palette {
-                    accent: base.accent,
-                    accent_fill: base.accent_fill,
-                    accent_fill_hover: base.accent_fill_hover,
-                    on_accent: base.on_accent,
-                    accent_soft: base.accent_soft,
-                    ..*p
-                };
-                assert_eq!(&same_but_accent, base, "{pref:?} {name}");
-                assert_eq!(p.danger, base.danger);
-                assert_eq!(p.warning, base.warning);
-                assert_eq!(p.success, base.success);
-                assert_eq!(p.info, base.info);
-                assert_eq!(p.info_bg, base.info_bg);
-            }
-        }
-    }
-
-    #[test]
-    fn changing_the_accent_updates_the_live_egui_visuals_without_reinstalling() {
-        let _restore = RestoreBlue;
-        let ctx = egui::Context::default();
-        install(&ctx);
-        let fill_of =
-            |ctx: &egui::Context, theme: egui::Theme| ctx.style_of(theme).visuals.selection.bg_fill;
-        assert_eq!(fill_of(&ctx, egui::Theme::Dark), DARK.accent_fill);
-
-        sync_accent(&ctx, AccentPref::Teal);
-        let seed = accent_seed(AccentPref::Teal, None).expect("teal seed");
-        let dark = derive_accent(seed, ThemeMode::Dark);
-        let light = derive_accent(seed, ThemeMode::Light);
-        assert_eq!(fill_of(&ctx, egui::Theme::Dark), dark.accent_fill);
-        assert_eq!(fill_of(&ctx, egui::Theme::Light), light.accent_fill);
-        assert_ne!(dark.accent_fill, DARK.accent_fill);
-        let dark_style = ctx.style_of(egui::Theme::Dark);
-        assert_eq!(dark_style.visuals.hyperlink_color, dark.accent);
-        assert_eq!(
-            dark_style.visuals.widgets.active.bg_stroke.color,
-            dark.accent
-        );
-
-        // The widgets of the next frame use the new colour.
-        run_headless(&ctx, egui::RawInput::default(), |ui| {
-            assert_eq!(ui.visuals().selection.bg_fill, dark.accent_fill);
-            assert_eq!(palette().accent, dark.accent);
-        });
-
-        sync_accent(&ctx, AccentPref::Blue);
-        assert_eq!(fill_of(&ctx, egui::Theme::Dark), DARK.accent_fill);
-        assert_eq!(fill_of(&ctx, egui::Theme::Light), LIGHT.accent_fill);
-    }
-
     #[test]
     fn accent_swatch_is_named_focusable_and_keyboard_activatable() {
         use egui::output::OutputEvent;
@@ -3635,9 +2744,10 @@ mod tests {
             let (hover_fill, _, _) = toggle_colors(p, false, true, true);
             assert_eq!(hover_fill, p.bg_active);
             let (on_fill, on_stroke, on_knob) = toggle_colors(p, true, false, true);
-            assert_eq!(on_fill, p.accent_fill);
+            assert_eq!(on_fill, p.accent);
             assert_eq!(on_stroke, Stroke::NONE);
-            assert_eq!(on_knob, p.toggle_knob);
+            // The knob is white where that clears 3:1 on the track, the app background otherwise.
+            assert!(contrast(on_knob, on_fill) >= 3.0);
         }
     }
 
@@ -3722,35 +2832,6 @@ mod tests {
         for p in [&LIGHT, &DARK] {
             assert_eq!(section_heading_style(p), (text::BODY_SM, p.text_muted));
         }
-    }
-
-    #[test]
-    fn the_idle_status_tone_uses_the_offline_grey() {
-        assert_eq!(StatusTone::Idle.color(), palette().offline);
-        assert_ne!(StatusTone::Idle.color(), palette().text_faint);
-    }
-
-    #[test]
-    fn a_status_chip_pads_10_by_5_round_its_line() {
-        assert_eq!(STATUS_CHIP_MARGIN, Margin::symmetric(10, 5));
-        let chip = in_ui(|ui| status_chip(ui, StatusTone::Good, "Running").rect);
-        assert_eq!(chip.height(), 26.0, "{chip:?}");
-    }
-
-    #[test]
-    fn an_error_notice_pads_12_by_10() {
-        assert_eq!(ERROR_NOTICE_MARGIN, Margin::symmetric(12, 10));
-        let (outer, line) = in_ui(|ui| {
-            let line = ui.fonts_mut(|f| f.row_height(&font(text::BODY_SM)));
-            let outer = ui.scope(|ui| error_notice(ui, "Failed")).response.rect;
-            (outer, line)
-        });
-        // One line, 10 above and below, inside a 1 px border.
-        assert!(
-            (outer.height() - (line + 20.0 + 2.0)).abs() < 0.5,
-            "notice {} high for a {line} line",
-            outer.height()
-        );
     }
 
     #[test]

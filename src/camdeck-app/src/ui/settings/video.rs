@@ -154,9 +154,13 @@ pub(super) fn sharper_zoom_controls(ui: &mut egui::Ui, current: SharperZoom, msg
         ),
         (SharperZoom::Off, None, i18n::t(Key::SettingsSharperZoomOff)),
     ];
-    if let Some(mode) =
-        theme::segmented_control(ui, "camdeck.settings.sharper_zoom", Some(current), &opts)
-    {
+    if let Some(mode) = theme::segmented_control_named(
+        ui,
+        "camdeck.settings.sharper_zoom",
+        i18n::t(Key::SettingsSharperZoom),
+        Some(current),
+        &opts,
+    ) {
         msgs.push(Msg::SetSharperZoom(mode));
     }
 }

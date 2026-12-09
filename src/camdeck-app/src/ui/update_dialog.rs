@@ -12,7 +12,7 @@
 use eframe::egui;
 
 use super::icons::{self, Icon};
-use super::{modal, theme};
+use super::{modal, raw_details, theme};
 use crate::brand;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg, UpdateStatus};
@@ -218,6 +218,9 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
                     .font(theme::font(theme::text::CAPTION))
                     .color(p.danger),
             );
+            if let Some(raw) = i18n::update_failed_details(e) {
+                raw_details::show(ui, "camdeck.update.details", raw);
+            }
             if needs_release_page(e) {
                 let page = if r.page_url.is_empty() {
                     latest_release_page()

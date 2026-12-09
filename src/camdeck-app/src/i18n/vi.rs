@@ -7,7 +7,7 @@ pub fn lookup(key: Key) -> &'static str {
         // Tile status & hints
         Key::TileHintEncryptionKey => "Sai hoặc thiếu mã xác minh camera",
         Key::TileHintImageEncryption => {
-            "Video bị mã hóa — cần mã xác minh hoặc kiểm tra cài đặt RTSP"
+            "Video bị mã hóa — cần mã xác minh hoặc kiểm tra cài đặt video LAN (RTSP) của camera"
         }
         Key::TileHintFfmpegMissing => "Thiếu FFmpeg",
         Key::TileHintEnterPassword => "Nhập lại mật khẩu / mã xác minh",
@@ -27,9 +27,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileReasonCloud => "Lỗi đám mây",
         Key::TileReasonStream => "Lỗi luồng video",
         Key::TileReasonKicked => "Đang mở ở nơi khác",
-        Key::TileCantConnect => "Không kết nối được",
+        Key::TileCantConnect => "Không kết nối được. Hãy thử lại.",
         Key::ImageEncryptionDetail => {
-            "Kiểm tra mã xác minh camera hoặc cài đặt Mã hóa hình ảnh cho RTSP LAN rồi thử lại."
+            "Kiểm tra mã xác minh camera hoặc cài đặt Mã hóa hình ảnh của video LAN (RTSP) rồi thử lại."
         }
         Key::EncryptionKeyDetail => {
             "Camera đang bật Mã hóa hình ảnh. Nhập mã xác minh in trên nhãn camera để giải mã."
@@ -66,16 +66,38 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ErrMedia => "lỗi phương tiện",
         Key::ErrIo => "lỗi đọc ghi",
         Key::ErrInternal => "lỗi nội bộ",
+        Key::ErrWhyNotSupported => {
+            "Camera hoặc cầu nối này chưa làm được việc đó. Hãy thử cách khác."
+        }
+        Key::ErrWhyAuth => "Mật khẩu hoặc mã chưa đúng. Kiểm tra rồi thử lại.",
+        Key::ErrWhyOffline => {
+            "Không liên lạc được với camera hoặc dịch vụ. Kiểm tra mạng rồi thử lại."
+        }
+        Key::ErrWhyTimeout => "Chờ quá lâu mà không có phản hồi. Kiểm tra mạng rồi thử lại.",
+        Key::ErrWhyRateLimited => {
+            "Thử quá nhiều lần trong thời gian ngắn. Chờ một phút rồi thử lại."
+        }
+        Key::ErrWhyVendor => "Dịch vụ của hãng camera báo lỗi. Hãy thử lại sau.",
+        Key::ErrWhyIncompatible => {
+            "Phiên bản này không dùng được với Peeper. Cập nhật cầu nối rồi thử lại."
+        }
+        Key::ErrWhyProtocol => "Không hiểu được phản hồi. Khởi động lại camera rồi thử lại.",
+        Key::ErrWhySecretStore => "Peeper không mở được kho mật khẩu. Mở lại Peeper rồi thử lại.",
+        Key::ErrWhyMedia => "Không mở được video. Kiểm tra cài đặt luồng của camera rồi thử lại.",
+        Key::ErrWhyIo => {
+            "Peeper không đọc hoặc ghi được tệp. Kiểm tra dung lượng ổ đĩa rồi thử lại."
+        }
+        Key::ErrWhyInternal => "Peeper gặp lỗi bên trong. Hãy thử lại hoặc mở lại Peeper.",
 
         // Banners & toasts
         Key::SnapshotSaved => "Đã lưu ảnh: {path}",
-        Key::SnapshotFailed => "Chụp ảnh thất bại: {error}.",
+        Key::SnapshotFailed => "Không chụp được ảnh. {error}",
         Key::RecordingSaved => "Đã lưu video: {path}",
         Key::RecordingDiskFull => {
             "Ghi hình đã dừng: ổ đĩa đầy. Giải phóng dung lượng hoặc đổi thư mục ghi hình."
         }
         Key::RecordingIoFailed => {
-            "Ghi hình thất bại: lỗi đọc ghi. Kiểm tra thư mục ghi hình trong Cài đặt."
+            "Ghi hình đã dừng vì không ghi được tệp. Kiểm tra thư mục ghi hình trong Cài đặt."
         }
         Key::SettingsSaveFailed => "Không lưu được cài đặt.",
         Key::LayoutSaveFailed => "Không lưu được bố cục.",
@@ -84,18 +106,20 @@ pub fn lookup(key: Key) -> &'static str {
         Key::LoginExpired => "Phiên đăng nhập đã hết hạn. Hãy bắt đầu lại.",
         Key::LoginCheckFields => "Đăng nhập thất bại. Kiểm tra các trường rồi thử lại.",
         Key::LoginDone => "Đã đăng nhập {id}.",
-        Key::LoginFailed => "Đăng nhập {id} thất bại: {error}.",
-        Key::LoginRetry => "Chưa gửi được đăng nhập {id}: {error}. Bấm Gửi để thử lại.",
-        Key::AccountActionFailed => "Thao tác tài khoản thất bại: {error}.",
+        Key::LoginFailed => "Đăng nhập {id} thất bại. {error}",
+        Key::LoginRetry => "Chưa gửi được đăng nhập {id}. {error}",
+        Key::AccountActionFailed => "Thao tác tài khoản thất bại. {error}",
         Key::VerifyCodeSaved => "Đã lưu mã xác minh; đang kết nối lại.",
         Key::VerifyCodeEphemeral => {
             "Đã dùng mã xác minh cho phiên này (không truy cập được kho mật khẩu)."
         }
-        Key::PlaybackListFailed => "Tải danh sách bản ghi thất bại: {error}.",
+        Key::PlaybackListFailed => "Không tải được danh sách bản ghi. {error}",
 
         // Startup errors
         Key::DataDirError => "Không ghi được vào thư mục dữ liệu:",
-        Key::StartupFailed => "Không thể khởi động Peeper: {error}",
+        Key::StartupFailed => {
+            "Peeper không khởi động được. Nếu Peeper còn trong Trình quản lý tác vụ, hãy đóng nó ở đó rồi mở lại.\n\nChi tiết: {error}"
+        }
 
         // Common actions & shell chrome
         Key::AddCamera => "Thêm camera",
@@ -206,7 +230,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::Close => "Đóng",
         Key::Apply => "Áp dụng",
         Key::ResetDefault => "Mặc định",
-        Key::Delete => "Xoá",
+        Key::Delete => "Xóa",
         Key::Confirm => "Xác nhận",
         Key::Edit => "Sửa",
         Key::Refresh => "Làm mới",
@@ -218,8 +242,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SignInCloud => "Đăng nhập tài khoản đám mây",
 
         // PTZ
-        Key::PtzZoomIn => "Phóng to (+)",
-        Key::PtzZoomOut => "Thu nhỏ (−)",
+        Key::PtzZoomIn => "Zoom vào (+)",
+        Key::PtzZoomOut => "Zoom ra (−)",
         Key::PtzPad => "Xoay camera: giữ để di chuyển, hoặc dùng phím mũi tên",
         Key::PtzSpeed => "Tốc độ PTZ: {label} (bấm để đổi)",
         Key::PtzSpeedSlow => "Chậm",
@@ -243,18 +267,18 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::PtzPreset => "Vị trí đặt sẵn",
         Key::PtzPresetNumbered => "Vị trí {n}",
-        Key::PtzNoPresets => "Chưa có điểm đặt",
+        Key::PtzNoPresets => "Chưa có vị trí đặt sẵn",
         Key::PtzPresetSave => "Lưu vị trí",
         Key::PtzPresetSaveTitle => "Lưu vị trí",
         Key::PtzPresetRename => "Đổi tên",
         Key::PtzPresetRenameTitle => "Đổi tên vị trí",
-        Key::PtzPresetDelete => "Xoá vị trí",
+        Key::PtzPresetDelete => "Xóa vị trí",
         Key::PtzPresetNameHint => "Tên vị trí (tuỳ chọn)",
-        Key::PtzPresetSaveFailed => "Không lưu được vị trí: {error}.",
-        Key::PtzPresetDeleteFailed => "Không xoá được vị trí: {error}.",
+        Key::PtzPresetSaveFailed => "Không lưu được vị trí đặt sẵn. {error}",
+        Key::PtzPresetDeleteFailed => "Không xóa được vị trí đặt sẵn. {error}",
         Key::PtzPresetNoPreview => "Chưa có ảnh xem trước",
         Key::PtzPresetRenameFailed => {
-            "Camera không nhận tên mới ({error}). Tên chỉ được lưu trong Peeper."
+            "Camera không nhận tên mới nên tên chỉ được lưu trong Peeper. {error}"
         }
         Key::PtzPresetRenameLocalOnly => {
             "Camera này không lưu được tên vị trí, nên tên chỉ được lưu trong Peeper."
@@ -288,7 +312,7 @@ pub fn lookup(key: Key) -> &'static str {
 
         // Playback
         Key::PlaybackSdBadge => "Thẻ nhớ",
-        Key::PlaybackViaCloudBadge => "Thẻ nhớ · Cloud",
+        Key::PlaybackViaCloudBadge => "Thẻ nhớ · Đám mây",
         Key::PlaybackPrevDay => "Ngày trước",
         Key::PlaybackNextDay => "Ngày sau",
         Key::PlaybackToday => "Hôm nay",
@@ -305,7 +329,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PlaybackPickSegment => "Chọn một đoạn trên dòng thời gian bên dưới để phát",
         Key::PlaybackPlayLatest => "Phát bản ghi mới nhất",
         Key::PlaybackSegmentsCount => "{count} đoạn ghi hình",
-        Key::PlaybackCloudLegend => "Cloud",
+        Key::PlaybackCloudLegend => "Đám mây",
         Key::PlaybackCloudNotPlayable => "Bản ghi cloud chưa phát được trong Peeper",
         Key::PlaybackJumpToEvent => "Nhảy tới sự kiện",
         Key::PlaybackEventsLoading => "Đang tải sự kiện…",
@@ -355,7 +379,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsSystemTitleBar => "Dùng thanh tiêu đề hệ thống",
         Key::SettingsPopupsOnTop => "Giữ cửa sổ bật lên trên các cửa sổ khác",
         Key::SettingsPopupsOnTopHint => {
-            "Bật: cửa sổ bật lên luôn nằm trên các ứng dụng khác, kể cả khi bạn chuyển đi. Tắt: chúng đi cùng Peeper và nằm sau ứng dụng khác khi bạn nhấn Alt+Tab."
+            "Bật: cửa sổ bật lên luôn nằm trên các ứng dụng khác, kể cả khi bạn chuyển đi. Tắt: chúng đi cùng Peeper và nằm sau ứng dụng khác khi bạn bấm Alt+Tab."
         }
         Key::SettingsStorage => "Lưu trữ",
         Key::SettingsAdvanced => "Nâng cao",
@@ -434,15 +458,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PadBackground => "Vẫn nhận khi cửa sổ ở nền",
         Key::PadButtons => "Nút bấm",
         Key::PadPressButton => "Bấm một nút…",
-        Key::PadBindTip => "Bấm vào rồi nhấn nút trên tay cầm",
+        Key::PadBindTip => "Bấm vào đây rồi bấm một nút trên tay cầm",
         Key::PadTest => "Thử tay cầm",
         Key::PadReset => "Khôi phục mặc định",
         Key::PadSticks => "Cần trái xoay camera, cần phải dời khung zoom, LT/RT (L2/R2) zoom.",
-        Key::PadPresetHint => "Giữ {button} + D-pad: điểm đặt 1–4",
+        Key::PadPresetHint => "Giữ {button} + D-pad: vị trí đặt sẵn 1–4",
         Key::PadConnected => "Đã kết nối {name}",
         Key::PadDisconnected => "Đã ngắt {name}",
         Key::PadNoPtz => "Camera này không xoay được",
-        Key::PadNoPreset => "Chưa có điểm đặt {n}",
+        Key::PadNoPreset => "Chưa có vị trí đặt sẵn {n}",
         Key::PadActFullscreen => "Toàn màn hình",
         Key::PadActBack => "Quay lại",
         Key::PadActSnapshot => "Chụp ảnh",
@@ -466,12 +490,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ShortcutCatApp => "Ứng dụng",
         Key::ShortcutChange => "Đổi",
         Key::ShortcutResetAll => "Đặt lại mọi phím tắt",
-        Key::ShortcutPress => "Nhấn một phím cho “{action}”. Esc để huỷ.",
+        Key::ShortcutPress => "Bấm một phím cho “{action}”. Bấm Esc để hủy.",
         Key::ShortcutUnbound => "Chưa gán",
         Key::ShortcutReserved => "{key} đã được dành riêng, không dùng được.",
         Key::ShortcutUsedBy => "Trùng phím: {key} đang dùng cho “{action}”.",
         Key::ShortcutHoldHint => "Giữ phím",
-        Key::ShortcutPressKey => "Nhấn một phím…",
+        Key::ShortcutPressKey => "Bấm một phím…",
         Key::ShortcutUseHere => "Dùng {key} ở đây",
         Key::ShortcutConflictUnset => "“{action}” sẽ thành Chưa gán.",
         Key::ShortcutConflictLose => "“{action}” sẽ mất {key}.",
@@ -506,8 +530,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ActPtzDown => "Cúi xuống",
         Key::ActPtzLeft => "Xoay trái",
         Key::ActPtzRight => "Xoay phải",
-        Key::ActPtzZoomIn => "Phóng to",
-        Key::ActPtzZoomOut => "Thu nhỏ",
+        Key::ActPtzZoomIn => "Zoom vào",
+        Key::ActPtzZoomOut => "Zoom ra",
         Key::ActEco => "Bật hoặc tắt chế độ tiết kiệm",
         Key::ActSettings => "Mở cài đặt",
         Key::ActNotifications => "Hiện hoặc ẩn thông báo",
@@ -595,8 +619,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpDirRight => "sang phải",
         Key::McpDirUp => "lên",
         Key::McpDirDown => "xuống",
-        Key::McpDirZoomIn => "phóng to",
-        Key::McpDirZoomOut => "thu nhỏ",
+        Key::McpDirZoomIn => "zoom vào",
+        Key::McpDirZoomOut => "zoom ra",
         Key::SettingsMcpConnected => "Đang có một tác nhân AI kết nối.",
         Key::SettingsMcpConnectTitle => "Kết nối ứng dụng AI",
         Key::SettingsMcpConnectHint => {
@@ -684,7 +708,7 @@ pub fn lookup(key: Key) -> &'static str {
             "Tự động dùng GPU nếu được, không thì dùng CPU. GPU luôn thử dùng GPU. CPU không dùng GPU."
         }
         Key::SettingsDecodeGpu => "GPU",
-        Key::SettingsDecodeAdapter => "GPU giải mã",
+        Key::SettingsDecodeAdapter => "Card đồ họa xử lý video",
         Key::SettingsDecodeAdapterDefault => "Mặc định của hệ thống",
         Key::SettingsDecodeAdapterMissing => "Không tìm thấy GPU đã chọn, đang dùng {name}",
         Key::DecodeNowGpuAll => "Hiện tại: GPU ({adapter}) cho cả {n} camera",
@@ -699,8 +723,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DecodeReasonNoHardwareGpu => "không tìm thấy GPU phần cứng",
         Key::DecodeReasonSoftwareAdapter => "card đồ họa chỉ chạy bằng phần mềm",
         Key::DecodeReasonUnsupported => "GPU này không hỗ trợ {what}",
-        Key::DecodeReasonOpenFailed => "bộ giải mã GPU không khởi động được",
-        Key::DecodeReasonNoFirstFrame => "bộ giải mã GPU không ra hình",
+        Key::DecodeReasonOpenFailed => "GPU không bắt đầu phát được video",
+        Key::DecodeReasonNoFirstFrame => "GPU không ra hình",
         Key::DecodeReasonDeviceLost => "GPU ngừng phản hồi",
         Key::SettingsSharperZoom => "Phóng to sắc nét",
         Key::SettingsSharperZoomAuto => "Tự động",
@@ -783,7 +807,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamScanHeading => "Trên mạng",
         Key::AddCamRescan => "Quét lại",
         Key::AddCamScanning => "Đang quét…",
-        Key::AddCamScanFailed => "Quét thất bại: {error}",
+        Key::AddCamScanFailed => {
+            "Không quét xong được. Kiểm tra máy tính đang cùng mạng với camera rồi quét lại."
+        }
         Key::AddCamScanEmpty => "Không thấy camera. Nhập bên dưới.",
         Key::AddCamUse => "Chọn",
         Key::AddCamDetailsHeading => "Thông tin camera",
@@ -795,27 +821,31 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamPasswordOptional => "Không bắt buộc",
         Key::AddCamAdvanced => "Nâng cao",
         Key::AddCamUsername => "Tài khoản",
-        Key::AddCamRtspPort => "Cổng RTSP",
-        Key::AddCamOnvifPort => "Cổng ONVIF",
+        Key::AddCamRtspPort => "Cổng video (RTSP)",
+        Key::AddCamOnvifPort => "Cổng điều khiển (ONVIF)",
         Key::AddCamMainPath => "Luồng chính",
         Key::AddCamSubPath => "Luồng phụ",
         Key::AddCamPresetHintEzviz => {
-            "Bật RTSP trong ứng dụng EZVIZ (Mạng LAN). Mật khẩu là mã xác minh 6 ký tự trên nhãn camera."
+            "Bật phát video qua mạng LAN (RTSP) trong ứng dụng EZVIZ. Mật khẩu là mã xác minh 6 ký tự trên nhãn camera."
         }
         Key::AddCamPresetHintImou => {
             "Mật khẩu là mã an toàn (Safety Code) trên nhãn camera hoặc mật khẩu bạn đã đặt."
         }
-        Key::AddCamPresetHintGeneric => "Nhập đường dẫn RTSP theo tài liệu của hãng camera.",
+        Key::AddCamPresetHintGeneric => {
+            "Nhập đường dẫn video (RTSP) theo tài liệu của hãng camera."
+        }
         Key::AddCamTest => "Thử",
         Key::AddCamTesting => "Đang thử kết nối…",
         Key::AddCamTestOk => "Kết nối được. {summary}",
-        Key::AddCamTestFailed => "Không kết nối được: {error}",
+        Key::AddCamTestFailed => {
+            "Không kết nối được. Kiểm tra địa chỉ, cổng và mật khẩu rồi thử lại."
+        }
         Key::AddCamAdd => "Thêm",
         Key::AddCamPasswordSection => "Mật khẩu",
         Key::AddCamNewPasswordHint => "Mật khẩu mới",
-        Key::AddCamClearPassword => "Xoá mật khẩu",
+        Key::AddCamClearPassword => "Xóa mật khẩu",
         Key::AddCamPasswordSaved => "Đã lưu mật khẩu mới.",
-        Key::AddCamPasswordCleared => "Đã xoá mật khẩu đã lưu.",
+        Key::AddCamPasswordCleared => "Đã xóa mật khẩu đã lưu.",
         Key::AddCamErrMissingName => "Nhập tên camera.",
         Key::AddCamErrMissingHost => "Nhập địa chỉ IP hoặc tên máy.",
         Key::AddCamErrBadHost => "Địa chỉ không hợp lệ. Chỉ nhập IP hoặc tên máy.",
@@ -861,7 +891,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportDialogTitle => "Nhập từ EZVIZ Studio",
         Key::ImportHelper => "Kiểm tra địa chỉ IP rồi bấm Nhập. Mật khẩu hỏi sau.",
         Key::ImportNoScanner => "Không có bộ quét mạng. Nhập IP thủ công.",
-        Key::ImportLoadFailed => "Không đọc được dữ liệu EZVIZ Studio: {error}",
+        Key::ImportLoadFailed => {
+            "Không đọc được dữ liệu EZVIZ Studio. Hãy đóng EZVIZ Studio rồi thử lại."
+        }
         Key::ImportNotFound => "Không tìm thấy dữ liệu EZVIZ Studio.",
         Key::ImportStudioDirHint => {
             "Để nhập từ thư mục khác, đặt CAMDECK_STUDIO_DIR là thư mục đó rồi khởi động lại Peeper."
@@ -874,9 +906,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportIpFoundTip => "Tự tìm thấy trên mạng",
         Key::ImportIpInvalid => "IP sai",
         Key::ImportScanning => "Đang quét…",
-        Key::ImportScanFailed => "Quét mạng thất bại: {error}. Nhập IP thủ công.",
+        Key::ImportScanFailed => {
+            "Quét mạng không thành công. Kiểm tra mạng hoặc nhập IP camera thủ công."
+        }
         Key::ImportFoundDevices => "Tìm thấy {count} trên mạng",
-        Key::ImportDetails => "Chi tiết",
+        Key::Details => "Chi tiết",
         Key::ImportCamerasHeading => "Camera sẽ nhập",
         Key::BridgesAccountsHeading => "Tài khoản",
         Key::BridgesCloudHeading => "Camera đám mây",
@@ -931,7 +965,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrUntrusted => "Bản phát hành trỏ ra ngoài kho mã của Peeper.",
         Key::UpdateErrSize => "Bộ cài tải về có kích thước sai.",
         Key::UpdateErrHash => "Bộ cài tải về không khớp mã kiểm tra nên đã bị xóa.",
-        Key::UpdateErrIo => "Không lưu hoặc không mở được bộ cài: {detail}",
+        Key::UpdateErrIo => {
+            "Không lưu hoặc không mở được bộ cài. Giải phóng dung lượng ổ đĩa rồi thử lại."
+        }
         Key::UpdateErrWrongPackage => "Tệp tải về không phải bộ cài Peeper nên đã bị xóa.",
         Key::UpdateErrMissingSignature => {
             "Bản phát hành này không có chữ ký nên không được cài. Hãy tải về từ trang phát hành."
@@ -958,7 +994,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateProgress => "{done} / {total} MB",
         Key::UpdateInstalled => "Đã cập nhật lên Peeper {version}.",
         Key::UpdateInstallFailed => {
-            "Không cài được bản cập nhật (mã {code}). Peeper vẫn dùng bản cũ. Nhật ký: {log}"
+            "Không cài được bản cập nhật nên Peeper vẫn dùng bản cũ. Hãy thử lại sau. Nhật ký: {log}"
         }
         Key::UpdateInstallNotStarted => "Trình cài bản cập nhật không chạy được. Nhật ký: {log}",
         Key::UpdateInstallStillRunning => {
@@ -995,13 +1031,13 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaLoading => "Đang đọc vùng từ camera…",
         Key::AreaSaving => "Đang lưu vào camera…",
         Key::AreaSaved => "Đã lưu vào camera.",
-        Key::AreaReadFailed => "Không đọc được vùng phát hiện: {error}",
-        Key::AreaSaveFailed => "Không lưu được: {error}. Camera giữ vùng cũ.",
-        Key::AreaIssueNoGrid => "câu trả lời của đám mây không có lưới vùng",
-        Key::AreaIssueGridSize => "đám mây báo kích thước lưới không hợp lệ",
-        Key::AreaIssueNotMasks => "dữ liệu vùng ở dạng Peeper chưa hiểu được",
-        Key::AreaIssueMaskCount => "số hàng của vùng không khớp với chiều cao lưới",
-        Key::AreaIssueMaskTooWide => "một hàng của vùng rộng hơn lưới",
+        Key::AreaReadFailed => "Không đọc được vùng phát hiện. {error}",
+        Key::AreaSaveFailed => "Không lưu được vùng phát hiện. {error} Camera giữ vùng cũ.",
+        Key::AreaIssueNoGrid => "Câu trả lời của đám mây không có lưới vùng.",
+        Key::AreaIssueGridSize => "Đám mây báo kích thước lưới không hợp lệ.",
+        Key::AreaIssueNotMasks => "Dữ liệu vùng ở dạng Peeper chưa hiểu được.",
+        Key::AreaIssueMaskCount => "Số hàng của vùng không khớp với chiều cao lưới.",
+        Key::AreaIssueMaskTooWide => "Một hàng của vùng rộng hơn lưới.",
         Key::AreaEmptyWarn => "Chưa đánh dấu ô nào: camera sẽ không báo động khi có chuyển động.",
         Key::AreaNoPicture => "Chưa có hình: lưới hiện trên nền trống.",
         Key::AreaTarget => "Vùng cho",
@@ -1021,7 +1057,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Mỗi lần xoay tới một vị trí, Peeper ghi vùng của vị trí đó vào camera để cảnh báo của chính camera cũng theo vùng này. Vùng được ghi ngay khi camera tới nơi; cùng một vùng không ghi lại trong vòng 30 giây."
         }
         Key::AreaPresetSyncTitle => "Vùng theo vị trí",
-        Key::AreaPresetSyncFailed => "Không đặt được vùng của camera cho vị trí này: {error}",
+        Key::AreaPresetSyncFailed => {
+            "Không đặt được vùng của camera cho vị trí đặt sẵn này. {error}"
+        }
 
         // Preset schedules
         Key::PresetScheduleTitle => "Lịch vị trí",
@@ -1036,12 +1074,14 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PresetScheduleInvalidTime => "Dùng định dạng 24 giờ HH:MM (vd. 07:00).",
         Key::PresetScheduleNoDays => "Chọn ít nhất một ngày.",
         Key::PresetScheduleInvalidPreset => "Hãy chọn một vị trí trong danh sách.",
-        Key::PresetScheduleMissingPreset => "Vị trí đã bị xoá",
+        Key::PresetScheduleMissingPreset => "Vị trí đã bị xóa",
         Key::PresetScheduleMissingPresetHint => {
             "Camera không còn vị trí này. Hãy chọn vị trí khác."
         }
         Key::PresetScheduleRowEnabled => "Chạy lịch này",
-        Key::PresetScheduleFailed => "Chuyển vị trí #{preset} ({time}) thất bại: {error}",
+        Key::PresetScheduleFailed => {
+            "Vị trí đặt sẵn #{preset} lúc {time} chưa chuyển được. {error}"
+        }
         Key::PresetScheduleCameras => "Camera",
         Key::PresetScheduleCountNone => "Chưa có lịch",
         Key::PresetScheduleCountOne => "1 lịch",
@@ -1078,10 +1118,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::WeekdaySatFull => "Thứ Bảy",
         Key::WeekdaySunFull => "Chủ Nhật",
         Key::RailGrid => "Lưới camera",
-        Key::RailSchedule => "Lịch preset của camera",
+        Key::RailSchedule => "Lịch vị trí đặt sẵn của camera",
         Key::ListSearchHint => "Tìm camera",
         Key::ListNoMatch => "Không có camera nào khớp",
-        Key::ListWatching => "{live} trên {total} đang xem",
+        Key::ListWatching => "Đang xem {live}/{total}",
         Key::StateLive => "Trực tiếp",
         Key::StateWaking => "Đang đánh thức",
         Key::StateAlarm => "Báo động",
@@ -1112,7 +1152,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SideLinkDisabled => "Đã tắt do lỗi liên tiếp",
         Key::SideLinkNotInstalled => "Chưa cài đặt",
         Key::SideLinkIdle => "Không phát",
-        Key::SideLanName => "LAN / ONVIF",
+        Key::SideLanName => "Mạng nhà (LAN)",
         Key::SideBridgeCameras => "{n} camera",
         Key::SideBridgeCamerasOne => "1 camera",
         Key::SideBridgeReconnect => "Kết nối lại",
@@ -1129,18 +1169,21 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ListViewList => "Dạng danh sách",
         Key::ListViewCards => "Dạng thẻ",
         Key::FsBack => "Về lưới",
-        Key::FsExit => "Thu nhỏ (Esc)",
+        Key::FsExit => "Thoát toàn màn hình (Esc)",
         Key::FsTalk => "Giữ để nói",
-        Key::FsSchedule => "Lịch preset",
+        Key::FsSchedule => "Lịch vị trí đặt sẵn",
         Key::FsOthers => "Camera khác",
         Key::StateAttempt => "Lần thử {n}",
         Key::PbHeaderTitle => "Phát lại · {name}",
         Key::PbHeaderClose => "Đóng (Esc)",
         Key::PbSourceGroup => "Nguồn ghi hình",
         Key::PbSourceSd => "Thẻ nhớ",
-        Key::PbSourceCloud => "Cloud",
+        Key::PbSourceCloud => "Đám mây",
         Key::PbSourceMissing => "Nguồn này không có bản ghi",
         Key::PbSourceNoCard => "Không có thẻ SD",
+        Key::SourceLan => "LAN",
+        Key::SourceCloud => "Đám mây",
+        Key::RecBadge => "Đang ghi",
         // Hearth panels & dialogs
         Key::NotifFilterAll => "Tất cả",
         Key::NotifFilterPeople => "Người",
@@ -1209,7 +1252,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsGamepadMapLeftStick => "Cần trái",
         Key::SettingsGamepadMapPanTilt => "Xoay camera",
         Key::SettingsGamepadMapTriggers => "LT / RT",
-        Key::SettingsGamepadMapZoom => "Thu nhỏ / phóng to",
+        Key::SettingsGamepadMapZoom => "Zoom ra / vào",
         Key::SettingsGamepadMapDpad => "Nút chéo",
         Key::SettingsGamepadMapSelectCam => "Chọn camera",
         Key::SettingsAdvancedBridges => "Cầu nối",
@@ -1220,12 +1263,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamStepFinish => "Hoàn tất",
         Key::AddCamStepOf => "Bước {step} trên 3",
         Key::AddCamLead => {
-            "Chọn cách thêm camera. Peeper không cần tài khoản và không gửi gì ra ngoài mạng nhà bạn."
+            "Camera LAN không cần tài khoản. Cầu nối của hãng dùng đám mây của hãng."
         }
         Key::AddCamMethodScan => "Tìm trong mạng nhà",
         Key::AddCamMethodScanDesc => "Tự tìm camera đang bật trong cùng Wi-Fi.",
         Key::AddCamMethodManual => "Nhập thủ công",
-        Key::AddCamMethodManualDesc => "Điền địa chỉ IP hoặc đường dẫn RTSP.",
+        Key::AddCamMethodManualDesc => "Điền địa chỉ IP của camera hoặc đường dẫn video (RTSP).",
         Key::AddCamMethodBridge => "Qua cầu nối hãng",
         Key::AddCamMethodBridgeDesc => "EZVIZ, Imou và các camera chỉ dùng đám mây.",
         Key::AddCamMethodImport => "Nhập từ EZVIZ Studio",
@@ -1309,7 +1352,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasSuggestReasonAccount => "Cùng tài khoản",
         Key::AreasOpenMap => "Mở sơ đồ 2D",
         Key::AreasOpenMapHint => {
-            "Sắp xếp khu vực và camera trên sơ đồ 2D. Nhấn vào camera để mở xem."
+            "Sắp xếp khu vực và camera trên sơ đồ 2D. Bấm vào camera để mở xem."
         }
         Key::MapTitle => "Sơ đồ khu vực",
         Key::MapSummary => "{areas} · {cameras}",
@@ -1324,7 +1367,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapEmptyCameras => "Hãy thêm camera để đặt lên sơ đồ 2D.",
         Key::MapEmptyAreasTitle => "Chưa có khu vực nào",
         Key::MapEmptyAreasDesc => {
-            "Khu vực nhóm camera theo vị trí — như Sân vườn hay Cổng trước — để bạn sắp xếp trên sơ đồ 2D này và mở xem chỉ với một nhấn."
+            "Khu vực nhóm camera theo vị trí — như Sân vườn hay Cổng trước — để bạn sắp xếp trên sơ đồ 2D này và mở xem chỉ với một lần bấm."
         }
         Key::MapEmptyAreasSuggestHint => {
             "Tạo khu vực mới bên dưới hoặc chấp nhận một gợi ý phía trên. Không có thay đổi nào được tự động áp dụng."
@@ -1340,7 +1383,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::MapCameraInAreaA11y => "{camera}, {state}, thuộc {area}",
         Key::MapCameraUnassignedA11y => "{camera}, {state}, chưa gán khu vực",
-        Key::MapCameraDesc => "Nhấn Enter để mở, phím mũi tên để di chuyển.",
+        Key::MapCameraDesc => "Bấm Enter để mở, dùng phím mũi tên để di chuyển.",
         Key::MapDropInArea => "Thả vào {area}",
         Key::MapDropUnassigned => "Thả ngoài khu vực (chưa gán)",
         Key::MapStatusMovedCamIn => "Đã chuyển {camera} sang {area}",
@@ -1358,15 +1401,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncSignOutAsk => {
             "Đăng xuất tài khoản Peeper khỏi máy này? Camera, bố cục và cài đặt vẫn ở lại trên máy."
         }
-        Key::SyncForgetData => "Đồng thời xoá dữ liệu đồng bộ trên thiết bị này",
+        Key::SyncForgetData => "Đồng thời xóa dữ liệu đồng bộ trên thiết bị này",
         Key::SyncForgetDataHint => {
-            "Xoá khoá đồng bộ của máy này. Để kết nối lại, bạn cần thiết bị khác duyệt hoặc mã khôi phục."
+            "Ngắt đồng bộ trên máy này và xóa khóa đồng bộ của máy. Để kết nối lại, bạn cần thiết bị khác duyệt hoặc mã khôi phục."
         }
-        Key::SyncForgetLocal => "Xoá dữ liệu đồng bộ trên thiết bị này",
+        Key::SyncForgetLocal => "Xóa dữ liệu đồng bộ trên thiết bị này",
         Key::SyncForgetLocalAsk => {
-            "Xoá khoá đồng bộ và mã thiết bị của máy này? Camera và cài đặt vẫn giữ nguyên. Không gửi gì đi."
+            "Ngắt đồng bộ trên máy này? Khóa đồng bộ và mã thiết bị của máy sẽ bị xóa. Camera và cài đặt vẫn giữ nguyên. Không gửi gì đi."
         }
-        Key::SyncForgetLocalButton => "Xoá",
+        Key::SyncForgetLocalButton => "Xóa",
         Key::SyncSignInGoogle => "Đăng nhập bằng Google",
         Key::SyncSignInBrowserHint => {
             "Mở trình duyệt của bạn. Peeper không bao giờ thấy mật khẩu Google của bạn."
@@ -1376,7 +1419,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncSignOut => "Đăng xuất",
         Key::SyncNow => "Đồng bộ ngay",
         Key::SyncRetry => "Thử lại",
-        Key::SyncStatusUnavailable => "Chế độ trên máy",
+        Key::SyncStatusUnavailable => "Chưa có đăng nhập",
         Key::SyncStatusSignedOut => "Chế độ trên máy",
         Key::SyncStatusSigningIn => "Đang đăng nhập…",
         Key::SyncStatusSyncing => "Đang đồng bộ…",
@@ -1402,7 +1445,7 @@ pub fn lookup(key: Key) -> &'static str {
             "Đây là thiết bị duy nhất của tài khoản nên không gỡ được. Hãy đăng xuất."
         }
         Key::SyncErrorStorageFull => {
-            "Bộ nhớ đồng bộ đã đầy. Xoá các camera không dùng nữa rồi thử lại."
+            "Bộ nhớ đồng bộ đã đầy. Xóa các camera không dùng nữa rồi thử lại."
         }
         Key::SyncErrorRefused => {
             "Dịch vụ đồng bộ từ chối thay đổi này. Hãy cập nhật Peeper rồi thử lại."
@@ -1523,12 +1566,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamTestFailedHint => "Bạn vẫn có thể thêm camera và sửa thông tin sau.",
         Key::AddCamBrandEzviz => "EZVIZ",
         Key::AddCamBrandImou => "Imou / Dahua",
-        Key::AddCamBrandGeneric => "Hãng khác (đường dẫn RTSP tự nhập)",
+        Key::AddCamBrandGeneric => "Hãng khác, tự nhập đường dẫn video (RTSP)",
         Key::AddCamScanTipsHeading => "Nếu không thấy camera:",
         Key::AddCamScanTipNetwork => "Máy tính và camera phải dùng cùng Wi-Fi hoặc cùng mạng.",
         Key::AddCamScanTipPower => "Kiểm tra camera đã cấp nguồn và khởi động xong.",
         Key::AddCamScanTipOnvif => {
-            "Một số camera không trả lời khi quét. Bật ONVIF hoặc truy cập LAN trong ứng dụng của camera, hoặc thêm camera bằng địa chỉ IP."
+            "Một số camera không trả lời khi quét. Bật truy cập LAN (ONVIF) trong ứng dụng của camera, hoặc thêm camera bằng địa chỉ IP."
         }
         Key::AddCamScanTipVpn => {
             "VPN hoặc tường lửa trên máy này có thể chặn việc quét. Tạm tắt rồi quét lại."

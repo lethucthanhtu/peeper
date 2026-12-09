@@ -25,6 +25,8 @@ pub use sources::Listed;
 pub const HEADER_H: f32 = size::POPUP_HEADER_H;
 /// Below this width the header drops the "Today" text and the title prefix.
 const COMPACT_W: f32 = 720.0;
+/// Below this width the controls sit flush, so the longer Vietnamese source words still fit.
+const FLUSH_W: f32 = 460.0;
 
 /// Where the recordings come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +124,11 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
     let mut actions = Vec::new();
     let p = theme::palette();
     let compact = rect.width() < COMPACT_W;
+    let gap = if rect.width() < FLUSH_W {
+        0.0
+    } else {
+        space::XS
+    };
 
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         ui.set_clip_rect(rect.intersect(ui.clip_rect()));
@@ -152,18 +159,18 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
             today_button_width(ui, today_label)
         };
         let day_w = size::ICON_BUTTON
-            + space::XS
+            + gap
             + calendar::trigger_width(date_w)
-            + space::XS
+            + gap
             + size::ICON_BUTTON
-            + (space::XS + space::XS)
+            + (gap + gap)
             + today_w;
         let chips_w = chips(input)
             .map(|(_, label, _)| chip_width(ui, label))
-            .reduce(|a, b| a + space::XS + b)
+            .reduce(|a, b| a + gap + b)
             .unwrap_or(0.0);
         let close_w = size::BUTTON_H_SM;
-        let right_w = day_w + (space::XS + space::SM) + chips_w + (space::XS + space::SM) + close_w;
+        let right_w = day_w + (gap + space::SM) + chips_w + (gap + space::SM) + close_w;
 
         let right = Rect::from_min_max(
             Pos2::new((inner.right() - right_w).max(inner.left()), inner.top()),
@@ -216,7 +223,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, input: &HeaderInput<'_>) -> Vec<Heade
                 .max_rect(right)
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
-                ui.spacing_mut().item_spacing.x = space::XS;
+                ui.spacing_mut().item_spacing.x = gap;
                 day_picker(ui, input, &date_text, date_w, compact, &mut actions);
                 ui.add_space(space::SM);
                 source_chips(ui, input, &mut actions);
@@ -269,7 +276,7 @@ fn day_picker(
             day_start_unix,
         });
     }
-    ui.add_space(space::XS);
+    ui.add_space(ui.spacing().item_spacing.x);
     let on_today = input.day >= input.today;
     let today_label = i18n::playback_today();
     let today = if compact {
@@ -654,7 +661,7 @@ mod tests {
             (Key::PbHeaderClose, "Close (Esc)", "Đóng (Esc)"),
             (Key::PbSourceGroup, "Recording source", "Nguồn ghi hình"),
             (Key::PbSourceSd, "SD card", "Thẻ nhớ"),
-            (Key::PbSourceCloud, "Cloud", "Cloud"),
+            (Key::PbSourceCloud, "Cloud", "Đám mây"),
             (
                 Key::PbSourceMissing,
                 "No recordings from this source",

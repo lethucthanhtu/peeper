@@ -32,7 +32,7 @@ use camdeck_lan::discovery::match_serials;
 use super::icons::Icon;
 use super::settings::{DirRejected, accept_dir};
 use super::theme::{self, ButtonKind, DialogAction, space};
-use super::{DialogContext, modal};
+use super::{DialogContext, modal, raw_details};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 use crate::storage_drive;
@@ -465,7 +465,7 @@ fn details_section(
     };
     theme::settings_group(ui, |ui| {
         egui::CollapsingHeader::new(
-            RichText::new(i18n::t(Key::ImportDetails))
+            RichText::new(i18n::t(Key::Details))
                 .font(theme::font(theme::text::BODY_SM))
                 .color(p.text_muted),
         )
@@ -673,7 +673,10 @@ fn draw_body(
         Some(Loaded::Ready { root, result }) => (root, result),
         other => {
             match other {
-                Some(Loaded::Failed(e)) => theme::error_notice(ui, &i18n::import_load_failed(e)),
+                Some(Loaded::Failed(e)) => {
+                    theme::error_notice(ui, i18n::import_load_failed());
+                    raw_details::show(ui, "camdeck.import.load.details", e);
+                }
                 _ => {
                     muted(ui, i18n::t(Key::ImportNotFound));
                     if studio_dir_override_allowed() {
@@ -748,7 +751,8 @@ fn draw_body(
             });
         } else if let Some(Err(e)) = &*found {
             ui.add_space(space::XS);
-            theme::error_notice(ui, &i18n::import_scan_failed(e));
+            theme::error_notice(ui, i18n::import_scan_failed());
+            raw_details::show(ui, "camdeck.import.scan.details", e);
         }
         ui.add_space(space::SM);
         for (i, cam) in result.cameras.iter().enumerate() {

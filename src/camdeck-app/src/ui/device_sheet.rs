@@ -58,7 +58,7 @@ pub fn format_bytes(n: u64) -> String {
     #[allow(clippy::cast_precision_loss)]
     let f = n as f64;
     if f >= GB {
-        format!("{:.1} GB", f / GB)
+        format!("{} GB", i18n::number(f / GB, 1))
     } else {
         format!("{:.0} MB", f / MB)
     }
@@ -284,7 +284,7 @@ mod tests {
             card(StorageState::Error),
         ]));
         assert_eq!(lines[0].0, i18n::storage_card_n(1));
-        assert_eq!(lines[0].1, i18n::storage_free("3.7 GB", "31.3 GB"));
+        assert_eq!(lines[0].1, i18n::storage_free("3,7 GB", "31,3 GB"));
         assert_eq!(lines[1].1, i18n::t(Key::StorageUnformatted));
         assert_eq!(lines[2].1, i18n::t(Key::StorageNoCard));
         assert_eq!(lines[3].1, i18n::t(Key::StorageError));
@@ -302,6 +302,8 @@ mod tests {
 
     #[test]
     fn sizes_format_in_gb_or_mb() {
+        assert_eq!(format_bytes(31_254_904_832), "31,3 GB");
+        i18n::set_lang(i18n::Lang::En);
         assert_eq!(format_bytes(31_254_904_832), "31.3 GB");
         assert_eq!(format_bytes(512_000_000), "512 MB");
         assert_eq!(format_bytes(0), "0 MB");
