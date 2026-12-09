@@ -32,6 +32,18 @@ use eframe::egui::{self, Key as EguiKey};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
+// Per-screen AccessKit name, role and focus tests (UX-63); they reuse this file's harness.
+#[path = "ui_accesskit/add_camera.rs"]
+mod add_camera;
+#[path = "ui_accesskit/common.rs"]
+mod common;
+#[path = "ui_accesskit/fullscreen.rs"]
+mod fullscreen;
+#[path = "ui_accesskit/toast.rs"]
+mod toast;
+#[path = "ui_accesskit/update_dialog.rs"]
+mod update_dialog;
+
 /// Language and theme are process-global, and `cargo test` runs the tests of this file on
 /// parallel threads, so a test holds this lock for as long as it relies on them.
 static GLOBALS: Mutex<()> = Mutex::new(());
