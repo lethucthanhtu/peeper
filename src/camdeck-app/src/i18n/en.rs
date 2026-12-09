@@ -1549,6 +1549,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamUseForAll => "Also use this password for the other cameras that need one ({count})",
         Key::AddCamPasswordSavedFor => "Password saved for {count} cameras.",
         // --- lane 2: playback ---
+        Key::PlaybackZoomReset => "Whole day",
+        Key::PlaybackZoomHint => "Scroll to zoom",
         // --- lane 2: detection, talk and map ---
         Key::TalkToggleIdle => "Talk. Click to start, or hold to talk",
         Key::TalkToggleHeld => "Talking. Release to stop",

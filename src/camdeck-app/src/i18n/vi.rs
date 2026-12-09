@@ -1527,6 +1527,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamUseForAll => "Dùng mật khẩu này cho cả các camera khác đang cần mật khẩu ({count})",
         Key::AddCamPasswordSavedFor => "Đã lưu mật khẩu cho {count} camera.",
         // --- lane 2: playback ---
+        Key::PlaybackZoomReset => "Cả ngày",
+        Key::PlaybackZoomHint => "Cuộn để phóng to",
         // --- lane 2: detection, talk and map ---
         Key::TalkToggleIdle => "Nói. Bấm để bắt đầu, hoặc giữ để nói",
         Key::TalkToggleHeld => "Đang nói. Thả ra để dừng",

@@ -23,6 +23,8 @@ use crate::gl_upload::TileTextures;
 use crate::i18n;
 use crate::state::{AlarmView, AppState, Msg, PlaybackState, PlaybackStatus};
 
+mod zoom;
+
 const TOP_BAR_H: f32 = playback_header::HEADER_H;
 /// The 24-hour strip: hour labels inside along its bottom edge, recordings as a band in the
 /// middle, alarms as tall markers (Hearth `.tl`).
@@ -43,8 +45,6 @@ const CHIP_H: f32 = size::BUTTON_H_SM;
 /// Below this width the playback bars swap their text buttons and legend for icons
 /// with tooltips.
 const COMPACT_W: f32 = 720.0;
-/// The least room an hour label on the ruler gets, so labels never touch.
-const RULER_LABEL_W: f32 = 44.0;
 const DAY_SECS: i64 = 86_400;
 /// Snap clicks within 5 minutes of a segment to that segment.
 const SNAP_SECS: i64 = 300;
@@ -504,15 +504,6 @@ fn playback_action_msg(action: TileAction, device: &DeviceId) -> Msg {
 /// The bars drop their text buttons for icons below this width.
 pub fn compact(width: f32) -> bool {
     width < COMPACT_W
-}
-
-/// Hours between two ruler labels: the smallest step that gives each label
-/// [`RULER_LABEL_W`] points.
-pub fn ruler_step(width: f32) -> u32 {
-    [1, 2, 3, 4, 6, 8, 12]
-        .into_iter()
-        .find(|&step| width * step as f32 / 24.0 >= RULER_LABEL_W)
-        .unwrap_or(24)
 }
 
 /// Height of the timeline panel: its rows, gaps, the chips' scroll bar gutter and the
@@ -1253,11 +1244,17 @@ fn timeline_panel(
                     node.set_numeric_value(numeric);
                     node.set_value(value);
                 });
+                // Zoomed in, the 24-hour track is wider than the strip; `track` is that track.
+                let zoom_key = (&pb.device, pb.day_start_unix);
+                let mut zoom = zoom::load(ui.ctx(), resp.id, zoom_key);
+                zoom::apply_input(ui, &resp, &mut zoom);
+                let track = zoom.virtual_track(track_rect);
                 msgs.extend(track_keys(ui, &resp, pb, tl.position));
-                msgs.extend(track_drag(ui, &resp, track_rect, pb, drag_anchor));
+                msgs.extend(track_drag(ui, &resp, track, pb, drag_anchor));
                 paint_track(
                     &ui.painter_at(track_rect),
                     track_rect,
+                    track,
                     pb,
                     events,
                     tl.position,
@@ -1265,14 +1262,16 @@ fn timeline_panel(
                 theme::paint_focus_ring(ui, &resp, radius::MD);
 
                 if let Some(pos) = resp.hover_pos() {
-                    let frac =
-                        ((pos.x - track_rect.left()) / track_rect.width().max(1.0)).clamp(0.0, 1.0);
+                    let frac = ((pos.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
                     let hover_t =
                         pb.day_start_unix + (f64::from(frac) * DAY_SECS as f64).round() as i64;
                     let x = pos.x.clamp(track_rect.left(), track_rect.right());
                     ui.painter()
                         .vline(x, track_rect.y_range(), Stroke::new(1.0, p.text_muted));
-                    let tip = format_hms(hover_t, pb.day_start_unix);
+                    let mut tip = format_hms(hover_t, pb.day_start_unix);
+                    if !zoom.is_zoomed() {
+                        tip = format!("{tip}\n{}", i18n::t(i18n::Key::PlaybackZoomHint));
+                    }
                     resp = if cloud_only_at(pb, hover_t) {
                         resp.on_hover_text(format!(
                             "{tip}\n{}",
@@ -1286,14 +1285,17 @@ fn timeline_panel(
                 if resp.clicked()
                     && let Some(pos) = resp.interact_pointer_pos()
                 {
-                    let frac =
-                        ((pos.x - track_rect.left()) / track_rect.width().max(1.0)).clamp(0.0, 1.0);
+                    let frac = ((pos.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0);
                     msgs.extend(track_click(pb, frac));
                 }
 
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         legend(ui, pb, compact);
+                        if zoom.is_zoomed() && zoom::whole_day_chip(ui) {
+                            zoom.reset();
+                            ui.ctx().request_repaint();
+                        }
                         ui.add_space(space::SM);
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             if events.is_empty() {
@@ -1311,6 +1313,7 @@ fn timeline_panel(
                         });
                     });
                 });
+                zoom::store(ui.ctx(), resp.id, zoom_key, zoom);
             });
     });
     msgs
@@ -2109,15 +2112,17 @@ pub fn track_click(pb: &PlaybackState, fraction: f32) -> Option<Msg> {
         .map(|(from_unix, to_unix)| Msg::PlaybackPlay { from_unix, to_unix })
 }
 
-/// Hour ticks inside the strip along its bottom edge: a short line and the label to its
-/// right, every [`ruler_step`] hours.
-fn paint_ticks(painter: &egui::Painter, track: Rect) {
+/// Time ticks inside the strip along its bottom edge: a short line and the label to its
+/// right. `track` is the whole day and `view` the part of it on screen.
+fn paint_ticks(painter: &egui::Painter, track: Rect, view: Rect) {
     let p = theme::palette();
-    let step = ruler_step(track.width());
-    let mut h = 0;
-    while h < 24 {
-        let x = track.left() + h as f32 / 24.0 * track.width();
-        if h > 0 {
+    let visible = (
+        (view.left() - track.left()) / track.width(),
+        (view.right() - track.left()) / track.width(),
+    );
+    for m in zoom::tick_minutes(track.width(), visible) {
+        let x = track.left() + m as f32 / 1440.0 * track.width();
+        if m > 0 {
             painter.vline(
                 x,
                 (track.bottom() - TICK_H)..=track.bottom(),
@@ -2127,11 +2132,10 @@ fn paint_ticks(painter: &egui::Painter, track: Rect) {
         painter.text(
             Pos2::new(x + 4.0, track.bottom() - TICK_H / 2.0),
             Align2::LEFT_CENTER,
-            format!("{h:02}:00"),
+            format!("{:02}:{:02}", m / 60, m % 60),
             mono(),
             p.text_muted,
         );
-        h += step;
     }
 }
 
@@ -2157,8 +2161,10 @@ pub fn band_rect(track: Rect, day_start_unix: i64, from: i64, to: i64) -> Rect {
     )
 }
 
+/// Paints the strip `view`; `track` is the 24-hour track under it, wider than `view` while zoomed.
 fn paint_track(
     painter: &egui::Painter,
+    view: Rect,
     track: Rect,
     pb: &PlaybackState,
     events: &[(i64, EventKind)],
@@ -2166,7 +2172,7 @@ fn paint_track(
 ) {
     let p = theme::palette();
     let r = egui::CornerRadius::same(radius::MD);
-    painter.rect_filled(track, r, p.bg_input);
+    painter.rect_filled(view, r, p.bg_input);
 
     let bar_r = egui::CornerRadius::same(2);
     for (s, e) in cloud_only(&pb.segments, &pb.cloud_segments) {
@@ -2200,7 +2206,7 @@ fn paint_track(
         }
     }
 
-    paint_ticks(painter, track);
+    paint_ticks(painter, track, view);
 
     for (t, kind) in events {
         painter.rect_filled(
@@ -2222,7 +2228,7 @@ fn paint_track(
     }
 
     painter.rect_stroke(
-        track,
+        view,
         r,
         Stroke::new(1.0, p.border),
         egui::StrokeKind::Inside,
@@ -2407,15 +2413,7 @@ mod tests {
     }
 
     #[test]
-    fn ruler_labels_keep_their_room_at_every_width() {
-        assert_eq!(ruler_step(3840.0), 1);
-        assert_eq!(ruler_step(1280.0), 1);
-        assert_eq!(ruler_step(400.0), 3);
-        assert_eq!(ruler_step(200.0), 6);
-        assert_eq!(ruler_step(10.0), 24);
-        for w in [200.0, 400.0, 640.0, 1280.0, 3840.0] {
-            assert!(w * ruler_step(w) as f32 / 24.0 >= RULER_LABEL_W || ruler_step(w) == 24);
-        }
+    fn the_bars_go_compact_below_a_width() {
         assert!(compact(400.0) && !compact(1280.0));
     }
 
@@ -3639,6 +3637,81 @@ mod tests {
             let (msgs, _) = run_key(vec![], None, true, k);
             assert!(msgs.is_empty(), "empty segments {k:?}: {msgs:?}");
         }
+    }
+
+    #[test]
+    fn zooming_the_track_offers_a_whole_day_chip_that_resets_it() {
+        use eframe::egui::accesskit::Role;
+
+        let p = pb(vec![(3600, 7200)], vec![]);
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        ctx.enable_accesskit();
+        let mut pass = 0usize;
+        let mut step = |events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 400.0))),
+                    events,
+                    time: Some(pass as f64 * 0.1),
+                    ..Default::default()
+                },
+                |ui| {
+                    let rect = Rect::from_min_size(
+                        Pos2::ZERO,
+                        egui::vec2(1280.0, timeline_height(ui.style())),
+                    );
+                    let tl = Timeline {
+                        events: &[],
+                        position: None,
+                        bar: play_bar(&p, false, None, false),
+                        clip_export: true,
+                        clip_busy: false,
+                        tools: PlaybackTools {
+                            snapshot: true,
+                            export: Some(true),
+                        },
+                        loading: false,
+                    };
+                    timeline_panel(ui, rect, &p, &tl, &mut None);
+                },
+            );
+            pass += 1;
+            out.textures_delta.clear();
+            let update = out.platform_output.accesskit_update?;
+            let slider_focused = update
+                .nodes
+                .iter()
+                .any(|(id, n)| *id == update.focus && n.role() == Role::Slider);
+            let chip = update.nodes.iter().any(|(_, n)| {
+                n.role() == Role::Button && n.label() == Some(i18n::t(i18n::Key::PlaybackZoomReset))
+            });
+            Some((slider_focused, chip))
+        };
+
+        step(vec![]);
+        let mut state = step(vec![]);
+        for _ in 0..20 {
+            if state.is_some_and(|(slider, _)| slider) {
+                break;
+            }
+            state = step(vec![key(egui::Key::Tab, true, false)]);
+        }
+        assert_eq!(state, Some((true, false)), "the whole day needs no chip");
+        step(vec![key(egui::Key::Plus, true, false)]);
+        let zoomed = step(vec![]);
+        assert_eq!(
+            zoomed.map(|s| s.1),
+            Some(true),
+            "a zoomed track offers the whole day"
+        );
+        step(vec![key(egui::Key::Num0, true, false)]);
+        let reset = step(vec![]);
+        assert_eq!(
+            reset.map(|s| s.1),
+            Some(false),
+            "0 goes back to the whole day"
+        );
     }
 
     #[test]

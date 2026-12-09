@@ -1396,6 +1396,8 @@ define_keys! {
     AddCamUseForAll,
     AddCamPasswordSavedFor,
     // --- lane 2: playback ---
+    PlaybackZoomReset,
+    PlaybackZoomHint,
     // --- lane 2: detection, talk and map ---
     TalkToggleIdle,
     TalkToggleHeld,
