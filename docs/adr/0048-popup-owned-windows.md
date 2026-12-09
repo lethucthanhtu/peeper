@@ -129,3 +129,36 @@ egui and eframe 0.37 viewports have no owner API: `ViewportBuilder` cannot set o
 `ViewportBuilder::with_owner` backed by it would remove the HWND-lookup heuristic and the late
 `GWLP_HWNDPARENT` call. Until then the helper in `popup_owner.rs` is the workaround. Revisit when
 egui adds an owner option.
+
+## Addendum (2026-12-09): a popup that replaces another stays above the main window
+
+Bug: **Settings** -> **Accounts & bridges** -> **Manage** opened the bridges manager behind the
+main window. Cause: a popup window is created and activated inside `show_viewport_immediate`, in the
+middle of a frame, and `PopupManager::end_frame` then handed the focus to the main window whenever any
+popup had closed (the Q-20 fix, "closing a popup keeps the main window"). Settings had just stopped
+being drawn, so the handoff ran while the new popup was still unowned, and raised the main window
+over it. Setting the owner afterwards (`GWLP_HWNDPARENT`) does not reorder windows, so the popup
+stayed behind. Any popup-to-popup switch had it.
+
+Decision, at the shared popup layer so every popup behaves the same:
+
+- **The handoff only happens when no popup is left.** `focus_handoff(closed, hiding, popups_left)` in
+  `popup_os.rs` is a pure function; a popup that is still open, or opened in the same frame, keeps
+  the focus. Closing the last popup (Q-20) and the tray-hide exception are unchanged.
+- **First adoption stacks the popup above its owner and the owner's other popups**
+  (`popup_owner::place_above_owner`: walk up from the main window over the run of popups it
+  already owns, then `SetWindowPos` after the window directly above the highest of them, or
+  `HWND_TOP` when there is none or it is topmost, with
+  `SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE`; inserting after the main window itself would put
+  the popup below it). A newer popup is so never hidden behind an older one. A popup that is
+  already anywhere above its owner is not moved, so the order the user gave the popups stays.
+  It does not raise over other applications and gives
+  no extra Alt+Tab or taskbar entry. A topmost popup (keep-on-top) is skipped, because inserting it
+  after a non-topmost window would drop its topmost state. A popup that is only re-verified (title
+  bar change) keeps its place.
+- **The window calls sit behind the `PopupOs` trait** (`find_popup`, `set_owner`,
+  `place_above_owner`, `reactivate_owner`). `SystemPopupOs` runs the Win32 calls; the manager tests
+  use a fake and check that the owner is set with the main handle once per new popup window.
+
+Rejected: sending a `Focus` command to the new popup (the viewport may not exist yet, and the
+window is already active); making the new popup topmost for a moment (it would cover other apps).

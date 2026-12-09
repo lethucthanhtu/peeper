@@ -14,6 +14,7 @@ use super::icons::{self, Icon};
 use super::theme::{self, radius, size, space, text};
 use super::titlebar;
 use crate::i18n;
+use crate::popup_os::{Handoff, PopupOs, SystemPopupOs, focus_handoff};
 use crate::state::Msg;
 
 /// Maximum fraction of the viewport height an embedded modal or floating panel may occupy.
@@ -312,6 +313,11 @@ impl PopupManager {
     /// Finishes the UI frame: flushes closed popups' final geometry into `Msg::RememberPopupRect`
     /// and renders the main-window modal scrim when a native OS modal popup is open.
     pub fn end_frame(&mut self, ctx: &egui::Context) -> Vec<Msg> {
+        self.end_frame_with(ctx, &SystemPopupOs)
+    }
+
+    /// [`Self::end_frame`] with the window calls behind `os` (a fake in tests).
+    fn end_frame_with(&mut self, ctx: &egui::Context, os: &dyn PopupOs) -> Vec<Msg> {
         let closed_kinds: Vec<String> = self
             .active
             .iter()
@@ -326,19 +332,21 @@ impl PopupManager {
             }
         }
         let closed = std::mem::take(&mut self.closed_this_frame);
-        if std::mem::take(&mut self.skip_handoff) {
-            // The app hid itself to the tray and closed its popups: refocusing would undo it.
-        } else if closed {
-            // The popup window is gone. Hand the focus straight back to the main window, so
+        let hiding = std::mem::take(&mut self.skip_handoff);
+        // `active` now holds only the popups drawn this frame, including one that opened as the
+        // replacement of the one that closed.
+        if focus_handoff(closed, hiding, self.active.len()) == Handoff::ToMain {
+            // The last popup window is gone. Hand the focus straight back to the main window, so
             // Windows does not pick another window to activate (which looked like the app
-            // minimising) and the main window is never left behind.
+            // minimising) and the main window is never left behind. Not while another popup is
+            // open: raising the main window then puts it over that popup (ADR-0048).
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
             if let Some(main) = self.main_hwnd {
-                crate::popup_owner::reactivate_owner(main);
+                os.reactivate_owner(main);
             }
         }
 
-        if self.adopt_new_popups() {
+        if self.adopt_new_popups(os) {
             ctx.request_repaint();
         }
         return_focus_from_closed_overlays(ctx);
@@ -361,7 +369,11 @@ impl PopupManager {
     /// windows; when no single window matches, the next frames try again, up to
     /// `ADOPT_REPAINT_FRAMES`, then the popup is left as it is until its title changes. Returns
     /// whether a popup is still waiting for its window and a repaint should be requested.
-    fn adopt_new_popups(&mut self) -> bool {
+    ///
+    /// The first time a window is found it is also put directly above the main window: the owner
+    /// set does not reorder windows, and the window may have been created under the main window
+    /// (ADR-0048). A window that is only re-verified keeps its place.
+    fn adopt_new_popups(&mut self, os: &dyn PopupOs) -> bool {
         let Some(main) = self.main_hwnd else {
             return false;
         };
@@ -372,14 +384,18 @@ impl PopupManager {
                 continue;
             }
             if let Some(known) = entry.hwnd {
-                if readopt(known, main) {
+                if os.set_owner(known, main) {
                     entry.adopted = true;
                     continue;
                 }
                 entry.hwnd = None;
             }
-            match find_and_adopt(main, &entry.title, &taken) {
+            let found = os
+                .find_popup(main, &entry.title, &taken)
+                .filter(|&hwnd| os.set_owner(hwnd, main));
+            match found {
                 Some(hwnd) => {
+                    os.place_above_owner(hwnd, main);
                     entry.adopted = true;
                     entry.hwnd = Some(hwnd);
                 }
@@ -469,30 +485,6 @@ impl PopupManager {
             self.queue_save_if_changed(kind.to_owned(), entry.live, entry.last_committed);
         }
     }
-}
-
-/// Re-applies the owner to the known popup window `hwnd` and checks it took; false when the
-/// window is gone (`adopt` checks `IsWindow` and `GW_OWNER`).
-#[cfg(windows)]
-fn readopt(hwnd: isize, main: isize) -> bool {
-    crate::popup_owner::adopt(hwnd, main)
-}
-
-#[cfg(not(windows))]
-fn readopt(_hwnd: isize, _main: isize) -> bool {
-    false
-}
-
-/// Finds the popup window titled `title` and makes it owned by `main`; returns its `HWND`.
-#[cfg(windows)]
-fn find_and_adopt(main: isize, title: &str, taken: &[isize]) -> Option<isize> {
-    let hwnd = crate::popup_owner::find_popup_hwnd(main, title, taken)?;
-    crate::popup_owner::adopt(hwnd, main).then_some(hwnd)
-}
-
-#[cfg(not(windows))]
-fn find_and_adopt(_main: isize, _title: &str, _taken: &[isize]) -> Option<isize> {
-    None
 }
 
 /// Paints a translucent scrim over the main window while a modal OS popup is open, blocking input
@@ -1772,6 +1764,10 @@ fn show_embedded_lightbox<S>(
 }
 
 #[cfg(test)]
+#[path = "modal_owner_tests.rs"]
+mod owner_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2148,12 +2144,18 @@ mod tests {
         );
         let _ = mgr.window_level("settings", "Settings");
         for _ in 0..ADOPT_REPAINT_FRAMES {
-            assert!(mgr.adopt_new_popups(), "still waiting for the window");
+            assert!(
+                mgr.adopt_new_popups(&SystemPopupOs),
+                "still waiting for the window"
+            );
         }
-        assert!(!mgr.adopt_new_popups(), "budget spent: no more repaints");
+        assert!(
+            !mgr.adopt_new_popups(&SystemPopupOs),
+            "budget spent: no more repaints"
+        );
         let spent = mgr.active["settings"].adopt_tries;
         let _ = mgr.end_frame(&ctx);
-        assert!(!mgr.adopt_new_popups());
+        assert!(!mgr.adopt_new_popups(&SystemPopupOs));
         assert_eq!(
             mgr.active["settings"].adopt_tries, spent,
             "retired: no more scans"
@@ -2161,7 +2163,7 @@ mod tests {
         // A new title (language switch) gets a fresh budget.
         let _ = mgr.window_level("settings", "Einstellungen");
         assert_eq!(mgr.active["settings"].adopt_tries, 0);
-        assert!(mgr.adopt_new_popups());
+        assert!(mgr.adopt_new_popups(&SystemPopupOs));
     }
 
     #[test]
