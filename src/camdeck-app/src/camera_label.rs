@@ -97,7 +97,10 @@ pub fn camera_labels_for(state: &AppState, ids: &[DeviceId]) -> Vec<String> {
             name,
             source: match id.bridge_parts() {
                 Some((bridge, _)) => Some(bridge),
-                None => id.as_str().starts_with("lan:").then_some("LAN"),
+                None => id
+                    .as_str()
+                    .starts_with("lan:")
+                    .then_some(i18n::t(Key::SourceLan)),
             },
             channel: None,
             device_id: id.as_str(),

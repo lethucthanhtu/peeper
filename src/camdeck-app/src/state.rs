@@ -5056,7 +5056,7 @@ fn bridge_display_label(provider: &str) -> String {
             let mut chars = other.chars();
             match chars.next() {
                 Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
-                None => "Cloud".to_owned(),
+                None => crate::i18n::t(crate::i18n::Key::SourceCloud).to_owned(),
             }
         }
     }

@@ -1114,6 +1114,9 @@ define_keys! {
     PbSourceCloud,
     PbSourceMissing,
     PbSourceNoCard,
+    SourceLan,
+    SourceCloud,
+    RecBadge,
     // Hearth panels & dialogs (notifications, lightbox, settings, add camera, about)
     NotifFilterAll,
     NotifFilterPeople,
@@ -2477,6 +2480,11 @@ pub fn pb_source_sd() -> &'static str {
 /// Source chip: cloud recordings.
 pub fn pb_source_cloud() -> &'static str {
     t(Key::PbSourceCloud)
+}
+
+/// The recording badge of a tile: the word, then the elapsed time.
+pub fn rec_badge(elapsed: std::time::Duration) -> String {
+    format!("{} {}", t(Key::RecBadge), record_elapsed(elapsed))
 }
 
 /// Tooltip on a source chip that has nothing to play.

@@ -1179,6 +1179,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PbSourceCloud => "Đám mây",
         Key::PbSourceMissing => "Nguồn này không có bản ghi",
         Key::PbSourceNoCard => "Không có thẻ SD",
+        Key::SourceLan => "LAN",
+        Key::SourceCloud => "Đám mây",
+        Key::RecBadge => "Đang ghi",
         // Hearth panels & dialogs
         Key::NotifFilterAll => "Tất cả",
         Key::NotifFilterPeople => "Người",

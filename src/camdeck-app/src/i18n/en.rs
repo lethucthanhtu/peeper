@@ -1195,6 +1195,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PbSourceCloud => "Cloud",
         Key::PbSourceMissing => "No recordings from this source",
         Key::PbSourceNoCard => "No SD card",
+        Key::SourceLan => "LAN",
+        Key::SourceCloud => "Cloud",
+        Key::RecBadge => "REC",
         // Hearth panels & dialogs
         Key::NotifFilterAll => "All",
         Key::NotifFilterPeople => "People",

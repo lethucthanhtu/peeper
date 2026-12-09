@@ -95,10 +95,10 @@ impl Source {
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            Source::Lan => "LAN",
-            Source::Cloud => "Cloud",
-        }
+        i18n::t(match self {
+            Source::Lan => Key::SourceLan,
+            Source::Cloud => Key::SourceCloud,
+        })
     }
 }
 
@@ -721,7 +721,7 @@ fn paint_picture(
 pub enum ChipKind {
     Rec,
     Resolution,
-    Source,
+    Source(Source),
     State(TileState),
 }
 
@@ -739,7 +739,7 @@ pub struct Chip {
 pub fn header_chips(input: &TileInput<'_>) -> Vec<Chip> {
     let mut out = Vec::new();
     if let Some(elapsed) = input.recording {
-        let text = format!("REC {}", i18n::record_elapsed(elapsed));
+        let text = i18n::rec_badge(elapsed);
         out.push(Chip {
             kind: ChipKind::Rec,
             tip: text.clone(),
@@ -758,7 +758,7 @@ pub fn header_chips(input: &TileInput<'_>) -> Vec<Chip> {
         });
     }
     out.push(Chip {
-        kind: ChipKind::Source,
+        kind: ChipKind::Source(input.source),
         text: input.source.label().to_owned(),
         tip: input.source.label().to_owned(),
     });
@@ -778,7 +778,7 @@ fn chip_priority(kind: ChipKind) -> u8 {
     match kind {
         ChipKind::State(_) => 0,
         ChipKind::Rec => 1,
-        ChipKind::Source => 2,
+        ChipKind::Source(_) => 2,
         ChipKind::Resolution => 3,
     }
 }
@@ -863,7 +863,7 @@ fn chip_look(kind: ChipKind) -> (Option<Color32>, Option<Icon>, Color32, Color32
     match kind {
         ChipKind::Rec => (Some(d.danger), None, d.text, d.scrim_soft),
         ChipKind::Resolution => (None, None, d.text, d.scrim_soft),
-        ChipKind::Source => (None, None, d.text, d.scrim_soft),
+        ChipKind::Source(_) => (None, None, d.text, d.scrim_soft),
         ChipKind::State(TileState::Alarm) => (
             Some(d.on_danger),
             Some(TileState::Alarm.icon()),
@@ -884,8 +884,8 @@ fn paint_chip(
 ) -> (Rect, f32) {
     let (dot, icon, fg, bg) = chip_look(chip.kind);
     let bg = match chip.kind {
-        ChipKind::Source if chip.text == Source::Cloud.label() => color::BADGE_CLOUD_BG,
-        ChipKind::Source => color::BADGE_LAN_BG,
+        ChipKind::Source(Source::Cloud) => color::BADGE_CLOUD_BG,
+        ChipKind::Source(Source::Lan) => color::BADGE_LAN_BG,
         _ => bg,
     };
     let galley =
@@ -1655,6 +1655,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::i18n::Lang;
 
     fn view(state: StateKind) -> TileView {
         TileView {
@@ -1997,7 +1998,11 @@ mod tests {
         let live = view(StateKind::Live);
         input.view = Some(&live);
         let kinds: Vec<_> = header_chips(&input).iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, [ChipKind::Source], "a live tile has no state chip");
+        assert_eq!(
+            kinds,
+            [ChipKind::Source(Source::Lan)],
+            "a live tile has no state chip"
+        );
         input.alarm = true;
         assert!(
             header_chips(&input)
@@ -2014,13 +2019,17 @@ mod tests {
         let kinds = |i: &TileInput<'_>| header_chips(i).iter().map(|c| c.kind).collect::<Vec<_>>();
         assert_eq!(
             kinds(&input),
-            [ChipKind::Source, ChipKind::State(TileState::Offline)],
+            [
+                ChipKind::Source(Source::Lan),
+                ChipKind::State(TileState::Offline)
+            ],
             "an idle tile still says what it is and that it has no picture"
         );
         input.recording = Some(std::time::Duration::from_secs(75));
         let chips = header_chips(&input);
         assert_eq!(chips[0].kind, ChipKind::Rec);
-        assert!(chips[0].text.starts_with("REC "), "{}", chips[0].text);
+        let rec = i18n::t(Key::RecBadge);
+        assert!(chips[0].text.starts_with(rec), "{}", chips[0].text);
         assert!(chips[0].text.ends_with("01:15"), "{}", chips[0].text);
         input.alarm = true;
         assert_eq!(
@@ -2680,8 +2689,23 @@ mod tests {
     fn source_badge_follows_provider() {
         assert_eq!(Source::of(&ProviderId::lan()), Source::Lan);
         assert_eq!(Source::of(&ProviderId::bridge("ezviz")), Source::Cloud);
-        assert_eq!(Source::Lan.label(), "LAN");
-        assert_eq!(Source::Cloud.label(), "Cloud");
+        for (lang, lan, cloud) in [(Lang::En, "LAN", "Cloud"), (Lang::Vi, "LAN", "Đám mây")] {
+            i18n::set_lang(lang);
+            assert_eq!(Source::Lan.label(), lan);
+            assert_eq!(Source::Cloud.label(), cloud);
+        }
+    }
+
+    #[test]
+    fn the_source_chip_knows_its_source_whatever_the_language_says() {
+        let id = DeviceId::lan("cam-1");
+        for lang in [Lang::En, Lang::Vi] {
+            i18n::set_lang(lang);
+            let mut input = idle_input(&id);
+            input.source = Source::Cloud;
+            let kinds: Vec<_> = header_chips(&input).iter().map(|c| c.kind).collect();
+            assert!(kinds.contains(&ChipKind::Source(Source::Cloud)), "{lang:?}");
+        }
     }
 
     #[test]

@@ -1904,10 +1904,15 @@ pub(crate) mod tests {
         d.settle(&mut run);
         let texts = d.texts(&mut run);
         assert!(
-            !texts.iter().any(|(t, _)| t == "LAN" || t == "Cloud"),
+            !texts.iter().any(|(t, _)| {
+                t == tile::Source::Lan.label() || t == tile::Source::Cloud.label()
+            }),
             "no source chip on the rows: {texts:?}"
         );
-        assert_eq!(row_tooltip(tile::Source::Lan, true), "LAN");
+        assert_eq!(
+            row_tooltip(tile::Source::Lan, true),
+            tile::Source::Lan.label()
+        );
         let off = row_tooltip(tile::Source::Lan, false);
         assert!(
             off.starts_with(
