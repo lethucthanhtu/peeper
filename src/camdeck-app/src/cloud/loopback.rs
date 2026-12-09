@@ -6,6 +6,8 @@
 //! someone guessing) gets a 400 and the wait goes on; requests for other paths get a 404. Every
 //! connection has a total deadline, and the wait's own deadline and cancel are checked while a
 //! connection is read, so a slow client cannot hold the sign-in open.
+//!
+//! The pages it answers with live in [`super::callback_page`]; they never echo the request.
 
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -14,7 +16,9 @@ use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
 
+use super::callback_page::{self, Failure, Page};
 use super::wire::{parse_query, single};
+use crate::i18n::Lang;
 
 /// Path of the callback page.
 pub const CALLBACK_PATH: &str = "/auth/callback";
@@ -46,6 +50,7 @@ pub struct Loopback {
     port: u16,
     state: String,
     connection_limit: Duration,
+    lang: Lang,
 }
 
 /// When one connection must give up: its own limit, the wait's deadline, or cancel.
@@ -61,7 +66,8 @@ impl Stop<'_> {
 }
 
 impl Loopback {
-    /// Binds `127.0.0.1` on a port the OS picks.
+    /// Binds `127.0.0.1` on a port the OS picks. The pages use the app's current language
+    /// ([`crate::i18n::current`]); [`Loopback::with_lang`] overrides it.
     pub fn bind(state: String) -> io::Result<Loopback> {
         let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
         let port = listener.local_addr()?.port();
@@ -71,7 +77,14 @@ impl Loopback {
             port,
             state,
             connection_limit: CONNECTION_LIMIT,
+            lang: crate::i18n::current(),
         })
+    }
+
+    /// Sets the language of the pages the browser sees.
+    pub fn with_lang(mut self, lang: Lang) -> Loopback {
+        self.lang = lang;
+        self
     }
 
     pub fn port(&self) -> u16 {
@@ -124,31 +137,40 @@ impl Loopback {
         mut stream: TcpStream,
         stop: &Stop<'_>,
     ) -> Option<Result<Zeroizing<String>, CallbackError>> {
-        let target = read_target(&mut stream, stop)?;
+        let lang = self.lang;
+        let target = read_target(&mut stream, stop, lang)?;
         let (path, query) = target.split_once('?').unwrap_or((&target, ""));
         if path != CALLBACK_PATH {
-            reply(&mut stream, 404, "Not found", "Not found.");
+            reply(
+                &mut stream,
+                404,
+                "Not Found",
+                Page::Failure(Failure::NotFound),
+                lang,
+            );
             return None;
         }
         let ours = parse_query(query).filter(|params| {
             single(params, "state").is_some_and(|s| same_bytes(s.as_bytes(), self.state.as_bytes()))
         });
         let Some(params) = ours else {
-            reply(&mut stream, 400, "Bad Request", BAD_PAGE);
+            reply(&mut stream, 400, "Bad Request", invalid_link(), lang);
             return None;
         };
         if params.iter().any(|(n, _)| n == "error") {
-            reply(&mut stream, 200, "OK", DENIED_PAGE);
+            // Only the fixed message for the code is shown, never the code or its description.
+            let failure = single(&params, "error").map_or(Failure::Other, Failure::from_error_code);
+            reply(&mut stream, 200, "OK", Page::Failure(failure), lang);
             return Some(Err(CallbackError::Denied));
         }
         match single(&params, "code").filter(|c| !c.is_empty() && c.len() <= 2048) {
             Some(code) => {
                 let code = Zeroizing::new(code.to_owned());
-                reply(&mut stream, 200, "OK", DONE_PAGE);
+                reply(&mut stream, 200, "OK", Page::Success, lang);
                 Some(Ok(code))
             }
             None => {
-                reply(&mut stream, 400, "Bad Request", BAD_PAGE);
+                reply(&mut stream, 400, "Bad Request", invalid_link(), lang);
                 Some(Err(CallbackError::Denied))
             }
         }
@@ -164,15 +186,14 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     std::hint::black_box(diff) == 0
 }
 
-const DONE_PAGE: &str =
-    "You are signed in to Peeper. You can close this tab and go back to Peeper.";
-const DENIED_PAGE: &str =
-    "The sign-in did not finish. You can close this tab and try again in Peeper.";
-const BAD_PAGE: &str = "This sign-in link is not valid. Start the sign-in again in Peeper.";
+/// The page for a request that is not this sign-in's answer.
+fn invalid_link() -> Page {
+    Page::Failure(Failure::InvalidLink)
+}
 
 /// The request target of a `GET`, or `None` for anything else, or when `stop` is reached before
 /// the request is in (no answer then).
-fn read_target(stream: &mut TcpStream, stop: &Stop<'_>) -> Option<String> {
+fn read_target(stream: &mut TcpStream, stop: &Stop<'_>, lang: Lang) -> Option<String> {
     stream.set_nonblocking(false).ok()?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT)).ok()?;
     let mut buf = Vec::with_capacity(1024);
@@ -205,7 +226,13 @@ fn read_target(stream: &mut TcpStream, stop: &Stop<'_>) -> Option<String> {
         }
         buf.extend_from_slice(&chunk[..n]);
         if buf.len() > MAX_REQUEST {
-            reply(stream, 431, "Request Header Fields Too Large", "Too large.");
+            reply(
+                stream,
+                431,
+                "Request Header Fields Too Large",
+                Page::Failure(Failure::Other),
+                lang,
+            );
             return None;
         }
     }
@@ -214,25 +241,22 @@ fn read_target(stream: &mut TcpStream, stop: &Stop<'_>) -> Option<String> {
     let mut parts = line.split(' ');
     let (method, target, version) = (parts.next()?, parts.next()?, parts.next()?);
     if method != "GET" || !version.starts_with("HTTP/1.") || !target.starts_with('/') {
-        reply(stream, 400, "Bad Request", "Bad request.");
+        reply(
+            stream,
+            400,
+            "Bad Request",
+            Page::Failure(Failure::Other),
+            lang,
+        );
         return None;
     }
     Some(target.to_owned())
 }
 
-fn reply(stream: &mut TcpStream, status: u16, reason: &str, text: &str) {
-    let body = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Peeper</title></head>\
-         <body style=\"font-family:system-ui,sans-serif;margin:3em\"><p>{text}</p></body></html>"
-    );
-    let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\n\
-         Content-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
-         X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
+/// Writes one answer: the status line, the security headers and the page.
+fn reply(stream: &mut TcpStream, status: u16, reason: &str, page: Page, lang: Lang) {
+    let answer = callback_page::http_response(status, reason, page, lang);
+    let _ = stream.write_all(answer.as_bytes());
     let _ = stream.flush();
 }
 
@@ -401,5 +425,85 @@ mod tests {
         assert!(out.starts_with("HTTP/1.1 431"), "{out}");
         cancel.store(true, Ordering::SeqCst);
         assert_eq!(h.join().unwrap().unwrap_err(), CallbackError::Cancelled);
+    }
+
+    /// The head and the body of a raw HTTP answer.
+    fn split(raw: &str) -> (&str, &str) {
+        raw.split_once("\r\n\r\n").unwrap()
+    }
+
+    #[test]
+    fn every_answer_carries_the_security_headers() {
+        let (port, _, _cancel, h) = start("good", Duration::from_secs(10));
+        let answers = [
+            get(port, "/favicon.ico"),
+            get(port, "/auth/callback?state=evil&code=x"),
+            get(port, "/auth/callback?state=good&error=access_denied"),
+        ];
+        for raw in &answers {
+            let (head, _) = split(raw);
+            assert!(
+                head.contains("Content-Security-Policy: default-src 'none'"),
+                "{head}"
+            );
+            assert!(head.contains("frame-ancestors 'none'"), "{head}");
+            assert!(head.contains("X-Content-Type-Options: nosniff"), "{head}");
+            assert!(head.contains("Referrer-Policy: no-referrer"), "{head}");
+            assert!(head.contains("Cache-Control: no-store"), "{head}");
+        }
+        assert!(answers[0].starts_with("HTTP/1.1 404"));
+        // The provider's error with the right state ends the wait.
+        assert_eq!(h.join().unwrap().unwrap_err(), CallbackError::Denied);
+    }
+
+    #[test]
+    fn the_success_page_follows_the_chosen_language_and_holds_no_code_or_state() {
+        for (lang, heading) in [
+            (Lang::En, "<h1>Signed in to Peeper</h1>"),
+            (Lang::Vi, "<h1>Đã đăng nhập vào Peeper</h1>"),
+        ] {
+            let lb = Loopback::bind("sekret-state".into())
+                .unwrap()
+                .with_lang(lang);
+            let port = lb.port();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let h = std::thread::spawn(move || lb.wait(Duration::from_secs(10), &cancel));
+            let raw = get(port, "/auth/callback?state=sekret-state&code=sekret-code");
+            let (head, body) = split(&raw);
+            assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+            assert!(body.contains(heading), "{body}");
+            assert!(!raw.contains("sekret-code") && !body.contains("sekret-state"));
+            assert_eq!(h.join().unwrap().unwrap().as_str(), "sekret-code");
+        }
+    }
+
+    #[test]
+    fn a_hostile_provider_error_is_never_echoed() {
+        let lb = Loopback::bind("s".into()).unwrap().with_lang(Lang::En);
+        let port = lb.port();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let h = std::thread::spawn(move || lb.wait(Duration::from_secs(10), &cancel));
+        let target = "/auth/callback?state=s&error=%3Cscript%3Ealert(1)%3C%2Fscript%3E\
+                      &error_description=%3Cimg%20src%3Dx%20onerror%3Dalert(2)%3E";
+        let raw = get(port, target);
+        let (head, body) = split(&raw);
+        assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+        assert!(body.contains("<h1>Sign-in did not finish</h1>"), "{body}");
+        for leaked in ["<script", "alert", "onerror", "<img src=x"] {
+            assert!(!body.contains(leaked), "{leaked}");
+        }
+        assert_eq!(h.join().unwrap().unwrap_err(), CallbackError::Denied);
+    }
+
+    #[test]
+    fn a_cancelled_sign_in_gets_the_cancelled_page_in_vietnamese() {
+        let lb = Loopback::bind("s".into()).unwrap().with_lang(Lang::Vi);
+        let port = lb.port();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let h = std::thread::spawn(move || lb.wait(Duration::from_secs(10), &cancel));
+        let raw = get(port, "/auth/callback?state=s&error=access_denied");
+        assert!(raw.contains("<h1>Đã hủy đăng nhập</h1>"), "{raw}");
+        assert!(raw.contains("<html lang=\"vi\">"));
+        assert_eq!(h.join().unwrap().unwrap_err(), CallbackError::Denied);
     }
 }

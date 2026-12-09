@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Sign-in page in the browser.** After Google sign-in, the page you land on now looks like
+  Peeper, follows your light or dark theme, and speaks Vietnamese or English like the app.
+  When sign-in does not finish, it says why in plain words and what to do next. The page loads
+  nothing from the internet and shows nothing from the address.
+
 ### Fixed
 
 - **Windows opened from another window no longer hide behind Peeper.** **Settings > Accounts & bridges > Manage** opened the bridges manager behind the main window. It now opens in front of it, and closing it still brings the main window back.
