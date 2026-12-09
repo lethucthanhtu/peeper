@@ -1513,5 +1513,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDirOnSystemDrive => {
             "This folder is on drive C:. Recordings can fill the system drive and slow Windows down."
         }
+        Key::UpdateDownloadingButton => "Downloading...",
+        Key::UpdateRestartingButton => "Restarting...",
+        Key::PadResetConfirm => {
+            "Reset the deadzone, speed, Y axis, background input and buttons to their defaults?"
+        }
+        Key::PadResetYes => "Reset",
+        Key::PadSwapNote => "{a} and {b} traded buttons, so no button has two actions.",
     }
 }

@@ -1366,6 +1366,11 @@ define_keys! {
 
     // --- lane 3 ---
     SettingsDirOnSystemDrive,
+    UpdateDownloadingButton,
+    UpdateRestartingButton,
+    PadResetConfirm,
+    PadResetYes,
+    PadSwapNote,
 }
 
 /// Looks up `key` in a specific language.

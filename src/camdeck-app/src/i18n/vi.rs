@@ -1491,5 +1491,12 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsDirOnSystemDrive => {
             "Thư mục này nằm trên ổ C:. Bản ghi có thể làm đầy ổ hệ thống và làm Windows chậm đi."
         }
+        Key::UpdateDownloadingButton => "Đang tải...",
+        Key::UpdateRestartingButton => "Đang khởi động lại...",
+        Key::PadResetConfirm => {
+            "Khôi phục vùng chết, tốc độ, trục Y, nhập liệu nền và các nút về mặc định?"
+        }
+        Key::PadResetYes => "Khôi phục",
+        Key::PadSwapNote => "{a} và {b} đã đổi nút cho nhau, nên không nút nào có hai hành động.",
     }
 }
