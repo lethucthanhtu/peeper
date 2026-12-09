@@ -1524,5 +1524,33 @@ pub fn lookup(key: Key) -> &'static str {
             "Sign out of this account? You will need to sign in again to use its cameras."
         }
         Key::SettingsThemeHintSystem => "Matches Windows when set to System.",
+        Key::SettingsStatusError => "Error",
+        Key::SettingsStatusWarning => "Warning",
+        Key::SettingsStartMinimizedNeedsRun => "Turn on the switch above first.",
+        Key::SyncCloudSwitchTitle => "Cloud sync",
+        Key::SyncCloudSwitchHint => {
+            "Turn off to hide sign-in and never contact the sync service. Everything stays on this PC."
+        }
+        Key::SyncNeedsKeyRecovery => {
+            "Nothing syncs yet. Save your new recovery code below, then press I saved it."
+        }
+        Key::SyncNeedsKeyApproval => {
+            "Nothing syncs yet because this PC is not approved. Approve it on a device that is already signed in, or use your recovery code below."
+        }
+        Key::SyncNeedsKeyCheck => "Check for approval",
+        Key::SyncDenyAsk => {
+            "Deny this device? It cannot sync your data unless it asks again and you approve it."
+        }
+        Key::SyncDevicesRemoveNote => {
+            "Removing a device makes a new recovery code. The old one stops working."
+        }
+        Key::SyncRecoverySaveFile => "Save to file",
+        Key::SyncRecoverySaveFileHint => {
+            "The file is plain text. Keep it somewhere private, such as a password manager or a USB stick."
+        }
+        Key::SyncRecoveryFileSaved => "Saved to the folder you chose.",
+        Key::SyncRecoveryFileFailed => {
+            "Could not save the file. Copy the code or write it down instead."
+        }
     }
 }

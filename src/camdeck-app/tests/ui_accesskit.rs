@@ -8565,7 +8565,7 @@ fn cloud_sync_can_be_turned_off_only_while_signed_out_and_hides_sign_in() {
     let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
 
     harness
-        .get_by_role_and_label(Role::Switch, i18n::t(Key::SyncCloudOffTitle))
+        .get_by_role_and_label(Role::Switch, i18n::t(Key::SyncCloudSwitchTitle))
         .click();
     harness.run();
     assert!(

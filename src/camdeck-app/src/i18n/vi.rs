@@ -1502,5 +1502,31 @@ pub fn lookup(key: Key) -> &'static str {
             "Đăng xuất khỏi tài khoản này? Bạn sẽ phải đăng nhập lại để dùng camera của tài khoản."
         }
         Key::SettingsThemeHintSystem => "Theo Windows khi bạn chọn Theo hệ thống.",
+        Key::SettingsStatusError => "Lỗi",
+        Key::SettingsStatusWarning => "Cảnh báo",
+        Key::SettingsStartMinimizedNeedsRun => "Hãy bật công tắc phía trên trước.",
+        Key::SyncCloudSwitchTitle => "Đồng bộ đám mây",
+        Key::SyncCloudSwitchHint => {
+            "Tắt để ẩn đăng nhập và không bao giờ kết nối dịch vụ đồng bộ. Mọi thứ vẫn ở trên máy này."
+        }
+        Key::SyncNeedsKeyRecovery => {
+            "Chưa có gì được đồng bộ. Hãy lưu mã khôi phục mới bên dưới, rồi bấm Tôi đã lưu."
+        }
+        Key::SyncNeedsKeyApproval => {
+            "Chưa có gì được đồng bộ vì máy này chưa được duyệt. Hãy duyệt trên thiết bị đã đăng nhập, hoặc dùng mã khôi phục bên dưới."
+        }
+        Key::SyncNeedsKeyCheck => "Kiểm tra việc duyệt",
+        Key::SyncDenyAsk => {
+            "Từ chối thiết bị này? Thiết bị đó không đồng bộ được dữ liệu của bạn trừ khi nó yêu cầu lại và bạn duyệt."
+        }
+        Key::SyncDevicesRemoveNote => {
+            "Gỡ một thiết bị sẽ tạo mã khôi phục mới. Mã cũ không dùng được nữa."
+        }
+        Key::SyncRecoverySaveFile => "Lưu ra tệp",
+        Key::SyncRecoverySaveFileHint => {
+            "Tệp là văn bản thường. Hãy cất ở nơi riêng tư, như trình quản lý mật khẩu hoặc USB."
+        }
+        Key::SyncRecoveryFileSaved => "Đã lưu vào thư mục bạn chọn.",
+        Key::SyncRecoveryFileFailed => "Không lưu được tệp. Hãy sao chép mã hoặc ghi ra giấy.",
     }
 }

@@ -3,8 +3,8 @@
 //! Without an account the group says "Local mode": the data stays on this device and no account is
 //! needed. Where the build has a sync backend, "Sign in with Google" is an optional, quiet action
 //! under that text; it opens the system browser, and while the browser is open the group says so and
-//! offers Cancel. "Turn off cloud sync completely" (signed out only) hides sign-in and keeps the
-//! client from ever calling the backend. Signed in it shows who, what the account holds, a quiet
+//! offers Cancel. The "Cloud sync" switch (signed out only), when turned off, hides sign-in and keeps
+//! the client from ever calling the backend. Signed in it shows who, what the account holds, a quiet
 //! "Sync now" and, after a failure, the reason with Try again; "Sign out" asks first and can also
 //! forget the sync data on this PC. Sync itself runs by itself after sign-in and on start. Every
 //! string goes through [`crate::i18n`]; the status is a polite live region so a screen reader hears
@@ -18,6 +18,8 @@
 mod approval;
 mod devices;
 mod form;
+#[cfg(test)]
+mod kittest_tests;
 mod recovery;
 mod status;
 mod widgets;
@@ -91,16 +93,17 @@ fn local_mode(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm, msgs: &m
     theme::settings_divider(ui);
     // The switch waits while a sign-in is running; the state refuses it then too.
     ui.add_enabled_ui(!sync.busy(), |ui| {
-        let mut off = cloud_off;
+        // A positive switch: on means cloud sync is allowed, so the message carries the opposite.
+        let mut on = !cloud_off;
         if theme::toggle_row(
             ui,
-            i18n::t(Key::SyncCloudOffTitle),
-            Some(i18n::t(Key::SyncCloudOffHint)),
-            &mut off,
+            i18n::t(Key::SyncCloudSwitchTitle),
+            Some(i18n::t(Key::SyncCloudSwitchHint)),
+            &mut on,
         )
         .changed()
         {
-            msgs.push(Msg::SetCloudOff(off));
+            msgs.push(Msg::SetCloudOff(!on));
         }
     });
     forget_local(ui, form, msgs);

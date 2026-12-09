@@ -581,7 +581,7 @@ fn the_accounts_section_is_local_mode_without_a_sync_service() {
             .texts
             .iter()
             .all(|(t, _)| t != i18n::t(Key::SyncSignInGoogle)
-                && t != i18n::t(Key::SyncCloudOffTitle)),
+                && t != i18n::t(Key::SyncCloudSwitchTitle)),
         "no sign-in and no cloud switch without a service"
     );
 }
@@ -596,7 +596,7 @@ fn the_accounts_section_is_local_mode_with_sign_in_as_an_option() {
     let title = text_rect(&painted, i18n::t(Key::SyncLocalMode));
     let _ = text_rect(&painted, i18n::t(Key::SyncLocalModeHint));
     let button = text_rect(&painted, i18n::t(Key::SyncSignInGoogle));
-    let off = text_rect(&painted, i18n::t(Key::SyncCloudOffTitle));
+    let off = text_rect(&painted, i18n::t(Key::SyncCloudSwitchTitle));
     assert!(title.top() < button.top(), "sign-in sits under the state");
     assert!(button.top() < off.top(), "the switch sits under sign-in");
     let forget = text_rect(&painted, i18n::t(Key::SyncForgetLocal));
@@ -612,7 +612,7 @@ fn with_cloud_sync_turned_off_the_section_is_local_mode_without_sign_in() {
     state.settings.cloud_off = true;
     let painted = paint_section(&state, SettingsSection::Accounts);
     let _ = text_rect(&painted, i18n::t(Key::SyncLocalMode));
-    let _ = text_rect(&painted, i18n::t(Key::SyncCloudOffTitle));
+    let _ = text_rect(&painted, i18n::t(Key::SyncCloudSwitchTitle));
     let _ = text_rect(&painted, i18n::t(Key::SyncForgetLocal));
     assert!(
         painted

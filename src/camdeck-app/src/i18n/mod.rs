@@ -1373,6 +1373,20 @@ define_keys! {
     PadSwapNote,
     BridgesSignOutQuestion,
     SettingsThemeHintSystem,
+    SettingsStatusError,
+    SettingsStatusWarning,
+    SettingsStartMinimizedNeedsRun,
+    SyncCloudSwitchTitle,
+    SyncCloudSwitchHint,
+    SyncNeedsKeyRecovery,
+    SyncNeedsKeyApproval,
+    SyncNeedsKeyCheck,
+    SyncDenyAsk,
+    SyncDevicesRemoveNote,
+    SyncRecoverySaveFile,
+    SyncRecoverySaveFileHint,
+    SyncRecoveryFileSaved,
+    SyncRecoveryFileFailed,
 }
 
 /// Looks up `key` in a specific language.
