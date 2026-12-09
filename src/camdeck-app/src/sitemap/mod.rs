@@ -23,6 +23,7 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 mod analysis;
 mod edit;
 mod grid;
+mod heading;
 mod layout;
 mod pairs;
 mod update;

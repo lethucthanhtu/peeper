@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use camdeck_geo::Estimate;
 use camdeck_geo::grid::MAX_CAMERAS;
-use camdeck_geo::solve::{Placement, solve_weighted};
+use camdeck_geo::solve::{Placement, solve_fixed};
 use camdeck_sitemap::build::Confirmed;
 use camdeck_sitemap::build::Question;
 use camdeck_sitemap::model::{Origin, OwnerEdit, SiteFile};
@@ -15,6 +15,7 @@ use super::analysis::CameraAnalysis;
 use super::default_estimate;
 use super::edit::{clean_edit, distance_edit, views_of};
 use super::grid::{draw, regrid};
+use super::heading::{fixed_headings, yaw_source};
 use super::pairs::pair_evidence;
 
 /// Spacing of cameras that no evidence links to camera 0, metres. They sit on a row beside it
@@ -27,12 +28,13 @@ const SCALE_SIGMA: f32 = 0.5;
 
 /// The site map for `analyses`, or `None` when there is no camera to place.
 ///
-/// Cameras are ordered by key so a rebuild keeps the same bit per camera. `solve_weighted` places
+/// Cameras are ordered by key so a rebuild keeps the same bit per camera. `solve_fixed` places
 /// camera 0 at the origin and every camera the pictures link to it (see `pairs`). A camera with
 /// no chain of evidence goes on a row beside camera 0, drawn Rough. `appearance` is the owner's
 /// setting: when on, the looks in the analyses pair the people of crowded stills. `previous`
 /// carries the owner's edits and the names of blind spots over; `confirmed` (an answer to the
-/// question card) is recorded as an owner edit.
+/// question card) is recorded as an owner edit. The owner's headings, kept or just answered, are
+/// exact in the solve (see `heading`).
 pub fn build_site(
     analyses: &[CameraAnalysis],
     confirmed: Option<&Confirmed>,
@@ -47,7 +49,9 @@ pub fn build_site(
     let origin = Origin {
         camera: sorted.first()?.cam.clone(),
     };
-    let placements = solve_weighted(sorted.len(), &pair_evidence(&sorted, appearance));
+    let keys: Vec<&CameraKey> = sorted.iter().map(|a| &a.cam).collect();
+    let fixed = fixed_headings(&keys, previous, confirmed);
+    let placements = solve_fixed(sorted.len(), &pair_evidence(&sorted, appearance), &fixed);
     let cameras: BTreeMap<ViewKey, CameraPose> = sorted
         .iter()
         .zip(placements)
@@ -82,7 +86,7 @@ fn pose_of(a: &CameraAnalysis, placement: Option<Placement>, index: usize) -> Ca
             Estimate {
                 value: p.yaw.to_degrees(),
                 cov: p.yaw_var * (180.0 / std::f32::consts::PI).powi(2),
-                source: p.position.source,
+                source: yaw_source(p.heading),
             },
         ),
         None => {
