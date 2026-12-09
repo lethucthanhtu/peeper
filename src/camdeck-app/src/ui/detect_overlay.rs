@@ -323,6 +323,7 @@ pub struct DetectUi {
     /// The device setting at the last `poll`, to notice the user changing it.
     seen_device: Option<DetectDevice>,
     tracks: HashMap<DeviceId, Tracks>,
+    story: crate::story::Hub,
     /// Per camera: the move count last seen, until when the picture settles, and whether the
     /// next analysed frame must start a new motion reference.
     moves: HashMap<DeviceId, Settle>,
@@ -376,6 +377,7 @@ impl DetectUi {
             marker: None,
             seen_device: None,
             tracks: HashMap::new(),
+            story: crate::story::Hub::default(),
             moves: HashMap::new(),
             throttle: Throttle::default(),
             eco: false,
@@ -647,6 +649,7 @@ impl DetectUi {
             if o.mode != cam.mode {
                 continue;
             }
+            self.story.feed(state, &o.id, o.story, Instant::now());
             if o.scene_jump {
                 msgs.push(Msg::SceneJumped(o.id.clone()));
             }

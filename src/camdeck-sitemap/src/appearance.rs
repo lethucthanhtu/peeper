@@ -14,6 +14,7 @@ pub const MAX_ENTRIES: usize = 64;
 /// A 4x4x4 RGB colour histogram of one detection, normalised to sum 1.
 ///
 /// Deliberately implements neither `Serialize` nor `Debug` (see the crate privacy rules).
+#[derive(Clone, PartialEq)]
 pub struct Hist {
     bins: [f32; 64],
 }

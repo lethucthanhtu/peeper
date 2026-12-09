@@ -356,6 +356,14 @@ pub struct DetectionConfig {
     /// Per-camera mode and classes: `device_id -> settings`. Absent means off.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub cameras: BTreeMap<String, CameraDetection>,
+    /// Show the cross-camera tracking story as a live notification (ADR-0064, O4). Off by
+    /// default; the story text is never written to the alarm history either way.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub story_alerts: bool,
+    /// Let the tracking story break ties with a colour histogram of the person's box. The
+    /// histogram stays in RAM for at most 10 minutes (ADR-0064). Off by default.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub story_appearance: bool,
 }
 
 impl Default for DetectionConfig {
@@ -371,6 +379,8 @@ impl Default for DetectionConfig {
             highlight_border: true,
             notify: false,
             cameras: BTreeMap::new(),
+            story_alerts: false,
+            story_appearance: false,
         }
     }
 }
