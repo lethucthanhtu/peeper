@@ -26,6 +26,7 @@ use crate::state::{AppState, Msg};
 
 mod analyse;
 mod lines;
+mod looks;
 mod night;
 mod people;
 mod store;
@@ -119,6 +120,9 @@ pub struct Runner {
     /// One second of waiting between two stills; zero in tests.
     second: Duration,
     now: fn() -> u64,
+    /// The owner's `story_appearance` setting, read when the effect started: whether looks are
+    /// taken in Analyse and used in Solve.
+    appearance: bool,
 }
 
 impl Runner {
@@ -135,6 +139,7 @@ impl Runner {
             generation: shared_generation(),
             second: Duration::from_secs(1),
             now: unix_now,
+            appearance: false,
         }
     }
 
@@ -149,9 +154,10 @@ impl Runner {
                 confirmed,
                 previous,
             } => {
-                let now = self.now;
+                let (now, appearance) = (self.now, self.appearance);
                 let built = blocking(move || {
-                    build_site(&analyses, confirmed.as_ref(), previous.as_deref(), now())
+                    let (confirmed, previous) = (confirmed.as_ref(), previous.as_deref());
+                    build_site(&analyses, confirmed, previous, now(), appearance)
                 })
                 .await
                 .flatten();
@@ -234,13 +240,20 @@ impl Runner {
     }
 
     async fn analyse(&self, cam: CameraKey) -> Option<SitemapMsg> {
-        let (stills, evidence, key) = (
+        let (stills, evidence, key, appearance) = (
             Arc::clone(&self.stills),
             Arc::clone(&self.evidence),
             cam.clone(),
+            self.appearance,
         );
         let analysis = blocking(move || {
-            analyse(&key, &stills.get_numbered(&key), evidence.as_ref()).map(Box::new)
+            analyse(
+                &key,
+                &stills.get_numbered(&key),
+                evidence.as_ref(),
+                appearance,
+            )
+            .map(Box::new)
         })
         .await
         .flatten();
@@ -265,7 +278,8 @@ pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Noti
             ))
         })
         .collect();
-    let runner = Runner::new(rt.data_dir().root(), Arc::new(TileStills { handles }));
+    let mut runner = Runner::new(rt.data_dir().root(), Arc::new(TileStills { handles }));
+    runner.appearance = state.settings.detection.story_appearance;
     rt.handle.spawn(async move {
         if let Some(msg) = runner.execute(effect).await {
             n.send(Msg::Sitemap(msg));

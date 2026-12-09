@@ -19,8 +19,8 @@ pub(super) struct Link {
     pub method: Method,
 }
 
-/// Rotation by `yaw` (clockwise-positive) of a vector.
-pub(super) fn rotate(v: [f64; 2], yaw: f64) -> [f64; 2] {
+/// Rotation by `yaw` (clockwise-positive) of a vector, the solver's convention.
+pub fn rotate(v: [f64; 2], yaw: f64) -> [f64; 2] {
     let (s, c) = yaw.sin_cos();
     [v[0] * c + v[1] * s, -v[0] * s + v[1] * c]
 }
@@ -69,6 +69,17 @@ pub(super) fn trace(c: Cov2) -> f64 {
     c[0][0] + c[1][1]
 }
 
+/// Wraps an angle to `(-pi, pi]`.
+pub fn wrap(a: f64) -> f64 {
+    let tau = core::f64::consts::TAU;
+    let r = a.rem_euclid(tau);
+    if r > core::f64::consts::PI {
+        r - tau
+    } else {
+        r
+    }
+}
+
 impl Link {
     /// The anchor camera: the origin, heading 0, no uncertainty.
     pub fn anchor() -> Self {
@@ -98,6 +109,15 @@ impl Link {
             cov,
             yaw_var: self.yaw_var,
             method: self.method,
+        }
+    }
+
+    /// The same link with its uncertainty divided by `confidence` (`0 < confidence <= 1`).
+    pub fn trusted(&self, confidence: f64) -> Self {
+        Self {
+            cov: scale_cov(self.cov, 1.0 / confidence),
+            yaw_var: self.yaw_var / confidence,
+            ..*self
         }
     }
 

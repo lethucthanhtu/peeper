@@ -1,7 +1,7 @@
 //! Turns pairwise evidence into a [`Link`] from camera `b`'s frame into camera `a`'s.
 
 use super::PairEvidence;
-use super::link::{Cov2, Link, add_cov, lever_cov, rotate};
+use super::link::{Cov2, Link, add_cov, lever_cov, rotate, wrap};
 use crate::estimate::Method;
 use crate::ransac::ransac;
 use crate::solve::Similarity2;
@@ -155,17 +155,6 @@ pub(super) fn transit_link(
     })
 }
 
-/// Wraps an angle to `(-pi, pi]`.
-fn wrap(a: f64) -> f64 {
-    let two_pi = core::f64::consts::TAU;
-    let r = a.rem_euclid(two_pi);
-    if r > core::f64::consts::PI {
-        r - two_pi
-    } else {
-        r
-    }
-}
-
 /// Link for one piece of pairwise evidence.
 pub(super) fn link_of(ev: &PairEvidence) -> Option<Link> {
     match ev {
@@ -177,5 +166,32 @@ pub(super) fn link_of(ev: &PairEvidence) -> Option<Link> {
             dir_b,
             seconds,
         } => transit_link(*exit_a, *dir_a, *entry_b, *dir_b, seconds),
+        PairEvidence::Offset {
+            shift,
+            yaw,
+            shift_var,
+            yaw_var,
+        } => offset_link(*shift, *yaw, *shift_var, *yaw_var),
     }
+}
+
+/// Link from a directly measured pose; `None` when a value is not finite or a variance is not
+/// above zero (an exact offset would outvote everything else).
+fn offset_link(shift: [f32; 2], yaw: f32, shift_var: f32, yaw_var: f32) -> Option<Link> {
+    let finite = shift.iter().chain(&[yaw]).all(|v| v.is_finite());
+    let spread = [shift_var, yaw_var]
+        .iter()
+        .all(|v| v.is_finite() && *v > 0.0);
+    if !(finite && spread) {
+        return None;
+    }
+    let v = f64::from(shift_var);
+    Some(Link {
+        t: [f64::from(shift[0]), f64::from(shift[1])],
+        yaw: wrap(f64::from(yaw)),
+        scale: 1.0,
+        cov: [[v, 0.0], [0.0, v]],
+        yaw_var: f64::from(yaw_var),
+        method: Method::Transit,
+    })
 }

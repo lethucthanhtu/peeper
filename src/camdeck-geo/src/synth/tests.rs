@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::walkers::LIGHT_DRIFT;
 use super::{SynthDetection, WALK_SPEED_MPS, ground_frame, walk, yard};
 
 /// Cell key of a cell centre (cells are 1 m, so centres are whole numbers plus one half).
@@ -185,4 +186,26 @@ fn ground_frame_has_poles_and_standing_people() {
         }
     }
     assert!(ground_frame(&y, y.cameras.len()).lines.is_empty());
+}
+
+#[test]
+fn every_walker_wears_one_colour_in_every_camera() {
+    let y = yard(2);
+    let dets = walk(&y, 6, 2.0, 200.0, 1);
+    let mut first: BTreeMap<u32, [u8; 3]> = BTreeMap::new();
+    for d in &dets {
+        let c = *first.entry(d.track_truth).or_insert(d.colour);
+        // Light differs between cameras, but only a little.
+        let drift = (0..3)
+            .map(|i| c[i].abs_diff(d.colour[i]))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            drift <= 2 * LIGHT_DRIFT,
+            "walker {} drifts {drift}",
+            d.track_truth
+        );
+    }
+    let distinct: BTreeSet<[u8; 3]> = first.values().copied().collect();
+    assert_eq!(distinct.len(), first.len(), "walkers share a colour");
 }

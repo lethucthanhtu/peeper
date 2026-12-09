@@ -5,9 +5,11 @@ use std::collections::BTreeMap;
 
 use camdeck_geo::PinholeCamera;
 use camdeck_geo::solve::PairEvidence;
+use camdeck_sitemap::Hist;
+use camdeck_sitemap::pairing::{Motion, pair_seen};
 
 use crate::scenario::Scenario;
-use crate::story_run::{Run, TrackRec, foot};
+use crate::story_run::{Run, TrackRec, foot, look};
 
 /// Observations at each end of a track used for its exit and entry point and heading.
 const END_OBS: usize = 6;
@@ -16,7 +18,7 @@ const MIN_HEADING_M: f32 = 0.3;
 /// Fewest hand-offs between two cameras to make transit evidence.
 const MIN_TRANSITS: usize = 3;
 /// Least gap between leaving one camera and showing up in the next to be a transit, seconds.
-const MIN_TRANSIT_S: f32 = 0.5;
+pub const MIN_TRANSIT_S: f32 = 0.5;
 /// Most point pairs handed to the solver per camera pair.
 const MAX_PAIRS: usize = 300;
 
@@ -134,6 +136,29 @@ fn end_points(t: &TrackRec, cam: Option<&PinholeCamera>, start: bool) -> Vec<[f3
         .collect()
 }
 
+/// Ground position and velocity (in the camera's own frame) at the start or the end of a track.
+pub fn end_motion(t: &TrackRec, cam: Option<&PinholeCamera>, start: bool) -> Option<Motion> {
+    let cam = cam?;
+    let skip = if start {
+        0
+    } else {
+        t.obs.len().saturating_sub(END_OBS)
+    };
+    let seen: Vec<(f32, [f32; 2])> = t
+        .obs
+        .iter()
+        .skip(skip)
+        .take(END_OBS)
+        .filter_map(|(s, px)| Some((*s, cam.image_to_ground(*px)?)))
+        .collect();
+    let (&(t0, p0), &(t1, p1)) = (seen.first()?, seen.last()?);
+    let dt = t1 - t0;
+    (dt > 0.0).then(|| Motion {
+        foot: if start { p0 } else { p1 },
+        velocity: [(p1[0] - p0[0]) / dt, (p1[1] - p0[1]) / dt],
+    })
+}
+
 fn median(mut v: Vec<f32>) -> Option<f32> {
     if v.is_empty() {
         return None;
@@ -168,15 +193,35 @@ fn mean_heading(groups: &[Vec<[f32; 2]>]) -> Option<f32> {
     (n > 0).then(|| s.atan2(c))
 }
 
-/// Ground points two cameras saw in the same frame. With `oracle` the pair is the same walker in
-/// both cameras; otherwise it is the one person each camera sees when both see exactly one,
-/// which is all a real system could assume.
+/// How sightings of two cameras at the same moment are paired.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Matching {
+    /// The one person each camera sees when both see exactly one: all a real system could
+    /// assume with appearance off.
+    Lone,
+    /// By colour histogram (`camdeck_sitemap::pairing::pair_seen` with appearance on).
+    Look,
+    /// The same true walker in both cameras.
+    Truth,
+}
+
+/// Ground points two cameras saw at the same moment, and how far each camera pair's are trusted.
+#[derive(Debug, Default)]
+pub struct Shared {
+    /// The point pairs per camera pair.
+    pub points: PointPairs,
+    /// Mean pairing confidence per camera pair, `0 < c <= 1`.
+    pub confidence: BTreeMap<(usize, usize), f32>,
+}
+
+/// Ground points two cameras saw in the same frame, paired by `matching`.
 pub fn shared_points(
     scenario: &Scenario,
     cams: &[Option<PinholeCamera>],
-    oracle: bool,
-) -> PointPairs {
-    let mut out = PointPairs::new();
+    matching: Matching,
+) -> Shared {
+    let mut out = Shared::default();
+    let mut sums: BTreeMap<(usize, usize), (f32, usize)> = BTreeMap::new();
     for f in 0..scenario.frames() {
         let frame = scenario.frame(f);
         for a in 0..cams.len() {
@@ -186,39 +231,58 @@ pub fn shared_points(
                 };
                 let in_a: Vec<_> = frame.iter().filter(|d| d.cam == a).collect();
                 let in_b: Vec<_> = frame.iter().filter(|d| d.cam == b).collect();
-                for (da, db) in matches(&in_a, &in_b, oracle) {
+                for (da, db, c) in matches(&in_a, &in_b, matching) {
                     if let (Some(pa), Some(pb)) =
                         (ca.image_to_ground(foot(da)), cb.image_to_ground(foot(db)))
                     {
-                        out.entry((a, b)).or_default().push((pa, pb));
+                        out.points.entry((a, b)).or_default().push((pa, pb));
+                        let s = sums.entry((a, b)).or_insert((0.0, 0));
+                        *s = (s.0 + c, s.1 + 1);
                     }
                 }
             }
         }
     }
-    for pairs in out.values_mut() {
+    for pairs in out.points.values_mut() {
         thin(pairs, MAX_PAIRS);
     }
+    out.confidence = sums
+        .into_iter()
+        .map(|(k, (sum, n))| (k, sum / n as f32))
+        .collect();
     out
 }
 
 type Det<'a> = &'a camdeck_geo::synth::SynthDetection;
 
-fn matches<'a>(in_a: &[Det<'a>], in_b: &[Det<'a>], oracle: bool) -> Vec<(Det<'a>, Det<'a>)> {
-    if oracle {
+fn matches<'a>(
+    in_a: &[Det<'a>],
+    in_b: &[Det<'a>],
+    matching: Matching,
+) -> Vec<(Det<'a>, Det<'a>, f32)> {
+    if matching == Matching::Truth {
         return in_a
             .iter()
             .flat_map(|a| {
                 in_b.iter()
                     .filter(|b| b.track_truth == a.track_truth)
-                    .map(|b| (*a, *b))
+                    .map(|b| (*a, *b, 1.0))
             })
             .collect();
     }
-    match (in_a, in_b) {
-        ([a], [b]) => vec![(*a, *b)],
-        _ => Vec::new(),
-    }
+    let appearance = matching == Matching::Look;
+    let looks = |ds: &[Det]| -> Vec<Option<Hist>> {
+        ds.iter()
+            .map(|d| if appearance { look(d.colour) } else { None })
+            .collect()
+    };
+    let (la, lb) = (looks(in_a), looks(in_b));
+    let ra: Vec<Option<&Hist>> = la.iter().map(Option::as_ref).collect();
+    let rb: Vec<Option<&Hist>> = lb.iter().map(Option::as_ref).collect();
+    pair_seen(&ra, &rb, appearance)
+        .into_iter()
+        .map(|p| (in_a[p.a], in_b[p.b], p.confidence))
+        .collect()
 }
 
 /// Keeps `max` evenly spread items.

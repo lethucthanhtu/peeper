@@ -1,12 +1,14 @@
 //! Camera placement from the evidence, its error, and the blind spots of the resulting map.
 
+use std::collections::BTreeMap;
+
 use camdeck_app::sitemap::{MIN_INLIER_SHARE, inlier_share};
 use camdeck_geo::grid::{BlindSpot as GridSpot, OccupancyGrid};
-use camdeck_geo::solve::{PairEvidence, Placement, solve_poses};
+use camdeck_geo::solve::{PairEvidence, Placement, WeightedEvidence, solve_poses, solve_weighted};
 use camdeck_geo::synth::{SEE_RANGE_M, Yard};
 use camdeck_geo::{Method, PinholeCamera, Source};
 
-use crate::evidence::PointPairs;
+use crate::evidence::{PointPairs, Shared};
 
 /// A blind spot is found when an estimated one lies this close to the middle of the true gap.
 const BLIND_HIT_M: f32 = 4.0;
@@ -20,6 +22,8 @@ pub struct Overlaps {
     pub raw: Vec<(usize, usize)>,
     /// Those whose placement also maps at least half of the point pairs together.
     pub gated: Vec<(usize, usize)>,
+    /// Per raw pair, the share of its point pairs the placement maps together.
+    pub share: BTreeMap<(usize, usize), f32>,
 }
 
 /// Runs the two-camera solve on every pair of shared points.
@@ -34,7 +38,9 @@ pub fn overlaps(shared: &PointPairs) -> Overlaps {
             continue;
         }
         out.raw.push((a, b));
-        if inlier_share(pairs, &p) >= MIN_INLIER_SHARE {
+        let share = inlier_share(pairs, &p);
+        out.share.insert((a, b), share);
+        if share >= MIN_INLIER_SHARE {
             out.gated.push((a, b));
         }
     }
@@ -55,6 +61,29 @@ pub fn place(
         }
     }
     solve_poses(cams, &evidence)
+}
+
+/// Places the cameras from weighted evidence: the shared points of the gated pairs, trusted as
+/// the app does (mean pairing confidence times the agreeing share), plus the given transits.
+pub fn place_weighted(
+    cams: usize,
+    shared: &Shared,
+    overlaps: &Overlaps,
+    mut evidence: Vec<WeightedEvidence>,
+) -> Vec<Option<Placement>> {
+    for &(a, b) in &overlaps.gated {
+        if let Some(pairs) = shared.points.get(&(a, b)) {
+            let pairing = shared.confidence.get(&(a, b)).copied().unwrap_or(0.0);
+            let share = overlaps.share.get(&(a, b)).copied().unwrap_or(0.0);
+            evidence.push(WeightedEvidence {
+                a,
+                b,
+                evidence: PairEvidence::SharedPoints(pairs.clone()),
+                confidence: pairing * share,
+            });
+        }
+    }
+    solve_weighted(cams, &evidence)
 }
 
 /// How far the placed cameras (all but camera 0) are from the truth.

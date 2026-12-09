@@ -8,6 +8,11 @@ use super::yard::Yard;
 
 /// Stream tag mixed into the seed of the walk generator.
 const WALK_STREAM: u64 = 0x3A17_B002;
+/// Stream tag of the clothing colours and the camera light, kept apart from the walk stream so
+/// adding colour left every box and drop-out as it was.
+const LOOK_STREAM: u64 = 0x6C0F_7E11;
+/// Largest change of one colour channel a camera's light makes.
+pub(super) const LIGHT_DRIFT: u8 = 12;
 /// Fraction of detections the detector misses.
 const DROPOUT: f32 = 0.05;
 /// Largest relative error of a box edge or size.
@@ -40,6 +45,9 @@ pub struct SynthDetection {
     pub class: SynthClass,
     /// Which walker it is (the walker's index): the same id in two cameras is a true hand-off.
     pub track_truth: u32,
+    /// Main clothing colour `[r, g, b]` as this camera sees it: the walker's own colour shifted a
+    /// little by the camera's light.
+    pub colour: [u8; 3],
 }
 
 /// One person walking the route once.
@@ -67,6 +75,17 @@ pub fn walk(yard: &Yard, walkers: usize, fps: f32, secs: f32, seed: u64) -> Vec<
             speed: rng.range(SPEED_MPS.0, SPEED_MPS.1),
             reverse: rng.chance(0.5),
             lateral: rng.range(-LATERAL_M, LATERAL_M),
+        })
+        .collect();
+    let mut looks = Rng::new(seed ^ LOOK_STREAM);
+    let colours = clothing(&mut looks, walkers);
+    let light: Vec<[i16; 3]> = yard
+        .cameras
+        .iter()
+        .map(|_| {
+            let mut shift =
+                || (looks.unit() * f32::from(2 * LIGHT_DRIFT + 1)) as i16 - i16::from(LIGHT_DRIFT);
+            [shift(), shift(), shift()]
         })
         .collect();
     let length = route_length(&yard.route);
@@ -97,10 +116,33 @@ pub fn walk(yard: &Yard, walkers: usize, fps: f32, secs: f32, seed: u64) -> Vec<
                         rect,
                         class: SynthClass::Person,
                         track_truth: id as u32,
+                        colour: lit(colours[id], light[cam]),
                     });
                 }
             }
         }
+    }
+    out
+}
+
+/// One clothing colour per walker, no two alike: each channel is one of eight well-spaced levels.
+fn clothing(rng: &mut Rng, walkers: usize) -> Vec<[u8; 3]> {
+    let mut out: Vec<[u8; 3]> = Vec::with_capacity(walkers);
+    while out.len() < walkers {
+        let mut level = || (16 + 32 * rng.below(8)) as u8;
+        let c = [level(), level(), level()];
+        if !out.contains(&c) || out.len() >= 512 {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `colour` under a camera's light `shift`, kept inside `0..=255`.
+fn lit(colour: [u8; 3], shift: [i16; 3]) -> [u8; 3] {
+    let mut out = colour;
+    for (c, s) in out.iter_mut().zip(shift) {
+        *c = (i16::from(*c) + s).clamp(0, 255) as u8;
     }
     out
 }

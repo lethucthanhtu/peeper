@@ -78,7 +78,7 @@ fn load_model() -> Option<Mutex<TractModel>> {
 }
 
 /// The picture as tightly packed BGRA with an opaque alpha.
-fn bgra_from_rgb(img: &image::RgbImage) -> Vec<u8> {
+pub(super) fn bgra_from_rgb(img: &image::RgbImage) -> Vec<u8> {
     let mut out = Vec::with_capacity(img.as_raw().len() / 3 * 4);
     for p in img.pixels() {
         out.extend_from_slice(&[p[2], p[1], p[0], 255]);

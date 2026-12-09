@@ -20,6 +20,7 @@ pub mod appearance;
 pub mod build;
 pub mod key;
 pub mod model;
+pub mod pairing;
 pub mod pose;
 pub mod pose_watch;
 pub mod story;

@@ -1,7 +1,7 @@
 //! What the analysis of one camera's stills found, before the cameras are placed.
 
 use camdeck_geo::{Estimate, PinholeCamera};
-use camdeck_sitemap::CameraKey;
+use camdeck_sitemap::{CameraKey, Hist};
 
 use super::default_estimate;
 
@@ -12,15 +12,45 @@ pub const DEFAULT_TILT_DEG: f32 = 30.0;
 /// Horizontal field of view assumed when the lens is unknown, degrees.
 pub const DEFAULT_HFOV_DEG: f32 = 90.0;
 
-/// A still in which the camera saw exactly one standing person: where their feet were. The number
-/// of the still lines the sightings of two cameras up, because all cameras take still `n` at the
-/// same time.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What a person looked like in one still: a colour histogram of their box.
+///
+/// Privacy: the look stays in RAM until the first draft is ready (then it is wiped, ADR-0067)
+/// and is never written anywhere. It has no `Serialize`, and its `Debug` prints nothing of the
+/// histogram. It is only ever made when the owner's appearance setting is on.
+#[derive(Clone, PartialEq)]
+pub struct Look(Hist);
+
+impl Look {
+    /// Wraps the histogram of one person's box.
+    pub fn new(hist: Hist) -> Self {
+        Self(hist)
+    }
+
+    /// The histogram, for the pairing.
+    pub fn hist(&self) -> &Hist {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Look {
+    /// Redacted: the state and the messages of the app derive `Debug`, and a log line must never
+    /// carry a histogram.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Look(..)")
+    }
+}
+
+/// One person a camera saw in a still: where their feet were, and what they looked like. The
+/// number of the still lines the sightings of two cameras up, because all cameras take still `n`
+/// at the same time.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sighting {
     /// Number of the still, from 0.
     pub still: u8,
     /// Foot point in pixels.
     pub foot: [f32; 2],
+    /// The person's look; `None` when appearance is off or no histogram could be taken.
+    pub look: Option<Look>,
 }
 
 /// The per-camera result of Analyse: how the camera is mounted and how wide it sees.
@@ -38,9 +68,9 @@ pub struct CameraAnalysis {
     pub roll_deg: f32,
     /// Size of the stills in pixels, `(0, 0)` when unknown.
     pub size: (u32, u32),
-    /// The stills with exactly one person in them; the evidence for placing cameras next to
-    /// each other (see `pairs`).
-    pub lone: Vec<Sighting>,
+    /// Every person seen in every still, the evidence for placing cameras next to each other
+    /// (see `pairs`). Several sightings of one still are the people of one moment.
+    pub seen: Vec<Sighting>,
 }
 
 impl CameraAnalysis {
@@ -54,7 +84,7 @@ impl CameraAnalysis {
             hfov_deg: default_estimate(DEFAULT_HFOV_DEG, 20.0),
             roll_deg: 0.0,
             size: (0, 0),
-            lone: Vec::new(),
+            seen: Vec::new(),
         }
     }
 

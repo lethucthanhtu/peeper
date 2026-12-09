@@ -4,6 +4,7 @@
 
 mod args;
 mod calibrate;
+mod cues;
 mod evidence;
 mod geo_metrics;
 mod noise;
@@ -27,9 +28,11 @@ const DEFAULT_WALKERS: usize = 120;
 fn evaluate_seed(seed: u64, config: &Config) -> SeedReport {
     let scenario = Scenario::new(seed, config);
     let calibs = calibrate::calibrate(&scenario.yard);
-    let run = story_run::run(&scenario);
+    let run = story_run::run(&scenario, false);
     let oracle = evidence::oracle_handoffs(&run);
     let engine = evidence::engine_handoffs(&run);
+    let looked = story_run::run(&scenario, true);
+    let looked_engine = evidence::engine_handoffs(&looked);
     let cams: Vec<_> = calibs.iter().map(|c| c.camera).collect();
 
     let mut report = SeedReport::default();
@@ -44,6 +47,8 @@ fn evaluate_seed(seed: u64, config: &Config) -> SeedReport {
             cams: &cams,
             engine: &engine,
             oracle: &oracle,
+            looked: &looked,
+            looked_engine: &looked_engine,
         },
     );
     report

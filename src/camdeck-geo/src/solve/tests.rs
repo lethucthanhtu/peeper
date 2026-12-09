@@ -221,3 +221,130 @@ fn unusable_evidence_is_ignored() {
     assert!(layout[1..].iter().all(Option::is_none));
     assert!(solve_layout(0, &[]).is_empty());
 }
+
+/// A camera's ground point `p` (world frame) seen in the frame of a camera at pose `w`.
+fn in_frame(w: Similarity2, p: [f32; 2]) -> [f32; 2] {
+    let d = [p[0] - w.tx, p[1] - w.ty];
+    let (s, c) = (-w.yaw).sin_cos();
+    [d[0] * c + d[1] * s, -d[0] * s + d[1] * c]
+}
+
+/// `n` noise-free ground points both cameras see, around the middle of the two.
+fn seen_by_both(wa: Similarity2, wb: Similarity2, n: usize) -> PairEvidence {
+    let mid = [(wa.tx + wb.tx) / 2.0, (wa.ty + wb.ty) / 2.0];
+    let pairs = (0..n)
+        .map(|i| {
+            let p = [
+                mid[0] + (i % 5) as f32 * 1.5 - 3.0,
+                mid[1] + (i / 5) as f32 * 1.5 - 3.0,
+            ];
+            (in_frame(wa, p), in_frame(wb, p))
+        })
+        .collect();
+    PairEvidence::SharedPoints(pairs)
+}
+
+fn pose(tx: f32, ty: f32, yaw: f32) -> Similarity2 {
+    Similarity2 {
+        tx,
+        ty,
+        yaw,
+        scale: 1.0,
+    }
+}
+
+#[test]
+fn one_wrong_pairing_cannot_drag_a_camera() {
+    let w = [
+        pose(0.0, 0.0, 0.0),
+        pose(10.0, 0.0, 0.3),
+        pose(5.0, 10.0, -0.4),
+        pose(0.0, 15.0, 0.8),
+        pose(12.0, 14.0, -1.0),
+    ];
+    // Camera 2 as a wrong pairing would put it: 20 m off and turned.
+    let wrong = pose(25.0, -5.0, 1.2);
+    let ev = [
+        (0, 1, seen_by_both(w[0], w[1], 12)),
+        (0, 3, seen_by_both(w[0], w[3], 12)),
+        (0, 4, seen_by_both(w[0], w[4], 12)),
+        (1, 2, seen_by_both(w[1], wrong, 40)),
+        (3, 2, seen_by_both(w[3], w[2], 12)),
+        (4, 2, seen_by_both(w[4], w[2], 12)),
+    ];
+    let out = solve_poses(5, &ev);
+    let cam2 = out[2].expect("camera 2 is placed");
+    assert!(
+        dist(cam2.position.value, [w[2].tx, w[2].ty]) < 0.5,
+        "{:?}",
+        cam2.position.value
+    );
+    assert!((cam2.yaw - w[2].yaw).abs() < 0.05, "yaw {}", cam2.yaw);
+}
+
+#[test]
+fn a_weak_pairing_loses_to_a_firm_one() {
+    let (truth1, wrong) = (pose(10.0, 0.0, 0.3), pose(-8.0, 6.0, -1.0));
+    let ev = [
+        WeightedEvidence {
+            a: 0,
+            b: 1,
+            evidence: seen_by_both(pose(0.0, 0.0, 0.0), truth1, 12),
+            confidence: 1.0,
+        },
+        WeightedEvidence {
+            a: 0,
+            b: 1,
+            evidence: seen_by_both(pose(0.0, 0.0, 0.0), wrong, 40),
+            confidence: 0.05,
+        },
+    ];
+    let cam1 = solve_weighted(2, &ev)[1].expect("camera 1 is placed");
+    assert!(
+        dist(cam1.position.value, [truth1.tx, truth1.ty]) < 0.5,
+        "{:?}",
+        cam1.position.value
+    );
+}
+
+#[test]
+fn untrusted_evidence_is_ignored() {
+    let ev = |confidence| WeightedEvidence {
+        a: 0,
+        b: 1,
+        evidence: shared_points(),
+        confidence,
+    };
+    for c in [0.0, -1.0, f32::NAN] {
+        assert!(solve_weighted(2, &[ev(c)])[1].is_none(), "confidence {c}");
+    }
+    assert!(solve_weighted(2, &[ev(0.5)])[1].is_some());
+}
+
+#[test]
+fn an_offset_places_the_camera_where_it_says() {
+    let t = truth();
+    let ev = PairEvidence::Offset {
+        shift: [t.tx, t.ty],
+        yaw: t.yaw,
+        shift_var: 0.25,
+        yaw_var: 0.01,
+    };
+    let placed = solve_poses(2, &[(0, 1, ev)]);
+    let p = placed[1].expect("camera 1 is placed");
+    assert!(dist(p.position.value, [t.tx, t.ty]) < 1e-4, "{p:?}");
+    assert!((p.yaw - t.yaw).abs() < 1e-5, "{p:?}");
+    assert!((p.position.cov[0][0] - 0.25).abs() < 1e-4, "{p:?}");
+    assert_eq!(p.position.source, Source::Auto(crate::Method::Transit));
+}
+
+#[test]
+fn an_offset_without_spread_is_ignored() {
+    let ev = PairEvidence::Offset {
+        shift: [1.0, 2.0],
+        yaw: 0.0,
+        shift_var: 0.0,
+        yaw_var: 0.01,
+    };
+    assert!(solve_poses(2, &[(0, 1, ev)])[1].is_none());
+}
