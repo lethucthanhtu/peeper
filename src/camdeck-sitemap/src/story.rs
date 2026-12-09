@@ -10,6 +10,7 @@ use crate::tracker::{TrackEvent, TrackId};
 use crate::transit::{LEARN_N, PairState, TransitModel};
 use crate::zones::{ZoneId, ZoneLearner};
 
+mod expire;
 mod filter;
 use filter::Route;
 
@@ -175,6 +176,7 @@ impl StoryEngine {
         hist: Option<Hist>,
         t: Instant,
     ) -> Option<StoryId> {
+        self.expire(t);
         let TrackEvent::Ended {
             id: track, class, ..
         } = ev
@@ -184,8 +186,7 @@ impl StoryEngine {
         if self.paused.contains(&view.camera) {
             return None;
         }
-        let exit = self.zones.observe(view, ev)?;
-        self.drop_lingering(t);
+        let exit = self.zones.observe(view, ev, t)?;
         self.transit.exit(exit);
         if let Some(h) = hist {
             self.appearance.put(*track, h, t);
@@ -217,6 +218,7 @@ impl StoryEngine {
         hist: Option<Hist>,
         t: Instant,
     ) -> Option<(StoryId, LinkReason)> {
+        self.expire(t);
         let TrackEvent::Started {
             id: track, class, ..
         } = ev
@@ -226,8 +228,7 @@ impl StoryEngine {
         if self.paused.contains(&view.camera) {
             return None;
         }
-        let entry = self.zones.observe(view, ev)?;
-        self.drop_lingering(t);
+        let entry = self.zones.observe(view, ev, t)?;
         if let Some(h) = hist {
             self.appearance.put(*track, h, t);
         }
@@ -250,10 +251,10 @@ impl StoryEngine {
     }
 
     /// The stories as they stand at `t`. A story past the retention time is returned once with
-    /// state [`StoryState::Ended`] and then dropped; appearance older than that is wiped.
+    /// state [`StoryState::Ended`] and then dropped. Expires old state like every entry point
+    /// (see [`StoryEngine::expire`]).
     pub fn tick(&mut self, t: Instant) -> Vec<Story> {
-        self.appearance.wipe_older_than(t, RETENTION);
-        self.drop_lingering(t);
+        self.expire(t);
         let mut out = Vec::with_capacity(self.open.len());
         let mut keep = Vec::with_capacity(self.open.len());
         for o in std::mem::take(&mut self.open) {
@@ -283,15 +284,6 @@ impl StoryEngine {
     pub fn set_blind_spots(&mut self, exit: ZoneId, mut spots: Vec<u32>) {
         spots.truncate(MAX_BLIND_SPOTS);
         self.blind.insert(exit, spots);
-    }
-
-    /// Drop stories that arrived more than [`ARRIVED_LINGER`] ago.
-    fn drop_lingering(&mut self, t: Instant) {
-        self.open.retain(|o| {
-            o.arrived
-                .as_ref()
-                .is_none_or(|(at, _)| t.saturating_duration_since(*at) <= ARRIVED_LINGER)
-        });
     }
 
     /// Whether the open story `o` could be the person who just started in `view` at `entry`.

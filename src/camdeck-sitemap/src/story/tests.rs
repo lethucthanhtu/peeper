@@ -388,3 +388,57 @@ fn open_stories_are_bounded() {
     }
     assert!(e.tick(secs(t0, 10)).len() <= MAX_OPEN);
 }
+
+#[test]
+fn on_start_wipes_old_appearance_without_a_tick() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    two_leave(&mut e, t0);
+    assert_eq!(e.appearance_mut().len(), 2);
+    let late = t0 + RETENTION + Duration::from_secs(2);
+    e.on_start(&vk("back"), &started(ENTRY, Class::Person), None, late);
+    assert!(e.appearance_mut().is_empty());
+}
+
+#[test]
+fn on_end_wipes_old_appearance_without_a_tick() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    two_leave(&mut e, t0);
+    let late = t0 + RETENTION + Duration::from_secs(2);
+    e.on_end(&vk("back"), &ended(EXIT, Class::Person), None, late);
+    assert!(e.appearance_mut().is_empty());
+}
+
+#[test]
+fn even_a_paused_camera_event_wipes_old_appearance() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    two_leave(&mut e, t0);
+    e.pause_camera(&cam("back"));
+    let late = t0 + RETENTION + Duration::from_secs(2);
+    assert_eq!(
+        e.on_end(&vk("back"), &ended(EXIT, Class::Person), None, late),
+        None
+    );
+    assert!(e.appearance_mut().is_empty());
+}
+
+#[test]
+fn a_view_that_stops_reporting_takes_its_routes_with_it() {
+    let mut e = StoryEngine::new();
+    let t0 = Instant::now();
+    let (a, b, t) = train(&mut e, t0);
+    e.set_blind_spots(a, vec![1]);
+    // Only a third camera reports for longer than the stale limit.
+    let late = t + crate::zones::STALE_VIEW + Duration::from_secs(1);
+    e.on_end(&vk("side"), &ended(EXIT, Class::Person), None, late);
+    assert!(e.zones().zones(&vk("front")).is_empty());
+    assert!(e.zones().zones(&vk("back")).is_empty());
+    assert!(e.transit().routes_from(a).is_empty());
+    assert_eq!(
+        e.transit().state(a, b),
+        PairState::Learning { k: 0, n: LEARN_N }
+    );
+    assert!(!e.blind.contains_key(&a));
+}

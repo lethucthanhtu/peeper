@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::zones::ZoneId;
+use crate::zones::{MAX_VIEWS, MAX_ZONES_PER_VIEW, ZoneId};
 
 /// Transits needed before a zone pair is trusted.
 pub const LEARN_N: u32 = 20;
@@ -14,6 +14,8 @@ pub const LEARN_N: u32 = 20;
 const BINS: usize = 300;
 /// Most zone pairs kept.
 const MAX_PAIRS: usize = 256;
+/// Most exit zones counted: every zone the learner can hold.
+const MAX_EXITS: usize = MAX_VIEWS * MAX_ZONES_PER_VIEW;
 /// Seconds added to p95 to get the overdue point.
 const OVERDUE_MARGIN_S: f32 = 5.0;
 
@@ -66,8 +68,22 @@ impl TransitModel {
 
     /// A track ended in exit zone `a` (whether or not it was seen again).
     pub fn exit(&mut self, a: ZoneId) {
+        if !self.exits.contains_key(&a) && self.exits.len() >= MAX_EXITS {
+            return;
+        }
         let n = self.exits.entry(a).or_insert(0);
         *n = n.saturating_add(1);
+    }
+
+    /// Drops every pair and exit count that touches a zone in `gone`, so a view that stopped
+    /// reporting takes its routes with it.
+    pub fn forget(&mut self, gone: &[ZoneId]) {
+        if gone.is_empty() {
+            return;
+        }
+        self.pairs
+            .retain(|(a, b), _| !gone.contains(a) && !gone.contains(b));
+        self.exits.retain(|z, _| !gone.contains(z));
     }
 
     /// A person left `a` and showed up in `b` after `seconds`. Times outside `0..300` s and

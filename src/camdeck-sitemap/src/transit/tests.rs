@@ -132,3 +132,27 @@ fn collect_keys(v: &serde_json::Value, out: &mut Vec<String>) {
         _ => {}
     }
 }
+
+#[test]
+fn forget_drops_every_pair_and_exit_of_gone_zones() {
+    let mut m = uniform();
+    let c = ZoneId(9);
+    m.learn(c, A, 5.0);
+    m.learn(B, c, 5.0);
+    m.exit(c);
+    m.forget(&[A, c]);
+    assert_eq!(m.state(A, B), PairState::Learning { k: 0, n: LEARN_N });
+    assert!(m.routes_from(A).is_empty() && m.routes_from(c).is_empty());
+    assert!(m.routes_from(B).is_empty(), "B to c went with c");
+    assert!(m.stats().is_empty());
+    assert!(!m.exits.contains_key(&A) && !m.exits.contains_key(&c));
+}
+
+#[test]
+fn exit_counts_are_bounded() {
+    let mut m = TransitModel::new();
+    for z in 0..(MAX_EXITS as u32 + 10) {
+        m.exit(ZoneId(z));
+    }
+    assert_eq!(m.exits.len(), MAX_EXITS);
+}

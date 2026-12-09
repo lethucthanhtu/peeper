@@ -1,6 +1,7 @@
 //! Entry and exit zones learned online from where tracks start and end in a camera view.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +12,10 @@ use crate::tracker::TrackEvent;
 pub const ZONE_RADIUS: f32 = 0.1;
 /// Most zones kept per view; beyond it a point joins the nearest zone.
 pub const MAX_ZONES_PER_VIEW: usize = 12;
+/// Most views kept; a new view beyond it evicts the one observed least recently.
+pub const MAX_VIEWS: usize = 64;
+/// A view with no track event for longer than this is forgotten with its zones.
+pub const STALE_VIEW: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Identifier of one learned zone, unique across all views of one [`ZoneLearner`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Serialize, Deserialize)]
@@ -43,11 +48,23 @@ pub struct Zone {
 }
 
 /// Learns zones per view by online leader clustering of track starts and ends.
+///
+/// Bounded: at most [`MAX_VIEWS`] views of at most [`MAX_ZONES_PER_VIEW`] zones each, and a view
+/// idle for longer than [`STALE_VIEW`] is dropped by [`ZoneLearner::evict_stale`]. The ids of
+/// dropped zones wait in [`ZoneLearner::take_forgotten`] so the caller can drop what it keeps
+/// about them.
 #[derive(Default)]
 pub struct ZoneLearner {
-    views: HashMap<ViewKey, Vec<Zone>>,
+    views: HashMap<ViewKey, Learned>,
     owner: HashMap<ZoneId, ViewKey>,
+    forgotten: Vec<ZoneId>,
     next: u32,
+}
+
+/// The zones of one view and when it last reported a track event.
+struct Learned {
+    zones: Vec<Zone>,
+    seen: Instant,
 }
 
 impl ZoneLearner {
@@ -56,10 +73,11 @@ impl ZoneLearner {
         Self::default()
     }
 
-    /// Feed one track event of `view`. Returns the zone it fell into, `None` for a non-finite
-    /// point. A point joins the nearest zone within [`ZONE_RADIUS`] and moves its centre as a
-    /// running mean; otherwise it starts a new zone (or joins the nearest when the view is full).
-    pub fn observe(&mut self, view: &ViewKey, ev: &TrackEvent) -> Option<ZoneId> {
+    /// Feed one track event of `view`, seen at `t`. Returns the zone it fell into, `None` for a
+    /// non-finite point. A point joins the nearest zone within [`ZONE_RADIUS`] and moves its
+    /// centre as a running mean; otherwise it starts a new zone (or joins the nearest when the
+    /// view is full). A new view beyond [`MAX_VIEWS`] evicts the least recently seen one.
+    pub fn observe(&mut self, view: &ViewKey, ev: &TrackEvent, t: Instant) -> Option<ZoneId> {
         let (at, kind) = match ev {
             TrackEvent::Started { at, .. } => (*at, ZoneKind::Entry),
             TrackEvent::Ended { at, .. } => (*at, ZoneKind::Exit),
@@ -67,7 +85,22 @@ impl ZoneLearner {
         if !at.iter().all(|v| v.is_finite()) {
             return None;
         }
-        let zones = self.views.entry(view.clone()).or_default();
+        if !self.views.contains_key(view) && self.views.len() >= MAX_VIEWS {
+            let oldest = self
+                .views
+                .iter()
+                .min_by_key(|(_, l)| l.seen)
+                .map(|(k, _)| k.clone());
+            if let Some(k) = oldest {
+                self.forget_view(&k);
+            }
+        }
+        let learned = self.views.entry(view.clone()).or_insert_with(|| Learned {
+            zones: Vec::new(),
+            seen: t,
+        });
+        learned.seen = learned.seen.max(t);
+        let zones = &mut learned.zones;
         let nearest = zones
             .iter()
             .enumerate()
@@ -104,12 +137,39 @@ impl ZoneLearner {
 
     /// The zones learned for `view`, empty when none.
     pub fn zones(&self, view: &ViewKey) -> &[Zone] {
-        self.views.get(view).map(Vec::as_slice).unwrap_or(&[])
+        self.views.get(view).map_or(&[], |l| l.zones.as_slice())
     }
 
     /// The view a zone belongs to.
     pub fn view_of(&self, zone: ZoneId) -> Option<&ViewKey> {
         self.owner.get(&zone)
+    }
+
+    /// Forget every view with no track event for longer than [`STALE_VIEW`] before `now`.
+    pub fn evict_stale(&mut self, now: Instant) {
+        let stale: Vec<ViewKey> = self
+            .views
+            .iter()
+            .filter(|(_, l)| now.saturating_duration_since(l.seen) > STALE_VIEW)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in &stale {
+            self.forget_view(k);
+        }
+    }
+
+    /// The ids of zones dropped since the last call, oldest first.
+    pub fn take_forgotten(&mut self) -> Vec<ZoneId> {
+        std::mem::take(&mut self.forgotten)
+    }
+
+    fn forget_view(&mut self, view: &ViewKey) {
+        if let Some(l) = self.views.remove(view) {
+            for z in l.zones {
+                self.owner.remove(&z.id);
+                self.forgotten.push(z.id);
+            }
+        }
     }
 }
 
