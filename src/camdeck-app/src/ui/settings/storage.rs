@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, RichText};
 
+use super::status_line::{Severity, status_line};
 use super::*;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
@@ -59,6 +60,11 @@ pub fn accept_dir(p: &Path) -> Result<PathBuf, DirRejected> {
         return Err(DirRejected::NotAbsolute);
     }
     Ok(camdeck_config::paths::collapse_separators(p))
+}
+
+/// Whether the typed folder differs from the one saved. Apply is on only then.
+pub(super) fn has_unsaved(input: &str, saved: &Path) -> bool {
+    accept_dir(Path::new(input.trim())).map_or(true, |typed| typed != saved)
 }
 
 pub(super) fn snapshot_dir_msg(input: &str) -> Result<Msg, DirRejected> {
@@ -156,7 +162,8 @@ pub(super) fn record_dir_msg(input: &str) -> Result<Msg, DirRejected> {
 }
 
 /// A labelled folder field inside a grouped card with Browse… / Reset / Apply actions. The text
-/// stays editable; Browse… is disabled while its dialog is open (`browsing`).
+/// stays editable; Browse… is disabled while its dialog is open (`browsing`), and Apply is the
+/// primary action, enabled only while the text differs from the saved folder (`dirty`).
 pub(super) fn folder_field(
     ui: &mut egui::Ui,
     label: &str,
@@ -164,6 +171,7 @@ pub(super) fn folder_field(
     custom: bool,
     focus: bool,
     browsing: bool,
+    dirty: bool,
 ) -> FieldEvents {
     let p = theme::palette();
     ui.add_space(space::XS);
@@ -187,7 +195,7 @@ pub(super) fn folder_field(
     let actions = [
         theme::DialogAction::secondary(i18n::t(Key::SettingsBrowse)).enabled(!browsing),
         theme::DialogAction::ghost(i18n::t(Key::ResetDefault)).enabled(custom),
-        theme::DialogAction::primary(i18n::t(Key::Apply)),
+        theme::DialogAction::primary(i18n::t(Key::Apply)).enabled(dirty),
     ];
     let clicked = theme::dialog_actions(ui, &actions);
     ui.add_space(space::XS);
@@ -202,19 +210,14 @@ pub(super) fn folder_field(
 /// The line under a folder field: the error of the last Apply, else a warning while the typed
 /// folder is on the system drive.
 pub(super) fn field_status(ui: &mut egui::Ui, input: &str, error: Option<DirRejected>) {
-    let p = theme::palette();
-    let (line, color) = match error {
-        Some(e) => (rejected_text(e), p.error),
+    let (severity, line) = match error {
+        Some(e) => (Severity::Error, rejected_text(e)),
         None if is_on_system_drive(Path::new(input.trim())) => {
-            (i18n::t(Key::SettingsDirOnSystemDrive), p.warning)
+            (Severity::Warning, i18n::t(Key::SettingsDirOnSystemDrive))
         }
         None => return,
     };
-    ui.label(
-        RichText::new(line)
-            .font(theme::font(text::CAPTION))
-            .color(color),
-    );
+    status_line(ui, severity, line);
 }
 
 /// The recordings folder row. Enter only submits from its own field, so it never steals the
@@ -233,6 +236,7 @@ pub(super) fn record_dir_row(
             field.input = state.record_dir().display().to_string();
             field.loaded = true;
         }
+        let dirty = has_unsaved(&field.input, &state.record_dir());
         let ev = folder_field(
             ui,
             i18n::record_dir(),
@@ -240,12 +244,13 @@ pub(super) fn record_dir_row(
             custom,
             false,
             browsing,
+            dirty,
         );
         if ev.browse {
             let start = browse_start(&field.input);
             field.pick.start(picker.0.clone(), start, ui.ctx());
         }
-        if ev.apply || ev.enter {
+        if ev.apply || (ev.enter && dirty) {
             match record_dir_msg(&field.input) {
                 Ok(m) => {
                     field.error = None;
@@ -278,6 +283,7 @@ pub(super) fn storage_section(
         }
         // One folder dialog at a time: both Browse… actions wait while either is open.
         let browsing = mem.pick.busy() || mem.record.pick.busy();
+        let dirty = has_unsaved(&mem.input, &state.snapshot_dir());
         let ev = folder_field(
             ui,
             i18n::t(Key::SettingsSnapshotsDir),
@@ -285,12 +291,13 @@ pub(super) fn storage_section(
             custom,
             std::mem::take(&mut mem.focus_first),
             browsing,
+            dirty,
         );
         if ev.browse {
             let start = browse_start(&mem.input);
             mem.pick.start(mem.picker.0.clone(), start, ui.ctx());
         }
-        let apply = ev.apply || theme::dialog_enter(ui, ev.enter, popup_was_open);
+        let apply = ev.apply || (theme::dialog_enter(ui, ev.enter, popup_was_open) && dirty);
         if apply {
             match snapshot_dir_msg(&mem.input) {
                 Ok(msg) => {

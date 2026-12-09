@@ -1589,7 +1589,14 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
         input.set_text_value_accesskit(r"C:\SystemSnaps");
     }
     harness.run();
-    let _ = harness.get_by_label(i18n::t(Key::SettingsDirOnSystemDrive));
+    // The warning is a polite status line: icon, the word "Warning:" and the message (UX-50).
+    let warning = format!(
+        "{}: {}",
+        i18n::t(Key::SettingsStatusWarning),
+        i18n::t(Key::SettingsDirOnSystemDrive)
+    );
+    let _ = harness
+        .get_by(|n| n.role() == Role::Status && n.value().as_deref() == Some(warning.as_str()));
     let apply_buttons: Vec<_> = harness
         .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
         .collect();

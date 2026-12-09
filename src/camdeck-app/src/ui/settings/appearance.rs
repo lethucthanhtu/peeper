@@ -85,8 +85,6 @@ pub(super) fn appearance_section(ui: &mut egui::Ui, state: &AppState, msgs: &mut
         ui.add_space(space::SM);
         theme::accent_preview_box(
             ui,
-            i18n::t(Key::Save),
-            i18n::t(Key::Cancel),
             i18n::t(Key::SettingsAccentPreviewSelected),
             i18n::t(Key::SettingsAccentPreviewNote),
         );

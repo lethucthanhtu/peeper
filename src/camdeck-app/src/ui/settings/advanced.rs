@@ -218,29 +218,38 @@ pub(super) fn advanced_section(
         theme::settings_divider(ui);
 
         let current = state.settings.log_level.as_deref();
-        theme::settings_row(ui, i18n::t(Key::SettingsLogLevel), None, |ui| {
-            let combo = egui::ComboBox::from_id_salt("camdeck.settings.log_level")
-                .selected_text(current.unwrap_or(i18n::t(Key::SettingsLogDefault)))
-                .width(130.0)
-                .show_ui(ui, |ui| {
-                    let default_picked = ui
-                        .selectable_label(current.is_none(), i18n::t(Key::SettingsLogDefault))
-                        .clicked();
-                    if default_picked && current.is_some() {
-                        msgs.push(Msg::SetLogLevel(None));
-                    }
-                    for level in LOG_LEVELS {
-                        if ui.selectable_label(current == Some(level), level).clicked()
-                            && current != Some(level)
-                        {
-                            msgs.push(Msg::SetLogLevel(Some(level.to_owned())));
+        theme::settings_row(
+            ui,
+            i18n::t(Key::SettingsLogLevel),
+            Some(i18n::t(Key::SettingsLogRestartTip)),
+            |ui| {
+                let shown = current.unwrap_or(i18n::t(Key::SettingsLogDefault));
+                let combo = egui::ComboBox::from_id_salt("camdeck.settings.log_level")
+                    .selected_text(shown)
+                    .width(130.0)
+                    .show_ui(ui, |ui| {
+                        let default_picked = ui
+                            .selectable_label(current.is_none(), i18n::t(Key::SettingsLogDefault))
+                            .clicked();
+                        if default_picked && current.is_some() {
+                            msgs.push(Msg::SetLogLevel(None));
                         }
-                    }
+                        for level in LOG_LEVELS {
+                            if ui.selectable_label(current == Some(level), level).clicked()
+                                && current != Some(level)
+                            {
+                                msgs.push(Msg::SetLogLevel(Some(level.to_owned())));
+                            }
+                        }
+                    });
+                // Named like the row, with the choice as its value, for a screen reader.
+                ui.ctx().accesskit_node_builder(combo.response.id, |node| {
+                    node.set_label(i18n::t(Key::SettingsLogLevel));
+                    node.set_value(shown);
+                    node.set_description(i18n::t(Key::SettingsLogRestartTip));
                 });
-            combo
-                .response
-                .on_hover_text(i18n::t(Key::SettingsLogRestartTip));
-        });
+            },
+        );
         theme::settings_divider(ui);
 
         // A path has no fixed length, so it goes under its label and wraps instead of pushing the

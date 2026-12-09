@@ -43,7 +43,11 @@ fn a_folder_on_drive_c_shows_a_warning_under_its_own_field_only() {
     let (mut state, _home) = empty_state();
     state.settings.snapshot_dir = Some(PathBuf::from(r"C:\Pictures"));
     state.settings.record_dir = Some(PathBuf::from(r"E:\Rec"));
-    let warn = i18n::t(Key::SettingsDirOnSystemDrive);
+    let warn = &format!(
+        "{}: {}",
+        i18n::t(Key::SettingsStatusWarning),
+        i18n::t(Key::SettingsDirOnSystemDrive)
+    );
     let painted = paint_section(&state, SettingsSection::Storage);
     let warnings: Vec<_> = painted
         .text_colors
@@ -132,7 +136,8 @@ fn request_focus_focuses_snapshot_dir_and_enter_submits() {
     let target = "/tmp/camdeck-snapshots";
 
     let mut state = AppState::new(&data_dir, &Config::default(), Layout::default());
-    state.settings.snapshot_dir = Some(PathBuf::from(target));
+    // The saved folder differs from the typed one: Enter applies only an unsaved change.
+    state.settings.snapshot_dir = Some(std::env::temp_dir().join("camdeck-saved-snapshots"));
     let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
     let states: super::super::bridges::StateLookup = Arc::new(|_| None);
     let login_steps = Arc::new(Mutex::new(HashMap::new()));
@@ -175,7 +180,8 @@ fn request_focus_focuses_snapshot_dir_and_enter_submits() {
         "snapshot dir field should gain focus after request_focus"
     );
 
-    // Frame 3: pressing Enter submits Msg::SetSnapshotDir(Some(...)).
+    // Frame 3: typing a new folder and pressing Enter submits Msg::SetSnapshotDir(Some(...)).
+    mem.input = target.to_owned();
     let enter_input = egui::RawInput {
         events: vec![egui::Event::Key {
             key: egui::Key::Enter,

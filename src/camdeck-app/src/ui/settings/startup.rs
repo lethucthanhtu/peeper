@@ -27,11 +27,17 @@ pub(super) fn startup_section(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
         theme::settings_divider(ui);
         let mut start_minimized = state.settings.start_minimized;
         // Minimised start-up applies to the Windows Run key, so the switch is inert while that is off.
+        // The reason sits in the subtitle so a disabled switch never looks broken (UX-50).
+        let hint = i18n::t(if state.settings.run_on_startup {
+            Key::SettingsStartMinimizedHint
+        } else {
+            Key::SettingsStartMinimizedNeedsRun
+        });
         ui.add_enabled_ui(state.settings.run_on_startup, |ui| {
             if theme::toggle_row(
                 ui,
                 i18n::t(Key::SettingsStartMinimized),
-                Some(i18n::t(Key::SettingsStartMinimizedHint)),
+                Some(hint),
                 &mut start_minimized,
             )
             .changed()

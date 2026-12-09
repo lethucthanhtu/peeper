@@ -135,3 +135,88 @@ fn the_theme_hint_uses_the_same_word_as_the_option() {
     h.get_by_label(hint);
     assert!(h.query_by_label(i18n::t(Key::SettingsThemeHint)).is_none());
 }
+
+/// Whether every button named `label` is disabled (and there is at least one).
+fn buttons_disabled(h: &Harness<'static, Hs>, label: &str) -> Vec<bool> {
+    h.query_all_by_role_and_label(Role::Button, label)
+        .map(|b| b.accesskit_node().data().is_disabled())
+        .collect()
+}
+
+#[test]
+fn storage_apply_is_off_until_a_folder_is_typed() {
+    let mut h = open(SettingsSection::Storage, |_| {});
+    let apply = i18n::t(Key::Apply);
+    // Snapshot and recording fields: both match what is saved.
+    assert_eq!(buttons_disabled(&h, apply), vec![true, true]);
+
+    let other = std::env::temp_dir().join("camdeck-apply-test");
+    h.state_mut().mem.input = other.display().to_string();
+    h.run();
+    assert_eq!(buttons_disabled(&h, apply), vec![false, true]);
+
+    // Typing the saved folder back means nothing is left to apply.
+    let saved = h.state().state.snapshot_dir().display().to_string();
+    h.state_mut().mem.input = saved;
+    h.run();
+    assert_eq!(buttons_disabled(&h, apply), vec![true, true]);
+}
+
+/// The node of `role` whose text is `text` (a label's text is its value, not its name).
+fn by_role_text<'a>(h: &'a Harness<'_, Hs>, role: Role, text: &'a str) -> egui_kittest::Node<'a> {
+    h.get_by(move |n| n.role() == role && n.value().as_deref() == Some(text))
+}
+
+#[test]
+fn a_rejected_folder_shows_an_icon_and_the_word_error() {
+    let mut h = open(SettingsSection::Storage, |_| {});
+    h.state_mut().mem.input = "relative/path".to_owned();
+    h.state_mut().mem.error = Some(storage::DirRejected::NotAbsolute);
+    h.run();
+    let words = i18n::t(Key::SettingsStatusError);
+    let line = format!(
+        "{words}: {}",
+        storage::rejected_text(storage::DirRejected::NotAbsolute)
+    );
+    let alert = by_role_text(&h, Role::Alert, &line);
+    assert_eq!(
+        alert.accesskit_node().data().live(),
+        Some(egui::accesskit::Live::Assertive)
+    );
+}
+
+#[test]
+fn a_system_drive_folder_shows_the_word_warning() {
+    let mut h = open(SettingsSection::Storage, |_| {});
+    h.state_mut().mem.input = "C:/Peeper/shots".to_owned();
+    h.run();
+    let line = format!(
+        "{}: {}",
+        i18n::t(Key::SettingsStatusWarning),
+        i18n::t(Key::SettingsDirOnSystemDrive)
+    );
+    by_role_text(&h, Role::Status, &line);
+}
+
+#[test]
+fn the_log_level_row_says_inline_that_it_applies_after_restart() {
+    let h = open(SettingsSection::Advanced, |_| {});
+    h.get_by_label(i18n::t(Key::SettingsLogRestartTip));
+}
+
+#[test]
+fn start_minimized_says_why_it_is_off_while_run_on_startup_is_off() {
+    let h = open(SettingsSection::Startup, |_| {});
+    h.get_by_label(i18n::t(Key::SettingsStartMinimizedNeedsRun));
+    let switch = h.get_by_role_and_label(Role::Switch, i18n::t(Key::SettingsStartMinimized));
+    assert!(switch.accesskit_node().data().is_disabled());
+
+    let h = open(SettingsSection::Startup, |s| {
+        s.settings.run_on_startup = true
+    });
+    assert!(
+        h.query_by_label(i18n::t(Key::SettingsStartMinimizedNeedsRun))
+            .is_none()
+    );
+    h.get_by_label(i18n::t(Key::SettingsStartMinimizedHint));
+}

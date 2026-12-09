@@ -1919,15 +1919,9 @@ pub fn accent_swatch_labeled(
 }
 
 /// Live Hearth accent preview box shown beneath the swatches in Settings > Appearance:
-/// mini living-room tile with a 3 px accent ring, primary Save button, secondary Cancel button,
-/// Selected chip, active toggle switch, and muted caption.
-pub fn accent_preview_box(
-    ui: &mut egui::Ui,
-    save_label: &str,
-    cancel_label: &str,
-    selected_label: &str,
-    note: &str,
-) {
+/// mini living-room tile with a 3 px accent ring, Selected chip, active toggle switch, and muted
+/// caption. It has no buttons: a lookalike Save or Cancel would read as a pending change.
+pub fn accent_preview_box(ui: &mut egui::Ui, selected_label: &str, note: &str) {
     let p = palette();
     egui::Frame::new()
         .fill(p.bg_rail)
@@ -1973,9 +1967,7 @@ pub fn accent_preview_box(
                     egui::StrokeKind::Inside,
                 );
 
-                // Preview Save (primary), Cancel (secondary), Selected chip, ON switch.
-                let _ = preview_pill_button(ui, true, save_label);
-                let _ = preview_pill_button(ui, false, cancel_label);
+                // Selected chip and ON switch.
                 static_chip(ui, Some(super::icons::Icon::Check), selected_label, true);
                 let (sw_rect, _) = ui.allocate_exact_size(
                     egui::vec2(size::TOGGLE_W, size::TOGGLE_H),
@@ -1997,35 +1989,6 @@ pub fn accent_preview_box(
                     .color(p.text_muted),
             );
         });
-}
-
-fn preview_pill_button(ui: &mut egui::Ui, primary: bool, label: &str) -> egui::Response {
-    let p = palette();
-    let fg = if primary { p.on_accent } else { p.text };
-    let bg = if primary { p.accent_fill } else { p.bg_active };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font(text::BODY_SM), fg);
-    let w = (galley.size().x + 22.0).ceil();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 28.0), egui::Sense::hover());
-    if ui.is_rect_visible(rect) {
-        let r = CornerRadius::same(radius::CONTROL);
-        ui.painter().rect_filled(rect, r, bg);
-        if !primary {
-            ui.painter().rect_stroke(
-                rect,
-                r,
-                Stroke::new(1.0, p.border),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let pos = egui::pos2(
-            rect.center().x - galley.size().x / 2.0,
-            rect.center().y - galley.size().y / 2.0,
-        );
-        ui.painter().galley(pos, galley, fg);
-    }
-    resp
 }
 
 /// Monospace keycap badge (used in Settings > Gamepad mapping grid).

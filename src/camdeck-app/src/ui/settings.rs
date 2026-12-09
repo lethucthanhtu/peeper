@@ -26,6 +26,7 @@ mod appearance;
 mod mcp;
 mod notifications;
 mod startup;
+mod status_line;
 mod storage;
 
 use accounts::accounts_section;
