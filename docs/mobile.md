@@ -83,8 +83,11 @@ project, install them on `E:` (under `E:\Applications\<Tool>`), not on `C:`.
    adb install -r app\build\outputs\apk\debug\<apk-name>.apk
    ```
 
-Unit tests and lint: `.\gradlew.bat testDebugUnitTest lintDebug`. CI runs the same steps on
-Linux (`.github/workflows/mobile.yml`) and keeps the debug APK as an artifact for 7 days.
+Unit tests and lint: `.\gradlew.bat testDebugUnitTest lintDebug`. The Robolectric Compose
+smoke tests cover loading, failure/retry, camera actions, and alerts using invented camera data.
+CI runs these tests on Linux and uploads the test reports for 7 days. The iOS CI workflow runs
+its launch and landscape smoke tests on an iPhone simulator and retains the screenshot result
+bundle for 7 days.
 
 ### Check the Rust crates for the phone targets
 
@@ -333,9 +336,12 @@ Keychain, never to `config.toml` or a log. This is the same rule as on the deskt
 
 ## Not verified yet
 
-- The iOS app has not been built yet. No Mac was used to build or run it in wave 4, so the
-  first run of `ios.yml` is the first real build. That includes the `macos-26` runner and the
-  Xcode 26.6 path (the job fails with a clear message if the runner image has no such Xcode).
+- The iOS app has not been built locally on this Windows machine. The iOS CI workflow now runs
+  the app smoke tests on a simulator; inspect its `peeper-ios-ui-screenshots` artifact for the
+  recorded launch and landscape screenshots.
+- The Android UX audit changes passed `:core:test` (87 tests) and `:app:testDebugUnitTest`
+  (17 tests); on this machine the full Rust gate was interrupted by low memory and a Rust compiler
+  initialization failure before checking the changed code. Device testing remains outstanding.
 - The decoder choice (Android) and the decoder row (iOS) are not built or run here. The Android
   chooser has JVM unit tests in `core`; the `app` module needs the Rust `.so` and the uniffi
   bindings, and the iOS change is unbuilt.

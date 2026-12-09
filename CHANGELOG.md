@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Android: improved mobile camera controls and screen states, including full screen, camera rename/removal confirmation, accessible labels, language selection, and clearer loading/error states. CI runs mobile smoke tests and retains their reports; iOS CI also retains simulator screenshots.
+
 ## [0.5.31] - 2026-12-09
 
 ### Added

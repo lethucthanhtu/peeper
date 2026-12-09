@@ -172,6 +172,31 @@ jobs:
       - name: Generate the Xcode project
         run: xcodegen generate --spec project.yml
 
+      # Smoke-test launch and landscape on the same simulator selected for PeeperKit, and retain
+      # XCTAttachments (including screenshots) even when the test fails.
+      - name: Peeper UI smoke tests
+        env:
+          SIM_ID: ${{ steps.sim.outputs.udid }}
+        run: |
+          mkdir -p build/ui-tests
+          xcodebuild test \
+            -project Peeper.xcodeproj \
+            -scheme Peeper \
+            -destination "id=${SIM_ID}" \
+            -derivedDataPath build/ui-tests/derived \
+            -resultBundlePath build/ui-tests/Peeper.xcresult \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload UI test screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peeper-ios-ui-screenshots
+          path: mobile/ios/build/ui-tests/Peeper.xcresult
+          if-no-files-found: warn
+          retention-days: 7
+
       # Unsigned: AltStore and Sideloadly sign it on the phone. An IPA is a zip of Payload/.
       - name: Build the app (unsigned)
         run: |
