@@ -76,7 +76,7 @@ impl StillSource for FakeSource {
 struct NoFindings;
 
 impl Evidence for NoFindings {
-    fn find(&self, _jpeg: &[u8], _size: (u32, u32)) -> analyse::Findings {
+    fn find(&self, _jpeg: &[u8], _size: (u32, u32), _appearance: bool) -> analyse::Findings {
         analyse::Findings::default()
     }
 }
@@ -85,10 +85,29 @@ impl Evidence for NoFindings {
 struct OnePerson;
 
 impl Evidence for OnePerson {
-    fn find(&self, _jpeg: &[u8], _size: (u32, u32)) -> analyse::Findings {
+    fn find(&self, _jpeg: &[u8], _size: (u32, u32), _appearance: bool) -> analyse::Findings {
         analyse::Findings {
             lines: Vec::new(),
             people: vec![([30.0, 40.0], [30.0, 10.0])],
+            looks: Vec::new(),
+        }
+    }
+}
+
+/// Evidence that sees two people in every still and, when asked, a look for each.
+struct Crowd;
+
+impl Evidence for Crowd {
+    fn find(&self, _jpeg: &[u8], _size: (u32, u32), appearance: bool) -> analyse::Findings {
+        let hist = camdeck_sitemap::Hist::from_bgra(&[9; 16], 2, 2, 8, [0.0, 0.0, 1.0, 1.0]);
+        analyse::Findings {
+            lines: Vec::new(),
+            people: vec![([30.0, 40.0], [30.0, 10.0]), ([50.0, 40.0], [50.0, 10.0])],
+            looks: if appearance {
+                vec![hist.clone().map(crate::sitemap::Look::new); 2]
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -178,6 +197,7 @@ fn runner_on(fakes: &Fakes, saves: Arc<Saves>) -> Runner {
         generation: Generation::default(),
         second: Duration::ZERO,
         now: || 7,
+        appearance: false,
     }
 }
 
@@ -267,9 +287,28 @@ async fn a_still_with_one_person_is_kept_as_a_sighting_under_its_number() {
     else {
         panic!("expected an analysis");
     };
-    let numbers: Vec<u8> = a.lone.iter().map(|s| s.still).collect();
+    let numbers: Vec<u8> = a.seen.iter().map(|s| s.still).collect();
     assert_eq!(numbers, vec![0, 2]);
     assert_eq!(a.size, (64, 48));
+}
+
+#[tokio::test]
+async fn every_person_is_kept_and_looks_are_taken_only_with_appearance_on() {
+    for appearance in [false, true] {
+        let c = cam(0);
+        let (mut r, f) = runner(FakeSource::default(), FakeSite::default());
+        r.evidence = Arc::new(Crowd);
+        r.appearance = appearance;
+        f.stills.put(&c, 0, &day()).expect("put");
+        let Some(SitemapMsg::Analysed {
+            analysis: Some(a), ..
+        }) = r.execute(SitemapEffect::Analyse(c)).await
+        else {
+            panic!("expected an analysis");
+        };
+        assert_eq!(a.seen.len(), 2);
+        assert!(a.seen.iter().all(|s| s.look.is_some() == appearance));
+    }
 }
 
 #[tokio::test]
@@ -414,7 +453,7 @@ async fn a_failed_save_is_reported() {
         },
     );
     let Some(site) =
-        crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 0)
+        crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 0, false)
     else {
         panic!("one camera makes a map");
     };
@@ -430,7 +469,7 @@ async fn saves_that_arrive_out_of_order_keep_the_newest_map() {
     let newer = runner_on(&f, saves);
     let map = |n: u8| {
         let analyses: Vec<_> = (0..n).map(|i| CameraAnalysis::unmeasured(cam(i))).collect();
-        Box::new(crate::sitemap::build_site(&analyses, None, None, 0).expect("a map"))
+        Box::new(crate::sitemap::build_site(&analyses, None, None, 0, false).expect("a map"))
     };
     assert!(newer.execute(SitemapEffect::Save(map(2))).await.is_none());
     assert!(older.execute(SitemapEffect::Save(map(1))).await.is_none());
@@ -446,7 +485,7 @@ async fn saves_in_order_all_reach_the_disk() {
     let first = runner_on(&f, saves.clone());
     let second = runner_on(&f, saves);
     let Some(site) =
-        crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 0)
+        crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 0, false)
     else {
         panic!("one camera makes a map");
     };
@@ -497,7 +536,7 @@ fn site_path(root: &Path) -> PathBuf {
 }
 
 fn sample_site() -> SiteFile {
-    crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 1)
+    crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 1, false)
         .expect("one camera makes a map")
 }
 

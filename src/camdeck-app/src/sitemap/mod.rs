@@ -30,7 +30,7 @@ mod update;
 #[cfg(test)]
 mod tests;
 
-pub use analysis::{CameraAnalysis, Sighting};
+pub use analysis::{CameraAnalysis, Look, Sighting};
 pub use edit::{clean_edit, distance_edit};
 pub use grid::{reach_m, regrid};
 pub use layout::build_site;

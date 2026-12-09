@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use camdeck_geo::Estimate;
 use camdeck_geo::grid::MAX_CAMERAS;
-use camdeck_geo::solve::{Placement, solve_poses};
+use camdeck_geo::solve::{Placement, solve_weighted};
 use camdeck_sitemap::build::Confirmed;
 use camdeck_sitemap::build::Question;
 use camdeck_sitemap::model::{Origin, OwnerEdit, SiteFile};
@@ -27,15 +27,18 @@ const SCALE_SIGMA: f32 = 0.5;
 
 /// The site map for `analyses`, or `None` when there is no camera to place.
 ///
-/// Cameras are ordered by key so a rebuild keeps the same bit per camera. `solve_poses` places
+/// Cameras are ordered by key so a rebuild keeps the same bit per camera. `solve_weighted` places
 /// camera 0 at the origin and every camera the pictures link to it (see `pairs`). A camera with
-/// no chain of evidence goes on a row beside camera 0, drawn Rough. `previous` carries the owner's edits and the names of
-/// blind spots over; `confirmed` (an answer to the question card) is recorded as an owner edit.
+/// no chain of evidence goes on a row beside camera 0, drawn Rough. `appearance` is the owner's
+/// setting: when on, the looks in the analyses pair the people of crowded stills. `previous`
+/// carries the owner's edits and the names of blind spots over; `confirmed` (an answer to the
+/// question card) is recorded as an owner edit.
 pub fn build_site(
     analyses: &[CameraAnalysis],
     confirmed: Option<&Confirmed>,
     previous: Option<&SiteFile>,
     built_at: u64,
+    appearance: bool,
 ) -> Option<SiteFile> {
     let mut sorted: Vec<&CameraAnalysis> = analyses.iter().collect();
     sorted.sort_by(|a, b| a.cam.cmp(&b.cam));
@@ -44,7 +47,7 @@ pub fn build_site(
     let origin = Origin {
         camera: sorted.first()?.cam.clone(),
     };
-    let placements = solve_poses(sorted.len(), &pair_evidence(&sorted));
+    let placements = solve_weighted(sorted.len(), &pair_evidence(&sorted, appearance));
     let cameras: BTreeMap<ViewKey, CameraPose> = sorted
         .iter()
         .zip(placements)

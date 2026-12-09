@@ -121,6 +121,13 @@ fn forward(s: &mut SitemapState, m: BuildMsg) -> Vec<Effect> {
     ) {
         s.analyses.clear();
     }
+    // The owner may answer the question much later, so looks never wait for them: a re-solve
+    // pairs crowded stills on time and place only (ADR-0067).
+    if matches!(s.build.state(), BuildState::Asking(_)) {
+        for a in s.analyses.values_mut() {
+            a.seen.iter_mut().for_each(|p| p.look = None);
+        }
+    }
     out
 }
 

@@ -88,7 +88,7 @@ fn solved_site(state: &mut AppState, n: u8) -> SiteFile {
     else {
         panic!("expected a Solve effect, got {last:?}");
     };
-    build_site(&analyses, confirmed.as_ref(), previous.as_deref(), 1).expect("a site")
+    build_site(&analyses, confirmed.as_ref(), previous.as_deref(), 1, false).expect("a site")
 }
 
 fn known_view(state: &AppState, n: u8) -> ViewKey {
@@ -201,6 +201,31 @@ fn answering_yes_solves_again_with_the_confirmed_value() {
         2,
         "the analyses are kept until the draft is final"
     );
+}
+
+#[test]
+fn looks_are_wiped_once_the_draft_waits_for_the_owner() {
+    let mut st = state_with(2);
+    let site = solved_site(&mut st, 2);
+    let px: Vec<u8> = (0..16 * 16).flat_map(|_| [40, 80, 200, 255]).collect();
+    let hist = camdeck_sitemap::appearance::Hist::from_bgra(&px, 16, 16, 64, [0.0, 0.0, 1.0, 1.0])
+        .expect("a 16x16 frame");
+    for a in st.sitemap.analyses.values_mut() {
+        a.seen.push(Sighting {
+            still: 0,
+            foot: [8.0, 16.0],
+            look: Some(Look::new(hist.clone())),
+        });
+    }
+    run(&mut st, SitemapMsg::Solved(Box::new(site)));
+    assert!(matches!(st.sitemap.build.state(), BuildState::Asking(_)));
+    // The owner may answer much later; no look waits for them.
+    let looks = st.sitemap.analyses.values().flat_map(|a| &a.seen);
+    assert!(
+        looks.clone().count() > 0,
+        "the people stay for the re-solve"
+    );
+    assert!(looks.into_iter().all(|s| s.look.is_none()));
 }
 
 #[test]
@@ -628,7 +653,7 @@ fn build_site_places_every_camera_and_draws_a_grid() {
         CameraAnalysis::unmeasured(key(1)),
         CameraAnalysis::unmeasured(key(0)),
     ];
-    let site = build_site(&a, None, None, 7).expect("site");
+    let site = build_site(&a, None, None, 7, false).expect("site");
     assert_eq!(site.cameras.len(), 2);
     assert_eq!(site.built_at, 7);
     assert!(site.cameras.keys().any(|k| k.camera == key(0)));
@@ -636,7 +661,7 @@ fn build_site_places_every_camera_and_draws_a_grid() {
 
 #[test]
 fn build_site_of_nothing_is_none() {
-    assert!(build_site(&[], None, None, 0).is_none());
+    assert!(build_site(&[], None, None, 0, false).is_none());
 }
 
 #[test]
@@ -645,11 +670,11 @@ fn a_rebuild_keeps_the_owner_edits() {
         CameraAnalysis::unmeasured(key(0)),
         CameraAnalysis::unmeasured(key(1)),
     ];
-    let mut first = build_site(&a, None, None, 1).expect("site");
+    let mut first = build_site(&a, None, None, 1, false).expect("site");
     let view = first.cameras.keys().next().cloned().expect("view");
     first.set_edit(view.clone(), OwnerEdit::CameraHeight(5.0));
     regrid(&mut first);
-    let second = build_site(&a, None, Some(&first), 2).expect("site");
+    let second = build_site(&a, None, Some(&first), 2, false).expect("site");
     assert_eq!(second.cameras[&view].height_m.value, 5.0);
 }
 
@@ -673,7 +698,7 @@ fn clean_edit_rejects_garbage_and_clamps() {
 #[test]
 fn reach_grows_with_height() {
     let a = [CameraAnalysis::unmeasured(key(0))];
-    let site = build_site(&a, None, None, 1).expect("site");
+    let site = build_site(&a, None, None, 1, false).expect("site");
     let mut pose = site.cameras.values().next().cloned().expect("pose");
     let low = reach_m(&pose);
     pose.height_m.value *= 2.0;
