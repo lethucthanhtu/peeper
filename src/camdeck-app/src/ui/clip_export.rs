@@ -1,12 +1,17 @@
 //! Clip export UI: the range dialog, the progress card and the "clip saved" notice. The state lives in [`crate::clip::ClipState`].
 
+use std::path::Path;
+
 use eframe::egui::{self, Align2, RichText, Stroke};
 
+mod browse;
+
 use super::modal::{self, ModalSpec};
-use super::theme::{self, DialogAction, radius, space, text};
+use super::theme::{self, ButtonKind, DialogAction, radius, space, text};
 use crate::clip::{ClipDialog, ClipMsg, ClipState};
-use crate::i18n;
+use crate::i18n::{self, Key};
 use crate::state::Msg;
+use crate::storage_drive;
 
 /// What the clip export UI shows this frame.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,7 +50,12 @@ pub fn view(clip: &ClipState) -> ClipView<'_> {
 
 /// Draws the clip export UI and returns what the user did.
 pub fn show(ctx: &egui::Context, clip: &ClipState, popups: &mut modal::PopupManager) -> Vec<Msg> {
-    let msgs = match view(clip) {
+    let view = view(clip);
+    if !matches!(view, ClipView::Dialog(_)) {
+        // A folder dialog left open when this one closed must not fill the next one.
+        browse::abandon(ctx);
+    }
+    let msgs = match view {
         ClipView::None => Vec::new(),
         ClipView::Dialog(d) => dialog(ctx, d, popups),
         ClipView::Saving { label, fraction } => saving_card(ctx, &label, fraction),
@@ -83,10 +93,43 @@ fn dialog(ctx: &egui::Context, d: &ClipDialog, popups: &mut modal::PopupManager)
         },
     );
     let mut msgs = outcome.value.unwrap_or_default();
+    if let Some(dir) = browse::take(ctx) {
+        msgs.push(ClipMsg::SetDir(dir));
+    }
     if outcome.closed {
         msgs.push(ClipMsg::Close);
     }
     msgs
+}
+
+/// Width of the Browse button next to the folder field.
+const BROWSE_WIDTH: f32 = 96.0;
+
+/// The sentence under the folder field when the folder is on the Windows system drive (owner
+/// decision D1: allowed, with a warning). Takes the verdict so tests do not depend on the machine.
+fn drive_warning(on_system_drive: bool) -> Option<&'static str> {
+    on_system_drive.then(storage_drive::system_drive_warning)
+}
+
+/// A small caption above a field; the field takes it as its accessible name.
+fn caption(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let muted = theme::palette().text_muted;
+    ui.label(RichText::new(label).size(text::CAPTION).color(muted))
+}
+
+/// A one-line field named by `caption`. Returns the new text when it changed.
+fn edit(
+    ui: &mut egui::Ui,
+    caption: &egui::Response,
+    value: &str,
+    width: f32,
+    enter: &mut bool,
+) -> Option<String> {
+    let mut buf = value.to_owned();
+    let field = egui::TextEdit::singleline(&mut buf).desired_width(width);
+    let resp = ui.add(field).labelled_by(caption.id);
+    *enter |= theme::text_edit_enter(ui, &resp);
+    resp.changed().then_some(buf)
 }
 
 /// The three fields; returns their edits and whether one was submitted with Enter.
@@ -95,33 +138,42 @@ fn body(ui: &mut egui::Ui, d: &ClipDialog) -> (Vec<ClipMsg>, bool) {
     let mut out = Vec::new();
     let mut enter = false;
     ui.spacing_mut().item_spacing.y = space::SM;
-    let mut field = |ui: &mut egui::Ui, label: &str, value: &str, width: f32| {
-        ui.label(RichText::new(label).size(text::CAPTION).color(p.text_muted));
-        let mut buf = value.to_owned();
-        let resp = ui.add(egui::TextEdit::singleline(&mut buf).desired_width(width));
-        enter |= theme::text_edit_enter(ui, &resp);
-        (resp.changed()).then_some(buf)
-    };
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            if let Some(v) = field(ui, i18n::clip_from(), &d.from, 120.0) {
+            let c = caption(ui, i18n::clip_from());
+            if let Some(v) = edit(ui, &c, &d.from, 120.0, &mut enter) {
                 out.push(ClipMsg::SetFrom(v));
             }
         });
         ui.vertical(|ui| {
-            if let Some(v) = field(ui, i18n::clip_to(), &d.to, 120.0) {
+            let c = caption(ui, i18n::clip_to());
+            if let Some(v) = edit(ui, &c, &d.to, 120.0, &mut enter) {
                 out.push(ClipMsg::SetTo(v));
             }
         });
     });
-    if let Some(v) = field(ui, i18n::clip_folder(), &d.dir, ui.available_width()) {
-        out.push(ClipMsg::SetDir(v));
-    }
+    let c = caption(ui, i18n::clip_folder());
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - BROWSE_WIDTH - ui.spacing().item_spacing.x).max(80.0);
+        if let Some(v) = edit(ui, &c, &d.dir, width, &mut enter) {
+            out.push(ClipMsg::SetDir(v));
+        }
+        let idle = !browse::busy(ui.ctx());
+        let label = i18n::t(Key::SettingsBrowse);
+        if theme::add_button(ui, ButtonKind::Secondary, label, idle).clicked() {
+            browse::start(ui.ctx(), &d.dir);
+        }
+    });
     let (msg, color) = match d.error {
         Some(e) => (i18n::clip_input_error(e), p.danger),
         None => (i18n::clip_hint(), p.text_faint),
     };
     ui.label(RichText::new(msg).size(text::CAPTION).color(color));
+    let on_system = storage_drive::is_on_system_drive(Path::new(d.dir.trim()));
+    if let Some(warning) = drive_warning(on_system) {
+        let note = RichText::new(warning).size(text::CAPTION).color(p.warning);
+        ui.add(egui::Label::new(note).wrap());
+    }
     (out, enter)
 }
 
@@ -259,5 +311,98 @@ mod tests {
                 assert!(msgs.is_empty(), "{msgs:?}");
             }
         }
+    }
+
+    // ---- UX-40: labels and Browse button; UX-06: the system-drive warning ----
+
+    use std::sync::Arc;
+
+    use eframe::egui::accesskit::Role;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use crate::ui::folder_picker::{FolderPicker, Owner};
+
+    /// A folder dialog that answers at once with a fixed folder.
+    struct Answering(PathBuf);
+
+    impl FolderPicker for Answering {
+        fn pick(&self, _start: Option<&Path>, _owner: Option<Owner>) -> Option<PathBuf> {
+            Some(self.0.clone())
+        }
+    }
+
+    struct DialogHs {
+        clip: ClipState,
+        popups: modal::PopupManager,
+        msgs: Vec<Msg>,
+    }
+
+    fn dialog_harness(picker: Arc<dyn FolderPicker>) -> Harness<'static, DialogHs> {
+        let mut hs = DialogHs {
+            clip: ClipState::default(),
+            popups: modal::PopupManager::default(),
+            msgs: Vec::new(),
+        };
+        hs.clip.dialog = Some(dialog_state());
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(640.0, 480.0))
+            .allow_missing_glyphs()
+            .with_context_setup(move |ctx| {
+                i18n::install_fonts(ctx);
+                theme::install(ctx);
+                browse::use_picker(ctx, picker);
+            })
+            .build_ui_state(
+                |ui, hs: &mut DialogHs| {
+                    let msgs = show(ui.ctx(), &hs.clip, &mut hs.popups);
+                    hs.msgs.extend(msgs);
+                },
+                hs,
+            );
+        h.run();
+        h
+    }
+
+    #[test]
+    fn each_field_is_named_by_its_visible_label() {
+        let h = dialog_harness(Arc::new(Answering(PathBuf::new())));
+        let from = h.get_by_role_and_label(Role::TextInput, i18n::clip_from());
+        assert_eq!(from.value().as_deref(), Some("10:00:00"));
+        let to = h.get_by_role_and_label(Role::TextInput, i18n::clip_to());
+        assert_eq!(to.value().as_deref(), Some("10:00:30"));
+        let dir = h.get_by_role_and_label(Role::TextInput, i18n::clip_folder());
+        assert_eq!(dir.value().as_deref(), Some(r"E:\Clips"));
+    }
+
+    #[test]
+    fn browse_puts_the_chosen_folder_in_the_folder_field() {
+        let chosen = std::env::temp_dir().join("clips");
+        let mut h = dialog_harness(Arc::new(Answering(chosen.clone())));
+        h.get_by_role_and_label(Role::Button, i18n::t(Key::SettingsBrowse))
+            .click();
+        let want = chosen.display().to_string();
+        let picked = |hs: &DialogHs| {
+            hs.msgs
+                .iter()
+                .any(|m| matches!(m, Msg::Clip(ClipMsg::SetDir(d)) if *d == want))
+        };
+        for _ in 0..200 {
+            h.step();
+            if picked(h.state()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(picked(h.state()), "{:?}", h.state().msgs);
+    }
+
+    #[test]
+    fn the_system_drive_warning_shows_only_for_a_folder_on_that_drive() {
+        assert_eq!(
+            drive_warning(true),
+            Some(storage_drive::system_drive_warning())
+        );
+        assert_eq!(drive_warning(false), None);
     }
 }

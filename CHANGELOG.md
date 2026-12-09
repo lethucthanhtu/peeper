@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The clip dialog has a **Browse…** button next to **Folder**, and each field (Start, End, Folder) now has a visible label that screen readers read too. A clip folder on drive C: is allowed, with a warning under the field (UX-40, UX-06).
+
 ## [0.5.31] - 2026-12-09
 
 ### Added

@@ -693,7 +693,8 @@ whose bridge reports the playback capability.
   timeline the times are the selection's; otherwise the alarm or the playing range. Enter
   times as `HH:MM:SS`. A clip can be at most 10 minutes, and **End** must be after **Start**. Click
   **Save**. You see progress (**Saving clip… {percent}%**), then **Clip saved: {path}** and
-  an **Open folder** button.
+  an **Open folder** button. Click **Browse…** next to **Folder** to pick the folder in the
+  Windows folder dialog; a folder on drive C: is allowed, with a warning under the field.
 
 Clip folder choice: the last folder you used, else your Videos folder, else the recording
 folder.
