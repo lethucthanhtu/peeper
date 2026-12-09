@@ -39,7 +39,7 @@ mod validate;
 
 use super::icons::{self, Icon};
 use super::theme::{self, ButtonKind, DialogAction};
-use super::{DialogContext, modal};
+use super::{DialogContext, modal, raw_details};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, CameraView, Msg};
 
@@ -1335,10 +1335,11 @@ fn scan_card(
             }
             ScanState::Done(Err(e)) => {
                 ui.label(
-                    RichText::new(i18n::add_cam_scan_failed(e))
+                    RichText::new(i18n::add_cam_scan_failed())
                         .font(theme::font(theme::text::BODY_SM))
                         .color(p.danger),
                 );
+                raw_details::show(ui, "camdeck.add_cam.scan.details", e);
                 hints::scan_tips(ui);
             }
             ScanState::Done(Ok(list)) if list.is_empty() => {
@@ -1815,6 +1816,9 @@ fn test_connection_row(
         }
         test_result::show_result(ui, &state);
     });
+    if let TestState::Done(Err(reason)) = &state {
+        raw_details::show(ui, "camdeck.add_cam.test.details", reason);
+    }
 }
 
 // ---------------------------------------------------------------------------------------

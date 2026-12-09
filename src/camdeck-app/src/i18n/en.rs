@@ -27,7 +27,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileReasonCloud => "Cloud error",
         Key::TileReasonStream => "Stream error",
         Key::TileReasonKicked => "Opened elsewhere",
-        Key::TileCantConnect => "Can't connect",
+        Key::TileCantConnect => "Can't connect. Try again.",
         Key::ImageEncryptionDetail => {
             "Check the camera verification code or LAN RTSP encryption settings, then retry."
         }
@@ -66,16 +66,38 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ErrMedia => "media error",
         Key::ErrIo => "I/O error",
         Key::ErrInternal => "internal error",
+        Key::ErrWhyNotSupported => "This camera or bridge can't do that. Try another option.",
+        Key::ErrWhyAuth => "The password or code was not accepted. Check it and try again.",
+        Key::ErrWhyOffline => "Can't reach the camera or service. Check the network and try again.",
+        Key::ErrWhyTimeout => "No answer in time. Check the network and try again.",
+        Key::ErrWhyRateLimited => "Too many tries in a short time. Wait a minute and try again.",
+        Key::ErrWhyVendor => "The camera maker's service reported a problem. Try again later.",
+        Key::ErrWhyIncompatible => {
+            "This version does not work with Peeper. Update the bridge and try again."
+        }
+        Key::ErrWhyProtocol => {
+            "The reply could not be understood. Restart the camera and try again."
+        }
+        Key::ErrWhySecretStore => {
+            "Peeper can't open the password store. Restart Peeper and try again."
+        }
+        Key::ErrWhyMedia => {
+            "The video could not be opened. Check the camera's stream settings and try again."
+        }
+        Key::ErrWhyIo => {
+            "Peeper could not read or write a file. Check the free disk space and try again."
+        }
+        Key::ErrWhyInternal => "Something went wrong inside Peeper. Try again, or restart Peeper.",
 
         // Banners & toasts
         Key::SnapshotSaved => "Snapshot saved: {path}",
-        Key::SnapshotFailed => "Snapshot failed: {error}.",
+        Key::SnapshotFailed => "Could not take the snapshot. {error}",
         Key::RecordingSaved => "Video saved: {path}",
         Key::RecordingDiskFull => {
             "Recording stopped: disk full. Free space or pick another folder in Settings."
         }
         Key::RecordingIoFailed => {
-            "Recording failed: I/O error. Check the recording folder in Settings."
+            "Recording stopped because the file could not be written. Check the recording folder in Settings."
         }
         Key::SettingsSaveFailed => "Could not save settings.",
         Key::LayoutSaveFailed => "Could not save layout.",
@@ -84,18 +106,20 @@ pub fn lookup(key: Key) -> &'static str {
         Key::LoginExpired => "Sign-in session expired. Please start again.",
         Key::LoginCheckFields => "Sign-in failed. Check your details and try again.",
         Key::LoginDone => "Signed in to {id}.",
-        Key::LoginFailed => "Sign-in to {id} failed: {error}.",
-        Key::LoginRetry => "Could not send sign-in to {id}: {error}. Click Submit to retry.",
-        Key::AccountActionFailed => "Account action failed: {error}.",
+        Key::LoginFailed => "Sign-in to {id} failed. {error}",
+        Key::LoginRetry => "Sign-in to {id} was not sent. {error}",
+        Key::AccountActionFailed => "Account action failed. {error}",
         Key::VerifyCodeSaved => "Verification code saved; reconnecting.",
         Key::VerifyCodeEphemeral => {
             "Using verification code for this session only (credential store unavailable)."
         }
-        Key::PlaybackListFailed => "Could not load recordings: {error}.",
+        Key::PlaybackListFailed => "Could not load recordings. {error}",
 
         // Startup errors
         Key::DataDirError => "Cannot write to data folder:",
-        Key::StartupFailed => "Peeper could not start: {error}",
+        Key::StartupFailed => {
+            "Peeper could not start. If it is still listed in Task Manager, close it there and open Peeper again.\n\nDetails: {error}"
+        }
 
         // Common actions & shell chrome
         Key::AddCamera => "Add camera",
@@ -254,11 +278,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetRenameTitle => "Rename position",
         Key::PtzPresetDelete => "Delete position",
         Key::PtzPresetNameHint => "Position name (optional)",
-        Key::PtzPresetSaveFailed => "Could not save position: {error}.",
-        Key::PtzPresetDeleteFailed => "Could not delete position: {error}.",
+        Key::PtzPresetSaveFailed => "Could not save the position. {error}",
+        Key::PtzPresetDeleteFailed => "Could not delete the position. {error}",
         Key::PtzPresetNoPreview => "No preview yet",
         Key::PtzPresetRenameFailed => {
-            "The camera did not take the new name ({error}). It is saved only in Peeper."
+            "The camera did not take the new name, so it is saved only in Peeper. {error}"
         }
         Key::PtzPresetRenameLocalOnly => {
             "This camera cannot store preset names, so the name is saved only in Peeper."
@@ -791,7 +815,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamScanHeading => "On network",
         Key::AddCamRescan => "Rescan",
         Key::AddCamScanning => "Scanning…",
-        Key::AddCamScanFailed => "Scan failed: {error}",
+        Key::AddCamScanFailed => {
+            "The scan could not finish. Check that this PC is on the same network as the cameras, then scan again."
+        }
         Key::AddCamScanEmpty => "No cameras found. Enter details below.",
         Key::AddCamUse => "Use",
         Key::AddCamDetailsHeading => "Camera details",
@@ -817,7 +843,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamTest => "Test",
         Key::AddCamTesting => "Testing connection…",
         Key::AddCamTestOk => "Connected. {summary}",
-        Key::AddCamTestFailed => "Connection failed: {error}",
+        Key::AddCamTestFailed => {
+            "Could not connect. Check the address, port and password, then test again."
+        }
         Key::AddCamAdd => "Add",
         Key::AddCamPasswordSection => "Password",
         Key::AddCamNewPasswordHint => "New password",
@@ -869,7 +897,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportDialogTitle => "Import from EZVIZ Studio",
         Key::ImportHelper => "Check IPs, then click Import. Passwords come later.",
         Key::ImportNoScanner => "Network scan unavailable. Enter IPs manually.",
-        Key::ImportLoadFailed => "Could not read EZVIZ Studio data: {error}",
+        Key::ImportLoadFailed => {
+            "Could not read the EZVIZ Studio data. Close EZVIZ Studio and try again."
+        }
         Key::ImportNotFound => "EZVIZ Studio data not found.",
         Key::ImportStudioDirHint => {
             "To import from another folder, set CAMDECK_STUDIO_DIR to it and restart Peeper."
@@ -882,9 +912,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportIpFoundTip => "Found on network",
         Key::ImportIpInvalid => "Invalid IP",
         Key::ImportScanning => "Scanning…",
-        Key::ImportScanFailed => "Scan failed: {error}. Enter IPs manually.",
+        Key::ImportScanFailed => {
+            "The network scan failed. Check the network, or enter the camera IPs by hand."
+        }
         Key::ImportFoundDevices => "Found {count} on the network",
-        Key::ImportDetails => "Details",
+        Key::Details => "Details",
         Key::ImportCamerasHeading => "Cameras to import",
         Key::BridgesAccountsHeading => "Accounts",
         Key::BridgesCloudHeading => "Cloud cameras",
@@ -945,7 +977,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrHash => {
             "The downloaded installer does not match its checksum and was deleted."
         }
-        Key::UpdateErrIo => "Could not save or start the installer: {detail}",
+        Key::UpdateErrIo => {
+            "Could not save or start the installer. Free some disk space and try again."
+        }
         Key::UpdateErrWrongPackage => {
             "The downloaded file is not a Peeper installer and was deleted."
         }
@@ -974,7 +1008,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateProgress => "{done} of {total} MB",
         Key::UpdateInstalled => "Updated to Peeper {version}.",
         Key::UpdateInstallFailed => {
-            "The update could not be installed (code {code}). Peeper kept the old version. Log: {log}"
+            "The update could not be installed, so Peeper kept the old version. Try again later. Log: {log}"
         }
         Key::UpdateInstallNotStarted => "The update installer did not start. Log: {log}",
         Key::UpdateInstallStillRunning => {
@@ -1011,13 +1045,15 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaLoading => "Reading the area from the camera…",
         Key::AreaSaving => "Saving to the camera…",
         Key::AreaSaved => "Saved to the camera.",
-        Key::AreaReadFailed => "Couldn't read the detection area: {error}",
-        Key::AreaSaveFailed => "Couldn't save: {error}. The camera keeps its previous area.",
-        Key::AreaIssueNoGrid => "the cloud reply has no area grid",
-        Key::AreaIssueGridSize => "the cloud reported an invalid grid size",
-        Key::AreaIssueNotMasks => "the area data is in a format Peeper doesn't understand",
-        Key::AreaIssueMaskCount => "the number of area rows doesn't match the grid height",
-        Key::AreaIssueMaskTooWide => "an area row is wider than the grid",
+        Key::AreaReadFailed => "Couldn't read the detection area. {error}",
+        Key::AreaSaveFailed => {
+            "Couldn't save the detection area. {error} The camera keeps its previous area."
+        }
+        Key::AreaIssueNoGrid => "The cloud reply has no area grid.",
+        Key::AreaIssueGridSize => "The cloud reported an invalid grid size.",
+        Key::AreaIssueNotMasks => "The area data is in a format Peeper doesn't understand.",
+        Key::AreaIssueMaskCount => "The number of area rows doesn't match the grid height.",
+        Key::AreaIssueMaskTooWide => "An area row is wider than the grid.",
         Key::AreaEmptyWarn => "No cells marked: the camera won't alert on motion.",
         Key::AreaNoPicture => "No picture yet: the grid is shown on a blank frame.",
         Key::AreaTarget => "Area for",
@@ -1039,7 +1075,7 @@ pub fn lookup(key: Key) -> &'static str {
             "After each move to a preset, Peeper writes that preset's area into the camera, so the camera's own alerts follow it too. It is written as soon as the camera is there; the same area is not written again within 30 seconds."
         }
         Key::AreaPresetSyncTitle => "Preset area",
-        Key::AreaPresetSyncFailed => "Could not set the camera's area for this preset: {error}",
+        Key::AreaPresetSyncFailed => "Could not set the camera's area for this position. {error}",
 
         // Preset schedules
         Key::PresetScheduleTitle => "Preset schedule",
@@ -1059,7 +1095,7 @@ pub fn lookup(key: Key) -> &'static str {
             "This preset is no longer on the camera. Pick another one."
         }
         Key::PresetScheduleRowEnabled => "Run this schedule",
-        Key::PresetScheduleFailed => "Scheduled preset #{preset} ({time}) failed: {error}",
+        Key::PresetScheduleFailed => "Scheduled position #{preset} at {time} did not run. {error}",
         Key::PresetScheduleCameras => "Cameras",
         Key::PresetScheduleCountNone => "No schedule",
         Key::PresetScheduleCountOne => "1 schedule",

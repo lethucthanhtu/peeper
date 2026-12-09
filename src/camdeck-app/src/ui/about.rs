@@ -12,7 +12,7 @@ use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke};
 
 use super::copy_button;
 use super::icons::{self, Icon};
-use super::{modal, theme};
+use super::{modal, raw_details, theme};
 use crate::brand;
 use crate::i18n::{self, Key};
 use crate::links::{self, ProjectLink};
@@ -600,6 +600,9 @@ fn update_details(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
         UpdateStatus::Failed(e) => {
             ui.add_space(theme::space::MD);
             theme::error_alert(ui, &i18n::update_failed(e));
+            if let Some(raw) = i18n::update_failed_details(e) {
+                raw_details::show(ui, "camdeck.about.update.details", raw);
+            }
         }
         _ => {}
     }

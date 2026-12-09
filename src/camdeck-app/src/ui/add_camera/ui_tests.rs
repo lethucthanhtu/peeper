@@ -338,7 +338,7 @@ fn a_failed_test_says_so_in_words_and_the_finish_banner_agrees() {
     );
     h.get_by_label(i18n::t(Key::AddCamTestFailedTitle));
     h.get_by_label(i18n::t(Key::AddCamTestFailedHint));
-    h.get_by_label(&i18n::add_cam_test_failed("timed out"));
+    h.get_by_label(i18n::add_cam_test_failed());
     assert!(
         h.query_by_label(i18n::t(Key::AddCamConnectedTitle))
             .is_none(),
@@ -372,7 +372,7 @@ fn the_result_next_to_the_test_button_has_words() {
     *h.state().mem.test.lock().expect("lock") = TestState::Done(Err("refused".into()));
     let mut h = h;
     h.run();
-    h.get_by_label(&i18n::add_cam_test_failed("refused"));
+    h.get_by_label(i18n::add_cam_test_failed());
     *h.state().mem.test.lock().expect("lock") = TestState::Done(Ok("H.265".into()));
     h.run();
     h.get_by_label(&i18n::add_cam_test_ok("H.265"));

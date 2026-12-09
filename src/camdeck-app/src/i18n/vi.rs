@@ -27,7 +27,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::TileReasonCloud => "Lỗi đám mây",
         Key::TileReasonStream => "Lỗi luồng video",
         Key::TileReasonKicked => "Đang mở ở nơi khác",
-        Key::TileCantConnect => "Không kết nối được",
+        Key::TileCantConnect => "Không kết nối được. Hãy thử lại.",
         Key::ImageEncryptionDetail => {
             "Kiểm tra mã xác minh camera hoặc cài đặt Mã hóa hình ảnh cho RTSP LAN rồi thử lại."
         }
@@ -66,16 +66,38 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ErrMedia => "lỗi phương tiện",
         Key::ErrIo => "lỗi đọc ghi",
         Key::ErrInternal => "lỗi nội bộ",
+        Key::ErrWhyNotSupported => {
+            "Camera hoặc cầu nối này chưa làm được việc đó. Hãy thử cách khác."
+        }
+        Key::ErrWhyAuth => "Mật khẩu hoặc mã chưa đúng. Kiểm tra rồi thử lại.",
+        Key::ErrWhyOffline => {
+            "Không liên lạc được với camera hoặc dịch vụ. Kiểm tra mạng rồi thử lại."
+        }
+        Key::ErrWhyTimeout => "Chờ quá lâu mà không có phản hồi. Kiểm tra mạng rồi thử lại.",
+        Key::ErrWhyRateLimited => {
+            "Thử quá nhiều lần trong thời gian ngắn. Chờ một phút rồi thử lại."
+        }
+        Key::ErrWhyVendor => "Dịch vụ của hãng camera báo lỗi. Hãy thử lại sau.",
+        Key::ErrWhyIncompatible => {
+            "Phiên bản này không dùng được với Peeper. Cập nhật cầu nối rồi thử lại."
+        }
+        Key::ErrWhyProtocol => "Không hiểu được phản hồi. Khởi động lại camera rồi thử lại.",
+        Key::ErrWhySecretStore => "Peeper không mở được kho mật khẩu. Mở lại Peeper rồi thử lại.",
+        Key::ErrWhyMedia => "Không mở được video. Kiểm tra cài đặt luồng của camera rồi thử lại.",
+        Key::ErrWhyIo => {
+            "Peeper không đọc hoặc ghi được tệp. Kiểm tra dung lượng ổ đĩa rồi thử lại."
+        }
+        Key::ErrWhyInternal => "Peeper gặp lỗi bên trong. Hãy thử lại hoặc mở lại Peeper.",
 
         // Banners & toasts
         Key::SnapshotSaved => "Đã lưu ảnh: {path}",
-        Key::SnapshotFailed => "Chụp ảnh thất bại: {error}.",
+        Key::SnapshotFailed => "Không chụp được ảnh. {error}",
         Key::RecordingSaved => "Đã lưu video: {path}",
         Key::RecordingDiskFull => {
             "Ghi hình đã dừng: ổ đĩa đầy. Giải phóng dung lượng hoặc đổi thư mục ghi hình."
         }
         Key::RecordingIoFailed => {
-            "Ghi hình thất bại: lỗi đọc ghi. Kiểm tra thư mục ghi hình trong Cài đặt."
+            "Ghi hình đã dừng vì không ghi được tệp. Kiểm tra thư mục ghi hình trong Cài đặt."
         }
         Key::SettingsSaveFailed => "Không lưu được cài đặt.",
         Key::LayoutSaveFailed => "Không lưu được bố cục.",
@@ -84,18 +106,20 @@ pub fn lookup(key: Key) -> &'static str {
         Key::LoginExpired => "Phiên đăng nhập đã hết hạn. Hãy bắt đầu lại.",
         Key::LoginCheckFields => "Đăng nhập thất bại. Kiểm tra các trường rồi thử lại.",
         Key::LoginDone => "Đã đăng nhập {id}.",
-        Key::LoginFailed => "Đăng nhập {id} thất bại: {error}.",
-        Key::LoginRetry => "Chưa gửi được đăng nhập {id}: {error}. Bấm Gửi để thử lại.",
-        Key::AccountActionFailed => "Thao tác tài khoản thất bại: {error}.",
+        Key::LoginFailed => "Đăng nhập {id} thất bại. {error}",
+        Key::LoginRetry => "Chưa gửi được đăng nhập {id}. {error}",
+        Key::AccountActionFailed => "Thao tác tài khoản thất bại. {error}",
         Key::VerifyCodeSaved => "Đã lưu mã xác minh; đang kết nối lại.",
         Key::VerifyCodeEphemeral => {
             "Đã dùng mã xác minh cho phiên này (không truy cập được kho mật khẩu)."
         }
-        Key::PlaybackListFailed => "Tải danh sách bản ghi thất bại: {error}.",
+        Key::PlaybackListFailed => "Không tải được danh sách bản ghi. {error}",
 
         // Startup errors
         Key::DataDirError => "Không ghi được vào thư mục dữ liệu:",
-        Key::StartupFailed => "Không thể khởi động Peeper: {error}",
+        Key::StartupFailed => {
+            "Peeper không khởi động được. Nếu Peeper còn trong Trình quản lý tác vụ, hãy đóng nó ở đó rồi mở lại.\n\nChi tiết: {error}"
+        }
 
         // Common actions & shell chrome
         Key::AddCamera => "Thêm camera",
@@ -250,11 +274,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzPresetRenameTitle => "Đổi tên vị trí",
         Key::PtzPresetDelete => "Xoá vị trí",
         Key::PtzPresetNameHint => "Tên vị trí (tuỳ chọn)",
-        Key::PtzPresetSaveFailed => "Không lưu được vị trí: {error}.",
-        Key::PtzPresetDeleteFailed => "Không xoá được vị trí: {error}.",
+        Key::PtzPresetSaveFailed => "Không lưu được vị trí đặt sẵn. {error}",
+        Key::PtzPresetDeleteFailed => "Không xóa được vị trí đặt sẵn. {error}",
         Key::PtzPresetNoPreview => "Chưa có ảnh xem trước",
         Key::PtzPresetRenameFailed => {
-            "Camera không nhận tên mới ({error}). Tên chỉ được lưu trong Peeper."
+            "Camera không nhận tên mới nên tên chỉ được lưu trong Peeper. {error}"
         }
         Key::PtzPresetRenameLocalOnly => {
             "Camera này không lưu được tên vị trí, nên tên chỉ được lưu trong Peeper."
@@ -783,7 +807,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamScanHeading => "Trên mạng",
         Key::AddCamRescan => "Quét lại",
         Key::AddCamScanning => "Đang quét…",
-        Key::AddCamScanFailed => "Quét thất bại: {error}",
+        Key::AddCamScanFailed => {
+            "Không quét xong được. Kiểm tra máy tính đang cùng mạng với camera rồi quét lại."
+        }
         Key::AddCamScanEmpty => "Không thấy camera. Nhập bên dưới.",
         Key::AddCamUse => "Chọn",
         Key::AddCamDetailsHeading => "Thông tin camera",
@@ -809,7 +835,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AddCamTest => "Thử",
         Key::AddCamTesting => "Đang thử kết nối…",
         Key::AddCamTestOk => "Kết nối được. {summary}",
-        Key::AddCamTestFailed => "Không kết nối được: {error}",
+        Key::AddCamTestFailed => {
+            "Không kết nối được. Kiểm tra địa chỉ, cổng và mật khẩu rồi thử lại."
+        }
         Key::AddCamAdd => "Thêm",
         Key::AddCamPasswordSection => "Mật khẩu",
         Key::AddCamNewPasswordHint => "Mật khẩu mới",
@@ -861,7 +889,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportDialogTitle => "Nhập từ EZVIZ Studio",
         Key::ImportHelper => "Kiểm tra địa chỉ IP rồi bấm Nhập. Mật khẩu hỏi sau.",
         Key::ImportNoScanner => "Không có bộ quét mạng. Nhập IP thủ công.",
-        Key::ImportLoadFailed => "Không đọc được dữ liệu EZVIZ Studio: {error}",
+        Key::ImportLoadFailed => {
+            "Không đọc được dữ liệu EZVIZ Studio. Hãy đóng EZVIZ Studio rồi thử lại."
+        }
         Key::ImportNotFound => "Không tìm thấy dữ liệu EZVIZ Studio.",
         Key::ImportStudioDirHint => {
             "Để nhập từ thư mục khác, đặt CAMDECK_STUDIO_DIR là thư mục đó rồi khởi động lại Peeper."
@@ -874,9 +904,11 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ImportIpFoundTip => "Tự tìm thấy trên mạng",
         Key::ImportIpInvalid => "IP sai",
         Key::ImportScanning => "Đang quét…",
-        Key::ImportScanFailed => "Quét mạng thất bại: {error}. Nhập IP thủ công.",
+        Key::ImportScanFailed => {
+            "Quét mạng không thành công. Kiểm tra mạng hoặc nhập IP camera thủ công."
+        }
         Key::ImportFoundDevices => "Tìm thấy {count} trên mạng",
-        Key::ImportDetails => "Chi tiết",
+        Key::Details => "Chi tiết",
         Key::ImportCamerasHeading => "Camera sẽ nhập",
         Key::BridgesAccountsHeading => "Tài khoản",
         Key::BridgesCloudHeading => "Camera đám mây",
@@ -931,7 +963,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateErrUntrusted => "Bản phát hành trỏ ra ngoài kho mã của Peeper.",
         Key::UpdateErrSize => "Bộ cài tải về có kích thước sai.",
         Key::UpdateErrHash => "Bộ cài tải về không khớp mã kiểm tra nên đã bị xóa.",
-        Key::UpdateErrIo => "Không lưu hoặc không mở được bộ cài: {detail}",
+        Key::UpdateErrIo => {
+            "Không lưu hoặc không mở được bộ cài. Giải phóng dung lượng ổ đĩa rồi thử lại."
+        }
         Key::UpdateErrWrongPackage => "Tệp tải về không phải bộ cài Peeper nên đã bị xóa.",
         Key::UpdateErrMissingSignature => {
             "Bản phát hành này không có chữ ký nên không được cài. Hãy tải về từ trang phát hành."
@@ -958,7 +992,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::UpdateProgress => "{done} / {total} MB",
         Key::UpdateInstalled => "Đã cập nhật lên Peeper {version}.",
         Key::UpdateInstallFailed => {
-            "Không cài được bản cập nhật (mã {code}). Peeper vẫn dùng bản cũ. Nhật ký: {log}"
+            "Không cài được bản cập nhật nên Peeper vẫn dùng bản cũ. Hãy thử lại sau. Nhật ký: {log}"
         }
         Key::UpdateInstallNotStarted => "Trình cài bản cập nhật không chạy được. Nhật ký: {log}",
         Key::UpdateInstallStillRunning => {
@@ -995,13 +1029,13 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaLoading => "Đang đọc vùng từ camera…",
         Key::AreaSaving => "Đang lưu vào camera…",
         Key::AreaSaved => "Đã lưu vào camera.",
-        Key::AreaReadFailed => "Không đọc được vùng phát hiện: {error}",
-        Key::AreaSaveFailed => "Không lưu được: {error}. Camera giữ vùng cũ.",
-        Key::AreaIssueNoGrid => "câu trả lời của đám mây không có lưới vùng",
-        Key::AreaIssueGridSize => "đám mây báo kích thước lưới không hợp lệ",
-        Key::AreaIssueNotMasks => "dữ liệu vùng ở dạng Peeper chưa hiểu được",
-        Key::AreaIssueMaskCount => "số hàng của vùng không khớp với chiều cao lưới",
-        Key::AreaIssueMaskTooWide => "một hàng của vùng rộng hơn lưới",
+        Key::AreaReadFailed => "Không đọc được vùng phát hiện. {error}",
+        Key::AreaSaveFailed => "Không lưu được vùng phát hiện. {error} Camera giữ vùng cũ.",
+        Key::AreaIssueNoGrid => "Câu trả lời của đám mây không có lưới vùng.",
+        Key::AreaIssueGridSize => "Đám mây báo kích thước lưới không hợp lệ.",
+        Key::AreaIssueNotMasks => "Dữ liệu vùng ở dạng Peeper chưa hiểu được.",
+        Key::AreaIssueMaskCount => "Số hàng của vùng không khớp với chiều cao lưới.",
+        Key::AreaIssueMaskTooWide => "Một hàng của vùng rộng hơn lưới.",
         Key::AreaEmptyWarn => "Chưa đánh dấu ô nào: camera sẽ không báo động khi có chuyển động.",
         Key::AreaNoPicture => "Chưa có hình: lưới hiện trên nền trống.",
         Key::AreaTarget => "Vùng cho",
@@ -1021,7 +1055,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Mỗi lần xoay tới một vị trí, Peeper ghi vùng của vị trí đó vào camera để cảnh báo của chính camera cũng theo vùng này. Vùng được ghi ngay khi camera tới nơi; cùng một vùng không ghi lại trong vòng 30 giây."
         }
         Key::AreaPresetSyncTitle => "Vùng theo vị trí",
-        Key::AreaPresetSyncFailed => "Không đặt được vùng của camera cho vị trí này: {error}",
+        Key::AreaPresetSyncFailed => {
+            "Không đặt được vùng của camera cho vị trí đặt sẵn này. {error}"
+        }
 
         // Preset schedules
         Key::PresetScheduleTitle => "Lịch vị trí",
@@ -1041,7 +1077,9 @@ pub fn lookup(key: Key) -> &'static str {
             "Camera không còn vị trí này. Hãy chọn vị trí khác."
         }
         Key::PresetScheduleRowEnabled => "Chạy lịch này",
-        Key::PresetScheduleFailed => "Chuyển vị trí #{preset} ({time}) thất bại: {error}",
+        Key::PresetScheduleFailed => {
+            "Vị trí đặt sẵn #{preset} lúc {time} chưa chuyển được. {error}"
+        }
         Key::PresetScheduleCameras => "Camera",
         Key::PresetScheduleCountNone => "Chưa có lịch",
         Key::PresetScheduleCountOne => "1 lịch",

@@ -44,6 +44,7 @@ pub mod playback_header;
 pub mod preset_schedule;
 pub mod ptz;
 pub mod quick;
+pub mod raw_details;
 pub mod record;
 pub mod row_cue;
 pub mod search_box;

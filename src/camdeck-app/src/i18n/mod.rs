@@ -5,9 +5,18 @@
 //! checked exhaustively at compile time.
 
 mod en;
+mod errors;
 mod format;
 mod vi;
 
+pub use errors::{
+    account_action_failed, add_cam_scan_failed, add_cam_test_failed, area_read_failed,
+    area_read_failed_in, area_save_failed, area_save_failed_in, error_kind, error_kind_in,
+    error_why, error_why_in, import_load_failed, import_scan_failed, login_failed, login_retry,
+    playback_list_failed, preset_area_sync_failed, preset_schedule_failed,
+    ptz_preset_delete_failed, ptz_preset_rename_failed, ptz_preset_save_failed, recording_failed,
+    snapshot_failed, startup_failed, update_failed, update_failed_details, update_installed,
+};
 pub use format::{
     alarm_day_heading, date_text, decimal, format_clock_hhmm, format_datetime_at,
     format_local_datetime, localize_decimal, number,
@@ -18,9 +27,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use eframe::egui;
 
-use camdeck_bridge::proto::codes::AreaReadIssue;
 use camdeck_config::model::LanguagePref;
-use camdeck_core::error::Error;
 use camdeck_media::path::TileView;
 use camdeck_media::session::{Hint, Reason, StateKind};
 
@@ -158,6 +165,18 @@ define_keys! {
     ErrMedia,
     ErrIo,
     ErrInternal,
+    ErrWhyNotSupported,
+    ErrWhyAuth,
+    ErrWhyOffline,
+    ErrWhyTimeout,
+    ErrWhyRateLimited,
+    ErrWhyVendor,
+    ErrWhyIncompatible,
+    ErrWhyProtocol,
+    ErrWhySecretStore,
+    ErrWhyMedia,
+    ErrWhyIo,
+    ErrWhyInternal,
 
     // Banners & toasts
     SnapshotSaved,
@@ -864,7 +883,7 @@ define_keys! {
     ImportScanning,
     ImportScanFailed,
     ImportFoundDevices,
-    ImportDetails,
+    Details,
     ImportCamerasHeading,
     BridgesAccountsHeading,
     BridgesCloudHeading,
@@ -1872,29 +1891,6 @@ pub fn tile_text(view: &TileView) -> &'static str {
     tile_text_in(current(), view)
 }
 
-/// A short name of an error kind; carries no error details, so no secrets.
-pub fn error_kind_in(lang: Lang, e: &Error) -> &'static str {
-    let key = match e {
-        Error::NotSupported { .. } => Key::ErrNotSupported,
-        Error::Auth { .. } => Key::ErrAuth,
-        Error::Offline { .. } => Key::ErrOffline,
-        Error::Timeout => Key::ErrTimeout,
-        Error::RateLimited { .. } => Key::ErrRateLimited,
-        Error::Vendor { .. } => Key::ErrVendor,
-        Error::Incompatible { .. } => Key::ErrIncompatible,
-        Error::Protocol(_) => Key::ErrProtocol,
-        Error::SecretStoreUnavailable(_) => Key::ErrSecretStoreUnavailable,
-        Error::Media(_) => Key::ErrMedia,
-        Error::Io(_) => Key::ErrIo,
-        Error::Internal(_) => Key::ErrInternal,
-    };
-    tr(lang, key)
-}
-
-pub fn error_kind(e: &Error) -> &'static str {
-    error_kind_in(current(), e)
-}
-
 /// "3 of 396 cells marked" in the detection area editor.
 pub fn area_cells_in(lang: Lang, on: usize, total: usize) -> String {
     fmt2(
@@ -1959,42 +1955,6 @@ pub fn detect_limit_note(on: usize, limit: usize) -> String {
     detect_limit_note_in(current(), on, limit)
 }
 
-/// What went wrong with a detection area call: the reason the bridge could not read the
-/// camera's area (an `area:<issue>` vendor code, bridge protocol §8.1) or else the error
-/// kind; never the error details.
-fn area_error_in(lang: Lang, e: &Error) -> &'static str {
-    let issue = match e {
-        Error::Vendor { code, .. } => AreaReadIssue::from_vendor_code(code),
-        _ => None,
-    };
-    match issue {
-        Some(AreaReadIssue::NoGrid) => tr(lang, Key::AreaIssueNoGrid),
-        Some(AreaReadIssue::GridSize) => tr(lang, Key::AreaIssueGridSize),
-        Some(AreaReadIssue::NotMasks) => tr(lang, Key::AreaIssueNotMasks),
-        Some(AreaReadIssue::MaskCount) => tr(lang, Key::AreaIssueMaskCount),
-        Some(AreaReadIssue::MaskTooWide) => tr(lang, Key::AreaIssueMaskTooWide),
-        None => error_kind_in(lang, e),
-    }
-}
-
-/// Why the detection area could not be read.
-pub fn area_read_failed_in(lang: Lang, e: &Error) -> String {
-    fmt1(lang, Key::AreaReadFailed, "{error}", area_error_in(lang, e))
-}
-
-pub fn area_read_failed(e: &Error) -> String {
-    area_read_failed_in(current(), e)
-}
-
-/// Why the detection area could not be saved (a save reads the area first).
-pub fn area_save_failed_in(lang: Lang, e: &Error) -> String {
-    fmt1(lang, Key::AreaSaveFailed, "{error}", area_error_in(lang, e))
-}
-
-pub fn area_save_failed(e: &Error) -> String {
-    area_save_failed_in(current(), e)
-}
-
 pub fn snapshot_saved(path: &Path) -> String {
     fmt1(
         current(),
@@ -2004,11 +1964,6 @@ pub fn snapshot_saved(path: &Path) -> String {
     )
 }
 
-pub fn snapshot_failed(e: &Error) -> String {
-    let lang = current();
-    fmt1(lang, Key::SnapshotFailed, "{error}", error_kind_in(lang, e))
-}
-
 pub fn recording_saved(path: &Path) -> String {
     fmt1(
         current(),
@@ -2016,13 +1971,6 @@ pub fn recording_saved(path: &Path) -> String {
         "{path}",
         &path.display().to_string(),
     )
-}
-
-pub fn recording_failed(e: camdeck_media::recorder::RecordError) -> String {
-    match e {
-        camdeck_media::recorder::RecordError::DiskFull => t(Key::RecordingDiskFull).to_owned(),
-        camdeck_media::recorder::RecordError::Io => t(Key::RecordingIoFailed).to_owned(),
-    }
 }
 
 pub fn settings_save_failed() -> &'static str {
@@ -2051,30 +1999,6 @@ pub fn login_check_fields() -> &'static str {
 
 pub fn login_done(id: &str) -> String {
     fmt1(current(), Key::LoginDone, "{id}", id)
-}
-
-pub fn login_failed(id: &str, e: &Error) -> String {
-    let lang = current();
-    fmt2(
-        lang,
-        Key::LoginFailed,
-        "{id}",
-        id,
-        "{error}",
-        error_kind_in(lang, e),
-    )
-}
-
-pub fn login_retry(id: &str, e: &Error) -> String {
-    let lang = current();
-    fmt2(
-        lang,
-        Key::LoginRetry,
-        "{id}",
-        id,
-        "{error}",
-        error_kind_in(lang, e),
-    )
 }
 
 pub fn captcha_refresh() -> &'static str {
@@ -2183,16 +2107,6 @@ pub fn format_relative_time(then: std::time::SystemTime) -> String {
 
 pub fn captcha_alt() -> &'static str {
     t(Key::CaptchaAlt)
-}
-
-pub fn account_action_failed(e: &Error) -> String {
-    let lang = current();
-    fmt1(
-        lang,
-        Key::AccountActionFailed,
-        "{error}",
-        error_kind_in(lang, e),
-    )
 }
 
 pub fn cloud_online(online: bool) -> &'static str {
@@ -2411,95 +2325,6 @@ pub fn update_progress(done: u64, total: u64) -> String {
         "{total}",
         &mb(total),
     )
-}
-
-/// The banner for what the update helper reported from the last install. `running` is the
-/// running version: a report of an install to it means the update worked.
-pub fn update_installed(
-    report: &crate::update::InstallReport,
-    running: crate::update::Version,
-) -> (crate::state::BannerKind, String) {
-    use crate::state::BannerKind;
-    use crate::update::InstallResult as R;
-    let log = report.log.display().to_string();
-    let version = report.version.to_string();
-    match report.result {
-        R::Installed if report.version == running => (
-            BannerKind::Success,
-            fmt1(current(), Key::UpdateInstalled, "{version}", &version),
-        ),
-        // msiexec said yes but the old version still runs: treat it as a failure.
-        R::Installed => (
-            BannerKind::Error,
-            fmt2(
-                current(),
-                Key::UpdateInstallFailed,
-                "{code}",
-                "0",
-                "{log}",
-                &log,
-            ),
-        ),
-        R::Failed(code) => (
-            BannerKind::Error,
-            fmt2(
-                current(),
-                Key::UpdateInstallFailed,
-                "{code}",
-                &code.to_string(),
-                "{log}",
-                &log,
-            ),
-        ),
-        R::NotStarted => (
-            BannerKind::Error,
-            fmt1(current(), Key::UpdateInstallNotStarted, "{log}", &log),
-        ),
-        R::StillRunning => (
-            BannerKind::Warning,
-            t(Key::UpdateInstallStillRunning).to_owned(),
-        ),
-        // Files in use may be replaced only at the restart, so the old version may still run.
-        R::RestartNeeded => (
-            BannerKind::Warning,
-            fmt1(
-                current(),
-                Key::UpdateInstalledRestart,
-                "{version}",
-                &version,
-            ),
-        ),
-        R::FolderBusy => (
-            BannerKind::Warning,
-            t(Key::UpdateInstallFolderBusy).to_owned(),
-        ),
-        R::Unverified => (
-            BannerKind::Error,
-            fmt1(current(), Key::UpdateInstallUnverified, "{log}", &log),
-        ),
-    }
-}
-
-/// Why an update check or download failed, in the active language.
-pub fn update_failed(e: &crate::update::UpdateError) -> String {
-    use crate::update::UpdateError as E;
-    let reason = match e {
-        E::Offline => t(Key::UpdateErrOffline).to_owned(),
-        E::Tls => t(Key::UpdateErrTls).to_owned(),
-        E::RateLimited => t(Key::UpdateErrRateLimited).to_owned(),
-        E::Http(code) => fmt1(current(), Key::UpdateErrHttp, "{code}", &code.to_string()),
-        E::Malformed => t(Key::UpdateErrMalformed).to_owned(),
-        E::MissingAssets => t(Key::UpdateErrMissingAssets).to_owned(),
-        E::Untrusted => t(Key::UpdateErrUntrusted).to_owned(),
-        E::SizeMismatch => t(Key::UpdateErrSize).to_owned(),
-        E::HashMismatch => t(Key::UpdateErrHash).to_owned(),
-        E::WrongPackage => t(Key::UpdateErrWrongPackage).to_owned(),
-        E::MissingSignature => t(Key::UpdateErrMissingSignature).to_owned(),
-        E::BadSignature => t(Key::UpdateErrBadSignature).to_owned(),
-        E::NoReleaseKey => t(Key::UpdateErrNoReleaseKey).to_owned(),
-        E::Io(detail) => fmt1(current(), Key::UpdateErrIo, "{detail}", detail),
-    };
-    fmt1(current(), Key::UpdateFailed, "{reason}", &reason)
 }
 
 pub fn snapshot() -> &'static str {
@@ -2906,16 +2731,6 @@ pub fn playback_segments_count(n: usize) -> String {
         Key::PlaybackSegmentsCount,
         "{count}",
         &n.to_string(),
-    )
-}
-
-pub fn playback_list_failed(e: &Error) -> String {
-    let lang = current();
-    fmt1(
-        lang,
-        Key::PlaybackListFailed,
-        "{error}",
-        error_kind_in(lang, e),
     )
 }
 
@@ -3344,38 +3159,8 @@ pub fn ptz_preset_action_for(action: &str, name: &str) -> String {
     format!("{action}: {name}")
 }
 
-pub fn ptz_preset_save_failed(e: &Error) -> String {
-    let lang = current();
-    fmt1(
-        lang,
-        Key::PtzPresetSaveFailed,
-        "{error}",
-        error_kind_in(lang, e),
-    )
-}
-
-pub fn ptz_preset_rename_failed(e: &Error) -> String {
-    let lang = current();
-    fmt1(
-        lang,
-        Key::PtzPresetRenameFailed,
-        "{error}",
-        error_kind_in(lang, e),
-    )
-}
-
 pub fn ptz_preset_rename_local_only() -> &'static str {
     t(Key::PtzPresetRenameLocalOnly)
-}
-
-pub fn ptz_preset_delete_failed(e: &Error) -> String {
-    let lang = current();
-    fmt1(
-        lang,
-        Key::PtzPresetDeleteFailed,
-        "{error}",
-        error_kind_in(lang, e),
-    )
 }
 
 pub fn weekday_short(day: camdeck_config::model::Weekday) -> &'static str {
@@ -3402,24 +3187,6 @@ pub fn weekday_full(day: camdeck_config::model::Weekday) -> &'static str {
         Weekday::Sat => Key::WeekdaySatFull,
         Weekday::Sun => Key::WeekdaySunFull,
     })
-}
-
-pub fn preset_schedule_failed(
-    preset: u16,
-    time: camdeck_config::model::ScheduleTime,
-    e: &Error,
-) -> String {
-    let lang = current();
-    tr(lang, Key::PresetScheduleFailed)
-        .replace("{preset}", &preset.to_string())
-        .replace("{time}", &time.to_string())
-        .replace("{error}", error_kind_in(lang, e))
-}
-
-/// The notification detail of a failed preset-area push to a camera.
-pub fn preset_area_sync_failed(e: &Error) -> String {
-    let lang = current();
-    tr(lang, Key::AreaPresetSyncFailed).replace("{error}", error_kind_in(lang, e))
 }
 
 /// "3 schedules", "1 schedule" or "No schedule" under a camera of the schedule dialog.
@@ -3511,10 +3278,6 @@ pub fn data_dir_error() -> &'static str {
     t(Key::DataDirError)
 }
 
-pub fn startup_failed(err: &impl std::fmt::Display) -> String {
-    fmt1(current(), Key::StartupFailed, "{error}", &err.to_string())
-}
-
 pub fn language_pref_label(pref: LanguagePref) -> &'static str {
     match pref {
         LanguagePref::System => t(Key::LangSystem),
@@ -3564,16 +3327,8 @@ pub fn bridge_log_tooltip(path: &Path) -> String {
     )
 }
 
-pub fn add_cam_scan_failed(err: &str) -> String {
-    fmt1(current(), Key::AddCamScanFailed, "{error}", err)
-}
-
 pub fn add_cam_test_ok(summary: &str) -> String {
     fmt1(current(), Key::AddCamTestOk, "{summary}", summary)
-}
-
-pub fn add_cam_test_failed(err: &str) -> String {
-    fmt1(current(), Key::AddCamTestFailed, "{error}", err)
 }
 
 pub fn cap_live_streams(streams: &str) -> String {
@@ -3596,14 +3351,6 @@ pub fn mcp_http_port(port: u16) -> String {
 /// The second step of the Claude Desktop setup: enter this port and paste the token.
 pub fn mcp_desktop_step2(port: u16) -> String {
     fmt1(current(), Key::McpDesktopStep2, "{port}", &port.to_string())
-}
-
-pub fn import_load_failed(err: &str) -> String {
-    fmt1(current(), Key::ImportLoadFailed, "{error}", err)
-}
-
-pub fn import_scan_failed(err: &str) -> String {
-    fmt1(current(), Key::ImportScanFailed, "{error}", err)
 }
 
 pub fn import_found_devices(count: usize) -> String {
@@ -3984,6 +3731,8 @@ pub fn tray_status(total: usize, live: usize) -> String {
 mod tests {
     use std::collections::BTreeSet;
 
+    use camdeck_core::error::Error;
+
     use super::*;
 
     #[test]
@@ -4149,53 +3898,6 @@ mod tests {
                 "{note}"
             );
         }
-        assert_eq!(
-            area_save_failed_in(Lang::En, &Error::Timeout),
-            "Couldn't save: timed out. The camera keeps its previous area."
-        );
-        assert_eq!(
-            area_save_failed_in(Lang::Vi, &Error::Timeout),
-            "Không lưu được: hết thời gian chờ. Camera giữ vùng cũ."
-        );
-    }
-
-    #[test]
-    fn area_errors_name_the_reason_the_bridge_reports() {
-        let vendor = |code: &str| Error::Vendor {
-            code: code.into(),
-            message: "SENTINEL-DETAIL".into(),
-        };
-        assert_eq!(
-            area_read_failed_in(Lang::En, &vendor("area:maskTooWide")),
-            "Couldn't read the detection area: an area row is wider than the grid"
-        );
-        assert_eq!(
-            area_read_failed_in(Lang::Vi, &vendor("area:maskCount")),
-            "Không đọc được vùng phát hiện: số hàng của vùng không khớp với chiều cao lưới"
-        );
-        for lang in [Lang::En, Lang::Vi] {
-            let mut seen = std::collections::HashSet::new();
-            for issue in AreaReadIssue::ALL {
-                let text = area_read_failed_in(lang, &vendor(issue.vendor_code()));
-                assert!(
-                    !text.contains("SENTINEL") && !text.contains(issue.vendor_code()),
-                    "{text}"
-                );
-                assert!(seen.insert(text), "{issue:?} shares its text");
-                let saved = area_save_failed_in(lang, &vendor(issue.vendor_code()));
-                assert!(saved.contains(area_error_in(lang, &vendor(issue.vendor_code()))));
-            }
-            // Any other vendor code stays the plain error kind.
-            assert_eq!(
-                area_read_failed_in(lang, &vendor("2003")),
-                fmt1(
-                    lang,
-                    Key::AreaReadFailed,
-                    "{error}",
-                    tr(lang, Key::ErrVendor)
-                )
-            );
-        }
     }
 
     #[test]
@@ -4206,18 +3908,10 @@ mod tests {
             snapshot_saved(path),
             format!("Đã lưu ảnh: {}", path.display())
         );
-        assert_eq!(
-            snapshot_failed(&Error::Timeout),
-            "Chụp ảnh thất bại: hết thời gian chờ."
-        );
         set_lang(Lang::En);
         assert_eq!(
             snapshot_saved(path),
             format!("Snapshot saved: {}", path.display())
-        );
-        assert_eq!(
-            snapshot_failed(&Error::Timeout),
-            "Snapshot failed: timed out."
         );
         set_lang(Lang::Vi);
     }
@@ -4233,7 +3927,7 @@ mod tests {
             format!("Đã lưu video: {}", path.display())
         );
         assert!(recording_failed(RecordError::DiskFull).contains("ổ đĩa đầy"));
-        assert!(recording_failed(RecordError::Io).starts_with("Ghi hình thất bại"));
+        assert!(recording_failed(RecordError::Io).starts_with("Ghi hình đã dừng"));
         assert_eq!(record_elapsed(Duration::from_secs(0)), "00:00");
         assert_eq!(record_elapsed(Duration::from_millis(83_900)), "01:23");
         assert_eq!(record_elapsed(Duration::from_secs(3_725)), "1:02:05");
@@ -4243,21 +3937,6 @@ mod tests {
         assert!(recording_saved(path).starts_with("Video saved:"));
         assert!(recording_failed(RecordError::DiskFull).contains("disk full"));
         assert_eq!(record_dir(), "Recordings");
-        set_lang(Lang::Vi);
-    }
-
-    #[test]
-    fn error_kind_hides_details() {
-        let e = Error::Vendor {
-            code: "1".into(),
-            message: "FAKE-PASSWORD".into(),
-        };
-        assert_eq!(error_kind_in(Lang::Vi, &e), "lỗi nhà sản xuất");
-        assert_eq!(error_kind_in(Lang::En, &e), "vendor error");
-        set_lang(Lang::Vi);
-        assert!(!snapshot_failed(&e).contains("FAKE-PASSWORD"));
-        set_lang(Lang::En);
-        assert!(!snapshot_failed(&e).contains("FAKE-PASSWORD"));
         set_lang(Lang::Vi);
     }
 
@@ -4314,10 +3993,6 @@ mod tests {
             }
         }
         set_lang(Lang::Vi);
-        assert_eq!(
-            login_failed("fake", &e),
-            "Đăng nhập fake thất bại: lỗi nhà sản xuất."
-        );
     }
 
     #[test]
@@ -4371,7 +4046,7 @@ mod tests {
         let gave_up = Hint::Unreachable(Reason::Stream);
         assert_eq!(
             tile_text_in(Lang::Vi, &make(StateKind::Reconnecting, gave_up)),
-            "Không kết nối được"
+            "Không kết nối được. Hãy thử lại."
         );
         // The slow retry is opening: say why it failed last time.
         assert_eq!(
