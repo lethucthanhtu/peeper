@@ -1480,6 +1480,14 @@ people have walked between cameras.
   metres.
   Type a name in the blind spots list to name a blind spot. The name stays with that spot after a
   rebuild.
+- **Which way each camera looks:** Each camera on the map has a short arrow from its dot that
+  points the way it looks. A dashed, faded arrow is a guess; correct it in the edit panel with
+  **Heading**. Hover over a camera, or use a screen reader, to hear the direction, for example
+  "facing north-east, 40 degrees". When a camera that can pan turns, the arrow follows without a
+  rebuild: after a saved position that is on the map, or when Peeper next reads the camera's pan.
+  After a move Peeper cannot follow (a manual move, tap to point, or a scan step between saved
+  positions) the camera shows a "?" and a grey cone, and says "moved, direction unknown". Peeper
+  never moves a camera or asks it for anything extra to draw the arrow.
 - **Moved cameras:** When a PTZ camera moves, its place on the map no longer applies. The camera
   turns grey and says "moved, waiting to re-locate". Peeper does not yet find its place again by
   itself: click **Build again** to place it again. The note is kept in memory only, so it also

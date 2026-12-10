@@ -298,8 +298,9 @@ fn escape_in_a_side_panel_field_cancels_it_and_keeps_the_map() {
 
 #[test]
 fn escape_with_the_area_picker_open_closes_only_the_picker() {
-    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
-    let gate = super::super::words::camera_label("Gate", true);
+    let state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
+    let gate = super::camera_name(&state, 0);
+    let mut rig = rig(state);
     rig.harness
         .get_by_role_and_label(Role::Button, &gate)
         .click_accesskit();

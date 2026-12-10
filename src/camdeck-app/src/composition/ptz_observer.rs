@@ -158,7 +158,7 @@ impl Controls {
 async fn run<S: PositionSource>(
     source: Arc<S>,
     ctl: Arc<Controls>,
-    emit: impl Fn(PtzObservation) + Send + 'static,
+    emit: impl Fn(PtzObservation, f32) + Send + 'static,
     on_active: impl Fn(bool) + Send + 'static,
 ) {
     let mut cadence = Cadence::default();
@@ -206,7 +206,7 @@ async fn run<S: PositionSource>(
                         {
                             arrived = Some(generation);
                         }
-                        emit(stable);
+                        emit(stable, position.pan);
                     }
                     // Seen once: the second read that confirms it should not wait a full period.
                     None => hurry |= !unknown,
@@ -361,7 +361,7 @@ impl PtzObservers {
             let task = handle.spawn(run(
                 source,
                 ctl.clone(),
-                move |obs| send(Msg::PtzObserved(device.clone(), obs)),
+                move |obs, pan| crate::sitemap::observed(&send, &device, obs, pan),
                 move |on| report(Msg::PtzObserverActive(reporter.clone(), on)),
             ));
             self.running.insert(
@@ -530,7 +530,7 @@ mod tests {
         let task = tokio::spawn(run(
             fake.clone(),
             ctl.clone(),
-            move |obs| lock(&sink).push(obs),
+            move |obs, _| lock(&sink).push(obs),
             move |on| lock(&flags).push(on),
         ));
         (task.abort_handle(), seen, active)
@@ -956,7 +956,7 @@ mod tests {
         let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
         let seen: Seen = Arc::default();
         let sink = seen.clone();
-        let task = tokio::spawn(run(source, ctl, move |obs| lock(&sink).push(obs), |_| {}));
+        let task = tokio::spawn(run(source, ctl, move |o, _| lock(&sink).push(o), |_| {}));
         let mut latency = None;
         for step in 1..=600_u32 {
             advance(MS).await;
@@ -988,7 +988,7 @@ mod tests {
         let task = tokio::spawn(run(
             source,
             ctl.clone(),
-            move |obs| lock(&sink).push(obs),
+            move |obs, _| lock(&sink).push(obs),
             |_| {},
         ));
         settle().await;

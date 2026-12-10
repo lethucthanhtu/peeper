@@ -32,6 +32,7 @@ mod bearing;
 mod canvas;
 mod edit;
 mod facing;
+mod mark;
 mod markers;
 mod panels;
 mod result;
@@ -148,12 +149,14 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     }
     let names = names(state);
     let (zones, unplaced) = crate::sitemap::zones::zones(state, site);
+    let facings = crate::sitemap::facings(&state.sitemap);
     let cx = markers::Ctx {
         state,
         site,
         names: &names,
         zones: &zones,
         unplaced: &unplaced,
+        facings: &facings,
     };
     let avail = ui.available_rect_before_wrap();
     let side_w = (avail.width() * SIDE_SHARE).min(SIDE_MAX_W);

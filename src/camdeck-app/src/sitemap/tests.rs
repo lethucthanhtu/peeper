@@ -17,6 +17,7 @@ use super::*;
 use crate::state::{AppState, Effect, Msg, PtzCmd};
 
 mod daylight;
+mod facing;
 mod offline;
 mod sweep;
 mod zones;

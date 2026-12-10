@@ -18,6 +18,7 @@ use std::time::Duration;
 
 pub mod appearance;
 pub mod build;
+pub mod facing;
 pub mod key;
 pub mod model;
 pub mod pairing;
