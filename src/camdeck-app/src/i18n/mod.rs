@@ -8,6 +8,7 @@ mod access;
 mod en;
 mod errors;
 mod format;
+pub mod offline;
 mod vi;
 
 pub use access::announce_language;
@@ -3735,7 +3736,6 @@ pub fn tray_status(total: usize, live: usize) -> String {
         ),
     }
 }
-// lane 1: motion (helpers)
 
 #[cfg(test)]
 mod plain_words_tests;

@@ -96,3 +96,46 @@ fn an_origin_that_left_the_site_is_not_brought_back() {
     let second = build_all(&cams, &[], None, Some(&first), 2, false).expect("site");
     assert!(cams.contains(&second.origin.camera));
 }
+
+#[test]
+fn an_offline_camera_without_a_place_is_not_added() {
+    let cams: Vec<CameraKey> = (0..3).map(key).collect();
+    let first = build_all(&cams[..2], &[seen(0), seen(1)], None, None, 1, false).expect("site");
+
+    let kept = without_new_offline(&cams, &[key(2)], Some(&first));
+    let second = build_all(&kept, &[seen(0), seen(1)], None, Some(&first), 2, false).expect("site");
+
+    assert!(!second.cameras.contains_key(&home(2)));
+    assert_eq!(second.cameras.len(), 2);
+}
+
+#[test]
+fn an_offline_camera_with_a_place_keeps_it_and_the_owner_edits() {
+    let cams = [key(0), key(1)];
+    let mut first = build_all(&cams, &[seen(0), seen(1)], None, None, 1, false).expect("site");
+    first.set_edit(home(1), OwnerEdit::CameraPosition([12.0, 3.0]));
+    first.set_edit(home(1), OwnerEdit::CameraHeight(5.0));
+    regrid(&mut first);
+
+    // Camera 1 is offline now: it is not measured, and not lost.
+    let kept = without_new_offline(&cams, &[key(1)], Some(&first));
+    let second = build_all(&kept, &[seen(0)], None, Some(&first), 2, false).expect("site");
+
+    let pose = &second.cameras[&home(1)];
+    assert_eq!(pose.xy.value, [12.0, 3.0]);
+    assert_eq!(pose.height_m.value, 5.0);
+    assert_eq!(second.edits, first.edits);
+}
+
+#[test]
+fn with_no_camera_offline_the_list_is_unchanged() {
+    let cams: Vec<CameraKey> = (0..3).map(key).collect();
+    assert_eq!(without_new_offline(&cams, &[], None), cams);
+}
+
+#[test]
+fn a_first_build_of_offline_and_online_cameras_leaves_the_offline_out() {
+    let cams: Vec<CameraKey> = (0..3).map(key).collect();
+    let kept = without_new_offline(&cams, &[key(1)], None);
+    assert_eq!(kept, [key(0), key(2)]);
+}

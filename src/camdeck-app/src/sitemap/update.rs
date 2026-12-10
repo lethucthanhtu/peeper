@@ -10,6 +10,8 @@ use camdeck_sitemap::pose_watch::{MoveCause, on_ptz};
 use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::heading::forget_moved_headings;
+use super::layout::without_new_offline;
+use super::offline;
 use super::{SitemapEffect, SitemapMsg, SitemapState, distance_edit, regrid};
 use crate::state::{AppState, Effect, PtzCmd};
 use crate::story::preset_slot;
@@ -138,7 +140,8 @@ fn start(state: &mut AppState) -> Vec<Effect> {
         .collect();
     state.sitemap.analyses.clear();
     forget_moved_headings(&mut state.sitemap);
-    forward(&mut state.sitemap, BuildMsg::Start { cams })
+    let offline = offline::cameras(state, &cams);
+    forward(&mut state.sitemap, BuildMsg::Start { cams, offline })
 }
 
 /// Runs one message through the build machine and turns its effects into app effects.
@@ -175,7 +178,7 @@ fn to_effects(s: &SitemapState, e: BuildEffect) -> Vec<Effect> {
                 log_summary(s.build.summary());
             }
             wrap([SitemapEffect::Solve {
-                cams: s.build.cameras().to_vec(),
+                cams: without_new_offline(s.build.cameras(), &s.build.offline(), s.site.as_ref()),
                 analyses: s.analyses.values().cloned().collect(),
                 confirmed,
                 previous: s.site.clone().map(Box::new),
@@ -192,6 +195,7 @@ fn log_summary(sum: Summary) {
     tracing::info!(
         cameras = sum.total(),
         placed = sum.placed,
+        offline = sum.offline,
         night = sum.night,
         no_picture = sum.no_picture,
         no_ground = sum.no_ground,

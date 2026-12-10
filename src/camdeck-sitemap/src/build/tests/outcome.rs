@@ -33,6 +33,7 @@ fn mixed_outcomes_are_counted_and_still_reach_the_solver() {
             night: 3,
             no_picture: 1,
             no_ground: 1,
+            offline: 0,
         }
     );
     assert_eq!(b.summary().total(), 6);
@@ -101,5 +102,77 @@ fn a_cancelled_or_failed_build_reports_no_outcomes() {
     start(&mut b, &["a", "b"]);
     grabbed(&mut b, "a", Frames::Night);
     update(&mut b, BuildMsg::Failed("disk".into()));
+    assert_eq!(b.summary(), Summary::default());
+}
+
+#[test]
+fn an_offline_camera_is_skipped_without_asking_it_for_a_picture() {
+    let mut b = Build::default();
+    let fx = start_with_offline(&mut b, &["a", "b", "c"], &["b"]);
+
+    assert_eq!(
+        fx,
+        ["a", "c"]
+            .iter()
+            .map(|c| BuildEffect::GrabStills {
+                cam: cam(c),
+                n: STILLS_PER_CAMERA,
+                spacing_s: STILL_SPACING_S,
+            })
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(b.outcome(&cam("b")), Some(Outcome::Offline));
+    // The offline camera is still one of the build's cameras, so its old place is kept.
+    assert_eq!(b.cameras().len(), 3);
+}
+
+#[test]
+fn an_offline_camera_never_holds_the_build_up() {
+    let mut b = Build::default();
+    start_with_offline(&mut b, &["a", "b", "c"], &["b"]);
+    grabbed(&mut b, "a", Frames::Day);
+    let fx = grabbed(&mut b, "c", Frames::Unavailable);
+
+    assert_eq!(*b.state(), BuildState::Analysing { done: 0, of: 1 });
+    assert_eq!(fx, vec![BuildEffect::Analyse(cam("a"))]);
+    analysed(&mut b, "a", true);
+    assert_eq!(
+        b.summary(),
+        Summary {
+            placed: 1,
+            no_picture: 1,
+            offline: 1,
+            ..Summary::default()
+        }
+    );
+    assert_eq!(b.summary().total(), 3);
+}
+
+#[test]
+fn a_camera_online_at_the_start_that_gives_no_picture_is_not_called_offline() {
+    let mut b = Build::default();
+    start_with_offline(&mut b, &["a", "b"], &["b"]);
+    grabbed(&mut b, "a", Frames::Unavailable);
+
+    assert_eq!(b.outcome(&cam("a")), Some(Outcome::NoPicture));
+    assert_eq!(b.summary().offline, 1);
+    assert_eq!(b.summary().no_picture, 1);
+}
+
+#[test]
+fn a_build_of_only_offline_cameras_fails_and_asks_for_nothing() {
+    let mut b = Build::default();
+    let fx = start_with_offline(&mut b, &["a", "b"], &["a", "b"]);
+
+    assert!(fx.is_empty());
+    assert!(matches!(b.state(), BuildState::Failed(_)));
+    assert_eq!(b.summary(), Summary::default());
+}
+
+#[test]
+fn offline_cameras_do_not_survive_a_cancel_in_the_report() {
+    let mut b = Build::default();
+    start_with_offline(&mut b, &["a", "b"], &["b"]);
+    update(&mut b, BuildMsg::Cancel);
     assert_eq!(b.summary(), Summary::default());
 }

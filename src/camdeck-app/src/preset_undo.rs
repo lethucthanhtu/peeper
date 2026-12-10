@@ -33,6 +33,11 @@ struct Held {
 pub struct PresetUndo(HashMap<DeviceId, Held>);
 
 impl PresetUndo {
+    /// Drops a held delete of `device` without sending it, for a camera that was removed.
+    pub fn forget(&mut self, device: &DeviceId) {
+        self.0.remove(device);
+    }
+
     /// What to call the held preset in the Undo toast, while that toast was not shown yet.
     pub fn due(&self, device: &DeviceId) -> Option<&str> {
         let held = self.0.get(device).filter(|h| !h.told)?;

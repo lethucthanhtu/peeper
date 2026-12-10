@@ -92,26 +92,29 @@ drops entries and refuses to add new paths.
   and `state_rename.rs` to `state.rs`. They are plain child modules now.
 - The one 2,457-line `update` match. Its arms now sit next to the types they change.
 
-## Possible bugs (listed, not fixed)
+## Possible bugs (found while moving, since fixed)
 
-These were seen while moving code. None was changed, because this pass changes no behaviour.
+These were seen while moving code. None was changed in that pass, because it changes no
+behaviour. Each was fixed afterwards with a failing-first test.
 
 1. `recheck_ready` (app_update) starts a background download without checking
-   `dev_build`, while `update_checked` does check it (ADR-0039).
+   `dev_build`, while `update_checked` does check it (ADR-0039). Fixed in `54114362`.
 2. `OpenMap` and `ToggleMap` (map) drop the open playback without `cancel_clip` and without
-   `day_events.forget_deferred()`, unlike `ClosePlayback`.
+   `day_events.forget_deferred()`, unlike `ClosePlayback`. Fixed in `d826f261`.
 3. `RemoveCamera` (cameras) drops that camera's playback without `cancel_clip`, and does
-   not forget its `ptz_failures` or `preset_undo` entries.
+   not forget its `ptz_failures` or `preset_undo` entries. Fixed in `4fa70f9f`.
 4. `AddCamera` with an id that already exists moves the camera to the end of the list and
-   keeps its presets, chosen stream and preset thumbnails, which `EditCamera` forgets.
+   keeps its presets, chosen stream and preset thumbnails, which `EditCamera` forgets. Fixed in `82759065`.
 5. `clip_effects` (playback) pushes its "failed" banner without the duplicate check of
-   `push_banner`, so the same banner can stack.
+   `push_banner`, so the same banner can stack. Fixed in `ea18215f`.
 6. `AssignTile` (live) can empty the slot shown in fullscreen and stay in fullscreen.
-   `RemoveCamera` leaves fullscreen when its slot empties.
+   `RemoveCamera` leaves fullscreen when its slot empties. Fixed in `2189217e`.
 
 ## Duplication left in place
 
-- Forgetting a camera's state is written out three times (remove, import replace, twins).
+- Forgetting a camera's state was written out three times (remove, edit, replace by add). Those
+  three now share `forget_connection`. The twin handling in `RemoveCamera` is different work
+  (it hands area membership on) and stays.
 - About 25 preference arms repeat "compare, set, `SaveConfig`". A helper would remove them,
   but it changes the shape of every arm, so it is left for a later pass.
 - The banner duplicate check is written out five times instead of calling `push_banner`.

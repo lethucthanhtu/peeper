@@ -17,6 +17,7 @@ use super::*;
 use crate::state::{AppState, Effect, Msg, PtzCmd};
 
 mod daylight;
+mod offline;
 
 fn dev(n: u8) -> DeviceId {
     DeviceId::new(format!("synthetic-cam-{n}"))
