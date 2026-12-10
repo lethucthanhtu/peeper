@@ -55,21 +55,20 @@ pub fn line(s: &Summary) -> String {
         Key::SmResultPlaced
     };
     let mut out = fill(head, &[("n", &placed), ("total", &total)]);
-    let offline = if s.offline == 1 {
-        Key::SmResultOfflineOne
-    } else {
-        Key::SmResultOffline
-    };
-    let missed: Vec<String> = [
-        (s.offline, offline),
+    let mut missed: Vec<String> = Vec::new();
+    if s.offline > 0 {
+        missed.push(i18n::offline::skipped(s.offline));
+    }
+    let rest = [
         (s.night, Key::SmResultNight),
         (s.no_picture, Key::SmResultNoPicture),
         (s.no_ground, Key::SmResultNoGround),
-    ]
-    .into_iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(n, key)| fill(key, &[("n", &n.to_string())]))
-    .collect();
+    ];
+    for (n, key) in rest {
+        if n > 0 {
+            missed.push(fill(key, &[("n", &n.to_string())]));
+        }
+    }
     if !missed.is_empty() {
         out.push(' ');
         out.push_str(&missed.join(", "));
