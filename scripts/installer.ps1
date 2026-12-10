@@ -71,6 +71,7 @@ function Copy-Shipped([string]$Src, [string]$DestDir) {
 }
 
 Copy-Shipped (Join-Path $profileDir 'peeper.exe') $stage
+Copy-Shipped (Join-Path $profileDir 'peeper-stitch.exe') $stage
 Copy-Shipped (Join-Path $repo 'THIRD_PARTY_NOTICES.md') $stage
 
 # The Claude Desktop extension (ADR-0047): scripts\build-mcpb.ps1 writes <stage>\peeper.mcpb, which

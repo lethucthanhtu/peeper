@@ -1101,6 +1101,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "camdeck-pano"
+version = "0.5.43"
+dependencies = [
+ "camdeck-core",
+ "camdeck-geo",
+ "fastrand",
+ "futures",
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "camdeck-sitemap"
 version = "0.5.43"
 dependencies = [

@@ -94,6 +94,19 @@ foreach ($file in $uiFiles) {
     }
 }
 
+# 7b. The panorama crate (ADR-0046) stays light for the app: its default features hold only the
+# manifest, geometry and protocol types. The stitcher (image, camdeck-geo, fastrand) belongs to
+# the `stitch` feature and the peeper-stitch helper, so none of it may be in camdeck-app's tree.
+$lines = Get-Tree @('-p', 'camdeck-pano', '-e', 'normal', '--prefix', 'none')
+$heavy = $lines | Where-Object { $_ -match '^(image|camdeck-geo|camdeck-core|fastrand|zune-jpeg|png)[ -]' } | Sort-Object -Unique
+if ($heavy) { throw "camdeck-pano default features pull in: $($heavy -join ', ')" }
+# The camdeck-app check below only has something to find once the app depends on
+# camdeck-pano (still to come in the app lane); until then it passes trivially.
+$features = Get-Tree @('-p', 'camdeck-app', '-e', 'features')
+if ($features | Where-Object { $_ -match 'camdeck-pano feature "(stitch|synth)"' }) {
+    throw 'camdeck-app enables a camdeck-pano feature (stitch or synth); use default-features = false'
+}
+
 # 8. The mobile engine (camdeck-mobile, ADR-0042/0036) is built for Android and iOS: no Windows,
 # FFmpeg, aws-lc, native-tls or OpenSSL crate may be in its tree, and `camdeck-app` (the desktop
 # shell) must never become a dependency. `camdeck-media` (the access-unit seam) and `camdeck-bridge`
