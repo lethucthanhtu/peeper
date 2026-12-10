@@ -13,6 +13,7 @@
 
 mod frame;
 mod geom;
+mod mount;
 mod rng;
 mod truth;
 mod view;
@@ -21,6 +22,7 @@ mod yard;
 
 pub use frame::{SynthFrame, ground_frame};
 pub use geom::Polygon;
+pub use mount::{Mounting, mounted_yard};
 pub use truth::{BlindSpot, TransitTruth, Truth};
 pub use view::SEE_RANGE_M;
 pub use walkers::{SynthClass, SynthDetection, walk};

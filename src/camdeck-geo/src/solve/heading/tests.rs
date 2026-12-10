@@ -23,6 +23,7 @@ fn handoff(
             yaw: wb.yaw - wa.yaw + yaw_error,
             shift_var: 1.0,
             yaw_var: 0.25,
+            pivot: [0.0, 0.0],
         },
     )
 }
@@ -182,4 +183,65 @@ fn an_owner_heading_is_wrapped() {
     let tau = std::f32::consts::TAU;
     let p = solve_fixed(2, &ev, &[fix(1, 1.0 + tau)])[1].expect("placed");
     assert!((p.yaw - 1.0).abs() < 1e-5, "{p:?}");
+}
+
+/// A hand-off measured where the walkers entered `b`'s view: the entry point `pivot` (in `b`'s
+/// frame) is placed right in `a`'s frame, but `b`'s heading is off by `yaw_error`, so `b` itself
+/// lands turned about that point.
+fn entered_at(
+    a: usize,
+    b: usize,
+    wb: Similarity2,
+    pivot: [f32; 2],
+    yaw_error: f32,
+) -> WeightedEvidence {
+    let yaw = wb.yaw + yaw_error;
+    let entry = rotate(
+        [f64::from(pivot[0]), f64::from(pivot[1])],
+        f64::from(wb.yaw),
+    );
+    let spun = rotate([f64::from(pivot[0]), f64::from(pivot[1])], f64::from(yaw));
+    let shift = [
+        wb.tx + (entry[0] - spun[0]) as f32,
+        wb.ty + (entry[1] - spun[1]) as f32,
+    ];
+    weighted(
+        a,
+        b,
+        PairEvidence::Offset {
+            shift,
+            yaw,
+            shift_var: 1.0,
+            yaw_var: 0.25,
+            pivot,
+        },
+    )
+}
+
+#[test]
+fn an_owner_heading_turns_a_hand_off_about_where_walkers_entered() {
+    let wb = pose(20.0, 5.0, 1.0);
+    let ev = [entered_at(0, 1, wb, [2.0, 15.0], 0.6)];
+    let guessed = solve_weighted(2, &ev)[1].expect("camera 1 is placed");
+    assert!(
+        dist(guessed.position.value, [20.0, 5.0]) > 5.0,
+        "{guessed:?}"
+    );
+    let fixed = solve_fixed(2, &ev, &[fix(1, 1.0)])[1].expect("camera 1 is placed");
+    assert!(dist(fixed.position.value, [20.0, 5.0]) < 1e-3, "{fixed:?}");
+}
+
+#[test]
+fn an_owner_heading_turns_the_hand_off_into_a_later_camera_about_its_entry() {
+    let w = [
+        pose(0.0, 0.0, 0.0),
+        pose(20.0, 0.0, 0.0),
+        pose(30.0, 20.0, 2.0),
+    ];
+    let ev = [
+        handoff(0, 1, w[0], w[1], 0.0),
+        entered_at(1, 2, pose(10.0, 20.0, 2.0), [-3.0, 12.0], -0.5),
+    ];
+    let fixed = solve_fixed(3, &ev, &[fix(2, 2.0)])[2].expect("camera 2 is placed");
+    assert!(dist(fixed.position.value, [30.0, 20.0]) < 1e-3, "{fixed:?}");
 }

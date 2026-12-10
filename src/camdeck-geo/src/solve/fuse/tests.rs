@@ -9,6 +9,7 @@ fn cand(t: [f64; 2], yaw: f64, sigma: f64) -> Link {
         yaw_var: 0.05 * 0.05,
         method: Method::SharedFeatures,
         yaw_seen: true,
+        pivot: [0.0, 0.0],
     }
 }
 

@@ -329,6 +329,7 @@ fn an_offset_places_the_camera_where_it_says() {
         yaw: t.yaw,
         shift_var: 0.25,
         yaw_var: 0.01,
+        pivot: [0.0, 0.0],
     };
     let placed = solve_poses(2, &[(0, 1, ev)]);
     let p = placed[1].expect("camera 1 is placed");
@@ -345,6 +346,7 @@ fn an_offset_without_spread_is_ignored() {
         yaw: 0.0,
         shift_var: 0.0,
         yaw_var: 0.01,
+        pivot: [0.0, 0.0],
     };
     assert!(solve_poses(2, &[(0, 1, ev)])[1].is_none());
 }

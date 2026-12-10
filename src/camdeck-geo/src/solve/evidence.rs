@@ -84,6 +84,7 @@ pub(super) fn shared_link(pairs: &[([f32; 2], [f32; 2])]) -> Option<Link> {
         yaw_var,
         method: Method::SharedFeatures,
         yaw_seen: true,
+        pivot: [0.0, 0.0],
     })
 }
 
@@ -154,6 +155,11 @@ pub(super) fn transit_link(
         yaw_var,
         method: Method::Transit,
         yaw_seen: false,
+        // Halfway back along the unseen walk: the likeliest place of a bend the cameras missed.
+        pivot: [
+            f64::from(entry_b[0]) - gap / 2.0 * dir_b.sin(),
+            f64::from(entry_b[1]) - gap / 2.0 * dir_b.cos(),
+        ],
     })
 }
 
@@ -173,17 +179,21 @@ pub(super) fn link_of(ev: &PairEvidence) -> Option<Link> {
             yaw,
             shift_var,
             yaw_var,
-        } => offset_link(*shift, *yaw, *shift_var, *yaw_var),
+            pivot,
+        } => offset_link(*shift, *yaw, [*shift_var, *yaw_var], *pivot),
     }
 }
 
 /// Link from a directly measured pose; `None` when a value is not finite or a variance is not
 /// above zero (an exact offset would outvote everything else).
-fn offset_link(shift: [f32; 2], yaw: f32, shift_var: f32, yaw_var: f32) -> Option<Link> {
-    let finite = shift.iter().chain(&[yaw]).all(|v| v.is_finite());
-    let spread = [shift_var, yaw_var]
+fn offset_link(shift: [f32; 2], yaw: f32, vars: [f32; 2], pivot: [f32; 2]) -> Option<Link> {
+    let finite = shift
         .iter()
-        .all(|v| v.is_finite() && *v > 0.0);
+        .chain(&pivot)
+        .chain(&[yaw])
+        .all(|v| v.is_finite());
+    let spread = vars.iter().all(|v| v.is_finite() && *v > 0.0);
+    let [shift_var, yaw_var] = vars;
     if !(finite && spread) {
         return None;
     }
@@ -196,5 +206,6 @@ fn offset_link(shift: [f32; 2], yaw: f32, shift_var: f32, yaw_var: f32) -> Optio
         yaw_var: f64::from(yaw_var),
         method: Method::Transit,
         yaw_seen: false,
+        pivot: [f64::from(pivot[0]), f64::from(pivot[1])],
     })
 }

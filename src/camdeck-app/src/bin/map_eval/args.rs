@@ -17,6 +17,8 @@ pub enum Command {
         walkers: Option<usize>,
         /// Mean seconds between two walkers starting, when overridden.
         spacing_s: Option<f32>,
+        /// Run the yards with a camera mounted on a wall, in a corner or behind a fence instead.
+        mount: bool,
     },
     /// Evaluate local clips (not implemented in P0b).
     Clips(PathBuf),
@@ -49,19 +51,21 @@ pub const USAGE: &str = "\
 map_eval: evaluate the spatial-map estimators against synthetic truth
 
 usage:
-  map_eval --synthetic <seed> [--seeds <n>] [--walkers <n>] [--spacing <s>]
+  map_eval --synthetic <seed> [--seeds <n>] [--walkers <n>] [--spacing <s>] [--mount]
   map_eval --clips <folder>        (not implemented in P0b)
   map_eval --help
 
   --synthetic <seed>  first seed of the synthetic yards
   --seeds <n>         how many seeds to run, seed, seed+1, ... (default 1)
   --walkers <n>       people walking the route per yard (default 120)
-  --spacing <s>       mean seconds between two walkers starting (default 150)";
+  --spacing <s>       mean seconds between two walkers starting (default 150)
+  --mount             yards with one camera on a wall, in a corner or behind a fence";
 
 /// Parses `args` (without the program name).
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, ArgsError> {
     let mut it = args.into_iter();
     let (mut first, mut count, mut walkers, mut spacing_s, mut clips) = (None, 1, None, None, None);
+    let mut mount = false;
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--help" | "-h" => return Ok(Command::Help),
@@ -69,6 +73,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, ArgsErr
             "--seeds" => count = number(&arg, it.next())?,
             "--walkers" => walkers = Some(number::<usize>(&arg, it.next())?),
             "--spacing" => spacing_s = Some(number::<f32>(&arg, it.next())?),
+            "--mount" => mount = true,
             "--clips" => clips = Some(PathBuf::from(value(&arg, it.next())?)),
             _ => return Err(ArgsError::Unknown(arg)),
         }
@@ -80,6 +85,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, ArgsErr
             count: count.max(1),
             walkers,
             spacing_s,
+            mount,
         }),
         (None, None) => Err(ArgsError::NoMode),
     }
@@ -113,7 +119,8 @@ mod tests {
                 first: 7,
                 count: 20,
                 walkers: None,
-                spacing_s: None
+                spacing_s: None,
+                mount: false
             })
         );
         assert_eq!(
@@ -122,9 +129,14 @@ mod tests {
                 first: 1,
                 count: 1,
                 walkers: Some(30),
-                spacing_s: Some(90.0)
+                spacing_s: Some(90.0),
+                mount: false
             })
         );
+        assert!(matches!(
+            run(&["--synthetic", "1", "--mount"]),
+            Ok(Command::Synthetic { mount: true, .. })
+        ));
     }
 
     #[test]

@@ -38,6 +38,10 @@ pub struct Hypothesis {
     pub shift: [f32; 2],
     /// Metres walked unseen.
     pub reach: f32,
+    /// Halfway along the unseen walk, in the second camera's frame: where an unseen bend most
+    /// likely was, so the point a corrected heading turns the camera about
+    /// (see `PairEvidence::Offset::pivot`).
+    pub bend: [f32; 2],
 }
 
 /// The turn and shift one hand-off gives: `exit` in the first camera, `entry` in the second,
@@ -63,6 +67,10 @@ pub fn transit_hypothesis(exit: &Motion, entry: &Motion, gap_s: f32) -> Option<H
         yaw,
         shift: [ahead[0] - seen[0], ahead[1] - seen[1]],
         reach,
+        bend: [
+            entry.foot[0] - vb[0] / sb * reach / 2.0,
+            entry.foot[1] - vb[1] / sb * reach / 2.0,
+        ],
     })
 }
 
@@ -94,6 +102,10 @@ pub fn agreed_offset(all: &[Hypothesis], keep: &[usize]) -> Option<PairEvidence>
         kept.iter().map(|h| h.shift[0]).sum::<f32>() / n,
         kept.iter().map(|h| h.shift[1]).sum::<f32>() / n,
     ];
+    let pivot = [
+        kept.iter().map(|h| h.bend[0]).sum::<f32>() / n,
+        kept.iter().map(|h| h.bend[1]).sum::<f32>() / n,
+    ];
     let dof = (n - 1.0).max(1.0);
     // Per coordinate, so the squared distance is split over two axes.
     let shift_spread = kept
@@ -107,6 +119,7 @@ pub fn agreed_offset(all: &[Hypothesis], keep: &[usize]) -> Option<PairEvidence>
         yaw,
         shift_var: shift_spread.max(SHIFT_FLOOR_M * SHIFT_FLOOR_M) / n,
         yaw_var: turn_spread.max(TURN_FLOOR * TURN_FLOOR) / n,
+        pivot,
     })
 }
 
