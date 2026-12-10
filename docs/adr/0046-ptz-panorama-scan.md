@@ -320,6 +320,76 @@ The controller tests use `FakePtzCamera` with a fake clock and need neither the 
 - **Blur instead of solid fill for masking.** Blur can sometimes be reversed, and partial blur leaks silhouettes. Rejected; the fill is solid.
 - **Persisted move ledger.** Not worth the complexity. A restart already costs more time than the budget protects.
 
+## Implementation notes (2026-12-10)
+
+Built: the pure `camdeck-pano` crate and the `peeper-stitch` helper (sections 1, 4, 5 and 9). Not
+built yet: the scan controller, effects, viewer, privacy masking and the Build map hook, which come
+in the app lane.
+
+What exists:
+
+- `manifest`: `scan.json` v1 as serde types. The version is read first, so a future shape reports
+  `UnsupportedVersion`. Unknown fields are ignored. `FramePose` gained `confidence`.
+- `geom`: `Pose`, `FrameGeometry`, `frame_to_angles` / `angles_to_frame` (frame position in
+  `Ptz::point` coordinates), `Equirect` with `equirect_to_angles` / `angles_to_equirect` (a yaw
+  range such as `-170..190` wraps through 180), and `thumb_shift` (brute-force NCC, section 3c).
+- `protocol`: `Request` / `Reply` JSON lines with `"v":1`. Commands `stitch`, `locate`, `quit`;
+  replies `progress`, `result`, `located`. Failures carry a stable `FailReason`.
+- `stitch` (feature): FAST9 corners and BRIEF-256 on the registration picture, ratio-test and
+  cross-checked matching, `camdeck_geo::ransac` with `Homography::from_points`, focal from the
+  homography, a maximum spanning tree for initial rotations, Levenberg-Marquardt bundle
+  adjustment, wave correction, equirectangular rendering with gain compensation and feathering.
+- `peeper-stitch`: reads JSON lines on stdin, job timeout (60 s) and idle exit (30 s), both
+  settable for tests. It resolves every path inside the scan folder it is given (no absolute
+  paths, `..` or links out) and writes outputs through a temporary file and a rename.
+- `synth` (feature): `Panorama`, `render_view` (noise, vignette, gain) and `FakePtzCamera`
+  (open loop, speed error, jitter, end stops, presets, optional tap-to-point, command log, simulated
+  time).
+
+Deviations from the text above, and why:
+
+1. **No new dependencies.** `imageproc` and `nalgebra` are not used. FAST, BRIEF, blur, the
+   cylindrical warp, a 3x3 eigen solver and the small linear solver are written in the crate
+   (about 600 lines), and the bundle adjustment uses numerical derivatives and a dense solve over at
+   most 14 x 3 + 1 parameters. This keeps `cargo deny` and the build unchanged. `image` (already in
+   the lock) is the only picture crate; `camdeck-geo` supplies RANSAC and the homography.
+2. **Features are matched on a cylindrical warp** of the registration picture. A pan is then a
+   plain shift, so BRIEF descriptors stay similar between neighbours. Positions are mapped back to
+   flat coordinates before RANSAC, so the homography and the rest are unchanged.
+3. **Blending is feathering by distance to the frame edge**, with gain compensation, as the ADR
+   says; the output is a plain `Equirect` over the covered yaw and pitch only.
+4. **Focal length is bounded** to 0.75 to 1.33 times its first estimate in the bundle adjustment.
+   Residuals scale with focal length, so an unbounded fit can lower the error by shrinking it.
+5. **Refusing to guess.** A scan fails with `ChainBroken` when the matched frames fall into two or
+   more groups of two or more frames, or when the solved poses leave more than 1.5 times the inlier
+   threshold of RMS error or more than 5% of matches off by over twice the threshold. A frame that
+   matches nothing is listed as `unregistered` and the rest is stitched, as the ADR says.
+6. `locate` places the new picture from its best-supported single pair (the pair with most
+   inliers), not from a joint fit.
+7. The helper takes JSON lines on stdin instead of the command line sketched in section 4
+   (`stitch --scan <dir>`), as the ADR-0064 helper rules ask for a versioned JSON-lines protocol.
+8. Frames larger than 1024 px wide are registered at 1024 and rendered at full size, as planned.
+   The panorama is limited to 8192 x 4096; the preview to 4096 wide.
+
+Accuracy targets, checked by `tests/stitch_synth.rs` on a 60 degree, 640 x 360 synthetic camera
+with noise 2, vignette 0.15 and JPEG q90 frames, six frames at about 30 degrees apart:
+
+| Case | Target (worst frame) | Measured |
+|---|---|---|
+| Clean sweep, yaw against true step from frame 0 | 0.75 degrees | 0.34 degrees |
+| 25% speed error and 10% jitter (open loop) | 1.5 degrees | 1.23 degrees |
+| Pitch against the level horizon | 1.0 degrees | below the target |
+| `locate` of a new picture | 1.5 degrees | within the target |
+| Frames that do not overlap | typed `ChainBroken`, no output | as targeted |
+
+Packaging: `scripts/package.ps1` builds `peeper-stitch` on its own (so its image code never reaches
+`peeper.exe`), `scripts/installer.ps1` stages it next to `peeper.exe`, and `installer-smoke.ps1`
+checks it. The WiX file takes everything in the stage folder, so it needed no change.
+
+Left for the app lane: `Ptz::absolute_move` and `position`, `PtzPosition` use, the scan controller
+and effects, privacy masking, the viewer, the click-to-point correction loop, the process launch
+(job object, below-normal priority) and the Build map hook.
+
 ## Sources
 
 - `docs/research/3d-scan.md`

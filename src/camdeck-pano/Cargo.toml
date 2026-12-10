@@ -1,0 +1,44 @@
+[package]
+name = "camdeck-pano"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The stitcher and the peeper-stitch helper (ADR-0046). Off by default so the app, which only
+# needs the manifest, geometry and protocol types, never links the image-processing code.
+stitch = ["dep:camdeck-geo", "dep:fastrand", "dep:image"]
+# Synthetic panorama, view renderer and FakePtzCamera for tests (no real pictures).
+synth = ["dep:camdeck-core", "dep:fastrand", "dep:image"]
+
+[[bin]]
+name = "peeper-stitch"
+path = "src/bin/peeper-stitch.rs"
+required-features = ["stitch"]
+
+[[test]]
+name = "stitch_synth"
+required-features = ["stitch", "synth"]
+
+[[test]]
+name = "helper_protocol"
+required-features = ["stitch", "synth"]
+
+[dependencies]
+camdeck-core = { workspace = true, optional = true }
+camdeck-geo = { workspace = true, optional = true }
+fastrand = { workspace = true, optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
+tempfile.workspace = true
+
