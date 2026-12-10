@@ -6,7 +6,7 @@ use crate::clip::{ClipMsg, ClipOut};
 
 use super::effect::Effect;
 use super::msg::Msg;
-use super::shell::{Banner, BannerKind};
+use super::shell::{BannerKind, push_banner};
 use super::{AppState, autoplay_alarm, unrouted, update};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -376,10 +376,9 @@ fn clip_effects(state: &mut AppState, out: Vec<ClipOut>) -> Vec<Effect> {
             }
             ClipOut::Saved(_) => {}
             ClipOut::OpenFolder(dir) => fx.push(Effect::OpenFolder(dir)),
-            ClipOut::Failed(f) => state.banners.push(Banner {
-                kind: BannerKind::Error,
-                text: crate::i18n::clip_failed(f).to_owned(),
-            }),
+            ClipOut::Failed(f) => {
+                push_banner(state, BannerKind::Error, crate::i18n::clip_failed(f).to_owned());
+            }
         }
     }
     fx
