@@ -29,6 +29,7 @@ mod mask;
 mod moves;
 mod save;
 mod session;
+mod stitch;
 mod store;
 #[cfg(test)]
 mod stub;
@@ -93,14 +94,8 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
             not_before,
         } => capture(rt, seq, &device, not_before, n),
         ScanEffect::Save { seq, meta } => save_frame(rt, seq, meta, n),
-        ScanEffect::Stitch { seq } => {
-            reply(
-                &n,
-                seq,
-                ScanInput::StitchFailed("stitching is not available".into()),
-            );
-        }
-        ScanEffect::CancelStitch { .. } => {}
+        ScanEffect::Stitch { seq } => start_stitch(rt, seq, n),
+        ScanEffect::CancelStitch { seq } => session::cancel_stitch(seq),
         ScanEffect::WakeAt { seq, at } => {
             rt.handle.spawn(async move {
                 tokio::time::sleep_until(at.into()).await;
@@ -152,6 +147,37 @@ fn save_frame(rt: &Runtime, seq: u64, meta: FrameMeta, n: Notifier) {
 
 fn load_detector() -> Result<Box<dyn MaskDetector>, PrivacyError> {
     Ok(Box::new(ModelDetector::load()?))
+}
+
+/// Stitches the saved frames in the helper; a stop aborts the task, which kills the helper.
+fn start_stitch(rt: &Runtime, seq: u64, n: Notifier) {
+    let dir = session::work(seq)
+        .and_then(|w| {
+            session::lock(&w)
+                .folder
+                .as_ref()
+                .map(|f| f.dir().to_owned())
+        })
+        .ok_or(stitch::StitchError::Result);
+    let (dir, exe) = match dir.and_then(|d| Ok((d, stitch::helper_path()?))) {
+        Ok(found) => found,
+        Err(e) => return reply(&n, seq, ScanInput::StitchFailed(e.to_string())),
+    };
+    let data_dir = rt.data_dir().root().to_owned();
+    let task = rt.handle.spawn(async move {
+        let progress = |done, total| reply(&n, seq, ScanInput::StitchProgress { done, total });
+        let input = match stitch::stitch(&exe, &data_dir, &dir, progress).await {
+            Ok(result) => ScanInput::StitchDone(result),
+            Err(e) => {
+                tracing::warn!(error = %e, "scan stitch failed");
+                ScanInput::StitchFailed(e.to_string())
+            }
+        };
+        reply(&n, seq, input);
+    });
+    if !session::set_stitch(seq, task.abort_handle()) {
+        task.abort();
+    }
 }
 
 /// Writes the final manifest once any running save is done.

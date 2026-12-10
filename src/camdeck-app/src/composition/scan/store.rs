@@ -92,7 +92,6 @@ impl ScanFolder {
     }
 
     /// The folder path.
-    #[cfg(test)]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
