@@ -170,7 +170,7 @@ fn another_move_of_the_camera_takes_it_over() {
         zoom: 0.0,
     };
     let fx = crate::state::update(&mut st, Msg::Ptz(dev(0), PtzCmd::Move(v)));
-    assert_eq!(cancels(&fx), [Ending::HandOver]);
+    assert_eq!(cancels(&fx), [Ending::TakeOver]);
     let cancel_at = fx
         .iter()
         .position(|e| matches!(e, Effect::PanMeasure(_)))
@@ -197,6 +197,34 @@ fn removing_the_camera_ends_its_measurement() {
     let mut st = built();
     started(&mut st);
     let fx = crate::state::update(&mut st, Msg::RemoveCamera(dev(0)));
-    assert_eq!(cancels(&fx), [Ending::HandOver]);
+    assert_eq!(cancels(&fx), [Ending::Removed]);
     assert!(st.pan_measure.running.is_none());
+}
+
+/// ADR-0074 accepts it: a recording that starts mid-measure shows the sweep, and the measure goes
+/// on. Only a recording already running keeps a measure from starting.
+#[test]
+fn a_recording_that_starts_mid_measure_lets_it_finish() {
+    let mut st = built();
+    let seq = started(&mut st);
+    let fx = crate::state::update(
+        &mut st,
+        Msg::Recording(
+            dev(0),
+            crate::state::RecordEvent::Started(std::time::Instant::now()),
+        ),
+    );
+    assert!(cancels(&fx).is_empty(), "{fx:?}");
+    assert!(st.pan_measure.is_measuring(&dev(0)));
+    send(
+        &mut st,
+        MeasureMsg::Done {
+            seq,
+            result: Ok(range()),
+        },
+    );
+    assert!(matches!(
+        st.pan_measure.last,
+        Some(Outcome::Measured { .. })
+    ));
 }

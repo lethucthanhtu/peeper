@@ -65,18 +65,19 @@ pub(in crate::state) fn on_quit(state: &mut AppState) -> Vec<Effect> {
     cancel(state, Ending::Quit)
 }
 
-/// Camera `id` left the list: its measurement ends without another command.
+/// Camera `id` left the list: its measurement ends, and the camera is stopped and brought back
+/// as far as it still answers.
 pub(in crate::state) fn on_removed(state: &mut AppState, id: &DeviceId) -> Vec<Effect> {
     if !state.pan_measure.is_measuring(id) {
         return Vec::new();
     }
-    cancel(state, Ending::HandOver)
+    cancel(state, Ending::Removed)
 }
 
 /// Runs every effect of one message past the measurement's takeover check. A PTZ command for
 /// the measured camera from anyone else (the panel, a gamepad, MCP, a preset schedule, an
-/// alarm), or a panorama scan of it, ends the measurement first and leaves the camera to them.
-/// A preset rename, save or delete does not move it and lets the measurement go on.
+/// alarm), or a panorama scan of it, ends the measurement first: the camera is stopped, then
+/// left to them. A preset rename, save or delete does not move it and lets the measurement go on.
 pub(in crate::state) fn take_over(state: &mut AppState, fx: Vec<Effect>) -> Vec<Effect> {
     let Some(measured) = state.pan_measure.running.as_ref().map(|r| r.device.clone()) else {
         return fx;
@@ -89,7 +90,7 @@ pub(in crate::state) fn take_over(state: &mut AppState, fx: Vec<Effect>) -> Vec<
             _ => false,
         };
         if moves {
-            out.extend(cancel(state, Ending::HandOver));
+            out.extend(cancel(state, Ending::TakeOver));
         }
         out.push(effect);
     }

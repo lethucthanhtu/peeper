@@ -45,8 +45,11 @@ pub enum MeasureMsg {
 pub enum Ending {
     /// Stop and bring the camera back (the Cancel button).
     Return,
-    /// Someone else moves the camera now: leave it to them, send nothing more.
-    HandOver,
+    /// Someone else moves the camera now: stop it, then leave it to them. Their command goes out
+    /// only after the stop.
+    TakeOver,
+    /// The camera left the app: stop it and bring it back, as far as it still answers.
+    Removed,
     /// The app is closing: stop and recall the home preset within a short budget.
     Quit,
 }
