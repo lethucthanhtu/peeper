@@ -35,7 +35,8 @@ real range is to turn the camera and watch where it stops.
    - **Someone else moves the camera.** Any other PTZ command for that camera, or a panorama scan
      of it, takes over: Peeper stops the camera, waits up to one second for the stop, and only
      then sends the new command. It does not bring the camera back first, because the way back
-     would fight the new owner's move.
+     would fight the new owner's move. The panel then says the camera was stopped because
+     someone took control, and that it was not sent back.
    - **Quitting Peeper** stops the camera and recalls the home preset, within two seconds. Without
      a home preset it only stops the camera, where it is. The way back to the start pan can take
      up to a minute, and quitting must not hang that long.

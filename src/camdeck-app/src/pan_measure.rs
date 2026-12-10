@@ -70,13 +70,16 @@ pub enum Phase {
     Returning,
 }
 
-/// Why a measurement gave no range. The camera was stopped and sent home either way.
+/// Why a measurement gave no range. The camera was stopped and sent home, except after
+/// [`Failure::TakenOver`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     /// One direction took longer than [`DIRECTION_TIMEOUT`].
     Timeout,
-    /// The owner cancelled, or the app is closing.
+    /// The owner cancelled, the camera was removed, or the app is closing.
     Cancelled,
+    /// Someone moved the camera themselves: it was only stopped, and not sent back.
+    TakenOver,
     /// The camera refused a move or a read.
     Camera(String),
     /// No position and no picture to tell where the camera is.

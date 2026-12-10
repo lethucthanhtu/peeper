@@ -181,6 +181,14 @@ fn another_move_of_the_camera_takes_it_over() {
         .expect("the move");
     assert!(cancel_at < move_at, "the runner stops before the new move");
     assert!(st.pan_measure.running.is_none());
+    assert_eq!(
+        st.pan_measure.last,
+        Some(Outcome::Failed {
+            device: dev(0),
+            failure: Failure::TakenOver,
+        }),
+        "the panel says the camera was stopped, not sent back"
+    );
 }
 
 #[test]

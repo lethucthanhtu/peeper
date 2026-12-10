@@ -179,9 +179,13 @@ fn cancel(state: &mut AppState, ending: Ending) -> Vec<Effect> {
     let Some(run) = state.pan_measure.running.take() else {
         return Vec::new();
     };
+    let failure = match ending {
+        Ending::TakeOver => crate::pan_measure::Failure::TakenOver,
+        _ => crate::pan_measure::Failure::Cancelled,
+    };
     state.pan_measure.last = Some(Outcome::Failed {
         device: run.device,
-        failure: crate::pan_measure::Failure::Cancelled,
+        failure,
     });
     vec![Effect::PanMeasure(MeasureEffect::Cancel {
         seq: run.seq,

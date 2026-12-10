@@ -163,7 +163,8 @@ pub fn refused_in(lang: Lang, why: Refusal) -> &'static str {
     }
 }
 
-/// Why a measurement of `name` gave no range. The camera was stopped and sent back either way.
+/// Why a measurement of `name` gave no range. The camera was stopped and sent back, except
+/// after someone took control of it: then it was only stopped.
 pub fn failed(name: &str, why: &Failure) -> String {
     failed_in(current(), name, why)
 }
@@ -171,6 +172,18 @@ pub fn failed(name: &str, why: &Failure) -> String {
 /// Same as [`failed`], in a chosen language.
 pub fn failed_in(lang: Lang, name: &str, why: &Failure) -> String {
     let reason = match (lang, why) {
+        (Lang::En, Failure::TakenOver) => {
+            return format!(
+                "{name} was not measured: it stopped because you took control. \
+                 The camera was not sent back."
+            );
+        }
+        (Lang::Vi, Failure::TakenOver) => {
+            return format!(
+                "Chưa đo được {name}: đã dừng vì bạn điều khiển camera. \
+                 Camera không được đưa về."
+            );
+        }
         (Lang::En, Failure::Timeout) => "it took too long to reach an end",
         (Lang::En, Failure::Cancelled) => "it was cancelled",
         (Lang::En, Failure::Camera(_)) => "the camera did not answer",
@@ -254,5 +267,19 @@ mod tests {
             "Gate was not measured: it took too long to reach an end. It was sent back."
         );
         assert!(failed_in(Lang::Vi, "Gate", &Failure::Cancelled).contains("đưa về"));
+    }
+
+    #[test]
+    fn a_takeover_says_the_camera_was_not_sent_back() {
+        assert_eq!(
+            failed_in(Lang::En, "Gate", &Failure::TakenOver),
+            "Gate was not measured: it stopped because you took control. \
+             The camera was not sent back."
+        );
+        let en = failed_in(Lang::En, "Gate", &Failure::TakenOver);
+        assert!(!en.contains("It was sent back"), "{en}");
+        let vi = failed_in(Lang::Vi, "Gate", &Failure::TakenOver);
+        assert!(vi.contains("không được đưa về"), "{vi}");
+        assert!(!vi.contains("đã được đưa về"), "{vi}");
     }
 }
