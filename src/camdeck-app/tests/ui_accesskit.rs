@@ -39,6 +39,8 @@ mod add_camera;
 mod common;
 #[path = "ui_accesskit/fullscreen.rs"]
 mod fullscreen;
+#[path = "ui_accesskit/map.rs"]
+mod map;
 #[path = "ui_accesskit/toast.rs"]
 mod toast;
 #[path = "ui_accesskit/update_dialog.rs"]
@@ -6581,7 +6583,7 @@ fn map2d_reachable_from_settings_and_sidebar_with_keyboard_moves_f2_rename_and_o
         "clicking Open 2D map in Settings > Areas must open the map"
     );
 
-    // 2. Main window: sidebar areas section has "Area map" button that opens the 2D sketch map.
+    // 2. Main window: sidebar areas section has "Map" button that opens the 2D sketch map.
     let mut state = state_for_areas(&env.data_dir);
     state.settings.areas = vec![
         Area {
@@ -6601,14 +6603,14 @@ fn map2d_reachable_from_settings_and_sidebar_with_keyboard_moves_f2_rename_and_o
     harness.run();
 
     harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
         .click();
     harness.run();
     apply_msgs(&mut harness);
     harness.run();
     assert!(
         harness.state().state.map_open,
-        "clicking Area map in the sidebar areas section must open the 2D map"
+        "clicking Map in the sidebar areas section must open the 2D map"
     );
 
     // Areas and cameras expose accessible names on the 2D sketch map.
@@ -7114,9 +7116,9 @@ fn map2d_a11y_live_region_escape_focus_and_roles() {
     let mut harness = whole_window(&env, state);
     harness.run();
 
-    // Open map via sidebar "Area map" button.
+    // Open map via sidebar "Map" button.
     harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
         .click();
     harness.run();
     apply_msgs(&mut harness);
@@ -7229,7 +7231,7 @@ fn map2d_a11y_live_region_escape_focus_and_roles() {
     harness.run();
     assert!(harness.state().state.map_open);
 
-    // 5. Escape when idle closes the map and returns focus to sidebar "Area map" button.
+    // 5. Escape when idle closes the map and returns focus to sidebar "Map" button.
     harness.key_press(EguiKey::Escape);
     harness.run();
     apply_msgs(&mut harness);
@@ -7237,9 +7239,9 @@ fn map2d_a11y_live_region_escape_focus_and_roles() {
     assert!(!harness.state().state.map_open);
     assert!(
         harness
-            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
             .is_focused(),
-        "Escape closing the map must return keyboard focus to sidebar Area map button"
+        "Escape closing the map must return keyboard focus to sidebar Map button"
     );
 }
 
@@ -7304,7 +7306,7 @@ fn map2d_escape_with_collapsed_sidebar_focuses_toggle_and_does_not_steal_on_reop
 
     // Open the map from the sidebar, then collapse the sidebar while the map is open.
     harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
         .click();
     harness.run();
     apply_msgs(&mut harness);
@@ -7341,15 +7343,15 @@ fn map2d_escape_with_collapsed_sidebar_focuses_toggle_and_does_not_steal_on_reop
         "closing map with collapsed sidebar must land focus on the visible sidebar toggle"
     );
 
-    // Reopen the sidebar: focus must stay on the toggle button and never be stolen by "Area map".
+    // Reopen the sidebar: focus must stay on the toggle button and never be stolen by "Map".
     harness.key_press(EguiKey::Space);
     harness.run();
     assert!(harness.state().ui.sidebar_open);
     assert!(
         !harness
-            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
             .is_focused(),
-        "reopening the sidebar must not steal focus onto Area map"
+        "reopening the sidebar must not steal focus onto Map"
     );
     assert!(
         harness
@@ -7375,9 +7377,9 @@ fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
     let mut harness = whole_window(&env, state);
     harness.run();
 
-    // 1. Sidebar open: clicking "Back to grid" returns focus to sidebar "Area map" button.
+    // 1. Sidebar open: clicking "Back to grid" returns focus to sidebar "Map" button.
     harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
         .click();
     harness.run();
     apply_msgs(&mut harness);
@@ -7393,15 +7395,15 @@ fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
     assert!(!harness.state().state.map_open);
     assert!(
         harness
-            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
             .is_focused(),
-        "Back to grid with visible sidebar must return focus to sidebar Area map button"
+        "Back to grid with visible sidebar must return focus to sidebar Map button"
     );
 
     // 2. Sidebar collapsed: clicking "Back to grid" returns focus to the visible sidebar toggle
     //    and leaves no stale `focus_area_map` request.
     harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+        .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
         .click();
     harness.run();
     apply_msgs(&mut harness);
@@ -7431,82 +7433,6 @@ fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
 }
 
 #[test]
-fn map2d_sidebar_button_visible_with_zero_areas_and_opens_empty_state() {
-    let _restore = setup_english_dark();
-    let env = Env::new();
-
-    // 1. With cameras and zero areas: sidebar Area map button is visible, opens empty state with
-    //    explanation, Create area CTA, and ADR-0060 suggestions (never applied silently).
-    let state = state_for_areas(&env.data_dir);
-    assert!(state.areas().is_empty());
-    let mut harness = whole_window(&env, state);
-    harness.run();
-
-    let map_btn = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap));
-    assert_eq!(map_btn.accesskit_node().toggled(), Some(Toggled::False));
-    map_btn.click();
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert!(harness.state().state.map_open);
-    assert!(
-        harness.state().state.areas().is_empty(),
-        "opening the map must never apply area suggestions silently"
-    );
-
-    // Empty state explains areas and shows both Create area and ADR-0060 suggestion buttons.
-    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle));
-    let _ = harness.get_by_role_and_label(Role::Button, "Accept suggestion: Garden");
-    let _ = harness.get_by_role_and_label(Role::Button, "Ignore suggestion: Garden");
-
-    // Closing the map while zero areas exist still returns focus to the visible sidebar Area map.
-    harness.key_press(EguiKey::Escape);
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert!(!harness.state().state.map_open);
-    assert!(
-        harness
-            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
-            .is_focused(),
-        "Escape from zero-area map must return focus to sidebar Area map button"
-    );
-
-    // Reopen and click Create area from the empty state card: opens & focuses the inline input,
-    // creating an area immediately leaves the empty state and renders the 2D canvas.
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
-        .click();
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::MapEmptyCreateArea))
-        .click();
-    harness.run();
-    let input = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel));
-    assert!(
-        input.is_focused(),
-        "Create area button must focus the new-area input"
-    );
-    input.type_text("Backyard");
-    harness.run();
-    harness.key_press(EguiKey::Enter);
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert_eq!(harness.state().state.areas().len(), 1);
-    assert_eq!(harness.state().state.areas()[0].name, "Backyard");
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle))
-            .is_none(),
-        "creating the first area must leave the empty state"
-    );
-    let _ = harness.get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Backyard", 0));
-}
-
-#[test]
 fn map2d_empty_state_with_zero_cameras_renders_in_dark_and_light_modes() {
     let _restore = setup_english_dark();
     let env = Env::new();
@@ -7522,9 +7448,9 @@ fn map2d_empty_state_with_zero_cameras_renders_in_dark_and_light_modes() {
         let mut harness = whole_window(&env, state);
         harness.run();
 
-        // Sidebar Area map button is visible even with zero cameras and zero areas.
+        // Sidebar Map button is visible even with zero cameras and zero areas.
         harness
-            .get_by_role_and_label(Role::Button, i18n::t(Key::SidebarAreaMap))
+            .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
             .click();
         harness.run();
         apply_msgs(&mut harness);

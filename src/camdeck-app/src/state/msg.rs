@@ -489,11 +489,11 @@ pub enum Msg {
         name: String,
         cameras: Vec<DeviceId>,
     },
-    /// Opens the 2D area sketch map in the central pane (ADR-0060 addendum).
+    /// Opens the Map screen in the central pane (ADR-0060 addendum, ADR-0070).
     OpenMap,
-    /// Closes the 2D area sketch map and returns to the camera grid.
+    /// Closes the Map screen and returns to the camera grid.
     CloseMap,
-    /// Toggles the 2D area sketch map view.
+    /// Toggles the Map screen.
     ToggleMap,
     /// Moves an area's 2D sketch map region and shifts its member cameras' saved markers in lockstep.
     MoveArea {
@@ -513,7 +513,7 @@ pub enum Msg {
     },
     /// Clears custom 2D map positions so all areas and cameras return to deterministic auto-layout.
     ResetMapLayout,
-    /// Opens a camera from the 2D sketch map: closes the map, places the camera if unplaced,
+    /// Opens a camera from the Map screen: closes the map, places the camera if unplaced,
     /// switches to its page, and focuses it in fullscreen view.
     OpenCameraFromMap(DeviceId),
     /// The spatial site map (ADR-0064).

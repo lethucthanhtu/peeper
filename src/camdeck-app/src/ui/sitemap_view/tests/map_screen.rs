@@ -1,0 +1,224 @@
+//! The one Map screen (ADR-0070): the sketch with "Build map from cameras" before a build, the
+//! built map with the areas as zones after it, and area suggestions the owner accepts or
+//! ignores. Synthetic cameras only.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use eframe::egui;
+use egui::accesskit::Role;
+use egui_kittest::kittest::Queryable;
+
+use camdeck_core::caps::Capabilities;
+use camdeck_core::frame::{DecodedFrame, TileSize};
+use camdeck_core::ids::DeviceId;
+use camdeck_media::path::TileView;
+use camdeck_sitemap::build::Answer;
+
+use super::{dev, effects, key, solved, state_with};
+use crate::i18n;
+use crate::sitemap::SitemapMsg;
+use crate::state::{AppState, Msg};
+use crate::ui::TileSource;
+use crate::ui::grid::GridMemory;
+use crate::ui::map::sketch::Map2dState;
+use crate::ui::sitemap_view::ViewState;
+use crate::ui::theme;
+
+/// No live video in these tests.
+struct NoTiles;
+
+impl TileSource for NoTiles {
+    fn view(&self, _id: &DeviceId) -> Option<TileView> {
+        None
+    }
+    fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+        None
+    }
+    fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+    fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+    fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+        None
+    }
+}
+
+struct Rig {
+    harness: egui_kittest::Harness<'static>,
+    msgs: Rc<RefCell<Vec<Msg>>>,
+}
+
+impl Rig {
+    fn sent(&self) -> Vec<String> {
+        self.msgs
+            .borrow()
+            .iter()
+            .map(|m| format!("{m:?}"))
+            .collect()
+    }
+}
+
+/// The Map screen exactly as the app draws it.
+fn rig(state: AppState) -> Rig {
+    let msgs = Rc::new(RefCell::new(Vec::new()));
+    let out = Rc::clone(&msgs);
+    let mut sketch = Map2dState::default();
+    let mut site = ViewState::default();
+    let mut grid = GridMemory::default();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 820.0))
+        .with_context_setup(|ctx| {
+            i18n::install_fonts(ctx);
+            theme::install(ctx);
+        })
+        .build_ui(move |ui| {
+            let sent =
+                crate::ui::map::show(ui, &state, &NoTiles, &mut sketch, &mut site, &mut grid);
+            out.borrow_mut().extend(sent);
+        });
+    harness.run();
+    Rig { harness, msgs }
+}
+
+/// A built map of three cameras at `at` (Gate, Yard, Shed), every pose known.
+fn built_at(at: [[f32; 2]; 3]) -> AppState {
+    let mut state = state_with(3);
+    let mut site = solved(&mut state, 3);
+    for (i, xy) in at.iter().enumerate() {
+        for (_, pose) in site.cameras.iter_mut().filter(|(v, _)| v.camera == key(i)) {
+            pose.xy.value = *xy;
+            pose.xy.source = camdeck_geo::Source::OwnerSet;
+        }
+    }
+    effects(&mut state, SitemapMsg::Solved(Box::new(site)));
+    effects(&mut state, SitemapMsg::Answer(Answer::Skip));
+    state
+}
+
+fn make_area(state: &mut AppState, name: &str, cams: &[usize]) {
+    crate::state::update(
+        state,
+        Msg::AcceptAreaSuggestion {
+            name: name.into(),
+            cameras: cams.iter().map(|&n| dev(n)).collect(),
+        },
+    );
+}
+
+#[test]
+fn before_a_build_the_sketch_shows_with_the_build_button() {
+    let mut rig = rig(state_with(2));
+    // The area sketch is the screen: its New area button is there.
+    rig.harness
+        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapNewArea));
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Build map from cameras")
+        .click();
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(
+        sent.iter().any(|m| m.contains("Sitemap(StartBuild)")),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn after_a_build_each_area_is_a_named_zone_that_opens_its_editor() {
+    let far = 40.0;
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [far, far]]);
+    make_area(&mut state, "Yard", &[0, 1]);
+    let mut rig = rig(state);
+    assert!(
+        rig.harness
+            .query_by_label("Build map from cameras")
+            .is_none(),
+        "the build button is gone once the map is built"
+    );
+    // The cameras sit on top of their zone and take a pointer click at its centre, so pick the
+    // zone the way a screen reader does.
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Yard", 2))
+        .click_accesskit();
+    rig.harness.run();
+    rig.harness.get_by_label(&i18n::areas_rename_a11y("Yard"));
+}
+
+#[test]
+fn close_cameras_are_suggested_and_accept_sends_the_area() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::areas_accept_a11y("Near Gate"))
+        .click();
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("AcceptAreaSuggestion") && m.contains("Near Gate")),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn ignoring_a_suggestion_hides_it_and_sends_nothing() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::areas_ignore_a11y("Near Gate"))
+        .click();
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .query_by_label(&i18n::areas_accept_a11y("Near Gate"))
+            .is_none()
+    );
+    let sent = rig.sent();
+    assert!(
+        !sent.iter().any(|m| m.contains("AcceptAreaSuggestion")),
+        "{sent:?}"
+    );
+}
+
+/// Picks the "Yard" zone (cameras 0 and 1) the way a screen reader does.
+fn picked_yard() -> Rig {
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
+    make_area(&mut state, "Yard", &[0, 1]);
+    let mut rig = rig(state);
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Yard", 2))
+        .click_accesskit();
+    rig.harness.run();
+    rig
+}
+
+#[test]
+fn escape_closes_the_zone_bar_before_the_map() {
+    let mut rig = picked_yard();
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .query_by_label(&i18n::areas_rename_a11y("Yard"))
+            .is_none(),
+        "the zone bar closed"
+    );
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn renaming_a_zone_sends_the_new_name() {
+    let mut rig = picked_yard();
+    let label = i18n::areas_rename_a11y("Yard");
+    let field = rig.harness.get_by_label(&label);
+    field.focus();
+    field.type_text(" north");
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::Save))
+        .click();
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("RenameArea") && m.contains("Yard north")),
+        "{sent:?}"
+    );
+}

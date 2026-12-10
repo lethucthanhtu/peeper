@@ -45,11 +45,7 @@ impl StillCache {
     /// The Peeper camera `cam` is, if any.
     fn device_of(&mut self, state: &AppState, cam: &CameraKey) -> Option<DeviceId> {
         if self.device.as_ref().map(|(k, _)| k) != Some(cam) {
-            let id = state
-                .canonical_cameras()
-                .into_iter()
-                .find(|id| crate::sitemap::key_of(state, id) == *cam);
-            self.device = Some((cam.clone(), id));
+            self.device = Some((cam.clone(), crate::sitemap::device_of(state, cam)));
         }
         self.device.as_ref().and_then(|(_, id)| id.clone())
     }

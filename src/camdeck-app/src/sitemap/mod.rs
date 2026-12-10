@@ -28,6 +28,7 @@ mod heading;
 mod layout;
 mod pairs;
 mod update;
+pub mod zones;
 
 #[cfg(test)]
 mod tests;
@@ -38,24 +39,12 @@ pub use edit::{clean_edit, distance_edit};
 pub use grid::{reach_m, regrid};
 pub use layout::{build_all, build_site};
 pub use pairs::{MIN_INLIER_SHARE, inlier_share};
-pub(crate) use update::key_of;
+pub(crate) use update::{device_of, key_of};
 pub use update::{observe, observe_at, update};
-
-/// Which map the map panel shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    /// The detection areas (the existing 2D map).
-    #[default]
-    Areas,
-    /// The site map: cameras, blind spots and live stories on the ground plane.
-    SiteMap,
-}
 
 /// Everything the site map keeps in the app state.
 #[derive(Clone, Debug, Default)]
 pub struct SitemapState {
-    /// The tab the map panel shows.
-    pub mode: Mode,
     /// The Build-map state machine.
     pub build: Build,
     /// The map, once built or loaded.
@@ -81,9 +70,7 @@ pub enum SitemapMsg {
     /// `site.json` exists but could not be opened (broken, or unreadable right now). The file is
     /// kept as it is: the map is locked read-only so a build or an edit cannot overwrite it.
     Unreadable,
-    /// The owner switched between the Areas and Site map tabs.
-    SetMode(Mode),
-    /// The owner pressed "Build map".
+    /// The owner pressed "Build map from cameras" (or "Build again").
     StartBuild,
     /// The owner pressed Cancel.
     CancelBuild,

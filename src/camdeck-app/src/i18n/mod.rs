@@ -1272,6 +1272,7 @@ define_keys! {
     AreasSuggestReasonName,
     AreasSuggestReasonNetwork,
     AreasSuggestReasonAccount,
+    AreasSuggestReasonNearby,
     AreasOpenMap,
     AreasOpenMapHint,
     MapTitle,
@@ -1303,7 +1304,7 @@ define_keys! {
     MapStatusMovedArea,
     MapStatusResizedArea,
     MapStatusRenamedArea,
-    SidebarAreaMap,
+    MapSuggestNear,
     SyncAccount,
     SyncAccountHint,
     SyncLocalMode,
@@ -1562,9 +1563,8 @@ define_keys! {
     SettingsReduceMotionHint,
     // --- lane mapp0b ---
     SettingsStoryTrackingHint,
-    SmTitle,
-    SmTabsA11y,
-    SmEmptyTitle,
+    MapZonesUnplaced,
+    MapCameraArea,
     SmEmptyBody,
     SmEmptyHint,
     SmNoCameras,
@@ -1756,6 +1756,7 @@ pub fn areas_suggestion_reason(reason: camdeck_config::areas::SuggestionReason) 
         SuggestionReason::CameraName => Key::AreasSuggestReasonName,
         SuggestionReason::LocalNetwork => Key::AreasSuggestReasonNetwork,
         SuggestionReason::SharedAccount => Key::AreasSuggestReasonAccount,
+        SuggestionReason::NearOnMap => Key::AreasSuggestReasonNearby,
     })
 }
 
@@ -3735,7 +3736,6 @@ pub fn tray_status(total: usize, live: usize) -> String {
         ),
     }
 }
-// lane 1: motion (helpers)
 
 #[cfg(test)]
 mod plain_words_tests;

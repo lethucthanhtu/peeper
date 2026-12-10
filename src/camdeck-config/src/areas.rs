@@ -113,8 +113,7 @@ impl MapRect {
             && self.bottom() > other.y
     }
 
-    /// Moves the rectangle by `(dx, dy)` inside canvas bounds, returning the new rectangle and
-    /// the actual delta applied (so member cameras shift in lockstep).
+    /// Moves the rectangle by `(dx, dy)` inside canvas bounds; returns it and the delta applied.
     #[must_use]
     pub fn translate(self, dx: f32, dy: f32) -> (Self, f32, f32) {
         let base = self.sanitize().unwrap_or(MapRect {
@@ -175,8 +174,7 @@ pub struct Area {
     pub name: String,
     #[serde(default)]
     pub cameras: Vec<DeviceId>,
-    /// Saved 2D sketch map rectangle (v2 schema, ADR-0060 addendum). `None` uses deterministic
-    /// auto-layout until the user drags or resizes the area.
+    /// Saved sketch rectangle (v2 schema, ADR-0060 addendum); `None` auto-lays out until moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_rect: Option<MapRect>,
 }
@@ -669,6 +667,8 @@ pub enum SuggestionReason {
     LocalNetwork,
     /// Two or more unassigned cameras belong to the same cloud bridge / account.
     SharedAccount,
+    /// Two or more unassigned cameras sit close together on the built site map (never saved).
+    NearOnMap,
 }
 
 /// One camera input to [`suggest_areas`]: canonical device id and display name.

@@ -19,6 +19,14 @@ pub(crate) fn key_of(state: &AppState, id: &camdeck_core::ids::DeviceId) -> Came
     CameraKey(state.area_group(id).0.as_str().to_owned())
 }
 
+/// The camera whose map key is `key`: the inverse of [`key_of`].
+pub(crate) fn device_of(state: &AppState, key: &CameraKey) -> Option<camdeck_core::ids::DeviceId> {
+    state
+        .canonical_cameras()
+        .into_iter()
+        .find(|id| key_of(state, id) == *key)
+}
+
 fn wrap(effects: impl IntoIterator<Item = SitemapEffect>) -> Vec<Effect> {
     effects.into_iter().map(Effect::Sitemap).collect()
 }
@@ -39,10 +47,6 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
         }
         SitemapMsg::Unreadable => {
             state.sitemap.read_only = true;
-            Vec::new()
-        }
-        SitemapMsg::SetMode(mode) => {
-            state.sitemap.mode = mode;
             Vec::new()
         }
         SitemapMsg::StartBuild => start(state),

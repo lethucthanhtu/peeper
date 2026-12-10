@@ -1366,11 +1366,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasSuggestReasonName => "From camera names",
         Key::AreasSuggestReasonNetwork => "Same local network",
         Key::AreasSuggestReasonAccount => "Same account",
-        Key::AreasOpenMap => "Open 2D map",
-        Key::AreasOpenMapHint => {
-            "Arrange areas and cameras on a 2D sketch map. Click a camera to open it."
-        }
-        Key::MapTitle => "Area map",
+        Key::AreasSuggestReasonNearby => "Close together on the map",
+        Key::AreasOpenMap => "Open map",
+        Key::AreasOpenMapHint => "Arrange areas and cameras on the map. Click a camera to open it.",
+        Key::MapTitle => "Map",
         Key::MapSummary => "{areas} · {cameras}",
         Key::MapAreaCountOne => "1 area",
         Key::MapAreaCountMany => "{n} areas",
@@ -1380,10 +1379,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapAutoArrangeTip => "Reset saved positions to the automatic layout",
         Key::MapNewArea => "New area",
         Key::MapUnassignedBand => "Unassigned",
-        Key::MapEmptyCameras => "Add cameras to place them on the 2D sketch map.",
+        Key::MapEmptyCameras => "Add cameras to place them on the area sketch.",
         Key::MapEmptyAreasTitle => "No areas yet",
         Key::MapEmptyAreasDesc => {
-            "Areas group cameras by place — like Garden or Front door — so you can arrange them on this 2D sketch map and open any camera in one click."
+            "Areas group cameras by place — like Garden or Front door — so you can arrange them on this area sketch and open any camera in one click."
         }
         Key::MapEmptyAreasSuggestHint => {
             "Create an area below or accept a suggested area above. Nothing is applied until you choose."
@@ -1403,7 +1402,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapStatusMovedArea => "Moved area {area}",
         Key::MapStatusResizedArea => "Resized area {area}",
         Key::MapStatusRenamedArea => "Renamed area to {area}",
-        Key::SidebarAreaMap => "Area map",
+        Key::MapSuggestNear => "Near {camera}",
         Key::SyncAccount => "Peeper account",
         Key::SyncAccountHint => {
             "Optional. Sign in with Google to connect this PC to your Peeper account."
@@ -1776,17 +1775,16 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStoryTrackingHint => {
             "Follows people across cameras. Tracks stay in memory only and are wiped after 10 minutes."
         }
-        Key::SmTitle => "Site map",
-        Key::SmTabsA11y => "Map view",
-        Key::SmEmptyTitle => "No site map yet.",
+        Key::MapZonesUnplaced => "Not on the map yet: {names}",
+        Key::MapCameraArea => "Area",
         Key::SmEmptyBody => {
-            "Peeper can draw one from your cameras. Nothing moves and nothing leaves this PC."
+            "Peeper can draw the real layout from your cameras. Nothing moves and nothing leaves this PC."
         }
         Key::SmEmptyHint => "Works best after a few people have walked between cameras.",
         Key::SmNoCameras => "Add at least one camera to build a map.",
-        Key::SmBuild => "Build map",
+        Key::SmBuild => "Build map from cameras",
         Key::SmRebuild => "Build again",
-        Key::SmBuildingTitle => "Building site map",
+        Key::SmBuildingTitle => "Building the map",
         Key::SmCapturing => "Taking pictures from your cameras...",
         Key::SmFinding => "Finding the ground... {done} of {n} done",
         Key::SmPlacing => "Placing the cameras and drawing the map...",
@@ -1800,7 +1798,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmHeightLine => "Height: {range}",
         Key::SmHeadingLine => "Heading: {range}",
         Key::SmScaleLine => "Scale: {word}",
-        Key::SmCanvasA11y => "Site map. Cameras: {cams}. Blind spots: {spots}.",
+        Key::SmCanvasA11y => "Map. Cameras: {cams}. Blind spots: {spots}.",
         Key::SmCameraLabel => "Camera {camera}",
         Key::SmBlindSpot => "Blind spot \"{name}\"",
         Key::SmBlindSpotN => "Blind spot {n}",
@@ -1846,7 +1844,7 @@ pub fn lookup(key: Key) -> &'static str {
             "{n} not linked to the others yet, so placed in a row. Place it by walking from one camera to the next, or set a distance."
         }
         Key::SmUnreadable => {
-            "The saved site map could not be read, so it is left as it is and no new map is built."
+            "The saved map could not be read, so it is left as it is and no new map is built."
         }
         Key::SmStoriesTitle => "Live stories",
         Key::SmResultPlaced => "Placed {n} of {total} cameras.",

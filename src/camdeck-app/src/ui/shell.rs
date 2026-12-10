@@ -31,7 +31,7 @@ pub struct ListState {
     /// Set by Ctrl+K: the search box takes the focus on the next frame.
     pub focus_search: bool,
     /// Set when the 2D area map closes while the sidebar list is visible: returns focus to the
-    /// sidebar "Area map" button.
+    /// sidebar "Map" button.
     pub focus_area_map: bool,
     /// The sections folded shut, keyed by `area.id` when areas exist (ADR-0060) or by lower-case
     /// group name when falling back to legacy camera groups. Kept for the session only.
@@ -717,10 +717,10 @@ pub fn list(
     msgs
 }
 
-/// Compact button at the top of the sidebar list that opens/toggles the 2D sketch map
-/// (ADR-0060 addendum). Always visible so users can reach the map even before creating areas.
+/// Compact button at the top of the sidebar list that opens/toggles the Map screen
+/// (ADR-0070). Always visible so users can reach the map even before creating areas.
 fn area_map_row(ui: &mut egui::Ui, active: bool) -> egui::Response {
-    let label = i18n::t(Key::SidebarAreaMap);
+    let label = i18n::t(Key::MapTitle);
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), GROUP_H), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
@@ -1802,7 +1802,7 @@ pub(crate) mod tests {
         assert_eq!(
             stops.len(),
             8,
-            "List view, Card view, search, Area map, two rows, import, add camera: {stops:?}"
+            "List view, Card view, search, Map, two rows, import, add camera: {stops:?}"
         );
         // The two view toggles sit side by side in the header; below them Tab goes down.
         assert_eq!(stops[0].center().y, stops[1].center().y);
@@ -2064,7 +2064,7 @@ pub(crate) mod tests {
         let d = Driver::default();
         d.settle(&mut run);
         let open = d.tab_walk(&mut run, 20).len();
-        // Stops: List view, Card view, search, Area map, Alpha, the "Ngoài trời" header, San, then
+        // Stops: List view, Card view, search, Map, Alpha, the "Ngoài trời" header, San, then
         // the "Trong nhà" header.
         let _ = enter_on(8, &mut run, &got);
         assert!(ls.borrow().collapsed.contains("trong nhà"), "folded");
@@ -3789,7 +3789,7 @@ pub(crate) mod tests {
         let mut run = list_run_bridges(&st, &[], &ls, &got);
         let d = Driver::default();
         d.settle(&mut run);
-        // List view, Card view, search, Area map, then the first card.
+        // List view, Card view, search, Map, then the first card.
         let card = d.tab_to(5, &mut run).expect("a card has the focus");
         assert!(
             card.height() > ROW_H,

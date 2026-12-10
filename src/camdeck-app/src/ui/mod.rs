@@ -28,7 +28,7 @@ pub mod icons;
 pub mod import;
 pub mod list_compact;
 pub mod live_quality;
-pub mod map2d;
+pub mod map;
 pub mod mcp_confirm_row;
 pub mod mcp_confirmation;
 pub mod mcp_connect;
@@ -247,7 +247,7 @@ pub struct UiState {
     /// Tiles whose overflow ("More") menu is currently open; keeps their hover bar visible.
     pub tile_menus: HashSet<DeviceId>,
     pub grid: grid::GridMemory,
-    pub map2d: map2d::Map2dState,
+    pub map2d: map::sketch::Map2dState,
     pub sitemap_view: sitemap_view::ViewState,
     pub playback: playback::PlaybackUiState,
     pub ptz: ptz::PtzState,
@@ -272,7 +272,7 @@ impl Default for UiState {
             last_system_title_bar: None,
             tile_menus: HashSet::new(),
             grid: grid::GridMemory::default(),
-            map2d: map2d::Map2dState::default(),
+            map2d: map::sketch::Map2dState::default(),
             sitemap_view: sitemap_view::ViewState::default(),
             playback: playback::PlaybackUiState::default(),
             ptz: ptz::PtzState::default(),
@@ -612,18 +612,14 @@ pub fn draw(
             }
             if state.map_open {
                 ui_state.grid.hide_all(tiles, state);
-                let map_msgs = sitemap_view::host(
+                let map_msgs = map::show(
                     ui,
                     state,
+                    tiles,
+                    &mut ui_state.map2d,
                     &mut ui_state.sitemap_view,
-                    &mut ui_state.grid.detect,
-                    |ui| map2d::show(ui, state, tiles, &mut ui_state.map2d),
+                    &mut ui_state.grid,
                 );
-                for m in &map_msgs {
-                    if let Msg::OpenCameraFromMap(id) = m {
-                        ui_state.grid.selected = Some(id.clone());
-                    }
-                }
                 msgs.extend(map_msgs);
                 if ui_state.map2d.take_open_area_settings() {
                     ui_state.dialogs.settings.section = settings::SettingsSection::Areas;

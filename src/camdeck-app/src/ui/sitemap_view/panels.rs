@@ -52,18 +52,14 @@ pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(space::XS);
 }
 
-/// No map yet: what it is for, and the Build map button (or what is missing first).
+/// No map yet: a banner above the area sketch with what a built map adds, and the "Build map
+/// from cameras" button (or what is missing first).
 pub fn empty(ui: &mut egui::Ui, has_cameras: bool, msgs: &mut Vec<Msg>) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(space::LG * 2.0);
-        ui.label(
-            RichText::new(i18n::t(Key::SmEmptyTitle))
-                .font(theme::font_semibold(theme::text::TITLE)),
-        );
-        ui.add_space(space::SM);
-        note(ui, i18n::t(Key::SmEmptyBody));
-        note(ui, i18n::t(Key::SmEmptyHint));
-        ui.add_space(space::MD);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            note(ui, i18n::t(Key::SmEmptyBody));
+            note(ui, i18n::t(Key::SmEmptyHint));
+        });
         if has_cameras {
             if button(ui, ButtonKind::Primary, i18n::t(Key::SmBuild)).clicked() {
                 send(msgs, SitemapMsg::StartBuild);
@@ -139,6 +135,8 @@ pub fn side(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site, ms
         }
     }
     edit::camera(ui, cx, mem, msgs);
+    let open = mem.selected.as_ref().map(|v| &v.camera);
+    crate::ui::map::side::show(ui, cx.state, cx.unplaced, open, msgs);
     edit::blind_spots(ui, cx, mem, msgs);
     live_stories(ui, stories);
 }

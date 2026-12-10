@@ -15,8 +15,11 @@ use super::canvas::{self, Frame};
 use super::{ViewState, facing, turn, words};
 use crate::i18n::{self, Key as Text};
 use crate::sitemap::SitemapMsg;
+use crate::sitemap::zones::Zone;
 use crate::state::{AppState, Msg};
 use crate::story::site::Site;
+pub(super) use crate::ui::map::a11y::set_a11y;
+use crate::ui::map::zone_bar::ZoneEdit;
 use crate::ui::story_card::text::fill;
 use crate::ui::theme::{self, radius};
 
@@ -33,6 +36,10 @@ pub struct Ctx<'a> {
     pub site: &'a SiteFile,
     /// The display name of each camera.
     pub names: &'a HashMap<CameraKey, String>,
+    /// The areas drawn on the map, worked out once per frame.
+    pub zones: &'a [Zone],
+    /// The names of the areas with no camera on the map.
+    pub unplaced: &'a [String],
 }
 
 impl Ctx<'_> {
@@ -54,20 +61,6 @@ impl Ctx<'_> {
     }
 }
 
-/// Sets the role and label (and a description) of a widget for a screen reader.
-pub fn set_a11y(ui: &egui::Ui, resp: &egui::Response, role: Role, label: &str, desc: Option<&str>) {
-    if role == Role::Button {
-        resp.widget_info(|| egui::WidgetInfo::labeled(role, true, label));
-    }
-    ui.ctx().accesskit_node_builder(resp.id, |node| {
-        node.set_role(role);
-        node.set_label(label.to_owned());
-        if let Some(d) = desc {
-            node.set_description(d.to_owned());
-        }
-    });
-}
-
 /// The canvas: the painted ground plane and, on top of it, the blind spots and the cameras.
 pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
@@ -83,6 +76,13 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
         |ui| {
             let painter = ui.painter_at(rect);
             canvas::paint(&painter, &frame, cx.site, |v| cx.known(v), stories);
+            let to_screen = |p| frame.to_screen(p);
+            let selected = mem.zone.as_ref().map(ZoneEdit::area_id);
+            if let Some(zone) = crate::ui::map::zones::draw(ui, cx.zones, to_screen, selected) {
+                mem.zone = Some(ZoneEdit::new(zone));
+                // The zone bar above the map is drawn before the canvas: show it next frame.
+                ui.ctx().request_repaint();
+            }
             blind_spots(ui, cx, &frame, mem);
             msgs.extend(cameras(ui, cx, &frame, mem));
             if let Some((cam, guess)) = facing::open(cx.state) {
@@ -93,7 +93,7 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
     msgs
 }
 
-/// "Site map. Cameras: Gate, Shed, Yard. Blind spots: 2."
+/// "Map. Cameras: Gate, Shed, Yard. Blind spots: 2."
 fn group_label(cx: &Ctx) -> String {
     let mut names: Vec<String> = cx
         .site

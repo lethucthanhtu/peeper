@@ -1350,11 +1350,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasSuggestReasonName => "Từ tên camera",
         Key::AreasSuggestReasonNetwork => "Cùng mạng nội bộ",
         Key::AreasSuggestReasonAccount => "Cùng tài khoản",
-        Key::AreasOpenMap => "Mở sơ đồ 2D",
-        Key::AreasOpenMapHint => {
-            "Sắp xếp khu vực và camera trên sơ đồ 2D. Bấm vào camera để mở xem."
-        }
-        Key::MapTitle => "Sơ đồ khu vực",
+        Key::AreasSuggestReasonNearby => "Gần nhau trên bản đồ",
+        Key::AreasOpenMap => "Mở bản đồ",
+        Key::AreasOpenMapHint => "Sắp xếp khu vực và camera trên bản đồ. Bấm vào camera để mở xem.",
+        Key::MapTitle => "Bản đồ",
         Key::MapSummary => "{areas} · {cameras}",
         Key::MapAreaCountOne => "1 khu vực",
         Key::MapAreaCountMany => "{n} khu vực",
@@ -1364,10 +1363,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapAutoArrangeTip => "Đặt lại các vị trí đã lưu về bố cục tự động",
         Key::MapNewArea => "Khu vực mới",
         Key::MapUnassignedBand => "Chưa gán khu vực",
-        Key::MapEmptyCameras => "Hãy thêm camera để đặt lên sơ đồ 2D.",
+        Key::MapEmptyCameras => "Hãy thêm camera để đặt lên bản phác thảo khu vực.",
         Key::MapEmptyAreasTitle => "Chưa có khu vực nào",
         Key::MapEmptyAreasDesc => {
-            "Khu vực nhóm camera theo vị trí — như Sân vườn hay Cổng trước — để bạn sắp xếp trên sơ đồ 2D này và mở xem chỉ với một lần bấm."
+            "Khu vực nhóm camera theo vị trí — như Sân vườn hay Cổng trước — để bạn sắp xếp trên bản phác thảo khu vực này và mở xem chỉ với một lần bấm."
         }
         Key::MapEmptyAreasSuggestHint => {
             "Tạo khu vực mới bên dưới hoặc chấp nhận một gợi ý phía trên. Không có thay đổi nào được tự động áp dụng."
@@ -1391,7 +1390,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapStatusMovedArea => "Đã di chuyển khu vực {area}",
         Key::MapStatusResizedArea => "Đã đổi kích thước khu vực {area}",
         Key::MapStatusRenamedArea => "Đã đổi tên khu vực thành {area}",
-        Key::SidebarAreaMap => "Sơ đồ khu vực",
+        Key::MapSuggestNear => "Gần {camera}",
         Key::SyncAccount => "Tài khoản Peeper",
         Key::SyncAccountHint => {
             "Tuỳ chọn. Đăng nhập bằng Google để kết nối máy này với tài khoản Peeper."
@@ -1756,17 +1755,16 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStoryTrackingHint => {
             "Theo dõi người đi qua các camera. Dữ liệu chỉ nằm trong RAM và tự xóa sau 10 phút."
         }
-        Key::SmTitle => "Bản đồ khu vực",
-        Key::SmTabsA11y => "Kiểu bản đồ",
-        Key::SmEmptyTitle => "Chưa có bản đồ khu vực.",
+        Key::MapZonesUnplaced => "Chưa có trên bản đồ: {names}",
+        Key::MapCameraArea => "Khu vực",
         Key::SmEmptyBody => {
-            "Peeper có thể vẽ bản đồ từ các camera của bạn. Không camera nào bị di chuyển và không có gì rời khỏi máy tính này."
+            "Peeper có thể vẽ bản đồ thật từ các camera của bạn. Không camera nào bị di chuyển và không có gì rời khỏi máy tính này."
         }
         Key::SmEmptyHint => "Hiệu quả nhất sau khi vài người đã đi qua lại giữa các camera.",
         Key::SmNoCameras => "Hãy thêm ít nhất một camera để dựng bản đồ.",
-        Key::SmBuild => "Dựng bản đồ",
+        Key::SmBuild => "Dựng bản đồ từ camera",
         Key::SmRebuild => "Dựng lại",
-        Key::SmBuildingTitle => "Đang dựng bản đồ khu vực",
+        Key::SmBuildingTitle => "Đang dựng bản đồ",
         Key::SmCapturing => "Đang lấy ảnh từ các camera...",
         Key::SmFinding => "Đang tìm mặt đất... xong {done}/{n}",
         Key::SmPlacing => "Đang đặt các camera và vẽ bản đồ...",
@@ -1780,7 +1778,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmHeightLine => "Độ cao: {range}",
         Key::SmHeadingLine => "Hướng: {range}",
         Key::SmScaleLine => "Tỷ lệ: {word}",
-        Key::SmCanvasA11y => "Bản đồ khu vực. Số camera: {cams}. Số điểm mù: {spots}.",
+        Key::SmCanvasA11y => "Bản đồ. Số camera: {cams}. Số điểm mù: {spots}.",
         Key::SmCameraLabel => "Camera {camera}",
         Key::SmBlindSpot => "Điểm mù \"{name}\"",
         Key::SmBlindSpotN => "Điểm mù {n}",
