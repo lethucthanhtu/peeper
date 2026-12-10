@@ -32,8 +32,8 @@ The owner asked for plans for a 3D feature. ADR-0064 makes 3D a research spike, 
 
 No model weights are to be downloaded until the complete licence audit passes and the owner approves O1. No inference is to be added to the app process.
 
-8. **Owner facts follow ADR-0071.** Mount height and a wall/corner fact are proposed one-tap inputs, using ADR-0071's owner-fact shape and provenance once that reserved lane lands. This ADR does not redefine its question flow.
-9. **Privacy stays local.** No stills, depth maps, point clouds, site geometry or splats are uploaded or synced. Apply ADR-0046 section 6 masking before any image is persisted or sent to a helper. Derived geometry is local data, removable with the site map. Do not commit real site imagery or identifying camera data.
+7. **Owner facts follow ADR-0071.** Mount height and a wall/corner fact are proposed one-tap inputs, using ADR-0071's owner-fact shape and provenance once that reserved lane lands. This ADR does not redefine its question flow.
+8. **Privacy stays local.** No stills, depth maps, point clouds, site geometry or splats are uploaded or synced. Apply ADR-0046 section 6 masking before any image is persisted or sent to a helper. Derived geometry is local data, removable with the site map. Do not commit real site imagery or identifying camera data.
 
 ## Consequences
 
