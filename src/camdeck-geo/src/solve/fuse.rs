@@ -73,6 +73,7 @@ fn mean(cands: &[&Link]) -> Link {
     let (mut scale_sum, mut scale_w) = (0.0, 0.0);
     let mut method = Method::Transit;
     let mut yaw_seen = false;
+    let mut pivot = [0.0; 2];
     for c in cands {
         let w = invert(floored(c.cov)).unwrap_or([[0.0; 2]; 2]);
         for i in 0..2 {
@@ -88,6 +89,7 @@ fn mean(cands: &[&Link]) -> Link {
         let ws = 1.0 / (trace(c.cov) + COV_FLOOR);
         scale_sum += ws * c.scale;
         scale_w += ws;
+        pivot = [pivot[0] + ws * c.pivot[0], pivot[1] + ws * c.pivot[1]];
         if !matches!(c.method, Method::Transit) {
             method = c.method;
         }
@@ -105,6 +107,7 @@ fn mean(cands: &[&Link]) -> Link {
         yaw_var: 1.0 / yaw_info,
         method,
         yaw_seen,
+        pivot: [pivot[0] / scale_w, pivot[1] / scale_w],
     }
 }
 

@@ -5,7 +5,7 @@
 //! position but a guessed heading. The owner can then fix that heading, and the solve treats it
 //! as exact.
 
-use super::link::{Link, wrap};
+use super::link::{Link, rotate, wrap};
 
 /// What a placement's heading rests on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,9 +46,16 @@ pub(super) fn owner_yaws(fixed: &[FixedHeading], cams: usize) -> Vec<Option<f64>
     yaws
 }
 
-/// `link` with its heading replaced by the owner's exact one.
+/// `link` with its heading replaced by the owner's exact one, turned about its pivot: the point
+/// the evidence placed stays put and the camera swings round it.
 pub(super) fn pinned(link: Link, yaw: f64) -> Link {
+    let (was, now) = (rotate(link.pivot, link.yaw), rotate(link.pivot, yaw));
+    let s = link.scale;
     Link {
+        t: [
+            link.t[0] + s * (was[0] - now[0]),
+            link.t[1] + s * (was[1] - now[1]),
+        ],
         yaw,
         yaw_var: 0.0,
         yaw_seen: true,

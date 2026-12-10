@@ -20,6 +20,10 @@ pub(super) struct Link {
     /// Whether overlap or the owner pins the heading along the whole chain; false as soon as one
     /// step is a hand-off across unseen ground (see `heading`).
     pub yaw_seen: bool,
+    /// The point of the child frame a pinned heading turns the child about (see
+    /// `heading::pinned`): for a hand-off, halfway along the unseen walk, where an unseen bend
+    /// most likely was. The child itself, `[0, 0]`, when nothing better is known.
+    pub pivot: [f64; 2],
 }
 
 /// Rotation by `yaw` (clockwise-positive) of a vector, the solver's convention.
@@ -94,6 +98,7 @@ impl Link {
             yaw_var: 0.0,
             method: Method::SharedFeatures,
             yaw_seen: true,
+            pivot: [0.0, 0.0],
         }
     }
 
@@ -106,6 +111,12 @@ impl Link {
             scale_cov(rotate_cov(self.cov, -self.yaw), scale * scale),
             lever_cov(t, self.yaw_var),
         );
+        // The same ground point, now in the parent frame, which is the child of the inverse.
+        let spun = rotate(self.pivot, self.yaw);
+        let pivot = [
+            self.scale * spun[0] + self.t[0],
+            self.scale * spun[1] + self.t[1],
+        ];
         Self {
             t,
             yaw: -self.yaw,
@@ -114,6 +125,7 @@ impl Link {
             yaw_var: self.yaw_var,
             method: self.method,
             yaw_seen: self.yaw_seen,
+            pivot,
         }
     }
 
@@ -150,6 +162,7 @@ impl Link {
                 self.method
             },
             yaw_seen: self.yaw_seen && rel.yaw_seen,
+            pivot: rel.pivot,
         }
     }
 }
