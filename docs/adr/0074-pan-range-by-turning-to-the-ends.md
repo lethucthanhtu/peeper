@@ -44,7 +44,9 @@ real range is to turn the camera and watch where it stops.
      seconds) has not finished in time, for example because the camera is slow to answer, Peeper
      drops it and sends a bare stop on a fresh connection instead, for at most one more second,
      and logs both. The dropped stop can then no longer reach the camera after the new owner's
-     command and stop that. Only after this does the new command go out, or the app close.
+     command and stop that. Only after this does the new command go out, or the app close. The
+     app waits half a second longer than these limits, because their clock starts only when the
+     stop really begins, which can be a little after the app starts waiting.
 6. **Kept in the site file.** The result is a `PanRange` per camera on the map: the two ends in
    the generic space (when known), the degrees between them, the degrees left of centre, a
    full-turn flag and where it came from. Facing uses it in place of 180 degrees per unit. Older

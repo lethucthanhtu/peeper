@@ -14,6 +14,7 @@ use tokio::runtime::Handle;
 use tokio::time::{Instant, sleep};
 
 use super::runner::{Connecting, Job, Runner, longest_wait};
+use super::wait;
 use crate::pan_measure::{Failure, Request};
 use crate::state::pan_measure::Ending;
 
@@ -277,6 +278,63 @@ async fn a_takeover_whose_stop_runs_over_sends_a_bare_stop_before_the_new_owner_
     // No late stop from the hung one after the new owner's move.
     assert_eq!(cam.log()[before..], [Cmd::Stop, Cmd::Move(OWNER)]);
     assert!(out.lock().unwrap().is_none(), "a takeover answers nothing");
+}
+
+/// Real time, on a runtime busy for a while before it polls the stop: the UI's wait must not give
+/// up before the runner's own deadline, which starts only at that first poll.
+#[test]
+fn the_ui_wait_lets_a_late_bare_stop_out_before_the_new_owner_moves() {
+    /// How long the runtime is busy before it polls the stop.
+    const BUSY: Duration = Duration::from_millis(300);
+    /// How long the bare stop takes to reach the camera, just inside its own limit.
+    const LATE: Duration = Duration::from_millis(900);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let handle = rt.handle().clone();
+    let (quit, quitting) = tokio::sync::oneshot::channel::<()>();
+    let driver = std::thread::spawn(move || {
+        rt.block_on(async {
+            let _ = quitting.await;
+        });
+    });
+    let runner = Runner::default();
+    let cam = Cam::new(None);
+    {
+        let _in = handle.enter();
+        start(&runner, &cam, Some("home"), Duration::ZERO);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+
+    // The takeover's own stop hangs; the bare stop after it is slow but in time.
+    let calls = AtomicUsize::new(0);
+    let connect = |_: &DeviceId| {
+        let hangs = calls.fetch_add(1, Ordering::SeqCst) == 0;
+        reach(&cam, if hangs { Duration::from_secs(60) } else { LATE })
+    };
+    let stop = runner.cancel(1, Ending::TakeOver, &connect).unwrap();
+    let (busy, busy_now) = std::sync::mpsc::channel();
+    handle.spawn(async move {
+        let _ = busy.send(());
+        std::thread::sleep(BUSY);
+    });
+    busy_now.recv().unwrap();
+    let before = cam.log().len();
+
+    wait(&handle, stop, Ending::TakeOver);
+    // The new owner's command, sent once the UI's wait is over.
+    let owner = cam.continuous_move(
+        PtzVelocity::clamped(OWNER, 0.0, 0.0),
+        Duration::from_secs(1),
+    );
+    drop(owner);
+    std::thread::sleep(Duration::from_secs(1));
+    let _ = quit.send(());
+    driver.join().unwrap();
+
+    assert_eq!(cam.log()[before..], [Cmd::Stop, Cmd::Move(OWNER)]);
 }
 
 #[tokio::test(start_paused = true)]

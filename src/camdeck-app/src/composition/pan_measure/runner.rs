@@ -40,8 +40,8 @@ fn budget(ending: Ending) -> Duration {
     }
 }
 
-/// Longest the caller waits for the stop [`Runner::cancel`] gives back for `ending`: its budget
-/// plus the bare stop after an overrun.
+/// Longest the stop [`Runner::cancel`] gives back for `ending` runs, from its first poll: its
+/// budget plus the bare stop after an overrun.
 pub(super) fn longest_wait(ending: Ending) -> Duration {
     budget(ending) + FALLBACK_STOP
 }

@@ -18,6 +18,7 @@ use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::{BoxFuture, Device};
 use camdeck_media::runner::TileHandle;
 use camdeck_pano::geom::Thumb;
+use tokio::runtime::Handle;
 
 use self::runner::{Connecting, Job, Runner};
 use super::TileDevice;
@@ -68,14 +69,21 @@ fn cancel(rt: &Runtime, seq: u64, ending: Ending) {
     let Some(stop) = runner().cancel(seq, ending, &reach) else {
         return;
     };
-    wait(rt, stop, runner::longest_wait(ending));
+    wait(&rt.handle, stop, ending);
 }
 
-/// Runs `work` and blocks the UI thread until it ends, `longest` at most. The runner already
-/// bounds `work` to `longest`; this is only a guard for the UI thread.
-fn wait(rt: &Runtime, work: BoxFuture<'static, ()>, longest: Duration) {
+/// How much longer than the runner's own deadline the UI waits. The runner's clock starts only
+/// when the runtime first polls the stop, which can be later than the UI starts waiting; giving up
+/// first would let the next owner's command out before the bare stop.
+const GUARD_MARGIN: Duration = Duration::from_millis(500);
+
+/// Runs the stop `work` of `ending` on `handle` and blocks the UI thread until it ends. The
+/// runner bounds `work` itself; the UI gives up only past that bound plus [`GUARD_MARGIN`], as a
+/// guard against a stalled runtime.
+fn wait(handle: &Handle, work: BoxFuture<'static, ()>, ending: Ending) {
+    let longest = runner::longest_wait(ending) + GUARD_MARGIN;
     let (tx, rx) = std::sync::mpsc::channel();
-    rt.handle.spawn(async move {
+    handle.spawn(async move {
         work.await;
         let _ = tx.send(());
     });
