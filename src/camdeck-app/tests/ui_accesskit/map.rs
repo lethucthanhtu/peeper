@@ -1,12 +1,21 @@
-//! AccessKit tests for the one Map screen (ADR-0070): a single "Map" entry, and before any build
-//! the area sketch with the "Build map from cameras" button and its area suggestions.
+//! AccessKit tests for the one Map screen (ADR-0070): a single "Map" entry; before any build the
+//! area sketch with the "Build map from cameras" button and its area suggestions; after a build
+//! the areas as zones and the suggestions of close cameras. Synthetic cameras only.
 
 use camdeck_app::i18n::{self, Key};
+use camdeck_app::sitemap::{CameraAnalysis, SitemapEffect, SitemapMsg, build_site};
+use camdeck_app::state::{AppState, Effect, Msg, update};
+use camdeck_config::model::{CameraConfig, Config, Layout};
+use camdeck_config::paths::DataDir;
+use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
+use camdeck_sitemap::CameraKey;
+use camdeck_sitemap::build::{Answer, Frames};
 use eframe::egui::Key as EguiKey;
 use eframe::egui::accesskit::{Role, Toggled};
+use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
-use super::{Env, apply_msgs, setup_english_dark, state_for_areas, whole_window};
+use super::{Env, WindowHs, apply_msgs, setup_english_dark, state_for_areas, whole_window};
 
 #[test]
 fn the_map_is_one_entry_and_opens_on_the_sketch_with_the_build_button() {
@@ -36,7 +45,7 @@ fn the_map_is_one_entry_and_opens_on_the_sketch_with_the_build_button() {
 }
 
 #[test]
-fn map2d_sidebar_button_visible_with_zero_areas_and_opens_empty_state() {
+fn the_map_entry_shows_with_zero_areas_and_opens_on_the_empty_sketch() {
     let _restore = setup_english_dark();
     let env = Env::new();
 
@@ -109,4 +118,187 @@ fn map2d_sidebar_button_visible_with_zero_areas_and_opens_empty_state() {
         "creating the first area must leave the empty state"
     );
     let _ = harness.get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Backyard", 0));
+}
+
+const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];
+
+fn dev(n: usize) -> DeviceId {
+    DeviceId::lan(&format!("synthetic-cam-{n}"))
+}
+
+fn sitemap(state: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
+    update(state, Msg::Sitemap(m))
+        .into_iter()
+        .filter_map(|e| match e {
+            Effect::Sitemap(e) => Some(e),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Three cameras (Gate, Yard, Shed) on a built map: Gate and Yard close together, Shed far off.
+fn built(data_dir: &DataDir) -> AppState {
+    let mut cfg = Config::default();
+    for (i, name) in NAMES.iter().enumerate() {
+        cfg.camera.push(CameraConfig::new(
+            dev(i),
+            *name,
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            format!("192.0.2.{}", 10 + i),
+        ));
+    }
+    let mut state = AppState::new(data_dir, &cfg, Layout::default());
+    let key = |i: usize| CameraKey(dev(i).as_str().to_owned());
+    sitemap(&mut state, SitemapMsg::StartBuild);
+    for i in 0..NAMES.len() {
+        let frames = Frames::Day;
+        sitemap(
+            &mut state,
+            SitemapMsg::Grabbed {
+                cam: key(i),
+                frames,
+            },
+        );
+    }
+    let mut last = Vec::new();
+    for i in 0..NAMES.len() {
+        let analysis = Some(Box::new(CameraAnalysis::unmeasured(key(i))));
+        last = sitemap(
+            &mut state,
+            SitemapMsg::Analysed {
+                cam: key(i),
+                analysis,
+            },
+        );
+    }
+    let Some(SitemapEffect::Solve { analyses, .. }) = last.into_iter().next() else {
+        panic!("the solver was not asked");
+    };
+    let Some(mut site) = build_site(&analyses, None, None, 1, false) else {
+        panic!("the synthetic cameras gave no site");
+    };
+    for (i, xy) in [[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]
+        .into_iter()
+        .enumerate()
+    {
+        for (_, pose) in site.cameras.iter_mut().filter(|(v, _)| v.camera == key(i)) {
+            pose.xy.value = xy;
+            pose.xy.source = camdeck_geo::Source::OwnerSet;
+        }
+    }
+    sitemap(&mut state, SitemapMsg::Solved(Box::new(site)));
+    sitemap(&mut state, SitemapMsg::Answer(Answer::Skip));
+    let _ = update(&mut state, Msg::OpenMap);
+    state
+}
+
+/// Runs a frame, applies what it sent, and runs one more.
+fn step(harness: &mut Harness<'_, WindowHs>) {
+    harness.run();
+    apply_msgs(harness);
+    harness.run();
+}
+
+/// Picks the zone of `name` (two cameras) the way a screen reader does: the cameras sit on top
+/// of it and would take a pointer click at its centre.
+fn pick_zone(harness: &mut Harness<'_, WindowHs>, name: &str) {
+    harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y(name, 2))
+        .click_accesskit();
+    step(harness);
+    let _ = harness.get_by_label(&i18n::areas_rename_a11y(name));
+}
+
+fn zone_focused(harness: &Harness<'_, WindowHs>, name: &str) -> bool {
+    harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y(name, 2))
+        .accesskit_node()
+        .is_focused()
+}
+
+#[test]
+fn a_suggestion_on_the_built_map_becomes_a_zone_whose_bar_gives_the_focus_back() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut harness = whole_window(&env, built(&env.data_dir));
+    step(&mut harness);
+    assert!(harness.query_by_label(i18n::t(Key::SmBuild)).is_none());
+
+    // Gate and Yard are close: accepting the suggestion makes the area, and it shows as a zone.
+    harness
+        .get_by_role_and_label(Role::Button, &i18n::areas_accept_a11y("Near Gate"))
+        .click();
+    step(&mut harness);
+    assert_eq!(harness.state().state.areas().len(), 1);
+    assert!(
+        harness
+            .query_by_label(&i18n::areas_accept_a11y("Near Gate"))
+            .is_none(),
+        "an accepted suggestion is not offered again"
+    );
+
+    // Escape closes only the rename bar, and the focus goes back to the zone.
+    pick_zone(&mut harness, "Near Gate");
+    harness.key_press(EguiKey::Escape);
+    step(&mut harness);
+    assert!(
+        harness.state().state.map_open,
+        "Escape closed the bar, not the map"
+    );
+    assert!(
+        harness
+            .query_by_label(&i18n::areas_rename_a11y("Near Gate"))
+            .is_none()
+    );
+    assert!(zone_focused(&harness, "Near Gate"));
+
+    // The Close button of the bar (the one on its row, not the map's) does the same.
+    pick_zone(&mut harness, "Near Gate");
+    let row = harness
+        .get_by_label(&i18n::areas_rename_a11y("Near Gate"))
+        .rect()
+        .center()
+        .y;
+    let Some(close) = harness
+        .query_all_by_role_and_label(Role::Button, i18n::t(Key::Close))
+        .min_by(|a, b| {
+            let off = |n: &egui_kittest::Node| (n.rect().center().y - row).abs();
+            off(a).total_cmp(&off(b))
+        })
+    else {
+        panic!("no Close button on the bar");
+    };
+    close.click();
+    step(&mut harness);
+    assert!(
+        harness
+            .query_by_label(&i18n::areas_rename_a11y("Near Gate"))
+            .is_none()
+    );
+    assert!(zone_focused(&harness, "Near Gate"));
+
+    // With nothing else open, Escape closes the map.
+    harness.key_press(EguiKey::Escape);
+    step(&mut harness);
+    assert!(!harness.state().state.map_open);
+}
+
+#[test]
+fn ignoring_a_suggestion_on_the_built_map_hides_it_and_makes_no_area() {
+    let _restore = setup_english_dark();
+    let env = Env::new();
+    let mut harness = whole_window(&env, built(&env.data_dir));
+    step(&mut harness);
+    harness
+        .get_by_role_and_label(Role::Button, &i18n::areas_ignore_a11y("Near Gate"))
+        .click();
+    step(&mut harness);
+    assert!(
+        harness
+            .query_by_label(&i18n::areas_accept_a11y("Near Gate"))
+            .is_none()
+    );
+    assert!(harness.state().state.areas().is_empty());
+    assert!(harness.state().state.map_open);
 }
