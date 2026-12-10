@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-pano"
-version = "0.5.42"
+version = "0.5.43"
 dependencies = [
  "camdeck-core",
  "camdeck-geo",
