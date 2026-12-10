@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.46] - 2026-12-10
+
 ### Added
 - The **Map** now shows which way each camera is looking: a short arrow from each camera, with the compass point and degrees in its tooltip and for screen readers. A guessed direction is dashed and says "guessed". When a camera that can pan turns, the arrow follows without building the map again, and after a move Peeper cannot follow the camera shows a "?" and "moved, direction unknown". Peeper never moves a camera to find out.
 - **Measure turning range** for cameras that can pan, in the **Map** side panel. After you confirm, the camera turns left until it stops, then right until it stops, and comes back. Peeper keeps how far it turns on the map, so its arrow turns by the right amount. **Cancel** or any other move of that camera stops it.
