@@ -86,15 +86,29 @@ pub(crate) fn abort(state: &mut AppState, reason: AbortReason, now: Instant) -> 
     step(state, now, ScanInput::Abort(reason))
 }
 
+/// Runs every PTZ command in `fx`, the effects of one message, past the takeover check of
+/// [`on_manual_ptz`]. The scan's own moves are [`ScanEffect`]s, so each `Effect::Ptz` here
+/// comes from someone else: the panel, a gamepad, MCP, a retry, a preset save or delete.
+/// What the takeover answers runs just before the command that caused it.
+pub(in crate::state) fn take_over(state: &mut AppState, fx: Vec<Effect>) -> Vec<Effect> {
+    if !state.scan.controller.is_active() {
+        return fx;
+    }
+    let mut out = Vec::with_capacity(fx.len());
+    for effect in fx {
+        if let Effect::Ptz(id, cmd) = &effect {
+            out.extend(on_manual_ptz(state, id, cmd));
+        }
+        out.push(effect);
+    }
+    out
+}
+
 /// A manual PTZ command `cmd` on camera `id`. A move, stop, aim or preset goto on any camera
 /// takes over: the running scan stops first, and on the scanned camera itself the park is
 /// skipped so the user's move wins. Saving or deleting a preset of the scanned camera stops
 /// its scan too, since the plan and the park rely on its presets; a rename never does.
-pub(in crate::state) fn on_manual_ptz(
-    state: &mut AppState,
-    id: &DeviceId,
-    cmd: &PtzCmd,
-) -> Vec<Effect> {
+fn on_manual_ptz(state: &mut AppState, id: &DeviceId, cmd: &PtzCmd) -> Vec<Effect> {
     let same_camera = state.scan.is_scanning(id);
     let takes_over = match cmd {
         PtzCmd::Move(_) | PtzCmd::Stop | PtzCmd::Point { .. } | PtzCmd::Goto(_) => true,

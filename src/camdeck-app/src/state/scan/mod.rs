@@ -26,7 +26,7 @@ pub use plan::{
 };
 pub(crate) use reduce::reduce_at;
 pub(in crate::state) use reduce::{
-    hold_stream, on_manual_ptz, on_recording, on_removed, on_stream, reduce,
+    hold_stream, on_recording, on_removed, on_stream, reduce, take_over,
 };
 pub use thumb::{PixelLayout, THUMB_H, THUMB_W, is_still, thumbnail};
 pub use types::{

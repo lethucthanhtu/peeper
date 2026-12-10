@@ -27,7 +27,7 @@ fn start(st: &mut AppState) -> Vec<Effect> {
 }
 
 /// An approved, running scan of [`device`] on its sub stream.
-fn scanning() -> (AppState, Vec<Effect>) {
+pub(super) fn scanning() -> (AppState, Vec<Effect>) {
     let mut st = state_with(&device());
     st.chosen.insert(device(), StreamId::Sub);
     update(&mut st, Msg::Scan(ScanEvent::Approve));

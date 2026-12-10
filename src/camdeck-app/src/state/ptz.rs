@@ -83,8 +83,7 @@ impl AppState {
 pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::Ptz(id, cmd) => {
-            // A manual move takes the camera over from a running scan first.
-            let mut fx = super::scan::on_manual_ptz(state, &id, &cmd);
+            let mut fx = Vec::new();
             // A manual move, pointer-aim or preset goto holds this camera's scheduled moves back.
             if matches!(
                 cmd,
