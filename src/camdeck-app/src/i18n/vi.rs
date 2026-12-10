@@ -1834,6 +1834,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmResultPlaced => "Đã đặt {n}/{total} camera.",
         Key::SmResultPlacedOne => "Đã đặt {n}/1 camera.",
         Key::SmResultNight => "{n} camera có ảnh ban đêm",
+        Key::SmResultOfflineOne | Key::SmResultOffline => "{n} camera ngoại tuyến nên bị bỏ qua",
         Key::SmResultNoPicture => "{n} camera không gửi được ảnh",
         Key::SmResultNoGround => "{n} camera không thấy đủ mặt đất",
         Key::SmOpenOnce => {

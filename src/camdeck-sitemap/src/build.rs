@@ -64,8 +64,10 @@ pub enum Frames {
 pub enum BuildMsg {
     /// The owner pressed "Build map" for these cameras.
     Start {
-        /// Canonical cameras that have a picture.
+        /// Every canonical camera of the site.
         cams: Vec<CameraKey>,
+        /// The cameras among `cams` the app knows are offline: no still is asked of them.
+        offline: Vec<CameraKey>,
     },
     /// The stills of one camera are in (or could not be taken).
     Grabbed {

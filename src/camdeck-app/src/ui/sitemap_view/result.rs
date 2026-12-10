@@ -55,7 +55,13 @@ pub fn line(s: &Summary) -> String {
         Key::SmResultPlaced
     };
     let mut out = fill(head, &[("n", &placed), ("total", &total)]);
+    let offline = if s.offline == 1 {
+        Key::SmResultOfflineOne
+    } else {
+        Key::SmResultOffline
+    };
     let missed: Vec<String> = [
+        (s.offline, offline),
         (s.night, Key::SmResultNight),
         (s.no_picture, Key::SmResultNoPicture),
         (s.no_ground, Key::SmResultNoGround),

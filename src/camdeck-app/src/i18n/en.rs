@@ -1852,6 +1852,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmResultPlaced => "Placed {n} of {total} cameras.",
         Key::SmResultPlacedOne => "Placed {n} of 1 camera.",
         Key::SmResultNight => "{n} had night pictures",
+        Key::SmResultOfflineOne => "{n} was offline and was skipped",
+        Key::SmResultOffline => "{n} were offline and were skipped",
         Key::SmResultNoPicture => "{n} gave no picture",
         Key::SmResultNoGround => "{n} did not show enough ground",
         Key::SmOpenOnce => {

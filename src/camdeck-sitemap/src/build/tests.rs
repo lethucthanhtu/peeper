@@ -39,10 +39,15 @@ fn rough_inputs() -> QuestionInputs {
 }
 
 fn start(b: &mut Build, cams: &[&str]) -> Vec<BuildEffect> {
+    start_with_offline(b, cams, &[])
+}
+
+fn start_with_offline(b: &mut Build, cams: &[&str], offline: &[&str]) -> Vec<BuildEffect> {
     update(
         b,
         BuildMsg::Start {
             cams: cams.iter().map(|c| cam(c)).collect(),
+            offline: offline.iter().map(|c| cam(c)).collect(),
         },
     )
 }

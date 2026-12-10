@@ -1626,6 +1626,8 @@ define_keys! {
     SmResultPlaced,
     SmResultPlacedOne,
     SmResultNight,
+    SmResultOfflineOne,
+    SmResultOffline,
     SmResultNoPicture,
     SmResultNoGround,
     SmOpenOnce,

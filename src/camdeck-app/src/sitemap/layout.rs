@@ -26,6 +26,23 @@ const UNLINKED_SIGMA_M: f32 = 6.0;
 /// How far off the overall scale may be, relative (one sigma).
 const SCALE_SIGMA: f32 = 0.5;
 
+/// The cameras to build the site from when `offline` ones were skipped (owner decision Q-36).
+///
+/// An offline camera with a place in `previous` stays in the list, so the build keeps that place
+/// and the owner's edits; one without a place is dropped, so it is not newly added.
+pub fn without_new_offline(
+    cams: &[CameraKey],
+    offline: &[CameraKey],
+    previous: Option<&SiteFile>,
+) -> Vec<CameraKey> {
+    let has_place =
+        |c: &CameraKey| previous.is_some_and(|p| p.cameras.keys().any(|v| &v.camera == c));
+    cams.iter()
+        .filter(|c| !offline.contains(c) || has_place(c))
+        .cloned()
+        .collect()
+}
+
 /// The site map for `analyses`, or `None` when there is no camera to place.
 ///
 /// Cameras are ordered by key so a rebuild keeps the same bit per camera. `solve_fixed` places
