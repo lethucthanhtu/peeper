@@ -303,8 +303,8 @@ pub fn observe(state: &mut AppState, effect: &Effect) {
     observe_at(state, effect, Instant::now());
 }
 
-/// A move of a PTZ camera (a velocity move, pointing at the picture, a preset recall, a
-/// scheduled preset, or a scan step or park) makes the stored pose of every view of that camera stale: the camera is
+/// A move of a PTZ camera (a velocity move, pointing at the picture, a preset recall, a scheduled
+/// preset, a scan step or park) makes the stored pose of every view of that camera stale: it is
 /// "settling" until the map can match what it sees again. Stop, Save, Delete and Rename move
 /// nothing and change nothing. This only reads the effect; it never produces one.
 pub fn observe_at(state: &mut AppState, effect: &Effect, now: Instant) {
