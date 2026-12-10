@@ -102,9 +102,17 @@ camera was on the right side before only because it was 15 m off.
 With appearance off, the right blind spot is now first in 6.7 % of runs (exact) and 16.7 % (noisy),
 up from 0 %. Appearance on with an exact heading lost 0.16 m: a fused camera's shared-ground link
 pivots at the camera while its hand-off link pivots at the bend, so the mean pivot is a little
-off for both. Two other choices were measured and were worse for appearance on: centring the
-shared-ground link on the ground both cameras see gave 3.65 m, and pivoting the motion links at
-the camera while hand-off links pivot at the bend gave 11.06 m. So this mix was kept.
+off for both. Two other choices were tried as one-off experiments and were worse for appearance
+on. Both were temporary code changes, run with `map_eval --synthetic 1 --seeds 5` (seeds 1 to 5)
+and read from the appearance-on group with exact owner headings, and then removed. They are
+**not reproducible from the checked-in map_eval**:
+
+- Shared-ground links pivoting at the centroid of the ground points both cameras see (in the
+  child frame), instead of at the camera: 3.65 m.
+- Motion hypotheses and agreed offsets in the sitemap pivoting at the camera (`[0, 0]`), while
+  hand-off links still pivot halfway back along the unseen walk: 11.06 m.
+
+So this mix was kept.
 
 ### Targets
 
@@ -119,14 +127,21 @@ the camera while hand-off links pivot at the bend gave 11.06 m. So this mix was 
 
 ### What the "Mounted on" hint would gain
 
-The hint was measured two ways before it was dropped:
+The hint was measured two ways in a one-off experiment before it was dropped. Two temporary rows
+were added to `map_eval --synthetic 1 --seeds 5 --mount` (seeds 1 to 5, all five mountings, with
+and without the owner's headings). Each mounting was given the hint an owner would tap: pole for
+the fence yard, wall for both wall yards, and the matching corner. The rows and the hint type
+were then removed, so these results are **not reproducible from the checked-in map_eval**:
 
-- **Clamp the heading to the open side.** In every seed and mounting the camera before the
-  mounted one already lay inside the open sector of the guessed heading (0 % of runs would
-  turn). A hand-off along a walk always puts the previous camera ahead of the next one, so the
-  clamp never fires.
-- **Cut the drawn cone at the hint's wall stubs.** The cone changed in 0 % of samples, because
-  the stubs lie behind the camera and the cone points away from them.
+- **Clamp the heading to the open side.** The row checked whether the bearing from the placed
+  mounted camera to the placed camera before it lay outside the hint's open sector around the
+  solved heading (360° for a pole, 180° for a wall, 90° for an inside corner, 270° for an outside
+  corner). It never did, in any run. A hand-off along a walk always puts the previous camera
+  ahead of the next one, so the clamp never fires.
+- **Cut the drawn cone at the hint's wall stubs.** The row put the hint's wall segments behind
+  the placed camera and dropped the cone samples they hide. The cone score was the same as
+  without the cut in every run, because the stubs lie behind the camera and the cone points away
+  from them.
 
 Both would need the camera's real position and heading first, which only the heading answer
 gives. Asking a second question for no measured gain broke ADR-0068's one-question rule, so the
