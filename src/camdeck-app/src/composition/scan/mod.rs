@@ -58,7 +58,7 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
                 ScanStep::Preset(_) => rt.tiles.preset_device(&device),
                 ScanStep::Pulse { .. } | ScanStep::Absolute(_) => rt.tiles.ptz_device(&device),
             };
-            rt.handle.spawn(async move {
+            let task = rt.handle.spawn(async move {
                 let may_stop = move || session::may_stop(seq);
                 let input = match send_step(dev, &step, &may_stop).await {
                     Ok(()) => ScanInput::MoveDone,
@@ -69,6 +69,7 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
                 };
                 reply(&n, seq, input);
             });
+            session::set_step(seq, task);
         }
         ScanEffect::Park {
             seq,
@@ -115,13 +116,14 @@ fn park(rt: &Runtime, seq: u64, device: &DeviceId, home: PresetId, n: Notifier) 
     });
 }
 
-/// The app is closing: stops the camera of scan `seq`, then tries to send it home, all
-/// within [`ScanBudget::SHUTDOWN_PARK`]. The stop has priority and the park is best effort in
+/// The app is closing: recalls a move still on its way, stops the camera of scan `seq`, then
+/// tries to send it home, all within [`ScanBudget::SHUTDOWN_PARK`]. The stop has priority and the park is best effort in
 /// the time left (see [`moves::on_exit`]).
 fn park_on_exit(rt: &Runtime, seq: u64, device: &DeviceId, home: PresetId) {
     // A pulse still running leaves its stop out from here on, so it cannot cut into the stop
-    // and the park sent below.
+    // and the park sent below; a move it has not sent yet is recalled before the stop.
     session::hand_over(seq);
+    let pulse = session::take_step(seq);
     let stopper = rt.tiles.ptz_device(device);
     let dev = rt.tiles.preset_device(device);
     let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -130,7 +132,9 @@ fn park_on_exit(rt: &Runtime, seq: u64, device: &DeviceId, home: PresetId) {
             let d = self::device(stopper).await?;
             ptz_of(d.as_ref())?.stop().await
         };
-        let res = moves::on_exit(stop, send_park(dev, &home), ScanBudget::SHUTDOWN_PARK).await;
+        let recall = moves::recall(pulse);
+        let park = send_park(dev, &home);
+        let res = moves::on_exit(recall, stop, park, ScanBudget::SHUTDOWN_PARK).await;
         if let Err(e) = res {
             warn_failed("scan park failed", &e, "scan");
         }

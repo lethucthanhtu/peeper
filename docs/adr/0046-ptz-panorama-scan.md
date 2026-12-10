@@ -452,10 +452,12 @@ Deviations from the text above, and why:
     one that moves it (a move, point or preset goto, also when retried) takes the controls, and only
     then does the last pulse leave out its stop, so it does not cut into the user's move (the user
     wins). A preset save or delete aborts and skips the park, yet the pulse still sends its stop. On
-    shutdown everything must end within 2 s: the stop has priority and goes first with its own 1 s
-    limit, then the park is best effort in the time left. A pulse still running leaves its stop out
-    so it cannot cut into them. The move's own device-side timeout (1 s longer than the pulse) ends
-    any move whose stop is left out or lost.
+    shutdown everything must end within 2 s. A pulse still running leaves its stop out, and its
+    task is cancelled first, so a move it has not sent yet cannot land after the stop. The stop has
+    priority and goes next with its own 1 s limit, then the park is best effort in the time left. A
+    move request already on the wire cannot be recalled; the stop after it cuts it short, and the
+    move's own device-side timeout (1 s longer than the pulse) ends any move whose stop is left out
+    or lost.
 12. **Eco mode:** turning Eco on stops a running scan (`EcoPaused`), since Eco stops the stream
     while the window is away. With the start refused while Eco is on, the scanned tile is never
     idled by Eco during a scan.

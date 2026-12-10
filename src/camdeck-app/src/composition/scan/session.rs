@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use image::RgbImage;
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 
 use super::save::Work;
 use crate::state::scan::AbortReason;
@@ -22,6 +22,8 @@ struct Session {
     frame: Option<RgbImage>,
     work: Option<SharedWork>,
     stitch: Option<AbortHandle>,
+    /// The task of the last move sent, so the shutdown can recall a pulse still on its way.
+    step: Option<JoinHandle<()>>,
     /// The camera is no longer the scan's to stop: the user took it over, or the shutdown park
     /// sends the stop.
     handed_over: bool,
@@ -51,6 +53,7 @@ pub(super) fn begin(seq: u64, work: Work) {
         frame: None,
         work: Some(Arc::new(Mutex::new(work))),
         stitch: None,
+        step: None,
         handed_over: false,
     };
 }
@@ -138,6 +141,25 @@ pub(super) fn cancel_stitch(seq: u64) {
     {
         h.abort();
     }
+}
+
+/// Keeps the task of scan `seq`'s latest move; the scan sends a move only after the last one
+/// answered.
+/// A task of a scan that is no longer current is left to finish on its own.
+pub(super) fn set_step(seq: u64, task: JoinHandle<()>) {
+    let mut s = session();
+    if s.seq == seq {
+        s.step = Some(task);
+    }
+}
+
+/// Takes the task of scan `seq`'s latest move, so the shutdown can cancel it.
+pub(super) fn take_step(seq: u64) -> Option<JoinHandle<()>> {
+    let mut s = session();
+    if s.seq != seq {
+        return None;
+    }
+    s.step.take()
 }
 
 /// Locks `work`, also after a panic in an earlier holder.

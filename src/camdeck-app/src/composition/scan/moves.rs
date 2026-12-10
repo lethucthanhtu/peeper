@@ -6,6 +6,7 @@ use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::Error;
 use camdeck_core::ids::PresetId;
 use camdeck_core::traits::Ptz;
+use tokio::task::JoinHandle;
 
 use super::super::ptz_fallback::warn_failed;
 use crate::state::scan::{ScanBudget, ScanStep};
@@ -63,17 +64,32 @@ pub(super) async fn park(ptz: &dyn Ptz, home: &PresetId) -> Result<(), Error> {
     bounded(ptz.goto_preset(home)).await
 }
 
-/// What the scan sends while the app closes, all within `budget`. The `stop` has priority: it
-/// goes first, with its own short limit ([`ScanBudget::SHUTDOWN_STOP`]), since a pulse that
-/// is still running leaves its own stop out at exit. The `park` is best effort: it gets
-/// whatever time is left and fails with [`Error::Timeout`] when that runs out.
+/// Cancels the move `task` and waits until it is gone, so nothing of it reaches the camera after
+/// this returns. A request already on the wire cannot be called back: its device-side timeout
+/// (`hold` plus [`PULSE_SAFETY`]) ends that move, and the stop sent after this cuts it short.
+pub(super) async fn recall(task: Option<JoinHandle<()>>) {
+    if let Some(task) = task {
+        task.abort();
+        // The task ends as cancelled, or as done when it finished first; both are fine here.
+        let _ = task.await;
+    }
+}
+
+/// What the scan sends while the app closes, all within `budget`. First `recall` cancels a
+/// move still on its way, so it cannot land after the stop. The `stop` has priority: it goes
+/// next, with its own short limit ([`ScanBudget::SHUTDOWN_STOP`]), since a pulse that is still
+/// running leaves its own stop out at exit. The `park` is best effort: it gets whatever time is
+/// left and fails with [`Error::Timeout`] when that runs out.
 pub(super) async fn on_exit(
+    recall: impl Future<Output = ()>,
     stop: impl Future<Output = Result<(), Error>>,
     park: impl Future<Output = Result<(), Error>>,
     budget: Duration,
 ) -> Result<(), Error> {
     let deadline = tokio::time::Instant::now() + budget;
-    let stopped = tokio::time::timeout(ScanBudget::SHUTDOWN_STOP.min(budget), stop)
+    let _ = tokio::time::timeout_at(deadline, recall).await;
+    let stop_by = deadline.min(tokio::time::Instant::now() + ScanBudget::SHUTDOWN_STOP);
+    let stopped = tokio::time::timeout_at(stop_by, stop)
         .await
         .unwrap_or(Err(Error::Timeout));
     if let Err(e) = stopped {
@@ -191,9 +207,14 @@ mod tests {
     async fn the_way_out_stops_the_camera_then_parks() {
         let cam = camera();
         let home = PresetId::new("1");
-        on_exit(cam.stop(), park(&cam, &home), ScanBudget::SHUTDOWN_PARK)
-            .await
-            .expect("park");
+        on_exit(
+            recall(None),
+            cam.stop(),
+            park(&cam, &home),
+            ScanBudget::SHUTDOWN_PARK,
+        )
+        .await
+        .expect("park");
         assert_eq!(
             commands(&cam),
             vec![FakeCommand::Stop, FakeCommand::GotoPreset("P1".into())]
@@ -216,11 +237,103 @@ mod tests {
             std::future::pending().await
         };
         let start = tokio::time::Instant::now();
-        let res = on_exit(stop, park, ScanBudget::SHUTDOWN_PARK).await;
+        let res = on_exit(async {}, stop, park, ScanBudget::SHUTDOWN_PARK).await;
         assert!(matches!(res, Err(Error::Timeout)), "{res:?}");
         assert!(start.elapsed() <= ScanBudget::SHUTDOWN_PARK);
         let sent = sent.lock().unwrap_or_else(|e| e.into_inner()).clone();
         assert_eq!(sent, vec!["stop", "park"], "the stop goes first");
+    }
+
+    /// A camera whose continuous move is still on its way for half a second; `settled` turns on
+    /// once that move is done with, sent or cancelled.
+    struct SlowMove {
+        cam: FakePtzCamera,
+        settled: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    /// Turns `settled` on when dropped.
+    struct Settles(Arc<std::sync::atomic::AtomicBool>);
+
+    impl Drop for Settles {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    impl Ptz for SlowMove {
+        fn continuous_move(
+            &self,
+            v: PtzVelocity,
+            timeout: Duration,
+        ) -> camdeck_core::traits::BoxFuture<'_, Result<(), Error>> {
+            let settles = Settles(self.settled.clone());
+            Box::pin(async move {
+                let _settles = settles;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                self.cam.continuous_move(v, timeout).await
+            })
+        }
+        fn stop(&self) -> camdeck_core::traits::BoxFuture<'_, Result<(), Error>> {
+            self.cam.stop()
+        }
+        fn presets(
+            &self,
+        ) -> camdeck_core::traits::BoxFuture<'_, Result<Vec<camdeck_core::traits::Preset>, Error>>
+        {
+            self.cam.presets()
+        }
+        fn goto_preset<'a>(
+            &'a self,
+            id: &'a PresetId,
+        ) -> camdeck_core::traits::BoxFuture<'a, Result<(), Error>> {
+            self.cam.goto_preset(id)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_way_out_recalls_a_move_still_on_its_way_before_the_stop() {
+        let settled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cam = Arc::new(SlowMove {
+            cam: camera(),
+            settled: settled.clone(),
+        });
+        let step = ScanStep::Pulse {
+            velocity: PtzVelocity::clamped(0.5, 0.0, 0.0),
+            millis: 400,
+        };
+        let pulse_cam = cam.clone();
+        // The shutdown hands the camera over, so the pulse itself leaves its stop out.
+        let task = tokio::spawn(async move {
+            let _ = run_step(pulse_cam.as_ref(), &step, &|| false).await;
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let start = tokio::time::Instant::now();
+        let settled_at_stop = std::sync::atomic::AtomicBool::new(false);
+        let stop = async {
+            let now = settled.load(std::sync::atomic::Ordering::SeqCst);
+            settled_at_stop.store(now, std::sync::atomic::Ordering::SeqCst);
+            cam.stop().await
+        };
+        let home = PresetId::new("1");
+        on_exit(
+            recall(Some(task)),
+            stop,
+            park(cam.as_ref(), &home),
+            ScanBudget::SHUTDOWN_PARK,
+        )
+        .await
+        .expect("park");
+        assert!(start.elapsed() <= ScanBudget::SHUTDOWN_PARK);
+        assert!(
+            settled_at_stop.load(std::sync::atomic::Ordering::SeqCst),
+            "the move was gone before the stop went out"
+        );
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(
+            commands(&cam.cam),
+            vec![FakeCommand::Stop, FakeCommand::GotoPreset("P1".into())],
+            "no move after the stop"
+        );
     }
 
     #[tokio::test(start_paused = true)]
