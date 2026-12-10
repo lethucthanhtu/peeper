@@ -48,6 +48,9 @@ Invoke-Step 'check bridge without host' { cargo check -p camdeck-bridge --no-def
 # (camdeck-bridge-conformance, camdeck-bridge-fake, camdeck and every bridge exe).
 Invoke-Step 'build test binaries' {
     cargo build -p camdeck-bridge-testkit -p camdeck-app
+    if ($LASTEXITCODE -ne 0) { return }
+    # The panorama stitcher helper (ADR-0046) is built on its own, as package.ps1 does.
+    cargo build -p camdeck-pano --features stitch --bin peeper-stitch
     foreach ($b in $bridges) {
         if ($LASTEXITCODE -ne 0) { return }
         cargo build -p $b.Crate
