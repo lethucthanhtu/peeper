@@ -186,3 +186,33 @@ fn opening_the_map_closes_playback_like_the_close_button() {
         assert!(!st.clip.busy());
     }
 }
+
+#[test]
+fn opening_the_map_forgets_a_day_events_fetch_parked_by_eco() {
+    for toggle in [false, true] {
+        let id = DeviceId::lan("a");
+        let park = |st: &mut AppState| {
+            st.settings.eco = true;
+            update(st, Msg::WindowAway(true));
+            let open = Msg::OpenPlayback {
+                device: id.clone(),
+                day: (2026, 11, 24),
+                day_start_unix: 1_700_000_000,
+            };
+            update(st, open);
+        };
+        // Control: the setup does park a fetch.
+        let mut control = state_with(&id);
+        park(&mut control);
+        assert!(control.day_events.take_deferred(), "the fetch is parked");
+
+        let mut st = state_with(&id);
+        park(&mut st);
+        update(&mut st, if toggle { Msg::ToggleMap } else { Msg::OpenMap });
+        assert!(st.playback.is_none());
+        assert!(
+            !st.day_events.take_deferred(),
+            "no panel is left to fill (toggle: {toggle})"
+        );
+    }
+}

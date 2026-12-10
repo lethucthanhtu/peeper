@@ -470,3 +470,28 @@ fn emptying_the_fullscreen_slot_leaves_fullscreen() {
     );
     assert_eq!(st.fullscreen, None);
 }
+
+#[test]
+fn assigning_tiles_that_leave_the_fullscreen_slot_filled_keeps_fullscreen() {
+    let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+    let mut st = state_with(&a);
+    update(&mut st, Msg::AddCamera(area_cam(&b, "Cam")));
+    update(&mut st, Msg::ToggleFullscreen(0));
+    let assign = |st: &mut AppState, page, slot, device| {
+        update(st, Msg::AssignTile { page, slot, device });
+    };
+    // A new camera replaces the one in the fullscreen slot: the slot is still filled.
+    let c = DeviceId::lan("c");
+    update(&mut st, Msg::AddCamera(area_cam(&c, "Cam")));
+    assign(&mut st, 0, 0, Some(c));
+    assert_eq!(st.fullscreen, Some(0));
+    // Another slot gets a camera, or is cleared.
+    assign(&mut st, 0, 2, Some(b.clone()));
+    assert_eq!(st.fullscreen, Some(0));
+    assign(&mut st, 0, 2, None);
+    assert_eq!(st.fullscreen, Some(0));
+    // A slot on another page.
+    assign(&mut st, 1, 0, Some(b));
+    assert_eq!(st.fullscreen, Some(0));
+    assert_eq!(st.layout.fullscreen, Some((0, 0)));
+}
