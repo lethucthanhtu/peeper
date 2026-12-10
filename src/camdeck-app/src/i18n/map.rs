@@ -4,6 +4,8 @@
 
 use super::{Lang, current};
 
+pub mod facing;
+
 /// Why an area is suggested: its cameras sit close together on the built map.
 pub fn nearby_reason() -> &'static str {
     nearby_reason_in(current())

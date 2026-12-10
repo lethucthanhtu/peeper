@@ -74,8 +74,9 @@ fn drawn_view(site: &SiteFile, cam: &CameraKey) -> Option<ViewKey> {
     site.cameras.keys().find(|v| v.camera == *cam).cloned()
 }
 
-/// Which way each placed camera looks now, by camera.
-pub fn facings(s: &SitemapState) -> BTreeMap<CameraKey, Facing> {
+/// Which way each placed camera looks now, keyed by the one view of it the map draws a facing
+/// mark on (its home view, else its first).
+pub fn facings(s: &SitemapState) -> BTreeMap<ViewKey, Facing> {
     let Some(site) = s.site.as_ref() else {
         return BTreeMap::new();
     };
@@ -86,12 +87,12 @@ pub fn facings(s: &SitemapState) -> BTreeMap<CameraKey, Facing> {
         .collect();
     let mut out = BTreeMap::new();
     for cam in site.cameras.keys().map(|v| &v.camera) {
-        if out.contains_key(cam) {
-            continue;
-        }
         let Some(view) = drawn_view(site, cam) else {
             continue;
         };
+        if out.contains_key(&view) {
+            continue;
+        }
         let Some(pose) = site.cameras.get(&view) else {
             continue;
         };
@@ -108,7 +109,7 @@ pub fn facings(s: &SitemapState) -> BTreeMap<CameraKey, Facing> {
             };
             site.cameras.get(&key).map(|p| p.yaw_deg.value)
         };
-        out.insert(cam.clone(), facing(&clues, view_yaw));
+        out.insert(view, facing(&clues, view_yaw));
     }
     out
 }

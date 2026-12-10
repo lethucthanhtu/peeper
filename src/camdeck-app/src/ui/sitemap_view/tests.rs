@@ -26,6 +26,7 @@ use crate::state::{AppState, Effect, Msg};
 use crate::story::site::Site;
 use crate::ui::theme;
 
+mod facing;
 mod heading;
 mod map_screen;
 mod result;
@@ -139,6 +140,16 @@ fn empty_site() -> Site {
         links: Vec::new(),
         zones: HashMap::new(),
     }
+}
+
+/// The name a screen reader gives camera `n` on the map of `state`, facing included.
+fn camera_name(state: &AppState, n: usize) -> String {
+    let facings = crate::sitemap::facings(&state.sitemap);
+    let facing = facings
+        .iter()
+        .find(|(v, _)| v.camera == key(n))
+        .map(|(_, f)| *f);
+    super::mark::label(NAMES[n], true, facing)
 }
 
 struct Rig {
@@ -318,9 +329,10 @@ fn unknown_pose_camera_drawn_greyed() {
             since: std::time::Instant::now(),
         },
     );
+    let gate = camera_name(&state, 0);
     let rig = rig(state, empty_site());
-    rig.harness.get_by_label("Yard moved, waiting to re-locate");
-    rig.harness.get_by_label("Camera Gate");
+    rig.harness.get_by_label("Yard moved, direction unknown");
+    rig.harness.get_by_label(&gate);
     let p = theme::palette();
     assert_eq!(canvas::camera_colour(false), p.text_faint);
     assert_ne!(canvas::camera_colour(true), canvas::camera_colour(false));
@@ -328,10 +340,11 @@ fn unknown_pose_camera_drawn_greyed() {
 
 #[test]
 fn cameras_have_accesskit_labels() {
-    let rig = rig(state_with_map(3), empty_site());
-    for name in NAMES {
-        rig.harness
-            .get_by_role_and_label(Role::Button, &format!("Camera {name}"));
+    let state = state_with_map(3);
+    let names: Vec<String> = (0..3).map(|n| camera_name(&state, n)).collect();
+    let rig = rig(state, empty_site());
+    for name in &names {
+        rig.harness.get_by_role_and_label(Role::Button, name);
     }
     rig.harness
         .get_by_label_contains("Map. Cameras: Gate, Shed, Yard.");
@@ -540,9 +553,11 @@ fn question_guess_is_what_yes_confirms() {
 
 #[test]
 fn arrow_key_moves_a_focused_camera_one_cell() {
-    let mut rig = rig(state_with_map(2), empty_site());
+    let state = state_with_map(2);
+    let gate = camera_name(&state, 0);
+    let mut rig = rig(state, empty_site());
     rig.harness
-        .get_by_role_and_label(Role::Button, "Camera Gate")
+        .get_by_role_and_label(Role::Button, &gate)
         .focus();
     rig.harness.run();
     rig.harness.key_press(egui::Key::ArrowRight);
@@ -557,10 +572,12 @@ fn arrow_key_moves_a_focused_camera_one_cell() {
 
 #[test]
 fn dragging_a_camera_sends_its_new_place_on_release() {
-    let mut rig = rig(state_with_map(2), empty_site());
+    let state = state_with_map(2);
+    let gate = camera_name(&state, 0);
+    let mut rig = rig(state, empty_site());
     let from = rig
         .harness
-        .get_by_role_and_label(Role::Button, "Camera Gate")
+        .get_by_role_and_label(Role::Button, &gate)
         .rect()
         .center();
     rig.harness.hover_at(from);

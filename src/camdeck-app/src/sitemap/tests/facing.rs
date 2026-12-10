@@ -22,7 +22,7 @@ fn stored_yaw(st: &AppState) -> f32 {
 }
 
 fn facing_of(st: &AppState) -> Facing {
-    facings(&st.sitemap)[&key(0)]
+    facings(&st.sitemap)[&known_view(st, 0)]
 }
 
 fn pan(st: &mut AppState, pan: f32) {

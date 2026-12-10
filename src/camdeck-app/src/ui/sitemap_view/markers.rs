@@ -1,18 +1,19 @@
 //! What you can touch on the map: the cameras (focus, click, drag, arrow keys) and the blind
 //! spots (focus, click). Each has an AccessKit label, so a screen reader hears the same map.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use eframe::egui::{self, Key, Rect, Role, Sense, Vec2};
 
 use camdeck_geo::grid::CELL_M;
+use camdeck_sitemap::facing::Facing;
 use camdeck_sitemap::model::{OwnerEdit, SiteFile};
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::bearing::Draft;
 use super::canvas::{self, Frame};
-use super::{ViewState, facing, turn, words};
+use super::{ViewState, facing, mark, turn, words};
 use crate::i18n::{self, Key as Text};
 use crate::sitemap::SitemapMsg;
 use crate::sitemap::zones::Zone;
@@ -40,6 +41,8 @@ pub struct Ctx<'a> {
     pub zones: &'a [Zone],
     /// The names of the areas with no camera on the map.
     pub unplaced: &'a [String],
+    /// Which way each camera looks now, by the view carrying its facing mark.
+    pub facings: &'a BTreeMap<ViewKey, Facing>,
 }
 
 impl Ctx<'_> {
@@ -75,7 +78,7 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             .accessibility_label(label),
         |ui| {
             let painter = ui.painter_at(rect);
-            canvas::paint(&painter, &frame, cx.site, |v| cx.known(v), stories);
+            canvas::paint(&painter, &frame, cx.site, |v, p| mark::cone(cx, v, p), stories);
             let to_screen = |p| frame.to_screen(p);
             let selected = mem.zone.as_ref().map(ZoneEdit::area_id);
             let picked = crate::ui::map::zones::draw(ui, cx.zones, to_screen, selected);
@@ -168,6 +171,7 @@ fn cameras(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) -> V
     let editable = !cx.state.sitemap.read_only;
     for (view, pose) in &cx.site.cameras {
         let known = cx.known(view);
+        let facing = mark::of(cx, view);
         let at = match &mem.drag {
             Some((v, m)) if v == view => *m,
             _ => pose.xy.value,
@@ -182,13 +186,9 @@ fn cameras(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) -> V
         let resp = ui.interact(rect, ui.scope_id().with(("sitemap.camera", view)), sense);
         let name = cx.name(&view.camera);
         let hint = editable.then(|| i18n::t(Text::SmEditHint));
-        set_a11y(
-            ui,
-            &resp,
-            Role::Button,
-            &words::camera_label(&name, known),
-            hint,
-        );
+        let label = mark::label(&name, known, facing);
+        set_a11y(ui, &resp, Role::Button, &label, hint);
+        let resp = resp.on_hover_text(label);
         if resp.clicked() || resp.drag_started() || resp.gained_focus() {
             mem.selected = Some(view.clone());
         }
@@ -196,8 +196,12 @@ fn cameras(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) -> V
             msgs.extend(drag(ui, &resp, frame, view, mem));
             msgs.extend(arrow_keys(ui, &resp, view, at));
         }
-        let colour = canvas::camera_colour(known);
+        let shown = mark::shown_known(cx, view);
+        let colour = canvas::camera_colour(shown);
         let painter = ui.painter();
+        if let Some(facing) = facing {
+            mark::paint(painter, centre, facing);
+        }
         painter.circle_filled(centre, DOT_PX, colour);
         painter.circle_stroke(centre, DOT_PX, egui::Stroke::new(1.5, p.bg_panel));
         if mem.selected.as_ref() == Some(view) {
@@ -208,7 +212,7 @@ fn cameras(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) -> V
             egui::Align2::LEFT_CENTER,
             &name,
             theme::font(theme::text::CAPTION),
-            if known { p.text } else { p.text_faint },
+            if shown { p.text } else { p.text_faint },
         );
         theme::paint_focus_ring(ui, &resp, radius::MD);
     }

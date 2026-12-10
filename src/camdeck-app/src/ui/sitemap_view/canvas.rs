@@ -84,6 +84,16 @@ pub fn camera_colour(known: bool) -> Color32 {
     if known { p.accent } else { p.text_faint }
 }
 
+/// How to draw one camera's cone: along which heading, and whether that heading is known (an
+/// unknown one is drawn greyed).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cone {
+    /// Degrees clockwise from map up.
+    pub yaw_deg: f32,
+    /// The camera looks this way; `false` greys the cone.
+    pub known: bool,
+}
+
 /// The box (metres) that holds the grid and every camera, with a margin.
 pub fn bounds(site: &SiteFile) -> ([f32; 2], [f32; 2]) {
     let mut lo = [f32::INFINITY; 2];
@@ -132,7 +142,7 @@ pub fn paint(
     painter: &egui::Painter,
     frame: &Frame,
     site: &SiteFile,
-    known: impl Fn(&camdeck_sitemap::ViewKey) -> bool,
+    cone_of: impl Fn(&camdeck_sitemap::ViewKey, &CameraPose) -> Option<Cone>,
     stories: &Site,
 ) {
     let p = theme::palette();
@@ -145,8 +155,8 @@ pub fn paint(
         }
     }
     for (view, pose) in &site.cameras {
-        if known(view) {
-            painter.add(cone(frame, pose));
+        if let Some(c) = cone_of(view, pose) {
+            painter.add(cone(frame, pose, c));
         }
     }
     paint_stories(painter, frame, site, stories);
@@ -203,22 +213,22 @@ fn paint_cells(painter: &egui::Painter, frame: &Frame, g: &PackedGrid) {
     }
 }
 
-/// The wedge a camera sees: its apex, an arc at `reach_m`, translucent.
-fn cone(frame: &Frame, pose: &CameraPose) -> Shape {
-    let p = theme::palette();
+/// The wedge a camera sees: its apex, an arc at `reach_m` along `c`, translucent.
+fn cone(frame: &Frame, pose: &CameraPose, c: Cone) -> Shape {
+    let colour = camera_colour(c.known);
     let apex = pose.xy.value;
     let reach = reach_m(pose);
     let half = (pose.hfov_deg.value * 0.5).clamp(1.0, MAX_CONE_DEG * 0.5);
     let mut pts = vec![frame.to_screen(apex)];
     for i in 0..=CONE_STEPS {
         let t = i as f32 / CONE_STEPS as f32;
-        let a = (pose.yaw_deg.value + (2.0 * t - 1.0) * half).to_radians();
+        let a = (c.yaw_deg + (2.0 * t - 1.0) * half).to_radians();
         pts.push(frame.to_screen([apex[0] + a.sin() * reach, apex[1] + a.cos() * reach]));
     }
     Shape::convex_polygon(
         pts,
-        p.accent.gamma_multiply(CONE_ALPHA),
-        Stroke::new(1.0, p.accent.gamma_multiply(CONE_ALPHA * 2.0)),
+        colour.gamma_multiply(CONE_ALPHA),
+        Stroke::new(1.0, colour.gamma_multiply(CONE_ALPHA * 2.0)),
     )
 }
 
