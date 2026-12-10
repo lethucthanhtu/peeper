@@ -59,6 +59,10 @@ pub struct ScanManifest {
     /// Present once the stitcher has run.
     #[serde(default)]
     pub stitch: Option<StitchResult>,
+    /// Whether the camera said it was back at its home preset when the scan ended: `false`
+    /// when the park returned an error, absent when no park answer was waited for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<bool>,
 }
 
 impl ScanManifest {

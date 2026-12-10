@@ -105,6 +105,7 @@ pub fn write_scan(
         exclusions: Exclusions::default(),
         frames: records,
         stitch: None,
+        parked: Some(true),
     };
     std::fs::write(dir.join("scan.json"), manifest.to_json()?)?;
     Ok(manifest)

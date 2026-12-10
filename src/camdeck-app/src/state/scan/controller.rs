@@ -102,7 +102,8 @@ impl ScanController {
             ScanInput::CaptureFailed => self.capture_failed(now, out),
             ScanInput::Saved { record } => self.saved(now, record, out),
             ScanInput::SaveFailed(why) => self.save_failed(now, why, out),
-            ScanInput::ParkDone | ScanInput::ParkFailed => self.park_done(out),
+            ScanInput::ParkDone => self.park_done(true, out),
+            ScanInput::ParkFailed => self.park_done(false, out),
             ScanInput::StitchProgress { done, total } => {
                 if let Some(run) = self.run.as_mut() {
                     run.stitch_progress = Some((done, total));
@@ -296,13 +297,16 @@ impl ScanController {
         }
     }
 
-    fn park_done(&mut self, out: &mut Vec<ScanAction>) {
+    /// The park answered; `ok` is false when it returned an error. A failed park still ends
+    /// the scan the same way, but the report says the camera may not be back at home.
+    fn park_done(&mut self, ok: bool, out: &mut Vec<ScanAction>) {
         let Some(run) = self.run.as_mut() else {
             return;
         };
         if !matches!(run.phase, Phase::Parking) {
             return;
         }
+        run.parked = Some(ok);
         if run.abort.is_some() {
             self.finish(Outcome::Aborted, None, out);
         } else if run.frames.len() >= 2 {

@@ -73,10 +73,16 @@ fn a_new_folder_says_it_was_interrupted_until_it_finishes() {
         stitch: None,
         moves: 2,
         park_skipped: false,
+        parked: Some(false),
         budget_cut: false,
     };
     folder.finish(&report).expect("finish");
     let m = read(&folder);
     assert_eq!(m.abort_reason.as_deref(), Some(AbortReason::Stopped.code()));
     assert_eq!(m.exclusions.skipped_steps, vec![3]);
+    assert_eq!(
+        m.parked,
+        Some(false),
+        "a failed park is kept in the manifest"
+    );
 }

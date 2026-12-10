@@ -260,7 +260,8 @@ Click-to-point is a **manual user move**, not part of a scan:
   "stitch": { "status": "ok", "focal_px": 812.4, "width": 6144, "height": 1536,
               "yaw_range_deg": [-150.0, 150.0], "pitch_range_deg": [-30.0, 30.0],
               "poses": [ { "index": 0, "yaw": 0.0, "pitch": 0.0, "roll": 0.0 } ],
-              "unregistered": [] }
+              "unregistered": [] },
+  "parked": true
 }
 ```
 
@@ -422,7 +423,9 @@ Deviations from the text above, and why:
    ends.
 6. **Parking:** a removed camera still gets a park attempt; on shutdown the app waits up to 2 s
    for the park. A move or park the camera does not answer within 20 s counts as failed. A stop
-   while a frame is written keeps that frame, then parks.
+   while a frame is written keeps that frame, then parks. A park that returns an error still
+   ends the scan, but the dialog warns that the camera may not be back at home and the manifest
+   records `"parked": false` (absent when no park answer was waited for).
 7. **Privacy:** a separate one-shot CPU detector masks people and vehicles before the frame is
    written (the model loads lazily, once per scan). The deadline is checked between frames. Mask
    edges are rounded outward. The manifest holds a hash of the camera id (SHA-256, first 8 bytes,

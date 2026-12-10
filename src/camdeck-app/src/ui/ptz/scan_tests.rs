@@ -15,7 +15,11 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use super::{PtzState, scan, scan_dialog, show as show_ptz};
 use crate::actions::Keymap;
 use crate::i18n::{self, scan as words};
-use crate::state::scan::{ConfigMode, ScanConfig, ScanEvent, ScanPhase, ScanPlan, plan};
+use camdeck_pano::manifest::{Outcome, ScanMode};
+
+use crate::state::scan::{
+    AbortReason, ConfigMode, ScanConfig, ScanEvent, ScanPhase, ScanPlan, ScanReport, plan,
+};
 use crate::state::{AppState, Msg, update};
 use crate::ui::grid::OverlayCtx;
 use crate::ui::modal::PopupManager;
@@ -399,4 +403,48 @@ fn unticking_every_position_leaves_start_disabled_even_when_approved() {
         h.run();
     }
     assert!(is_disabled(&h, words::scan_start()));
+}
+
+/// The last scan of [`cam`], stopped, with the given park answer.
+fn stopped_report(parked: Option<bool>) -> ScanReport {
+    ScanReport {
+        device: cam(),
+        mode: ScanMode::Preset,
+        outcome: Outcome::Aborted,
+        abort_reason: Some(AbortReason::Stopped),
+        failure: None,
+        home_preset: 1,
+        frames: Vec::new(),
+        skipped_steps: Vec::new(),
+        stitch: None,
+        moves: 2,
+        park_skipped: false,
+        parked,
+        budget_cut: false,
+    }
+}
+
+#[test]
+fn a_failed_park_warns_that_the_camera_may_not_be_home() {
+    let mut h = dialog_harness();
+    h.state_mut().state.scan.last_report = Some(stopped_report(Some(false)));
+    h.run();
+    assert!(park_warning_shown(&h));
+}
+
+#[test]
+fn a_finished_park_shows_no_warning() {
+    let mut h = dialog_harness();
+    h.state_mut().state.scan.last_report = Some(stopped_report(Some(true)));
+    h.run();
+    assert!(!park_warning_shown(&h));
+}
+
+/// A status line carries its text as the node value, after the word for its severity.
+fn park_warning_shown(h: &Harness<'static, DialogHs>) -> bool {
+    let warning = words::scan_park_failed();
+    h.query_by(|n| {
+        n.role() == egui::accesskit::Role::Status && n.value().is_some_and(|v| v.contains(warning))
+    })
+    .is_some()
 }

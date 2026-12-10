@@ -85,6 +85,7 @@ impl ScanFolder {
             exclusions: Exclusions::default(),
             frames: Vec::new(),
             stitch: None,
+            parked: None,
         };
         let folder = Self { dir, manifest };
         folder.write_manifest()?;
@@ -138,6 +139,7 @@ impl ScanFolder {
         m.frames.clone_from(&report.frames);
         m.exclusions.skipped_steps.clone_from(&report.skipped_steps);
         m.stitch.clone_from(&report.stitch);
+        m.parked = report.parked;
         self.write_manifest()
     }
 

@@ -112,6 +112,7 @@ fn report(n: u8, placed: u32, lost: u32, cut: bool) -> ScanReport {
         }),
         moves: 4,
         park_skipped: false,
+        parked: Some(true),
         budget_cut: cut,
     }
 }

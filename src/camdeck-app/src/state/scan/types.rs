@@ -255,6 +255,10 @@ pub struct ScanReport {
     pub moves: u32,
     /// The park was not sent because the user took the camera over.
     pub park_skipped: bool,
+    /// Whether the camera said it was back at home: `Some(false)` when the park returned an
+    /// error, so the camera may be left pointing elsewhere, and `None` when no park answer was
+    /// waited for (the park was skipped, or sent as the app closed).
+    pub parked: Option<bool>,
     /// The move budget ended the plan early.
     pub budget_cut: bool,
 }

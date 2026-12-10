@@ -186,6 +186,13 @@ words!(
     "The last scan did not work.",
     "Lần quét trước không thành công."
 );
+words!(
+    /// Dialog warning: the park after the last scan returned an error.
+    scan_park_failed,
+    scan_park_failed_in,
+    "The camera may not be back at its home position.",
+    "Camera có thể chưa về lại vị trí gốc."
+);
 
 /// What the scan is doing, in words.
 pub fn scan_phase(phase: ScanPhase) -> &'static str {
@@ -375,6 +382,7 @@ mod tests {
             scan_stop_in(lang),
             scan_last_done_in(lang),
             scan_last_stopped_in(lang),
+            scan_park_failed_in(lang),
             scan_last_failed_in(lang),
         ]
         .map(str::to_owned)

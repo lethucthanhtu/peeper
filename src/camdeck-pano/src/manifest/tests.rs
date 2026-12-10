@@ -81,6 +81,7 @@ fn sample() -> ScanManifest {
             }],
             unregistered: vec![],
         }),
+        parked: Some(false),
     }
 }
 

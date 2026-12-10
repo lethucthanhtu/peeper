@@ -65,6 +65,8 @@ pub(crate) struct Run {
     pub stitch: Option<StitchResult>,
     pub budget_cut: bool,
     pub park_skipped: bool,
+    /// The park answer: `Some(true)` done, `Some(false)` failed, `None` not waited for.
+    pub parked: Option<bool>,
 }
 
 impl Run {
@@ -88,6 +90,7 @@ impl Run {
             stitch: None,
             budget_cut: false,
             park_skipped: false,
+            parked: None,
         }
     }
 
@@ -104,6 +107,7 @@ impl Run {
             stitch: self.stitch,
             moves: self.moves,
             park_skipped: self.park_skipped,
+            parked: self.parked,
             budget_cut: self.budget_cut,
         }
     }

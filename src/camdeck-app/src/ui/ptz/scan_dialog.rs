@@ -115,6 +115,9 @@ fn last_result(ui: &mut egui::Ui, report: Option<&ScanReport>, id: &DeviceId) {
             .font(theme::font(text::CAPTION))
             .color(theme::palette().text_muted),
     );
+    if report.parked == Some(false) {
+        status_line(ui, Severity::Warning, words::scan_park_failed());
+    }
     ui.add_space(space::SM);
 }
 

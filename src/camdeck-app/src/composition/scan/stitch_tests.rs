@@ -116,6 +116,7 @@ fn manifest(stitch: Option<StitchResult>) -> ScanManifest {
         exclusions: Exclusions::default(),
         frames: Vec::new(),
         stitch,
+        parked: Some(true),
     }
 }
 
