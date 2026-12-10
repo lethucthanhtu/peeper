@@ -236,4 +236,6 @@ pub enum Effect {
     Sitemap(crate::sitemap::SitemapEffect),
     /// Work of a PTZ panorama scan (ADR-0046); the only path by which a scan moves a camera.
     Scan(super::scan::ScanEffect),
+    /// Work of a turning-range measurement (ADR-0074); the only path by which it moves a camera.
+    PanMeasure(super::pan_measure::MeasureEffect),
 }

@@ -2,13 +2,16 @@
 
 use super::{
     AppState, Effect, Msg, alarms, app_update, areas, audio, bridges, cameras, controls, detection,
-    live, map, playback, prefs, presets, ptz, recording, scan, schedule, shell, sync,
+    live, map, pan_measure, playback, prefs, presets, ptz, recording, scan, schedule, shell,
+    sync,
 };
 
 /// Applies `msg` to `state` and returns the effects to run. A PTZ command that any feature
-/// sends goes through the scan's takeover check here, so no sender can skip it.
+/// sends goes through the takeover checks of the measurement and the scan here, so no sender
+/// can skip them.
 pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     let fx = route(state, msg);
+    let fx = pan_measure::take_over(state, fx);
     scan::take_over(state, fx)
 }
 
@@ -222,5 +225,6 @@ fn route(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::Sitemap(..)
         | Msg::OpenCameraFromMap(..)) => map::reduce(state, m),
         m @ Msg::Scan(..) => scan::reduce(state, m),
+        m @ Msg::PanMeasure(..) => pan_measure::reduce(state, m),
     }
 }

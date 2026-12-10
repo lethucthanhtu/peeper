@@ -70,7 +70,12 @@ pub(crate) fn reduce_at(state: &mut AppState, event: ScanEvent, now: Instant) ->
             fx
         }
         ScanEvent::Stop => abort(state, AbortReason::Stopped, now),
-        ScanEvent::Shutdown => abort(state, AbortReason::Shutdown, now),
+        ScanEvent::Shutdown => {
+            // The app is closing: a turning-range measurement stops too (ADR-0074).
+            let mut fx = super::super::pan_measure::on_quit(state);
+            fx.extend(abort(state, AbortReason::Shutdown, now));
+            fx
+        }
         ScanEvent::Runner { seq, input } => {
             if seq != state.scan.seq || matches!(input, ScanInput::Start { .. }) {
                 return Vec::new();

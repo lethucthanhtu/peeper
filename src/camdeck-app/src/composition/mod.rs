@@ -34,6 +34,7 @@ mod clip;
 mod cloud;
 mod detection_area;
 mod maintenance;
+mod pan_measure;
 mod preset_names;
 mod ptz_fallback;
 mod ptz_observer;
@@ -900,17 +901,8 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::Sitemap(e) => sitemap::run(rt, state, e, n),
         Effect::Scan(e) => scan::run(rt, state, e, n),
         Effect::Snapshot(id, dir) => snapshot_batch::one(rt, state, id, dir, n),
-        Effect::ResumeAll => {
-            for h in rt.tiles.handles.values() {
-                h.resume();
-            }
-            if let Some(pb) = &rt.tiles.playback {
-                pb.handle.resume();
-            }
-            if let Some(gpu) = &rt.gpu {
-                gpu.housekeeping();
-            }
-        }
+        Effect::ResumeAll => snapshot_batch::resume_all(rt),
+        Effect::PanMeasure(e) => pan_measure::run(rt, state, e, n),
         Effect::ActivateWindow => {
             if let Some(f) = &rt.activate {
                 f();

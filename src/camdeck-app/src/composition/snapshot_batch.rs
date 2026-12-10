@@ -67,3 +67,16 @@ pub(super) fn one(rt: &Runtime, state: &AppState, id: DeviceId, dir: PathBuf, n:
         ));
     });
 }
+
+/// The window is back from the tray: every tile and the playback resume, and the GPU tidies up.
+pub(super) fn resume_all(rt: &Runtime) {
+    for h in rt.tiles.handles.values() {
+        h.resume();
+    }
+    if let Some(pb) = &rt.tiles.playback {
+        pb.handle.resume();
+    }
+    if let Some(gpu) = &rt.gpu {
+        gpu.housekeeping();
+    }
+}
