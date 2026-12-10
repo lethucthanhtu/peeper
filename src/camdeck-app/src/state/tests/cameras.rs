@@ -156,3 +156,50 @@ fn remove_camera_closes_its_playback_and_verify_code_dialog() {
         [Effect::SetVerificationCode(d, _)] if d == &id
     ));
 }
+
+#[test]
+fn removing_a_camera_cancels_its_clip_and_forgets_its_ptz_failure_and_held_preset_delete() {
+    use crate::ptz_failure::PtzFailReason;
+    let id = DeviceId::lan("a");
+    let mut st = state_with(&id);
+    update(
+        &mut st,
+        Msg::OpenPlayback {
+            device: id.clone(),
+            day: (2026, 11, 24),
+            day_start_unix: 1_700_000_000,
+        },
+    );
+    update(&mut st, Msg::OpenClipExport);
+    update(&mut st, Msg::Clip(ClipMsg::SetDir(r"E:\Clips".into())));
+    let fx = update(&mut st, Msg::Clip(ClipMsg::Confirm));
+    let seq = fx
+        .iter()
+        .find_map(|e| match e {
+            Effect::ClipStart { seq, .. } => Some(*seq),
+            _ => None,
+        })
+        .expect("the export starts");
+    update(
+        &mut st,
+        Msg::PtzFailed(id.clone(), PtzCmd::Stop, PtzFailReason::Unreachable),
+    );
+    update(
+        &mut st,
+        Msg::DeletePreset {
+            device: id.clone(),
+            preset: PresetId::new("1"),
+        },
+    );
+    assert!(st.ptz_failures.is_failing(&id) && st.preset_undo.due(&id).is_some());
+
+    let fx = update(&mut st, Msg::RemoveCamera(id.clone()));
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::ClipCancel(s) if *s == seq)),
+        "{fx:?}"
+    );
+    assert!(!st.clip.busy() && st.clip.dialog.is_none());
+    assert!(!st.ptz_failures.is_failing(&id));
+    assert_eq!(st.preset_undo.due(&id), None);
+}

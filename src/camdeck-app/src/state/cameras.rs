@@ -7,6 +7,7 @@ use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 
 use super::effect::Effect;
 use super::msg::Msg;
+use super::playback::close_playback;
 use super::rename;
 use super::shell::{Dialog, open};
 use super::{AppState, unrouted};
@@ -343,6 +344,8 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.area.forget(&id);
             state.maint.forget(&id);
             state.day_events.forget_device(&id);
+            state.ptz_failures.forget(&id);
+            state.preset_undo.forget(&id);
             let mut fx = vec![
                 Effect::StopTile(id.clone()),
                 Effect::DeleteCameraPresetThumbs(id.clone()),
@@ -351,10 +354,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Effect::SaveLayout,
             ];
             if state.playback.as_ref().is_some_and(|p| p.device == id) {
-                state.playback = None;
-                // As ClosePlayback: no panel is left to fill, so drop a parked fetch.
-                state.day_events.forget_deferred();
-                fx.push(Effect::PlaybackStop);
+                fx.extend(close_playback(state));
             }
             fx
         }
