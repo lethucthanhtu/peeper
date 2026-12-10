@@ -202,6 +202,11 @@ outer radius minus the inset.
   Areas**: the area sketch (with a calm zero-area empty state) before a build, the built map with
   areas as named zones after it. See
   [ui-dna.md §3.10](docs/design/ui-dna.md#310-map-screen-uimap-adr-0060-addendum-adr-0070).
+- **Camera moves by itself (panorama scan):** an entry row in the Presets popup (disabled with a
+  hint while another camera is busy), an approve-before-start modal whose Primary stays off until
+  the session is approved, and a top-centre in-tile banner with **Stop scan** that is a polite live
+  region and shows even with the controls hidden. See
+  [ui-dna.md §3.12](docs/design/ui-dna.md#312-ptz-panorama-scan-uiptzscanrs-uiptzscan_dialogrs-adr-0046).
 
 **The Focus Rule.** Every focusable widget shows a 2 px accent ring inside its own shape, and Tab
 order follows the visual order.

@@ -665,6 +665,41 @@ Open **Presets** to view your camera's saved positions (**Position {n}**, or **N
 - Click **Delete position** (trash) to remove a preset along with its cached thumbnail. If a preset schedule still moves the camera to that position, a card on the tile first asks "Delete (position)?" and lists the schedule times that use it; **Cancel** is focused, so `Enter` keeps it. After the delete, a toast offers **Undo** for about ten seconds. The camera only gets the delete when that toast goes, so **Undo** brings the position back exactly as it was. If Peeper is closed while the toast is up, the delete is not sent.
 - For LAN cameras that report PTZ position, Peeper updates the active preset area when the camera is moved from another app. On those cameras, a large scene change that Peeper did not cause clears the area until the next position check recognizes a preset. Scene changes within 30 seconds of Peeper's own preset move are ignored, and on cameras whose position is not read the area is never cleared this way.
 
+### Scan panorama
+
+A camera that can pan, and that has at least one saved position, can take a row of pictures and
+join them into one wide picture of everything it can see. Open **Presets** on the tile and choose
+**Scan panorama…**. When another camera is being scanned the entry is dimmed (**Another camera is
+being scanned**): only one camera scans at a time.
+
+- **How to scan:** **Visit saved positions** goes to the positions you tick. **Turn step by step**
+  turns the camera in small steps over its whole range (one or two **Rows**), for cameras that can
+  turn step by step. You can leave steps out, for example `3, 4`, to keep a private view out of the
+  scan.
+- **Start and finish at:** the saved position the camera starts from and goes back to at the end.
+- **Before the camera moves by itself:** the first time after you open Peeper, you must allow
+  scanning. The camera turns on its own and then goes back to the position you chose. Peeper cannot
+  turn off the camera maker's own alerts on your phone or its recording to the SD card. Press **I
+  understand, allow scanning**; this lasts until you close Peeper. **Start scan** stays off until
+  then.
+- **While it scans:** the tile shows **Scanning: manual controls will cancel** at the top, with what
+  the camera is doing and how far it is, and a **Stop scan** button. The banner shows even when the
+  PTZ controls are hidden. If you move the camera yourself, the scan stops. It also stops when the
+  camera starts recording an event, is removed, or loses its picture for a while.
+- **Limits:** a scan makes at most 15 moves and takes at most 5 minutes, and a camera makes at most
+  40 scan moves an hour. The camera rests a few seconds between moves. When a limit is reached the
+  scan stops early and goes back to the start position.
+- **Alerts:** while a camera is being scanned, and for a short while after, its alarms make no
+  toast or sound in Peeper. They are still listed in the notification centre, marked **During
+  scan**. Other cameras are not affected. If the camera itself reports something its turning cannot
+  cause, such as a person, a vehicle, a doorbell or smoke, the scan stops so you do not miss it.
+- **Privacy:** people and vehicles are covered with grey boxes before any picture is saved. The
+  pictures are stored only on this computer, under the `scans` folder of Peeper's data folder, and
+  are never sent anywhere.
+- **Joining:** after the last picture Peeper joins them in a separate helper program
+  (**Joining the pictures**). If the pictures do not overlap enough, the scan says so and keeps the
+  pictures. Viewing the panorama in Peeper comes in a later version.
+
 ### Preset schedule
 
 For cameras that support PTZ presets, open the tile's **More** menu and click **Preset
@@ -1388,7 +1423,8 @@ for the keyboard shortcuts. A **Build map from cameras** button sits above it (s
 - **Manage areas:** **Manage areas** opens **Settings > Areas**, the list editor, where you create,
   rename, delete and reorder areas and assign cameras.
 
-Building a map never moves a camera and nothing leaves your computer.
+Building a map never moves a camera unless you tick **Sweep PTZ cameras first**, and nothing
+leaves your computer.
 
 #### After you build a map
 
@@ -1399,12 +1435,20 @@ people have walked between cameras.
   apart. It skips a camera whose pictures are night or infrared. It then looks for the ground in
   each picture and estimates where each camera stands, how high it is and where it points. A
   progress card shows the step, and **Cancel** stops the build. When the build ends, fails or is
-  cancelled, Peeper deletes the stills. A build only reads pictures: it never moves a camera.
+  cancelled, Peeper deletes the stills. A plain build only reads pictures: it never moves a camera.
   A camera that Peeper already knows is offline when the build starts is skipped: Peeper does not
   ask it for pictures. If it already had a place on the map, it keeps that place and your edits;
   it is just not measured again. The result line says how many were skipped, for example "Placed 2
   of 5 cameras. 1 was offline and was skipped." If every camera is offline, the build stops and the
   map is left as it is.
+- **Sweep PTZ cameras first:** This option sits under **Build map** when at least one camera can
+  pan and has saved positions. It starts unticked each time you open Peeper. Ticked, Build map first
+  runs a panorama scan (see **Scan panorama**) on each such camera, one after another, and then
+  builds the map. Ticking it and clicking Build map counts as allowing scans for this session, with
+  the same limits and alerts as a scan you start yourself. The progress card says which camera is
+  being scanned, and **Cancel** stops the scan and the build. The side panel then shows how far
+  each camera can pan, for example "Can pan about 180°, fair". If a scan is refused, stopped or
+  gives no usable range, Peeper builds the map from still pictures only and says why.
 - **What you see:** The same screen now shows the real layout on a flat ground plan, in metres. A
   grid of 0.25 m cells shows the ground. Each camera has a cone that shows where it looks. Blind
   spots are the gaps between covered areas, with their size in square metres. Click **Build again**

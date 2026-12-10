@@ -390,6 +390,57 @@ Left for the app lane: `Ptz::absolute_move` and `position`, `PtzPosition` use, t
 and effects, privacy masking, the viewer, the click-to-point correction loop, the process launch
 (job object, below-normal priority) and the Build map hook.
 
+### App side (2026-12-10)
+
+Built: the scan controller, effects and runner (section 2), position planning (section 3, modes
+3a and 3c), privacy masking (section 6), the stitch launch (section 4), alerts during a scan
+(section 7) and the scan dialog, running banner and Stop (the dialog part of section 8). Every
+test drives `camdeck_pano::synth::FakePtzCamera` with a fake clock; no real camera was moved.
+
+Where it lives: `state/scan/` (pure reducer: `plan`, `budget`, `controller`, `route`, `sweep`,
+`alerts`, `reduce`), `composition/scan/` (moves, frame grab, masking and save, the stitch helper,
+the store), `ui/ptz/scan*.rs` (entry, banner, dialog) and the strings in `i18n/scan.rs`.
+
+Deviations from the text above, and why:
+
+1. **No absolute moves yet.** `Ptz::absolute_move` and `position` are not added, so mode 3b (the
+   absolute grid) is not offered. A step that needs one is refused without moving. Mode 3c (timed
+   relative pulses) covers cameras with fewer than two saved positions, with `skip_steps` and one
+   or two rows.
+2. **A move is done when the camera acknowledges it**, then the settle time and the stability
+   probe run. Moves may go through the cloud twin of a camera when that is how it moves today.
+3. **The budget is constants** (`budget.rs`): 15 moves per scan, 40 per camera per hour, 5 minutes
+   per scan, 3 s cool-down, 2 s settle. Running out ends the scan with `budget_cut` and parks.
+4. **Approval is per session.** `Approve` is only sent by the dialog's button and lasts until the
+   app closes; `Start` without it is refused (`NotApproved`). `Start` is also refused while the
+   camera records an event. No MCP tool or agent can approve or start a scan.
+5. **Stream:** the scan asks for the main stream and gives back the sub stream at the end; a
+   stream change chosen during the scan is held until it ends.
+6. **Parking:** a removed camera still gets a park attempt; on shutdown the park is best effort
+   within 2 s.
+7. **Privacy:** a separate one-shot CPU detector masks people and vehicles before the frame is
+   written (the model loads lazily, once per scan). The deadline is checked between frames. Mask
+   edges are rounded outward. The manifest holds a hash of the camera id (SHA-256, first 8 bytes,
+   hex), never the id. A folder whose scan never finished reads as interrupted.
+8. **Stitch launch:** `peeper-stitch` runs through `camdeck_bridge::host::job::spawn_helper` (Job
+   Object, 1024 MB cap, one process, below-normal priority) with JSON lines on its pipes, a 60 s
+   limit, stderr discarded, and is killed after its result. A reply in another protocol version is
+   a failure. The app reads the manifest's `stitch` section back. A missing helper says "the
+   stitching tool is not installed".
+9. **Alerts:** a scanned camera's alarms are filed tagged "during scan" with no toast or sound,
+   for the scan and a short quiet time after. Peeper's own detection skips frames while the camera
+   travels and never stops a scan. A camera alarm the sweep cannot cause (person, vehicle, pet,
+   face, PIR, baby cry, doorbell, door contact, emergency, smoke, gas, water leak) stops it; the
+   abort list in section 2 did not name detector events.
+10. **UI:** the entry sits in the Presets popup (dimmed with a hint while another camera scans),
+    the dialog closes itself if the camera loses PTZ, steps to skip are typed as a list, and the
+    banner sits at the top middle of the tile as a polite live region, shown even with the PTZ
+    chrome hidden.
+
+Left for the viewer lane: the panorama viewer (section 8 apart from the dialog), click-to-point
+(section 5) with its correction loop, `Ptz::absolute_move` / `position` and mode 3b, and MCP scan
+tools (none exist; any must stay read-only).
+
 ## Sources
 
 - `docs/research/3d-scan.md`
