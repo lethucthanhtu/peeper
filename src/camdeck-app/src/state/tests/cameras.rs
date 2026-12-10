@@ -203,3 +203,57 @@ fn removing_a_camera_cancels_its_clip_and_forgets_its_ptz_failure_and_held_prese
     assert!(!st.ptz_failures.is_failing(&id));
     assert_eq!(st.preset_undo.due(&id), None);
 }
+
+/// Saving a camera under an id that exists replaces it like Edit does: same list position, and
+/// what was learned from the old connection (presets, chosen stream, thumbnails) is dropped.
+#[test]
+fn adding_a_camera_under_an_existing_id_replaces_it_like_edit() {
+    let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+    let mut st = state_with(&a);
+    let new_cam = |id: &DeviceId, host: &str| {
+        CameraConfig::new(
+            id.clone(),
+            "Front",
+            ProviderId::lan(),
+            PresetKey::new("generic"),
+            host,
+        )
+    };
+    update(&mut st, Msg::AddCamera(new_cam(&b, "192.0.2.11")));
+    let p1 = PresetId::new("1");
+    st.chosen.insert(a.clone(), StreamId::Main);
+    st.presets.insert(
+        a.clone(),
+        vec![Preset {
+            id: p1.clone(),
+            name: "1".into(),
+            position: None,
+        }],
+    );
+    st.preset_thumbs.insert(
+        (a.clone(), p1),
+        (
+            1,
+            ThumbPixels {
+                size: [1, 1],
+                rgba: std::sync::Arc::from(vec![0_u8; 4]),
+            },
+        ),
+    );
+
+    let fx = update(&mut st, Msg::AddCamera(new_cam(&a, "192.0.2.12")));
+
+    let ids: Vec<_> = st.cameras.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(ids, vec![a.clone(), b]);
+    assert!(!st.chosen.contains_key(&a));
+    assert!(!st.presets.contains_key(&a));
+    assert!(st.preset_thumbs.is_empty());
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::StopTile(d) if d == &a))
+    );
+    assert!(
+        fx.iter()
+            .any(|e| matches!(e, Effect::StartTile(d) if d == &a))
+    );
+}

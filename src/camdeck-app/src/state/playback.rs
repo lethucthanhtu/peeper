@@ -377,7 +377,11 @@ fn clip_effects(state: &mut AppState, out: Vec<ClipOut>) -> Vec<Effect> {
             ClipOut::Saved(_) => {}
             ClipOut::OpenFolder(dir) => fx.push(Effect::OpenFolder(dir)),
             ClipOut::Failed(f) => {
-                push_banner(state, BannerKind::Error, crate::i18n::clip_failed(f).to_owned());
+                push_banner(
+                    state,
+                    BannerKind::Error,
+                    crate::i18n::clip_failed(f).to_owned(),
+                );
             }
         }
     }

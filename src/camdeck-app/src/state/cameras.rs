@@ -192,20 +192,22 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::AddCamera(cam) => {
             let id = cam.id.clone();
-            let existed = state.camera(&id).is_some();
             if let Some(g) = clean_group(&cam.group) {
                 state.groups.insert(id.clone(), g);
             }
-            state.cameras.retain(|c| c.id != id);
-            state.cameras.push(cam.into());
+            // The id exists: replace in place like EditCamera (the paved road; Import skips known
+            // ids), so the camera keeps its list position and forgets the old connection.
+            let existed = if let Some(slot) = state.cameras.iter_mut().find(|c| c.id == id) {
+                *slot = cam.into();
+                forget_connection(state, &id);
+                true
+            } else {
+                state.cameras.push(cam.into());
+                false
+            };
             state.place(id.clone());
             let mut fx = vec![Effect::SaveConfig, Effect::SaveLayout];
             if existed {
-                state.talk.forget(&id);
-                state.quick.forget(&id);
-                state.cam_settings.forget(&id);
-                state.area.forget(&id);
-                state.maint.forget(&id);
                 fx.push(Effect::StopTile(id.clone()));
             }
             fx.push(Effect::StartTile(id));
@@ -217,15 +219,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             };
             *slot = cam.into();
-            state.chosen.remove(&id);
-            state.presets.remove(&id);
-            state.cloud_named_presets.remove(&id);
-            state.preset_thumbs.retain(|(d, _), _| d != &id);
-            state.talk.forget(&id);
-            state.quick.forget(&id);
-            state.cam_settings.forget(&id);
-            state.area.forget(&id);
-            state.maint.forget(&id);
+            forget_connection(state, &id);
             vec![
                 Effect::SaveConfig,
                 Effect::StopTile(id.clone()),
@@ -307,10 +301,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.leave_fullscreen_if_empty();
             state.tiles.remove(&id);
-            state.chosen.remove(&id);
-            state.presets.remove(&id);
-            state.cloud_named_presets.remove(&id);
-            state.preset_thumbs.retain(|(d, _), _| d != &id);
+            forget_connection(state, &id);
             state.settings.preset_names.remove(id.as_str());
             state.settings.preset_areas.remove(id.as_str());
             state.settings.preset_area_sync.remove(id.as_str());
@@ -338,11 +329,6 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             if state.audio.talk_muted.as_ref() == Some(&id) {
                 state.audio.talk_muted = None;
             }
-            state.talk.forget(&id);
-            state.quick.forget(&id);
-            state.cam_settings.forget(&id);
-            state.area.forget(&id);
-            state.maint.forget(&id);
             state.day_events.forget_device(&id);
             state.ptz_failures.forget(&id);
             state.preset_undo.forget(&id);
@@ -419,4 +405,18 @@ pub(super) fn load_groups(cameras: &[CameraConfig]) -> HashMap<DeviceId, String>
         groups.insert(c.id.clone(), name);
     }
     groups
+}
+
+/// Forgets what was learned from a camera's connection: its chosen stream, presets and their
+/// thumbnails, and the per-camera dialogs and panels. Edit, replace-by-Add and Remove all use it.
+fn forget_connection(state: &mut AppState, id: &DeviceId) {
+    state.chosen.remove(id);
+    state.presets.remove(id);
+    state.cloud_named_presets.remove(id);
+    state.preset_thumbs.retain(|(d, _), _| d != id);
+    state.talk.forget(id);
+    state.quick.forget(id);
+    state.cam_settings.forget(id);
+    state.area.forget(id);
+    state.maint.forget(id);
 }

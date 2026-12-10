@@ -74,7 +74,10 @@ impl AppState {
 
     /// Leaves fullscreen when the slot it shows has just been emptied.
     pub(super) fn leave_fullscreen_if_empty(&mut self) {
-        if self.fullscreen.is_some_and(|s| self.page_slots().get(s).is_some_and(Option::is_none)) {
+        if self
+            .fullscreen
+            .is_some_and(|s| self.page_slots().get(s).is_some_and(Option::is_none))
+        {
             self.set_fullscreen(None);
         }
     }
