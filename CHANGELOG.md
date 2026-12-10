@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.44] - 2026-12-10
+
 ### Changed
 - The area map and the site map are now one screen called **Map** ("Bản đồ" in Vietnamese). Before you build a map it shows your area sketch and a **Build map from cameras** button. Nothing leaves your computer and no camera moves. After a build it shows the real layout with your areas drawn on it as named zones. You can rename an area there by selecting its zone, add one, or move a camera to another area, and a zone follows its cameras when you move them. To delete an area, use **Settings > Areas**. Peeper also suggests areas for cameras that sit close together and are not in any area yet. You accept or ignore each suggestion, and your existing areas are never changed on their own.
 - **Settings > Areas** keeps the list of areas. Its **Open 2D map** button is now **Open map**.
