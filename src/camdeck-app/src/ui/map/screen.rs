@@ -38,8 +38,8 @@ pub fn show(
     site_mem: &mut ViewState,
     grid: &mut GridMemory,
 ) -> Vec<Msg> {
+    super::escape::install(ui.ctx());
     let msgs = draw(ui, state, tiles, sketch_mem, site_mem, grid);
-    super::escape::remember(ui.ctx());
     let opened = msgs
         .iter()
         .rfind(|m| matches!(m, Msg::OpenCameraFromMap(_)));

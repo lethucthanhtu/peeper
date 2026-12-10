@@ -59,6 +59,11 @@ impl Rig {
 
 /// The Map screen exactly as the app draws it.
 fn rig(state: AppState) -> Rig {
+    rig_below(state, |_| {})
+}
+
+/// The Map screen below `header`, which the app draws first in the same frame (like its header).
+fn rig_below(state: AppState, mut header: impl FnMut(&mut egui::Ui) + 'static) -> Rig {
     let msgs = Rc::new(RefCell::new(Vec::new()));
     let out = Rc::clone(&msgs);
     let mut sketch = Map2dState::default();
@@ -71,6 +76,7 @@ fn rig(state: AppState) -> Rig {
             theme::install(ctx);
         })
         .build_ui(move |ui| {
+            header(ui);
             let sent =
                 crate::ui::map::show(ui, &state, &NoTiles, &mut sketch, &mut site, &mut grid);
             out.borrow_mut().extend(sent);
@@ -303,4 +309,58 @@ fn escape_while_the_map_is_building_closes_it_once() {
     let sent = rig.sent();
     let closes = sent.iter().filter(|m| m.contains("CloseMap")).count();
     assert_eq!(closes, 1, "{sent:?}");
+}
+
+#[test]
+fn escape_with_a_popup_above_the_map_closes_only_that_popup() {
+    let mut pick = 0;
+    let header = move |ui: &mut egui::Ui| {
+        egui::ComboBox::from_label("Header pick")
+            .selected_text("One")
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, 0, "One");
+                ui.selectable_value(&mut pick, 1, "Two");
+            });
+    };
+    let mut rig = rig_below(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]), header);
+    rig.harness
+        .query_all_by_role(Role::ComboBox)
+        .next()
+        .expect("the header picker")
+        .click();
+    rig.harness.run();
+    assert!(egui::Popup::is_any_open(&rig.harness.ctx));
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(!egui::Popup::is_any_open(&rig.harness.ctx));
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn escape_in_a_side_panel_field_keeps_a_new_area_draft() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    rig.harness
+        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapNewArea))
+        .click();
+    rig.harness.run();
+    let fields = rig.harness.query_all_by_role(Role::TextInput).count();
+    let side = rig
+        .harness
+        .query_all_by_role(Role::TextInput)
+        .last()
+        .expect("a number field in the side panel");
+    assert!(fields >= 2, "the draft name field and a side-panel field");
+    side.focus();
+    side.type_text("9");
+    rig.harness.run();
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("Edit(")), "{sent:?}");
+    assert_eq!(
+        rig.harness.query_all_by_role(Role::TextInput).count(),
+        fields,
+        "the new-area draft stays open"
+    );
 }

@@ -17,6 +17,8 @@ pub(super) struct InlineRename {
     pub(super) draft: String,
     pub(super) error: Option<NameError>,
     pub(super) focus_input: bool,
+    /// The name field, once drawn: Escape there cancels the rename.
+    pub(super) field: Option<egui::Id>,
 }
 
 pub(super) fn show_inline_rename(
@@ -47,6 +49,7 @@ pub(super) fn show_inline_rename(
                     .min_size(Vec2::new(60.0, size::INPUT_H_SM)),
             );
             set_a11y(ui, &edit, Role::TextInput, &rename_a11y, None);
+            ren.field = Some(edit.id);
             if std::mem::take(&mut ren.focus_input) {
                 edit.request_focus();
             }

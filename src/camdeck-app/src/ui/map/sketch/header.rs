@@ -48,6 +48,7 @@ pub(super) fn show_header(
                             draft: String::new(),
                             error: None,
                             focus_input: true,
+                            field: None,
                         });
                     }
                 }

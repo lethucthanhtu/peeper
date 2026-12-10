@@ -173,6 +173,7 @@ pub(super) fn show_area_region(
                 draft: name.to_owned(),
                 error: None,
                 focus_input: true,
+                field: None,
             });
         }
     }
@@ -217,6 +218,7 @@ pub(super) fn show_area_region(
                 draft: name.to_owned(),
                 error: None,
                 focus_input: true,
+                field: None,
             });
         }
         if resp.drag_started()

@@ -15,6 +15,8 @@ pub(super) struct NewAreaDraft {
     pub(super) draft: String,
     pub(super) error: Option<NameError>,
     pub(super) focus_input: bool,
+    /// The name field, once drawn: Escape there cancels the draft.
+    pub(super) field: Option<egui::Id>,
 }
 
 pub(super) fn show_new_area_bar(
@@ -46,6 +48,7 @@ pub(super) fn show_new_area_bar(
                     .min_size(Vec2::new(140.0, size::INPUT_H_SM)),
             );
             let edit = edit.labelled_by(lbl.id);
+            draft.field = Some(edit.id);
             if std::mem::take(&mut draft.focus_input) {
                 edit.request_focus();
             }
@@ -103,6 +106,7 @@ pub(super) fn open_new_area_draft(mem: &mut Map2dState) {
             draft: String::new(),
             error: None,
             focus_input: true,
+            field: None,
         });
     }
 }

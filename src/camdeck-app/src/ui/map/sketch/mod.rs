@@ -31,7 +31,6 @@ use drag::ActiveDrag;
 use empty::show_empty_state;
 use footer::show_footer;
 use header::show_header;
-use keys::consume_key;
 use new_area::{NewAreaDraft, show_new_area_bar};
 use rename::{InlineRename, show_error_strip};
 use suggestions::show_suggestions_strip;
@@ -208,15 +207,11 @@ fn begin_frame(
         mem.renaming = None;
     }
 
-    // Escape cancels drag -> inline rename -> new area draft -> closes map when idle. Idle, a
-    // focused field or an open popup elsewhere on the screen keeps its Escape.
-    let busy = mem.drag.is_some() || mem.renaming.is_some() || mem.creating_area.is_some();
-    let escape = state.dialogs.open.is_none()
-        && if busy {
-            consume_key(ui.ctx(), egui::Key::Escape)
-        } else {
-            super::escape::take(ui.ctx(), None)
-        };
+    // Escape cancels drag -> inline rename -> new area draft -> closes map when idle. A focused
+    // field other than the draft's own name field, or an open popup, keeps its Escape.
+    let own = (mem.renaming.as_ref().and_then(|r| r.field))
+        .or_else(|| mem.creating_area.as_ref().and_then(|d| d.field));
+    let escape = state.dialogs.open.is_none() && super::escape::take(ui.ctx(), own);
     if escape {
         if mem.drag.take().is_some() {
             // Cancelled in-flight drag.
