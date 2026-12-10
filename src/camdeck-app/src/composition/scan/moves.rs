@@ -8,7 +8,7 @@ use camdeck_core::ids::PresetId;
 use camdeck_core::traits::Ptz;
 
 use super::super::ptz_fallback::warn_failed;
-use crate::state::scan::ScanStep;
+use crate::state::scan::{ScanBudget, ScanStep};
 
 /// Extra time the camera may keep moving on its own if the stop of a pulse is lost.
 const PULSE_SAFETY: Duration = Duration::from_secs(1);
@@ -29,7 +29,7 @@ pub(super) async fn bounded<T>(work: impl Future<Output = Result<T, Error>>) -> 
 /// A pulse is a continuous move, a wait and a stop. The stop goes out even when the move fails
 /// or the scan was stopped meanwhile, so the camera never keeps turning. Only when `may_stop`
 /// says no is it left out: the user's own command has taken the camera over (the user wins), or
-/// the app is closing and its park sends the stop. The move's own time limit then ends it.
+/// the app is closing and [`on_exit`] sends the stop. The move's own time limit then ends it.
 pub(super) async fn run_step(
     ptz: &dyn Ptz,
     step: &ScanStep,
@@ -58,20 +58,30 @@ pub(super) async fn run_step(
     }
 }
 
-/// Sends the camera to its `home` preset through `ptz`. When `stop` is given it is told to
-/// stop first, best effort: on the way out a pulse of the scan may still be turning the camera,
-/// and that pulse leaves its own stop out so it cannot cut into the park.
-pub(super) async fn park(
-    stop: Option<&dyn Ptz>,
-    ptz: &dyn Ptz,
-    home: &PresetId,
+/// Sends the camera to its `home` preset through `ptz`.
+pub(super) async fn park(ptz: &dyn Ptz, home: &PresetId) -> Result<(), Error> {
+    bounded(ptz.goto_preset(home)).await
+}
+
+/// What the scan sends while the app closes, all within `budget`. The `stop` has priority: it
+/// goes first, with its own short limit ([`ScanBudget::SHUTDOWN_STOP`]), since a pulse that
+/// is still running leaves its own stop out at exit. The `park` is best effort: it gets
+/// whatever time is left and fails with [`Error::Timeout`] when that runs out.
+pub(super) async fn on_exit(
+    stop: impl Future<Output = Result<(), Error>>,
+    park: impl Future<Output = Result<(), Error>>,
+    budget: Duration,
 ) -> Result<(), Error> {
-    if let Some(stop) = stop
-        && let Err(e) = bounded(stop.stop()).await
-    {
+    let deadline = tokio::time::Instant::now() + budget;
+    let stopped = tokio::time::timeout(ScanBudget::SHUTDOWN_STOP.min(budget), stop)
+        .await
+        .unwrap_or(Err(Error::Timeout));
+    if let Err(e) = stopped {
         warn_failed("scan stop failed", &e, "scan");
     }
-    bounded(ptz.goto_preset(home)).await
+    tokio::time::timeout_at(deadline, park)
+        .await
+        .unwrap_or(Err(Error::Timeout))
 }
 
 #[cfg(test)]
@@ -178,15 +188,39 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_park_on_the_way_out_stops_the_camera_first() {
+    async fn the_way_out_stops_the_camera_then_parks() {
         let cam = camera();
-        park(Some(&cam), &cam, &PresetId::new("1"))
+        let home = PresetId::new("1");
+        on_exit(cam.stop(), park(&cam, &home), ScanBudget::SHUTDOWN_PARK)
             .await
             .expect("park");
         assert_eq!(
             commands(&cam),
             vec![FakeCommand::Stop, FakeCommand::GotoPreset("P1".into())]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_stop_and_a_hung_park_still_end_within_the_shutdown_budget() {
+        let sent = std::sync::Mutex::new(Vec::new());
+        let note = |what: &'static str| {
+            sent.lock().unwrap_or_else(|e| e.into_inner()).push(what);
+        };
+        let stop = async {
+            note("stop");
+            tokio::time::sleep(ScanBudget::SHUTDOWN_PARK * 5).await;
+            Ok(())
+        };
+        let park = async {
+            note("park");
+            std::future::pending().await
+        };
+        let start = tokio::time::Instant::now();
+        let res = on_exit(stop, park, ScanBudget::SHUTDOWN_PARK).await;
+        assert!(matches!(res, Err(Error::Timeout)), "{res:?}");
+        assert!(start.elapsed() <= ScanBudget::SHUTDOWN_PARK);
+        let sent = sent.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        assert_eq!(sent, vec!["stop", "park"], "the stop goes first");
     }
 
     #[tokio::test(start_paused = true)]

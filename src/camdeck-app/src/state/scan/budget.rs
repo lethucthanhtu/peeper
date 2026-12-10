@@ -30,8 +30,12 @@ impl ScanBudget {
     pub const STABILITY_PROBE: Duration = Duration::from_millis(500);
     /// A live stream that stays down this long aborts the scan.
     pub const STREAM_LOSS: Duration = Duration::from_secs(10);
-    /// How long a park sent at app shutdown is waited for.
+    /// Everything the scan sends at app shutdown, the stop and then the park, must finish
+    /// within this; the app waits no longer.
     pub const SHUTDOWN_PARK: Duration = Duration::from_secs(2);
+    /// The part of [`Self::SHUTDOWN_PARK`] the stop gets at shutdown. It goes first; the park
+    /// has whatever time is left.
+    pub const SHUTDOWN_STOP: Duration = Duration::from_secs(1);
     /// Moves the ledger must have room for before a scan starts (three steps and the park).
     pub const START_ROOM: usize = 4;
     /// Consecutive move errors that abort the scan.

@@ -76,35 +76,10 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
             home,
             fire_and_forget,
         } => {
-            let dev = rt.tiles.preset_device(&device);
-            // On the way out a pulse may still be turning the camera: the park stops it first,
-            // and the pulse leaves its own stop out so it cannot cut into the park.
-            let stopper = fire_and_forget
-                .then(|| rt.tiles.ptz_device(&device))
-                .flatten();
             if fire_and_forget {
-                session::hand_over(seq);
-            }
-            let (done_tx, done_rx) = std::sync::mpsc::channel();
-            rt.handle.spawn(async move {
-                let input = match send_park(stopper, dev, &home).await {
-                    Ok(()) => ScanInput::ParkDone,
-                    Err(e) => {
-                        warn_failed("scan park failed", &e, "scan");
-                        ScanInput::ParkFailed
-                    }
-                };
-                if fire_and_forget {
-                    let _ = done_tx.send(());
-                } else {
-                    reply(&n, seq, input);
-                }
-            });
-            if fire_and_forget {
-                // The app is closing: the park gets a short while before the runtime goes down.
-                // This blocks the UI thread, so it runs only on the exit path: the reducer asks
-                // for a fire-and-forget park only when it handles `ScanEvent::Shutdown`.
-                let _ = done_rx.recv_timeout(ScanBudget::SHUTDOWN_PARK);
+                park_on_exit(rt, seq, &device, home);
+            } else {
+                park(rt, seq, &device, home, n);
             }
         }
         ScanEffect::Capture {
@@ -123,6 +98,48 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
         }
         ScanEffect::Finish { seq, report } => finish(rt, seq, report),
     }
+}
+
+/// Sends the camera of scan `seq` home and answers whether it got there.
+fn park(rt: &Runtime, seq: u64, device: &DeviceId, home: PresetId, n: Notifier) {
+    let dev = rt.tiles.preset_device(device);
+    rt.handle.spawn(async move {
+        let input = match send_park(dev, &home).await {
+            Ok(()) => ScanInput::ParkDone,
+            Err(e) => {
+                warn_failed("scan park failed", &e, "scan");
+                ScanInput::ParkFailed
+            }
+        };
+        reply(&n, seq, input);
+    });
+}
+
+/// The app is closing: stops the camera of scan `seq`, then tries to send it home, all
+/// within [`ScanBudget::SHUTDOWN_PARK`]. The stop has priority and the park is best effort in
+/// the time left (see [`moves::on_exit`]).
+fn park_on_exit(rt: &Runtime, seq: u64, device: &DeviceId, home: PresetId) {
+    // A pulse still running leaves its stop out from here on, so it cannot cut into the stop
+    // and the park sent below.
+    session::hand_over(seq);
+    let stopper = rt.tiles.ptz_device(device);
+    let dev = rt.tiles.preset_device(device);
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    rt.handle.spawn(async move {
+        let stop = async {
+            let d = self::device(stopper).await?;
+            ptz_of(d.as_ref())?.stop().await
+        };
+        let res = moves::on_exit(stop, send_park(dev, &home), ScanBudget::SHUTDOWN_PARK).await;
+        if let Err(e) = res {
+            warn_failed("scan park failed", &e, "scan");
+        }
+        let _ = done_tx.send(());
+    });
+    // This blocks the UI thread, so it runs only on the exit path: the reducer asks for a
+    // fire-and-forget park only when it handles `ScanEvent::Shutdown`. The work above ends
+    // within the same budget, so this wait is no longer than that.
+    let _ = done_rx.recv_timeout(ScanBudget::SHUTDOWN_PARK);
 }
 
 fn reply(n: &Notifier, seq: u64, input: ScanInput) {
@@ -239,20 +256,10 @@ async fn send_step(
     moves::run_step(ptz_of(d.as_ref())?, step, may_stop).await
 }
 
-/// Parks the camera behind `dev` at `home`, after a best-effort stop through `stopper` when
-/// one is given (the PTZ device can differ from the preset device).
-async fn send_park(
-    stopper: Option<Arc<TileDevice>>,
-    dev: Option<Arc<TileDevice>>,
-    home: &PresetId,
-) -> Result<(), Error> {
-    let stop_dev = match stopper {
-        Some(s) => device(Some(s)).await.ok(),
-        None => None,
-    };
-    let stop = stop_dev.as_deref().and_then(|d| d.ptz());
+/// Parks the camera behind `dev` at `home`.
+async fn send_park(dev: Option<Arc<TileDevice>>, home: &PresetId) -> Result<(), Error> {
     let d = device(dev).await?;
-    moves::park(stop, ptz_of(d.as_ref())?, home).await
+    moves::park(ptz_of(d.as_ref())?, home).await
 }
 
 /// Takes a frame decoded no earlier than `not_before`, keeps it for the save and answers

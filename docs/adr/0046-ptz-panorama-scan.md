@@ -447,15 +447,15 @@ Deviations from the text above, and why:
 11. **Takeover:** only commands that move the camera abort a scan: moves, stop, point and preset
     goto on any camera, and saving or deleting a preset of the scanned camera. Renaming a preset
     leaves it running. A pulse sends its stop even after the scan was stopped or aborted, and each
-    camera call has its own 20 s limit, so a hung move cannot use up the stop's time. Aborting
-    and taking the controls are two decisions: a command on the scanned camera skips the park,
-    but only one that moves it (a move, point or preset goto, also when retried) takes the
-    controls, and only then does the last pulse leave out its stop, so it does not cut into the
-    user's move (the user wins). A preset save or delete aborts and skips the park, yet the pulse
-    still sends its stop. On shutdown the park sends a best-effort stop
-    before it heads home, and a pulse still running leaves its stop out so it cannot cut into the
-    park. The move's own device-side timeout (1 s longer than the pulse) ends any move whose stop
-    is left out or lost.
+    camera call has its own 20 s limit, so a hung move cannot use up the stop's time. Aborting and
+    taking the controls are two decisions: a command on the scanned camera skips the park, but only
+    one that moves it (a move, point or preset goto, also when retried) takes the controls, and only
+    then does the last pulse leave out its stop, so it does not cut into the user's move (the user
+    wins). A preset save or delete aborts and skips the park, yet the pulse still sends its stop. On
+    shutdown everything must end within 2 s: the stop has priority and goes first with its own 1 s
+    limit, then the park is best effort in the time left. A pulse still running leaves its stop out
+    so it cannot cut into them. The move's own device-side timeout (1 s longer than the pulse) ends
+    any move whose stop is left out or lost.
 12. **Eco mode:** turning Eco on stops a running scan (`EcoPaused`), since Eco stops the stream
     while the window is away. With the start refused while Eco is on, the scanned tile is never
     idled by Eco during a scan.
