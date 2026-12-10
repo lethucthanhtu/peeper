@@ -50,9 +50,17 @@ async fn answer(server: &MockServer, route: &str, code: &str, data: Value) {
         .await;
 }
 
-async fn params(server: &MockServer, n: usize) -> Value {
+/// The `params` of the one request the server got for `route`. Looked up by path, not by
+/// position, so a stray or reordered request cannot shift the answer.
+async fn params(server: &MockServer, route: &str) -> Value {
+    let want = format!("/openapi/{route}");
     let reqs = server.received_requests().await.unwrap();
-    let body: Value = serde_json::from_slice(&reqs[n].body).unwrap();
+    let mut hits = reqs.iter().filter(|r| r.url.path() == want);
+    let req = hits
+        .next()
+        .unwrap_or_else(|| panic!("no request for {route}"));
+    assert!(hits.next().is_none(), "more than one request for {route}");
+    let body: Value = serde_json::from_slice(&req.body).unwrap();
     body["params"].clone()
 }
 
@@ -61,7 +69,7 @@ async fn restart_device_sends_token_and_device_id() {
     let (server, api) = start().await;
     answer(&server, "restartDevice", "0", json!({})).await;
     api.reboot(&session(&server.uri()), SERIAL).await.unwrap();
-    let p = params(&server, 0).await;
+    let p = params(&server, "restartDevice").await;
     assert_eq!(p["deviceId"], SERIAL);
     assert_eq!(p["token"], "test-access-token");
 }
@@ -87,17 +95,20 @@ async fn restart_maps_offline_and_vendor_errors() {
 
 #[tokio::test]
 async fn an_unreachable_cloud_fails_the_restart() {
-    // A port that was bound and released: nothing listens there. (A dropped wiremock
-    // server goes back to a shared pool and may answer for another test.)
+    // A listener that closes every connection at once: the call fails with no server behind
+    // it. (A released port is not safe: another test process can bind it and receive this
+    // request, which then lands in that test's request log.)
     install_crypto_provider();
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let base = format!("http://127.0.0.1:{port}");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let closer = tokio::spawn(async move {
+        while let Ok((conn, _)) = listener.accept().await {
+            drop(conn);
+        }
+    });
     let api = HttpApi::with_base_url(&base).unwrap();
     assert!(api.reboot(&session(&base), SERIAL).await.is_err());
+    closer.abort();
 }
 
 #[tokio::test]
@@ -122,8 +133,9 @@ async fn a_normal_card_reads_its_sizes() {
     assert_eq!(cards[0].state, StorageState::Normal);
     assert_eq!(cards[0].total_bytes, Some(31_254_904_832));
     assert_eq!(cards[0].free_bytes, Some(3_701_145_600));
-    assert_eq!(params(&server, 0).await["deviceId"], SERIAL);
-    assert_eq!(params(&server, 1).await["deviceId"], SERIAL);
+    let status = params(&server, "deviceSdcardStatus").await;
+    assert_eq!(status["deviceId"], SERIAL);
+    assert_eq!(params(&server, "deviceStorage").await["deviceId"], SERIAL);
 }
 
 #[tokio::test]
@@ -175,7 +187,10 @@ async fn breathing_light_reads_and_writes_on_off() {
         .await
         .unwrap();
     assert_eq!(cur, SettingValue::Switch(true));
-    assert_eq!(params(&server, 0).await["enableType"], "breathingLight");
+    assert_eq!(
+        params(&server, "getDeviceCameraStatus").await["enableType"],
+        "breathingLight"
+    );
     let set = api
         .set_setting(
             &s,
@@ -186,7 +201,10 @@ async fn breathing_light_reads_and_writes_on_off() {
         .await
         .unwrap();
     assert_eq!(set, SettingValue::Switch(false));
-    assert_eq!(params(&server, 1).await["status"], "off");
+    assert_eq!(
+        params(&server, "modifyBreathingLight").await["status"],
+        "off"
+    );
 }
 
 #[derive(Default)]

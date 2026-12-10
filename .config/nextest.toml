@@ -1,2 +1,14 @@
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+# The Windows ML tests create a DirectML device and compile the model on the GPU. With another
+# GPU-heavy program running (the gate builds and starts the app) that can take far longer than
+# the 2 to 4 s of an idle GPU, and two of them at once fight over the same device. Run them one
+# at a time and give them a longer limit; a real hang still fails, after 10 minutes.
+[test-groups]
+gpu = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "package(camdeck-app) & test(/^detect::winml::/)"
+test-group = "gpu"
+slow-timeout = { period = "60s", terminate-after = 10 }
