@@ -304,12 +304,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     *slot = None;
                 }
             }
-            if state
-                .fullscreen
-                .is_some_and(|s| state.page_slots().get(s).is_some_and(Option::is_none))
-            {
-                state.set_fullscreen(None);
-            }
+            state.leave_fullscreen_if_empty();
             state.tiles.remove(&id);
             state.chosen.remove(&id);
             state.presets.remove(&id);

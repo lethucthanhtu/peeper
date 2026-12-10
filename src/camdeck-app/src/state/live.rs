@@ -72,6 +72,13 @@ impl AppState {
         self.layout.fullscreen = slot.map(|s| (self.page, s));
     }
 
+    /// Leaves fullscreen when the slot it shows has just been emptied.
+    pub(super) fn leave_fullscreen_if_empty(&mut self) {
+        if self.fullscreen.is_some_and(|s| self.page_slots().get(s).is_some_and(Option::is_none)) {
+            self.set_fullscreen(None);
+        }
+    }
+
     fn reflow(&mut self, grid: Grid) {
         let n = grid.tiles();
         let devices: Vec<DeviceId> = self
@@ -129,6 +136,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
             }
             state.layout.pages[page][slot] = device;
+            state.leave_fullscreen_if_empty();
             vec![Effect::SaveLayout]
         }
         Msg::ToggleFullscreen(slot) => {
