@@ -440,3 +440,33 @@ fn remember_popup_rect_persists_layout_and_ignores_duplicates_or_zero_size() {
     assert!(update(&mut st, Msg::RememberPopupRect("settings".into(), bad)).is_empty());
     assert!(update(&mut st, Msg::RememberPopupRect(String::new(), rect)).is_empty());
 }
+
+#[test]
+fn emptying_the_fullscreen_slot_leaves_fullscreen() {
+    let a = DeviceId::lan("a");
+    let mut st = state_with(&a);
+    update(&mut st, Msg::ToggleFullscreen(0));
+    assert_eq!(st.fullscreen, Some(0));
+    // The camera moves to another slot: the slot shown in fullscreen is now empty.
+    update(
+        &mut st,
+        Msg::AssignTile {
+            page: 0,
+            slot: 1,
+            device: Some(a.clone()),
+        },
+    );
+    assert_eq!(st.fullscreen, None);
+    assert_eq!(st.layout.fullscreen, None);
+    // Clearing the fullscreen slot itself does the same.
+    update(&mut st, Msg::ToggleFullscreen(1));
+    update(
+        &mut st,
+        Msg::AssignTile {
+            page: 0,
+            slot: 1,
+            device: None,
+        },
+    );
+    assert_eq!(st.fullscreen, None);
+}

@@ -582,3 +582,25 @@ fn clip_confirm_without_playback_on_its_device_closes_the_dialog() {
     assert!(update(&mut st, Msg::Clip(ClipMsg::Confirm)).is_empty());
     assert!(st.clip.dialog.is_none() && !st.clip.busy());
 }
+
+#[test]
+fn a_failed_clip_banner_does_not_stack() {
+    let id = DeviceId::lan("a");
+    let mut st = state_with(&id);
+    open_playback_on(&mut st, &id);
+    for _ in 0..2 {
+        update(&mut st, Msg::OpenClipExport);
+        update(&mut st, Msg::Clip(ClipMsg::SetDir(r"E:\Clips".into())));
+        let fx = update(&mut st, Msg::Clip(ClipMsg::Confirm));
+        let seq = fx
+            .iter()
+            .find_map(|e| match e {
+                Effect::ClipStart { seq, .. } => Some(*seq),
+                _ => None,
+            })
+            .expect("the export starts");
+        let done = Msg::Clip(ClipMsg::Done(seq, Err(crate::clip::ClipFailure::DiskFull)));
+        update(&mut st, done);
+    }
+    assert_eq!(st.banners.len(), 1, "{:?}", st.banners);
+}

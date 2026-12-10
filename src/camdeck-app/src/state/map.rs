@@ -8,6 +8,7 @@ use camdeck_core::ids::DeviceId;
 use super::areas::canonicalize_saved_areas;
 use super::effect::Effect;
 use super::msg::Msg;
+use super::playback::close_playback;
 use super::{AppState, unrouted};
 
 impl AppState {
@@ -65,12 +66,8 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::OpenMap => {
             state.map_open = true;
             state.dialogs.open = None;
-            if state.playback.take().is_some() {
-                state.audio.on = None;
-                return vec![Effect::PlaybackStop];
-            }
             state.audio.on = None;
-            Vec::new()
+            close_playback(state)
         }
         Msg::CloseMap => {
             state.map_open = false;
@@ -84,11 +81,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.map_open = true;
                 state.dialogs.open = None;
                 state.audio.on = None;
-                if state.playback.take().is_some() {
-                    vec![Effect::PlaybackStop]
-                } else {
-                    Vec::new()
-                }
+                close_playback(state)
             }
         }
         Msg::MoveArea { id, rect } => {

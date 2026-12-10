@@ -502,3 +502,18 @@ fn the_install_report_shows_once_as_a_banner() {
         assert_eq!(st.banners[0].kind, kind);
     }
 }
+
+#[test]
+fn a_dev_build_offers_a_newer_release_over_a_staged_one_instead_of_downloading() {
+    let now = 2_000_000_000;
+    let mut st = state_with(&DeviceId::lan("a"));
+    st.dev_build = true;
+    st.update = UpdateStatus::Ready(release("9.9.9"), staged("9.9.9"));
+    update(&mut st, Msg::AutoUpdateTick(now));
+    let fx = update(
+        &mut st,
+        checked(false, now, Ok(CheckOutcome::Available(release("10.0.0")))),
+    );
+    assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+    assert!(matches!(&st.update, UpdateStatus::Available(r) if r.version.to_string() == "10.0.0"));
+}

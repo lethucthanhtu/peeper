@@ -80,6 +80,11 @@ struct Failure {
 pub struct PtzFailures(HashMap<DeviceId, Failure>);
 
 impl PtzFailures {
+    /// Drops what is known about `device`, for a camera that was removed.
+    pub fn forget(&mut self, device: &DeviceId) {
+        self.0.remove(device);
+    }
+
     /// Whether the last command to `device` failed and none has worked since.
     pub fn is_failing(&self, device: &DeviceId) -> bool {
         self.0.contains_key(device)
