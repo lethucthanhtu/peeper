@@ -6,7 +6,7 @@ use crate::clip::{ClipMsg, ClipOut};
 
 use super::effect::Effect;
 use super::msg::Msg;
-use super::shell::{Banner, BannerKind};
+use super::shell::{BannerKind, push_banner};
 use super::{AppState, autoplay_alarm, unrouted, update};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,16 +94,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             fx.extend(day_events_request(state));
             fx
         }
-        Msg::ClosePlayback => {
-            if state.playback.take().is_some() {
-                state.day_events.forget_deferred();
-                let mut fx = cancel_clip(state);
-                fx.push(Effect::PlaybackStop);
-                fx
-            } else {
-                Vec::new()
-            }
-        }
+        Msg::ClosePlayback => close_playback(state),
         Msg::PlaybackSelectDay {
             day,
             day_start_unix,
@@ -385,10 +376,13 @@ fn clip_effects(state: &mut AppState, out: Vec<ClipOut>) -> Vec<Effect> {
             }
             ClipOut::Saved(_) => {}
             ClipOut::OpenFolder(dir) => fx.push(Effect::OpenFolder(dir)),
-            ClipOut::Failed(f) => state.banners.push(Banner {
-                kind: BannerKind::Error,
-                text: crate::i18n::clip_failed(f).to_owned(),
-            }),
+            ClipOut::Failed(f) => {
+                push_banner(
+                    state,
+                    BannerKind::Error,
+                    crate::i18n::clip_failed(f).to_owned(),
+                );
+            }
         }
     }
     fx
@@ -419,6 +413,18 @@ pub(super) fn day_events_request(state: &mut AppState) -> Vec<Effect> {
     } else {
         Vec::new()
     }
+}
+
+/// Closes the open playback, if any: drops a parked day-events fetch (no panel is left to
+/// fill), cancels a running clip export and stops the stream. Every way out of playback uses it.
+pub(super) fn close_playback(state: &mut AppState) -> Vec<Effect> {
+    if state.playback.take().is_none() {
+        return Vec::new();
+    }
+    state.day_events.forget_deferred();
+    let mut fx = cancel_clip(state);
+    fx.push(Effect::PlaybackStop);
+    fx
 }
 
 fn cancel_clip(state: &mut AppState) -> Vec<Effect> {

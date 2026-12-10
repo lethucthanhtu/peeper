@@ -14,9 +14,9 @@
 1004 src/camdeck-app/src/composition/runtime.rs
 1245 src/camdeck-app/src/composition/tiles.rs
 1431 src/camdeck-app/src/detect/worker.rs
-1861 src/camdeck-app/src/i18n/en.rs
+1859 src/camdeck-app/src/i18n/en.rs
 4212 src/camdeck-app/src/i18n/mod.rs
-1843 src/camdeck-app/src/i18n/vi.rs
+1841 src/camdeck-app/src/i18n/vi.rs
 1942 src/camdeck-app/src/mcp.rs
 862 src/camdeck-app/src/mcp_http.rs
 2049 src/camdeck-app/src/preset_schedule.rs

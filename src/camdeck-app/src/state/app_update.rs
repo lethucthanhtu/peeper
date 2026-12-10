@@ -209,10 +209,7 @@ fn update_checked(
         Ok(outcome) => {
             state.settings.updates.last_check = Some(now);
             fx.push(Effect::SaveConfig);
-            let background = state.settings.updates.auto_download
-                && !state.settings.eco
-                && !metered
-                && !state.dev_build;
+            let background = background_download(state, metered);
             state.update = match outcome {
                 CheckOutcome::UpToDate => UpdateStatus::UpToDate,
                 CheckOutcome::NoReleases => UpdateStatus::NoReleases,
@@ -241,6 +238,13 @@ fn update_checked(
     fx
 }
 
+/// Whether an automatic check may download a release in the background (ADR-0039): the
+/// setting is on, Eco mode is off, the connection is not metered and this is not a developer
+/// build.
+fn background_download(state: &AppState, metered: bool) -> bool {
+    state.settings.updates.auto_download && !state.settings.eco && !metered && !state.dev_build
+}
+
 /// Records an automatic check made while an update is staged. A newer release that was not
 /// skipped replaces the staged one: it downloads in the background when allowed, else it is
 /// offered with a banner. Anything else, errors included, keeps the staged update.
@@ -262,8 +266,7 @@ fn recheck_ready(
     if r.version <= staged || skipped(&state.settings.updates, &r) {
         return fx;
     }
-    let background = state.settings.updates.auto_download && !state.settings.eco && !metered;
-    state.update = if background {
+    state.update = if background_download(state, metered) {
         fx.push(Effect::DownloadUpdate(r.clone()));
         UpdateStatus::Downloading {
             release: r,

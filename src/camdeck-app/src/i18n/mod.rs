@@ -8,6 +8,8 @@ mod access;
 mod en;
 mod errors;
 mod format;
+pub mod map;
+pub mod offline;
 mod vi;
 
 pub use access::announce_language;
@@ -1272,7 +1274,6 @@ define_keys! {
     AreasSuggestReasonName,
     AreasSuggestReasonNetwork,
     AreasSuggestReasonAccount,
-    AreasSuggestReasonNearby,
     AreasOpenMap,
     AreasOpenMapHint,
     MapTitle,
@@ -1304,7 +1305,6 @@ define_keys! {
     MapStatusMovedArea,
     MapStatusResizedArea,
     MapStatusRenamedArea,
-    MapSuggestNear,
     SyncAccount,
     SyncAccountHint,
     SyncLocalMode,
@@ -1756,7 +1756,7 @@ pub fn areas_suggestion_reason(reason: camdeck_config::areas::SuggestionReason) 
         SuggestionReason::CameraName => Key::AreasSuggestReasonName,
         SuggestionReason::LocalNetwork => Key::AreasSuggestReasonNetwork,
         SuggestionReason::SharedAccount => Key::AreasSuggestReasonAccount,
-        SuggestionReason::NearOnMap => Key::AreasSuggestReasonNearby,
+        SuggestionReason::NearOnMap => return map::nearby_reason(),
     })
 }
 

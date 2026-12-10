@@ -440,3 +440,58 @@ fn remember_popup_rect_persists_layout_and_ignores_duplicates_or_zero_size() {
     assert!(update(&mut st, Msg::RememberPopupRect("settings".into(), bad)).is_empty());
     assert!(update(&mut st, Msg::RememberPopupRect(String::new(), rect)).is_empty());
 }
+
+#[test]
+fn emptying_the_fullscreen_slot_leaves_fullscreen() {
+    let a = DeviceId::lan("a");
+    let mut st = state_with(&a);
+    update(&mut st, Msg::ToggleFullscreen(0));
+    assert_eq!(st.fullscreen, Some(0));
+    // The camera moves to another slot: the slot shown in fullscreen is now empty.
+    update(
+        &mut st,
+        Msg::AssignTile {
+            page: 0,
+            slot: 1,
+            device: Some(a.clone()),
+        },
+    );
+    assert_eq!(st.fullscreen, None);
+    assert_eq!(st.layout.fullscreen, None);
+    // Clearing the fullscreen slot itself does the same.
+    update(&mut st, Msg::ToggleFullscreen(1));
+    update(
+        &mut st,
+        Msg::AssignTile {
+            page: 0,
+            slot: 1,
+            device: None,
+        },
+    );
+    assert_eq!(st.fullscreen, None);
+}
+
+#[test]
+fn assigning_tiles_that_leave_the_fullscreen_slot_filled_keeps_fullscreen() {
+    let (a, b) = (DeviceId::lan("a"), DeviceId::lan("b"));
+    let mut st = state_with(&a);
+    update(&mut st, Msg::AddCamera(area_cam(&b, "Cam")));
+    update(&mut st, Msg::ToggleFullscreen(0));
+    let assign = |st: &mut AppState, page, slot, device| {
+        update(st, Msg::AssignTile { page, slot, device });
+    };
+    // A new camera replaces the one in the fullscreen slot: the slot is still filled.
+    let c = DeviceId::lan("c");
+    update(&mut st, Msg::AddCamera(area_cam(&c, "Cam")));
+    assign(&mut st, 0, 0, Some(c));
+    assert_eq!(st.fullscreen, Some(0));
+    // Another slot gets a camera, or is cleared.
+    assign(&mut st, 0, 2, Some(b.clone()));
+    assert_eq!(st.fullscreen, Some(0));
+    assign(&mut st, 0, 2, None);
+    assert_eq!(st.fullscreen, Some(0));
+    // A slot on another page.
+    assign(&mut st, 1, 0, Some(b));
+    assert_eq!(st.fullscreen, Some(0));
+    assert_eq!(st.layout.fullscreen, Some((0, 0)));
+}

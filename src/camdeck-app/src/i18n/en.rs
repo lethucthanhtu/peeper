@@ -1366,7 +1366,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasSuggestReasonName => "From camera names",
         Key::AreasSuggestReasonNetwork => "Same local network",
         Key::AreasSuggestReasonAccount => "Same account",
-        Key::AreasSuggestReasonNearby => "Close together on the map",
         Key::AreasOpenMap => "Open map",
         Key::AreasOpenMapHint => "Arrange areas and cameras on the map. Click a camera to open it.",
         Key::MapTitle => "Map",
@@ -1402,7 +1401,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapStatusMovedArea => "Moved area {area}",
         Key::MapStatusResizedArea => "Resized area {area}",
         Key::MapStatusRenamedArea => "Renamed area to {area}",
-        Key::MapSuggestNear => "Near {camera}",
         Key::SyncAccount => "Peeper account",
         Key::SyncAccountHint => {
             "Optional. Sign in with Google to connect this PC to your Peeper account."

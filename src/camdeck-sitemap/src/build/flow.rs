@@ -12,7 +12,7 @@ use crate::key::CameraKey;
 /// Feed one message to the build and get the effects to run, in order.
 pub fn update(b: &mut Build, m: BuildMsg) -> Vec<BuildEffect> {
     match m {
-        BuildMsg::Start { cams } => start(b, cams),
+        BuildMsg::Start { cams, offline } => start(b, cams, &offline),
         BuildMsg::Grabbed { cam, frames } => grabbed(b, cam, frames),
         BuildMsg::Analysed { cam, ok } => analysed(b, &cam, ok),
         BuildMsg::Solved(inputs) => solved(b, &inputs),
@@ -22,19 +22,30 @@ pub fn update(b: &mut Build, m: BuildMsg) -> Vec<BuildEffect> {
     }
 }
 
-fn start(b: &mut Build, cams: Vec<CameraKey>) -> Vec<BuildEffect> {
+fn start(b: &mut Build, cams: Vec<CameraKey>, offline: &[CameraKey]) -> Vec<BuildEffect> {
     if b.is_busy() {
         return Vec::new();
     }
     *b = Build::default();
-    if cams.is_empty() {
+    let online: Vec<CameraKey> = cams
+        .iter()
+        .filter(|c| !offline.contains(c))
+        .cloned()
+        .collect();
+    if online.is_empty() {
         b.state = BuildState::Failed("No camera has a picture to build from.".to_string());
         return Vec::new();
     }
-    b.waiting = cams.iter().cloned().collect();
-    b.cams = cams.clone();
+    // An offline camera is not asked for a picture. It stays in `cams`, so a place it had from
+    // an earlier build is kept.
+    for cam in cams.iter().filter(|c| offline.contains(c)) {
+        b.outcomes.insert(cam.clone(), Outcome::Offline);
+    }
+    b.waiting = online.iter().cloned().collect();
+    b.cams = cams;
     b.state = BuildState::Capturing;
-    cams.into_iter()
+    online
+        .into_iter()
         .map(|cam| BuildEffect::GrabStills {
             cam,
             n: STILLS_PER_CAMERA,

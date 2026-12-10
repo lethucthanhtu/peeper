@@ -1350,7 +1350,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreasSuggestReasonName => "Từ tên camera",
         Key::AreasSuggestReasonNetwork => "Cùng mạng nội bộ",
         Key::AreasSuggestReasonAccount => "Cùng tài khoản",
-        Key::AreasSuggestReasonNearby => "Gần nhau trên bản đồ",
         Key::AreasOpenMap => "Mở bản đồ",
         Key::AreasOpenMapHint => "Sắp xếp khu vực và camera trên bản đồ. Bấm vào camera để mở xem.",
         Key::MapTitle => "Bản đồ",
@@ -1390,7 +1389,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapStatusMovedArea => "Đã di chuyển khu vực {area}",
         Key::MapStatusResizedArea => "Đã đổi kích thước khu vực {area}",
         Key::MapStatusRenamedArea => "Đã đổi tên khu vực thành {area}",
-        Key::MapSuggestNear => "Gần {camera}",
         Key::SyncAccount => "Tài khoản Peeper",
         Key::SyncAccountHint => {
             "Tuỳ chọn. Đăng nhập bằng Google để kết nối máy này với tài khoản Peeper."

@@ -26,6 +26,7 @@ mod edit;
 mod grid;
 mod heading;
 mod layout;
+mod offline;
 mod pairs;
 mod update;
 pub mod zones;

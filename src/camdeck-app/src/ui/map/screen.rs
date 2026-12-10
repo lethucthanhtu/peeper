@@ -11,13 +11,11 @@ use camdeck_sitemap::build::BuildState;
 
 use super::sketch::{self, Map2dState};
 use super::zone_bar;
-use crate::i18n::Key;
 use crate::sitemap::zones;
 use crate::state::{AppState, Msg};
 use crate::ui::TileSource;
 use crate::ui::grid::GridMemory;
 use crate::ui::sitemap_view::{self, ViewState};
-use crate::ui::story_card::text::fill;
 use crate::ui::theme::space;
 
 /// Whether the screen shows the built map: a map is saved, cannot be read, or is being built.
@@ -66,9 +64,7 @@ fn draw(
         return msgs;
     }
     let found = state.sitemap.site.as_ref().map_or_else(Vec::new, |site| {
-        zones::suggestions(state, site, |camera| {
-            fill(Key::MapSuggestNear, &[("camera", camera)])
-        })
+        zones::suggestions(state, site, crate::i18n::map::suggest_near)
     });
     // With a zone picked, Escape closes its bar first; the next Escape closes the map.
     if site_mem.zone.is_some()

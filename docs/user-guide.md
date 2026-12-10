@@ -1400,9 +1400,14 @@ people have walked between cameras.
   each picture and estimates where each camera stands, how high it is and where it points. A
   progress card shows the step, and **Cancel** stops the build. When the build ends, fails or is
   cancelled, Peeper deletes the stills. A build only reads pictures: it never moves a camera.
+  A camera that Peeper already knows is offline when the build starts is skipped: Peeper does not
+  ask it for pictures. If it already had a place on the map, it keeps that place and your edits;
+  it is just not measured again. The result line says how many were skipped, for example "Placed 2
+  of 5 cameras. 1 was offline and was skipped." If every camera is offline, the build stops and the
+  map is left as it is.
 - **What you see:** The same screen now shows the real layout on a flat ground plan, in metres. A
   grid of 0.25 m cells shows the ground. Each camera has a cone that shows where it looks. Blind
-  spots are the gaps that no camera covers, with their size in square metres. Click **Build again**
+  spots are the gaps between covered areas, with their size in square metres. Click **Build again**
   to make a new map. Your own edits and blind spot names stay after a rebuild.
 - **Your areas on the map:** Each area is drawn as a named zone around its cameras. Move a camera
   on the map and its area zone changes shape to follow it. Areas that have no camera on the map

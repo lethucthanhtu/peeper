@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The area map and the site map are now one screen called **Map** ("Bản đồ" in Vietnamese). Before you build a map it shows your area sketch and a **Build map from cameras** button. Nothing leaves your computer and no camera moves. After a build it shows the real layout with your areas drawn on it as named zones. You can rename an area there by selecting its zone, add one, or move a camera to another area, and a zone follows its cameras when you move them. To delete an area, use **Settings > Areas**. Peeper also suggests areas for cameras that sit close together and are not in any area yet. You accept or ignore each suggestion, and your existing areas are never changed on their own.
 - **Settings > Areas** keeps the list of areas. Its **Open 2D map** button is now **Open map**.
 
+## [0.5.43] - 2026-12-10
+
+### Changed
+- **Build map** now skips cameras that Peeper already knows are offline. It does not ask them for a picture, so the build is not held up. A skipped camera that already has a place on the map keeps it, with your edits.
+- The result line of **Build map** says how many cameras were offline and skipped, for example "Placed 2 of 5 cameras. 1 was offline and was skipped." If every camera is offline, the build stops and the map file is left as it is.
+
+### Fixed
+- Opening the map while a recording is playing now stops the clip you were saving, the same as closing playback does.
+- Removing a camera stops a clip you were saving from it, and forgets its failed PTZ move and a preset delete you could still undo.
+- Saving a camera you already have keeps it where it was in the list, and clears its old presets and stream choice, as editing it does.
+- A failed clip save shows its message once, not once per failure.
+- Taking the camera out of the full-screen tile now leaves full screen instead of showing an empty tile.
+
 ## [0.5.42] - 2026-12-10
 
 ### Changed
