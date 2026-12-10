@@ -190,6 +190,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.settings.eco = on;
             let mut fx = vec![Effect::SaveConfig];
+            if on {
+                fx.extend(super::scan::on_eco(state));
+            }
             // Eco off lifts the gate: a fetch it held back goes out now, once.
             if !on && state.day_events.take_deferred() {
                 fx.extend(day_events_request(state));

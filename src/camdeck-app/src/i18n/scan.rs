@@ -331,11 +331,19 @@ pub fn scan_start_error_in(lang: Lang, e: &StartError) -> &'static str {
         (Lang::En, StartError::NotApproved) => "Allow scanning first.",
         (Lang::En, StartError::UnknownCamera) => "This camera is not in the list any more.",
         (Lang::En, StartError::Recording) => "The camera is recording an event.",
+        (Lang::En, StartError::Eco) => {
+            "Turn Eco mode off first: it stops the picture in the background."
+        }
+        (Lang::En, StartError::NotLive) => "Wait until the camera's picture is live.",
+        (Lang::En, StartError::CannotScan) => "This camera cannot be scanned.",
         (Lang::Vi, StartError::Busy) => "Đang có một lần quét khác.",
         (Lang::Vi, StartError::BudgetExhausted) => "Camera đã xoay khá nhiều. Hãy thử lại sau.",
         (Lang::Vi, StartError::NotApproved) => "Hãy cho phép quét trước.",
         (Lang::Vi, StartError::UnknownCamera) => "Camera này không còn trong danh sách.",
         (Lang::Vi, StartError::Recording) => "Camera đang ghi một sự kiện.",
+        (Lang::Vi, StartError::Eco) => "Hãy tắt chế độ Eco trước: nó dừng hình khi chạy nền.",
+        (Lang::Vi, StartError::NotLive) => "Hãy đợi đến khi hình của camera hiện trực tiếp.",
+        (Lang::Vi, StartError::CannotScan) => "Không thể quét camera này.",
     }
 }
 
@@ -404,6 +412,9 @@ mod tests {
             StartError::NotApproved,
             StartError::UnknownCamera,
             StartError::Recording,
+            StartError::Eco,
+            StartError::NotLive,
+            StartError::CannotScan,
         ] {
             out.push(scan_start_error_in(lang, &e).to_owned());
         }

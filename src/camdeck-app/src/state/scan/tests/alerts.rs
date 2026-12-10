@@ -15,6 +15,7 @@ use crate::state::{AppState, Effect, Msg, update};
 /// An approved, running scan of [`device`].
 fn scanning() -> AppState {
     let mut st = state_with(&device());
+    crate::state::scan::make_scannable(&mut st, &device());
     st.chosen.insert(device(), StreamId::Sub);
     update(&mut st, Msg::Scan(ScanEvent::Approve));
     update(

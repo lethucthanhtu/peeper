@@ -26,7 +26,7 @@ pub use plan::{
 };
 pub(crate) use reduce::reduce_at;
 pub(in crate::state) use reduce::{
-    hold_stream, on_recording, on_removed, on_stream, reduce, take_over,
+    hold_stream, on_eco, on_recording, on_removed, on_stream, reduce, take_over,
 };
 pub use thumb::{PixelLayout, THUMB_H, THUMB_W, is_still, thumbnail};
 pub use types::{
@@ -35,4 +35,8 @@ pub use types::{
 };
 
 #[cfg(test)]
+mod testing;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use testing::make_scannable;

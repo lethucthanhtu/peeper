@@ -7,11 +7,13 @@ use std::time::Instant;
 
 use camdeck_core::caps::StreamId;
 use camdeck_core::ids::DeviceId;
+use camdeck_media::session::StateKind;
 
 use super::super::effect::Effect;
 use super::super::msg::Msg;
 use super::super::{AppState, PtzCmd, unrouted};
 use super::feature::{ScanEffect, ScanEvent};
+use super::plan::{ScanPlan, can_scan};
 use super::types::{AbortReason, ScanAction, ScanInput, ScanStep, StartError};
 
 /// Handles `Msg::Scan`.
@@ -39,7 +41,7 @@ pub(crate) fn reduce_at(state: &mut AppState, event: ScanEvent, now: Instant) ->
             Vec::new()
         }
         ScanEvent::Start { device, plan } => {
-            if let Err(why) = may_start(state, &device) {
+            if let Err(why) = may_start(state, &device, &plan) {
                 state.scan.rejected = Some(why);
                 return Vec::new();
             }
@@ -121,6 +123,12 @@ fn on_manual_ptz(state: &mut AppState, id: &DeviceId, cmd: &PtzCmd) -> Vec<Effec
     abort(state, AbortReason::UserMove { same_camera }, Instant::now())
 }
 
+/// Eco mode came on: it stops streams while the window is away, so a scan stops now rather
+/// than lose its frames later. A start is refused while Eco is on.
+pub(in crate::state) fn on_eco(state: &mut AppState) -> Vec<Effect> {
+    abort(state, AbortReason::EcoPaused, Instant::now())
+}
+
 /// Camera `id` started recording an event: a scan of it stops (ADR-0064 point 10).
 pub(in crate::state) fn on_recording(state: &mut AppState, id: &DeviceId) -> Vec<Effect> {
     if !state.scan.is_scanning(id) {
@@ -166,15 +174,28 @@ pub(in crate::state) fn hold_stream(state: &mut AppState, id: &DeviceId) -> bool
     true
 }
 
-fn may_start(state: &AppState, device: &DeviceId) -> Result<(), StartError> {
+/// The app-side start checks (ADR-0046 section 2, ADR-0064): approval, a known camera with a
+/// live stream, Eco off, no event recording, and a camera that passes [`can_scan`] with the
+/// presets the app holds for it. The controller checks the busy flag and the move budget.
+fn may_start(state: &AppState, device: &DeviceId, plan: &ScanPlan) -> Result<(), StartError> {
     if !state.scan.approved {
         return Err(StartError::NotApproved);
     }
     if state.camera(device).is_none() {
         return Err(StartError::UnknownCamera);
     }
+    if state.settings.eco {
+        return Err(StartError::Eco);
+    }
     if state.recordings.contains_key(device) {
         return Err(StartError::Recording);
+    }
+    if state.tiles.get(device).map(|v| v.state) != Some(StateKind::Live) {
+        return Err(StartError::NotLive);
+    }
+    let presets = state.presets.get(device).map_or(0, Vec::len);
+    if !can_scan(&plan.caps, presets) {
+        return Err(StartError::CannotScan);
     }
     Ok(())
 }

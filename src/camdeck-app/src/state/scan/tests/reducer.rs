@@ -13,6 +13,7 @@ use super::super::{
     AbortReason, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanPhase, StartError,
 };
 use super::sim::{device, preset_plan};
+use crate::state::scan::make_scannable;
 use crate::state::tests::{schedule_at_07, scheduled_gotos, state_with};
 use crate::state::{AppState, Effect, Msg, PtzCmd, RecordEvent, update};
 
@@ -29,6 +30,7 @@ fn start(st: &mut AppState) -> Vec<Effect> {
 /// An approved, running scan of [`device`] on its sub stream.
 pub(super) fn scanning() -> (AppState, Vec<Effect>) {
     let mut st = state_with(&device());
+    make_scannable(&mut st, &device());
     st.chosen.insert(device(), StreamId::Sub);
     update(&mut st, Msg::Scan(ScanEvent::Approve));
     let fx = start(&mut st);
@@ -229,6 +231,7 @@ fn closing_the_app_parks_without_waiting() {
 #[test]
 fn a_tile_with_no_choice_already_plays_main_and_is_left_alone() {
     let mut st = state_with(&device());
+    make_scannable(&mut st, &device());
     update(&mut st, Msg::Scan(ScanEvent::Approve));
     let fx = start(&mut st);
     assert!(st.scan.is_scanning(&device()), "{fx:?}");

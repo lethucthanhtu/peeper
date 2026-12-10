@@ -42,7 +42,7 @@ pub enum AbortReason {
     DeviceGone,
     /// The live stream stayed down too long, or no fresh frame came twice in a row.
     StreamLost,
-    /// Eco mode paused the tile.
+    /// Eco mode came on; it would pause the tile while the window is away.
     EcoPaused,
     /// The app is closing; the park is sent without waiting.
     Shutdown,
@@ -112,6 +112,16 @@ pub enum StartError {
     /// The camera is recording an event.
     #[error("the camera is recording an event")]
     Recording,
+    /// Eco mode is on; it would stop the stream while the window is away.
+    #[error("Eco mode is on")]
+    Eco,
+    /// The camera's stream is not live, so there is no picture to save.
+    #[error("the camera's stream is not live")]
+    NotLive,
+    /// The camera fails the capability check: no preset to park at, or too few presets and
+    /// no continuous moves.
+    #[error("this camera cannot be scanned")]
+    CannotScan,
 }
 
 /// An event fed to [`super::ScanController::step`].

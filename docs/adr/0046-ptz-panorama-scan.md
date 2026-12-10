@@ -413,7 +413,10 @@ Deviations from the text above, and why:
    per scan, 3 s cool-down, 2 s settle. Running out ends the scan with `budget_cut` and parks.
 4. **Approval is per session.** `Approve` is only sent by the dialog's button and lasts until the
    app closes; `Start` without it is refused (`NotApproved`). `Start` is also refused while the
-   camera records an event. No MCP tool or agent can approve or start a scan.
+   camera records an event, while Eco mode is on, while the tile is not live, and when the camera
+   fails `can_scan` (the capabilities the plan was made with, and the presets the app holds for
+   it). No MCP tool or agent can approve or start a scan. Gap: ADR-0064 also forbids a start
+   while a story involving the camera is active; that check is not built yet.
 5. **Stream:** the scan asks for the main stream and gives back the tile's own choice at the
    end (main when the tile had none); a stream change chosen during the scan is held until it
    ends.
@@ -442,6 +445,9 @@ Deviations from the text above, and why:
     goto on any camera, and saving or deleting a preset of the scanned camera. Renaming a preset
     leaves it running. After a user takeover the scan's last pulse leaves out its stop, so it does
     not cut into the user's move.
+12. **Eco mode:** turning Eco on stops a running scan (`EcoPaused`), since Eco stops the stream
+    while the window is away. With the start refused while Eco is on, the scanned tile is never
+    idled by Eco during a scan.
 
 Left for later work: the panorama viewer (section 8 apart from the dialog), click-to-point
 (section 5) with its correction loop, `Ptz::absolute_move` / `position` and mode 3b, and MCP scan

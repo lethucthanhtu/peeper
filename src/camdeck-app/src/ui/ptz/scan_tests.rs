@@ -89,6 +89,7 @@ fn a_plan() -> ScanPlan {
 /// A running, approved scan of the camera.
 fn scanning() -> AppState {
     let mut st = state();
+    crate::state::scan::make_scannable(&mut st, &cam());
     update(&mut st, Msg::Scan(ScanEvent::Approve));
     update(
         &mut st,
@@ -281,6 +282,7 @@ struct DialogHs {
 /// The dialog open on the camera. The messages it sends reach the state, like in the app.
 fn dialog_harness() -> Harness<'static, DialogHs> {
     let mut st = state();
+    crate::state::scan::make_scannable(&mut st, &cam());
     update(&mut st, Msg::Scan(ScanEvent::OpenDialog(cam())));
     let tiles = Tiles(caps(true));
     let hs = DialogHs {

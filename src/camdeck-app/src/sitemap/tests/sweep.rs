@@ -38,6 +38,9 @@ fn a_plan() -> ScanPlan {
 fn approved(n: u8) -> AppState {
     let mut st = state_with(n);
     st.scan.approved = true;
+    for i in 0..n {
+        crate::state::scan::make_scannable(&mut st, &dev(i));
+    }
     st
 }
 

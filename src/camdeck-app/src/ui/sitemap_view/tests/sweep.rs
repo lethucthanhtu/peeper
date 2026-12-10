@@ -195,6 +195,7 @@ fn without_a_scannable_camera_the_option_is_not_offered() {
 #[test]
 fn while_the_sweep_runs_the_screen_says_which_camera_and_cancel_stops_it() {
     let mut st = state();
+    crate::state::scan::make_scannable(&mut st, &dev(0));
     let plans = sweep::offer(&st, &PtzTiles(true)).plans;
     assert_eq!(plans.len(), 1);
     crate::state::update(&mut st, Msg::Scan(ScanEvent::Approve));

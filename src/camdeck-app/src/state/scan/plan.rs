@@ -91,6 +91,8 @@ pub struct ScanPlan {
     pub hfov_prior_deg: f64,
     /// More presets were ticked than the budget allows; the rest were dropped.
     pub truncated: bool,
+    /// What the camera could do when the plan was made; the start checks it again.
+    pub caps: PtzCaps,
 }
 
 /// Why no plan could be made.
@@ -175,6 +177,7 @@ pub fn plan(caps: &PtzCaps, cfg: &ScanConfig) -> Result<ScanPlan, PlanError> {
                 kind: PlanKind::Presets(ordered),
                 hfov_prior_deg,
                 truncated,
+                caps: *caps,
             })
         }
         ConfigMode::Relative { rows, skip_steps } => {
@@ -193,6 +196,7 @@ pub fn plan(caps: &PtzCaps, cfg: &ScanConfig) -> Result<ScanPlan, PlanError> {
                 }),
                 hfov_prior_deg,
                 truncated: false,
+                caps: *caps,
             })
         }
     }
