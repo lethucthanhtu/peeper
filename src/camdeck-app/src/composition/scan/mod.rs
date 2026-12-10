@@ -3,7 +3,8 @@
 //! Every effect runs on its own task and answers with [`ScanEvent::Runner`] carrying the
 //! scan number it was given, so the reducer drops answers of an earlier scan. Moves go
 //! straight to the camera's PTZ, never through `Msg::Ptz`. Frames come from the tile's own
-//! decoder, never from a device or cloud snapshot.
+//! decoder, never from a device or cloud snapshot. Frames are masked before they are written
+//! (see [`save`]).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -17,18 +18,39 @@ use image::RgbImage;
 use super::TileDevice;
 use super::ptz_fallback::warn_failed;
 use super::runtime::{Notifier, Runtime};
+use crate::detect::privacy::{MaskDetector, ModelDetector, PrivacyError};
 use crate::state::scan::{
-    PixelLayout, SaveFailure, ScanEffect, ScanEvent, ScanInput, ScanStep, thumbnail,
+    FrameMeta, PixelLayout, SaveFailure, ScanEffect, ScanEvent, ScanInput, ScanReport, ScanStep,
+    thumbnail,
 };
 use crate::state::{AppState, Msg};
 
+mod mask;
 mod moves;
+mod save;
 mod session;
+mod store;
+#[cfg(test)]
+mod stub;
 
 /// Starts the work of `effect`.
 pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifier) {
     match effect {
-        ScanEffect::Begin { seq, .. } => session::begin(seq),
+        ScanEffect::Begin {
+            seq,
+            device,
+            mode,
+            home_preset,
+            hfov_prior_deg,
+        } => {
+            let start = store::ScanStart {
+                device: &device,
+                mode,
+                home_preset,
+                hfov_prior_deg,
+            };
+            session::begin(seq, begin_work(rt, &start));
+        }
         ScanEffect::Move { seq, device, step } => {
             let dev = match step {
                 ScanStep::Preset(_) => rt.tiles.preset_device(&device),
@@ -70,11 +92,7 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
             device,
             not_before,
         } => capture(rt, seq, &device, not_before, n),
-        ScanEffect::Save { seq, .. } => {
-            // Privacy masking is not wired yet: fail closed, nothing reaches the disk.
-            session::take_frame(seq);
-            reply(&n, seq, ScanInput::SaveFailed(SaveFailure::Privacy));
-        }
+        ScanEffect::Save { seq, meta } => save_frame(rt, seq, meta, n),
         ScanEffect::Stitch { seq } => {
             reply(
                 &n,
@@ -89,12 +107,65 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
                 reply(&n, seq, ScanInput::Tick);
             });
         }
-        ScanEffect::Finish { seq, .. } => session::end(seq),
+        ScanEffect::Finish { seq, report } => finish(rt, seq, report),
     }
 }
 
 fn reply(n: &Notifier, seq: u64, input: ScanInput) {
     n.send(Msg::Scan(ScanEvent::Runner { seq, input }));
+}
+
+/// Makes the scan's folder under the data folder. A folder that cannot be made fails the
+/// first save, which aborts the scan as a storage failure.
+fn begin_work(rt: &Runtime, start: &store::ScanStart<'_>) -> save::Work {
+    let now = time::OffsetDateTime::now_utc();
+    let mut noise = [0u8; 3];
+    if getrandom::fill(&mut noise).is_err() {
+        // The noise only keeps two scans of one second apart; the clock will do.
+        let [_, a, b, c] = now.nanosecond().to_be_bytes();
+        noise = [a, b, c];
+    }
+    let folder = store::ScanFolder::create(&rt.data_dir().scans(), start, now, noise)
+        .map_err(|e| tracing::warn!(error = %e, "scan folder not made"))
+        .ok();
+    save::Work {
+        folder,
+        detector: None,
+    }
+}
+
+/// Masks and writes the frame the last capture kept, off the UI thread.
+fn save_frame(rt: &Runtime, seq: u64, meta: FrameMeta, n: Notifier) {
+    let (Some(frame), Some(work)) = (session::take_frame(seq), session::work(seq)) else {
+        reply(&n, seq, ScanInput::SaveFailed(SaveFailure::Storage));
+        return;
+    };
+    rt.handle.spawn_blocking(move || {
+        let res = save::save(&mut session::lock(&work), load_detector, &meta, frame);
+        let input = match res {
+            Ok(record) => ScanInput::Saved { record },
+            Err(e) => ScanInput::SaveFailed(e),
+        };
+        reply(&n, seq, input);
+    });
+}
+
+fn load_detector() -> Result<Box<dyn MaskDetector>, PrivacyError> {
+    Ok(Box::new(ModelDetector::load()?))
+}
+
+/// Writes the final manifest once any running save is done.
+fn finish(rt: &Runtime, seq: u64, report: ScanReport) {
+    let Some(work) = session::end(seq) else {
+        return;
+    };
+    rt.handle.spawn_blocking(move || {
+        if let Some(folder) = session::lock(&work).folder.as_mut()
+            && let Err(e) = folder.finish(&report)
+        {
+            tracing::warn!(error = %e, "scan manifest not finished");
+        }
+    });
 }
 
 /// Sends `step` to the camera behind `dev`.

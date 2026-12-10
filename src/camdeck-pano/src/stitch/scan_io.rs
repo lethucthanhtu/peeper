@@ -8,10 +8,8 @@ use std::path::{Component, Path, PathBuf};
 use image::{ImageReader, RgbImage};
 
 use super::StitchError;
+pub use crate::manifest::MANIFEST_FILE;
 use crate::manifest::ScanManifest;
-
-/// The manifest file name.
-pub const MANIFEST_FILE: &str = "scan.json";
 
 /// Largest `scan.json` the helper reads.
 pub const MAX_MANIFEST_BYTES: u64 = 4 * 1024 * 1024;

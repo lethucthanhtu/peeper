@@ -13,6 +13,9 @@ pub use types::{
     ScanMode, ShiftPx, StitchResult, StitchStatus,
 };
 
+/// File name of the manifest inside a scan folder.
+pub const MANIFEST_FILE: &str = "scan.json";
+
 /// The only manifest version this crate reads and writes.
 pub const MANIFEST_VERSION: u32 = 1;
 
