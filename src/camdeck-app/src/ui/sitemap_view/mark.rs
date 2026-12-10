@@ -8,7 +8,7 @@
 use eframe::egui::{self, Color32, Pos2, Shape, Stroke, Vec2};
 
 use camdeck_sitemap::ViewKey;
-use camdeck_sitemap::facing::{Facing, Heading};
+use camdeck_sitemap::facing::Facing;
 use camdeck_sitemap::pose::CameraPose;
 
 use super::bearing::{self, Compass};
@@ -74,7 +74,11 @@ pub fn label(name: &str, known: bool, facing: Option<Facing>) -> String {
         None => words::camera_label(name, known),
         Some(Facing::Unknown) => say::unknown(name),
         Some(Facing::Known(h)) => {
-            let mut out = format!("{}, {}", words::camera_label(name, known), phrase(&h));
+            let mut out = format!(
+                "{}, {}",
+                words::camera_label(name, known),
+                phrase(h.yaw_deg)
+            );
             if h.guessed {
                 out.push_str(", ");
                 out.push_str(say::guessed());
@@ -84,11 +88,11 @@ pub fn label(name: &str, known: bool, facing: Option<Facing>) -> String {
     }
 }
 
-/// "facing north-east, 40 degrees".
-fn phrase(h: &Heading) -> String {
+/// "facing north-east, 40 degrees" for a heading of `yaw_deg` clockwise from map up.
+fn phrase(yaw_deg: f32) -> String {
     say::facing(
-        compass_word(Compass::of(h.yaw_deg)),
-        bearing::shown_deg(h.yaw_deg),
+        compass_word(Compass::of(yaw_deg)),
+        bearing::shown_deg(yaw_deg),
     )
 }
 
@@ -123,7 +127,11 @@ pub fn paint(painter: &egui::Painter, centre: Pos2, facing: Facing) {
     // The outline in the panel colour keeps the head readable on light and dark ground alike.
     let outline = Stroke::new(1.0, p.bg_panel);
     let shape = if h.guessed {
-        Shape::convex_polygon(head.to_vec(), Color32::TRANSPARENT, Stroke::new(1.5, colour))
+        Shape::convex_polygon(
+            head.to_vec(),
+            Color32::TRANSPARENT,
+            Stroke::new(1.5, colour),
+        )
     } else {
         Shape::convex_polygon(head.to_vec(), colour, outline)
     };
@@ -140,7 +148,7 @@ fn head(centre: Pos2, deg: f32) -> [Pos2; 3] {
 
 #[cfg(test)]
 mod tests {
-    use camdeck_sitemap::facing::FacingSource;
+    use camdeck_sitemap::facing::{FacingSource, Heading};
 
     use super::*;
     use crate::i18n;

@@ -956,7 +956,7 @@ mod tests {
         let ctl = controls(vec![preset("1", 0.0), preset("2", 0.5)]);
         let seen: Seen = Arc::default();
         let sink = seen.clone();
-        let task = tokio::spawn(run(source, ctl, move |obs, _| lock(&sink).push(obs), |_| {}));
+        let task = tokio::spawn(run(source, ctl, move |o, _| lock(&sink).push(o), |_| {}));
         let mut latency = None;
         for step in 1..=600_u32 {
             advance(MS).await;

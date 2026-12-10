@@ -41,18 +41,14 @@ fn home(n: usize) -> ViewKey {
 #[test]
 fn a_placed_camera_is_named_with_the_way_it_looks() {
     let rig = rig(built(40.0, Source::OwnerSet), empty_site());
-    rig.harness.get_by_role_and_label(
-        Role::Button,
-        "Camera Gate, facing north-east, 40 degrees",
-    );
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Camera Gate, facing north-east, 40 degrees");
 }
 
 #[test]
 fn a_guessed_heading_is_named_a_guess() {
     let rig = rig(built(40.0, Source::OwnerSet), empty_site());
-    let yard = rig
-        .harness
-        .get_by_label_contains("Camera Yard, facing ");
+    let yard = rig.harness.get_by_label_contains("Camera Yard, facing ");
     let label = yard.accesskit_node().label().unwrap_or_default();
     assert!(label.ends_with(", guessed"), "{label}");
 }

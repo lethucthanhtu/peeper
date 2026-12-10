@@ -150,6 +150,9 @@ fn one_observer_read_sends_the_preset_and_the_pan() {
         0.2,
     );
     let sent = sent.into_inner();
-    assert!(matches!(sent[0], Msg::PtzObserved(_, PtzObservation::Unknown)));
+    assert!(matches!(
+        sent[0],
+        Msg::PtzObserved(_, PtzObservation::Unknown)
+    ));
     assert!(matches!(sent[1], Msg::Sitemap(SitemapMsg::Panned(_, p)) if p == 0.2));
 }

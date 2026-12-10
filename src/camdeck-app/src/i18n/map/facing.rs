@@ -60,7 +60,13 @@ mod tests {
 
     #[test]
     fn both_languages_say_the_direction_is_unknown() {
-        assert_eq!(unknown_in(Lang::En, "Gate"), "Gate moved, direction unknown");
-        assert_eq!(unknown_in(Lang::Vi, "Gate"), "Gate đã di chuyển, chưa rõ hướng");
+        assert_eq!(
+            unknown_in(Lang::En, "Gate"),
+            "Gate moved, direction unknown"
+        );
+        assert_eq!(
+            unknown_in(Lang::Vi, "Gate"),
+            "Gate đã di chuyển, chưa rõ hướng"
+        );
     }
 }

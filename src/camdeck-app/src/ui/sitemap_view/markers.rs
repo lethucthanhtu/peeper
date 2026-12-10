@@ -78,7 +78,13 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             .accessibility_label(label),
         |ui| {
             let painter = ui.painter_at(rect);
-            canvas::paint(&painter, &frame, cx.site, |v, p| mark::cone(cx, v, p), stories);
+            canvas::paint(
+                &painter,
+                &frame,
+                cx.site,
+                |v, p| mark::cone(cx, v, p),
+                stories,
+            );
             let to_screen = |p| frame.to_screen(p);
             let selected = mem.zone.as_ref().map(ZoneEdit::area_id);
             let picked = crate::ui::map::zones::draw(ui, cx.zones, to_screen, selected);

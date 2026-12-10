@@ -140,9 +140,10 @@ pub fn facing(clues: &Clues<'_>, view_yaw: impl Fn(View) -> Option<f32>) -> Faci
             // Turned outside Peeper (the vendor app, a remote): the report wins.
             (Some(turned), Some(r)) if turned.abs() >= SAME_DEG => r,
             _ => {
-                let yaw = clues.state.and_then(PoseState::pose).map_or(clues.stored_yaw, |p| {
-                    p.yaw_deg.value
-                });
+                let yaw = clues
+                    .state
+                    .and_then(PoseState::pose)
+                    .map_or(clues.stored_yaw, |p| p.yaw_deg.value);
                 known(yaw, FacingSource::Stored)
             }
         },

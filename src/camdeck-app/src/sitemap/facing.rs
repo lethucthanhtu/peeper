@@ -32,9 +32,10 @@ pub(super) fn on_pan(state: &mut AppState, id: &DeviceId, pan: f32) {
     let Some(home) = s.site.as_ref().and_then(|site| drawn_view(site, &cam)) else {
         return;
     };
-    let home_applies = s.poses.get(&home).is_none_or(|p| {
-        matches!(p, PoseState::Known { view, .. } if *view == home.view)
-    });
+    let home_applies = s
+        .poses
+        .get(&home)
+        .is_none_or(|p| matches!(p, PoseState::Known { view, .. } if *view == home.view));
     s.pans.entry(cam).or_default().report(pan, home_applies);
 }
 
