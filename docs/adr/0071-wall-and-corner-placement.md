@@ -1,6 +1,6 @@
 # ADR-0071: Placing cameras mounted on a wall or in a corner
 
-- Status: Proposed 2026-12-10
+- Status: Accepted 2026-12-10 (owner accepted the 2.4 m and 0.4 wrong-side results, no "Mounted on" hint, and the +0.16 m appearance-on cost; the 3D wall detection in ADR-0073 is the next step)
 - Date: 2026-12-10
 - Builds on: ADR-0064 (spatial map), ADR-0067 (placement cues and the weighted solve),
   ADR-0068 (owner-set camera headings)
