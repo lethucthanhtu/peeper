@@ -11,6 +11,7 @@
 //! - `canvas` maps metres to pixels and paints the ground, the cones and the stories;
 //! - `markers` has the cameras and the blind spots you can focus, click and drag;
 //! - `panels` has the empty, building and failed states and the side panel;
+//! - `sweep` has the "Sweep PTZ cameras first" option, its progress and the pan ranges it found;
 //! - `edit` has the text fields that change a camera or name a blind spot;
 //! - `facing` has the "which way does it look?" card and the heading field, `turn` the arrow on
 //!   the map that answers it, and `bearing` the maths they share.
@@ -34,6 +35,7 @@ mod facing;
 mod markers;
 mod panels;
 mod result;
+mod sweep;
 mod turn;
 mod words;
 
@@ -78,19 +80,33 @@ pub struct ViewState {
     heading: Option<bearing::Draft>,
     /// The camera pictures that question shows.
     stills: facing::StillCache,
+    /// The PTZ cameras "Sweep PTZ cameras first" could scan now.
+    offer: sweep::Offer,
+    /// "Sweep PTZ cameras first" is ticked. Remembered while the app runs, never saved.
+    sweep_first: bool,
     /// The zone the owner picked on the map, with its rename draft.
     pub(crate) zone: Option<crate::ui::map::zone_bar::ZoneEdit>,
 }
 
+/// Tells the view which PTZ cameras "Sweep PTZ cameras first" could scan; call once a frame
+/// before [`prebuild`] or [`show`].
+pub fn offer_sweep(mem: &mut ViewState, state: &AppState, tiles: &dyn crate::ui::TileSource) {
+    mem.offer = sweep::offer(state, tiles);
+}
+
 /// The top of the Map screen before any map is built: the "Build map from cameras" banner, or
 /// the failure banner and the result of the last try.
-pub fn prebuild(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
+pub fn prebuild(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState) -> Vec<Msg> {
     let mut msgs = Vec::new();
-    if matches!(state.sitemap.build.state(), BuildState::Failed(_)) {
-        panels::failed(ui, true, &mut msgs);
+    if state.sitemap.sweep.is_active() {
+        sweep::progress(ui, state, &mut msgs);
+        ui.ctx().request_repaint_after(BUILD_REPAINT);
+    } else if matches!(state.sitemap.build.state(), BuildState::Failed(_)) {
+        panels::failed(ui, true, mem, state, &mut msgs);
         result::show(ui, state, &mut msgs);
     } else {
-        panels::empty(ui, !state.canonical_cameras().is_empty(), &mut msgs);
+        let has_cameras = !state.canonical_cameras().is_empty();
+        panels::empty(ui, has_cameras, mem, state, &mut msgs);
     }
     msgs
 }
@@ -101,6 +117,11 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     let mut msgs = Vec::new();
     if facing::open(state).is_none() {
         mem.heading = None;
+    }
+    if state.sitemap.sweep.is_active() {
+        sweep::progress(ui, state, &mut msgs);
+        ui.ctx().request_repaint_after(BUILD_REPAINT);
+        return msgs;
     }
     let build = state.sitemap.build.state();
     if matches!(
@@ -117,10 +138,10 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
             panels::unreadable(ui);
             return msgs;
         }
-        return prebuild(ui, state);
+        return prebuild(ui, state, mem);
     };
     if failed {
-        panels::failed(ui, false, &mut msgs);
+        panels::failed(ui, false, mem, state, &mut msgs);
     }
     if !stories.stories.is_empty() {
         ui.ctx().request_repaint_after(STORY_REPAINT);

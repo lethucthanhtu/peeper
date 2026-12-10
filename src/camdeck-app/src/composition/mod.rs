@@ -41,6 +41,7 @@ pub(crate) mod ptz_routing;
 mod quick;
 mod records;
 mod runtime;
+mod scan;
 mod sitemap;
 mod snapshot_batch;
 mod talk;
@@ -897,17 +898,8 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         }
         Effect::SnapshotBatch(ids, dir) => snapshot_batch::run(rt, state, ids, dir, n),
         Effect::Sitemap(e) => sitemap::run(rt, state, e, n),
-        Effect::Snapshot(id, dir) => {
-            let Some(h) = rt.tiles.handles.get(&id).cloned() else {
-                return;
-            };
-            let name = state.display_name(&id);
-            rt.handle.spawn(async move {
-                n.send(crate::saved_folder::snapshot_done(
-                    snapshot(&h, &name, &dir).await,
-                ));
-            });
-        }
+        Effect::Scan(e) => scan::run(rt, state, e, n),
+        Effect::Snapshot(id, dir) => snapshot_batch::one(rt, state, id, dir, n),
         Effect::ResumeAll => {
             for h in rt.tiles.handles.values() {
                 h.resume();

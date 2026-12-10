@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use camdeck_config::areas::sanitize_areas;
-use camdeck_config::model::{CameraConfig, Config, Layout};
+use camdeck_config::model::{Config, Layout};
 use camdeck_config::paths::DataDir;
 use camdeck_core::caps::StreamId;
 use camdeck_core::ids::{DeviceId, PresetId};
@@ -35,9 +35,12 @@ mod presets;
 mod ptz;
 mod recording;
 mod rename;
+mod router;
+pub mod scan;
 mod schedule;
 mod shell;
 mod sync;
+mod to_config;
 
 pub use alarms::{
     AlarmView, CLOCK_SKEW_TOLERANCE, HISTORY_WINDOW, NotificationCenter, STARTUP_SUMMARY_DELAY,
@@ -57,6 +60,7 @@ pub use presets::{PRESET_THUMB_GOTO_SETTLE, PRESET_THUMB_OBSERVED_SETTLE};
 pub(crate) use ptz::OWN_MOVE_WINDOW;
 pub use ptz::{PtzCmd, PtzObservation};
 pub use recording::RecordEvent;
+pub use router::update;
 pub use shell::{Banner, BannerKind, Dialog, Dialogs};
 
 use alarms::autoplay_alarm;
@@ -165,6 +169,8 @@ pub struct AppState {
     pub started_at: std::time::SystemTime,
     /// The spatial site map (ADR-0064).
     pub sitemap: crate::sitemap::SitemapState,
+    /// PTZ panorama scan (ADR-0046).
+    pub scan: scan::ScanState,
 }
 
 impl AppState {
@@ -274,6 +280,7 @@ impl AppState {
             window_away: false,
             started_at: std::time::SystemTime::now(),
             sitemap: Default::default(),
+            scan: Default::default(),
         };
         s.normalize_layout();
         if let Some((page, slot)) = s.layout.fullscreen
@@ -284,62 +291,6 @@ impl AppState {
         }
         s
     }
-
-    /// The config to save for `Effect::SaveConfig`.
-    pub fn to_config(&self) -> Config {
-        let mut c = Config {
-            log_level: self.settings.log_level.clone(),
-            camera: self
-                .cameras
-                .iter()
-                .map(|v| {
-                    let mut c = CameraConfig::from(v);
-                    c.group = self.group(&v.id).unwrap_or_default().to_owned();
-                    c
-                })
-                .collect(),
-            bridges: self.settings.bridges.clone(),
-            ..Config::default()
-        };
-        c.ui.language = self.settings.language;
-        c.ui.theme = self.settings.theme;
-        c.ui.accent = self.settings.accent;
-        c.ui.list_mode = self.settings.list_mode;
-        c.ui.preset_view_mode = self.settings.preset_view_mode;
-        c.ui.system_title_bar = self.settings.system_title_bar;
-        c.ui.popups_on_top = self.settings.popups_on_top;
-        c.ui.close_to_tray = self.settings.close_to_tray;
-        c.ui.start_minimized = self.settings.start_minimized;
-        c.ui.reduce_motion = self.settings.reduce_motion;
-        c.media.decode = self.settings.decode;
-        c.media.decode_adapter = self.settings.decode_adapter.clone();
-        c.media.mute_live_while_talking = self.settings.mute_live_while_talking;
-        c.media.sharper_zoom = self.settings.sharper_zoom;
-        c.snapshots.dir = self.settings.snapshot_dir.clone();
-        c.recordings.dir = self.settings.record_dir.clone();
-        c.recordings.clip_dir = self.settings.clip_dir.clone();
-        c.notifications = self.settings.notifications.clone();
-        c.gamepad = self.settings.gamepad.clone();
-        c.shortcuts = self.settings.shortcuts.clone();
-        c.updates = self.settings.updates.clone();
-        c.performance.eco = self.settings.eco;
-        c.mcp.allow = self.settings.mcp_allow;
-        c.mcp.control = self.settings.mcp_control;
-        c.mcp.confirmation = self.settings.mcp_confirmation;
-        // `http` now records that access was granted knowing it opens a port (ADR-0047).
-        c.mcp.http = self.settings.mcp_allow;
-        c.mcp.http_port = self.settings.mcp_http_port;
-        c.sync.cloud_off = self.settings.cloud_off;
-        c.detection = self.settings.detection.clone();
-        c.preset_names = self.settings.preset_names.clone();
-        c.preset_areas = self.settings.preset_areas.clone();
-        c.preset_area_sync = self.settings.preset_area_sync.clone();
-        c.live_quality = self.settings.live_quality.clone();
-        c.preset_schedules = self.settings.preset_schedules.clone();
-        c.areas = self.settings.areas.clone();
-        c.map_cameras = self.settings.map_cameras.clone();
-        c
-    }
 }
 
 /// The fallback of every feature reducer. [`update`] routes each message to the one
@@ -349,219 +300,6 @@ fn unrouted(_msg: Msg) -> Vec<Effect> {
     debug_assert!(false, "a message reached a reducer that does not handle it");
     tracing::error!("state: a message reached a reducer that does not handle it");
     Vec::new()
-}
-
-/// Applies `msg` to `state` and returns the effects to run. Each feature module owns the
-/// messages it handles; this only routes them.
-pub fn update(state: &mut AppState, msg: Msg) -> Vec<Effect> {
-    match msg {
-        m @ (Msg::AddCamera(..)
-        | Msg::EditCamera(..)
-        | Msg::RenameCamera { .. }
-        | Msg::OpenCameraGroup(..)
-        | Msg::SetCameraGroup(..)
-        | Msg::RemoveCamera(..)
-        | Msg::ImportCameras(..)
-        | Msg::SkipImport(..)) => cameras::reduce(state, m),
-        m @ (Msg::SetGrid(..)
-        | Msg::AssignTile { .. }
-        | Msg::ToggleFullscreen(..)
-        | Msg::NextPage
-        | Msg::PrevPage
-        | Msg::TileUpdate(..)
-        | Msg::StreamChosen(..)
-        | Msg::SetLiveQuality(..)
-        | Msg::Retry(..)
-        | Msg::EphemeralSecret(..)) => live::reduce(state, m),
-        m @ (Msg::PresetsLoaded(..)
-        | Msg::PresetCloudNames(..)
-        | Msg::OpenSavePreset { .. }
-        | Msg::OpenRenamePreset { .. }
-        | Msg::RenamePreset { .. }
-        | Msg::PresetRenamed { .. }
-        | Msg::PresetThumbReady { .. }
-        | Msg::PresetThumbsRestored { .. }
-        | Msg::PresetThumbSettleDue { .. }
-        | Msg::SavePreset { .. }
-        | Msg::PresetSaved { .. }
-        | Msg::DeletePreset { .. }
-        | Msg::PresetDeleted { .. }
-        | Msg::UndoDeletePreset(..)
-        | Msg::CommitPresetDelete(..)
-        | Msg::PresetUndoAnnounced(..)) => presets::reduce(state, m),
-        m @ (Msg::Ptz(..)
-        | Msg::PtzObserved(..)
-        | Msg::PtzObserverActive(..)
-        | Msg::SceneJumped(..)
-        | Msg::PtzGotoFailed(..)
-        | Msg::PtzFailed(..)
-        | Msg::PtzOk(..)
-        | Msg::PtzFailureAnnounced(..)
-        | Msg::RetryPtz(..)) => ptz::reduce(state, m),
-        m @ (Msg::Snapshot(..)
-        | Msg::SnapshotBatch(..)
-        | Msg::ToggleRecord(..)
-        | Msg::Recording(..)) => recording::reduce(state, m),
-        m @ (Msg::OpenSettings
-        | Msg::OpenAbout
-        | Msg::OpenNotices
-        | Msg::OpenAddCamera
-        | Msg::OpenImport
-        | Msg::OpenBridges
-        | Msg::OpenBridge(..)
-        | Msg::CloseDialog
-        | Msg::Banner(..)
-        | Msg::FileSaved(..)
-        | Msg::OpenFolderOf(..)
-        | Msg::DismissBanner(..)
-        | Msg::ShellActivate
-        | Msg::Resumed
-        | Msg::OpenVerifyCode(..)
-        | Msg::SubmitVerificationCode(..)
-        | Msg::NamesUpdated(..)) => shell::reduce(state, m),
-        m @ (Msg::SetRunOnStartup(..)
-        | Msg::RunOnStartupIs(..)
-        | Msg::SetAutoUpdates(..)
-        | Msg::SetAutoDownload(..)
-        | Msg::SetLanguage(..)
-        | Msg::SetTheme(..)
-        | Msg::SetAccent(..)
-        | Msg::SetListMode(..)
-        | Msg::SetPresetViewMode(..)
-        | Msg::SetSystemTitleBar(..)
-        | Msg::SetPopupsOnTop(..)
-        | Msg::SetCloseToTray(..)
-        | Msg::SetReduceMotion(..)
-        | Msg::SetStartMinimized(..)
-        | Msg::SetEco(..)
-        | Msg::SetMcpAllow(..)
-        | Msg::McpHttpNewPort
-        | Msg::McpHttpRegenerate
-        | Msg::SetMcpControl(..)
-        | Msg::SetMcpConfirmation(..)
-        | Msg::SetDecodeMode(..)
-        | Msg::SetDecodeAdapter(..)
-        | Msg::GpuAdaptersFound(..)
-        | Msg::SetSharperZoom(..)
-        | Msg::SetMuteLiveWhileTalking(..)
-        | Msg::SetSnapshotDir(..)
-        | Msg::SetRecordDir(..)
-        | Msg::SetLogLevel(..)
-        | Msg::SetNotificationConfig(..)
-        | Msg::SetGamepadConfig(..)
-        | Msg::SetShortcuts(..)
-        | Msg::RememberPopupRect(..)) => prefs::reduce(state, m),
-        m @ (Msg::SyncStart
-        | Msg::SyncRestored { .. }
-        | Msg::SetCloudOff(..)
-        | Msg::SyncSignIn
-        | Msg::SyncCancelSignIn
-        | Msg::SyncSignedIn(..)
-        | Msg::SyncNow
-        | Msg::SyncFinished(..)
-        | Msg::SyncPulled(..)
-        | Msg::SyncTick
-        | Msg::SyncSoon
-        | Msg::SyncKeysReady(..)
-        | Msg::SyncRecoverySaved
-        | Msg::SyncCheckApproval
-        | Msg::SyncKeyAction(..)
-        | Msg::SyncKeyDone(..)
-        | Msg::SyncDeviceNoticeSeen
-        | Msg::SyncKeyView(..)
-        | Msg::SyncRefreshDevices
-        | Msg::SyncSignOut { .. }) => sync::reduce(state, m),
-        m @ (Msg::CheckForUpdates
-        | Msg::AutoUpdateTick(..)
-        | Msg::UpdateChecked { .. }
-        | Msg::DownloadUpdate
-        | Msg::InstallUpdate
-        | Msg::UpdateProgress(..)
-        | Msg::UpdateDownloaded(..)
-        | Msg::OpenUpdate
-        | Msg::SkipUpdate
-        | Msg::UpdateInstallFailed(..)
-        | Msg::UpdateInstalled(..)) => app_update::reduce(state, m),
-        m @ (Msg::BridgeEnable(..)
-        | Msg::BridgeLoginStart(..)
-        | Msg::BridgeLoginSubmit(..)
-        | Msg::BridgeLoginCancel(..)
-        | Msg::BridgeAccount(..)
-        | Msg::BridgeRetry(..)) => bridges::reduce(state, m),
-        m @ (Msg::ToggleAudio(..)
-        | Msg::SetVolume(..)
-        | Msg::StopAudio(..)
-        | Msg::TalkHold(..)
-        | Msg::TalkUpdate(..)) => audio::reduce(state, m),
-        m @ (Msg::Quick(..) | Msg::CamSettings(..) | Msg::Area(..) | Msg::Maint(..)) => {
-            controls::reduce(state, m)
-        }
-        m @ (Msg::OpenPlayback { .. }
-        | Msg::ClosePlayback
-        | Msg::PlaybackSelectDay { .. }
-        | Msg::DayEventsLoaded { .. }
-        | Msg::WindowAway(..)
-        | Msg::PlaybackSegmentsLoaded { .. }
-        | Msg::PlaybackPlay { .. }
-        | Msg::PlaybackPause(..)
-        | Msg::PlaybackResume
-        | Msg::PlaybackSelect(..)
-        | Msg::PlaybackCloudLoaded { .. }
-        | Msg::PlaybackAlarm(..)
-        | Msg::PlaybackSnapshot
-        | Msg::OpenClipExport
-        | Msg::Clip(..)
-        | Msg::PlaybackRetry
-        | Msg::OpenPlaybackAt(..)) => playback::reduce(state, m),
-        m @ (Msg::AlarmReceived(..)
-        | Msg::LocalAlarm(..)
-        | Msg::StartupSummaryDue
-        | Msg::ToggleNotificationCenter
-        | Msg::OpenNotificationCenter
-        | Msg::CloseNotificationCenter
-        | Msg::MarkAllAlarmsRead
-        | Msg::MarkAlarmRead(..)
-        | Msg::FilterAlarmsCamera(..)
-        | Msg::FilterAlarmsKind(..)
-        | Msg::FetchAlarmPicture(..)
-        | Msg::FetchPrevPicture(..)
-        | Msg::FetchNextPicture(..)
-        | Msg::AlarmPictureLoaded(..)
-        | Msg::CloseAlarmPicture
-        | Msg::RequestAlarmThumb(..)
-        | Msg::AlarmThumbLoaded(..)
-        | Msg::AlarmThumbTaken(..)
-        | Msg::NotificationClick(..)
-        | Msg::ToastEventActivated(..)
-        | Msg::ToastActivated(..)) => alarms::reduce(state, m),
-        m @ (Msg::SetDetectionConfig(..)
-        | Msg::SetCameraDetection(..)
-        | Msg::SetCamerasDetection(..)
-        | Msg::SetPresetArea { .. }
-        | Msg::SetPresetAreaSync(..)
-        | Msg::AreaSyncDue { .. }
-        | Msg::AreaSynced(..)) => detection::reduce(state, m),
-        m @ (Msg::OpenPresetSchedule(..)
-        | Msg::SavePresetSchedule { .. }
-        | Msg::PresetScheduleTick(..)
-        | Msg::ScheduledPresetReached(..)
-        | Msg::PresetScheduleFailed { .. }) => schedule::reduce(state, m),
-        m @ (Msg::CreateArea { .. }
-        | Msg::RenameArea { .. }
-        | Msg::DeleteArea { .. }
-        | Msg::AssignCameraToArea { .. }
-        | Msg::ReorderCameraInArea { .. }
-        | Msg::AcceptAreaSuggestion { .. }) => areas::reduce(state, m),
-        m @ (Msg::OpenMap
-        | Msg::CloseMap
-        | Msg::ToggleMap
-        | Msg::MoveArea { .. }
-        | Msg::ResizeArea { .. }
-        | Msg::MoveCameraOnMap { .. }
-        | Msg::ResetMapLayout
-        | Msg::Sitemap(..)
-        | Msg::OpenCameraFromMap(..)) => map::reduce(state, m),
-    }
 }
 
 #[cfg(test)]

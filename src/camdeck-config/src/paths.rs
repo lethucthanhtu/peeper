@@ -91,6 +91,12 @@ impl DataDir {
         self.root.join("toast-cache")
     }
 
+    /// PTZ panorama scans, one `<scan id>` folder each with `scan.json` and `frames/`
+    /// (ADR-0046).
+    pub fn scans(&self) -> PathBuf {
+        self.root.join("scans")
+    }
+
     /// Directory for locally captured PTZ preset thumbnails.
     /// Subdirectories and files are named after hashes of the device and preset ids
     /// and hold downscaled JPEGs.

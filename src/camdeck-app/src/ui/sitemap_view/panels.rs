@@ -6,11 +6,11 @@ use eframe::egui::{self, RichText};
 use camdeck_sitemap::build::{Answer, BuildState, Question};
 
 use super::markers::{Ctx, set_a11y};
-use super::{ViewState, words};
+use super::{ViewState, sweep, words};
 use super::{edit, facing};
 use crate::i18n::{self, Key};
 use crate::sitemap::SitemapMsg;
-use crate::state::Msg;
+use crate::state::{AppState, Msg};
 use crate::story::site::Site;
 use crate::ui::story_card;
 use crate::ui::story_card::text::fill;
@@ -54,7 +54,13 @@ pub(super) fn heading(ui: &mut egui::Ui, text: &str) {
 
 /// No map yet: a banner above the area sketch with what a built map adds, and the "Build map
 /// from cameras" button (or what is missing first).
-pub fn empty(ui: &mut egui::Ui, has_cameras: bool, msgs: &mut Vec<Msg>) {
+pub fn empty(
+    ui: &mut egui::Ui,
+    has_cameras: bool,
+    mem: &mut ViewState,
+    state: &AppState,
+    msgs: &mut Vec<Msg>,
+) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             note(ui, i18n::t(Key::SmEmptyBody));
@@ -62,12 +68,15 @@ pub fn empty(ui: &mut egui::Ui, has_cameras: bool, msgs: &mut Vec<Msg>) {
         });
         if has_cameras {
             if button(ui, ButtonKind::Primary, i18n::t(Key::SmBuild)).clicked() {
-                send(msgs, SitemapMsg::StartBuild);
+                sweep::start(mem, state, msgs);
             }
         } else {
             note(ui, i18n::t(Key::SmNoCameras));
         }
     });
+    if has_cameras {
+        sweep::option(ui, mem, state);
+    }
 }
 
 /// The saved map could not be read: say so and offer nothing that would replace the file.
@@ -104,8 +113,15 @@ pub fn building(ui: &mut egui::Ui, build: &BuildState, msgs: &mut Vec<Msg>) {
 }
 
 /// The build failed. The text is always the same kind sentence; the raw error stays in the log.
-/// `offer_build` adds the Build map button (when there is no map to rebuild from the side panel).
-pub fn failed(ui: &mut egui::Ui, offer_build: bool, msgs: &mut Vec<Msg>) {
+/// `offer_build` adds the Build map button and the sweep option under it (when there is no map
+/// to rebuild from the side panel), so a ticked sweep is never started without its consent text.
+pub fn failed(
+    ui: &mut egui::Ui,
+    offer_build: bool,
+    mem: &mut ViewState,
+    state: &AppState,
+    msgs: &mut Vec<Msg>,
+) {
     let p = theme::palette();
     egui::Frame::new()
         .fill(p.danger_bg)
@@ -115,16 +131,20 @@ pub fn failed(ui: &mut egui::Ui, offer_build: bool, msgs: &mut Vec<Msg>) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(i18n::t(Key::SmFailed)).color(p.text));
-            if offer_build && button(ui, ButtonKind::Primary, i18n::t(Key::SmBuild)).clicked() {
-                send(msgs, SitemapMsg::StartBuild);
+            if !offer_build {
+                return;
             }
+            if button(ui, ButtonKind::Primary, i18n::t(Key::SmBuild)).clicked() {
+                sweep::start(mem, state, msgs);
+            }
+            sweep::option(ui, mem, state);
         });
 }
 
 /// The side panel beside the map.
 pub fn side(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site, msgs: &mut Vec<Msg>) {
     ui.set_width(ui.available_width());
-    confidence(ui, cx, msgs);
+    confidence(ui, cx, mem, msgs);
     super::result::show(ui, cx.state, msgs);
     if let BuildState::Asking(q) = cx.state.sitemap.build.state() {
         match q {
@@ -142,7 +162,7 @@ pub fn side(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site, ms
 }
 
 /// How sure the map is overall, in words, and the way to build it again.
-fn confidence(ui: &mut egui::Ui, cx: &Ctx, msgs: &mut Vec<Msg>) {
+fn confidence(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
     ui.label(
         RichText::new(words::confidence_line(&cx.site.scale))
             .font(theme::font_semibold(theme::text::BODY)),
@@ -155,6 +175,7 @@ fn confidence(ui: &mut egui::Ui, cx: &Ctx, msgs: &mut Vec<Msg>) {
     if !unlinked.is_empty() {
         note(ui, &words::unlinked_line(&unlinked));
     }
+    sweep::reach_lines(ui, cx);
     let read_only = cx.state.sitemap.read_only;
     if read_only {
         note(ui, i18n::t(Key::SmReadOnly));
@@ -168,8 +189,9 @@ fn confidence(ui: &mut egui::Ui, cx: &Ctx, msgs: &mut Vec<Msg>) {
     )
     .clicked()
     {
-        send(msgs, SitemapMsg::StartBuild);
+        sweep::start(mem, cx.state, msgs);
     }
+    sweep::option(ui, mem, cx.state);
 }
 
 /// The one question the map asks: Yes, a value of your own, or Skip.

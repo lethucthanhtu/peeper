@@ -29,6 +29,7 @@ use crate::ui::theme;
 mod heading;
 mod map_screen;
 mod result;
+mod sweep;
 
 const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];
 

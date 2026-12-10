@@ -9,7 +9,7 @@
 1034 helpers/ezviz-cas/src/vtm.rs
 899 src/camdeck-app/src/actions/dispatch.rs
 989 src/camdeck-app/src/app.rs
-3424 src/camdeck-app/src/composition/mod.rs
+3416 src/camdeck-app/src/composition/mod.rs
 1533 src/camdeck-app/src/composition/ptz_observer.rs
 1004 src/camdeck-app/src/composition/runtime.rs
 1245 src/camdeck-app/src/composition/tiles.rs
@@ -31,12 +31,12 @@
 1804 src/camdeck-app/src/ui/grid.rs
 1184 src/camdeck-app/src/ui/icons.rs
 1449 src/camdeck-app/src/ui/import.rs
-3226 src/camdeck-app/src/ui/mod.rs
+3216 src/camdeck-app/src/ui/mod.rs
 2498 src/camdeck-app/src/ui/modal.rs
 4021 src/camdeck-app/src/ui/playback.rs
 1106 src/camdeck-app/src/ui/playback_header.rs
 2837 src/camdeck-app/src/ui/preset_schedule.rs
-4185 src/camdeck-app/src/ui/ptz.rs
+4158 src/camdeck-app/src/ui/ptz.rs
 1348 src/camdeck-app/src/ui/settings/tests.rs
 3911 src/camdeck-app/src/ui/shell.rs
 932 src/camdeck-app/src/ui/shortcut_settings.rs

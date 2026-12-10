@@ -56,7 +56,10 @@ impl AppState {
         DetectView {
             area,
             moves: self.ptz_moves.get(id).copied().unwrap_or(0),
-            travelling: self.travelling(id),
+            // A scanned camera's picture is its own sweep, and after the scan the motion
+            // reference starts afresh once the grace time is over (ADR-0046 section 7).
+            travelling: self.travelling(id)
+                || self.scan.holds_detection(id, std::time::Instant::now()),
             arrived: self.arrivals.arrived(id),
         }
     }

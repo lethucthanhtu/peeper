@@ -129,7 +129,12 @@ pub fn nms(mut boxes: Vec<RawBox>, iou: f32, max: usize) -> Vec<RawBox> {
 
 /// Decodes, suppresses and maps the boxes back to normalized frame coordinates.
 pub fn postprocess(out: &[f32], size: usize, lb: &Letterbox) -> Vec<Detection> {
-    nms(decode(out, size, SCORE_THRESHOLD), NMS_IOU, MAX_DETECTIONS)
+    postprocess_at(out, size, lb, SCORE_THRESHOLD)
+}
+
+/// [`postprocess`] keeping boxes scored `threshold` or more.
+pub fn postprocess_at(out: &[f32], size: usize, lb: &Letterbox, threshold: f32) -> Vec<Detection> {
+    nms(decode(out, size, threshold), NMS_IOU, MAX_DETECTIONS)
         .into_iter()
         .map(|b| Detection {
             rect: lb.to_frame(b.x0, b.y0, b.x1, b.y1),

@@ -9,11 +9,18 @@ impl SiteFile {
     /// The file to store after a build: `fresh` (the new poses, grid and blind spots) with this
     /// file's owner edits applied again and its blind-spot keys and names handed on.
     ///
-    /// Edits for views the build did not see are kept for later. A new blind spot inherits the
+    /// Edits for views the build did not see are kept for later. The pan reach of a camera is
+    /// carried over as long as the camera is on the new map, so a build without a sweep does not
+    /// forget an earlier one. A new blind spot inherits the
     /// key and name of the nearest old one within 2 m (each old spot is used once); the others
     /// get keys nobody used before.
     pub fn rebuilt(&self, mut fresh: SiteFile) -> SiteFile {
         fresh.edits = self.edits.clone();
+        for (camera, reach) in &self.reach {
+            if fresh.cameras.keys().any(|view| view.camera == *camera) {
+                fresh.reach.entry(camera.clone()).or_insert(*reach);
+            }
+        }
         for (view, edits) in &fresh.edits {
             if let Some(pose) = fresh.cameras.get_mut(view) {
                 for edit in edits {

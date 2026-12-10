@@ -1,8 +1,7 @@
 //! Typed compile-time i18n catalogue (ADR-0014).
 //!
-//! Adding a new language requires one new table module (`i18n/<lang>.rs`), adding its
-//! variant to [`Lang`] / `LanguagePref`, and wiring one match arm in [`tr`]. Every key is
-//! checked exhaustively at compile time.
+//! A new language needs one table module (`i18n/<lang>.rs`), a [`Lang`] / `LanguagePref`
+//! variant and one match arm in [`tr`]. Every key is checked exhaustively at compile time.
 
 mod access;
 mod en;
@@ -10,6 +9,7 @@ mod errors;
 mod format;
 pub mod map;
 pub mod offline;
+pub mod scan;
 mod vi;
 
 pub use access::announce_language;

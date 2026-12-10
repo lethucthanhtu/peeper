@@ -166,7 +166,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             let mut fx = Vec::new();
             for due in out.due {
-                if state.camera(&due.device).is_none() {
+                if state.camera(&due.device).is_none() || state.scan.is_scanning(&due.device) {
                     continue;
                 }
                 let moves = state.ptz_moves.get(&due.device).copied().unwrap_or(0);

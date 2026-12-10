@@ -181,6 +181,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.maint.stream_changed(&id, live);
             let out = state.quick.stream_changed(&id, live, failed);
             let mut fx = quick_effects(state, out);
+            fx.extend(super::scan::on_stream(state, &id, live, failed));
             if live && !was_live {
                 fx.push(Effect::FetchPresets(id));
             }
@@ -197,6 +198,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 "live stream chosen"
             );
             state.chosen.insert(id.clone(), stream.clone());
+            if super::scan::hold_stream(state, &id) {
+                return Vec::new();
+            }
             vec![Effect::SwitchStream(id, stream)]
         }
         Msg::SetLiveQuality(id, quality) => {

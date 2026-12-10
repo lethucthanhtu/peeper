@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::file::{self, FileError, Opened, Versioned, pairs, rekey_map};
+use super::reach::PanReach;
 use crate::key::{CameraKey, ViewKey};
 use crate::pose::CameraPose;
 
@@ -96,6 +97,10 @@ pub struct SiteFile {
     pub blind_spots: Vec<BlindSpotEntry>,
     /// Metres per site unit: how sure the build is of the overall scale.
     pub scale: Estimate<f32>,
+    /// How far each PTZ camera was seen to turn, from a panorama sweep before the build. Empty
+    /// when no sweep ran; a file from before the sweep existed has none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reach: BTreeMap<CameraKey, PanReach>,
     /// When the map was built, seconds since the Unix epoch.
     pub built_at: u64,
     /// Fields written by a newer version, kept so they are not lost.
@@ -134,6 +139,7 @@ impl SiteFile {
             grid,
             blind_spots,
             scale,
+            reach: BTreeMap::new(),
             built_at,
             extra: Map::new(),
         }
@@ -157,6 +163,16 @@ impl SiteFile {
         OccupancyGrid::try_from(&opened.file.grid)
             .map_err(|e| FileError::Malformed(e.to_string()))?;
         Ok(opened)
+    }
+
+    /// Record how far `camera` was seen to turn. Returns `false` and records nothing when the
+    /// camera has no view on the map, so a reach never outlives its camera.
+    pub fn set_reach(&mut self, camera: CameraKey, reach: PanReach) -> bool {
+        if !self.cameras.keys().any(|v| v.camera == camera) {
+            return false;
+        }
+        self.reach.insert(camera, reach);
+        true
     }
 
     /// Record an owner edit for `view` and apply it now. An earlier edit of the same kind is
@@ -188,6 +204,11 @@ impl SiteFile {
             self.origin.camera = new.clone();
         }
         rekey_map(&mut self.cameras, old, new, |_kept, _moved| {});
+        if old != new
+            && let Some(reach) = self.reach.remove(old)
+        {
+            self.reach.entry(new.clone()).or_insert(reach);
+        }
         rekey_map(&mut self.edits, old, new, |kept, moved| {
             for edit in moved {
                 if !kept.iter().any(|e| e.same_kind(edit)) {

@@ -34,6 +34,8 @@ pub mod device_manager;
 #[allow(unsafe_code)]
 pub mod ffmpeg_check;
 #[cfg(windows)]
+pub mod frame_after;
+#[cfg(windows)]
 #[allow(unsafe_code)]
 pub(crate) mod pipe;
 #[cfg(windows)]

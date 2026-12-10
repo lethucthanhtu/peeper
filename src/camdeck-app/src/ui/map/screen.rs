@@ -59,8 +59,9 @@ fn draw(
     grid: &mut GridMemory,
 ) -> Vec<Msg> {
     ui.add_space(space::SM);
+    sitemap_view::offer_sweep(site_mem, state, tiles);
     if !built(state) {
-        let mut msgs = sitemap_view::prebuild(ui, state);
+        let mut msgs = sitemap_view::prebuild(ui, state, site_mem);
         ui.add_space(space::SM);
         msgs.extend(sketch::show(ui, state, tiles, sketch_mem));
         return msgs;

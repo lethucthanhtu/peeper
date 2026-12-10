@@ -260,7 +260,8 @@ Click-to-point is a **manual user move**, not part of a scan:
   "stitch": { "status": "ok", "focal_px": 812.4, "width": 6144, "height": 1536,
               "yaw_range_deg": [-150.0, 150.0], "pitch_range_deg": [-30.0, 30.0],
               "poses": [ { "index": 0, "yaw": 0.0, "pitch": 0.0, "roll": 0.0 } ],
-              "unregistered": [] }
+              "unregistered": [] },
+  "parked": true
 }
 ```
 
@@ -389,6 +390,81 @@ checks it. The WiX file takes everything in the stage folder, so it needed no ch
 Left for the app lane: `Ptz::absolute_move` and `position`, `PtzPosition` use, the scan controller
 and effects, privacy masking, the viewer, the click-to-point correction loop, the process launch
 (job object, below-normal priority) and the Build map hook.
+
+### App side (2026-12-10)
+
+Built: the scan controller, effects and runner (section 2), position planning (section 3, modes
+3a and 3c), privacy masking (section 6), the stitch launch (section 4), alerts during a scan
+(section 7) and the scan dialog, running banner and Stop (the dialog part of section 8). Every
+test drives `camdeck_pano::synth::FakePtzCamera` with a fake clock; no real camera was moved.
+
+Where it lives: `state/scan/` (pure reducer: `plan`, `budget`, `controller`, `route`, `sweep`,
+`alerts`, `reduce`), `composition/scan/` (moves, frame grab, masking and save, the stitch helper,
+the store), `ui/ptz/scan*.rs` (entry, banner, dialog) and the strings in `i18n/scan.rs`.
+
+Deviations from the text above, and why:
+
+1. **No absolute moves yet.** `Ptz::absolute_move` and `position` are not added, so mode 3b (the
+   absolute grid) is not offered. A step that needs one is refused without moving. Mode 3c (timed
+   relative pulses) covers cameras with fewer than two saved positions, with `skip_steps` and one
+   or two rows.
+2. **A move is done when the camera acknowledges it**, then the settle time and the stability
+   probe run. Moves may go through the cloud twin of a camera when that is how it moves today.
+3. **The budget is constants** (`budget.rs`): 15 moves per scan, 40 per camera per hour, 5 minutes
+   per scan, 3 s cool-down, 2 s settle. Running out ends the scan with `budget_cut` and parks.
+4. **Approval is per session.** `Approve` is only sent by the dialog's button and lasts until the
+   app closes; `Start` without it is refused (`NotApproved`). `Start` is also refused while the
+   camera records an event, while Eco mode is on, while the tile is not live, and when the camera
+   fails `can_scan` (the capabilities the plan was made with, and the presets the app holds for
+   it). No MCP tool or agent can approve or start a scan. Gap: ADR-0064 also forbids a start
+   while a story involving the camera is active; that check is not built yet.
+5. **Stream:** the scan asks for the main stream and gives back the tile's own choice at the
+   end (main when the tile had none); a stream change chosen during the scan is held until it
+   ends.
+6. **Parking:** a removed camera still gets a park attempt; on shutdown the app waits up to 2 s
+   for the park. A move or park the camera does not answer within 20 s counts as failed. A stop
+   while a frame is written keeps that frame, then parks. A park that returns an error still
+   ends the scan, but the dialog warns that the camera may not be back at home and the manifest
+   records `"parked": false` (absent when no park answer was waited for).
+7. **Privacy:** a separate one-shot CPU detector masks people and vehicles before the frame is
+   written (the model loads lazily, once per scan). The deadline is checked between frames. Mask
+   edges are rounded outward. The manifest holds a hash of the camera id (SHA-256, first 8 bytes,
+   hex), never the id. A folder whose scan never finished reads as interrupted.
+8. **Stitch launch:** `peeper-stitch` runs through `camdeck_bridge::host::job::spawn_helper` (Job
+   Object, 1024 MB cap, one process, below-normal priority) with JSON lines on its pipes, a 60 s
+   limit, stderr discarded, and is killed after its result. A reply in another protocol version is
+   a failure. The app reads the manifest's `stitch` section back. A missing helper says "the
+   stitching tool is not installed".
+9. **Alerts:** a scanned camera's alarms are filed tagged "during scan" with no toast or sound,
+   for the scan and a short quiet time after. Peeper's own detection skips frames while the camera
+   travels and never stops a scan. A camera alarm the sweep cannot cause (person, vehicle, pet,
+   face, PIR, baby cry, doorbell, door contact, emergency, smoke, gas, water leak) stops it; the
+   abort list in section 2 did not name detector events.
+10. **UI:** the entry sits in the Presets popup (dimmed with a hint while another camera scans),
+    the dialog closes itself if the camera loses PTZ, steps to skip are typed as a list, and the
+    banner sits at the top middle of the tile as a polite live region, shown even with the PTZ
+    chrome hidden.
+11. **Takeover:** only commands that move the camera abort a scan: moves, stop, point and preset
+    goto on any camera, and saving or deleting a preset of the scanned camera. Renaming a preset
+    leaves it running. A pulse sends its stop even after the scan was stopped or aborted, and each
+    camera call has its own 20 s limit, so a hung move cannot use up the stop's time. Aborting and
+    taking the controls are two decisions: a command on the scanned camera skips the park, but only
+    one that moves it (a move, point or preset goto, also when retried) takes the controls, and only
+    then does the last pulse leave out its stop, so it does not cut into the user's move (the user
+    wins). A preset save or delete aborts and skips the park, yet the pulse still sends its stop. On
+    shutdown everything must end within 2 s. A pulse still running leaves its stop out, and its
+    task is cancelled first, so a move it has not sent yet cannot land after the stop. The stop has
+    priority and goes next with its own 1 s limit, then the park is best effort in the time left. A
+    move request already on the wire cannot be recalled; the stop after it cuts it short, and the
+    move's own device-side timeout (1 s longer than the pulse) ends any move whose stop is left out
+    or lost.
+12. **Eco mode:** turning Eco on stops a running scan (`EcoPaused`), since Eco stops the stream
+    while the window is away. With the start refused while Eco is on, the scanned tile is never
+    idled by Eco during a scan.
+
+Left for later work: the panorama viewer (section 8 apart from the dialog), click-to-point
+(section 5) with its correction loop, `Ptz::absolute_move` / `position` and mode 3b, and MCP scan
+tools (none exist; any must stay read-only).
 
 ## Sources
 

@@ -266,7 +266,14 @@ pub struct Preset {
 }
 
 pub trait Ptz: Send + Sync {
-    /// Continuous move. Callers always follow with `stop`; `timeout` is the device-side safety net.
+    /// Starts a continuous move at `v` and returns once the device has taken it.
+    ///
+    /// `timeout` is the safety net: the longest the camera may keep moving with no further
+    /// command. An adapter hands it to the device (ONVIF `Timeout`, a bridge's `timeout_ms`) or,
+    /// when the device has no such field, ends the move itself once it has passed, so a lost
+    /// `stop` cannot leave the camera turning. Callers send `stop` when they are done and pick
+    /// a `timeout` only a little longer than the move they want. A caller may leave its `stop`
+    /// out only when a newer command has taken the camera over; the timeout then ends the move.
     fn continuous_move(
         &self,
         v: PtzVelocity,

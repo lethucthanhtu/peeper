@@ -13,6 +13,9 @@ pub use types::{
     ScanMode, ShiftPx, StitchResult, StitchStatus,
 };
 
+/// File name of the manifest inside a scan folder.
+pub const MANIFEST_FILE: &str = "scan.json";
+
 /// The only manifest version this crate reads and writes.
 pub const MANIFEST_VERSION: u32 = 1;
 
@@ -56,6 +59,10 @@ pub struct ScanManifest {
     /// Present once the stitcher has run.
     #[serde(default)]
     pub stitch: Option<StitchResult>,
+    /// Whether the camera said it was back at its home preset when the scan ended: `false`
+    /// when the park returned an error, absent when no park answer was waited for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parked: Option<bool>,
 }
 
 impl ScanManifest {

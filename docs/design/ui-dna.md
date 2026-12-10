@@ -791,6 +791,27 @@ thumbnail cards stay unchanged for existing users; unknown values fall back to `
   `ArrowDown` / `Home` / `End`; `Enter` goes to the focused preset) and continuous PTZ keyboard
   panning is suppressed. Zero idle repaints.
 
+### 3.12 PTZ panorama scan (`ui/ptz/scan.rs`, `ui/ptz/scan_dialog.rs`, ADR-0046)
+
+Three patterns for anything that makes a camera move by itself.
+
+- **Entry in the Presets popup:** a `menu::action` row (`Icon::Camera`, **Scan panorama…**) in the
+  tile's Presets popup, shown only when the camera can be scanned. While another camera scans,
+  the row is disabled and its disabled-hover hint says why (**Another camera is being scanned**).
+  It is hidden on the camera being scanned.
+- **Approve-before-start modal:** a `modal::show_window` dialog with the choices on top, a muted
+  summary of what the plan will do, then an approval block: a heading (**Before the camera moves
+  by itself**), plain lines on what will happen and what Peeper cannot stop, and a Secondary
+  **I understand, allow scanning** button that turns into a muted "allowed until you close the
+  app" line once pressed. The footer has Ghost **Cancel** and Primary **Start scan**; Primary stays
+  disabled until the session is approved and the plan is valid. Approval is per session and only
+  this button grants it.
+- **In-tile running banner with Stop:** a foreground card at the top middle of the tile,
+  `space::SM` from its top edge, at most 340 px wide: `bg_panel` fill, 1 px `border`, `radius::LG`.
+  A `BODY_SM` strong headline (**Scanning: manual controls will cancel**) is a polite live region;
+  under it a `CAPTION` `text_muted` progress line (phase · counts) and a Secondary **Stop scan**
+  button. It is drawn whether or not the PTZ chrome is visible, so a camera never moves unseen.
+
 ## 4. Motion
 
 - **One motion:** 0.12 s fades (`tile::FADE_SECS` for tile chrome, and the toggle knob). Use ease-out.

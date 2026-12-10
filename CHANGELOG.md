@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Scan panorama** for cameras that can pan: open **Presets** on the tile and choose **Scan panorama…**. The camera visits the saved positions you tick, or turns step by step, takes a picture at each stop, goes back to where it started, and the pictures are joined into one wide picture. The first scan after you open Peeper asks you to allow it, and says what Peeper cannot stop (the camera maker's phone alerts and SD-card recording). A banner on the tile shows the progress and a **Stop scan** button, and moving the camera yourself stops the scan. A scan has fixed limits on moves and time, and people and vehicles are covered before any picture is saved on this computer. While a camera is scanned its alarms make no toast or sound and are marked **During scan**. Viewing the panorama comes in a later version.
+- **Sweep PTZ cameras first** on the Map screen: an option under Build map that scans each camera that can pan before the map is built, with the same approval and limits as a scan. The side panel then shows how far each camera can pan, with a rough, fair or good label. If a scan cannot run or gives no usable range, the map is built from still pictures and says why.
+
 ## [0.5.44] - 2026-12-10
 
 ### Changed

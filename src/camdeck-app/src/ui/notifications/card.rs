@@ -305,6 +305,13 @@ pub(super) fn show_alarm_card(
                                 .wrap(),
                             );
                         }
+                        if state.notifications.during_scan.contains(&alarm.id) {
+                            ui.label(
+                                RichText::new(i18n::scan::during_scan())
+                                    .font(theme::font(text::CAPTION))
+                                    .color(pal.text_muted),
+                            );
+                        }
 
                         // Push action buttons toward the bottom on picture cards.
                         let extra = (ui.available_height() - 32.0).max(4.0);

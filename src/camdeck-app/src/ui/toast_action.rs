@@ -13,9 +13,19 @@ use std::path::PathBuf;
 
 use camdeck_core::ids::DeviceId;
 
-use super::toast::ToastButton;
+use super::toast::{ToastButton, ToastKind};
 use crate::saved_folder::SavedPaths;
-use crate::state::{AppState, Msg};
+use crate::state::{AppState, BannerKind, Msg};
+
+/// The toast kind that shows a state banner of `kind`.
+pub(super) fn toast_kind(kind: BannerKind) -> ToastKind {
+    match kind {
+        BannerKind::Info => ToastKind::Info,
+        BannerKind::Success => ToastKind::Success,
+        BannerKind::Warning => ToastKind::Warning,
+        BannerKind::Error => ToastKind::Error,
+    }
+}
 
 /// What a toast button does once pressed. Variants hold plain data only.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,7 +102,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::ui::theme;
-    use crate::ui::toast::{Notice, ToastEvents, ToastHost, ToastKind, ToastQueue};
+    use crate::ui::toast::{Notice, ToastEvents, ToastHost, ToastQueue};
 
     /// A state with an empty grid; the tiles in `restore` are free.
     pub(crate) fn empty_state() -> AppState {
@@ -367,5 +377,13 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(actions, [restore()]);
+    }
+
+    #[test]
+    fn banner_kinds_map_to_toast_kinds() {
+        assert_eq!(toast_kind(BannerKind::Info), ToastKind::Info);
+        assert_eq!(toast_kind(BannerKind::Success), ToastKind::Success);
+        assert_eq!(toast_kind(BannerKind::Warning), ToastKind::Warning);
+        assert_eq!(toast_kind(BannerKind::Error), ToastKind::Error);
     }
 }

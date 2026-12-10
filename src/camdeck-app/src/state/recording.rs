@@ -68,6 +68,10 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
         }
         Msg::Recording(id, event) => {
+            let fx = match &event {
+                RecordEvent::Started(_) => super::scan::on_recording(state, &id),
+                RecordEvent::Saved(_) | RecordEvent::Failed(_) => Vec::new(),
+            };
             let banner = match event {
                 RecordEvent::Started(at) => {
                     if state.camera(&id).is_some() {
@@ -94,7 +98,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     state.banners.push(b);
                 }
             }
-            Vec::new()
+            fx
         }
         other => unrouted(other),
     }

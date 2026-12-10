@@ -1,6 +1,7 @@
 //! Job Object spawner (arch §5.1): the only `unsafe` in the crate.
 //!
-//! The child starts inside a fresh Job Object (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) and inherits
+//! Bridges start through [`JobSpawner`]; helper tools such as the panorama stitcher through
+//! [`spawn_helper`] (ADR-0064 helper rules). The child starts inside a fresh Job Object (`PROC_THREAD_ATTRIBUTE_JOB_LIST`) and inherits
 //! only its three pipe ends (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`). Closing the job handle,
 //! which happens when the `ChildHandle` is dropped, kills the whole process tree.
 
@@ -23,11 +24,12 @@ use windows::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Threading::{
-    CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-    EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    UpdateProcThreadAttribute, WaitForSingleObject,
+    BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_CREATION_FLAGS,
+    PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute,
+    WaitForSingleObject,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -59,55 +61,109 @@ impl Default for JobSpawner {
 
 impl Spawner for JobSpawner {
     fn spawn(&self, m: &Manifest, data_dir: &Path, extra_args: &[String]) -> io::Result<Child> {
-        let tmp = data_dir.join("tmp");
-        std::fs::create_dir_all(&tmp)?;
-        let exe_dir = m
-            .exec
-            .parent()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "exec has no directory"))?;
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        let env = env_block(&[
-            ("PATH", exe_dir.as_os_str()),
-            ("SystemRoot", &system_root),
-            ("TEMP", tmp.as_os_str()),
-            ("TMP", tmp.as_os_str()),
-        ]);
-        let cmdline = command_line(&m.exec, extra_args)?;
         let memory_mb = m
             .memory_limit_mb
             .map_or(self.memory_limit_mb, |mb| mb.min(self.memory_limit_mb));
-        let job = create_job(memory_mb, self.active_processes)?;
-
-        let (stdin_r, stdin_w) = io::pipe()?;
-        let (stdout_r, stdout_w) = io::pipe()?;
-        let (stderr_r, stderr_w) = io::pipe()?;
-        let child_ends: [OwnedHandle; 3] = [stdin_r.into(), stdout_w.into(), stderr_w.into()];
-        let (process, pid) = {
-            let _guard = lock(&SPAWN_LOCK);
-            for h in &child_ends {
-                set_inheritable(h)?;
-            }
-            create_process(&m.exec, cmdline, &env, data_dir, &child_ends, &job)?
+        let args: Vec<String> = std::iter::once("--stdio".to_owned())
+            .chain(extra_args.iter().cloned())
+            .collect();
+        let limits = JobLimits {
+            memory_mb,
+            active_processes: self.active_processes,
+            priority: PROCESS_CREATION_FLAGS(0),
         };
-        // The child has its own copies; ours must close so EOF reaches both sides.
-        drop(child_ends);
-
-        let stdin = tokio::process::ChildStdin::from_std(std::process::ChildStdin::from(
-            OwnedHandle::from(stdin_w),
-        ))?;
-        let stdout = tokio::process::ChildStdout::from_std(std::process::ChildStdout::from(
-            OwnedHandle::from(stdout_r),
-        ))?;
-        let stderr = tokio::process::ChildStderr::from_std(std::process::ChildStderr::from(
-            OwnedHandle::from(stderr_r),
-        ))?;
-        Ok(Child {
-            stdin: Box::new(stdin),
-            stdout: Box::new(stdout),
-            stderr: Box::new(stderr),
-            handle: ChildHandle::new(JobChild { job, process, pid }),
-        })
+        spawn_in_job(&m.exec, data_dir, &args, limits)
     }
+}
+
+/// Starts a helper tool next to the app (ADR-0064 helper rules): inside a kill-on-close Job
+/// Object capped at `memory_limit_mb` and one process, with no window, at below-normal
+/// priority, with a minimal environment and only its own three pipes inherited. Dropping the
+/// returned [`Child`]'s handle kills it.
+pub fn spawn_helper(
+    exec: &Path,
+    data_dir: &Path,
+    args: &[String],
+    memory_limit_mb: u32,
+) -> io::Result<Child> {
+    let limits = JobLimits {
+        memory_mb: memory_limit_mb,
+        active_processes: 1,
+        priority: BELOW_NORMAL_PRIORITY_CLASS,
+    };
+    spawn_in_job(exec, data_dir, args, limits)
+}
+
+/// The limits of one spawned process tree.
+struct JobLimits {
+    memory_mb: u32,
+    active_processes: u32,
+    priority: PROCESS_CREATION_FLAGS,
+}
+
+fn spawn_in_job(
+    exec: &Path,
+    data_dir: &Path,
+    args: &[String],
+    limits: JobLimits,
+) -> io::Result<Child> {
+    let tmp = data_dir.join("tmp");
+    std::fs::create_dir_all(&tmp)?;
+    let exe_dir = exec
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "exec has no directory"))?;
+    let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    let env = env_block(&[
+        ("PATH", exe_dir.as_os_str()),
+        ("SystemRoot", &system_root),
+        ("TEMP", tmp.as_os_str()),
+        ("TMP", tmp.as_os_str()),
+    ]);
+    let cmdline = command_line(exec, args)?;
+    let job = create_job(limits.memory_mb, limits.active_processes)?;
+
+    let (stdin_r, stdin_w) = io::pipe()?;
+    let (stdout_r, stdout_w) = io::pipe()?;
+    let (stderr_r, stderr_w) = io::pipe()?;
+    let child_ends: [OwnedHandle; 3] = [stdin_r.into(), stdout_w.into(), stderr_w.into()];
+    let (process, pid) = {
+        let _guard = lock(&SPAWN_LOCK);
+        for h in &child_ends {
+            set_inheritable(h)?;
+        }
+        let place = Place {
+            cwd: data_dir,
+            env: &env,
+            priority: limits.priority,
+        };
+        create_process(exec, cmdline, &place, &child_ends, &job)?
+    };
+    // The child has its own copies; ours must close so EOF reaches both sides.
+    drop(child_ends);
+
+    let stdin = tokio::process::ChildStdin::from_std(std::process::ChildStdin::from(
+        OwnedHandle::from(stdin_w),
+    ))?;
+    let stdout = tokio::process::ChildStdout::from_std(std::process::ChildStdout::from(
+        OwnedHandle::from(stdout_r),
+    ))?;
+    let stderr = tokio::process::ChildStderr::from_std(std::process::ChildStderr::from(
+        OwnedHandle::from(stderr_r),
+    ))?;
+    Ok(Child {
+        stdin: Box::new(stdin),
+        stdout: Box::new(stdout),
+        stderr: Box::new(stderr),
+        handle: ChildHandle::new(JobChild { job, process, pid }),
+    })
+}
+
+/// Where and how a new process runs.
+struct Place<'a> {
+    cwd: &'a Path,
+    /// A double-NUL UTF-16 environment block.
+    env: &'a [u16],
+    priority: PROCESS_CREATION_FLAGS,
 }
 
 /// The job and process handles of one spawned bridge. Dropping it closes the job.
@@ -242,13 +298,12 @@ impl Drop for AttrList<'_> {
 fn create_process(
     exec: &Path,
     mut cmdline: Vec<u16>,
-    env: &[u16],
-    cwd: &Path,
+    place: &Place<'_>,
     child_ends: &[OwnedHandle; 3],
     job: &OwnedHandle,
 ) -> io::Result<(OwnedHandle, u32)> {
     let app = wide(exec.as_os_str());
-    let cwd = wide(cwd.as_os_str());
+    let cwd = wide(place.cwd.as_os_str());
     let inherit = child_ends.each_ref().map(raw);
     let jobs = [raw(job)];
     let mut attrs = AttrList::new(2)?;
@@ -273,8 +328,11 @@ fn create_process(
             None,
             None,
             true,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
-            Some(env.as_ptr().cast()),
+            EXTENDED_STARTUPINFO_PRESENT
+                | CREATE_NO_WINDOW
+                | CREATE_UNICODE_ENVIRONMENT
+                | place.priority,
+            Some(place.env.as_ptr().cast()),
             PCWSTR(cwd.as_ptr()),
             &si.StartupInfo,
             &mut pi,
@@ -295,14 +353,14 @@ fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(std::iter::once(0)).collect()
 }
 
-/// `"<exec>" --stdio <extra…>` as a NUL-terminated UTF-16 string, quoted per the MSVC rules.
-fn command_line(exec: &Path, extra_args: &[String]) -> io::Result<Vec<u16>> {
+/// `"<exec>" <args…>` as a NUL-terminated UTF-16 string, quoted per the MSVC rules.
+fn command_line(exec: &Path, args: &[String]) -> io::Result<Vec<u16>> {
     let exec = exec
         .to_str()
         .filter(|s| !s.contains('"'))
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unusable exec path"))?;
-    let mut line = format!("\"{exec}\" --stdio");
-    for arg in extra_args {
+    let mut line = format!("\"{exec}\"");
+    for arg in args {
         line.push(' ');
         quote_arg(arg, &mut line);
     }
@@ -374,7 +432,7 @@ mod tests {
     fn command_line_starts_with_quoted_exec_and_stdio() {
         let line = command_line(
             Path::new(r"C:\b\fake.exe"),
-            &["--crash-after".into(), "3".into()],
+            &["--stdio".into(), "--crash-after".into(), "3".into()],
         )
         .unwrap();
         assert_eq!(
