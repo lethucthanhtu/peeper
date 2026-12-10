@@ -156,3 +156,42 @@ fn one_observer_read_sends_the_preset_and_the_pan() {
     ));
     assert!(matches!(sent[1], Msg::Sitemap(SitemapMsg::Panned(_, p)) if p == 0.2));
 }
+
+#[test]
+fn a_removed_camera_added_again_does_not_face_its_old_way() {
+    let mut st = built();
+    pan(&mut st, 0.0);
+    pan(&mut st, 0.25); // turned 45 degrees before it was removed
+    crate::state::update(&mut st, Msg::RemoveCamera(dev(0)));
+    assert!(st.sitemap.pans.is_empty());
+    let cam = CameraConfig::new(
+        dev(0),
+        "Camera 0",
+        ProviderId::lan(),
+        PresetKey::new("generic"),
+        "192.0.2.10",
+    );
+    let done = camdeck_config::import_done::ImportDone {
+        version: 1,
+        imported_at: String::new(),
+        source_root: Default::default(),
+        serials: Vec::new(),
+        skipped: false,
+    };
+    crate::state::update(&mut st, Msg::ImportCameras(vec![cam], done));
+    pan(&mut st, 0.6); // the re-added camera's first read takes a fresh anchor
+    let h = facing_of(&st).heading().expect("known");
+    assert_eq!(h.source, FacingSource::Stored);
+    assert!((h.yaw_deg - stored_yaw(&st)).abs() < 0.01);
+}
+
+#[test]
+fn a_pan_within_the_reading_noise_changes_nothing() {
+    let mut st = built();
+    pan(&mut st, 0.0);
+    pan(&mut st, 0.25);
+    let (track, shown) = (st.sitemap.pans.clone(), facing_of(&st));
+    pan(&mut st, 0.253); // the observer's next idle read, a hair off
+    assert_eq!(st.sitemap.pans, track);
+    assert_eq!(facing_of(&st), shown);
+}

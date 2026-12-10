@@ -3,7 +3,8 @@
 //! [`camdeck_sitemap::facing`].
 //!
 //! Nothing here reads or moves a camera. Pans arrive only from the observer's existing
-//! `position()` reads, at its own pace, and a repeat within the reading noise changes nothing.
+//! `position()` reads, at its own pace (one stable read every few seconds when idle, every second
+//! while moving), and a repeat within the reading noise changes nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,6 +38,13 @@ pub(super) fn on_pan(state: &mut AppState, id: &DeviceId, pan: f32) {
         .get(&home)
         .is_none_or(|p| matches!(p, PoseState::Known { view, .. } if *view == home.view));
     s.pans.entry(cam).or_default().report(pan, home_applies);
+}
+
+/// Camera `id` is being removed: its pans go too, so the same camera added again takes a
+/// fresh anchor instead of facing the way it last looked. Call before it leaves the list.
+pub(crate) fn forget(state: &mut AppState, id: &DeviceId) {
+    let cam = key_of(state, id);
+    state.sitemap.pans.remove(&cam);
 }
 
 /// A move of camera `cam` is about to run: its last pan no longer says where it looks.

@@ -42,7 +42,7 @@ pub use analysis::{CameraAnalysis, Look, Sighting};
 pub use daylight::{DAYLIGHT_HOUR, Retry, next_daylight};
 pub use edit::{clean_edit, distance_edit};
 pub use facing::facings;
-pub(crate) use facing::observed;
+pub(crate) use facing::{forget, observed};
 pub use grid::{reach_m, regrid};
 pub use layout::{build_all, build_site};
 pub use pairs::{MIN_INLIER_SHARE, inlier_share};
