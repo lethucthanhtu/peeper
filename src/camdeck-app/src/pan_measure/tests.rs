@@ -114,7 +114,11 @@ impl Fake {
 }
 
 impl Ptz for Fake {
-    fn continuous_move(&self, v: PtzVelocity, timeout: Duration) -> BoxFuture<'_, Result<(), Error>> {
+    fn continuous_move(
+        &self,
+        v: PtzVelocity,
+        timeout: Duration,
+    ) -> BoxFuture<'_, Result<(), Error>> {
         let refuse = self.refuse_moves;
         let mut s = self.advance();
         s.log.push(Cmd::Move(v.pan));
@@ -227,7 +231,10 @@ async fn a_camera_with_a_position_is_measured_from_its_ends_and_its_pictures() {
     assert!((range.left_deg.unwrap() - 170.0).abs() < 3.0, "{range:?}");
     assert!((range.deg_per_unit() - 170.0).abs() < 2.0);
     assert!(!range.full_turn);
-    assert_eq!(*phases.lock().unwrap(), [Phase::Left, Phase::Right, Phase::Returning]);
+    assert_eq!(
+        *phases.lock().unwrap(),
+        [Phase::Left, Phase::Right, Phase::Returning]
+    );
     // Back where it started, and still.
     assert!(fake.deg().abs() < 3.0, "home at {}", fake.deg());
     assert!(ends_with_stop(&fake));
@@ -241,7 +248,10 @@ async fn without_pictures_the_ends_are_known_and_the_degrees_are_not() {
     assert_eq!(range.span_deg, None);
     assert!(range.left_limit.is_some() && range.right_limit.is_some());
     // Unknown degrees keep the default scale.
-    assert_eq!(range.deg_per_unit(), camdeck_sitemap::model::DEFAULT_DEG_PER_UNIT);
+    assert_eq!(
+        range.deg_per_unit(),
+        camdeck_sitemap::model::DEFAULT_DEG_PER_UNIT
+    );
     assert!(fake.deg().abs() < 3.0);
 }
 
@@ -251,7 +261,12 @@ async fn a_position_that_wraps_round_is_a_full_turn() {
     let range = run(&fake, &fake, &request()).await.unwrap();
     assert!(range.full_turn);
     assert_eq!(range.span_deg, Some(360.0));
-    assert!(fake.deg().rem_euclid(360.0).min(360.0 - fake.deg().rem_euclid(360.0)) < 3.0);
+    assert!(
+        fake.deg()
+            .rem_euclid(360.0)
+            .min(360.0 - fake.deg().rem_euclid(360.0))
+            < 3.0
+    );
     assert!(ends_with_stop(&fake));
 }
 
@@ -272,7 +287,10 @@ async fn a_camera_without_a_position_is_measured_from_its_pictures() {
 #[tokio::test(start_paused = true)]
 async fn a_frozen_picture_is_no_movement_and_the_camera_is_still_stopped() {
     let fake = Fake::new(Some((-150.0, 120.0)), None, Feed::Frozen);
-    assert_eq!(run(&fake, &fake, &request()).await, Err(Failure::NoMovement));
+    assert_eq!(
+        run(&fake, &fake, &request()).await,
+        Err(Failure::NoMovement)
+    );
     assert!(ends_with_stop(&fake));
 }
 
@@ -292,7 +310,11 @@ async fn a_camera_that_never_stops_times_out_and_is_stopped_and_sent_home() {
     assert!(began.elapsed() >= DIRECTION_TIMEOUT);
     assert!(ends_with_stop(&fake));
     // It turned back the other way for as long as it went.
-    assert!(fake.log().iter().any(|c| matches!(c, Cmd::Move(v) if *v > 0.0)));
+    assert!(
+        fake.log()
+            .iter()
+            .any(|c| matches!(c, Cmd::Move(v) if *v > 0.0))
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -300,13 +322,10 @@ async fn a_cancel_stops_the_camera_and_brings_it_back() {
     let fake = Fake::closed();
     let cancel = CancellationToken::new();
     let req = request();
-    let (result, ()) = tokio::join!(
-        measure(&fake, &fake, &req, &cancel, &|_| {}),
-        async {
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            cancel.cancel();
-        }
-    );
+    let (result, ()) = tokio::join!(measure(&fake, &fake, &req, &cancel, &|_| {}), async {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        cancel.cancel();
+    });
     assert_eq!(result, Err(Failure::Cancelled));
     assert!(fake.log().contains(&Cmd::Stop));
     assert!(fake.deg().abs() < 3.0, "home at {}", fake.deg());
@@ -330,6 +349,9 @@ async fn a_home_preset_is_where_the_camera_goes_back_to() {
 async fn a_camera_that_refuses_to_move_is_still_sent_a_stop() {
     let mut fake = Fake::closed();
     fake.refuse_moves = true;
-    assert!(matches!(run(&fake, &fake, &request()).await, Err(Failure::Camera(_))));
+    assert!(matches!(
+        run(&fake, &fake, &request()).await,
+        Err(Failure::Camera(_))
+    ));
     assert!(fake.log().contains(&Cmd::Stop));
 }

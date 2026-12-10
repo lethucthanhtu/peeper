@@ -40,9 +40,7 @@ impl Pictures {
     /// Feeds the next frame; returns how far the picture moved since the last one, thumbnail
     /// pixels (`None` for the first frame, or when the two could not be matched).
     pub fn feed(&mut self, frame: Thumb) -> Option<f32> {
-        let Some(last) = self.last.replace(frame) else {
-            return None;
-        };
+        let last = self.last.replace(frame)?;
         let current = self.last.as_ref()?;
         match thumb_shift(&last, current, MAX_DX, MAX_DY) {
             Some(s) if s.ncc >= MIN_NCC => {

@@ -70,9 +70,9 @@ pub fn unknown_in(lang: Lang, name: &str) -> String {
         Lang::En => format!(
             "{name}: turning range not measured yet, so where it looks on the map is a guess."
         ),
-        Lang::Vi => format!(
-            "{name}: chưa đo góc xoay, nên hướng nhìn trên bản đồ chỉ là ước đoán."
-        ),
+        Lang::Vi => {
+            format!("{name}: chưa đo góc xoay, nên hướng nhìn trên bản đồ chỉ là ước đoán.")
+        }
     }
 }
 
@@ -148,13 +148,17 @@ pub fn refused_in(lang: Lang, why: Refusal) -> &'static str {
             "The camera is recording an event. Try again when it stops."
         }
         (Lang::En, Refusal::Moving) => "The camera is still moving. Try again in a moment.",
-        (Lang::En, Refusal::NotOnMap) => "The camera is not on the map, so the range has nowhere to go.",
+        (Lang::En, Refusal::NotOnMap) => {
+            "The camera is not on the map, so the range has nowhere to go."
+        }
         (Lang::En, Refusal::Unavailable) => "This camera cannot be measured now.",
         (Lang::Vi, Refusal::Busy) => "Đang đo một camera khác. Hãy thử lại khi xong.",
         (Lang::Vi, Refusal::Scanning) => "Đang quét toàn cảnh. Hãy thử lại khi xong.",
         (Lang::Vi, Refusal::Recording) => "Camera đang ghi một sự kiện. Hãy thử lại khi dừng.",
         (Lang::Vi, Refusal::Moving) => "Camera vẫn đang di chuyển. Hãy thử lại sau giây lát.",
-        (Lang::Vi, Refusal::NotOnMap) => "Camera không có trên bản đồ, nên không có chỗ lưu góc xoay.",
+        (Lang::Vi, Refusal::NotOnMap) => {
+            "Camera không có trên bản đồ, nên không có chỗ lưu góc xoay."
+        }
         (Lang::Vi, Refusal::Unavailable) => "Không đo được camera này lúc này.",
     }
 }
@@ -217,7 +221,10 @@ mod tests {
     #[test]
     fn a_full_turn_has_no_ends() {
         let r = PanRange::full_turn();
-        assert_eq!(range_in(Lang::En, "Gate", &r), "Gate turns all the way round.");
+        assert_eq!(
+            range_in(Lang::En, "Gate", &r),
+            "Gate turns all the way round."
+        );
         assert_eq!(range_in(Lang::Vi, "Gate", &r), "Gate xoay được trọn vòng.");
     }
 

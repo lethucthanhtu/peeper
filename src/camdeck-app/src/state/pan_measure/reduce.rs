@@ -196,7 +196,7 @@ fn keep(state: &mut AppState, device: DeviceId, range: PanRange) -> Vec<Effect> 
         state.pan_measure.last = Some(Outcome::Refused(Refusal::NotOnMap));
         return Vec::new();
     };
-    if !site.set_range(key, range.clone()) {
+    if !site.set_range(key, range) {
         state.pan_measure.last = Some(Outcome::Refused(Refusal::NotOnMap));
         return Vec::new();
     }

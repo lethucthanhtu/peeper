@@ -25,7 +25,11 @@ struct Rig {
 
 impl Rig {
     fn sent(&self) -> Vec<String> {
-        self.msgs.borrow().iter().map(|m| format!("{m:?}")).collect()
+        self.msgs
+            .borrow()
+            .iter()
+            .map(|m| format!("{m:?}"))
+            .collect()
     }
 }
 
@@ -69,7 +73,9 @@ fn an_unmeasured_camera_gets_the_hint_and_the_button_asks_first() {
     let mut rig = rig(state);
     rig.harness.get_by_label(&words::unknown("Gate"));
     assert!(
-        rig.harness.query_by_label(&words::unknown("Yard")).is_none(),
+        rig.harness
+            .query_by_label(&words::unknown("Yard"))
+            .is_none(),
         "a camera that cannot turn gets no hint"
     );
     rig.harness
@@ -77,7 +83,10 @@ fn an_unmeasured_camera_gets_the_hint_and_the_button_asks_first() {
         .click();
     rig.harness.run();
     let sent = rig.sent();
-    assert_eq!(sent, vec![format!("{:?}", Msg::PanMeasure(MeasureMsg::Ask(dev(0))))]);
+    assert_eq!(
+        sent,
+        vec![format!("{:?}", Msg::PanMeasure(MeasureMsg::Ask(dev(0))))]
+    );
 }
 
 #[test]
@@ -91,7 +100,10 @@ fn the_question_warns_and_measure_starts() {
         .click();
     rig.harness.run();
     let sent = rig.sent();
-    assert_eq!(sent, vec![format!("{:?}", Msg::PanMeasure(MeasureMsg::Start(dev(0))))]);
+    assert_eq!(
+        sent,
+        vec![format!("{:?}", Msg::PanMeasure(MeasureMsg::Start(dev(0))))]
+    );
 }
 
 #[test]
@@ -116,7 +128,10 @@ fn a_running_measurement_shows_its_phase_and_cancel() {
         .click();
     rig.harness.run();
     let sent = rig.sent();
-    assert_eq!(sent, vec![format!("{:?}", Msg::PanMeasure(MeasureMsg::Cancel))]);
+    assert_eq!(
+        sent,
+        vec![format!("{:?}", Msg::PanMeasure(MeasureMsg::Cancel))]
+    );
 }
 
 #[test]

@@ -2,8 +2,7 @@
 
 use super::{
     AppState, Effect, Msg, alarms, app_update, areas, audio, bridges, cameras, controls, detection,
-    live, map, pan_measure, playback, prefs, presets, ptz, recording, scan, schedule, shell,
-    sync,
+    live, map, pan_measure, playback, prefs, presets, ptz, recording, scan, schedule, shell, sync,
 };
 
 /// Applies `msg` to `state` and returns the effects to run. A PTZ command that any feature

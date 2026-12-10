@@ -32,7 +32,12 @@ pub async fn measure(
     cancel: &CancellationToken,
     progress: &(dyn Fn(Phase) + Send + Sync),
 ) -> Result<PanRange, Failure> {
-    let start = ptz.position().await.ok().map(|p| p.pan).filter(|p| p.is_finite());
+    let start = ptz
+        .position()
+        .await
+        .ok()
+        .map(|p| p.pan)
+        .filter(|p| p.is_finite());
     if start.is_none() && frames.grab().await.is_none() {
         // Nothing to tell where the camera is: do not move it at all.
         return Err(Failure::Blind);
@@ -156,4 +161,3 @@ async fn sweep(
         }
     }
 }
-

@@ -152,7 +152,12 @@ fn cancel_brings_the_camera_back_before_the_measurement_closes() {
         },
     );
     assert!(st.pan_measure.running.is_none());
-    assert!(st.sitemap.site.as_ref().is_some_and(|s| s.ranges.is_empty()));
+    assert!(
+        st.sitemap
+            .site
+            .as_ref()
+            .is_some_and(|s| s.ranges.is_empty())
+    );
 }
 
 #[test]

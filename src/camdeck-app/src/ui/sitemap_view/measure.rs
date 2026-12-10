@@ -58,7 +58,12 @@ pub(super) fn lines(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut
     let mut ask = false;
     for id in &on_map {
         let name = state.display_name(id);
-        if let Some(run) = state.pan_measure.running.as_ref().filter(|r| &r.device == id) {
+        if let Some(run) = state
+            .pan_measure
+            .running
+            .as_ref()
+            .filter(|r| &r.device == id)
+        {
             let line = ui.label(text::progress(&name, run.phase));
             polite(ui, &line);
             if button(ui, ButtonKind::Secondary, i18n::t(Key::Cancel)).clicked() {
@@ -105,7 +110,13 @@ fn question(
     msgs: &mut Vec<Msg>,
 ) {
     let words = text::ask(name);
-    match confirm(ui, &mut mem.measure_focus, &words, text::measure_yes(), |_| {}) {
+    match confirm(
+        ui,
+        &mut mem.measure_focus,
+        &words,
+        text::measure_yes(),
+        |_| {},
+    ) {
         Some(true) => msgs.push(Msg::PanMeasure(MeasureMsg::Start(id.clone()))),
         Some(false) => msgs.push(Msg::PanMeasure(MeasureMsg::Dismiss)),
         None => {}

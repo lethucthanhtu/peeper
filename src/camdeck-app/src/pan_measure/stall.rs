@@ -27,7 +27,9 @@ impl Stall {
         if !value.is_finite() {
             return false;
         }
-        let still = self.last.is_some_and(|last| (value - last).abs() <= self.eps);
+        let still = self
+            .last
+            .is_some_and(|last| (value - last).abs() <= self.eps);
         self.last = Some(value);
         self.count(still)
     }

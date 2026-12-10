@@ -16,8 +16,14 @@ fn degrees_per_unit_come_from_the_measured_span() {
     // 340 degrees between -0.5 and 0.5: 340 degrees per unit.
     assert!((measured(-0.5, 0.5, Some(340.0)).deg_per_unit() - 340.0).abs() < 0.01);
     // Without degrees, or without a range, the default stays.
-    assert_eq!(measured(-0.5, 0.5, None).deg_per_unit(), DEFAULT_DEG_PER_UNIT);
-    assert_eq!(measured(0.2, 0.2, Some(90.0)).deg_per_unit(), DEFAULT_DEG_PER_UNIT);
+    assert_eq!(
+        measured(-0.5, 0.5, None).deg_per_unit(),
+        DEFAULT_DEG_PER_UNIT
+    );
+    assert_eq!(
+        measured(0.2, 0.2, Some(90.0)).deg_per_unit(),
+        DEFAULT_DEG_PER_UNIT
+    );
     assert_eq!(PanRange::full_turn().deg_per_unit(), DEFAULT_DEG_PER_UNIT);
     assert_eq!(deg_per_unit(None), DEFAULT_DEG_PER_UNIT);
 }

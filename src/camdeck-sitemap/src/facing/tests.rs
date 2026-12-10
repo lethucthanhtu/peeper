@@ -116,11 +116,17 @@ fn a_reported_pan_turns_the_stored_heading() {
     track.moved();
     assert_eq!(track.turned_deg(PAN_DEG_PER_UNIT), None);
     assert_eq!(
-        facing(&clues(Some(&s), track.turned_deg(PAN_DEG_PER_UNIT)), no_views),
+        facing(
+            &clues(Some(&s), track.turned_deg(PAN_DEG_PER_UNIT)),
+            no_views
+        ),
         Facing::Unknown
     );
     assert!(track.report(0.60, false)); // +0.5 unit = 90 degrees clockwise
-    let f = facing(&clues(Some(&s), track.turned_deg(PAN_DEG_PER_UNIT)), no_views);
+    let f = facing(
+        &clues(Some(&s), track.turned_deg(PAN_DEG_PER_UNIT)),
+        no_views,
+    );
     assert_eq!(f.heading().map(|h| h.source), Some(FacingSource::Reported));
     assert!((yaw_of(f) - 130.0).abs() < 0.01, "{f:?}");
 }
