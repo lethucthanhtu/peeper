@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const DEFAULT_TOOLS: &str = r"E:\lethu\LETU\projects\camdeck\tools";
+const DEFAULT_TOOLS: &str = r"E:\lethu\LETU\projects\apps\camdeck\tools";
 
 fn has_ffmpeg(p: &Path) -> bool {
     p.join(r"ffmpeg\bin\ffmpeg.exe").is_file()

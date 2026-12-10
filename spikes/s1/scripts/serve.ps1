@@ -28,7 +28,7 @@ if (-not $tools) {
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -eq 0 -and $common) { $tools = Join-Path (Split-Path $common -Parent) 'tools' }
 }
-if (-not $tools -or -not (Test-Path (Join-Path $tools 'ffmpeg\bin\ffmpeg.exe'))) { $tools = 'E:\lethu\LETU\projects\camdeck\tools' }
+if (-not $tools -or -not (Test-Path (Join-Path $tools 'ffmpeg\bin\ffmpeg.exe'))) { $tools = 'E:\lethu\LETU\projects\apps\camdeck\tools' }
 $ffmpeg = Join-Path $tools 'ffmpeg\bin\ffmpeg.exe'
 $mediamtx = Join-Path $tools 'mediamtx\mediamtx.exe'
 foreach ($b in @($ffmpeg, $mediamtx)) { if (-not (Test-Path $b)) { Write-Error "not found: $b"; exit 1 } }

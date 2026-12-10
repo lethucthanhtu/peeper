@@ -12,7 +12,7 @@ if (-not $tools) {
   $ErrorActionPreference = 'Stop'
   if ($LASTEXITCODE -eq 0 -and $common) { $tools = Join-Path (Split-Path $common -Parent) 'tools' }
 }
-if (-not $tools -or -not (Test-Path (Join-Path $tools 'ffmpeg\bin\ffmpeg.exe'))) { $tools = 'E:\lethu\LETU\projects\camdeck\tools' }
+if (-not $tools -or -not (Test-Path (Join-Path $tools 'ffmpeg\bin\ffmpeg.exe'))) { $tools = 'E:\lethu\LETU\projects\apps\camdeck\tools' }
 $ffmpeg = Join-Path $tools 'ffmpeg\bin\ffmpeg.exe'
 if (-not (Test-Path $ffmpeg)) { Write-Error "ffmpeg not found: $ffmpeg"; exit 1 }
 $src = @('-hide_banner','-loglevel','error','-y','-f','lavfi','-i','testsrc2=size=2560x1440:rate=15','-t','30','-pix_fmt','yuv420p')
