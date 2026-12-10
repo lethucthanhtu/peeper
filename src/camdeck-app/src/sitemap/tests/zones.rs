@@ -140,6 +140,56 @@ fn a_camera_without_a_name_never_gives_an_empty_suggestion_name() {
 }
 
 #[test]
+fn suggestions_differing_only_in_case_or_spacing_get_a_number() {
+    let mut st = state_with(4);
+    let far = NEAR * 10.0;
+    let site = site_at(
+        &mut st,
+        &[[0.0, 0.0], [1.0, 0.0], [far, far], [far + 1.0, far]],
+    );
+    rename(&mut st, 0, "Big  gate");
+    rename(&mut st, 2, "Big Gate");
+    let names: Vec<String> = suggestions(&st, &site, near)
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(
+        names,
+        vec!["Near Big gate".to_owned(), "Near Big Gate 2".to_owned()]
+    );
+}
+
+#[test]
+fn a_name_past_the_length_limit_still_gets_a_free_numbered_name() {
+    use camdeck_config::areas::{MAX_AREA_NAME_CHARS, clean_area_name};
+    // Before the fix every numbered candidate cleaned back to the taken name and the search never
+    // ended, so run it on a thread and give up after a few seconds.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let long = "x".repeat(MAX_AREA_NAME_CHARS + 10);
+        let mut st = state_with(3);
+        let site = site_at(&mut st, &[[0.0, 0.0], [1.0, 0.0], [90.0, 90.0]]);
+        rename(&mut st, 0, &long);
+        make_area(&mut st, &near(&long), &[2]);
+        let taken = st.areas()[0].name.clone();
+        let names: Vec<String> = suggestions(&st, &site, near)
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        let _ = tx.send((taken, names));
+    });
+    let (taken, names) = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the suggestion name search ends");
+    assert_eq!(names.len(), 1, "{names:?}");
+    let name = &names[0];
+    assert_eq!(clean_area_name(name).as_deref(), Some(name.as_str()));
+    assert!(name.chars().count() <= MAX_AREA_NAME_CHARS, "{name}");
+    assert!(name.ends_with(" 2"), "{name}");
+    assert_ne!(name.to_lowercase(), taken.to_lowercase());
+}
+
+#[test]
 fn accepting_a_suggestion_draws_its_zone() {
     let mut st = state_with(2);
     let site = site_at(&mut st, &[[0.0, 0.0], [3.0, 0.0]]);

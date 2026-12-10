@@ -6,7 +6,9 @@
 
 use std::collections::HashMap;
 
-use camdeck_config::areas::{AreaSuggestion, SuggestionReason};
+use camdeck_config::areas::{
+    AreaSuggestion, MAX_AREA_NAME_CHARS, SuggestionReason, clean_area_name,
+};
 use camdeck_core::ids::DeviceId;
 use camdeck_geo::Source;
 use camdeck_sitemap::CameraKey;
@@ -126,9 +128,9 @@ pub fn zones(state: &AppState, site: &SiteFile) -> (Vec<Zone>, Vec<String>) {
 
 /// Groups of unassigned placed cameras that sit within [`NEAR`] of each other (single linkage).
 /// Each group of two or more becomes a suggestion named by `name_for` of its first camera with
-/// a name; a name already used by an area or an earlier suggestion gets a number ("Near Gate 2")
-/// so accepting never collides. Unlinked cameras are left out: their placeholder row says
-/// nothing about distance.
+/// a name; a name already used by an area or an earlier suggestion, ignoring case and spacing,
+/// gets a number ("Near Gate 2") so accepting never collides. Unlinked cameras are left out:
+/// their placeholder row says nothing about distance.
 pub fn suggestions(
     state: &AppState,
     site: &SiteFile,
@@ -170,9 +172,14 @@ pub fn suggestions(
         else {
             continue;
         };
-        let name = free_name(&name_for(lead.trim()), |n| {
-            state.area_name_taken(n, None) || out.iter().any(|s: &AreaSuggestion| s.name == n)
-        });
+        let Some(name) = free_name(&name_for(lead.trim()), |n| {
+            state.area_name_taken(n, None)
+                || out
+                    .iter()
+                    .any(|s: &AreaSuggestion| s.name.to_lowercase() == n.to_lowercase())
+        }) else {
+            continue;
+        };
         out.push(AreaSuggestion {
             name,
             cameras: members,
@@ -182,13 +189,23 @@ pub fn suggestions(
     out
 }
 
-/// `base`, or `base 2`, `base 3`, ... : the first that is not `taken`.
-fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
-    if !taken(base) {
-        return base.to_owned();
+/// How many numbered names to try before giving up on a suggestion.
+const MAX_NUMBER: usize = 999;
+
+/// The cleaned `raw`, or `raw 2`, `raw 3`, ... (the base cut short so the number fits the name
+/// limit): the first that is not `taken`. `taken` gets cleaned names only, so names that differ
+/// in spacing compare equal; it must compare without case. `None` when every try is taken.
+fn free_name(raw: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
+    let base = clean_area_name(raw)?;
+    if !taken(&base) {
+        return Some(base);
     }
-    (2..)
-        .map(|n| format!("{base} {n}"))
+    (2..=MAX_NUMBER)
+        .filter_map(|n| {
+            let suffix = format!(" {n}");
+            let room = MAX_AREA_NAME_CHARS.saturating_sub(suffix.chars().count());
+            let head: String = base.chars().take(room).collect();
+            clean_area_name(&format!("{}{suffix}", head.trim_end()))
+        })
         .find(|n| !taken(n))
-        .unwrap_or_else(|| base.to_owned())
 }
