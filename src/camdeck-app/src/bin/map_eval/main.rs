@@ -7,6 +7,7 @@ mod calibrate;
 mod cues;
 mod evidence;
 mod geo_metrics;
+mod mount_eval;
 mod noise;
 mod owner_answers;
 mod pose;
@@ -18,6 +19,7 @@ mod story_run;
 use std::process::ExitCode;
 
 use args::{Command, USAGE};
+use camdeck_geo::synth::Mounting;
 use geo_metrics::PoseInput;
 use report::SeedReport;
 use scenario::{Config, DEFAULT_SPACING_S, Scenario};
@@ -56,6 +58,22 @@ fn evaluate_seed(seed: u64, config: &Config) -> SeedReport {
     report
 }
 
+/// Runs the mounted yards of seeds `first .. first + count` and prints one table per mounting.
+fn print_mounted(first: u64, count: u64, config: &Config) {
+    println!(
+        "map_eval mounted cameras: seeds {first}..{} ({count}), {} walkers per yard",
+        first + count - 1,
+        config.walkers
+    );
+    for how in Mounting::ALL {
+        let reports: Vec<SeedReport> = (first..first + count)
+            .map(|seed| mount_eval::evaluate(seed, how, config))
+            .collect();
+        println!("\n=== mounted camera: {} ===", how.name());
+        print!("{}", report::table(&reports));
+    }
+}
+
 fn main() -> ExitCode {
     match args::parse(std::env::args().skip(1)) {
         Ok(Command::Help) => {
@@ -71,11 +89,16 @@ fn main() -> ExitCode {
             count,
             walkers,
             spacing_s,
+            mount,
         }) => {
             let config = Config::new(
                 walkers.unwrap_or(DEFAULT_WALKERS),
                 spacing_s.unwrap_or(DEFAULT_SPACING_S),
             );
+            if mount {
+                print_mounted(first, count, &config);
+                return ExitCode::SUCCESS;
+            }
             let reports: Vec<SeedReport> = (first..first + count)
                 .map(|seed| evaluate_seed(seed, &config))
                 .collect();

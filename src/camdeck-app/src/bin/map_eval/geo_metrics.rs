@@ -1,7 +1,7 @@
 //! Metrics of calibration, overlap detection, camera placement and blind spots against the truth.
 
 use camdeck_geo::PinholeCamera;
-use camdeck_geo::solve::{Placement, solve_weighted};
+use camdeck_geo::solve::{Placement, WeightedEvidence, solve_weighted};
 use camdeck_geo::synth::Yard;
 
 use crate::calibrate::CamCalib;
@@ -144,22 +144,8 @@ fn push_cued(report: &mut SeedReport, input: &PoseInput, v: &CuedVariant) {
     } else {
         (input.run, input.engine)
     };
-    let matching = if v.appearance {
-        Matching::Look
-    } else {
-        Matching::Lone
-    };
-    let shared = shared_points(input.scenario, input.cams, matching);
-    let overlaps = pose::overlaps(&shared.points);
-    let cued = cue(run, engine, input.cams, v.appearance);
-    let evidence = pose::weighted_evidence(&shared, &overlaps, cued.offsets);
-    handoff_rows(
-        report,
-        v.handoff_group,
-        engine,
-        &cued.handoffs,
-        input.oracle,
-    );
+    let (kept, evidence) = cued_evidence(input.scenario, input.cams, run, engine, v.appearance);
+    handoff_rows(report, v.handoff_group, engine, &kept, input.oracle);
     let placements = solve_weighted(input.cams.len(), &evidence);
     pose_rows(report, v.pose_group, input, &placements);
     let kind = if v.appearance {
@@ -168,6 +154,27 @@ fn push_cued(report: &mut SeedReport, input: &PoseInput, v: &CuedVariant) {
         Evidence::AppearanceOff
     };
     owner_answers::push_rows(report, input, &evidence, kind);
+}
+
+/// The P0c evidence of a run: shared points paired by look (appearance on) or lone person,
+/// gated overlaps, and the cued hand-off offsets. Returns the hand-offs the cues kept too.
+pub(crate) fn cued_evidence(
+    scenario: &Scenario,
+    cams: &[Option<PinholeCamera>],
+    run: &Run,
+    engine: &[Handoff],
+    appearance: bool,
+) -> (Vec<Handoff>, Vec<WeightedEvidence>) {
+    let matching = if appearance {
+        Matching::Look
+    } else {
+        Matching::Lone
+    };
+    let shared = shared_points(scenario, cams, matching);
+    let overlaps = pose::overlaps(&shared.points);
+    let cued = cue(run, engine, cams, appearance);
+    let evidence = pose::weighted_evidence(&shared, &overlaps, cued.offsets);
+    (cued.handoffs, evidence)
 }
 
 /// Recall and precision of the engine's hand-offs before and after the cues.

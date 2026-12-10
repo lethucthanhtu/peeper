@@ -88,7 +88,7 @@ pub fn yard(seed: u64) -> Yard {
 
 /// A camera lens and mounting with seeded variation; roll is zero and the principal point is the
 /// image centre.
-fn lens(rng: &mut Rng) -> PinholeCamera {
+pub(super) fn lens(rng: &mut Rng) -> PinholeCamera {
     PinholeCamera {
         f_px: rng.range(850.0, 1000.0),
         cx: IMAGE_W / 2.0,
@@ -102,7 +102,7 @@ fn lens(rng: &mut Rng) -> PinholeCamera {
 }
 
 /// Nearest and farthest ground distance straight ahead that a camera sees, in metres.
-fn cone_depth(cam: &PinholeCamera) -> (f32, f32) {
+pub(super) fn cone_depth(cam: &PinholeCamera) -> (f32, f32) {
     let near = cam
         .image_to_ground([cam.cx, 2.0 * cam.cy])
         .map_or(0.0, |g| g[1]);

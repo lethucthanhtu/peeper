@@ -139,7 +139,7 @@ pub fn errors(yard: &Yard, placements: &[Option<Placement>]) -> PoseErrors {
     out
 }
 
-fn wrap(a: f32) -> f32 {
+pub(crate) fn wrap(a: f32) -> f32 {
     let tau = std::f32::consts::TAU;
     let r = a.rem_euclid(tau);
     if r > std::f32::consts::PI { r - tau } else { r }
@@ -218,7 +218,7 @@ fn estimated_spots(
 }
 
 /// Nearest and farthest ground distance the camera sees along its axis, metres.
-fn reach(cam: &PinholeCamera) -> (f32, f32) {
+pub(crate) fn reach(cam: &PinholeCamera) -> (f32, f32) {
     let ahead = |px| cam.image_to_ground(px).map(|g: [f32; 2]| g[1]);
     let near = ahead([cam.cx, 2.0 * cam.cy - 1.0]).unwrap_or(0.0).max(0.0);
     let far = ahead([cam.cx, 0.0]).unwrap_or(SEE_RANGE_M).min(SEE_RANGE_M);
