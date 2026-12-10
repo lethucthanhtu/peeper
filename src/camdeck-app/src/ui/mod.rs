@@ -96,7 +96,7 @@ use camdeck_media::path::TileView;
 
 use crate::i18n::{self, Key};
 use crate::snap_layouts;
-use crate::state::{AppState, BannerKind, Dialog, Msg};
+use crate::state::{AppState, Dialog, Msg};
 use icons::Icon;
 use modal::ModalSpec;
 use theme::{size, space, text};
@@ -568,6 +568,12 @@ pub fn draw(
     }
     msgs.extend(clip_export::show(&ctx, &state.clip, &mut ui_state.popups));
     msgs.extend(device_sheet::show(&ctx, state, tiles, &mut ui_state.popups));
+    msgs.extend(ptz::scan_dialog::show(
+        &ctx,
+        state,
+        tiles,
+        &mut ui_state.popups,
+    ));
     msgs.extend(detection_area::show(
         &ctx,
         &mut ui_state.popups,
@@ -1035,7 +1041,7 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
         .iter()
         .map(|b| {
             (
-                toast_kind(b.kind),
+                toast_action::toast_kind(b.kind),
                 b.text.as_str(),
                 banner_stays(state, &b.text),
             )
@@ -1051,7 +1057,7 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
             state
                 .banners
                 .iter()
-                .position(|b| toast_kind(b.kind) == t.kind && b.text == t.text)
+                .position(|b| toast_action::toast_kind(b.kind) == t.kind && b.text == t.text)
         })
         .collect();
     // Highest first, so each removal leaves the lower indexes valid.
@@ -1080,14 +1086,6 @@ fn banner_stays(state: &AppState, text: &str) -> bool {
     text == i18n::update_banner(&version) || text == i18n::update_ready(&version)
 }
 
-fn toast_kind(kind: BannerKind) -> toast::ToastKind {
-    match kind {
-        BannerKind::Info => toast::ToastKind::Info,
-        BannerKind::Success => toast::ToastKind::Success,
-        BannerKind::Warning => toast::ToastKind::Warning,
-        BannerKind::Error => toast::ToastKind::Error,
-    }
-}
 /// Moves the typed verification code into a message, clearing `buf` immediately.
 fn submit_verify_code(id: &DeviceId, buf: &mut String) -> Option<Msg> {
     let typed = std::mem::take(buf);
@@ -1657,6 +1655,7 @@ mod tests {
         TILE_ACTION, TILE_ACTION_GAP, TILE_ACTION_PAD, tile_actions, tile_actions_rect, tile_bar,
     };
     use super::*;
+    use crate::state::BannerKind;
 
     fn group_dialog_texts(names: &[String]) -> Vec<String> {
         fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
@@ -1785,15 +1784,6 @@ mod tests {
         assert_eq!(page_of(&layout, &a), Some(0));
         assert_eq!(page_of(&layout, &b), Some(1));
         assert_eq!(page_of(&layout, &DeviceId::lan("c")), None);
-    }
-
-    #[test]
-    fn banner_kinds_map_to_toast_kinds() {
-        use toast::ToastKind as T;
-        assert_eq!(toast_kind(BannerKind::Info), T::Info);
-        assert_eq!(toast_kind(BannerKind::Success), T::Success);
-        assert_eq!(toast_kind(BannerKind::Warning), T::Warning);
-        assert_eq!(toast_kind(BannerKind::Error), T::Error);
     }
 
     #[test]

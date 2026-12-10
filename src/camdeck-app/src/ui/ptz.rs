@@ -18,7 +18,15 @@ use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::traits::{Preset, PtzVelocity};
 
 mod failure;
+mod paint;
 mod preset_delete;
+mod scan;
+pub(super) mod scan_dialog;
+mod scan_draft;
+#[cfg(test)]
+mod scan_tests;
+
+use paint::{paint_point_marker, thumb_uv_cover};
 
 use super::grid::OverlayCtx;
 use super::icons::{self, Icon};
@@ -319,6 +327,7 @@ pub fn show(
     let mut focus_in = false;
     msgs.extend(failure::show(ui, state, id, rect));
     msgs.extend(preset_delete::announce_undo(&ctx, state, id));
+    msgs.extend(scan::banner(ui, state, id, rect));
 
     if mem.point_mode
         && let Some(vrect) = tile.video_rect
@@ -385,6 +394,7 @@ pub fn show(
                     &mut mem.editing,
                     &mut mem.restore_focus,
                     thumbs,
+                    scan::entry(state, id, caps, list.len()),
                 )
             })
             .inner;
@@ -421,6 +431,7 @@ pub fn show(
             Some(PresetAction::SetViewMode(mode)) => {
                 msgs.push(Msg::SetPresetViewMode(mode));
             }
+            Some(PresetAction::Scan) => msgs.push(scan::open(id)),
             None => {}
         }
     } else {
@@ -802,33 +813,6 @@ fn point_mode_pill(
     resp.has_focus()
 }
 
-/// Fading ring and crosshair painted where the user clicked in tap-to-point mode.
-fn paint_point_marker(painter: &egui::Painter, at: egui::Pos2, alpha: f32) {
-    let c = theme::dark().accent.gamma_multiply(alpha);
-    let r = 8.0 + (1.0 - alpha) * 14.0;
-    let stroke = Stroke::new(2.0, c);
-    painter.circle_stroke(at, r, stroke);
-    painter.circle_filled(at, 2.5, c);
-    let arm = 5.0;
-    let gap = 4.0;
-    painter.line_segment(
-        [at - egui::vec2(gap + arm, 0.0), at - egui::vec2(gap, 0.0)],
-        stroke,
-    );
-    painter.line_segment(
-        [at + egui::vec2(gap, 0.0), at + egui::vec2(gap + arm, 0.0)],
-        stroke,
-    );
-    painter.line_segment(
-        [at - egui::vec2(0.0, gap + arm), at - egui::vec2(0.0, gap)],
-        stroke,
-    );
-    painter.line_segment(
-        [at + egui::vec2(0.0, gap), at + egui::vec2(0.0, gap + arm)],
-        stroke,
-    );
-}
-
 pub fn preset_goto(id: &DeviceId, preset: &Preset) -> Msg {
     Msg::Ptz(id.clone(), PtzCmd::Goto(preset.id.clone()))
 }
@@ -1066,6 +1050,7 @@ pub(crate) enum PresetAction<'a> {
     Delete(PresetId),
     Save { default_index: usize },
     SetViewMode(PresetViewMode),
+    Scan,
 }
 
 /// What the presets picker reports for one frame.
@@ -1074,24 +1059,6 @@ struct PresetsOut<'a> {
     open: bool,
     /// The keyboard focus sits on the closed trigger button.
     focused: bool,
-}
-
-/// Center-crops `tex_size` to cover `target_size` without stretching.
-fn thumb_uv_cover(tex_size: Vec2, target_size: Vec2) -> Rect {
-    if tex_size.x <= 0.0 || tex_size.y <= 0.0 || target_size.x <= 0.0 || target_size.y <= 0.0 {
-        return Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    }
-    let tex_aspect = tex_size.x / tex_size.y;
-    let dst_aspect = target_size.x / target_size.y;
-    if tex_aspect > dst_aspect {
-        let keep = (dst_aspect / tex_aspect).clamp(0.0, 1.0);
-        let pad = 0.5 * (1.0 - keep);
-        Rect::from_min_max(egui::pos2(pad, 0.0), egui::pos2(1.0 - pad, 1.0))
-    } else {
-        let keep = (tex_aspect / dst_aspect).clamp(0.0, 1.0);
-        let pad = 0.5 * (1.0 - keep);
-        Rect::from_min_max(egui::pos2(0.0, pad), egui::pos2(1.0, 1.0 - pad))
-    }
 }
 
 /// Paints a double focus ring (accent outer + white inner) so keyboard focus stays readable
@@ -2602,6 +2569,7 @@ fn presets<'a>(
     editing: &mut Option<InlinePresetEdit>,
     restore_focus: &mut Option<PresetId>,
     thumbs: &mut PresetThumbCache,
+    scan: Option<scan::Entry>,
 ) -> PresetsOut<'a> {
     let mut action = None;
     let title = presets_title(list, user_names, chosen);
@@ -2648,6 +2616,10 @@ fn presets<'a>(
             action = Some(PresetAction::Save {
                 default_index: list.len() + 1,
             });
+            ui.close();
+        }
+        if scan::menu_item(ui, scan) {
+            action = Some(PresetAction::Scan);
             ui.close();
         }
     });
@@ -3110,6 +3082,7 @@ mod tests {
                 &mut editing,
                 &mut restore_focus,
                 &mut thumbs,
+                None,
             );
             assert!(out.action.is_none());
             assert!(!out.open);
