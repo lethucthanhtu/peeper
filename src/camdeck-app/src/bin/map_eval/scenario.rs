@@ -46,7 +46,11 @@ pub struct Scenario {
 impl Scenario {
     /// Generates the yard for `seed` and walks `config.walkers` people through it.
     pub fn new(seed: u64, config: &Config) -> Self {
-        let yard = synth::yard(seed);
+        Self::with_yard(synth::yard(seed), seed, config)
+    }
+
+    /// Walks `config.walkers` people through `yard`; `seed` drives the walkers.
+    pub fn with_yard(yard: Yard, seed: u64, config: &Config) -> Self {
         let detections = synth::walk(&yard, config.walkers, config.fps, config.secs, seed);
         let last = detections.iter().map(|d| frame_of(d.t_s, config.fps)).max();
         let frames = last.map_or(0, |l| l + 1);

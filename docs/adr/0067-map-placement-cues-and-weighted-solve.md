@@ -97,3 +97,14 @@ that skip a camera. One wrong offset early in the chain then carries into every 
 - **Dropping a camera pair whose offsets both ways round do not undo each other.** Tried with
   appearance off: position went from 115.8 m to 145.3 m, because dropping both directions left
   those cameras on worse links. It was removed.
+
+## Implementation notes (2026-12-10)
+
+- An offset link now has a pivot, the point its yaw turns about when the owner pins the heading
+  (ADR-0071). Before, `heading::pinned` replaced the yaw but kept a translation computed with the
+  guessed yaw, so an exact heading left a camera behind a blind gap about 15 m off. Hand-off and
+  motion links pivot halfway back along the unseen walk; shared-ground links pivot at the camera.
+  Fusion averages the pivots with the same weights as the translations.
+- With the owner's exact headings, appearance off went from 100.9 m to 14.2 m and true hand-offs
+  from 2.63 m to 2.54 m; appearance on lost 0.16 m (2.22 m to 2.38 m). Full tables are in
+  ADR-0071.

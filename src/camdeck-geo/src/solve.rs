@@ -58,6 +58,10 @@ pub enum PairEvidence {
         shift_var: f32,
         /// Variance of `yaw`, square radians (must be above zero).
         yaw_var: f32,
+        /// The point of `b`'s frame a heading set later turns `b` about: for a hand-off, halfway
+        /// along the unseen walk, where a bend the cameras missed most likely was (the walk is
+        /// right up to there); `[0.0, 0.0]` (`b` itself) when unknown.
+        pivot: [f32; 2],
     },
 }
 

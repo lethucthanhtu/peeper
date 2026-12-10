@@ -81,6 +81,7 @@ fn an_answer_turns_a_hand_off_camera_and_nothing_else() {
                 yaw: 0.2,
                 shift_var: 0.01,
                 yaw_var: 0.001,
+                pivot: [0.0, 0.0],
             },
             confidence: 1.0,
         },

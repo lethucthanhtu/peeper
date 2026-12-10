@@ -93,6 +93,7 @@ fn the_largest_agreeing_group_of_hand_offs_wins() {
         yaw,
         shift: [x, y],
         reach: 3.0,
+        bend: [1.0, 8.0],
     };
     let all = [
         h(0.50, 10.0, 2.0),
@@ -124,6 +125,7 @@ fn agreeing_hand_offs_average_into_one_offset_for_the_solver() {
         yaw,
         shift: [x, y],
         reach: 3.0,
+        bend: [1.0, 8.0],
     };
     let all = [
         h(0.50, 10.0, 2.0),
@@ -136,6 +138,7 @@ fn agreeing_hand_offs_average_into_one_offset_for_the_solver() {
         yaw,
         shift_var,
         yaw_var,
+        pivot,
     }) = agreed_offset(&all, &[0, 1, 2])
     else {
         panic!("three agreeing hand-offs give an offset");
@@ -148,5 +151,6 @@ fn agreeing_hand_offs_average_into_one_offset_for_the_solver() {
     // The floors bound a near-exact group: three hand-offs never pin a camera to a centimetre.
     assert!(shift_var >= 1.0 / 3.0 - 1e-6, "{shift_var}");
     assert!(yaw_var > 0.0, "{yaw_var}");
+    assert_eq!(pivot, [1.0, 8.0], "the mean of the bends");
     assert!(agreed_offset(&all, &[]).is_none());
 }
