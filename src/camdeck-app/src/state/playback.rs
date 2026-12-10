@@ -94,16 +94,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             fx.extend(day_events_request(state));
             fx
         }
-        Msg::ClosePlayback => {
-            if state.playback.take().is_some() {
-                state.day_events.forget_deferred();
-                let mut fx = cancel_clip(state);
-                fx.push(Effect::PlaybackStop);
-                fx
-            } else {
-                Vec::new()
-            }
-        }
+        Msg::ClosePlayback => close_playback(state),
         Msg::PlaybackSelectDay {
             day,
             day_start_unix,
@@ -419,6 +410,18 @@ pub(super) fn day_events_request(state: &mut AppState) -> Vec<Effect> {
     } else {
         Vec::new()
     }
+}
+
+/// Closes the open playback, if any: drops a parked day-events fetch (no panel is left to
+/// fill), cancels a running clip export and stops the stream. Every way out of playback uses it.
+pub(super) fn close_playback(state: &mut AppState) -> Vec<Effect> {
+    if state.playback.take().is_none() {
+        return Vec::new();
+    }
+    state.day_events.forget_deferred();
+    let mut fx = cancel_clip(state);
+    fx.push(Effect::PlaybackStop);
+    fx
 }
 
 fn cancel_clip(state: &mut AppState) -> Vec<Effect> {
