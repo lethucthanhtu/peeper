@@ -133,6 +133,17 @@ impl Draft {
     }
 }
 
+/// The plan the scan dialog starts with for `device`: its first saved position as home, every
+/// position up to the cap, or a sweep from home when the camera has fewer than two. `None` when
+/// the camera has no usable plan. Used by "Sweep PTZ cameras first" on the Map screen.
+pub(in crate::ui) fn default_plan(
+    device: &DeviceId,
+    list: &[Preset],
+    caps: &PtzCaps,
+) -> Option<ScanPlan> {
+    Draft::new(device, list, caps).plan(caps, list).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

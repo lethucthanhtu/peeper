@@ -22,7 +22,7 @@ mod paint;
 mod preset_delete;
 mod scan;
 pub(super) mod scan_dialog;
-mod scan_draft;
+pub(super) mod scan_draft;
 #[cfg(test)]
 mod scan_tests;
 

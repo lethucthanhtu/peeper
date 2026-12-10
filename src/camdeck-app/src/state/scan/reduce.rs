@@ -169,6 +169,7 @@ fn apply(
 ) -> Vec<Effect> {
     let seq = state.scan.seq;
     let mut fx = Vec::new();
+    let mut finished = None;
     for action in actions {
         match action {
             ScanAction::Started => fx.extend(use_main_stream(state, device.clone())),
@@ -220,9 +221,14 @@ fn apply(
                 fx.extend(restore_stream(state));
                 state.scan.last_report = Some(report.clone());
                 state.scan.ended = device.clone().map(|d| (d, now));
+                finished = Some(report.clone());
                 fx.push(Effect::Scan(ScanEffect::Finish { seq, report }));
             }
         }
+    }
+    // A sweep from the site map goes on to its next camera, or to the build.
+    if let Some(report) = finished {
+        fx.extend(crate::sitemap::sweep::scan_finished(state, &report, now));
     }
     fx
 }

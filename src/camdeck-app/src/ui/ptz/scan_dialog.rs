@@ -203,17 +203,9 @@ fn summary(ui: &mut egui::Ui, plan: &Result<ScanPlan, PlanError>) {
     }
 }
 
-/// The approval text, until the session approved. Returns `true` on the frame it is accepted.
-fn approval(ui: &mut egui::Ui, approved: bool) -> bool {
+/// The approval title and its three points: what a scan does to the camera.
+pub(in crate::ui) fn approval_text(ui: &mut egui::Ui) {
     let muted = theme::palette().text_muted;
-    if approved {
-        ui.label(
-            RichText::new(words::scan_approved())
-                .font(theme::font(text::CAPTION))
-                .color(muted),
-        );
-        return false;
-    }
     ui.label(RichText::new(words::scan_approval_title()).strong());
     for line in [
         words::scan_approval_moves(),
@@ -226,6 +218,20 @@ fn approval(ui: &mut egui::Ui, approved: bool) -> bool {
                 .color(muted),
         );
     }
+}
+
+/// The approval text, until the session approved. Returns `true` on the frame it is accepted.
+fn approval(ui: &mut egui::Ui, approved: bool) -> bool {
+    let muted = theme::palette().text_muted;
+    if approved {
+        ui.label(
+            RichText::new(words::scan_approved())
+                .font(theme::font(text::CAPTION))
+                .color(muted),
+        );
+        return false;
+    }
+    approval_text(ui);
     ui.add_space(space::XS);
     theme::add_button(ui, ButtonKind::Secondary, words::scan_approve(), true).clicked()
 }

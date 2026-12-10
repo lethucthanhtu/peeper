@@ -17,6 +17,9 @@ mod file;
 mod heading;
 mod inputs;
 mod learned;
+mod reach;
+#[cfg(test)]
+mod reach_tests;
 mod rebuild;
 mod site;
 #[cfg(test)]
@@ -24,4 +27,5 @@ mod tests;
 
 pub use file::{FileError, Opened};
 pub use learned::{HeightAgg, LEARNED_VERSION, LearnedFile};
+pub use reach::PanReach;
 pub use site::{BlindSpotEntry, Origin, OwnerEdit, SITE_VERSION, SiteFile};

@@ -12,6 +12,7 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 use super::heading::forget_moved_headings;
 use super::layout::without_new_offline;
 use super::offline;
+use super::sweep;
 use super::{SitemapEffect, SitemapMsg, SitemapState, distance_edit, regrid};
 use crate::state::{AppState, Effect, PtzCmd};
 use crate::story::preset_slot;
@@ -51,7 +52,17 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
             state.sitemap.read_only = true;
             Vec::new()
         }
-        SitemapMsg::StartBuild => start(state),
+        SitemapMsg::StartBuild => {
+            if state.sitemap.sweep.is_active() {
+                return Vec::new();
+            }
+            state.sitemap.sweep.reset();
+            start(state)
+        }
+        SitemapMsg::SweepThenBuild(plans) => sweep::begin(state, plans, Instant::now()),
+        SitemapMsg::CancelBuild if state.sitemap.sweep.is_active() => {
+            sweep::cancel(state, Instant::now())
+        }
         SitemapMsg::CancelBuild => forward(&mut state.sitemap, BuildMsg::Cancel),
         SitemapMsg::RetryInDaylight => {
             if state.sitemap.read_only || state.sitemap.retry.waiting {
@@ -70,7 +81,9 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
         SitemapMsg::DaylightDue(ticket) => {
             if !state.sitemap.retry.take(ticket) {
                 Vec::new()
-            } else if state.sitemap.build.is_busy() && !state.sitemap.read_only {
+            } else if (state.sitemap.build.is_busy() || state.sitemap.sweep.is_active())
+                && !state.sitemap.read_only
+            {
                 // A build or an open question is still there: try the next morning instead.
                 wait_for_daylight(&mut state.sitemap)
             } else {
@@ -132,7 +145,7 @@ fn save(s: &SitemapState) -> Vec<Effect> {
     }
 }
 
-fn start(state: &mut AppState) -> Vec<Effect> {
+pub(super) fn start(state: &mut AppState) -> Vec<Effect> {
     if state.sitemap.read_only || state.sitemap.build.is_busy() {
         return Vec::new();
     }
@@ -210,6 +223,10 @@ fn log_summary(sum: Summary) {
 fn solved(s: &mut SitemapState, site: SiteFile) -> Vec<Effect> {
     if *s.build.state() != BuildState::Draft {
         return Vec::new();
+    }
+    let mut site = site;
+    for (camera, reach) in s.sweep.take_reaches() {
+        site.set_reach(camera, reach);
     }
     let inputs = site.question_inputs();
     mark_known(s, &site);

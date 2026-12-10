@@ -36,6 +36,9 @@ macro_rules! words {
     };
 }
 
+mod sweep;
+pub use sweep::*;
+
 words!(
     /// The presets popup entry that opens the scan dialog.
     scan_entry,

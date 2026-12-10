@@ -6,6 +6,7 @@ use eframe::egui;
 use camdeck_sitemap::build::Summary;
 
 use super::panels::{button, note};
+use super::sweep;
 use crate::i18n::{self, Key};
 use crate::sitemap::{DAYLIGHT_HOUR, SitemapMsg};
 use crate::state::{AppState, Msg};
@@ -17,6 +18,7 @@ use crate::ui::theme::{ButtonKind, space};
 pub fn show(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     let summary = state.sitemap.build.summary();
     let waiting = state.sitemap.retry.waiting;
+    sweep::fallback_note(ui, state);
     if summary.total() == 0 && !waiting {
         return;
     }

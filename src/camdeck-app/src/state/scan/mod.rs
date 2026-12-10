@@ -24,6 +24,7 @@ pub use plan::{
     ConfigMode, DEFAULT_HFOV_DEG, MAX_ROWS, MAX_STOPS, NumberedPreset, PlanError, PlanKind,
     PlanSummary, RelativePlan, ScanConfig, ScanPlan, can_scan, plan,
 };
+pub(crate) use reduce::reduce_at;
 pub(in crate::state) use reduce::{
     hold_stream, on_manual_ptz, on_recording, on_removed, on_stream, reduce,
 };

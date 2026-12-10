@@ -65,7 +65,7 @@ fn grid() -> PackedGrid {
     }
 }
 
-fn site_with(cameras: &[(&str, f32, f32, f32)], spots: Vec<BlindSpot>) -> SiteFile {
+pub(super) fn site_with(cameras: &[(&str, f32, f32, f32)], spots: Vec<BlindSpot>) -> SiteFile {
     let cameras: BTreeMap<ViewKey, CameraPose> = cameras
         .iter()
         .map(|&(name, x, y, h)| (home(name), pose_at(x, y, h)))
@@ -80,7 +80,7 @@ fn site_with(cameras: &[(&str, f32, f32, f32)], spots: Vec<BlindSpot>) -> SiteFi
     )
 }
 
-fn site() -> SiteFile {
+pub(super) fn site() -> SiteFile {
     site_with(
         &[("a", 0.0, 0.0, 3.0), ("b", 10.0, 0.0, 2.5)],
         vec![spot(1, 5.0, 5.0)],

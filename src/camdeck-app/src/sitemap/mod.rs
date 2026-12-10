@@ -8,7 +8,9 @@
 //! - [`observe`] watches the effects the app is about to run and tells the pose tracker when a
 //!   camera was moved, so its stored pose stops applying.
 //!
-//! The map never commands a camera: it only reacts to moves somebody else made. No
+//! The map never commands a camera by itself: it reacts to moves somebody else made. The one
+//! exception is "Sweep PTZ cameras first" ([`sweep`]), which runs panorama scans, and every
+//! scan move there is the scan feature's own approved `Start`, never a [`SitemapEffect`]. No
 //! [`SitemapEffect`] can move a camera (the test `no_sitemap_effect_moves_a_camera` matches every
 //! variant), and the site file holds no tracks, appearance data or per-crossing timestamps.
 
@@ -28,6 +30,7 @@ mod heading;
 mod layout;
 mod offline;
 mod pairs;
+pub mod sweep;
 mod update;
 pub mod zones;
 
@@ -59,6 +62,8 @@ pub struct SitemapState {
     pub(crate) analyses: BTreeMap<CameraKey, CameraAnalysis>,
     /// "Try again in daylight": a build waiting for the next morning.
     pub retry: Retry,
+    /// "Sweep PTZ cameras first": the scans of the running sweep and what they found.
+    pub sweep: sweep::Sweep,
 }
 
 /// Input to [`update`].
@@ -73,8 +78,12 @@ pub enum SitemapMsg {
     Unreadable,
     /// The owner pressed "Build map from cameras" (or "Build again").
     StartBuild,
-    /// The owner pressed Cancel.
+    /// The owner pressed Cancel (during a sweep this stops the running scan).
     CancelBuild,
+    /// The owner pressed Build map with "Sweep PTZ cameras first" ticked. Each pair is a PTZ
+    /// camera and the scan plan the UI made for it; the session's scan approval must have been
+    /// sent first. The cameras are scanned one after another, then the normal build runs.
+    SweepThenBuild(Vec<(camdeck_core::ids::DeviceId, crate::state::scan::ScanPlan)>),
     /// The owner asked to build again at the next [`DAYLIGHT_HOUR`]:00.
     RetryInDaylight,
     /// The owner cancelled that wait.
