@@ -852,6 +852,7 @@ dependencies = [
  "camdeck-lan",
  "camdeck-mcp-proto",
  "camdeck-media",
+ "camdeck-pano",
  "camdeck-sitemap",
  "camdeck-sync",
  "clap",

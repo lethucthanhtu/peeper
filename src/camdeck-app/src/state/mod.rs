@@ -35,6 +35,7 @@ mod presets;
 mod ptz;
 mod recording;
 mod rename;
+mod scan;
 mod schedule;
 mod shell;
 mod sync;

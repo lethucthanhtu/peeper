@@ -1,0 +1,29 @@
+//! PTZ panorama scan (ADR-0046, ADR-0064 P1).
+//!
+//! The pure core lives here: the budget, the plan, the route and the state machine. The
+//! controller never touches a camera, a clock or a file; the composition layer runs its
+//! actions and feeds the results back.
+
+mod budget;
+mod controller;
+mod plan;
+mod route;
+mod run;
+mod sweep;
+mod thumb;
+mod types;
+
+pub use budget::{MoveLedger, ScanBudget};
+pub use controller::ScanController;
+pub use plan::{
+    ConfigMode, DEFAULT_HFOV_DEG, MAX_ROWS, MAX_STOPS, NumberedPreset, PlanError, PlanKind,
+    PlanSummary, RelativePlan, ScanConfig, ScanPlan, can_scan, plan,
+};
+pub use thumb::{PixelLayout, THUMB_H, THUMB_W, is_still, thumbnail};
+pub use types::{
+    AbortReason, FrameMeta, SaveFailure, ScanAction, ScanInput, ScanPhase, ScanReport, ScanStatus,
+    ScanStep, StartError,
+};
+
+#[cfg(test)]
+mod tests;
