@@ -783,7 +783,8 @@ It ships in the default build.
   empty bytes. Saves carry an ordered ticket, so an older save never overwrites a newer one. A
   file that cannot be read locks the map read-only instead of being treated as missing. `FsStillStore` keeps stills under `<DataDir>/sitemap/stills` and clears them when
   the build ends, fails or is cancelled. Night and infrared stills are skipped.
-- **UI** (`ui/sitemap_view`): the `[Areas] [Site map]` tabs, canvas, camera and blind-spot
+- **UI** (`ui/map/` and `ui/sitemap_view`): the one Map screen (ADR-0070; the area sketch
+  before a build, the site canvas with areas as zones after it), canvas, camera and blind-spot
   markers, the question card, the edit panel and the live-story list. A camera whose pose is not
   `Known` is drawn greyed with the `StoryMoved` text.
 - **Dev tool**: `map_eval` (`camdeck-app/src/bin/map_eval/`, feature `dev-eval`, not shipped) runs

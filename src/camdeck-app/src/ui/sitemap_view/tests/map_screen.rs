@@ -1,0 +1,443 @@
+//! The one Map screen (ADR-0070): the sketch with "Build map from cameras" before a build, the
+//! built map with the areas as zones after it, and area suggestions the owner accepts or
+//! ignores. Synthetic cameras only.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use eframe::egui;
+use egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+use camdeck_core::caps::Capabilities;
+use camdeck_core::frame::{DecodedFrame, TileSize};
+use camdeck_core::ids::DeviceId;
+use camdeck_media::path::TileView;
+use camdeck_sitemap::build::Answer;
+
+use super::{dev, effects, key, solved, state_with};
+use crate::i18n;
+use crate::sitemap::SitemapMsg;
+use crate::state::{AppState, Msg};
+use crate::ui::TileSource;
+use crate::ui::grid::GridMemory;
+use crate::ui::map::sketch::Map2dState;
+use crate::ui::sitemap_view::ViewState;
+use crate::ui::theme;
+
+/// No live video in these tests.
+struct NoTiles;
+
+impl TileSource for NoTiles {
+    fn view(&self, _id: &DeviceId) -> Option<TileView> {
+        None
+    }
+    fn take_frame(&self, _id: &DeviceId) -> Option<DecodedFrame> {
+        None
+    }
+    fn set_visible(&self, _id: &DeviceId, _visible: bool) {}
+    fn set_target(&self, _id: &DeviceId, _size: TileSize) {}
+    fn capabilities(&self, _id: &DeviceId) -> Option<Capabilities> {
+        None
+    }
+}
+
+struct Rig {
+    harness: egui_kittest::Harness<'static>,
+    msgs: Rc<RefCell<Vec<Msg>>>,
+}
+
+impl Rig {
+    fn sent(&self) -> Vec<String> {
+        self.msgs
+            .borrow()
+            .iter()
+            .map(|m| format!("{m:?}"))
+            .collect()
+    }
+}
+
+/// Draws the Map screen into the given `Ui`.
+type MapCall<'a> = &'a mut dyn FnMut(&mut egui::Ui);
+
+/// The Map screen exactly as the app draws it.
+fn rig(state: AppState) -> Rig {
+    rig_below(state, |_| {})
+}
+
+/// The Map screen below `header`, which the app draws first in the same frame (like its header).
+fn rig_below(state: AppState, mut header: impl FnMut(&mut egui::Ui) + 'static) -> Rig {
+    let mut rig = rig_around(state, move |ui, map| {
+        header(ui);
+        map(ui);
+    });
+    rig.harness.run();
+    rig
+}
+
+/// The Map screen drawn by `around`, which gets each frame's `Ui` and a call that draws the Map,
+/// so it can draw more before or after it, or another screen instead. Only the one frame the
+/// harness runs when it is built has run.
+fn rig_around(state: AppState, mut around: impl FnMut(&mut egui::Ui, MapCall) + 'static) -> Rig {
+    let msgs = Rc::new(RefCell::new(Vec::new()));
+    let out = Rc::clone(&msgs);
+    let mut sketch = Map2dState::default();
+    let mut site = ViewState::default();
+    let mut grid = GridMemory::default();
+    let harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 820.0))
+        .with_context_setup(|ctx| {
+            i18n::install_fonts(ctx);
+            theme::install(ctx);
+            crate::ui::map::install(ctx);
+        })
+        .build_ui(move |ui| {
+            let mut map = |ui: &mut egui::Ui| {
+                let sent =
+                    crate::ui::map::show(ui, &state, &NoTiles, &mut sketch, &mut site, &mut grid);
+                out.borrow_mut().extend(sent);
+            };
+            around(ui, &mut map);
+        });
+    Rig { harness, msgs }
+}
+
+/// A built map of three cameras at `at` (Gate, Yard, Shed), every pose known.
+fn built_at(at: [[f32; 2]; 3]) -> AppState {
+    let mut state = state_with(3);
+    let mut site = solved(&mut state, 3);
+    for (i, xy) in at.iter().enumerate() {
+        for (_, pose) in site.cameras.iter_mut().filter(|(v, _)| v.camera == key(i)) {
+            pose.xy.value = *xy;
+            pose.xy.source = camdeck_geo::Source::OwnerSet;
+        }
+    }
+    effects(&mut state, SitemapMsg::Solved(Box::new(site)));
+    effects(&mut state, SitemapMsg::Answer(Answer::Skip));
+    state
+}
+
+fn make_area(state: &mut AppState, name: &str, cams: &[usize]) {
+    crate::state::update(
+        state,
+        Msg::AcceptAreaSuggestion {
+            name: name.into(),
+            cameras: cams.iter().map(|&n| dev(n)).collect(),
+        },
+    );
+}
+
+#[test]
+fn before_a_build_the_sketch_shows_with_the_build_button() {
+    let mut rig = rig(state_with(2));
+    // The area sketch is the screen: its New area button is there.
+    rig.harness
+        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapNewArea));
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Build map from cameras")
+        .click();
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(
+        sent.iter().any(|m| m.contains("Sitemap(StartBuild)")),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn after_a_build_each_area_is_a_named_zone_that_opens_its_editor() {
+    let far = 40.0;
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [far, far]]);
+    make_area(&mut state, "Yard", &[0, 1]);
+    let mut rig = rig(state);
+    assert!(
+        rig.harness
+            .query_by_label("Build map from cameras")
+            .is_none(),
+        "the build button is gone once the map is built"
+    );
+    // The cameras sit on top of their zone and take a pointer click at its centre, so pick the
+    // zone the way a screen reader does.
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Yard", 2))
+        .click_accesskit();
+    rig.harness.run();
+    rig.harness.get_by_label(&i18n::areas_rename_a11y("Yard"));
+}
+
+#[test]
+fn close_cameras_are_suggested_and_accept_sends_the_area() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::areas_accept_a11y("Near Gate"))
+        .click();
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("AcceptAreaSuggestion") && m.contains("Near Gate")),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn ignoring_a_suggestion_hides_it_and_sends_nothing() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::areas_ignore_a11y("Near Gate"))
+        .click();
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .query_by_label(&i18n::areas_accept_a11y("Near Gate"))
+            .is_none()
+    );
+    let sent = rig.sent();
+    assert!(
+        !sent.iter().any(|m| m.contains("AcceptAreaSuggestion")),
+        "{sent:?}"
+    );
+}
+
+/// Picks the "Yard" zone (cameras 0 and 1) the way a screen reader does.
+fn picked_yard() -> Rig {
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
+    make_area(&mut state, "Yard", &[0, 1]);
+    let mut rig = rig(state);
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Yard", 2))
+        .click_accesskit();
+    rig.harness.run();
+    rig
+}
+
+#[test]
+fn escape_closes_the_zone_bar_before_the_map() {
+    let mut rig = picked_yard();
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .query_by_label(&i18n::areas_rename_a11y("Yard"))
+            .is_none(),
+        "the zone bar closed"
+    );
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn renaming_a_zone_sends_the_new_name() {
+    let mut rig = picked_yard();
+    let label = i18n::areas_rename_a11y("Yard");
+    let field = rig.harness.get_by_label(&label);
+    field.focus();
+    field.type_text(" north");
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::Save))
+        .click();
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(
+        sent.iter()
+            .any(|m| m.contains("RenameArea") && m.contains("Yard north")),
+        "{sent:?}"
+    );
+}
+
+/// Whether the zone button of "Yard" (two cameras) has the keyboard focus.
+fn yard_zone_focused(rig: &Rig) -> bool {
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Yard", 2))
+        .accesskit_node()
+        .is_focused()
+}
+
+#[test]
+fn escape_in_the_zone_bar_gives_the_focus_back_to_its_zone() {
+    let mut rig = picked_yard();
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(yard_zone_focused(&rig));
+}
+
+#[test]
+fn closing_the_zone_bar_gives_the_focus_back_to_its_zone() {
+    let mut rig = picked_yard();
+    rig.harness
+        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::Close))
+        .click();
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .query_by_label(&i18n::areas_rename_a11y("Yard"))
+            .is_none(),
+        "the zone bar closed"
+    );
+    assert!(yard_zone_focused(&rig));
+}
+
+#[test]
+fn escape_in_a_side_panel_field_cancels_it_and_keeps_the_map() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    let field = rig
+        .harness
+        .query_all_by_role(Role::TextInput)
+        .next()
+        .expect("a number field in the side panel");
+    field.focus();
+    field.type_text("9");
+    rig.harness.run();
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+    assert!(!sent.iter().any(|m| m.contains("Edit(")), "{sent:?}");
+}
+
+#[test]
+fn escape_with_the_area_picker_open_closes_only_the_picker() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    let gate = super::super::words::camera_label("Gate", true);
+    rig.harness
+        .get_by_role_and_label(Role::Button, &gate)
+        .click_accesskit();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(i18n::Key::MapCameraArea))
+        .click();
+    rig.harness.run();
+    assert!(egui::Popup::is_any_open(&rig.harness.ctx));
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(!egui::Popup::is_any_open(&rig.harness.ctx));
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn escape_while_the_map_is_building_closes_it_once() {
+    let mut state = state_with(2);
+    effects(&mut state, SitemapMsg::StartBuild);
+    let mut rig = rig(state);
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    let closes = sent.iter().filter(|m| m.contains("CloseMap")).count();
+    assert_eq!(closes, 1, "{sent:?}");
+}
+
+#[test]
+fn escape_with_a_popup_above_the_map_closes_only_that_popup() {
+    let mut pick = 0;
+    let header = move |ui: &mut egui::Ui| {
+        egui::ComboBox::from_label("Header pick")
+            .selected_text("One")
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, 0, "One");
+                ui.selectable_value(&mut pick, 1, "Two");
+            });
+    };
+    let mut rig = rig_below(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]), header);
+    rig.harness
+        .query_all_by_role(Role::ComboBox)
+        .next()
+        .expect("the header picker")
+        .click();
+    rig.harness.run();
+    assert!(egui::Popup::is_any_open(&rig.harness.ctx));
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(!egui::Popup::is_any_open(&rig.harness.ctx));
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn escape_in_a_side_panel_field_keeps_a_new_area_draft() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    rig.harness
+        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapNewArea))
+        .click();
+    rig.harness.run();
+    let fields = rig.harness.query_all_by_role(Role::TextInput).count();
+    let side = rig
+        .harness
+        .query_all_by_role(Role::TextInput)
+        .last()
+        .expect("a number field in the side panel");
+    assert!(fields >= 2, "the draft name field and a side-panel field");
+    side.focus();
+    side.type_text("9");
+    rig.harness.run();
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("Edit(")), "{sent:?}");
+    assert_eq!(
+        rig.harness.query_all_by_role(Role::TextInput).count(),
+        fields,
+        "the new-area draft stays open"
+    );
+}
+
+/// A text field with `label`, focused on the first frame it shows.
+fn focused_field(ui: &mut egui::Ui, text: &mut String, focus: &mut bool, label: &str) {
+    let field = ui.add(egui::TextEdit::singleline(text));
+    crate::ui::map::a11y::set_a11y(ui, &field, Role::TextInput, label, None);
+    if std::mem::take(focus) {
+        field.request_focus();
+    }
+}
+
+#[test]
+fn escape_in_a_field_focused_on_the_first_map_frame_cancels_it_and_keeps_the_map() {
+    let map_on = Rc::new(Cell::new(false));
+    let on = Rc::clone(&map_on);
+    let (mut text, mut focus) = (String::new(), true);
+    // The field is drawn after the Map, like its side-panel fields.
+    let mut rig = rig_around(state_with(2), move |ui, map| {
+        if on.get() {
+            map(ui);
+            focused_field(ui, &mut text, &mut focus, "Map field");
+        }
+    });
+    map_on.set(true);
+    rig.harness.step();
+    assert!(
+        rig.harness.ctx.text_edit_focused(),
+        "the field has the focus"
+    );
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn escape_on_a_map_opened_from_a_screen_with_a_focused_field_closes_the_map() {
+    let map_on = Rc::new(Cell::new(true));
+    let on = Rc::clone(&map_on);
+    let (mut text, mut focus) = (String::new(), true);
+    let mut rig = rig_around(state_with(2), move |ui, map| {
+        if on.get() {
+            map(ui);
+        } else {
+            focused_field(ui, &mut text, &mut focus, "Other screen field");
+        }
+    });
+    rig.harness.run();
+    map_on.set(false);
+    rig.harness.run();
+    assert!(
+        rig.harness.ctx.text_edit_focused(),
+        "the other screen's field has the focus"
+    );
+    map_on.set(true);
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    let closes = sent.iter().filter(|m| m.contains("CloseMap")).count();
+    assert_eq!(closes, 1, "{sent:?}");
+}

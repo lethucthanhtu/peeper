@@ -6,11 +6,11 @@ use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 
 use camdeck_geo::grid::CELL_M;
 use camdeck_geo::grid::PackedGrid;
-use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::SiteFile;
 use camdeck_sitemap::pose::CameraPose;
 
 use crate::sitemap::reach_m;
+use crate::sitemap::zones::position;
 use crate::story::site::Site;
 use crate::ui::story_card::text;
 use crate::ui::theme::{self, radius};
@@ -222,20 +222,12 @@ fn cone(frame: &Frame, pose: &CameraPose) -> Shape {
     )
 }
 
-/// The place of camera `key` on the map: its first view.
-pub fn position_of(site: &SiteFile, key: &CameraKey) -> Option<[f32; 2]> {
-    site.cameras
-        .iter()
-        .find(|(view, _)| view.camera == *key)
-        .map(|(_, pose)| pose.xy.value)
-}
-
 /// A ring at the camera a person left through and a line to where they are expected. Overdue is
 /// only a colour; nothing here raises a notification.
 fn paint_stories(painter: &egui::Painter, frame: &Frame, site: &SiteFile, stories: &Site) {
     let p = theme::palette();
     for story in &stories.stories {
-        let Some(from) = position_of(site, &story.from).map(|m| frame.to_screen(m)) else {
+        let Some(from) = position(site, &story.from).map(|m| frame.to_screen(m)) else {
             continue;
         };
         let colour = if text::card(story, stories).overdue {
@@ -248,7 +240,7 @@ fn paint_stories(painter: &egui::Painter, frame: &Frame, site: &SiteFile, storie
         let toward = story
             .toward
             .as_ref()
-            .and_then(|k| position_of(site, k))
+            .and_then(|k| position(site, k))
             .map(|m| frame.to_screen(m));
         if let Some(to) = toward {
             painter.line_segment([from, to], stroke);

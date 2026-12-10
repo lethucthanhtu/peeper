@@ -1,5 +1,6 @@
-//! The site map tab: the cameras, the blind spots and the live stories on the ground plane, with
-//! the Build-map flow, the one question card and the owner's edit tools (ADR-0064, spec §7).
+//! The built map on the Map screen (ADR-0070): the cameras, the blind spots and the live stories
+//! on the ground plane, with the Build-map flow, the one question card and the owner's edit tools
+//! (ADR-0064, spec §7).
 //!
 //! The view only reads the app state and returns messages; it keeps its scratch state (what is
 //! selected, what is being typed, a drag in progress) in [`ViewState`]. It draws only when the
@@ -22,12 +23,9 @@ use eframe::egui;
 use camdeck_sitemap::build::BuildState;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
-use crate::i18n::{self, Key};
-use crate::sitemap::{Mode, SitemapMsg};
 use crate::state::{AppState, Msg};
 use crate::story::site::Site;
-use crate::ui::detect_overlay::DetectUi;
-use crate::ui::theme::{self, space};
+use crate::ui::theme::space;
 
 mod bearing;
 mod canvas;
@@ -80,51 +78,25 @@ pub struct ViewState {
     heading: Option<bearing::Draft>,
     /// The camera pictures that question shows.
     stills: facing::StillCache,
+    /// The zone the owner picked on the map, with its rename draft.
+    pub(crate) zone: Option<crate::ui::map::zone_bar::ZoneEdit>,
 }
 
-/// The `[Areas] [Site map]` tab bar and the tab that is on. `areas` draws the existing 2D map and
-/// returns its messages; the site map tab ages the live stories and draws itself.
-pub fn host(
-    ui: &mut egui::Ui,
-    state: &AppState,
-    mem: &mut ViewState,
-    detect: &mut DetectUi,
-    areas: impl FnOnce(&mut egui::Ui) -> Vec<Msg>,
-) -> Vec<Msg> {
+/// The top of the Map screen before any map is built: the "Build map from cameras" banner, or
+/// the failure banner and the result of the last try.
+pub fn prebuild(ui: &mut egui::Ui, state: &AppState) -> Vec<Msg> {
     let mut msgs = Vec::new();
-    let mode = state.sitemap.mode;
-    let tabs = [
-        (Mode::Areas, None, i18n::t(Key::SettingsAreas)),
-        (Mode::SiteMap, None, i18n::t(Key::SmTitle)),
-    ];
-    ui.add_space(space::SM);
-    ui.horizontal(|ui| {
-        ui.add_space(space::MD);
-        if let Some(next) = theme::segmented_control_named(
-            ui,
-            "camdeck.sitemap.tabs",
-            i18n::t(Key::SmTitle),
-            Some(mode),
-            &tabs,
-        ) && next != mode
-        {
-            msgs.push(Msg::Sitemap(SitemapMsg::SetMode(next)));
-        }
-    });
-    ui.add_space(space::SM);
-    match mode {
-        Mode::Areas => msgs.extend(areas(ui)),
-        Mode::SiteMap => {
-            let hub = detect.story();
-            hub.tick(std::time::Instant::now());
-            let stories = hub.site(|key| crate::story::site::camera_name(state, key));
-            msgs.extend(show(ui, state, mem, &stories));
-        }
+    if matches!(state.sitemap.build.state(), BuildState::Failed(_)) {
+        panels::failed(ui, true, &mut msgs);
+        result::show(ui, state, &mut msgs);
+    } else {
+        panels::empty(ui, !state.canonical_cameras().is_empty(), &mut msgs);
     }
     msgs
 }
 
-/// The site map tab: the empty state, the build in progress, or the map with its side panel.
+/// The built map: the build in progress, or the map with its zones and its side panel (with no
+/// map yet it falls back to [`prebuild`]).
 pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
     if facing::open(state).is_none() {
@@ -143,13 +115,9 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     let Some(site) = state.sitemap.site.as_ref() else {
         if state.sitemap.read_only {
             panels::unreadable(ui);
-        } else if failed {
-            panels::failed(ui, true, &mut msgs);
-            result::show(ui, state, &mut msgs);
-        } else {
-            panels::empty(ui, !state.canonical_cameras().is_empty(), &mut msgs);
+            return msgs;
         }
-        return msgs;
+        return prebuild(ui, state);
     };
     if failed {
         panels::failed(ui, false, &mut msgs);
@@ -158,10 +126,13 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         ui.ctx().request_repaint_after(STORY_REPAINT);
     }
     let names = names(state);
+    let (zones, unplaced) = crate::sitemap::zones::zones(state, site);
     let cx = markers::Ctx {
         state,
         site,
         names: &names,
+        zones: &zones,
+        unplaced: &unplaced,
     };
     let avail = ui.available_rect_before_wrap();
     let side_w = (avail.width() * SIDE_SHARE).min(SIDE_MAX_W);

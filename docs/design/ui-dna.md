@@ -696,11 +696,14 @@ Semibold 600 `BODY` label.
 | Let the body scroll and keep the header and footer fixed | Let the dialog grow past 85% of the viewport |
 | Keep video live under the scrim | Pause streams while a dialog is open |
 
-### 3.10 2D area sketch map (`ui/map2d.rs`, ADR-0060 addendum)
+### 3.10 Map screen (`ui/map/`, ADR-0060 addendum, ADR-0070)
 
-A calm, central-pane 2D sketch map always reachable from the **Area map** button at the top of the
-camera sidebar (shown even when `state.areas()` is empty) and **Settings > Areas** (**Open 2D
-map**). Live tiles hide while the map is open (same as Playback).
+One calm, central-pane **Map** screen always reachable from the **Map** button at the top of the
+camera sidebar (shown even when `state.areas()` is empty) and **Settings > Areas** (**Open
+map**). Live tiles hide while the map is open (same as Playback). Before a build it is the area
+sketch described below, with a **Build map from cameras** banner; after a build it is the site
+canvas with each area drawn as a named zone, a zone bar to rename the picked area (`Esc` closes
+the bar first) and the same header, new-area bar and suggestions strip (ADR-0070).
 
 - **Empty state (zero areas):** When `state.areas()` is empty, the map renders a centred
   `settings_group` card inside a vertical scroll area with `Icon::Areas`, a `Role::Heading` title
@@ -708,7 +711,7 @@ map**). Live tiles hide while the map is open (same as Playback).
   and focuses the inline new-area bar (plus **Add camera** as Primary when no cameras exist yet).
   Any ADR-0060 local suggestions strip still appears above with explicit **Accept** / **Ignore**
   buttons and is never applied silently. Closing the map with `Esc` or **Back to grid** returns
-  focus to the visible sidebar **Area map** button even when zero areas exist.
+  focus to the visible sidebar **Map** button even when zero areas exist.
 
 - **Three-surface elevation (palette tokens only, zero literals):**
   - Canvas: `bg_panel` fill, 1 px `border` hairline, radius `TILE` 12, with a subtle 50-unit dot
@@ -739,7 +742,7 @@ map**). Live tiles hide while the map is open (same as Playback).
   resize areas, `Enter`/`Space`/AccessKit `Click` expand via the resize handle or open inline rename
   on an area header (`F2` also renames), `Enter`/`Space` open a camera, and `Esc` (cancelling drag →
   inline rename → new-area draft first) or **Back to grid** closes the map and returns focus to the
-  sidebar **Area map** button when visible (or to the rail sidebar toggle when collapsed). Inline-rename
+  sidebar **Map** button when visible (or to the rail sidebar toggle when collapsed). Inline-rename
   validation errors render as a real `Live::Assertive` label strip below the canvas where markers
   cannot cover them, and an always-mounted polite `Role::Status` live region in the footer
   re-announces repeated moves and clears after announcement. Zero idle repaints.
@@ -817,7 +820,7 @@ thumbnail cards stay unchanged for existing users; unknown values fall back to `
 - **Tab order** matches the visual order. Create widgets left to right and top to bottom. Never
   reorder Tab with `focus` tricks.
   The rail goes: sidebar toggle, grid, add camera, All cameras, the providers (or **+N**),
-  settings, about. The sidebar then goes: List view, Card view, search, Area map, cameras,
+  settings, about. The sidebar then goes: List view, Card view, search, Map, cameras,
   Accounts & bridges, Add camera.
 - **Keys:**
   - Esc closes the top popup, menu, toast or dialog. A pending answer inside the dialog (a key

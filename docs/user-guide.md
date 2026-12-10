@@ -45,7 +45,7 @@ switch to English under [Settings](#settings).
 - [Settings](#settings)
   - [Search settings](#search-settings)
   - [Screen readers](#screen-readers)
-  - [Site map](#site-map)
+  - [Map](#map)
 - [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
 - [Troubleshooting](#troubleshooting)
@@ -503,10 +503,9 @@ The main window shows your cameras as tiles.
   (see [Providers in the rail](#providers-in-the-rail)).
 - **List or cards.** Two buttons in the list header, **List view** and **Card view**, switch
   how the list shows each camera. See [List and card view](#list-and-card-view).
-- **Camera areas and 2D area map.** An **Area map** button sits at the top of the camera list at
-  all times (even before you create any areas) and opens the
-  [2D area sketch map](#2d-area-sketch-map). Once you create areas in **Settings > Areas** or on
-  the map, the camera list (in both **List view** and **Card view**) groups cameras by area:
+- **Camera areas and the map.** A **Map** button sits at the top of the camera list at
+  all times (even before you create any areas) and opens the [Map](#map). Once you create areas in **Settings > Areas** or
+  on the map, the camera list (in both **List view** and **Card view**) groups cameras by area:
   unassigned cameras appear first, then each area in your chosen order with its camera count after
   the name. Click an area header (or press `Enter` or `Space` on it) to fold or open it; renaming
   an area keeps its folded state, and searching opens every matching area. Right-click a camera row
@@ -1310,7 +1309,7 @@ word **Error**, so you do not have to rely on colour.
 | | **Reduce motion** | Follows the Windows setting **Show animations in Windows** (Accessibility > Visual effects). When Windows turns animations off, or `reduce_motion = true` is set under `[ui]` in `config.toml`, fades and the tile spinner stop and the waiting bar stands still. |
 | **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it syncs your cameras and some settings between your PCs, end to end encrypted. Camera passwords never sync. Turning the **Cloud sync** switch off keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
-| **Areas** | **Area map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the **2D area sketch map**. Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
+| **Areas** | **Open map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the [Map](#map). Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. A folder on drive C: is allowed, with a warning. |
 | | **Recordings** | Same rules. Empty means `<data folder>\recordings`. |
 | | **Data folder** | Shows where Peeper keeps its data. Read-only, and the last item on the tab. |
@@ -1346,51 +1345,56 @@ the accents ("thông báo", not "thong bao").
 Each popup window has its own accessibility tree. A screen reader such as Narrator or NVDA can
 read and focus the controls in a popup. See [ADR-0065](adr/0065-popup-window-accesskit-layers.md).
 
-### 2D area sketch map
+### Map
 
-Open the 2D sketch map at any time from the **Area map** button at the top of the camera sidebar
-(always visible, even before you create any areas), or from **Settings > Areas > Open 2D map**.
+**Map** is one screen for where your cameras are. Open it from **Map** at the top of the camera
+sidebar (always there, even before you create any areas), or from **Settings > Areas > Open map**.
 
-The map is a sketch of where your cameras are, not a floor plan: it does not change what any
-camera sees. The line under the map says how to use it; hover over it for the keyboard
-shortcuts.
+The screen has two looks, and Peeper picks the one that fits. Before you build a map it shows your
+**area sketch**. After you build a map it shows the real layout, with your areas drawn on it. There
+is no tab to switch.
 
-- **Before you have areas:** When no areas exist yet, the map opens a getting-started screen that
-  explains areas and offers **Create area** (plus **Add camera** when no cameras exist yet). Any
-  local suggested areas appear above with **Accept** and **Ignore** buttons — nothing is applied
-  until you choose.
+#### Before you build a map: the area sketch
+
+The area sketch is a rough picture of which cameras belong together. It is not a floor plan and it
+does not change what any camera sees. The line under the sketch says how to use it; hover over it
+for the keyboard shortcuts. A **Build map from cameras** button sits above it (see
+[After you build a map](#after-you-build-a-map)).
+
+- **Before you have areas:** When no areas exist yet, the screen explains areas and offers **Create
+  area** (plus **Add camera** when no cameras exist yet). Nothing is applied until you choose.
 - **Areas and cameras:** Each area appears as a labelled rounded region with its cameras placed
-  automatically inside it. Unassigned cameras sit in a quiet **Unassigned** strip at the bottom.
-- **Suggestions:** When Peeper spots unassigned cameras that share a saved group, place words in
-  their names, the same local network, or the same cloud account, a suggestion strip offers to
-  **Accept** or **Ignore** each group. Nothing is applied until you accept, and Peeper never calls
-  the cloud or compares camera images to build suggestions.
-- **Open a camera:** Click any camera marker on the map (or focus it and press `Enter` or `Space`)
-  to leave the map and open that camera in focus view.
-- **Arrange with the mouse:** Drag a camera marker to reposition it inside its area, drop it into
-  another area to move it there, or drop it outside all areas to unassign it. Drag an area's title
-  bar to move the area (its cameras move with it), drag the bottom-right corner handle to resize
-  the area, and click the pencil icon (or double-click the title) to rename an area inline.
+  automatically inside it. Cameras that are in no area sit in a quiet **Unassigned** strip at the
+  bottom.
+- **Suggestions:** When Peeper spots cameras with no area that share a saved group, place words in
+  their names, the same local network, or the same cloud account, a strip offers to **Accept** or
+  **Ignore** each group. Nothing is applied until you accept, and Peeper never calls the cloud or
+  compares camera images to build suggestions.
+- **Open a camera:** Click a camera marker (or focus it and press `Enter` or `Space`) to leave the
+  map and open that camera in focus view.
+- **Arrange with the mouse:** Drag a camera marker to move it inside its area, drop it into another
+  area to move it there, or drop it outside all areas to take it out of its area. Drag an area's
+  title bar to move the area (its cameras move with it), drag the bottom-right corner handle to
+  resize it, and click the pencil icon (or double-click the title) to rename it.
 - **Arrange with the keyboard:** Focus a camera marker and press the `Arrow` keys (`Shift+Arrow`
-  for small steps, `Ctrl+Arrow` for larger jumps across areas) to move it (arrow moves stop at the
-  area edge and never silently unassign a camera), or `Enter` to open it. Focus an area region and
-  use `Arrow` keys to move it, `Shift+Arrow` to resize it, or `Enter`, `Space`, or `F2` to rename it
-  inline (`Enter` saves, `Esc` cancels without closing the map).
-- **Persistence and reset:** Area sizes and camera positions are saved automatically in
-  `config.toml` (schema v2; if you ever open a v2 config with an older Peeper build, that older
-  build loads your cameras best-effort and opens the file read-only without overwriting it). Click
+  for small steps, `Ctrl+Arrow` for larger jumps across areas) to move it. Moves stop at the edge
+  of the area and never take a camera out of it by accident. Focus an area and use `Arrow` keys to
+  move it, `Shift+Arrow` to resize it, or `Enter`, `Space` or `F2` to rename it (`Enter` saves,
+  `Esc` cancels without closing the map).
+- **Saved and reset:** Area sizes and camera positions are saved automatically. Click
   **Auto-arrange** to return all areas and cameras to the automatic layout. Click **Back to grid**
-  (or the **Grid** rail button, or press `Esc`, which returns focus to **Area map** in the sidebar)
-  to return to the camera grid.
+  (or the **Grid** rail button, or press `Esc`, which returns focus to **Map** in the sidebar) to
+  return to the camera grid.
+- **Manage areas:** **Manage areas** opens **Settings > Areas**, the list editor, where you create,
+  rename, delete and reorder areas and assign cameras.
 
-### Site map
+Building a map never moves a camera and nothing leaves your computer.
 
-The site map draws your cameras on a flat ground plan. It shows where each camera sits, what it
-can see, and which places no camera covers (blind spots). Open it from the 2D area map: the top
-of the map has two tabs, **Areas** and **Site map**. Click **Site map** to switch.
+#### After you build a map
 
-- **Before you build a map:** The tab says "No site map yet." Peeper needs at least one camera.
-  Click **Build map**. It works best after a few people have walked between cameras.
+Click **Build map from cameras**. Peeper needs at least one camera. It works best after a few
+people have walked between cameras.
+
 - **What Build map does:** Peeper takes five still pictures from each camera, about 20 seconds
   apart. It skips a camera whose pictures are night or infrared. It then looks for the ground in
   each picture and estimates where each camera stands, how high it is and where it points. A
@@ -1401,10 +1405,21 @@ of the map has two tabs, **Areas** and **Site map**. Click **Site map** to switc
   it is just not measured again. The result line says how many were skipped, for example "Placed 2
   of 5 cameras. 1 was offline and was skipped." If every camera is offline, the build stops and the
   map is left as it is.
-- **What you see:** A grid of 0.25 m cells shows the ground. Each camera has a cone that shows
-  where it looks. Blind spots are the gaps between covered areas, with their size in square
-  metres. Click **Build again** to make a new map. Your own edits and blind spot names stay after
-  a rebuild.
+- **What you see:** The same screen now shows the real layout on a flat ground plan, in metres. A
+  grid of 0.25 m cells shows the ground. Each camera has a cone that shows where it looks. Blind
+  spots are the gaps between covered areas, with their size in square metres. Click **Build again**
+  to make a new map. Your own edits and blind spot names stay after a rebuild.
+- **Your areas on the map:** Each area is drawn as a named zone around its cameras. Move a camera
+  on the map and its area zone changes shape to follow it. Areas that have no camera on the map
+  yet are listed beside the map.
+- **Edit areas on the map:** Select a zone to rename its area, and press `Esc` or **Close** to
+  close the zone bar. Add a new area, or move a camera to another area from the camera edit
+  panel. To delete an area, use **Settings > Areas**. These are the same areas as in
+  **Settings > Areas**.
+- **Suggested areas:** After a build, Peeper looks for cameras that sit close together and are not
+  in any area yet. It suggests an area for each group, named "Near" and the first camera's name.
+  Click **Accept** to create the area or **Ignore** to dismiss the suggestion. Peeper never changes
+  an area you already have.
 - **Rough, Fair and Good:** Peeper never shows a percentage. Each size or position carries a word
   and a range, for example "Rough, ~3 m, ±1 m". **Rough** means a wide range and **Good** a narrow
   one. A value you set yourself shows as "Set by you".
@@ -1426,14 +1441,15 @@ of the map has two tabs, **Areas** and **Site map**. Click **Site map** to switc
 - **Newer or damaged map file:** If a newer Peeper made the map, you can look at it but changes
   are not saved. If Peeper cannot read the map file at all, the map is locked: **Build again** is
   off and the file is left as it is.
-- **Privacy:** The site map file stays on this PC. It holds camera poses, the grid and blind spot
-  names. It holds no tracks, no appearance data and no per-crossing times.
+- **Privacy:** The built map stays on this PC, in its own file apart from your areas. It holds
+  camera positions, the grid and blind spot names. It holds no tracks, no appearance data and no
+  per-crossing times.
 - **How Build map decides:** In each still Peeper looks for upright lines (poles, door frames) to
   work out the camera angle, and for standing people to work out the camera height. When the same
   person shows up in the stills of two cameras at the same moment, in at least three stills and
   across at least 1 m of ground, Peeper links the two cameras and places one next to the other.
-  A link that the numbers do not agree on is dropped. This needs the person detector model
-  (`yolox_nano.onnx`) to be installed.
+  A link that the numbers do not agree on is dropped. This needs the person detector model to be
+  installed.
 - **This version gives a rough estimate:** A camera without enough evidence gets a default height
   of 3 m and a default angle. A camera with no link to the others sits in a row, 6 m apart, and the
   panel says "not linked to the others yet, so placed in a row". Sizes stay **Rough** until you set

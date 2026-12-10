@@ -281,6 +281,7 @@ fn run(
             }
             i18n::install_fonts(&ctx);
             camdeck_app::ui::theme::install(&ctx);
+            camdeck_app::ui::map::install(&ctx);
             camdeck_app::ui::theme::sync_theme(&ctx, state.settings.theme);
             camdeck_app::ui::theme::sync_accent(&ctx, state.settings.accent);
             let wake = ctx.clone();

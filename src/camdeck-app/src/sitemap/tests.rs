@@ -18,6 +18,7 @@ use crate::state::{AppState, Effect, Msg, PtzCmd};
 
 mod daylight;
 mod offline;
+mod zones;
 
 fn dev(n: u8) -> DeviceId {
     DeviceId::new(format!("synthetic-cam-{n}"))
@@ -396,13 +397,6 @@ fn a_known_distance_moves_the_second_camera() {
     assert!((d - 12.0).abs() < 0.01, "distance {d}");
 }
 
-#[test]
-fn set_mode_switches_tabs_without_effects() {
-    let mut st = state_with(1);
-    assert!(run(&mut st, SitemapMsg::SetMode(Mode::SiteMap)).is_empty());
-    assert_eq!(st.sitemap.mode, Mode::SiteMap);
-}
-
 // --- PTZ forwarding ---------------------------------------------------------------------
 
 /// A state whose camera 0 has a known pose on the home view and on preset 3.
@@ -692,7 +686,6 @@ fn no_sitemap_effect_moves_a_camera() {
         SitemapMsg::CancelRetry,
         SitemapMsg::RetryLost(1),
         SitemapMsg::Failed("disk".into()),
-        SitemapMsg::SetMode(Mode::SiteMap),
     ];
     let mut st = state_with(2);
     for m in msgs {

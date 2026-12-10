@@ -8,6 +8,7 @@ mod access;
 mod en;
 mod errors;
 mod format;
+pub mod map;
 pub mod offline;
 mod vi;
 
@@ -1304,7 +1305,6 @@ define_keys! {
     MapStatusMovedArea,
     MapStatusResizedArea,
     MapStatusRenamedArea,
-    SidebarAreaMap,
     SyncAccount,
     SyncAccountHint,
     SyncLocalMode,
@@ -1563,9 +1563,8 @@ define_keys! {
     SettingsReduceMotionHint,
     // --- lane mapp0b ---
     SettingsStoryTrackingHint,
-    SmTitle,
-    SmTabsA11y,
-    SmEmptyTitle,
+    MapZonesUnplaced,
+    MapCameraArea,
     SmEmptyBody,
     SmEmptyHint,
     SmNoCameras,
@@ -1757,6 +1756,7 @@ pub fn areas_suggestion_reason(reason: camdeck_config::areas::SuggestionReason) 
         SuggestionReason::CameraName => Key::AreasSuggestReasonName,
         SuggestionReason::LocalNetwork => Key::AreasSuggestReasonNetwork,
         SuggestionReason::SharedAccount => Key::AreasSuggestReasonAccount,
+        SuggestionReason::NearOnMap => return map::nearby_reason(),
     })
 }
 

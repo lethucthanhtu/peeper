@@ -27,6 +27,7 @@ use crate::story::site::Site;
 use crate::ui::theme;
 
 mod heading;
+mod map_screen;
 mod result;
 
 const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];
@@ -182,11 +183,10 @@ fn story() -> camdeck_sitemap::Story {
 fn empty_state_shows_build_map_button() {
     let state = state_with(2);
     let mut rig = rig(state, empty_site());
-    rig.harness.get_by_label("No site map yet.");
     rig.harness
         .get_by_label("Works best after a few people have walked between cameras.");
     rig.harness
-        .get_by_role_and_label(Role::Button, "Build map")
+        .get_by_role_and_label(Role::Button, "Build map from cameras")
         .click();
     rig.harness.run();
     let sent = sent(&rig);
@@ -208,7 +208,7 @@ fn building_shows_progress_and_cancel() {
     let mut state = state_with(2);
     effects(&mut state, SitemapMsg::StartBuild);
     let mut rig = rig(state, empty_site());
-    rig.harness.get_by_label("Building site map");
+    rig.harness.get_by_label("Building the map");
     rig.harness
         .get_by_label("Taking pictures from your cameras...");
     rig.harness
@@ -226,7 +226,8 @@ fn failed_build_shows_a_generic_message_not_the_raw_text() {
     rig.harness
         .get_by_label("The map could not be built. Try again in a moment.");
     assert!(rig.harness.query_by_label("raw diagnostic text").is_none());
-    rig.harness.get_by_role_and_label(Role::Button, "Build map");
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Build map from cameras");
 }
 
 #[test]
@@ -332,7 +333,7 @@ fn cameras_have_accesskit_labels() {
             .get_by_role_and_label(Role::Button, &format!("Camera {name}"));
     }
     rig.harness
-        .get_by_label_contains("Site map. Cameras: Gate, Shed, Yard.");
+        .get_by_label_contains("Map. Cameras: Gate, Shed, Yard.");
 }
 
 #[test]
@@ -470,7 +471,7 @@ fn an_unreadable_file_shows_a_note_and_no_build_button() {
     rig.harness.get_by_label_contains("could not be read");
     assert!(
         rig.harness
-            .query_by_role_and_label(Role::Button, "Build map")
+            .query_by_role_and_label(Role::Button, "Build map from cameras")
             .is_none()
     );
 }

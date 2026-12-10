@@ -6,7 +6,7 @@
 use eframe::egui::{self, Key, Pos2, Rect, Sense, Shape, Stroke, Vec2, accesskit};
 
 use super::bearing::{self, Draft};
-use super::canvas::{self, Frame};
+use super::canvas::Frame;
 use super::facing;
 use super::markers::Ctx;
 use crate::i18n::{self, Key as Text};
@@ -25,7 +25,7 @@ const SHAFT_PX: f32 = 3.0;
 /// Draws the arrow of `draft` on its camera, turns the draft by drag, keys or a screen reader,
 /// and describes the arrow for a screen reader. Draws nothing when the camera is not on the map.
 pub fn arrow(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, draft: &mut Draft) {
-    let Some(at) = canvas::position_of(cx.site, draft.cam()) else {
+    let Some(at) = crate::sitemap::zones::position(cx.site, draft.cam()) else {
         return;
     };
     let centre = frame.to_screen(at);

@@ -144,3 +144,7 @@ percent until measured, so the map must not be a prerequisite for the story.
   protocol, one release artefact and one set of safety rules.
 - **Metric map before the story**: rejected; the story works in image space first and the map is
   the backdrop (Q1).
+
+## Addendum 2026-12-10: one map screen
+
+The site map no longer sits behind a second view of the area sketch. ADR-0070 merges both into one Map screen: the sketch before a build, the site canvas with the areas drawn as zones after it. The site file, the build and the map data are unchanged. Where this ADR says the site map sits next to the area sketch, read it as two phases of one screen.
