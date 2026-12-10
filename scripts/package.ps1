@@ -43,6 +43,9 @@ if (-not $NoBuild) {
     # reqwest features a bridge turns on (rustls) would also be compiled into peeper.exe. Built
     # alone, peeper.exe stays TLS-free (ADR-0012).
     Invoke-Cargo (@('build') + $profileFlag + @('-p', 'camdeck-app'))
+    # The panorama stitcher helper (ADR-0046) is built on its own, so its image code never
+    # reaches peeper.exe.
+    Invoke-Cargo (@('build') + $profileFlag + @('-p', 'camdeck-pano', '--features', 'stitch', '--bin', 'peeper-stitch'))
     foreach ($b in $bridges) {
         Invoke-Cargo (@('build') + $profileFlag + @('-p', $b.Crate))
         foreach ($h in $b.Helpers) {
@@ -57,6 +60,9 @@ if (-not (Test-Path -LiteralPath $appExe -PathType Leaf)) { throw "missing $appE
 
 Write-Host "package layout ($Profile):"
 Write-Host "  $appExe"
+$stitchExe = Join-Path $profileDir 'peeper-stitch.exe'
+if (-not (Test-Path -LiteralPath $stitchExe -PathType Leaf)) { throw "missing $stitchExe (build first, or drop -NoBuild)" }
+Write-Host "  $stitchExe"
 
 # The FFmpeg DLLs peeper.exe links against. Without them Windows refuses to start the exe
 # ("avcodec-63.dll was not found"), so a missing one is an error. Same set as installer.ps1;

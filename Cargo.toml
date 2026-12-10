@@ -17,6 +17,7 @@ members = [
     "src/camdeck-sync",
     "src/camdeck-sitemap",
     "src/camdeck-geo",
+    "src/camdeck-pano",
     "tests",
 ]
 # Vendored, patched crates (see [patch.crates-io] below) and the cargo-fuzz project are not
@@ -165,4 +166,11 @@ debug = false
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+
+# The panorama stitcher and its synthetic scenes (ADR-0046) are pixel loops; unoptimised they take
+# minutes. camdeck-geo is the RANSAC the stitcher calls thousands of times per scan.
+[profile.dev.package.camdeck-pano]
+opt-level = 3
+[profile.dev.package.camdeck-geo]
 opt-level = 3

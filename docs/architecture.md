@@ -757,6 +757,14 @@ It ships in the default build.
   bitmask, blind spots) and `solve` (pairwise placement). `Estimate { value, cov, source }` carries
   every uncertain number; the UI maps it to Rough, Fair or Good, never a percentage. `synth`
   (synthetic yards, behind feature `synth`) is used by tests and `map_eval` only.
+- **`camdeck-pano`** (ADR-0046): the panorama scan, without the scan controller. Default features
+  are light (`serde` only): `manifest` (`scan.json` v1, version checked before anything else),
+  `geom` (rotations, the pinhole frame model, the equirectangular grid for click-to-point and the
+  `thumb_shift` estimator) and `protocol` (the helper's versioned JSON lines). Feature `stitch`
+  adds the stitcher and the `peeper-stitch` helper binary, which reuses `camdeck-geo`'s RANSAC
+  and homography; feature `synth` adds a synthetic scene, a view renderer and `FakePtzCamera`.
+  `camdeck-app` may depend on it only with `default-features = false`; `scripts/check-deps.ps1`
+  checks that no image code reaches the app.
 - **`camdeck-sitemap`** (pure, shared with 4.10): `pose` and `pose_watch` hold `PoseState`
   (`Known`, `Settling`, `Unknown`) and react to PTZ moves. `build` is the Build-map state machine
   (`Idle`, `Capturing`, `Analysing`, `Draft`, `Asking`, `Ready`, `Failed`). It returns
