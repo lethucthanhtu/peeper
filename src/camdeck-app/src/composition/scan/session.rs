@@ -21,6 +21,9 @@ struct Session {
     frame: Option<RgbImage>,
     work: Option<SharedWork>,
     stitch: Option<AbortHandle>,
+    /// The camera is no longer the scan's to stop: the user took it over, or the shutdown park
+    /// sends the stop.
+    handed_over: bool,
 }
 
 impl Drop for Session {
@@ -47,6 +50,7 @@ pub(super) fn begin(seq: u64, work: Work) {
         frame: None,
         work: Some(Arc::new(Mutex::new(work))),
         stitch: None,
+        handed_over: false,
     };
 }
 
@@ -59,10 +63,19 @@ pub(super) fn work(seq: u64) -> Option<SharedWork> {
     s.work.clone()
 }
 
-/// Whether scan `seq` is still running: current and not yet ended.
-pub(super) fn is_live(seq: u64) -> bool {
+/// Whether a pulse of scan `seq` may still send its stop: yes after any end of the scan,
+/// unless the camera was handed over or a newer scan has it.
+pub(super) fn may_stop(seq: u64) -> bool {
     let s = session();
-    s.seq == seq && s.work.is_some()
+    s.seq == seq && !s.handed_over
+}
+
+/// Scan `seq` gives up the camera: a running pulse leaves its stop out.
+pub(super) fn hand_over(seq: u64) {
+    let mut s = session();
+    if s.seq == seq {
+        s.handed_over = true;
+    }
 }
 
 /// Keeps the frame scan `seq` just captured. `false` when that scan is no longer current.
@@ -120,4 +133,28 @@ pub(super) fn cancel_stitch(seq: u64) {
 /// Locks `work`, also after a panic in an earlier holder.
 pub(super) fn lock(work: &SharedWork) -> MutexGuard<'_, Work> {
     work.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The session is one per process; one test walks every case so tests cannot race on it.
+    #[test]
+    fn a_pulse_stops_unless_the_camera_was_handed_over() {
+        begin(901, Work::default());
+        assert!(may_stop(901));
+        let _ = end(901);
+        assert!(
+            may_stop(901),
+            "a scan that was stopped still stops its pulse"
+        );
+        hand_over(900);
+        assert!(may_stop(901), "an older scan cannot hand this one over");
+        hand_over(901);
+        assert!(!may_stop(901));
+        begin(902, Work::default());
+        assert!(!may_stop(901), "a newer scan has the camera");
+        assert!(may_stop(902));
+    }
 }

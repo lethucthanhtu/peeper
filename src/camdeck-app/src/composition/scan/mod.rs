@@ -11,7 +11,8 @@ use std::time::Instant;
 
 use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::Error;
-use camdeck_core::ids::DeviceId;
+use camdeck_core::ids::{DeviceId, PresetId};
+use camdeck_core::traits::{Device, Ptz};
 use camdeck_media::runner::TileHandle;
 use image::RgbImage;
 
@@ -20,8 +21,8 @@ use super::ptz_fallback::warn_failed;
 use super::runtime::{Notifier, Runtime};
 use crate::detect::privacy::{MaskDetector, ModelDetector, PrivacyError};
 use crate::state::scan::{
-    FrameMeta, PixelLayout, SaveFailure, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanReport,
-    ScanStep, thumbnail,
+    AbortReason, FrameMeta, PixelLayout, SaveFailure, ScanBudget, ScanEffect, ScanEvent, ScanInput,
+    ScanReport, ScanStep, thumbnail,
 };
 use crate::state::{AppState, Msg};
 
@@ -58,8 +59,8 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
                 ScanStep::Pulse { .. } | ScanStep::Absolute(_) => rt.tiles.ptz_device(&device),
             };
             rt.handle.spawn(async move {
-                let live = move || session::is_live(seq);
-                let input = match send_step(dev, &step, &live).await {
+                let may_stop = move || session::may_stop(seq);
+                let input = match send_step(dev, &step, &may_stop).await {
                     Ok(()) => ScanInput::MoveDone,
                     Err(e) => {
                         warn_failed("scan move failed", &e, "scan");
@@ -76,9 +77,17 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
             fire_and_forget,
         } => {
             let dev = rt.tiles.preset_device(&device);
+            // On the way out a pulse may still be turning the camera: the park stops it first,
+            // and the pulse leaves its own stop out so it cannot cut into the park.
+            let stopper = fire_and_forget
+                .then(|| rt.tiles.ptz_device(&device))
+                .flatten();
+            if fire_and_forget {
+                session::hand_over(seq);
+            }
             let (done_tx, done_rx) = std::sync::mpsc::channel();
             rt.handle.spawn(async move {
-                let input = match send_step(dev, &ScanStep::Preset(home), &|| true).await {
+                let input = match send_park(stopper, dev, &home).await {
                     Ok(()) => ScanInput::ParkDone,
                     Err(e) => {
                         warn_failed("scan park failed", &e, "scan");
@@ -190,6 +199,11 @@ fn start_stitch(rt: &Runtime, seq: u64, n: Notifier) {
 
 /// Writes the final manifest once any running save is done.
 fn finish(rt: &Runtime, seq: u64, report: ScanReport) {
+    // After the user's own command took the camera, a running pulse leaves its stop out so it
+    // does not cut into the user's move. The takeover check puts this effect before the user's.
+    if report.abort_reason.is_some_and(AbortReason::skips_park) {
+        session::hand_over(seq);
+    }
     let Some(work) = session::end(seq) else {
         return;
     };
@@ -202,21 +216,42 @@ fn finish(rt: &Runtime, seq: u64, report: ScanReport) {
     });
 }
 
-/// Sends `step` to the camera behind `dev`; a camera that does not answer in time fails it.
+/// The device behind `dev`; a camera that does not answer in time fails it.
+async fn device(dev: Option<Arc<TileDevice>>) -> Result<Arc<dyn Device>, Error> {
+    let dev = dev.ok_or(Error::Offline { device: None })?;
+    moves::bounded(dev.get()).await
+}
+
+fn ptz_of(d: &dyn Device) -> Result<&dyn Ptz, Error> {
+    d.ptz().ok_or(Error::NotSupported {
+        capability: CapabilityKind::Ptz,
+    })
+}
+
+/// Sends `step` to the camera behind `dev`; see [`moves::run_step`] for when a pulse stops.
 async fn send_step(
     dev: Option<Arc<TileDevice>>,
     step: &ScanStep,
-    live: &(dyn Fn() -> bool + Send + Sync),
+    may_stop: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), Error> {
-    moves::bounded(async {
-        let dev = dev.ok_or(Error::Offline { device: None })?;
-        let d = dev.get().await?;
-        let ptz = d.ptz().ok_or(Error::NotSupported {
-            capability: CapabilityKind::Ptz,
-        })?;
-        moves::run_step(ptz, step, live).await
-    })
-    .await
+    let d = device(dev).await?;
+    moves::run_step(ptz_of(d.as_ref())?, step, may_stop).await
+}
+
+/// Parks the camera behind `dev` at `home`, after a best-effort stop through `stopper` when
+/// one is given (the PTZ device can differ from the preset device).
+async fn send_park(
+    stopper: Option<Arc<TileDevice>>,
+    dev: Option<Arc<TileDevice>>,
+    home: &PresetId,
+) -> Result<(), Error> {
+    let stop_dev = match stopper {
+        Some(s) => device(Some(s)).await.ok(),
+        None => None,
+    };
+    let stop = stop_dev.as_deref().and_then(|d| d.ptz());
+    let d = device(dev).await?;
+    moves::park(stop, ptz_of(d.as_ref())?, home).await
 }
 
 /// Takes a frame decoded no earlier than `not_before`, keeps it for the save and answers
