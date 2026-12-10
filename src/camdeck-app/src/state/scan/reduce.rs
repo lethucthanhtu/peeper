@@ -108,19 +108,28 @@ pub(in crate::state) fn take_over(state: &mut AppState, fx: Vec<Effect>) -> Vec<
 
 /// A manual PTZ command `cmd` on camera `id`. A move, stop, aim or preset goto on any camera
 /// takes over: the running scan stops first, and on the scanned camera itself the park is
-/// skipped so the user's move wins. Saving or deleting a preset of the scanned camera stops
-/// its scan too, since the plan and the park rely on its presets; a rename never does.
+/// skipped. Saving or deleting a preset of the scanned camera stops its scan too, since the
+/// plan and the park rely on its presets; a rename never does.
+///
+/// Two decisions come out of it: whether the scan aborts and skips the park, and whether the
+/// user takes the controls ([`AbortReason::hands_over`]). Only a command that moves the
+/// camera takes them; after a preset save or delete a running pulse still sends its stop.
 fn on_manual_ptz(state: &mut AppState, id: &DeviceId, cmd: &PtzCmd) -> Vec<Effect> {
     let same_camera = state.scan.is_scanning(id);
-    let takes_over = match cmd {
-        PtzCmd::Move(_) | PtzCmd::Stop | PtzCmd::Point { .. } | PtzCmd::Goto(_) => true,
-        PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => same_camera,
-        PtzCmd::RenamePreset { .. } => false,
+    let (takes_over, moves_camera) = match cmd {
+        PtzCmd::Move(_) | PtzCmd::Point { .. } | PtzCmd::Goto(_) => (true, true),
+        PtzCmd::Stop => (true, false),
+        PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => (same_camera, false),
+        PtzCmd::RenamePreset { .. } => (false, false),
     };
     if !takes_over {
         return Vec::new();
     }
-    abort(state, AbortReason::UserMove { same_camera }, Instant::now())
+    let reason = AbortReason::UserMove {
+        same_camera,
+        moves_camera,
+    };
+    abort(state, reason, Instant::now())
 }
 
 /// Eco mode came on: it stops streams while the window is away, so a scan stops now rather

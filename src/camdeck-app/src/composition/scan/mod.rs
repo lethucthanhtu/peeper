@@ -21,8 +21,8 @@ use super::ptz_fallback::warn_failed;
 use super::runtime::{Notifier, Runtime};
 use crate::detect::privacy::{MaskDetector, ModelDetector, PrivacyError};
 use crate::state::scan::{
-    AbortReason, FrameMeta, PixelLayout, SaveFailure, ScanBudget, ScanEffect, ScanEvent, ScanInput,
-    ScanReport, ScanStep, thumbnail,
+    FrameMeta, PixelLayout, SaveFailure, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanReport,
+    ScanStep, thumbnail,
 };
 use crate::state::{AppState, Msg};
 
@@ -202,11 +202,9 @@ fn start_stitch(rt: &Runtime, seq: u64, n: Notifier) {
 
 /// Writes the final manifest once any running save is done.
 fn finish(rt: &Runtime, seq: u64, report: ScanReport) {
-    // After the user's own command took the camera, a running pulse leaves its stop out so it
+    // After the user's own command took the controls, a running pulse leaves its stop out so it
     // does not cut into the user's move. The takeover check puts this effect before the user's.
-    if report.abort_reason.is_some_and(AbortReason::skips_park) {
-        session::hand_over(seq);
-    }
+    session::hand_over_for(seq, report.abort_reason);
     let Some(work) = session::end(seq) else {
         return;
     };

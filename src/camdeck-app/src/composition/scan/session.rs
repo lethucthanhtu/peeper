@@ -11,6 +11,7 @@ use image::RgbImage;
 use tokio::task::AbortHandle;
 
 use super::save::Work;
+use crate::state::scan::AbortReason;
 
 /// The scan's work, shared by the save and finish tasks; a save holds it while it runs.
 pub(super) type SharedWork = Arc<Mutex<Work>>;
@@ -68,6 +69,15 @@ pub(super) fn work(seq: u64) -> Option<SharedWork> {
 pub(super) fn may_stop(seq: u64) -> bool {
     let s = session();
     s.seq == seq && !s.handed_over
+}
+
+/// Scan `seq` ended for `reason`. Only when the user's own command now moves the camera
+/// ([`AbortReason::hands_over`]) does a running pulse leave its stop out; after any other end,
+/// a preset save or delete among them, the pulse still stops the camera.
+pub(super) fn hand_over_for(seq: u64, reason: Option<AbortReason>) {
+    if reason.is_some_and(AbortReason::hands_over) {
+        hand_over(seq);
+    }
 }
 
 /// Scan `seq` gives up the camera: a running pulse leaves its stop out.
@@ -137,11 +147,52 @@ pub(super) fn lock(work: &SharedWork) -> MutexGuard<'_, Work> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use camdeck_core::traits::PtzVelocity;
+    use camdeck_pano::synth::{FakeCommand, FakePtzCamera, FakePtzConfig, Panorama};
+
+    use super::super::moves::run_step;
     use super::*;
+    use crate::state::scan::ScanStep;
+
+    fn user(moves_camera: bool) -> Option<AbortReason> {
+        Some(AbortReason::UserMove {
+            same_camera: true,
+            moves_camera,
+        })
+    }
+
+    /// Runs a pulse of scan `seq` and ends that scan for `reason` while the pulse holds.
+    async fn pulse_ended_by(seq: u64, reason: Option<AbortReason>) -> Vec<FakeCommand> {
+        begin(seq, Work::default());
+        let cam = FakePtzCamera::new(
+            Arc::new(Panorama::generate(2, 400, 200)),
+            FakePtzConfig::basic(),
+        );
+        let step = ScanStep::Pulse {
+            velocity: PtzVelocity::clamped(0.5, 0.0, 0.0),
+            millis: 400,
+        };
+        let may_stop = move || may_stop(seq);
+        let ended = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            hand_over_for(seq, reason);
+            let _ = end(seq);
+        };
+        let (moved, ()) = tokio::join!(run_step(&cam, &step, &may_stop), ended);
+        moved.expect("pulse");
+        cam.log().into_iter().map(|c| c.command).collect()
+    }
+
+    fn stopped(log: &[FakeCommand]) -> bool {
+        log.contains(&FakeCommand::Stop)
+    }
 
     // The session is one per process; one test walks every case so tests cannot race on it.
-    #[test]
-    fn a_pulse_stops_unless_the_camera_was_handed_over() {
+    #[tokio::test(start_paused = true)]
+    async fn a_pulse_stops_unless_the_camera_was_handed_over() {
         begin(901, Work::default());
         assert!(may_stop(901));
         let _ = end(901);
@@ -156,5 +207,18 @@ mod tests {
         begin(902, Work::default());
         assert!(!may_stop(901), "a newer scan has the camera");
         assert!(may_stop(902));
+
+        let saved = pulse_ended_by(903, user(false)).await;
+        assert!(
+            stopped(&saved),
+            "a preset save still stops the pulse: {saved:?}"
+        );
+        let moved = pulse_ended_by(904, user(true)).await;
+        assert!(
+            !stopped(&moved),
+            "no scan stop over the user's move: {moved:?}"
+        );
+        let other = pulse_ended_by(905, Some(AbortReason::Stopped)).await;
+        assert!(stopped(&other), "{other:?}");
     }
 }

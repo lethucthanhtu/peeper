@@ -46,7 +46,10 @@ fn assert_parked(sim: &Sim) {
 #[test]
 fn each_abort_parks_and_reports_its_reason() {
     for reason in [
-        AbortReason::UserMove { same_camera: false },
+        AbortReason::UserMove {
+            same_camera: false,
+            moves_camera: true,
+        },
         AbortReason::Stopped,
         AbortReason::DeviceGone,
         AbortReason::EcoPaused,
@@ -71,7 +74,10 @@ fn each_abort_parks_and_reports_its_reason() {
 
 #[test]
 fn a_user_move_on_the_scanning_camera_wins_and_the_park_is_skipped() {
-    let reason = AbortReason::UserMove { same_camera: true };
+    let reason = AbortReason::UserMove {
+        same_camera: true,
+        moves_camera: true,
+    };
     let (sim, report, before) = abort_at_second_capture(reason);
     assert_eq!(report.outcome, Outcome::Aborted);
     assert_eq!(report.abort_reason, Some(reason));
@@ -92,6 +98,7 @@ fn a_user_move_during_a_scan_move_still_skips_the_park() {
         .expect_err("stops at the second move");
     let actions = sim.feed(ScanInput::Abort(AbortReason::UserMove {
         same_camera: true,
+        moves_camera: true,
     }));
     assert!(matches!(actions.last(), Some(ScanAction::Finished(_))));
     while sim
@@ -216,7 +223,13 @@ fn privacy_or_storage_failure_aborts_with_no_frame() {
 fn stitching_ignores_camera_aborts_but_stop_cancels_it() {
     for (reason, cancels) in [
         (AbortReason::DetectorEvent, false),
-        (AbortReason::UserMove { same_camera: true }, false),
+        (
+            AbortReason::UserMove {
+                same_camera: true,
+                moves_camera: true,
+            },
+            false,
+        ),
         (AbortReason::Stopped, true),
     ] {
         let mut sim = Sim::new(camera(None));
@@ -296,7 +309,10 @@ fn a_save_that_fails_after_a_stop_still_parks() {
 
 #[test]
 fn a_user_move_while_a_frame_is_written_waits_for_it_and_skips_the_park() {
-    let reason = AbortReason::UserMove { same_camera: true };
+    let reason = AbortReason::UserMove {
+        same_camera: true,
+        moves_camera: true,
+    };
     let (mut sim, actions, pending) = abort_while_saving(reason);
     assert!(!ends_or_parks(&actions), "{actions:?}");
     let before = sim.camera_moves();

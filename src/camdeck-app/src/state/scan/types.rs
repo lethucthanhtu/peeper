@@ -30,11 +30,14 @@ pub enum ScanStep {
 /// Why a scan stops before its plan is done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbortReason {
-    /// Somebody sent a PTZ command. On the scanning camera the user's move wins and the park
-    /// is skipped.
+    /// Somebody sent a PTZ command. On the scanning camera the park is skipped; when the
+    /// command also moves that camera, the user's move wins over a pulse still running.
     UserMove {
         /// The command was for the scanning camera.
         same_camera: bool,
+        /// The command moves the camera (a move, point or preset goto), so it takes the
+        /// controls; a preset save or delete does not.
+        moves_camera: bool,
     },
     /// The user pressed Stop or closed the scan dialog.
     Stopped,
@@ -63,7 +66,25 @@ pub enum AbortReason {
 impl AbortReason {
     /// The user took the camera over, so the scan must not move it back.
     pub fn skips_park(self) -> bool {
-        matches!(self, Self::UserMove { same_camera: true })
+        matches!(
+            self,
+            Self::UserMove {
+                same_camera: true,
+                ..
+            }
+        )
+    }
+
+    /// The user's own command now moves the scanned camera, so a pulse still running leaves
+    /// its stop out rather than cut into that move. Every other end still sends the stop.
+    pub fn hands_over(self) -> bool {
+        matches!(
+            self,
+            Self::UserMove {
+                same_camera: true,
+                moves_camera: true,
+            }
+        )
     }
 
     /// The stable code written to the manifest's `abort_reason`.
