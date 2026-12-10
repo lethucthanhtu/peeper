@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-12-10
-- Builds on: ADR-0005 (decode and render), ADR-0046 (panorama helper), ADR-0064 (spatial map), ADR-0068 (owner-set camera headings), ADR-0069 (all cameras on the map), ADR-0070 (one map screen), ADR-0071 (wall/corner cues; parallel lane)
+- Builds on: ADR-0005 (decode and render), ADR-0046 (panorama helper), ADR-0064 (spatial map), ADR-0068 (owner-set camera headings), ADR-0069 (all cameras on the map), ADR-0070 (one map screen), ADR-0071 (wall and corner placement; proposed)
 - Research: [3D scan](../research/3d-scan.md), [map depth models](../research/map-depth-model.md)
 - Design: [3D site map design](../superpowers/specs/2026-12-10-3d-site-map-design.md)
 - Plan: [3D site map plan](../superpowers/plans/2026-12-10-3d-site-map.md)
