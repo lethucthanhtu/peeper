@@ -1756,9 +1756,9 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsStoryTrackingHint => {
             "Theo dõi người đi qua các camera. Dữ liệu chỉ nằm trong RAM và tự xóa sau 10 phút."
         }
-        Key::SmTitle => "Bản đồ khu vực",
+        Key::SmTitle => "Bản đồ thực địa",
         Key::SmTabsA11y => "Kiểu bản đồ",
-        Key::SmEmptyTitle => "Chưa có bản đồ khu vực.",
+        Key::SmEmptyTitle => "Chưa có bản đồ thực địa.",
         Key::SmEmptyBody => {
             "Peeper có thể vẽ bản đồ từ các camera của bạn. Không camera nào bị di chuyển và không có gì rời khỏi máy tính này."
         }
@@ -1766,7 +1766,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmNoCameras => "Hãy thêm ít nhất một camera để dựng bản đồ.",
         Key::SmBuild => "Dựng bản đồ",
         Key::SmRebuild => "Dựng lại",
-        Key::SmBuildingTitle => "Đang dựng bản đồ khu vực",
+        Key::SmBuildingTitle => "Đang dựng bản đồ thực địa",
         Key::SmCapturing => "Đang lấy ảnh từ các camera...",
         Key::SmFinding => "Đang tìm mặt đất... xong {done}/{n}",
         Key::SmPlacing => "Đang đặt các camera và vẽ bản đồ...",
@@ -1780,7 +1780,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmHeightLine => "Độ cao: {range}",
         Key::SmHeadingLine => "Hướng: {range}",
         Key::SmScaleLine => "Tỷ lệ: {word}",
-        Key::SmCanvasA11y => "Bản đồ khu vực. Số camera: {cams}. Số điểm mù: {spots}.",
+        Key::SmCanvasA11y => "Bản đồ thực địa. Số camera: {cams}. Số điểm mù: {spots}.",
         Key::SmCameraLabel => "Camera {camera}",
         Key::SmBlindSpot => "Điểm mù \"{name}\"",
         Key::SmBlindSpotN => "Điểm mù {n}",

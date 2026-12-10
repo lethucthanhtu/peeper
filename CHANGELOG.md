@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Vietnamese: the site map is now called "Bản đồ thực địa", so it no longer reads like the area map ("Sơ đồ khu vực").
+
 ## [0.5.42] - 2026-12-10
 
 ### Changed
