@@ -520,4 +520,6 @@ pub enum Msg {
     Sitemap(crate::sitemap::SitemapMsg),
     /// PTZ panorama scan (ADR-0046).
     Scan(super::scan::ScanEvent),
+    /// Measuring how far a PTZ camera can turn (ADR-0074).
+    PanMeasure(super::pan_measure::MeasureMsg),
 }

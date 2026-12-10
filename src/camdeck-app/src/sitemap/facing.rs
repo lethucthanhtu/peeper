@@ -108,7 +108,10 @@ pub fn facings(s: &SitemapState) -> BTreeMap<ViewKey, Facing> {
         let clues = Clues {
             state: s.poses.get(&view),
             stored_yaw: pose.yaw_deg.value,
-            turned_deg: s.pans.get(cam).and_then(|t| t.turned_deg()),
+            turned_deg: s
+                .pans
+                .get(cam)
+                .and_then(|t| t.turned_deg(site.deg_per_unit(cam))),
             guessed: guessed.contains(cam),
         };
         let view_yaw = |v: View| {

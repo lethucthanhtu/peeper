@@ -6,7 +6,7 @@ use eframe::egui::{self, RichText};
 use camdeck_sitemap::build::{Answer, BuildState, Question};
 
 use super::markers::{Ctx, set_a11y};
-use super::{ViewState, sweep, words};
+use super::{ViewState, measure, sweep, words};
 use super::{edit, facing};
 use crate::i18n::{self, Key};
 use crate::sitemap::SitemapMsg;
@@ -176,6 +176,7 @@ fn confidence(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<M
         note(ui, &words::unlinked_line(&unlinked));
     }
     sweep::reach_lines(ui, cx);
+    measure::lines(ui, cx, mem, msgs);
     let read_only = cx.state.sitemap.read_only;
     if read_only {
         note(ui, i18n::t(Key::SmReadOnly));

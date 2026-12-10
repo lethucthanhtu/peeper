@@ -15,9 +15,10 @@ use crate::build::wrap_deg;
 use crate::key::View;
 use crate::pose::PoseState;
 
-/// Degrees of pan per unit of the ONVIF generic pan space: `-1..1` spans a full turn, and a
-/// larger value turns clockwise seen from above (an upright camera). Cameras with a shorter
-/// pan range stretch it over the same space, so a reported heading is an approximation.
+/// Degrees of pan per unit of the ONVIF generic pan space when the camera's range was never
+/// measured: `-1..1` spans a full turn, and a larger value turns clockwise seen from above (an
+/// upright camera). Cameras with a shorter pan range stretch it over the same space, so such a
+/// heading is an approximation until the range is measured (ADR-0074).
 pub const PAN_DEG_PER_UNIT: f32 = 180.0;
 
 /// Pan differences below this many generic units are reading noise (as the PTZ observer's).
@@ -101,9 +102,10 @@ impl PanTrack {
         self.last = None;
     }
 
-    /// How far the camera turned from its stored home heading, degrees in `-180..180`.
-    pub fn turned_deg(&self) -> Option<f32> {
-        let turned = (self.last? - self.anchor?) * PAN_DEG_PER_UNIT;
+    /// How far the camera turned from its stored home heading, degrees in `-180..180`, with
+    /// `deg_per_unit` degrees per generic unit ([`PAN_DEG_PER_UNIT`] when not measured).
+    pub fn turned_deg(&self, deg_per_unit: f32) -> Option<f32> {
+        let turned = (self.last? - self.anchor?) * deg_per_unit;
         Some(wrap_deg(turned + 180.0) - 180.0)
     }
 }

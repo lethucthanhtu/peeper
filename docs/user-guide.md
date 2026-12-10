@@ -1488,6 +1488,15 @@ people have walked between cameras.
   After a move Peeper cannot follow (a manual move, tap to point, or a scan step between saved
   positions) the camera shows a "?" and a grey cone, and says "moved, direction unknown". Peeper
   never moves a camera or asks it for anything extra to draw the arrow.
+- **Measure turning range:** Until a PTZ camera's turning range is measured, the side panel says
+  where it looks on the map is a guess. Click **Measure turning range** under that camera and
+  answer the question. The camera turns left until it stops, then right until it stops, and then
+  comes back: to its home position if it has one, else as close as Peeper can get it. The panel
+  shows each step, and **Cancel** stops the camera and brings it back. The result is kept on the
+  map, for example "Gate turns 340 degrees, left 170, right 170." The recording of that camera
+  shows the sweep. Peeper does not measure while the camera is scanned, recording an event or
+  moving to a saved position, and only one camera at a time. Moving the camera yourself stops the
+  measurement. The camera must be on the map.
 - **Moved cameras:** When a PTZ camera moves, its place on the map no longer applies. The camera
   turns grey and says "moved, waiting to re-locate". Peeper does not yet find its place again by
   itself: click **Build again** to place it again. The note is kept in memory only, so it also

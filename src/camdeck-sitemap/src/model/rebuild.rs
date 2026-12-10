@@ -11,7 +11,7 @@ impl SiteFile {
     ///
     /// Edits for views the build did not see are kept for later. The pan reach of a camera is
     /// carried over as long as the camera is on the new map, so a build without a sweep does not
-    /// forget an earlier one. A new blind spot inherits the
+    /// forget an earlier one; so is its measured pan range. A new blind spot inherits the
     /// key and name of the nearest old one within 2 m (each old spot is used once); the others
     /// get keys nobody used before.
     pub fn rebuilt(&self, mut fresh: SiteFile) -> SiteFile {
@@ -19,6 +19,11 @@ impl SiteFile {
         for (camera, reach) in &self.reach {
             if fresh.cameras.keys().any(|view| view.camera == *camera) {
                 fresh.reach.entry(camera.clone()).or_insert(*reach);
+            }
+        }
+        for (camera, range) in &self.ranges {
+            if fresh.cameras.keys().any(|view| view.camera == *camera) {
+                fresh.ranges.entry(camera.clone()).or_insert(*range);
             }
         }
         for (view, edits) in &fresh.edits {

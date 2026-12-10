@@ -29,6 +29,7 @@ mod effect;
 mod live;
 mod map;
 mod msg;
+pub mod pan_measure;
 mod playback;
 mod prefs;
 mod presets;
@@ -171,6 +172,8 @@ pub struct AppState {
     pub sitemap: crate::sitemap::SitemapState,
     /// PTZ panorama scan (ADR-0046).
     pub scan: scan::ScanState,
+    /// Measuring how far a PTZ camera can turn (ADR-0074).
+    pub pan_measure: pan_measure::MeasureState,
 }
 
 impl AppState {
@@ -281,6 +284,7 @@ impl AppState {
             started_at: std::time::SystemTime::now(),
             sitemap: Default::default(),
             scan: Default::default(),
+            pan_measure: Default::default(),
         };
         s.normalize_layout();
         if let Some((page, slot)) = s.layout.fullscreen

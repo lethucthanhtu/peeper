@@ -29,6 +29,7 @@ use crate::ui::theme;
 mod facing;
 mod heading;
 mod map_screen;
+mod measure;
 mod result;
 mod sweep;
 

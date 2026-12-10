@@ -114,13 +114,19 @@ fn a_reported_pan_turns_the_stored_heading() {
     let mut s = home(40.0);
     on_ptz(&mut s, MoveCause::Manual, Instant::now());
     track.moved();
-    assert_eq!(track.turned_deg(), None);
+    assert_eq!(track.turned_deg(PAN_DEG_PER_UNIT), None);
     assert_eq!(
-        facing(&clues(Some(&s), track.turned_deg()), no_views),
+        facing(
+            &clues(Some(&s), track.turned_deg(PAN_DEG_PER_UNIT)),
+            no_views
+        ),
         Facing::Unknown
     );
     assert!(track.report(0.60, false)); // +0.5 unit = 90 degrees clockwise
-    let f = facing(&clues(Some(&s), track.turned_deg()), no_views);
+    let f = facing(
+        &clues(Some(&s), track.turned_deg(PAN_DEG_PER_UNIT)),
+        no_views,
+    );
     assert_eq!(f.heading().map(|h| h.source), Some(FacingSource::Reported));
     assert!((yaw_of(f) - 130.0).abs() < 0.01, "{f:?}");
 }
@@ -167,14 +173,14 @@ fn a_rematch_makes_the_direction_known_again() {
 fn the_anchor_is_only_taken_while_the_home_view_applies() {
     let mut track = PanTrack::default();
     assert!(track.report(0.3, false));
-    assert_eq!(track.turned_deg(), None);
+    assert_eq!(track.turned_deg(PAN_DEG_PER_UNIT), None);
     assert!(track.report(0.3, true));
-    assert_eq!(track.turned_deg(), Some(0.0));
+    assert_eq!(track.turned_deg(PAN_DEG_PER_UNIT), Some(0.0));
     // A repeat within the noise changes nothing; a non-number is ignored.
     assert!(!track.report(0.302, true));
     assert!(!track.report(f32::NAN, true));
     assert!(track.report(0.4, true));
-    assert!((track.turned_deg().unwrap_or(f32::NAN) - 18.0).abs() < 0.01);
+    assert!((track.turned_deg(PAN_DEG_PER_UNIT).unwrap_or(f32::NAN) - 18.0).abs() < 0.01);
 }
 
 #[test]
@@ -182,9 +188,18 @@ fn a_turn_wraps_to_the_short_way_round() {
     let mut track = PanTrack::default();
     track.report(0.9, true);
     track.report(-0.9, false); // across the ±1 seam: 36 degrees clockwise
-    assert!((track.turned_deg().unwrap_or(f32::NAN) - 36.0).abs() < 0.01);
+    assert!((track.turned_deg(PAN_DEG_PER_UNIT).unwrap_or(f32::NAN) - 36.0).abs() < 0.01);
     let s = home(350.0);
     let mut c = clues(Some(&s), Some(36.0));
     c.stored_yaw = 350.0;
     assert!((yaw_of(facing(&c, no_views)) - 26.0).abs() < 0.01);
+}
+
+#[test]
+fn a_measured_range_scales_the_turn() {
+    let mut track = PanTrack::default();
+    track.report(0.0, true);
+    track.report(0.25, false);
+    // A camera that turns 340 degrees over -1..1 has 170 degrees per unit.
+    assert!((track.turned_deg(170.0).unwrap_or(f32::NAN) - 42.5).abs() < 0.01);
 }

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - The **Map** now shows which way each camera is looking: a short arrow from each camera, with the compass point and degrees in its tooltip and for screen readers. A guessed direction is dashed and says "guessed". When a camera that can pan turns, the arrow follows without building the map again, and after a move Peeper cannot follow the camera shows a "?" and "moved, direction unknown". Peeper never moves a camera to find out.
+- **Measure turning range** for cameras that can pan, in the **Map** side panel. After you confirm, the camera turns left until it stops, then right until it stops, and comes back. Peeper keeps how far it turns on the map, so its arrow turns by the right amount. **Cancel** or any other move of that camera stops it.
 
 ### Fixed
 - A camera's heading that you give on the Map (by answering the heading question, or in the edit panel and then **Build again**) now also moves the camera to where it really is, not only turns it. Before, a camera that walkers reach through ground no camera sees, such as one on a wall or in a corner around a bend, turned the right way but stayed many metres off. In tests it now lands about 2 to 3 m from its real place instead of about 15 m.

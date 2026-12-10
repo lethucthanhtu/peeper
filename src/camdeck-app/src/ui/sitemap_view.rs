@@ -12,6 +12,7 @@
 //! - `markers` has the cameras and the blind spots you can focus, click and drag;
 //! - `panels` has the empty, building and failed states and the side panel;
 //! - `sweep` has the "Sweep PTZ cameras first" option, its progress and the pan ranges it found;
+//! - `measure` has "Measure turning range", its question, its progress and its result;
 //! - `edit` has the text fields that change a camera or name a blind spot;
 //! - `facing` has the "which way does it look?" card and the heading field, `turn` the arrow on
 //!   the map that answers it, and `bearing` the maths they share.
@@ -34,6 +35,7 @@ mod edit;
 mod facing;
 mod mark;
 mod markers;
+mod measure;
 mod panels;
 mod result;
 mod sweep;
@@ -83,6 +85,10 @@ pub struct ViewState {
     stills: facing::StillCache,
     /// The PTZ cameras "Sweep PTZ cameras first" could scan now.
     offer: sweep::Offer,
+    /// The PTZ cameras "Measure turning range" offers, in list order.
+    ptz: Vec<camdeck_core::ids::DeviceId>,
+    /// The measure question was just opened and its Cancel should take focus.
+    measure_focus: bool,
     /// "Sweep PTZ cameras first" is ticked. Remembered while the app runs, never saved.
     sweep_first: bool,
     /// The zone the owner picked on the map, with its rename draft.
@@ -93,6 +99,7 @@ pub struct ViewState {
 /// before [`prebuild`] or [`show`].
 pub fn offer_sweep(mem: &mut ViewState, state: &AppState, tiles: &dyn crate::ui::TileSource) {
     mem.offer = sweep::offer(state, tiles);
+    mem.ptz = measure::ptz_cameras(state, tiles);
 }
 
 /// The top of the Map screen before any map is built: the "Build map from cameras" banner, or

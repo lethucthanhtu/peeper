@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::file::{self, FileError, Opened, Versioned, pairs, rekey_map};
+use super::range::PanRange;
 use super::reach::PanReach;
 use crate::key::{CameraKey, ViewKey};
 use crate::pose::CameraPose;
@@ -101,6 +102,10 @@ pub struct SiteFile {
     /// when no sweep ran; a file from before the sweep existed has none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reach: BTreeMap<CameraKey, PanReach>,
+    /// How far each PTZ camera can turn, measured by turning it to both ends (ADR-0074). Empty
+    /// until the owner measures one; a file from before the measurement existed has none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ranges: BTreeMap<CameraKey, PanRange>,
     /// When the map was built, seconds since the Unix epoch.
     pub built_at: u64,
     /// Fields written by a newer version, kept so they are not lost.
@@ -140,6 +145,7 @@ impl SiteFile {
             blind_spots,
             scale,
             reach: BTreeMap::new(),
+            ranges: BTreeMap::new(),
             built_at,
             extra: Map::new(),
         }
@@ -175,6 +181,21 @@ impl SiteFile {
         true
     }
 
+    /// Record the measured pan range of `camera`. Returns `false` and records nothing when the
+    /// camera has no view on the map, like [`Self::set_reach`].
+    pub fn set_range(&mut self, camera: CameraKey, range: PanRange) -> bool {
+        if !self.cameras.keys().any(|v| v.camera == camera) {
+            return false;
+        }
+        self.ranges.insert(camera, range);
+        true
+    }
+
+    /// Degrees of pan per generic unit for `camera`: from its measured range, else the default.
+    pub fn deg_per_unit(&self, camera: &CameraKey) -> f32 {
+        super::range::deg_per_unit(self.ranges.get(camera))
+    }
+
     /// Record an owner edit for `view` and apply it now. An earlier edit of the same kind is
     /// replaced. The edit is kept even when the view has no pose yet.
     pub fn set_edit(&mut self, view: ViewKey, edit: OwnerEdit) {
@@ -197,8 +218,8 @@ impl SiteFile {
         }
     }
 
-    /// The canonical key of a camera changed (twin groups): move its views, edits and the origin
-    /// to `new`. Where `new` already has a view, its pose and edits win over the old ones.
+    /// The canonical key of a camera changed (twin groups): move its views, edits, reach, range
+    /// and the origin to `new`. Where `new` already has a view, its pose and edits win over the old ones.
     pub fn rekey(&mut self, old: &CameraKey, new: &CameraKey) {
         if self.origin.camera == *old {
             self.origin.camera = new.clone();
@@ -208,6 +229,11 @@ impl SiteFile {
             && let Some(reach) = self.reach.remove(old)
         {
             self.reach.entry(new.clone()).or_insert(reach);
+        }
+        if old != new
+            && let Some(range) = self.ranges.remove(old)
+        {
+            self.ranges.entry(new.clone()).or_insert(range);
         }
         rekey_map(&mut self.edits, old, new, |kept, moved| {
             for edit in moved {
