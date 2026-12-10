@@ -27,11 +27,18 @@ real range is to turn the camera and watch where it stops.
    the picture shifts (the ADR-0046 estimator) times the field of view. Without frames, or when
    frames cannot be matched, the ends are kept and the degrees stay unknown.
 5. **Always stop and bring it back.** Each direction gives up after 60 seconds. Every ending (an
-   end found, a failure, a timeout, Cancel) stops the camera and sends it back: to the home preset
-   when there is one, else to the pan it started at, or, without a position, by turning back for
-   as long as it took. Without a home preset the way back is best effort. Any other PTZ command for
-   that camera takes over at once. Quitting Peeper stops the camera and recalls the home preset;
-   without one it only stops the camera.
+   end found, a failure, a timeout, Cancel, the camera leaving the app) stops the camera and sends
+   it back: to the home preset when there is one, else to the pan it started at, or, without a
+   position, by turning back for as long as it took. Without a home preset the way back is best
+   effort. Once the way back has begun, another Cancel cannot cut it short. A Cancel before the
+   first move (while the camera still connects) sends no command at all.
+   - **Someone else moves the camera.** Any other PTZ command for that camera, or a panorama scan
+     of it, takes over: Peeper stops the camera, waits up to one second for the stop, and only
+     then sends the new command. It does not bring the camera back first, because the way back
+     would fight the new owner's move.
+   - **Quitting Peeper** stops the camera and recalls the home preset, within two seconds. Without
+     a home preset it only stops the camera, where it is. The way back to the start pan can take
+     up to a minute, and quitting must not hang that long.
 6. **Kept in the site file.** The result is a `PanRange` per camera on the map: the two ends in
    the generic space (when known), the degrees between them, the degrees left of centre, a
    full-turn flag and where it came from. Facing uses it in place of 180 degrees per unit. Older
@@ -42,4 +49,7 @@ real range is to turn the camera and watch where it stops.
 - A measured camera's arrow on the map turns by the right amount.
 - A camera without a position and without pictures cannot be measured; Peeper says so.
 - The recording of the measured camera shows the sweep; the question warns about this.
+- A recording that starts during the measurement (an event on that camera) does not stop it: only
+  a recording already running refuses a start. This is an accepted exception, so the measurement
+  is not cut off half-way by every event; the recording shows the rest of the sweep.
 - The button is in the map's side panel, not in the PTZ controls of the tile.
