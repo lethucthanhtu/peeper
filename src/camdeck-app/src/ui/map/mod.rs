@@ -9,4 +9,5 @@ pub mod sketch;
 pub(crate) mod zone_bar;
 pub(crate) mod zones;
 
+pub use escape::install;
 pub use screen::show;

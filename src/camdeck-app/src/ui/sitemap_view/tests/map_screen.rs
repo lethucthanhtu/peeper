@@ -2,7 +2,7 @@
 //! built map with the areas as zones after it, and area suggestions the owner accepts or
 //! ignores. Synthetic cameras only.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use eframe::egui;
@@ -57,6 +57,9 @@ impl Rig {
     }
 }
 
+/// Draws the Map screen into the given `Ui`.
+type MapCall<'a> = &'a mut dyn FnMut(&mut egui::Ui);
+
 /// The Map screen exactly as the app draws it.
 fn rig(state: AppState) -> Rig {
     rig_below(state, |_| {})
@@ -64,24 +67,38 @@ fn rig(state: AppState) -> Rig {
 
 /// The Map screen below `header`, which the app draws first in the same frame (like its header).
 fn rig_below(state: AppState, mut header: impl FnMut(&mut egui::Ui) + 'static) -> Rig {
+    let mut rig = rig_around(state, move |ui, map| {
+        header(ui);
+        map(ui);
+    });
+    rig.harness.run();
+    rig
+}
+
+/// The Map screen drawn by `around`, which gets each frame's `Ui` and a call that draws the Map,
+/// so it can draw more before or after it, or another screen instead. Only the one frame the
+/// harness runs when it is built has run.
+fn rig_around(state: AppState, mut around: impl FnMut(&mut egui::Ui, MapCall) + 'static) -> Rig {
     let msgs = Rc::new(RefCell::new(Vec::new()));
     let out = Rc::clone(&msgs);
     let mut sketch = Map2dState::default();
     let mut site = ViewState::default();
     let mut grid = GridMemory::default();
-    let mut harness = egui_kittest::Harness::builder()
+    let harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(1100.0, 820.0))
         .with_context_setup(|ctx| {
             i18n::install_fonts(ctx);
             theme::install(ctx);
+            crate::ui::map::install(ctx);
         })
         .build_ui(move |ui| {
-            header(ui);
-            let sent =
-                crate::ui::map::show(ui, &state, &NoTiles, &mut sketch, &mut site, &mut grid);
-            out.borrow_mut().extend(sent);
+            let mut map = |ui: &mut egui::Ui| {
+                let sent =
+                    crate::ui::map::show(ui, &state, &NoTiles, &mut sketch, &mut site, &mut grid);
+                out.borrow_mut().extend(sent);
+            };
+            around(ui, &mut map);
         });
-    harness.run();
     Rig { harness, msgs }
 }
 
@@ -363,4 +380,64 @@ fn escape_in_a_side_panel_field_keeps_a_new_area_draft() {
         fields,
         "the new-area draft stays open"
     );
+}
+
+/// A text field with `label`, focused on the first frame it shows.
+fn focused_field(ui: &mut egui::Ui, text: &mut String, focus: &mut bool, label: &str) {
+    let field = ui.add(egui::TextEdit::singleline(text));
+    crate::ui::map::a11y::set_a11y(ui, &field, Role::TextInput, label, None);
+    if std::mem::take(focus) {
+        field.request_focus();
+    }
+}
+
+#[test]
+fn escape_in_a_field_focused_on_the_first_map_frame_cancels_it_and_keeps_the_map() {
+    let map_on = Rc::new(Cell::new(false));
+    let on = Rc::clone(&map_on);
+    let (mut text, mut focus) = (String::new(), true);
+    // The field is drawn after the Map, like its side-panel fields.
+    let mut rig = rig_around(state_with(2), move |ui, map| {
+        if on.get() {
+            map(ui);
+            focused_field(ui, &mut text, &mut focus, "Map field");
+        }
+    });
+    map_on.set(true);
+    rig.harness.step();
+    assert!(
+        rig.harness.ctx.text_edit_focused(),
+        "the field has the focus"
+    );
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn escape_on_a_map_opened_from_a_screen_with_a_focused_field_closes_the_map() {
+    let map_on = Rc::new(Cell::new(true));
+    let on = Rc::clone(&map_on);
+    let (mut text, mut focus) = (String::new(), true);
+    let mut rig = rig_around(state_with(2), move |ui, map| {
+        if on.get() {
+            map(ui);
+        } else {
+            focused_field(ui, &mut text, &mut focus, "Other screen field");
+        }
+    });
+    rig.harness.run();
+    map_on.set(false);
+    rig.harness.run();
+    assert!(
+        rig.harness.ctx.text_edit_focused(),
+        "the other screen's field has the focus"
+    );
+    map_on.set(true);
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    let closes = sent.iter().filter(|m| m.contains("CloseMap")).count();
+    assert_eq!(closes, 1, "{sent:?}");
 }

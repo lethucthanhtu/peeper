@@ -39,6 +39,7 @@ pub fn show(
     grid: &mut GridMemory,
 ) -> Vec<Msg> {
     super::escape::install(ui.ctx());
+    super::escape::shown(ui.ctx());
     let msgs = draw(ui, state, tiles, sketch_mem, site_mem, grid);
     let opened = msgs
         .iter()

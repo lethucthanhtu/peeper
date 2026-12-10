@@ -5,7 +5,8 @@
 //!
 //! Both are read as they stood when the frame began, before any panel ran: egui drops the focus
 //! on Escape before any widget runs, and a popup drawn above the map closes itself on Escape
-//! without consuming the key. [`Guard`] keeps that snapshot.
+//! without consuming the key. [`Guard`] keeps that snapshot. It only remembers a field focused
+//! at the end of a Map frame, so a field from another screen never holds the Map's Escape.
 
 use eframe::egui;
 
@@ -17,8 +18,12 @@ fn popup_key() -> egui::Id {
     egui::Id::unique("map.escape.popup_open")
 }
 
-/// Records, each frame, whether a popup was open when the frame began and which text field had
-/// the focus when the previous frame ended.
+fn shown_key() -> egui::Id {
+    egui::Id::unique("map.escape.shown_pass")
+}
+
+/// Records, each frame, whether a popup was open when the frame began and, when the frame drew
+/// the Map, which text field had the focus when it ended.
 struct Guard;
 
 impl egui::Plugin for Guard {
@@ -33,17 +38,25 @@ impl egui::Plugin for Guard {
 
     fn on_end_pass(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx();
-        let owner = ctx
-            .text_edit_focused()
+        let pass = ctx.cumulative_pass_nr();
+        let shown = ctx.data(|d| d.get_temp::<u64>(shown_key())) == Some(pass);
+        let owner = (shown && ctx.text_edit_focused())
             .then(|| ctx.memory(egui::Memory::focused))
             .flatten();
         ctx.data_mut(|d| d.insert_temp(owner_key(), owner));
     }
 }
 
-/// Starts the snapshot. Called every Map frame; egui adds a plugin only once.
-pub(crate) fn install(ctx: &egui::Context) {
+/// Starts the snapshot. Called once when the egui context is set up, so it also sees the first
+/// Map frame: egui only runs a plugin from the pass after it is added. Adding it again is a no-op.
+pub fn install(ctx: &egui::Context) {
     ctx.add_plugin(Guard);
+}
+
+/// Marks this frame as a Map frame. Called each Map frame.
+pub(crate) fn shown(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(shown_key(), pass));
 }
 
 /// Takes Escape for the map when it was pressed and nothing else owns it. `own` is a text field
