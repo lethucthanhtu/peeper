@@ -213,3 +213,27 @@ fn while_the_sweep_runs_the_screen_says_which_camera_and_cancel_stops_it() {
     let sent = rig.sent();
     assert!(sent.iter().any(|m| m.contains("CancelBuild")), "{sent:?}");
 }
+
+#[test]
+fn after_a_failed_build_the_option_and_its_consent_are_shown_again() {
+    let mut st = state();
+    crate::state::update(
+        &mut st,
+        Msg::Sitemap(crate::sitemap::SitemapMsg::Failed("x".into())),
+    );
+    let mut rig = rig(st, true);
+    rig.harness
+        .get_by_role_and_label(Role::CheckBox, OPTION)
+        .click();
+    rig.harness.run();
+    rig.harness.get_by_label(words::sweep_consent());
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Build map from cameras")
+        .click();
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(
+        sent.iter().any(|m| m.contains("SweepThenBuild")),
+        "{sent:?}"
+    );
+}

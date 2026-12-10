@@ -246,3 +246,63 @@ fn a_failed_stitch_reports_failed() {
     assert_eq!(report.failure.as_deref(), Some("no overlap"));
     assert_eq!(report.frames.len(), 2, "frames stay for a later retry");
 }
+
+/// Runs a three-stop preset scan to its first save and aborts with `reason` there.
+fn abort_while_saving(reason: AbortReason) -> (Sim, Vec<ScanAction>, ScanAction) {
+    let mut sim = Sim::new(camera(None));
+    sim.start(preset_plan(&[1, 2, 3]));
+    let pending = sim
+        .run_until(|a| matches!(a, ScanAction::Save(_)))
+        .expect_err("stops at the first save");
+    // A slow write: the cooldown since the move is over, so a park could go out at once.
+    sim.advance(super::super::ScanBudget::COOLDOWN);
+    let actions = sim.feed(ScanInput::Abort(reason));
+    (sim, actions, *pending)
+}
+
+fn ends_or_parks(actions: &[ScanAction]) -> bool {
+    actions
+        .iter()
+        .any(|a| matches!(a, ScanAction::Finished(_) | ScanAction::Park { .. }))
+}
+
+#[test]
+fn a_stop_while_a_frame_is_written_keeps_the_frame_then_parks() {
+    let (mut sim, actions, pending) = abort_while_saving(AbortReason::Stopped);
+    assert!(
+        !ends_or_parks(&actions),
+        "the save answers first: {actions:?}"
+    );
+    sim.exec(pending);
+    let report = sim.run();
+    assert_eq!(report.abort_reason, Some(AbortReason::Stopped));
+    assert_eq!(
+        report.frames.len(),
+        1,
+        "the written frame is in the manifest"
+    );
+    assert_parked(&sim);
+}
+
+#[test]
+fn a_save_that_fails_after_a_stop_still_parks() {
+    let (mut sim, _, _) = abort_while_saving(AbortReason::Deadline);
+    sim.feed(ScanInput::SaveFailed(SaveFailure::Storage));
+    let report = sim.run();
+    assert_eq!(report.abort_reason, Some(AbortReason::Deadline));
+    assert!(report.frames.is_empty());
+    assert_parked(&sim);
+}
+
+#[test]
+fn a_user_move_while_a_frame_is_written_waits_for_it_and_skips_the_park() {
+    let reason = AbortReason::UserMove { same_camera: true };
+    let (mut sim, actions, pending) = abort_while_saving(reason);
+    assert!(!ends_or_parks(&actions), "{actions:?}");
+    let before = sim.camera_moves();
+    sim.exec(pending);
+    let report = sim.run();
+    assert!(report.park_skipped);
+    assert_eq!(report.frames.len(), 1);
+    assert_eq!(sim.camera_moves(), before, "no move after the user's");
+}

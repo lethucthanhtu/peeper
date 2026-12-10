@@ -6,16 +6,14 @@
 use std::time::Instant;
 
 use camdeck_core::ids::DeviceId;
-use camdeck_pano::geom::Thumb;
 use camdeck_pano::manifest::Outcome;
 
 use super::budget::{MoveLedger, ScanBudget};
 use super::plan::ScanPlan;
 use super::run::{Phase, Run, Then};
-use super::thumb::is_still;
-use super::types::{
-    AbortReason, FrameMeta, SaveFailure, ScanAction, ScanInput, ScanPhase, ScanStatus, StartError,
-};
+use super::types::{AbortReason, ScanAction, ScanInput, ScanPhase, ScanStatus, StartError};
+
+mod frames;
 
 /// Runs at most one scan at a time and keeps the session's move ledger.
 #[derive(Clone, Debug, Default)]
@@ -103,15 +101,7 @@ impl ScanController {
             ScanInput::FrameReady { thumb } => self.frame_ready(now, thumb, out),
             ScanInput::CaptureFailed => self.capture_failed(now, out),
             ScanInput::Saved { record } => self.saved(now, record, out),
-            ScanInput::SaveFailed(why) => {
-                if self.phase_is(|p| matches!(p, Phase::Saving)) {
-                    let reason = match why {
-                        SaveFailure::Privacy => AbortReason::PrivacyUnavailable,
-                        SaveFailure::Storage => AbortReason::StorageFailed,
-                    };
-                    self.abort(now, reason, out);
-                }
-            }
+            ScanInput::SaveFailed(why) => self.save_failed(now, why, out),
             ScanInput::ParkDone | ScanInput::ParkFailed => self.park_done(out),
             ScanInput::StitchProgress { done, total } => {
                 if let Some(run) = self.run.as_mut() {
@@ -306,79 +296,6 @@ impl ScanController {
         }
     }
 
-    fn frame_ready(&mut self, now: Instant, thumb: Thumb, out: &mut Vec<ScanAction>) {
-        let Some(run) = self.run.as_mut() else {
-            return;
-        };
-        let Phase::Settling { done_at, last } = &mut run.phase else {
-            return;
-        };
-        let done_at = *done_at;
-        run.capture_errors = 0;
-        let stable = last.as_ref().is_some_and(|l| is_still(l, &thumb));
-        let timed_out = now >= done_at + ScanBudget::SETTLE + ScanBudget::STABILITY_EXTRA;
-        if !stable && !timed_out {
-            *last = Some(thumb);
-            out.push(ScanAction::Capture {
-                not_before: now + ScanBudget::STABILITY_PROBE,
-            });
-            return;
-        }
-        let verdict = run.route.on_frame(&thumb);
-        let Some(stop) = run.current.as_ref() else {
-            return;
-        };
-        if verdict.keep && stop.save {
-            let meta = FrameMeta {
-                index: u32::try_from(run.frames.len()).unwrap_or(u32::MAX),
-                anchor: stop.anchor.clone(),
-                settle_ms: u32::try_from(now.saturating_duration_since(done_at).as_millis())
-                    .unwrap_or(u32::MAX),
-                unstable: !stable,
-                pulse: stop.pulse,
-                measured_shift: verdict.measured_shift,
-            };
-            run.phase = Phase::Saving;
-            out.push(ScanAction::Save(meta));
-            return;
-        }
-        if !stop.save {
-            run.skipped.push(stop.step_no);
-        }
-        self.cool_down(now, Then::Next, out);
-    }
-
-    fn capture_failed(&mut self, now: Instant, out: &mut Vec<ScanAction>) {
-        let Some(run) = self.run.as_mut() else {
-            return;
-        };
-        if !matches!(run.phase, Phase::Settling { .. }) {
-            return;
-        }
-        run.capture_errors += 1;
-        if run.capture_errors >= 2 {
-            self.abort(now, AbortReason::StreamLost, out);
-        } else {
-            out.push(ScanAction::Capture { not_before: now });
-        }
-    }
-
-    fn saved(
-        &mut self,
-        now: Instant,
-        record: camdeck_pano::manifest::FrameRecord,
-        out: &mut Vec<ScanAction>,
-    ) {
-        let Some(run) = self.run.as_mut() else {
-            return;
-        };
-        // A frame written after an abort is on disk, so it still goes in the manifest.
-        run.frames.push(record);
-        if matches!(run.phase, Phase::Saving) {
-            self.cool_down(now, Then::Next, out);
-        }
-    }
-
     fn park_done(&mut self, out: &mut Vec<ScanAction>) {
         let Some(run) = self.run.as_mut() else {
             return;
@@ -427,7 +344,11 @@ impl ScanController {
             return;
         }
         run.abort = Some(reason);
-        if reason.skips_park() {
+        if reason != AbortReason::Shutdown && matches!(run.phase, Phase::Saving) {
+            // The frame being written answers first, so it lands in the manifest; that answer
+            // parks the camera or, after a user move, ends the scan.
+            run.park_skipped |= reason.skips_park();
+        } else if reason.skips_park() {
             run.park_skipped = true;
             self.finish(Outcome::Aborted, None, out);
         } else if reason == AbortReason::Shutdown {

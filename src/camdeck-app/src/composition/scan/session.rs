@@ -59,6 +59,12 @@ pub(super) fn work(seq: u64) -> Option<SharedWork> {
     s.work.clone()
 }
 
+/// Whether scan `seq` is still running: current and not yet ended.
+pub(super) fn is_live(seq: u64) -> bool {
+    let s = session();
+    s.seq == seq && s.work.is_some()
+}
+
 /// Keeps the frame scan `seq` just captured. `false` when that scan is no longer current.
 pub(super) fn put_frame(seq: u64, frame: RgbImage) -> bool {
     let mut s = session();

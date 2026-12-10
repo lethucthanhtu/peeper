@@ -414,10 +414,12 @@ Deviations from the text above, and why:
 4. **Approval is per session.** `Approve` is only sent by the dialog's button and lasts until the
    app closes; `Start` without it is refused (`NotApproved`). `Start` is also refused while the
    camera records an event. No MCP tool or agent can approve or start a scan.
-5. **Stream:** the scan asks for the main stream and gives back the sub stream at the end; a
-   stream change chosen during the scan is held until it ends.
-6. **Parking:** a removed camera still gets a park attempt; on shutdown the park is best effort
-   within 2 s.
+5. **Stream:** the scan asks for the main stream and gives back the tile's own choice at the
+   end (main when the tile had none); a stream change chosen during the scan is held until it
+   ends.
+6. **Parking:** a removed camera still gets a park attempt; on shutdown the app waits up to 2 s
+   for the park. A move or park the camera does not answer within 20 s counts as failed. A stop
+   while a frame is written keeps that frame, then parks.
 7. **Privacy:** a separate one-shot CPU detector masks people and vehicles before the frame is
    written (the model loads lazily, once per scan). The deadline is checked between frames. Mask
    edges are rounded outward. The manifest holds a hash of the camera id (SHA-256, first 8 bytes,
@@ -436,8 +438,12 @@ Deviations from the text above, and why:
     the dialog closes itself if the camera loses PTZ, steps to skip are typed as a list, and the
     banner sits at the top middle of the tile as a polite live region, shown even with the PTZ
     chrome hidden.
+11. **Takeover:** only commands that move the camera abort a scan: moves, stop, point and preset
+    goto on any camera, and saving or deleting a preset of the scanned camera. Renaming a preset
+    leaves it running. After a user takeover the scan's last pulse leaves out its stop, so it does
+    not cut into the user's move.
 
-Left for the viewer lane: the panorama viewer (section 8 apart from the dialog), click-to-point
+Left for later work: the panorama viewer (section 8 apart from the dialog), click-to-point
 (section 5) with its correction loop, `Ptz::absolute_move` / `position` and mode 3b, and MCP scan
 tools (none exist; any must stay read-only).
 

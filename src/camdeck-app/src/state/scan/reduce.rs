@@ -1,7 +1,7 @@
 //! The scan feature's reducer and its hooks into the other reducers.
 //!
 //! Scan moves never go through `Msg::Ptz`: the controller's actions become
-//! [`ScanEffect`]s here, and every manual PTZ command aborts the scan first.
+//! [`ScanEffect`]s here, and a manual move aborts the scan first.
 
 use std::time::Instant;
 
@@ -10,7 +10,7 @@ use camdeck_core::ids::DeviceId;
 
 use super::super::effect::Effect;
 use super::super::msg::Msg;
-use super::super::{AppState, unrouted};
+use super::super::{AppState, PtzCmd, unrouted};
 use super::feature::{ScanEffect, ScanEvent};
 use super::types::{AbortReason, ScanAction, ScanInput, ScanStep, StartError};
 
@@ -86,10 +86,24 @@ pub(crate) fn abort(state: &mut AppState, reason: AbortReason, now: Instant) -> 
     step(state, now, ScanInput::Abort(reason))
 }
 
-/// A manual PTZ command on camera `id` takes over: any running scan stops first. On the
-/// scanned camera itself the park is skipped, so the user's move wins.
-pub(in crate::state) fn on_manual_ptz(state: &mut AppState, id: &DeviceId) -> Vec<Effect> {
+/// A manual PTZ command `cmd` on camera `id`. A move, stop, aim or preset goto on any camera
+/// takes over: the running scan stops first, and on the scanned camera itself the park is
+/// skipped so the user's move wins. Saving or deleting a preset of the scanned camera stops
+/// its scan too, since the plan and the park rely on its presets; a rename never does.
+pub(in crate::state) fn on_manual_ptz(
+    state: &mut AppState,
+    id: &DeviceId,
+    cmd: &PtzCmd,
+) -> Vec<Effect> {
     let same_camera = state.scan.is_scanning(id);
+    let takes_over = match cmd {
+        PtzCmd::Move(_) | PtzCmd::Stop | PtzCmd::Point { .. } | PtzCmd::Goto(_) => true,
+        PtzCmd::SavePreset(_) | PtzCmd::DeletePreset(_) => same_camera,
+        PtzCmd::RenamePreset { .. } => false,
+    };
+    if !takes_over {
+        return Vec::new();
+    }
     abort(state, AbortReason::UserMove { same_camera }, Instant::now())
 }
 
@@ -246,9 +260,10 @@ fn own_move(state: &mut AppState, id: &DeviceId, preset: Option<camdeck_core::id
 }
 
 /// Frames are taken from the main stream; the tile goes back to its own choice at the end.
+/// A tile with no choice of its own plays the main stream already.
 fn use_main_stream(state: &mut AppState, device: Option<DeviceId>) -> Option<Effect> {
     let id = device?;
-    if state.chosen.get(&id) == Some(&StreamId::Main) {
+    if state.chosen.get(&id).is_none_or(|s| *s == StreamId::Main) {
         return None;
     }
     state.scan.restore_stream = Some(id.clone());
@@ -257,6 +272,6 @@ fn use_main_stream(state: &mut AppState, device: Option<DeviceId>) -> Option<Eff
 
 fn restore_stream(state: &mut AppState) -> Option<Effect> {
     let id = state.scan.restore_stream.take()?;
-    let stream = state.chosen.get(&id).cloned().unwrap_or(StreamId::Sub);
+    let stream = state.chosen.get(&id).cloned().unwrap_or(StreamId::Main);
     Some(Effect::SwitchStream(id, stream))
 }

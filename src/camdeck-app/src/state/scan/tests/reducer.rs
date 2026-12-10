@@ -9,7 +9,9 @@ use camdeck_core::traits::PtzVelocity;
 use time::macros::datetime;
 
 use super::super::reduce::reduce_at;
-use super::super::{AbortReason, ScanBudget, ScanEffect, ScanEvent, ScanInput, StartError};
+use super::super::{
+    AbortReason, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanPhase, StartError,
+};
 use super::sim::{device, preset_plan};
 use crate::state::tests::{schedule_at_07, scheduled_gotos, state_with};
 use crate::state::{AppState, Effect, Msg, PtzCmd, RecordEvent, update};
@@ -222,4 +224,46 @@ fn closing_the_app_parks_without_waiting() {
         "{fx:?}"
     );
     assert!(finished(&fx));
+}
+
+#[test]
+fn a_tile_with_no_choice_already_plays_main_and_is_left_alone() {
+    let mut st = state_with(&device());
+    update(&mut st, Msg::Scan(ScanEvent::Approve));
+    let fx = start(&mut st);
+    assert!(st.scan.is_scanning(&device()), "{fx:?}");
+    assert!(switches(&fx).is_empty(), "{fx:?}");
+    let fx = update(&mut st, Msg::Scan(ScanEvent::Shutdown));
+    assert!(
+        switches(&fx).is_empty(),
+        "never left on another stream: {fx:?}"
+    );
+}
+
+#[test]
+fn preset_edits_elsewhere_or_renames_leave_the_scan_running() {
+    let (mut st, _) = scanning();
+    let preset = camdeck_core::ids::PresetId::new("2");
+    let other = DeviceId::new("cam-b");
+    update(&mut st, Msg::Ptz(other.clone(), PtzCmd::SavePreset(None)));
+    update(
+        &mut st,
+        Msg::Ptz(other, PtzCmd::DeletePreset(preset.clone())),
+    );
+    let rename = PtzCmd::RenamePreset {
+        preset,
+        name: "Gate".into(),
+    };
+    update(&mut st, Msg::Ptz(device(), rename));
+    runner(&mut st, ScanInput::MoveDone, Instant::now());
+    let phase = st.scan.controller.status().map(|s| s.phase);
+    assert_eq!(phase, Some(ScanPhase::Capturing), "not winding down");
+}
+
+#[test]
+fn deleting_a_preset_of_the_scanned_camera_stops_its_scan() {
+    let (mut st, _) = scanning();
+    let preset = camdeck_core::ids::PresetId::new("2");
+    let fx = update(&mut st, Msg::Ptz(device(), PtzCmd::DeletePreset(preset)));
+    assert!(finished(&fx), "the user's edit wins like a move: {fx:?}");
 }

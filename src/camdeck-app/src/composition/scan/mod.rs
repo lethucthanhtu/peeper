@@ -20,8 +20,8 @@ use super::ptz_fallback::warn_failed;
 use super::runtime::{Notifier, Runtime};
 use crate::detect::privacy::{MaskDetector, ModelDetector, PrivacyError};
 use crate::state::scan::{
-    FrameMeta, PixelLayout, SaveFailure, ScanEffect, ScanEvent, ScanInput, ScanReport, ScanStep,
-    thumbnail,
+    FrameMeta, PixelLayout, SaveFailure, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanReport,
+    ScanStep, thumbnail,
 };
 use crate::state::{AppState, Msg};
 
@@ -58,7 +58,8 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
                 ScanStep::Pulse { .. } | ScanStep::Absolute(_) => rt.tiles.ptz_device(&device),
             };
             rt.handle.spawn(async move {
-                let input = match send_step(dev, &step).await {
+                let live = move || session::is_live(seq);
+                let input = match send_step(dev, &step, &live).await {
                     Ok(()) => ScanInput::MoveDone,
                     Err(e) => {
                         warn_failed("scan move failed", &e, "scan");
@@ -75,18 +76,25 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
             fire_and_forget,
         } => {
             let dev = rt.tiles.preset_device(&device);
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
             rt.handle.spawn(async move {
-                let input = match send_step(dev, &ScanStep::Preset(home)).await {
+                let input = match send_step(dev, &ScanStep::Preset(home), &|| true).await {
                     Ok(()) => ScanInput::ParkDone,
                     Err(e) => {
                         warn_failed("scan park failed", &e, "scan");
                         ScanInput::ParkFailed
                     }
                 };
-                if !fire_and_forget {
+                if fire_and_forget {
+                    let _ = done_tx.send(());
+                } else {
                     reply(&n, seq, input);
                 }
             });
+            if fire_and_forget {
+                // The app is closing: the park gets a short while before the runtime goes down.
+                let _ = done_rx.recv_timeout(ScanBudget::SHUTDOWN_PARK);
+            }
         }
         ScanEffect::Capture {
             seq,
@@ -194,14 +202,21 @@ fn finish(rt: &Runtime, seq: u64, report: ScanReport) {
     });
 }
 
-/// Sends `step` to the camera behind `dev`.
-async fn send_step(dev: Option<Arc<TileDevice>>, step: &ScanStep) -> Result<(), Error> {
-    let dev = dev.ok_or(Error::Offline { device: None })?;
-    let d = dev.get().await?;
-    let ptz = d.ptz().ok_or(Error::NotSupported {
-        capability: CapabilityKind::Ptz,
-    })?;
-    moves::run_step(ptz, step).await
+/// Sends `step` to the camera behind `dev`; a camera that does not answer in time fails it.
+async fn send_step(
+    dev: Option<Arc<TileDevice>>,
+    step: &ScanStep,
+    live: &(dyn Fn() -> bool + Send + Sync),
+) -> Result<(), Error> {
+    moves::bounded(async {
+        let dev = dev.ok_or(Error::Offline { device: None })?;
+        let d = dev.get().await?;
+        let ptz = d.ptz().ok_or(Error::NotSupported {
+            capability: CapabilityKind::Ptz,
+        })?;
+        moves::run_step(ptz, step, live).await
+    })
+    .await
 }
 
 /// Takes a frame decoded no earlier than `not_before`, keeps it for the save and answers

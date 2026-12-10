@@ -113,11 +113,12 @@ pub fn building(ui: &mut egui::Ui, build: &BuildState, msgs: &mut Vec<Msg>) {
 }
 
 /// The build failed. The text is always the same kind sentence; the raw error stays in the log.
-/// `offer_build` adds the Build map button (when there is no map to rebuild from the side panel).
+/// `offer_build` adds the Build map button and the sweep option under it (when there is no map
+/// to rebuild from the side panel), so a ticked sweep is never started without its consent text.
 pub fn failed(
     ui: &mut egui::Ui,
     offer_build: bool,
-    mem: &ViewState,
+    mem: &mut ViewState,
     state: &AppState,
     msgs: &mut Vec<Msg>,
 ) {
@@ -130,9 +131,13 @@ pub fn failed(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(i18n::t(Key::SmFailed)).color(p.text));
-            if offer_build && button(ui, ButtonKind::Primary, i18n::t(Key::SmBuild)).clicked() {
+            if !offer_build {
+                return;
+            }
+            if button(ui, ButtonKind::Primary, i18n::t(Key::SmBuild)).clicked() {
                 sweep::start(mem, state, msgs);
             }
+            sweep::option(ui, mem, state);
         });
 }
 
