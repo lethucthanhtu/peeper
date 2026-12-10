@@ -125,6 +125,10 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
                 None => Vec::new(),
             }
         }
+        SitemapMsg::Panned(id, pan) => {
+            super::facing::on_pan(state, &id, pan);
+            Vec::new()
+        }
     }
 }
 
@@ -230,6 +234,8 @@ fn solved(s: &mut SitemapState, site: SiteFile) -> Vec<Effect> {
     }
     let inputs = site.question_inputs();
     mark_known(s, &site);
+    // The new map's headings are where the cameras look now: take new pan anchors.
+    s.pans.clear();
     s.site = Some(site);
     forward(s, BuildMsg::Solved(inputs))
 }
@@ -297,8 +303,8 @@ pub fn observe(state: &mut AppState, effect: &Effect) {
     observe_at(state, effect, Instant::now());
 }
 
-/// A move of a PTZ camera (a velocity move, pointing at the picture, a preset recall or a
-/// scheduled preset) makes the stored pose of every view of that camera stale: the camera is
+/// A move of a PTZ camera (a velocity move, pointing at the picture, a preset recall, a
+/// scheduled preset, or a scan step or park) makes the stored pose of every view of that camera stale: the camera is
 /// "settling" until the map can match what it sees again. Stop, Save, Delete and Rename move
 /// nothing and change nothing. This only reads the effect; it never produces one.
 pub fn observe_at(state: &mut AppState, effect: &Effect, now: Instant) {
@@ -315,9 +321,14 @@ pub fn observe_at(state: &mut AppState, effect: &Effect, now: Instant) {
             device,
             MoveCause::ScheduledPreset(preset_slot(&preset_number.to_string())),
         ),
+        Effect::Scan(scan) => match super::facing::scan_move(scan) {
+            Some(moved) => moved,
+            None => return,
+        },
         _ => return,
     };
     let cam = key_of(state, id);
+    super::facing::moving(&mut state.sitemap, &cam);
     for (view, pose) in &mut state.sitemap.poses {
         if view.camera == cam {
             on_ptz(pose, cause, now);
