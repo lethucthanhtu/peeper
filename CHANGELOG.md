@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The **Map** now shows which way each camera is looking: a short arrow from each camera, with the compass point and degrees in its tooltip and for screen readers. A guessed direction is dashed and says "guessed". When a camera that can pan turns, the arrow follows without building the map again, and after a move Peeper cannot follow the camera shows a "?" and "moved, direction unknown". Peeper never moves a camera to find out.
+
 ## [0.5.45] - 2026-12-10
 
 ### Added
