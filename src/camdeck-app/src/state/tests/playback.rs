@@ -604,3 +604,29 @@ fn a_failed_clip_banner_does_not_stack() {
     }
     assert_eq!(st.banners.len(), 1, "{:?}", st.banners);
 }
+
+#[test]
+fn different_clip_failures_show_their_own_banners() {
+    let id = DeviceId::lan("a");
+    let mut st = state_with(&id);
+    open_playback_on(&mut st, &id);
+    for failure in [
+        crate::clip::ClipFailure::DiskFull,
+        crate::clip::ClipFailure::NoVideo,
+        crate::clip::ClipFailure::DiskFull,
+    ] {
+        update(&mut st, Msg::OpenClipExport);
+        update(&mut st, Msg::Clip(ClipMsg::SetDir(r"E:\Clips".into())));
+        let fx = update(&mut st, Msg::Clip(ClipMsg::Confirm));
+        let seq = fx
+            .iter()
+            .find_map(|e| match e {
+                Effect::ClipStart { seq, .. } => Some(*seq),
+                _ => None,
+            })
+            .expect("the export starts");
+        update(&mut st, Msg::Clip(ClipMsg::Done(seq, Err(failure))));
+    }
+    assert_eq!(st.banners.len(), 2, "{:?}", st.banners);
+    assert_ne!(st.banners[0], st.banners[1]);
+}
