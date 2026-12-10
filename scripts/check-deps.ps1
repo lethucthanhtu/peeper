@@ -100,6 +100,8 @@ foreach ($file in $uiFiles) {
 $lines = Get-Tree @('-p', 'camdeck-pano', '-e', 'normal', '--prefix', 'none')
 $heavy = $lines | Where-Object { $_ -match '^(image|camdeck-geo|camdeck-core|fastrand|zune-jpeg|png)[ -]' } | Sort-Object -Unique
 if ($heavy) { throw "camdeck-pano default features pull in: $($heavy -join ', ')" }
+# The camdeck-app check below only has something to find once the app depends on
+# camdeck-pano (still to come in the app lane); until then it passes trivially.
 $features = Get-Tree @('-p', 'camdeck-app', '-e', 'features')
 if ($features | Where-Object { $_ -match 'camdeck-pano feature "(stitch|synth)"' }) {
     throw 'camdeck-app enables a camdeck-pano feature (stitch or synth); use default-features = false'

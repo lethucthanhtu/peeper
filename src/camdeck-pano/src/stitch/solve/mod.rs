@@ -68,7 +68,9 @@ pub fn solve(
     let refined = ba::refine(start, focal, pairs);
     let mut rotations = refined.rotations;
     level::level(&mut rotations);
-    if refined.rms_px > MAX_RMS_FACTOR * f64::from(INLIER_PX)
+    if !refined.rms_px.is_finite()
+        || !refined.outlier_share.is_finite()
+        || refined.rms_px > MAX_RMS_FACTOR * f64::from(INLIER_PX)
         || refined.outlier_share > MAX_OUTLIER_SHARE
     {
         return Err(StitchError::Inconsistent {

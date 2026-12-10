@@ -17,7 +17,8 @@ const MAX_POINTS: usize = 80;
 const HUBER_PX: f64 = 2.0;
 const ROTATION_STEP: f64 = 1e-6;
 const FOCAL_STEP: f64 = 1e-3;
-/// The shared focal length may move this far (low, high) from its starting estimate; beyond that\n/// the fit is trading focal length for error, not finding it.
+/// The shared focal length may move this far (low, high) from its starting estimate; beyond that
+/// the fit is trading focal length for error, not finding it.
 const FOCAL_RANGE: (f64, f64) = (0.75, 1.33);
 
 /// The adjusted scene.

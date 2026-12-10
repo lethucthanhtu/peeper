@@ -146,3 +146,77 @@ fn bad_options_exit_with_an_error() {
     let mut child = spawn(&["--bogus", "1"]);
     assert_eq!(child.wait().expect("wait").code(), Some(2));
 }
+
+fn send_raw(child: &mut Child, bytes: &[u8]) {
+    let stdin = child.stdin.as_mut().expect("stdin");
+    stdin.write_all(bytes).expect("write");
+    stdin.flush().expect("flush");
+}
+
+fn failure_reasons(all: &[Reply]) -> Vec<Option<FailReason>> {
+    all.iter()
+        .map(|r| match &r.body {
+            ReplyBody::Result { reason, .. } => *reason,
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn an_oversized_line_gets_bad_request_and_the_helper_keeps_serving() {
+    let mut child = spawn(&[]);
+    let mut huge = vec![b'a'; 300_000];
+    huge.push(b'\n');
+    send_raw(&mut child, &huge);
+    send(&mut child, "not json");
+    send(&mut child, r#"{"v":1,"cmd":"quit"}"#);
+    let all = replies(&mut child);
+    assert!(child.wait().expect("wait").success());
+    assert_eq!(
+        failure_reasons(&all),
+        [Some(FailReason::BadRequest), Some(FailReason::BadRequest)]
+    );
+}
+
+#[test]
+fn a_non_utf8_line_gets_an_error_reply_instead_of_ending_the_helper() {
+    let mut child = spawn(&[]);
+    send_raw(&mut child, b"{\"v\":1,\"cmd\":\"\xff\xfe\"}\n");
+    send(&mut child, r#"{"v":1,"cmd":"quit"}"#);
+    let all = replies(&mut child);
+    assert!(child.wait().expect("wait").success());
+    assert_eq!(failure_reasons(&all), [Some(FailReason::BadRequest)]);
+}
+
+#[test]
+fn malformed_json_and_unknown_commands_are_bad_requests() {
+    let mut child = spawn(&[]);
+    send(&mut child, r#"{"v":1,"cmd":"stitch""#);
+    send(&mut child, r#"{"v":1,"cmd":"format_disk"}"#);
+    send(&mut child, r#"{"v":1,"cmd":"quit"}"#);
+    let all = replies(&mut child);
+    assert!(child.wait().expect("wait").success());
+    assert_eq!(
+        failure_reasons(&all),
+        [Some(FailReason::BadRequest), Some(FailReason::BadRequest)]
+    );
+}
+
+#[test]
+fn locate_refuses_a_frame_path_that_leaves_the_scan_folder() {
+    let dir = scan_folder();
+    let outside = tempfile::tempdir().expect("outside");
+    std::fs::write(outside.path().join("x.jpg"), b"x").expect("file");
+    let mut child = spawn(&[]);
+    let path = dir.path().to_string_lossy().replace('\\', "/");
+    for frame in ["../x.jpg", "/etc/passwd", "C:/Windows/win.ini"] {
+        send(
+            &mut child,
+            &format!(r#"{{"v":1,"cmd":"locate","scan":"{path}","frame":"{frame}"}}"#),
+        );
+    }
+    send(&mut child, r#"{"v":1,"cmd":"quit"}"#);
+    let all = replies(&mut child);
+    assert!(child.wait().expect("wait").success());
+    assert_eq!(failure_reasons(&all), [Some(FailReason::BadScan); 3]);
+}

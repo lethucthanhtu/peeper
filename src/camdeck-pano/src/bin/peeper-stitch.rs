@@ -5,12 +5,10 @@
 //! stops a job after a time limit and exits when it has been idle for a while. Options for the
 //! limits exist for tests: `--job-timeout-ms N` and `--idle-ms N`.
 
-use std::io::BufRead;
 use std::process::ExitCode;
-use std::sync::mpsc;
 use std::time::Duration;
 
-use camdeck_pano::stitch::service::{ServeConfig, serve};
+use camdeck_pano::stitch::service::{ServeConfig, input_queue, read_lines, serve};
 
 fn main() -> ExitCode {
     let cfg = match config_from_args(std::env::args().skip(1)) {
@@ -20,15 +18,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = input_queue();
     // The reader thread ends with the process: a blocked stdin read cannot be interrupted, and
     // the helper exits as soon as `serve` returns.
     std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
+        read_lines(std::io::stdin().lock(), &tx);
     });
     match serve(&rx, &mut std::io::stdout().lock(), &cfg) {
         Ok(_) => ExitCode::SUCCESS,

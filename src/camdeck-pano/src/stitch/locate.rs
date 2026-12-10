@@ -4,12 +4,14 @@ use std::path::Path;
 
 use super::StitchError;
 use super::budget::{Budget, Progress};
+use super::job::MAX_FRAMES;
 use super::pairs::register_pair;
 use super::register::extract_features;
 use super::scan_io::ScanDir;
 use super::solve::relative_rotation;
 use crate::geom::Pose;
 use crate::geom::mat3;
+use crate::manifest::StitchStatus;
 
 /// Where a picture looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,6 +36,20 @@ pub fn locate_frame(
         .stitch
         .as_ref()
         .ok_or_else(|| StitchError::BadScan("the scan has not been stitched".into()))?;
+    if stitch.status != StitchStatus::Ok {
+        return Err(StitchError::BadScan("the scan did not stitch".into()));
+    }
+    if !(stitch.focal_px.is_finite() && stitch.focal_px > 0.0) {
+        return Err(StitchError::BadScan(
+            "the scan has no usable focal length".into(),
+        ));
+    }
+    if stitch.poses.len() > MAX_FRAMES {
+        return Err(StitchError::TooManyFrames {
+            found: stitch.poses.len(),
+            max: MAX_FRAMES,
+        });
+    }
     let mut images = vec![scan.read_image(frame_file)?];
     let mut anchors = Vec::new();
     for pose in &stitch.poses {
@@ -89,3 +105,6 @@ pub fn locate_frame(
         inliers: inliers as u32,
     })
 }
+
+#[cfg(test)]
+mod tests;
