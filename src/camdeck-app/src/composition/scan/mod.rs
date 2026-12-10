@@ -102,6 +102,8 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
             });
             if fire_and_forget {
                 // The app is closing: the park gets a short while before the runtime goes down.
+                // This blocks the UI thread, so it runs only on the exit path: the reducer asks
+                // for a fire-and-forget park only when it handles `ScanEvent::Shutdown`.
                 let _ = done_rx.recv_timeout(ScanBudget::SHUTDOWN_PARK);
             }
         }
