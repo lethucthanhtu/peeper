@@ -88,3 +88,17 @@ Full real-time autonomous Next-Best-View 3DGS with consumer PTZ cameras is a **r
 | **P3: Active Coverage & NBV Loop** | Voxel occupancy/view-count grid, coverage hole visualization, visual-odometry PTZ calibration (or ONVIF `GetStatus`/`AbsoluteMove` where supported), and human-confirmed -> autonomous gap-filling moves. | 10–15 days |
 
 **Total effort:** ~2–3 days for P0 go/no-go spike; ~13–19 days for realistic v1 (P0–P2); +10–15 days for full active NBV loop (P3).
+
+## 11. Follow-up: phase-1 site map (2026-12-10)
+
+The owner requested plans for the 3D feature. [ADR-0073](../adr/0073-3d-site-map.md) narrows
+phase 1 to an honest 2.5D view over the existing metric site map: camera heights and tilt,
+optional owner-supplied extrusions, and uncertain blind volumes. Dense meshes and Gaussian splats
+remain later offline research, not a product promise. The associated [design](../superpowers/specs/2026-12-10-3d-site-map-design.md)
+and [implementation plan](../superpowers/plans/2026-12-10-3d-site-map.md) define the gates.
+
+The current O1 audit found no eligible depth model. DAv2 Metric-Outdoor Small and MoGe-2 ViT-S
+are excluded because of non-commercial or academic-use-only training data; no model has been
+downloaded or run. See [map depth model research](map-depth-model.md). A model/helper phase stays
+blocked until the complete code, weights and training-data licence chain passes and a separate
+CPU/memory spike meets its gates. Nothing in this note authorizes camera access or movement.
