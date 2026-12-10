@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A camera's heading that you give on the Map (by answering the heading question, or in the edit panel and then **Build again**) now also moves the camera to where it really is, not only turns it. Before, a camera that walkers reach through ground no camera sees, such as one on a wall or in a corner around a bend, turned the right way but stayed many metres off. In tests it now lands about 2 to 3 m from its real place instead of about 15 m.
+
 ## [0.5.45] - 2026-12-10
 
 ### Added

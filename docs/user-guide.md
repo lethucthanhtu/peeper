@@ -1473,6 +1473,11 @@ people have walked between cameras.
   a value that is already Good or that you set.
 - **Edit the map:** Drag a camera to move it, or select it and use the arrow keys. In the edit
   panel you can set its **Height**, its **Heading** and a **Known distance** to another camera.
+  When you answer the heading question, or set the heading and click **Build again**, Peeper
+  also moves the camera if it placed it only from people walking out of one camera and into it
+  later. This matters most for a camera on a wall or in a corner around a
+  bend: once you give the right heading, Peeper puts it near the right spot, usually within a few
+  metres.
   Type a name in the blind spots list to name a blind spot. The name stays with that spot after a
   rebuild.
 - **Moved cameras:** When a PTZ camera moves, its place on the map no longer applies. The camera

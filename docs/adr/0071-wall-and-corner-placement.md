@@ -51,4 +51,93 @@ The key finding: **an exact owner heading leaves the local position error unchan
 turning the entry point about the wrong heading. The error is about `2 r sin(Δyaw / 2)` for an
 entry point `r` metres from the camera, so a 34° guess at 25 m costs about 15 m.
 
-<!-- Decision and results follow below. -->
+## Decision
+
+1. **Turn a camera about the unseen bend, not about itself.** An offset link now carries a
+   pivot: the point its yaw turns about when the owner sets the heading (`PairEvidence::Offset`
+   `pivot`, `Link::pivot`). `heading::pinned` rotates the link's translation about that pivot, so
+   the camera swings to where the walk really reached it. The pivot is the likely bend of the
+   unseen walk:
+   - a hand-off link (transit) pivots halfway back along the unseen walk from where the walker
+     entered the second camera's view;
+   - a motion hypothesis in the sitemap (`Hypothesis::bend`) pivots the same way, and a pair's
+     agreed offset pivots at the mean of its kept bends;
+   - a shared-ground link pivots at the camera itself (`[0, 0]`): its translation is measured,
+     not guessed, so the heading must not move it.
+   Fusion takes the weighted mean of the pivots, like the translation.
+2. **No "Mounted on" hint.** The one-tap hint (pole, wall, inside corner, outside corner) was
+   built as a measurement in map_eval and gave nothing; see below. It is not in the solve, the
+   site file or the UI.
+3. **No image cue and no snap to a wall.** The map has no wall lines to snap to: the grid holds
+   only what cameras see, and nothing in a still picture says which way a wall runs without a
+   depth or segmentation model, which ADR-0067's research note already ruled out.
+
+## Results (map_eval, synthetic, 5 seeds, mean)
+
+### Mounted cameras, owner sets the guessed headings (exact)
+
+| Mounting | Position (m) before → after | Local position (m) before → after | Wrong side before → after | Cone through wall before → after |
+|---|---|---|---|---|
+| flat on a wall | 16.67 → 3.33 | 15.63 → 2.41 | 0.0 → 0.4 | 0 % → 0 % |
+| along a wall | 28.86 → 16.99 | 14.82 → 2.64 | 0.6 → 0.4 | 50.5 % → 18.1 % |
+| inside corner | 16.67 → 3.33 | 15.63 → 2.41 | 1.0 → 0.4 | 26.2 % → 0.2 % |
+| outside corner | 16.67 → 3.33 | 15.63 → 2.41 | 0.0 → 0.4 | 0 % → 0 % |
+| pole behind a fence | 16.67 → 3.33 | 15.63 → 2.41 | 0.0 → 0.0 | 3.4 % → 3.9 % |
+
+Every camera of the mounted yards: 4.80 m → 1.86 m. Yaw stays exact (0°) once the owner answers.
+Without the owner's answer nothing changes: the pivot only acts when a heading is pinned.
+
+The "wrong side" count is over every placed camera, not only the mounted one: 0.4 means two of
+the five seeds put one camera across a wall, and on the flat-wall and outside-corner yards that
+camera was on the right side before only because it was 15 m off.
+
+### Main report (`map_eval --synthetic 1 --seeds 5`), owner sets the guessed headings
+
+| Group | Exact heading (m) before → after | Noisy heading (m) before → after |
+|---|---|---|
+| true hand-offs | 2.63 → 2.54 | 2.87 → 2.75 |
+| appearance off | 100.93 → 14.17 | 101.07 → 15.69 |
+| appearance on | 2.22 → 2.38 | 2.89 → 2.89 |
+
+With appearance off, the right blind spot is now first in 6.7 % of runs (exact) and 16.7 % (noisy),
+up from 0 %. Appearance on with an exact heading lost 0.16 m: a fused camera's shared-ground link
+pivots at the camera while its hand-off link pivots at the bend, so the mean pivot is a little
+off for both. Two other choices were measured and were worse for appearance on: centring the
+shared-ground link on the ground both cameras see gave 3.65 m, and pivoting the motion links at
+the camera while hand-off links pivot at the bend gave 11.06 m. So this mix was kept.
+
+### Targets
+
+- **Within 1.5 m:** not met. The camera seen from the camera before it is now 2.4 m off (best
+  seed 1.2 m, worst 4.9 m), down from 15.6 m. What is left is the bend itself: the solve does not
+  know where in the gap the walker turned, and halfway is a guess.
+- **Within 10° yaw:** met once the owner answers the heading question (0°). Without the answer it
+  stays at 34° (43° for the whole chain), as before.
+- **Zero wrong-side:** not met: 0.4 cameras per yard (two of five seeds put one camera across
+  a wall).
+- **No regression:** met but for appearance on with an exact heading, 2.22 m → 2.38 m.
+
+### What the "Mounted on" hint would gain
+
+The hint was measured two ways before it was dropped:
+
+- **Clamp the heading to the open side.** In every seed and mounting the camera before the
+  mounted one already lay inside the open sector of the guessed heading (0 % of runs would
+  turn). A hand-off along a walk always puts the previous camera ahead of the next one, so the
+  clamp never fires.
+- **Cut the drawn cone at the hint's wall stubs.** The cone changed in 0 % of samples, because
+  the stubs lie behind the camera and the cone points away from them.
+
+Both would need the camera's real position and heading first, which only the heading answer
+gives. Asking a second question for no measured gain broke ADR-0068's one-question rule, so the
+hint was not built.
+
+## Consequences
+
+- An owner's heading answer now moves a camera to the right place, not only turns it. For a
+  camera on a wall or in a corner that the walkers reach through a blind gap, this is the
+  difference between 15 m and 2.4 m off.
+- Every offset link must state a pivot. New cues that measure a pose directly use `[0, 0]`; cues
+  that guess a walk through unseen ground use the guessed bend.
+- `map_eval --mount` stays, so a later cue that sees walls (a depth model, an owner-drawn wall)
+  can be measured against the same yards.
