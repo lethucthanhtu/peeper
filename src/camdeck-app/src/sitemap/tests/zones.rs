@@ -86,12 +86,57 @@ fn cameras_already_in_an_area_are_never_suggested() {
     assert!(suggestions(&st, &site, near).is_empty());
 }
 
+fn rename(st: &mut AppState, n: u8, name: &str) {
+    let cam = st.cameras.iter_mut().find(|c| c.id == dev(n));
+    cam.expect("camera in the state").name = name.to_owned();
+}
+
 #[test]
-fn a_suggestion_whose_name_is_taken_is_skipped() {
+fn a_suggestion_whose_name_is_taken_gets_a_number() {
     let mut st = state_with(3);
     let site = site_at(&mut st, &[[0.0, 0.0], [1.0, 0.0], [90.0, 90.0]]);
     make_area(&mut st, "Near Camera 0", &[2]);
-    assert!(suggestions(&st, &site, near).is_empty());
+    let found = suggestions(&st, &site, near);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name, "Near Camera 0 2");
+}
+
+#[test]
+fn two_groups_led_by_the_same_name_are_both_suggested() {
+    let mut st = state_with(4);
+    let far = NEAR * 10.0;
+    let site = site_at(
+        &mut st,
+        &[[0.0, 0.0], [1.0, 0.0], [far, far], [far + 1.0, far]],
+    );
+    rename(&mut st, 0, "Gate");
+    rename(&mut st, 2, "Gate");
+    let names: Vec<String> = suggestions(&st, &site, near)
+        .into_iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(
+        names,
+        vec!["Near Gate".to_owned(), "Near Gate 2".to_owned()]
+    );
+}
+
+#[test]
+fn a_camera_without_a_name_never_gives_an_empty_suggestion_name() {
+    let mut st = state_with(4);
+    let far = NEAR * 10.0;
+    let site = site_at(
+        &mut st,
+        &[[0.0, 0.0], [1.0, 0.0], [far, far], [far + 1.0, far]],
+    );
+    rename(&mut st, 0, "");
+    rename(&mut st, 2, "  ");
+    let found = suggestions(&st, &site, near);
+    assert_eq!(found.len(), 2, "both groups are suggested");
+    for s in &found {
+        assert!(s.name.trim() != "Near", "{:?}", s.name);
+    }
+    assert_ne!(found[0].name, found[1].name);
 }
 
 #[test]

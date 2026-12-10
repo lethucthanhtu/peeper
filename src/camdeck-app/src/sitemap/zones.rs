@@ -125,9 +125,10 @@ pub fn zones(state: &AppState, site: &SiteFile) -> (Vec<Zone>, Vec<String>) {
 }
 
 /// Groups of unassigned placed cameras that sit within [`NEAR`] of each other (single linkage).
-/// Each group of two or more becomes a suggestion named by `name_for(first camera's name)`;
-/// a name already used by an area or an earlier suggestion is skipped so accepting never
-/// collides. Unlinked cameras are left out: their placeholder row says nothing about distance.
+/// Each group of two or more becomes a suggestion named by `name_for` of its first camera with
+/// a name; a name already used by an area or an earlier suggestion gets a number ("Near Gate 2")
+/// so accepting never collides. Unlinked cameras are left out: their placeholder row says
+/// nothing about distance.
 pub fn suggestions(
     state: &AppState,
     site: &SiteFile,
@@ -159,17 +160,19 @@ pub fn suggestions(
             .filter(|&k| group[k] == root)
             .map(|k| cams[k].0.clone())
             .collect();
-        let Some(first) = members.first() else {
-            continue;
-        };
         if members.len() < 2 {
             continue;
         }
-        let name = name_for(&state.display_name(first));
-        if state.area_name_taken(&name, None) || out.iter().any(|s: &AreaSuggestion| s.name == name)
-        {
+        let Some(lead) = members
+            .iter()
+            .map(|id| state.display_name(id))
+            .find(|n| !n.trim().is_empty())
+        else {
             continue;
-        }
+        };
+        let name = free_name(&name_for(lead.trim()), |n| {
+            state.area_name_taken(n, None) || out.iter().any(|s: &AreaSuggestion| s.name == n)
+        });
         out.push(AreaSuggestion {
             name,
             cameras: members,
@@ -177,4 +180,15 @@ pub fn suggestions(
         });
     }
     out
+}
+
+/// `base`, or `base 2`, `base 3`, ... : the first that is not `taken`.
+fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{base} {n}"))
+        .find(|n| !taken(n))
+        .unwrap_or_else(|| base.to_owned())
 }
