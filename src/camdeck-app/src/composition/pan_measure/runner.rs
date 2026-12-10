@@ -4,9 +4,12 @@
 //! only ask it to come back: the task itself stops the camera and returns it, and nothing cuts
 //! that short except a takeover or the app closing. Those two end the task, then send a stop of
 //! their own (and, when closing, the home preset) that the caller waits for, so the next command
-//! for the camera goes out after the stop.
+//! for the camera goes out after the stop. That stop has a budget: when it runs over, it is
+//! dropped (so it cannot land after the next owner's command) and a bare stop is sent on a fresh
+//! connection in its place, itself bounded.
 
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use camdeck_core::caps::CapabilityKind;
 use camdeck_core::error::Error;
@@ -17,9 +20,31 @@ use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::super::PTZ_TIMEOUT;
 use super::super::ptz_fallback::warn_failed;
 use crate::pan_measure::{Failure, Frames, Phase, Request, measure};
 use crate::state::pan_measure::Ending;
+use crate::state::scan::ScanBudget;
+
+/// Longest a takeover's stop may take before the bare stop goes out in its place.
+const TAKE_OVER_BUDGET: Duration = Duration::from_secs(1);
+
+/// Longest the bare stop sent after an overrun may take.
+const FALLBACK_STOP: Duration = PTZ_TIMEOUT;
+
+/// How long the stop of `ending` may take before the bare stop goes out in its place.
+fn budget(ending: Ending) -> Duration {
+    match ending {
+        Ending::Quit => ScanBudget::SHUTDOWN_PARK,
+        _ => TAKE_OVER_BUDGET,
+    }
+}
+
+/// Longest the caller waits for the stop [`Runner::cancel`] gives back for `ending`: its budget
+/// plus the bare stop after an overrun.
+pub(super) fn longest_wait(ending: Ending) -> Duration {
+    budget(ending) + FALLBACK_STOP
+}
 
 /// A camera on its way to being connected.
 pub(super) type Connecting = BoxFuture<'static, Result<Arc<dyn Device>, Error>>;
@@ -92,7 +117,8 @@ impl Runner {
 
     /// Cuts measurement `seq` short the way `ending` says. Returns the stop the caller waits for
     /// before anything else moves the camera, when the ending needs one; `connect` reaches a
-    /// camera for it. A quit ends every task still holding a camera, whatever `seq`.
+    /// camera for it. The stop ends within [`longest_wait`]. A quit ends every task still holding
+    /// a camera, whatever `seq`.
     pub(super) fn cancel(
         &self,
         seq: u64,
@@ -113,7 +139,8 @@ impl Runner {
                 let s = sessions.remove(at);
                 drop(sessions);
                 s.task.abort();
-                Some(Box::pin(park(connect(&s.device), None)))
+                let park = park(connect(&s.device), None);
+                Some(Box::pin(within(park, budget(ending), connect(&s.device))))
             }
             Ending::Quit => {
                 let ended: Vec<Session> = sessions.drain(..).collect();
@@ -125,13 +152,12 @@ impl Runner {
                     .into_iter()
                     .map(|s| {
                         s.task.abort();
-                        park(connect(&s.device), s.home)
+                        let park = park(connect(&s.device), s.home);
+                        within(park, budget(ending), connect(&s.device))
                     })
                     .collect();
                 Some(Box::pin(async move {
-                    for p in parks {
-                        p.await;
-                    }
+                    futures::future::join_all(parks).await;
                 }))
             }
         }
@@ -168,6 +194,26 @@ async fn park(connect: Connecting, home: Option<PresetId>) {
     };
     if let Err(e) = work.await {
         warn_failed("measurement stop failed", &e, "pan-measure");
+    }
+}
+
+/// Runs `stop` for `budget` at most. When it runs over, it is dropped, so its stop cannot reach
+/// the camera after the next owner's command, and a bare stop goes out on `fallback` instead,
+/// for [`FALLBACK_STOP`] at most. Both overruns are logged.
+async fn within(stop: impl Future<Output = ()>, budget: Duration, fallback: Connecting) {
+    if tokio::time::timeout(budget, stop).await.is_ok() {
+        return;
+    }
+    warn_failed(
+        "measurement stop ran over, stopping directly",
+        &Error::Timeout,
+        "pan-measure",
+    );
+    if tokio::time::timeout(FALLBACK_STOP, park(fallback, None))
+        .await
+        .is_err()
+    {
+        warn_failed("measurement stop failed", &Error::Timeout, "pan-measure");
     }
 }
 

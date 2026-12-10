@@ -2,8 +2,9 @@
 //!
 //! [`runner`] decides how each ending treats the camera; this module wires it to the tiles and
 //! the state. When an ending needs a stop before anything else moves the camera (a takeover, the
-//! app closing), the UI thread waits a short, bounded time for it, so the new owner's command is
-//! sent only after the stop.
+//! app closing), the UI thread waits for it, so the new owner's command is sent only after the
+//! stop. The runner bounds that stop (with a bare stop in its place when it runs over), so the
+//! wait is short.
 
 mod runner;
 #[cfg(test)]
@@ -23,14 +24,11 @@ use super::TileDevice;
 use super::runtime::{Notifier, Runtime};
 use crate::pan_measure::{Frames, Phase, Request};
 use crate::state::pan_measure::{Ending, MeasureEffect, MeasureMsg};
-use crate::state::scan::{PixelLayout, ScanBudget, thumbnail};
+use crate::state::scan::{PixelLayout, thumbnail};
 use crate::state::{AppState, Msg};
 
 /// Longest wait for the camera's connection before the measurement gives up.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Longest the UI waits for the stop before someone else's command goes to the camera.
-const TAKE_OVER_WAIT: Duration = Duration::from_secs(1);
 
 fn runner() -> &'static Runner {
     static RUNNER: OnceLock<Runner> = OnceLock::new();
@@ -70,27 +68,18 @@ fn cancel(rt: &Runtime, seq: u64, ending: Ending) {
     let Some(stop) = runner().cancel(seq, ending, &reach) else {
         return;
     };
-    let budget = match ending {
-        Ending::Quit => ScanBudget::SHUTDOWN_PARK,
-        _ => TAKE_OVER_WAIT,
-    };
-    wait(rt, stop, budget);
+    wait(rt, stop, runner::longest_wait(ending));
 }
 
-/// Runs `work` and blocks the UI thread until it ends, `budget` at most.
-fn wait(rt: &Runtime, work: BoxFuture<'static, ()>, budget: Duration) {
+/// Runs `work` and blocks the UI thread until it ends, `longest` at most. The runner already
+/// bounds `work` to `longest`; this is only a guard for the UI thread.
+fn wait(rt: &Runtime, work: BoxFuture<'static, ()>, longest: Duration) {
     let (tx, rx) = std::sync::mpsc::channel();
     rt.handle.spawn(async move {
-        if tokio::time::timeout(budget, work).await.is_err() {
-            super::ptz_fallback::warn_failed(
-                "measurement stop failed",
-                &Error::Timeout,
-                "pan-measure",
-            );
-        }
+        work.await;
         let _ = tx.send(());
     });
-    let _ = rx.recv_timeout(budget);
+    let _ = rx.recv_timeout(longest);
 }
 
 /// The device behind `dev`; a camera that does not answer in time fails it.

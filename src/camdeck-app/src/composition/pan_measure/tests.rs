@@ -1,6 +1,7 @@
 //! How each ending treats the camera, against a fake PTZ camera on tokio's paused clock: which
 //! commands go out after the cut, in what order, and where the camera ends up.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use camdeck_sitemap::model::PanRange;
 use tokio::runtime::Handle;
 use tokio::time::{Instant, sleep};
 
-use super::runner::{Connecting, Job, Runner};
+use super::runner::{Connecting, Job, Runner, longest_wait};
 use crate::pan_measure::{Failure, Request};
 use crate::state::pan_measure::Ending;
 
@@ -239,7 +240,47 @@ async fn a_takeover_stops_the_camera_before_the_new_owner_moves_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_removed_camera_is_stopped_and_brought_back_even_if_cancelled_again() {
+async fn a_takeover_whose_stop_runs_over_sends_a_bare_stop_before_the_new_owner_moves() {
+    let runner = Runner::default();
+    let cam = Cam::new(None);
+    let out = start(&runner, &cam, Some("home"), Duration::ZERO);
+    sleep(Duration::from_secs(3)).await;
+    let before = cam.log().len();
+
+    // The takeover's own stop hangs on a camera that never answers; the bare stop after it
+    // reaches the camera at once.
+    let calls = AtomicUsize::new(0);
+    let connect = |_: &DeviceId| {
+        let hangs = calls.fetch_add(1, Ordering::SeqCst) == 0;
+        reach(
+            &cam,
+            if hangs {
+                Duration::from_secs(60)
+            } else {
+                Duration::ZERO
+            },
+        )
+    };
+    let began = Instant::now();
+    let stop = runner.cancel(1, Ending::TakeOver, &connect).unwrap();
+    stop.await;
+    assert!(began.elapsed() <= longest_wait(Ending::TakeOver));
+    // The new owner's command, sent only once the stop above is done.
+    cam.continuous_move(
+        PtzVelocity::clamped(OWNER, 0.0, 0.0),
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+    sleep(Duration::from_secs(90)).await;
+
+    // No late stop from the hung one after the new owner's move.
+    assert_eq!(cam.log()[before..], [Cmd::Stop, Cmd::Move(OWNER)]);
+    assert!(out.lock().unwrap().is_none(), "a takeover answers nothing");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_removed_camera_is_stopped_and_brought_back_after_it_left_the_device_list() {
     let runner = Runner::default();
     let cam = Cam::new(None);
     let out = start(&runner, &cam, None, Duration::ZERO);
@@ -247,9 +288,12 @@ async fn a_removed_camera_is_stopped_and_brought_back_even_if_cancelled_again() 
     assert!(cam.deg() < -30.0, "turned left, at {}", cam.deg());
     let before = cam.log().len();
 
-    cut(&runner, &cam, Ending::Removed).await;
+    // The camera has left the tiles and devices: nothing can reach it by its id any more.
+    let gone =
+        |_: &DeviceId| -> Connecting { Box::pin(async { Err(Error::Offline { device: None }) }) };
+    assert!(runner.cancel(1, Ending::Removed, &gone).is_none());
     // A second cut does not abort the way back.
-    cut(&runner, &cam, Ending::Return).await;
+    assert!(runner.cancel(1, Ending::Return, &gone).is_none());
 
     assert_eq!(result(&out).await, Err(Failure::Cancelled));
     let after = &cam.log()[before..];

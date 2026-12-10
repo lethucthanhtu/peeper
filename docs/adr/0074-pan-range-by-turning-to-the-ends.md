@@ -40,6 +40,11 @@ real range is to turn the camera and watch where it stops.
    - **Quitting Peeper** stops the camera and recalls the home preset, within two seconds. Without
      a home preset it only stops the camera, where it is. The way back to the start pan can take
      up to a minute, and quitting must not hang that long.
+   - **A stop that runs over.** When the stop of a takeover (one second) or of quitting (two
+     seconds) has not finished in time, for example because the camera is slow to answer, Peeper
+     drops it and sends a bare stop on a fresh connection instead, for at most one more second,
+     and logs both. The dropped stop can then no longer reach the camera after the new owner's
+     command and stop that. Only after this does the new command go out, or the app close.
 6. **Kept in the site file.** The result is a `PanRange` per camera on the map: the two ends in
    the generic space (when known), the degrees between them, the degrees left of centre, a
    full-turn flag and where it came from. Facing uses it in place of 180 degrees per unit. Older
