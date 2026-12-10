@@ -24,7 +24,8 @@ struct Sweep {
 }
 
 /// Turns the camera to both ends and back, and returns what was learned. `progress` hears each
-/// phase. Whatever happens, the camera gets a stop and is brought back home before this returns.
+/// phase. Once a move went out, whatever happens, the camera gets a stop and is brought back home
+/// before this returns; a cancel before the first move sends nothing at all.
 pub async fn measure(
     ptz: &dyn Ptz,
     frames: &dyn Frames,
@@ -44,6 +45,10 @@ pub async fn measure(
     }
     let mut offset = Offset::default();
     let result = sweeps(ptz, frames, req, cancel, progress, start, &mut offset).await;
+    if !offset.sent() {
+        // Cancelled before the first move: the camera never moved, so it is left alone.
+        return result;
+    }
     progress(Phase::Returning);
     go_home(ptz, req.home.as_ref(), start, &offset).await;
     result
@@ -111,9 +116,13 @@ async fn sweep(
         at_end.position(pan);
     }
     loop {
+        if cancel.is_cancelled() {
+            return Err(Failure::Cancelled);
+        }
         if began.elapsed() > DIRECTION_TIMEOUT {
             return Err(Failure::Timeout);
         }
+        offset.sending();
         ptz.continuous_move(PtzVelocity::clamped(dir * SPEED, 0.0, 0.0), KEEP_ALIVE)
             .await
             .map_err(|e| Failure::Camera(e.to_string()))?;

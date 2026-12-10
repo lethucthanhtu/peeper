@@ -16,6 +16,7 @@ const CREEP: f32 = 0.05;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Offset {
     secs: f32,
+    sent: bool,
 }
 
 impl Offset {
@@ -27,6 +28,16 @@ impl Offset {
     /// Seconds turned, signed.
     pub fn secs(&self) -> f32 {
         self.secs
+    }
+
+    /// A move is about to go to the camera; from now on it must be stopped and brought back.
+    pub fn sending(&mut self) {
+        self.sent = true;
+    }
+
+    /// Whether any move went to the camera.
+    pub fn sent(&self) -> bool {
+        self.sent
     }
 }
 
@@ -82,13 +93,18 @@ async fn back_for_time(ptz: &dyn Ptz, offset: &Offset) {
     let total = Duration::from_secs_f32(secs.abs()).min(RETURN_TIMEOUT);
     let v = PtzVelocity::clamped(-secs.signum() * SPEED, 0.0, 0.0);
     let began = Instant::now();
-    while began.elapsed() < total {
-        let left = total - began.elapsed();
+    while let Some(left) = time_left(total, began.elapsed()) {
         if ptz.continuous_move(v, KEEP_ALIVE).await.is_err() {
             return;
         }
         tokio::time::sleep(left.min(TICK)).await;
     }
+}
+
+/// What is left of `total` after `elapsed`, or `None` when it is used up. The clock is read once
+/// by the caller, so a read between the check and the subtraction cannot underflow.
+fn time_left(total: Duration, elapsed: Duration) -> Option<Duration> {
+    Some(total.saturating_sub(elapsed)).filter(|left| !left.is_zero())
 }
 
 /// A pan difference the short way round the ±1 seam.
@@ -99,5 +115,22 @@ fn short_way(diff: f32) -> f32 {
         diff + 2.0
     } else {
         diff
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_left_never_underflows() {
+        let total = Duration::from_secs(2);
+        assert_eq!(
+            time_left(total, Duration::from_millis(500)),
+            Some(Duration::from_millis(1500))
+        );
+        assert_eq!(time_left(total, total), None);
+        // Past the end: nothing left, no panic.
+        assert_eq!(time_left(total, Duration::from_secs(3)), None);
     }
 }

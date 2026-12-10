@@ -355,3 +355,15 @@ async fn a_camera_that_refuses_to_move_is_still_sent_a_stop() {
     ));
     assert!(fake.log().contains(&Cmd::Stop));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_before_the_first_move_sends_nothing() {
+    let fake = Fake::closed();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    assert_eq!(
+        measure(&fake, &fake, &request(), &cancel, &|_| {}).await,
+        Err(Failure::Cancelled)
+    );
+    assert!(fake.log().is_empty(), "{:?}", fake.log());
+}
