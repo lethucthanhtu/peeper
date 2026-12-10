@@ -35,6 +35,7 @@ pub mod mcp_http;
 #[allow(unsafe_code)]
 pub mod names;
 pub mod notify_toast;
+pub mod pan_measure;
 pub mod paths;
 pub mod perf;
 pub mod picture_cache;
