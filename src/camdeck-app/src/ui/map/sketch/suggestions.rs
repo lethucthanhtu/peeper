@@ -59,24 +59,11 @@ pub(super) fn show_suggestions_strip(
                             true,
                         );
                         set_a11y(ui, &ignore, Role::Button, &ignore_a11y, None);
-                        if mem.focus_target.as_ref()
-                            == Some(&MapFocus::SuggestionIgnore(s.name.clone()))
-                        {
-                            mem.focus_target = None;
-                            ignore.request_focus();
-                        }
+                        mem.focus_if(&MapFocus::SuggestionIgnore(s.name.clone()), &ignore);
                         if ignore.clicked() {
                             mem.dismissed_suggestions.insert(s.name.to_lowercase());
-                            let next = suggestions
-                                .get(idx + 1)
-                                .or_else(|| idx.checked_sub(1).and_then(|p| suggestions.get(p)));
-                            mem.schedule_focus(
-                                ui.ctx(),
-                                match next {
-                                    Some(other) => MapFocus::SuggestionIgnore(other.name.clone()),
-                                    None => MapFocus::NewAreaButton,
-                                },
-                            );
+                            let next = after(suggestions, idx, MapFocus::SuggestionIgnore);
+                            mem.schedule_focus(ui.ctx(), next);
                         }
                         let accept = theme::add_button(
                             ui,
@@ -85,23 +72,10 @@ pub(super) fn show_suggestions_strip(
                             true,
                         );
                         set_a11y(ui, &accept, Role::Button, &accept_a11y, None);
-                        if mem.focus_target.as_ref()
-                            == Some(&MapFocus::SuggestionAccept(s.name.clone()))
-                        {
-                            mem.focus_target = None;
-                            accept.request_focus();
-                        }
+                        mem.focus_if(&MapFocus::SuggestionAccept(s.name.clone()), &accept);
                         if accept.clicked() {
-                            let next = suggestions
-                                .get(idx + 1)
-                                .or_else(|| idx.checked_sub(1).and_then(|p| suggestions.get(p)));
-                            mem.schedule_focus(
-                                ui.ctx(),
-                                match next {
-                                    Some(other) => MapFocus::SuggestionAccept(other.name.clone()),
-                                    None => MapFocus::NewAreaButton,
-                                },
-                            );
+                            let next = after(suggestions, idx, MapFocus::SuggestionAccept);
+                            mem.schedule_focus(ui.ctx(), next);
                             msgs.push(Msg::AcceptAreaSuggestion {
                                 name: s.name.clone(),
                                 cameras: s.cameras.clone(),
@@ -111,4 +85,17 @@ pub(super) fn show_suggestions_strip(
                 });
             }
         });
+}
+
+/// Where the focus goes once suggestion `idx` leaves the strip: the same button of the next
+/// suggestion, else of the one before, else the New area button.
+fn after(
+    suggestions: &[AreaSuggestion],
+    idx: usize,
+    button: impl Fn(String) -> MapFocus,
+) -> MapFocus {
+    suggestions
+        .get(idx + 1)
+        .or_else(|| idx.checked_sub(1).and_then(|p| suggestions.get(p)))
+        .map_or(MapFocus::NewAreaButton, |other| button(other.name.clone()))
 }

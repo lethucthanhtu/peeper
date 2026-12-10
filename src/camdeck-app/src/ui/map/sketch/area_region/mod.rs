@@ -82,10 +82,7 @@ pub(super) fn show_area_region(
             &a11y_label,
             Some(i18n::t(Key::MapAreaDesc)),
         );
-        if mem.focus_target.as_ref() == Some(&MapFocus::Area(area.id.clone())) {
-            mem.focus_target = None;
-            resp.request_focus();
-        }
+        mem.focus_if(&MapFocus::Area(area.id.clone()), &resp);
         Some(resp)
     } else {
         None

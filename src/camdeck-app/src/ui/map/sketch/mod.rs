@@ -103,6 +103,14 @@ impl Map2dState {
         self.announcement_ttl = 2;
     }
 
+    /// Gives `resp` the keyboard focus when it is the pending target `me`, once.
+    fn focus_if(&mut self, me: &MapFocus, resp: &egui::Response) {
+        if self.focus_target.as_ref() == Some(me) {
+            self.focus_target = None;
+            resp.request_focus();
+        }
+    }
+
     fn schedule_focus(&mut self, ctx: &egui::Context, target: MapFocus) {
         self.next_focus = Some(target);
         ctx.request_repaint();

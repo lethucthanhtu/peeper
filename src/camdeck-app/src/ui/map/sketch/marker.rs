@@ -79,10 +79,7 @@ pub(super) fn show_camera_marker(
         &a11y_label,
         Some(i18n::t(Key::MapCameraDesc)),
     );
-    if mem.focus_target.as_ref() == Some(&MapFocus::Camera(cam_id.clone())) {
-        mem.focus_target = None;
-        resp.request_focus();
-    }
+    mem.focus_if(&MapFocus::Camera(cam_id.clone()), &resp);
 
     let fill = if is_dragging || resp.has_focus() {
         pal.accent_soft

@@ -38,10 +38,7 @@ pub(super) fn show_header(
 
                 let new_btn =
                     theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::MapNewArea), true);
-                if mem.focus_target == Some(MapFocus::NewAreaButton) {
-                    mem.focus_target = None;
-                    new_btn.request_focus();
-                }
+                mem.focus_if(&MapFocus::NewAreaButton, &new_btn);
                 if new_btn.clicked() {
                     if mem.creating_area.is_some() {
                         mem.creating_area = None;
