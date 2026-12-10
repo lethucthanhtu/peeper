@@ -138,7 +138,8 @@ fn begin_work(rt: &Runtime, start: &store::ScanStart<'_>) -> save::Work {
         noise = [a, b, c];
     }
     let folder = store::ScanFolder::create(&rt.data_dir().scans(), start, now, noise)
-        .map_err(|e| tracing::warn!(error = %e, "scan folder not made"))
+        // Only the kind: the error text can hold the data folder's path.
+        .map_err(|e| tracing::warn!(kind = %e.kind(), "scan folder not made"))
         .ok();
     save::Work {
         folder,
@@ -211,7 +212,7 @@ fn finish(rt: &Runtime, seq: u64, report: ScanReport) {
         if let Some(folder) = session::lock(&work).folder.as_mut()
             && let Err(e) = folder.finish(&report)
         {
-            tracing::warn!(error = %e, "scan manifest not finished");
+            tracing::warn!(kind = %e.kind(), "scan manifest not finished");
         }
     });
 }

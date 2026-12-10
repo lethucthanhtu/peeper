@@ -86,3 +86,14 @@ fn a_new_folder_says_it_was_interrupted_until_it_finishes() {
         "a failed park is kept in the manifest"
     );
 }
+
+#[test]
+fn a_store_error_logs_its_kind_without_the_folder() {
+    let e = StoreError::from(std::io::Error::new(
+        std::io::ErrorKind::PermissionDenied,
+        "denied: X:/data/scans/folder",
+    ));
+    let kind = e.kind();
+    assert!(!kind.contains("scans"), "{kind}");
+    assert_eq!(kind, std::io::ErrorKind::PermissionDenied.to_string());
+}

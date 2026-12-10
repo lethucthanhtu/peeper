@@ -88,7 +88,7 @@ pub(super) async fn stitch(
 ) -> Result<StitchResult, StitchError> {
     let child =
         camdeck_bridge::host::job::spawn_helper(exe, data_dir, &[], MEMORY_MB).map_err(|e| {
-            tracing::warn!(error = %e, "stitch helper did not start");
+            tracing::warn!(kind = %e.kind(), "stitch helper did not start");
             StitchError::Start
         })?;
     let mut stderr = child.stderr;

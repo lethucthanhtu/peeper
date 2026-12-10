@@ -42,6 +42,19 @@ pub(super) enum StoreError {
     Time(#[from] time::error::Format),
 }
 
+impl StoreError {
+    /// What went wrong, without the text the error carries (which can hold the data folder's
+    /// path), so it is safe to log.
+    pub(super) fn kind(&self) -> String {
+        match self {
+            Self::Io(e) => e.kind().to_string(),
+            Self::Encode(_) => "encode".to_owned(),
+            Self::Manifest(_) => "manifest".to_owned(),
+            Self::Time(_) => "time".to_owned(),
+        }
+    }
+}
+
 /// What a scan records about itself when it begins.
 pub(super) struct ScanStart<'a> {
     /// The scanned camera.

@@ -40,7 +40,7 @@ pub(super) fn save(
     folder
         .save_frame(meta, &frame, masks, OffsetDateTime::now_utc())
         .map_err(|e| {
-            tracing::warn!(error = %e, "scan frame not saved");
+            tracing::warn!(kind = %e.kind(), "scan frame not saved");
             SaveFailure::Storage
         })
 }
