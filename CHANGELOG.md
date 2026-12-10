@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Build map** now skips cameras that Peeper already knows are offline. It does not ask them for a picture, so the build is not held up. A skipped camera that already has a place on the map keeps it, with your edits.
+- The result line of **Build map** says how many cameras were offline and skipped, for example "Placed 2 of 5 cameras. 1 was offline and was skipped." If every camera is offline, the build stops and the map file is left as it is.
+
 ### Fixed
 - Opening the map while a recording is playing now stops the clip you were saving, the same as closing playback does.
 - Removing a camera stops a clip you were saving from it, and forgets its failed PTZ move and a preset delete you could still undo.

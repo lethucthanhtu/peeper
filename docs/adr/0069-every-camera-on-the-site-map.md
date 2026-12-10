@@ -54,3 +54,37 @@ The owner saw "the map builds for only one camera" and nothing said why the othe
   during the wait can shift it by an hour.
 - A camera that refuses device snapshots without a session (some cloud cameras) still needs to be
   opened once; the hint says so.
+
+## Amendment 2026-12-10: offline cameras are skipped
+
+### Context
+
+The owner decided (Q-36) that Build map should not ask a camera the app already knows is
+offline. Asking it wastes build time and can only end as "no picture". It also adds a place that
+can never be measured: a camera that is offline when the build starts would otherwise land on the
+unlinked row.
+
+### Decision
+
+1. **Offline cameras are skipped at the start of the build.** "Offline" means the app's existing
+   live state for the camera, the same one the tiles and MCP use (`DeviceOffline`). A camera whose
+   state is not known yet is still tried.
+2. **No still is asked for.** An offline camera gets no device or bridge snapshot call.
+3. **No new place.** An offline camera is not newly added to the site file or to the unlinked
+   row. One that already has a place from an earlier build keeps that place and all the owner's
+   edits; it is only not measured again, so it gets no new visual.
+4. **A camera that is online at the start but gives no picture** keeps the behaviour above
+   (counted as "no picture").
+5. **New outcome `Outcome::Offline`**, counted in `Summary`. The panel says it in plain words
+   ("Placed 2 of 5 cameras. 1 was offline and was skipped."), in English and Vietnamese. The one
+   info log line per build gains an offline count (counts only, still no ids, names or addresses).
+6. **Every camera offline fails the build** with the existing "No camera has a picture to build
+   from." message. The site file is left untouched.
+
+### Consequences
+
+- A build no longer spends its 5 stills on a camera that cannot answer.
+- An offline camera has no fresh pose, so its kept place can go stale. Build again once it is
+  back online to measure it.
+- The state is read once, when the build starts. A camera that goes offline during the build
+  falls under "no picture".
