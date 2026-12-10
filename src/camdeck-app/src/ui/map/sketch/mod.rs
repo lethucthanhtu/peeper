@@ -200,8 +200,16 @@ fn begin_frame(
         mem.renaming = None;
     }
 
-    // Escape cancels drag -> inline rename -> new area draft -> closes map when idle.
-    if state.dialogs.open.is_none() && consume_key(ui.ctx(), egui::Key::Escape) {
+    // Escape cancels drag -> inline rename -> new area draft -> closes map when idle. Idle, a
+    // focused field or an open popup elsewhere on the screen keeps its Escape.
+    let busy = mem.drag.is_some() || mem.renaming.is_some() || mem.creating_area.is_some();
+    let escape = state.dialogs.open.is_none()
+        && if busy {
+            consume_key(ui.ctx(), egui::Key::Escape)
+        } else {
+            super::escape::take(ui.ctx(), None)
+        };
+    if escape {
         if mem.drag.take().is_some() {
             // Cancelled in-flight drag.
         } else if let Some(ren) = mem.renaming.take() {

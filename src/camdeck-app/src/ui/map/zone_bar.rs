@@ -22,22 +22,46 @@ pub struct ZoneEdit {
     error: Option<NameError>,
     /// Move the keyboard focus to the name field on the next frame (just after the pick).
     focus: bool,
+    /// The zone that opened the bar: it gets the focus back when the bar closes.
+    opener: egui::Id,
+    /// The name field, once drawn: Escape typed in it closes the bar.
+    field: Option<egui::Id>,
 }
 
 impl ZoneEdit {
-    /// Picks `zone`, with its current name as the draft.
-    pub(crate) fn new(zone: &Zone) -> Self {
+    /// Picks `zone`, opened from the zone widget `opener`, with its current name as the draft.
+    pub(crate) fn new(zone: &Zone, opener: egui::Id) -> Self {
         Self {
             area_id: zone.area_id.clone(),
             draft: zone.name.clone(),
             error: None,
             focus: true,
+            opener,
+            field: None,
         }
     }
 
     /// The config id of the picked area.
     pub(crate) fn area_id(&self) -> &str {
         &self.area_id
+    }
+}
+
+/// Closes the bar and gives the focus back to the zone that opened it.
+fn close(ctx: &egui::Context, edit: &mut Option<ZoneEdit>) {
+    if let Some(ed) = edit.take() {
+        super::zones::focus_later(ctx, ed.opener);
+    }
+}
+
+/// With a zone picked, Escape closes its bar first; the next Escape closes the map. An open
+/// popup or another focused field keeps its Escape.
+pub(crate) fn escape(ctx: &egui::Context, state: &AppState, edit: &mut Option<ZoneEdit>) {
+    let Some(ed) = edit.as_ref() else {
+        return;
+    };
+    if state.dialogs.open.is_none() && super::escape::take(ctx, ed.field) {
+        close(ctx, edit);
     }
 }
 
@@ -79,6 +103,7 @@ pub(crate) fn show(
             &i18n::areas_rename_a11y(&area.name),
             None,
         );
+        ed.field = Some(field.id);
         if std::mem::take(&mut ed.focus) {
             field.request_focus();
         }
@@ -113,6 +138,6 @@ pub(crate) fn show(
         node.set_live(egui::accesskit::Live::Assertive);
     });
     if !open {
-        *edit = None;
+        close(ui.ctx(), edit);
     }
 }

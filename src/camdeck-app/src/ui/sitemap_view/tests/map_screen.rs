@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use eframe::egui;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use camdeck_core::caps::Capabilities;
 use camdeck_core::frame::{DecodedFrame, TileSize};
@@ -221,4 +221,86 @@ fn renaming_a_zone_sends_the_new_name() {
             .any(|m| m.contains("RenameArea") && m.contains("Yard north")),
         "{sent:?}"
     );
+}
+
+/// Whether the zone button of "Yard" (two cameras) has the keyboard focus.
+fn yard_zone_focused(rig: &Rig) -> bool {
+    rig.harness
+        .get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Yard", 2))
+        .accesskit_node()
+        .is_focused()
+}
+
+#[test]
+fn escape_in_the_zone_bar_gives_the_focus_back_to_its_zone() {
+    let mut rig = picked_yard();
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(yard_zone_focused(&rig));
+}
+
+#[test]
+fn closing_the_zone_bar_gives_the_focus_back_to_its_zone() {
+    let mut rig = picked_yard();
+    rig.harness
+        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::Close))
+        .click();
+    rig.harness.run();
+    assert!(
+        rig.harness
+            .query_by_label(&i18n::areas_rename_a11y("Yard"))
+            .is_none(),
+        "the zone bar closed"
+    );
+    assert!(yard_zone_focused(&rig));
+}
+
+#[test]
+fn escape_in_a_side_panel_field_cancels_it_and_keeps_the_map() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    let field = rig
+        .harness
+        .query_all_by_role(Role::TextInput)
+        .next()
+        .expect("a number field in the side panel");
+    field.focus();
+    field.type_text("9");
+    rig.harness.run();
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+    assert!(!sent.iter().any(|m| m.contains("Edit(")), "{sent:?}");
+}
+
+#[test]
+fn escape_with_the_area_picker_open_closes_only_the_picker() {
+    let mut rig = rig(built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]));
+    let gate = super::super::words::camera_label("Gate", true);
+    rig.harness
+        .get_by_role_and_label(Role::Button, &gate)
+        .click_accesskit();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::ComboBox, i18n::t(i18n::Key::MapCameraArea))
+        .click();
+    rig.harness.run();
+    assert!(egui::Popup::is_any_open(&rig.harness.ctx));
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(!egui::Popup::is_any_open(&rig.harness.ctx));
+    let sent = rig.sent();
+    assert!(!sent.iter().any(|m| m.contains("CloseMap")), "{sent:?}");
+}
+
+#[test]
+fn escape_while_the_map_is_building_closes_it_once() {
+    let mut state = state_with(2);
+    effects(&mut state, SitemapMsg::StartBuild);
+    let mut rig = rig(state);
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    let sent = rig.sent();
+    let closes = sent.iter().filter(|m| m.contains("CloseMap")).count();
+    assert_eq!(closes, 1, "{sent:?}");
 }

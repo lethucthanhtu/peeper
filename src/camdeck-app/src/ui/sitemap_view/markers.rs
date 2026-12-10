@@ -78,8 +78,9 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             canvas::paint(&painter, &frame, cx.site, |v| cx.known(v), stories);
             let to_screen = |p| frame.to_screen(p);
             let selected = mem.zone.as_ref().map(ZoneEdit::area_id);
-            if let Some(zone) = crate::ui::map::zones::draw(ui, cx.zones, to_screen, selected) {
-                mem.zone = Some(ZoneEdit::new(zone));
+            let picked = crate::ui::map::zones::draw(ui, cx.zones, to_screen, selected);
+            if let Some((zone, opener)) = picked {
+                mem.zone = Some(ZoneEdit::new(zone, opener));
                 // The zone bar above the map is drawn before the canvas: show it next frame.
                 ui.ctx().request_repaint();
             }

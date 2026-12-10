@@ -14,20 +14,37 @@ use crate::ui::theme::{self, radius, space, text};
 /// How transparent a zone's fill is, so the ground and the cones show through.
 const FILL_ALPHA: f32 = 0.45;
 
+/// Where the zone that should take the focus back is kept until it is drawn.
+fn refocus_key() -> egui::Id {
+    egui::Id::unique("map.zone.refocus")
+}
+
+/// Gives the focus to the zone widget `id` when it is next drawn. Asking after the zone's own
+/// `interact` matters: a pointer click elsewhere (the bar's Close button) makes `interact` drop
+/// a focus asked for earlier in the frame.
+pub(crate) fn focus_later(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|d| d.insert_temp(refocus_key(), id));
+}
+
 /// Paints `zones` with `to_screen` (site metres to screen pixels). `selected` is the area whose
-/// zone is outlined; returns the zone the owner clicked or activated.
+/// zone is outlined; returns the zone the owner clicked or activated, with its widget id.
 pub(crate) fn draw<'z>(
     ui: &mut egui::Ui,
     zones: &'z [Zone],
     to_screen: impl Fn([f32; 2]) -> Pos2,
     selected: Option<&str>,
-) -> Option<&'z Zone> {
+) -> Option<(&'z Zone, egui::Id)> {
     let pal = theme::palette();
     let mut picked = None;
     for zone in zones {
         let rect = Rect::from_two_pos(to_screen(zone.min), to_screen(zone.max));
         let id = ui.make_persistent_id(("map.zone", &zone.area_id));
         let resp = ui.interact(rect, id, Sense::click());
+        let refocus = ui.data(|d| d.get_temp::<egui::Id>(refocus_key())) == Some(id);
+        if refocus {
+            ui.data_mut(|d| d.remove::<egui::Id>(refocus_key()));
+            resp.request_focus();
+        }
         set_a11y(
             ui,
             &resp,
@@ -58,7 +75,7 @@ pub(crate) fn draw<'z>(
         );
         theme::paint_focus_ring(ui, &resp, radius::MODAL);
         if resp.clicked() {
-            picked = Some(zone);
+            picked = Some((zone, id));
         }
     }
     picked

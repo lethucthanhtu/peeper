@@ -39,6 +39,7 @@ pub fn show(
     grid: &mut GridMemory,
 ) -> Vec<Msg> {
     let msgs = draw(ui, state, tiles, sketch_mem, site_mem, grid);
+    super::escape::remember(ui.ctx());
     let opened = msgs
         .iter()
         .rfind(|m| matches!(m, Msg::OpenCameraFromMap(_)));
@@ -66,16 +67,12 @@ fn draw(
     let found = state.sitemap.site.as_ref().map_or_else(Vec::new, |site| {
         zones::suggestions(state, site, crate::i18n::map::suggest_near)
     });
-    // With a zone picked, Escape closes its bar first; the next Escape closes the map.
-    if site_mem.zone.is_some()
-        && state.dialogs.open.is_none()
-        && ui
-            .ctx()
-            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-    {
-        site_mem.zone = None;
-    }
+    zone_bar::escape(ui.ctx(), state, &mut site_mem.zone);
     let mut msgs = sketch::show_above_map(ui, state, sketch_mem, found);
+    if msgs.iter().any(|m| matches!(m, Msg::CloseMap)) {
+        // Escape closed the map: draw nothing under it that could still react this frame.
+        return msgs;
+    }
     zone_bar::show(ui, state, &mut site_mem.zone, &mut msgs);
     let hub = grid.detect.story();
     hub.tick(Instant::now());

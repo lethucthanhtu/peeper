@@ -2,6 +2,7 @@
 //! as zones after it, and the helpers they share.
 
 pub(crate) mod a11y;
+mod escape;
 mod screen;
 pub(crate) mod side;
 pub mod sketch;
