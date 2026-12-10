@@ -6,6 +6,7 @@ use camdeck_media::session::StateKind;
 use camdeck_sitemap::build::Outcome;
 
 use super::*;
+use crate::names::VendorInfo;
 
 fn tile(state: StateKind) -> TileView {
     TileView {
@@ -111,4 +112,57 @@ fn an_offline_camera_that_has_a_place_stays_in_the_solve() {
         panic!("expected a Solve effect, got {fx:?}");
     };
     assert_eq!(cams, &[key(0), key(1)], "its place and edits are kept");
+}
+
+/// Cameras 0 and 1 are two sources of one physical camera; camera 2 is another camera.
+fn state_with_twins() -> AppState {
+    let mut st = state_with(3);
+    for n in [0, 1] {
+        st.names.insert(
+            dev(n),
+            VendorInfo {
+                serial: Some("SYNTHETIC-SERIAL-0001".to_owned()),
+                ..VendorInfo::default()
+            },
+        );
+    }
+    assert_eq!(
+        st.canonical_cameras().len(),
+        2,
+        "the fixture must link the twins"
+    );
+    st
+}
+
+#[test]
+fn twins_are_offline_only_when_every_source_is_offline() {
+    let mut st = state_with_twins();
+    st.tiles.insert(dev(0), tile(StateKind::DeviceOffline));
+    st.tiles.insert(dev(1), tile(StateKind::DeviceOffline));
+
+    let fx = run(&mut st, SitemapMsg::StartBuild);
+
+    assert_eq!(grabbed(&fx), [key(2)]);
+    assert_eq!(st.sitemap.build.outcome(&key(0)), Some(Outcome::Offline));
+}
+
+#[test]
+fn a_twin_with_one_source_online_is_still_built() {
+    let mut st = state_with_twins();
+    st.tiles.insert(dev(0), tile(StateKind::DeviceOffline));
+    st.tiles.insert(dev(1), tile(StateKind::Live));
+
+    let fx = run(&mut st, SitemapMsg::StartBuild);
+
+    assert_eq!(grabbed(&fx), [key(0), key(2)]);
+}
+
+#[test]
+fn a_twin_with_one_source_unknown_is_still_built() {
+    let mut st = state_with_twins();
+    st.tiles.insert(dev(0), tile(StateKind::DeviceOffline));
+
+    let fx = run(&mut st, SitemapMsg::StartBuild);
+
+    assert_eq!(grabbed(&fx), [key(0), key(2)]);
 }
