@@ -1,6 +1,7 @@
 //! Scan core tests on a fake camera and a fake clock. No real camera is moved.
 
 mod aborts;
+mod alerts;
 mod budget;
 mod plan;
 mod reducer;

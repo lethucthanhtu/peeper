@@ -34,13 +34,13 @@ fn scanning() -> (AppState, Vec<Effect>) {
     (st, fx)
 }
 
-fn runner(st: &mut AppState, input: ScanInput, now: Instant) -> Vec<Effect> {
+pub(super) fn runner(st: &mut AppState, input: ScanInput, now: Instant) -> Vec<Effect> {
     reduce_at(st, ScanEvent::Runner { seq: 1, input }, now)
 }
 
 /// Lets an aborted scan finish: the running move answers, the cooldown passes, the park is
 /// sent and answers with `park_reply`. Returns the effects of that last answer.
-fn wind_down(st: &mut AppState, park_reply: ScanInput) -> Vec<Effect> {
+pub(super) fn wind_down(st: &mut AppState, park_reply: ScanInput) -> Vec<Effect> {
     let now = Instant::now();
     runner(st, ScanInput::MoveDone, now);
     let later = now + ScanBudget::COOLDOWN + Duration::from_secs(1);
@@ -53,7 +53,7 @@ fn wind_down(st: &mut AppState, park_reply: ScanInput) -> Vec<Effect> {
     runner(st, park_reply, later)
 }
 
-fn finished(fx: &[Effect]) -> bool {
+pub(super) fn finished(fx: &[Effect]) -> bool {
     fx.iter()
         .any(|e| matches!(e, Effect::Scan(ScanEffect::Finish { .. })))
 }

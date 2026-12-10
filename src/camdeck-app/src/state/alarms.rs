@@ -1,6 +1,6 @@
 //! Alarms: receiving them, the notification center, alarm pictures and toasts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use camdeck_core::caps::EventKind;
 use camdeck_core::ids::{AlarmId, DeviceId};
@@ -84,6 +84,9 @@ pub struct NotificationCenter {
     /// Per camera, when its history batch opened: the arrival of its first event stamped
     /// before start-up. History is classified by this batch, not only by the camera clock.
     pub history_since: HashMap<DeviceId, std::time::SystemTime>,
+    /// Alarms that came from a camera while it was scanned or just after: filed, but never
+    /// toasted (ADR-0046 section 7).
+    pub during_scan: HashSet<AlarmId>,
 }
 
 impl NotificationCenter {
@@ -130,6 +133,9 @@ impl NotificationCenter {
         self.alarms.insert(at, alarm);
         if self.alarms.len() > Self::MAX_ALARMS {
             self.alarms.truncate(Self::MAX_ALARMS);
+            let alarms = &self.alarms;
+            self.during_scan
+                .retain(|id| alarms.iter().any(|a| &a.id == id));
         }
         self.unread = self.alarms.iter().filter(|a| !a.read).count();
         true
@@ -153,8 +159,8 @@ pub const CLOCK_SKEW_TOLERANCE: std::time::Duration = std::time::Duration::from_
 /// Receives alarms and drives the notification center.
 pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
-        Msg::AlarmReceived(alarm) => receive_alarm(state, alarm, None),
-        Msg::LocalAlarm(alarm, preview) => receive_alarm(state, alarm, preview),
+        Msg::AlarmReceived(alarm) => receive_alarm(state, alarm, None, true),
+        Msg::LocalAlarm(alarm, preview) => receive_alarm(state, alarm, preview, false),
         Msg::StartupSummaryDue => {
             // History that arrives after this (a slow second login) gets its own summary.
             state.notifications.summary_scheduled = false;
@@ -352,6 +358,7 @@ fn receive_alarm(
     state: &mut AppState,
     alarm: AlarmEvent,
     preview: Option<crate::notify_toast::Preview>,
+    from_camera: bool,
 ) -> Vec<Effect> {
     let cam_name = state.display_name(&alarm.device_id);
     let alarm_view = AlarmView {
@@ -366,6 +373,12 @@ fn receive_alarm(
     };
     if !state.notifications.push(alarm_view) {
         return Vec::new();
+    }
+    let now = std::time::Instant::now();
+    let hold = super::scan::on_alarm(state, &alarm.device_id, &alarm.kind, from_camera, now);
+    if hold.quiet {
+        state.notifications.during_scan.insert(alarm.id);
+        return hold.effects;
     }
 
     let cfg = &state.settings.notifications;

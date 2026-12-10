@@ -58,13 +58,13 @@ pub(crate) fn reduce_at(state: &mut AppState, event: ScanEvent, now: Instant) ->
                 },
             );
             if !actions.contains(&ScanAction::Started) {
-                return apply(state, Some(device), actions);
+                return apply(state, Some(device), actions, now);
             }
             state.scan.seq += 1;
             state.scan.dialog = None;
             state.scan.rejected = None;
             let mut fx = vec![Effect::Scan(begin)];
-            fx.extend(apply(state, Some(device), actions));
+            fx.extend(apply(state, Some(device), actions, now));
             fx
         }
         ScanEvent::Stop => abort(state, AbortReason::Stopped, now),
@@ -156,12 +156,17 @@ fn step(state: &mut AppState, now: Instant, input: ScanInput) -> Vec<Effect> {
     // Taken first: an abort finishes the run, and its last park still needs the camera.
     let device = scanned(state);
     let actions = state.scan.controller.step(now, input);
-    apply(state, device, actions)
+    apply(state, device, actions, now)
 }
 
-/// Turns the controller's actions for the scan of `device` into effects and keeps the rest
-/// of the state in step.
-fn apply(state: &mut AppState, device: Option<DeviceId>, actions: Vec<ScanAction>) -> Vec<Effect> {
+/// Turns the controller's actions for the scan of `device` at `now` into effects and keeps
+/// the rest of the state in step.
+fn apply(
+    state: &mut AppState,
+    device: Option<DeviceId>,
+    actions: Vec<ScanAction>,
+    now: Instant,
+) -> Vec<Effect> {
     let seq = state.scan.seq;
     let mut fx = Vec::new();
     for action in actions {
@@ -214,6 +219,7 @@ fn apply(state: &mut AppState, device: Option<DeviceId>, actions: Vec<ScanAction
             ScanAction::Finished(report) => {
                 fx.extend(restore_stream(state));
                 state.scan.last_report = Some(report.clone());
+                state.scan.ended = device.clone().map(|d| (d, now));
                 fx.push(Effect::Scan(ScanEffect::Finish { seq, report }));
             }
         }

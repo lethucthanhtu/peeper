@@ -1,6 +1,6 @@
 //! The scan feature's messages, effects and state in the app (ADR-0046 sections 2 and 7).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_pano::manifest::ScanMode;
@@ -135,11 +135,37 @@ pub struct ScanState {
     pub rejected: Option<StartError>,
     /// How the last scan ended.
     pub last_report: Option<ScanReport>,
+    /// The camera of the last scan and when that scan ended.
+    pub(crate) ended: Option<(DeviceId, Instant)>,
 }
+
+/// After a scan, local detection on its camera stays off this long and then starts a new
+/// motion reference (ADR-0046 section 7).
+pub const DETECT_GRACE: Duration = Duration::from_secs(5);
+/// After a scan, its camera's alarms stay quiet this long: filed and tagged, never toasted.
+pub const ALERT_QUIET: Duration = Duration::from_secs(30);
 
 impl ScanState {
     /// `id` is the camera being scanned.
     pub fn is_scanning(&self, id: &DeviceId) -> bool {
         self.controller.is_scanning(id)
+    }
+
+    /// Local detection on camera `id` waits at `now`: it is scanned, or its scan ended less
+    /// than [`DETECT_GRACE`] ago.
+    pub fn holds_detection(&self, id: &DeviceId, now: Instant) -> bool {
+        self.is_scanning(id) || self.ended_within(id, now, DETECT_GRACE)
+    }
+
+    /// Alarms of camera `id` are quiet at `now`: it is scanned, or its scan ended less than
+    /// [`ALERT_QUIET`] ago.
+    pub fn holds_alerts(&self, id: &DeviceId, now: Instant) -> bool {
+        self.is_scanning(id) || self.ended_within(id, now, ALERT_QUIET)
+    }
+
+    fn ended_within(&self, id: &DeviceId, now: Instant, span: Duration) -> bool {
+        self.ended
+            .as_ref()
+            .is_some_and(|(d, at)| d == id && now.saturating_duration_since(*at) < span)
     }
 }
