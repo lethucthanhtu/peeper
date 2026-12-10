@@ -87,7 +87,15 @@ fn wait(handle: &Handle, work: BoxFuture<'static, ()>, ending: Ending) {
         work.await;
         let _ = tx.send(());
     });
-    let _ = rx.recv_timeout(longest);
+    if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(longest) {
+        // The runner should have ended the stop before this; the next owner's command may now go
+        // out before the stop (ADR-0074).
+        super::ptz_fallback::warn_failed(
+            "measurement stop outlasted the UI wait",
+            &Error::Timeout,
+            "pan-measure",
+        );
+    }
 }
 
 /// The device behind `dev`; a camera that does not answer in time fails it.

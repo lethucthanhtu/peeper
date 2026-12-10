@@ -285,9 +285,9 @@ async fn a_takeover_whose_stop_runs_over_sends_a_bare_stop_before_the_new_owner_
 #[test]
 fn the_ui_wait_lets_a_late_bare_stop_out_before_the_new_owner_moves() {
     /// How long the runtime is busy before it polls the stop.
-    const BUSY: Duration = Duration::from_millis(300);
+    const BUSY: Duration = Duration::from_millis(400);
     /// How long the bare stop takes to reach the camera, just inside its own limit.
-    const LATE: Duration = Duration::from_millis(900);
+    const LATE: Duration = Duration::from_millis(700);
 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()

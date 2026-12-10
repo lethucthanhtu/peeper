@@ -33,8 +33,9 @@ real range is to turn the camera and watch where it stops.
    effort. Once the way back has begun, another Cancel cannot cut it short. A Cancel before the
    first move (while the camera still connects) sends no command at all.
    - **Someone else moves the camera.** Any other PTZ command for that camera, or a panorama scan
-     of it, takes over: Peeper stops the camera, waits up to one second for the stop, and only
-     then sends the new command. It does not bring the camera back first, because the way back
+     of it, takes over: Peeper stops the camera, waits for the stop, and only then sends the new
+     command. The stop has one second; with a stop that runs over (below) the wait can reach
+     about two and a half seconds, three and a half when quitting. It does not bring the camera back first, because the way back
      would fight the new owner's move. The panel then says the camera was stopped because
      someone took control, and that it was not sent back.
    - **Quitting Peeper** stops the camera and recalls the home preset, within two seconds. Without
@@ -45,8 +46,8 @@ real range is to turn the camera and watch where it stops.
      drops it and sends a bare stop on a fresh connection instead, for at most one more second,
      and logs both. The dropped stop can then no longer reach the camera after the new owner's
      command and stop that. Only after this does the new command go out, or the app close. The
-     app waits half a second longer than these limits, because their clock starts only when the
-     stop really begins, which can be a little after the app starts waiting.
+     app waits `GUARD_MARGIN` (half a second) longer than these limits, because their clock
+     starts only when the stop really begins, which can be a little after the app starts waiting.
 6. **Kept in the site file.** The result is a `PanRange` per camera on the map: the two ends in
    the generic space (when known), the degrees between them, the degrees left of centre, a
    full-turn flag and where it came from. Facing uses it in place of 180 degrees per unit. Older
