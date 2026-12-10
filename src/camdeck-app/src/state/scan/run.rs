@@ -42,7 +42,7 @@ pub(crate) enum Phase {
 }
 
 /// One running scan.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Run {
     pub device: DeviceId,
     pub plan: ScanPlan,

@@ -103,6 +103,15 @@ pub enum StartError {
     /// The session's move ledger has no room for a useful scan.
     #[error("the camera has moved enough for now; try again later")]
     BudgetExhausted,
+    /// The scan was not approved in this session.
+    #[error("approve scanning first")]
+    NotApproved,
+    /// The camera is not in the list any more.
+    #[error("the camera is gone")]
+    UnknownCamera,
+    /// The camera is recording an event.
+    #[error("the camera is recording an event")]
+    Recording,
 }
 
 /// An event fed to [`super::ScanController::step`].

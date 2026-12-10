@@ -1,7 +1,7 @@
 //! Tray "Snapshot all" while the window is hidden in the tray. Each live camera's snapshot is
 //! taken as usual, and each result also queues its in-app toast for when the window is back.
 //! Nothing of the app is on screen meanwhile, so one Windows toast then reports how many
-//! snapshots were saved and where.
+//! snapshots were saved and where. [`one`] saves a single snapshot the usual way.
 
 use std::path::PathBuf;
 
@@ -52,5 +52,18 @@ pub(super) fn run(rt: &Runtime, state: &AppState, ids: Vec<DeviceId>, dir: PathB
         if let Err(e) = crate::notify_toast::show_toast(&xml, None) {
             tracing::warn!(error = %e, "showing the snapshot toast failed");
         }
+    });
+}
+
+/// Saves one snapshot of `id` into `dir` and reports where it went.
+pub(super) fn one(rt: &Runtime, state: &AppState, id: DeviceId, dir: PathBuf, n: Notifier) {
+    let Some(h) = rt.tiles.handles.get(&id).cloned() else {
+        return;
+    };
+    let name = state.display_name(&id);
+    rt.handle.spawn(async move {
+        n.send(crate::saved_folder::snapshot_done(
+            snapshot(&h, &name, &dir).await,
+        ));
     });
 }

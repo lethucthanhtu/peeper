@@ -6,7 +6,9 @@
 
 mod budget;
 mod controller;
+mod feature;
 mod plan;
+mod reduce;
 mod route;
 mod run;
 mod sweep;
@@ -15,9 +17,13 @@ mod types;
 
 pub use budget::{MoveLedger, ScanBudget};
 pub use controller::ScanController;
+pub use feature::{ScanEffect, ScanEvent, ScanState};
 pub use plan::{
     ConfigMode, DEFAULT_HFOV_DEG, MAX_ROWS, MAX_STOPS, NumberedPreset, PlanError, PlanKind,
     PlanSummary, RelativePlan, ScanConfig, ScanPlan, can_scan, plan,
+};
+pub(in crate::state) use reduce::{
+    hold_stream, on_manual_ptz, on_recording, on_removed, on_stream, reduce,
 };
 pub use thumb::{PixelLayout, THUMB_H, THUMB_W, is_still, thumbnail};
 pub use types::{

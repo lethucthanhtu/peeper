@@ -278,13 +278,13 @@ impl Sim {
     pub fn run_until(
         &mut self,
         mut stop: impl FnMut(&ScanAction) -> bool,
-    ) -> Result<ScanReport, ScanAction> {
+    ) -> Result<ScanReport, Box<ScanAction>> {
         for _ in 0..10_000 {
             let Some(action) = self.next_action() else {
                 panic!("scan stalled with no action and no timer");
             };
             if stop(&action) {
-                return Err(action);
+                return Err(Box::new(action));
             }
             if let Some(report) = self.exec(action) {
                 return Ok(report);

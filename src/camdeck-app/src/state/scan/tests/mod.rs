@@ -3,5 +3,6 @@
 mod aborts;
 mod budget;
 mod plan;
+mod reducer;
 mod relative;
 mod sim;

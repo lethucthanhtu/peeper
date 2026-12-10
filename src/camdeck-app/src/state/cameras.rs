@@ -266,6 +266,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             // If this camera has a surviving linked twin (for example removing a LAN camera whose
             // cloud twin stays configured), hand the area membership to the surviving twin so the
             // physical camera does not become unassigned.
+            let scan_fx = super::scan::on_removed(state, &id);
             let surviving_twins = state.linked_twins(&id);
             let area_replacement = state.area_canonical(&surviving_twins);
             state.cameras.retain(|c| c.id != id);
@@ -339,6 +340,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 Effect::SaveConfig,
                 Effect::SaveLayout,
             ];
+            fx.splice(0..0, scan_fx);
             if state.playback.as_ref().is_some_and(|p| p.device == id) {
                 fx.extend(close_playback(state));
             }

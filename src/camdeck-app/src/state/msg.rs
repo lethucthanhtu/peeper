@@ -518,4 +518,6 @@ pub enum Msg {
     OpenCameraFromMap(DeviceId),
     /// The spatial site map (ADR-0064).
     Sitemap(crate::sitemap::SitemapMsg),
+    /// PTZ panorama scan (ADR-0046).
+    Scan(super::scan::ScanEvent),
 }

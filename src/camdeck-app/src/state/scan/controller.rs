@@ -18,7 +18,7 @@ use super::types::{
 };
 
 /// Runs at most one scan at a time and keeps the session's move ledger.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScanController {
     ledger: MoveLedger,
     run: Option<Run>,

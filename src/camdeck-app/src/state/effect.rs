@@ -234,4 +234,6 @@ pub enum Effect {
     OpenEvent(DeviceId, AlarmId),
     /// Work of the spatial site map (ADR-0064); none of it moves a camera.
     Sitemap(crate::sitemap::SitemapEffect),
+    /// Work of a PTZ panorama scan (ADR-0046); the only path by which a scan moves a camera.
+    Scan(super::scan::ScanEffect),
 }

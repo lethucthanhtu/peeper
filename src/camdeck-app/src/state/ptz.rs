@@ -83,6 +83,8 @@ impl AppState {
 pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::Ptz(id, cmd) => {
+            // A manual command takes the camera over from a running scan first.
+            let mut fx = super::scan::on_manual_ptz(state, &id);
             // A manual move, pointer-aim or preset goto holds this camera's scheduled moves back.
             if matches!(
                 cmd,
@@ -113,7 +115,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 | PtzCmd::RenamePreset { .. }
                 | PtzCmd::DeletePreset(_) => {}
             }
-            let mut fx = area_sync_schedule(state, &id);
+            fx.extend(area_sync_schedule(state, &id));
             fx.push(Effect::Ptz(id, cmd));
             if let Some(thumb) = settle_thumb {
                 fx.push(thumb);

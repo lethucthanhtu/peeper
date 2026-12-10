@@ -1,0 +1,145 @@
+//! The scan feature's messages, effects and state in the app (ADR-0046 sections 2 and 7).
+
+use std::time::Instant;
+
+use camdeck_core::ids::{DeviceId, PresetId};
+use camdeck_pano::manifest::ScanMode;
+
+use super::controller::ScanController;
+use super::plan::ScanPlan;
+use super::types::{FrameMeta, ScanInput, ScanReport, ScanStep, StartError};
+
+/// Messages of the scan feature. Only the UI sends `Approve` and `Start`; no agent or MCP
+/// tool can start a scan.
+#[derive(Clone, Debug)]
+pub enum ScanEvent {
+    /// Open the scan dialog for a camera.
+    OpenDialog(DeviceId),
+    /// Close the scan dialog.
+    CloseDialog,
+    /// The user accepted the approval text; it lasts for this session.
+    Approve,
+    /// Start a scan. Ignored without the session's approval.
+    Start {
+        /// The camera to scan.
+        device: DeviceId,
+        /// The plan from the dialog.
+        plan: ScanPlan,
+    },
+    /// The Stop button.
+    Stop,
+    /// The app is closing: park without waiting.
+    Shutdown,
+    /// A reply from the runner for scan number `seq`.
+    Runner {
+        /// The scan the reply belongs to; replies of an earlier scan are dropped.
+        seq: u64,
+        /// What happened.
+        input: ScanInput,
+    },
+}
+
+/// Work for the composition layer. Every variant carries the scan number its reply must
+/// carry back in [`ScanEvent::Runner`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScanEffect {
+    /// Open a scan folder and its manifest.
+    Begin {
+        /// Scan number.
+        seq: u64,
+        /// The scanned camera.
+        device: DeviceId,
+        /// The plan mode for the manifest.
+        mode: ScanMode,
+        /// The home preset number.
+        home_preset: u32,
+        /// Field of view prior in degrees.
+        hfov_prior_deg: f64,
+    },
+    /// Send a positioning move.
+    Move {
+        /// Scan number.
+        seq: u64,
+        /// The scanned camera.
+        device: DeviceId,
+        /// The move.
+        step: ScanStep,
+    },
+    /// Send the camera home.
+    Park {
+        /// Scan number.
+        seq: u64,
+        /// The scanned camera.
+        device: DeviceId,
+        /// The home preset.
+        home: PresetId,
+        /// Send it and do not answer (app shutdown).
+        fire_and_forget: bool,
+    },
+    /// Grab a frame decoded no earlier than `not_before`.
+    Capture {
+        /// Scan number.
+        seq: u64,
+        /// The scanned camera.
+        device: DeviceId,
+        /// The earliest decode time.
+        not_before: Instant,
+    },
+    /// Mask and write the last captured frame.
+    Save {
+        /// Scan number.
+        seq: u64,
+        /// What the manifest records about it.
+        meta: FrameMeta,
+    },
+    /// Stitch the saved frames in the helper process.
+    Stitch {
+        /// Scan number.
+        seq: u64,
+    },
+    /// Kill the running stitch.
+    CancelStitch {
+        /// Scan number.
+        seq: u64,
+    },
+    /// Answer with [`ScanInput::Tick`] at `at`.
+    WakeAt {
+        /// Scan number.
+        seq: u64,
+        /// When.
+        at: Instant,
+    },
+    /// Write the final manifest and close the scan folder.
+    Finish {
+        /// Scan number.
+        seq: u64,
+        /// How it ended.
+        report: ScanReport,
+    },
+}
+
+/// The scan feature's part of the app state.
+#[derive(Clone, Debug, Default)]
+pub struct ScanState {
+    /// The pure state machine and the session's move ledger.
+    pub controller: ScanController,
+    /// The current scan number; replies of earlier scans are dropped.
+    pub(crate) seq: u64,
+    /// The user accepted the approval text in this session.
+    pub approved: bool,
+    /// The camera whose scan dialog is open.
+    pub dialog: Option<DeviceId>,
+    /// The camera whose tile must go back to its chosen stream.
+    pub(crate) restore_stream: Option<DeviceId>,
+    /// The last start that was refused.
+    pub rejected: Option<StartError>,
+    /// How the last scan ended.
+    pub last_report: Option<ScanReport>,
+}
+
+impl ScanState {
+    /// `id` is the camera being scanned.
+    pub fn is_scanning(&self, id: &DeviceId) -> bool {
+        self.controller.is_scanning(id)
+    }
+}

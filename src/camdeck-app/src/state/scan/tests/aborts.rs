@@ -31,7 +31,7 @@ fn abort_at_second_capture(reason: AbortReason) -> (Sim, ScanReport, usize) {
         Some(report) => report,
         None => {
             // The stale capture is answered and ignored, then the park follows.
-            sim.exec(pending);
+            sim.exec(*pending);
             sim.run()
         }
     };
@@ -99,7 +99,7 @@ fn a_user_move_during_a_scan_move_still_skips_the_park() {
         .is_some_and(|a| !matches!(a, ScanAction::Finished(_)))
     {}
     // The move reply comes late and changes nothing.
-    sim.exec(pending);
+    sim.exec(*pending);
     assert!(!sim.ctl.is_active());
     let late = sim.next_action();
     assert!(late.is_none(), "{late:?}");
@@ -117,7 +117,7 @@ fn stop_during_a_move_waits_for_it_then_parks() {
         actions.is_empty(),
         "nothing until the move replies: {actions:?}"
     );
-    sim.exec(pending);
+    sim.exec(*pending);
     let report = sim.run();
     assert_eq!(report.abort_reason, Some(AbortReason::Stopped));
     assert_parked(&sim);
@@ -168,7 +168,7 @@ fn stream_down_for_ten_seconds_aborts() {
     sim.start(preset_plan(&[1, 2, 3, 4]));
     let pending = sim.run_until(is_capture).expect_err("stops at a capture");
     sim.feed(ScanInput::StreamDown);
-    sim.exec(pending);
+    sim.exec(*pending);
     let report = sim.run();
     assert_eq!(report.abort_reason, Some(AbortReason::StreamLost));
     assert_parked(&sim);
@@ -181,7 +181,7 @@ fn a_stream_that_comes_back_does_not_abort() {
     let pending = sim.run_until(is_capture).expect_err("stops at a capture");
     sim.feed(ScanInput::StreamDown);
     sim.feed(ScanInput::StreamUp);
-    sim.exec(pending);
+    sim.exec(*pending);
     let report = sim.run();
     assert_eq!(report.outcome, Outcome::Done, "{:?}", report.abort_reason);
 }
@@ -230,7 +230,7 @@ fn stitching_ignores_camera_aborts_but_stop_cancels_it() {
             assert!(!sim.ctl.is_active());
         } else {
             assert!(actions.is_empty(), "{reason:?}");
-            sim.exec(pending);
+            sim.exec(*pending);
             assert_eq!(sim.run().outcome, Outcome::Done);
         }
     }

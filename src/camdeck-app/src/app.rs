@@ -19,14 +19,13 @@ use camdeck_config::paths::DataDir;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::Discovery;
 
-use crate::eco;
-use crate::i18n;
 use crate::mcp_confirm::McpGate;
 use crate::single_instance::{Guard, ShellEvent};
 use crate::state::{AppState, Msg, update};
 use crate::tray::{self, CloseAction, CloseRequest, MenuLabels, TrayIcon};
 use crate::ui::{self, DialogContext, UiState, bridges, import};
 use crate::wiring::{Runtime, apply};
+use crate::{eco, i18n};
 
 /// `Msg::OpenImport` on first start: a Studio profile is found under `roots` and no import
 /// was recorded in `dir` yet.
@@ -526,6 +525,7 @@ impl eframe::App for CamDeckApp {
         crate::mcp_clipboard::clear_now_if_unchanged();
         // Remove the tray icon first so it never lingers while streams/bridges shut down.
         self.tray.take();
+        self.dispatch(vec![Msg::Scan(crate::state::scan::ScanEvent::Shutdown)]);
         self.ui.grid.detect.shutdown();
         self.rt.shutdown();
     }
