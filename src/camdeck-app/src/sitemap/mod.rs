@@ -25,6 +25,7 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 mod analysis;
 mod daylight;
 mod edit;
+mod facing;
 mod grid;
 mod heading;
 mod layout;
@@ -40,6 +41,8 @@ mod tests;
 pub use analysis::{CameraAnalysis, Look, Sighting};
 pub use daylight::{DAYLIGHT_HOUR, Retry, next_daylight};
 pub use edit::{clean_edit, distance_edit};
+pub use facing::facings;
+pub(crate) use facing::{forget, observed};
 pub use grid::{reach_m, regrid};
 pub use layout::{build_all, build_site};
 pub use pairs::{MIN_INLIER_SHARE, inlier_share};
@@ -64,6 +67,8 @@ pub struct SitemapState {
     pub retry: Retry,
     /// "Sweep PTZ cameras first": the scans of the running sweep and what they found.
     pub sweep: sweep::Sweep,
+    /// The pans the PTZ observer read, per camera, for the facing marks. In memory only.
+    pub pans: BTreeMap<CameraKey, camdeck_sitemap::facing::PanTrack>,
 }
 
 /// Input to [`update`].
@@ -130,6 +135,9 @@ pub enum SitemapMsg {
         /// The distance, metres.
         metres: f32,
     },
+    /// The PTZ observer read this pan (ONVIF generic, -1..1) from a camera, as it already does
+    /// to find the preset; nothing extra is asked of the camera.
+    Panned(camdeck_core::ids::DeviceId, f32),
 }
 
 /// Work for the composition root. None of these moves a camera: they read pictures the cameras

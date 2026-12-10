@@ -269,6 +269,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let scan_fx = super::scan::on_removed(state, &id);
             let surviving_twins = state.linked_twins(&id);
             let area_replacement = state.area_canonical(&surviving_twins);
+            if surviving_twins.is_empty() {
+                crate::sitemap::forget(state, &id);
+            }
             state.cameras.retain(|c| c.id != id);
             state.groups.remove(&id);
             for area in &mut state.settings.areas {
