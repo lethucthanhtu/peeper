@@ -137,3 +137,7 @@ Unassigned canonical cameras (with linked LAN + cloud twins collapsed so signals
 
 - **Visual / image similarity grouping**: Optional local frame comparison to suggest cameras watching overlapping scenes.
 - **3D view / wall & FOV coverage editor**: Deferred per owner Q-12 (earlier design mockups remain in `docs/design/site-map/`).
+
+## Addendum 2026-12-10: one map screen
+
+The area sketch described here is no longer its own screen. ADR-0070 merges it with the site map into one screen called Map: the sketch is what Map shows before a map is built, and after a build the areas are drawn as zones on the site map. The areas, their file format and the sketch tools stay as decided here. The sidebar **Area map** button and the **Open 2D map** button in Settings are now **Map** and **Open map**.

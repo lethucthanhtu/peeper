@@ -198,9 +198,10 @@ outer radius minus the inset.
   share the 26 px `view-toggle` header pattern to switch between **Preset cards** (default),
   **Preset list**, and **Preset table** (with horizontal scroll in narrow popups and AccessKit grid
   semantics). See [ui-dna.md §3.11](docs/design/ui-dna.md#311-ptz-preset-picker-views-uiptzrs-uipreset_schedulers-adr-0056--adr-0059).
-- **2D area sketch map:** always reachable from the sidebar **Area map** button and **Settings >
-  Areas**, with a calm zero-area empty state before any areas exist. See
-  [ui-dna.md §3.10](docs/design/ui-dna.md#310-2d-area-sketch-map-uimap2drs-adr-0060-addendum).
+- **Map screen:** one screen, always reachable from the sidebar **Map** button and **Settings >
+  Areas**: the area sketch (with a calm zero-area empty state) before a build, the built map with
+  areas as named zones after it. See
+  [ui-dna.md §3.10](docs/design/ui-dna.md#310-map-screen-uimap-adr-0060-addendum-adr-0070).
 
 **The Focus Rule.** Every focusable widget shows a 2 px accent ring inside its own shape, and Tab
 order follows the visual order.
