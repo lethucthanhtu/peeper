@@ -279,6 +279,11 @@ impl TileHandle {
         LiveHold(Arc::clone(self))
     }
 
+    /// How many [`LiveHold`]s keep the tile awake now.
+    pub fn holds(&self) -> u32 {
+        self.ui.borrow().holds
+    }
+
     pub fn set_target(&self, target: TileSize) {
         self.ui.send_if_modified(|ui| {
             let changed = ui.target != target;
@@ -2202,6 +2207,19 @@ mod tests {
             StateKind::Paused,
             "the held tile is opening a session again"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn holds_counts_the_holds_alive() {
+        let (_runner, handle, _rig, _id) = live_runner().await;
+        let handle = Arc::new(handle);
+        assert_eq!(handle.holds(), 0);
+        let (a, b) = (handle.hold_live(), handle.hold_live());
+        assert_eq!(handle.holds(), 2);
+        drop(a);
+        assert_eq!(handle.holds(), 1);
+        drop(b);
+        assert_eq!(handle.holds(), 0);
     }
 
     #[tokio::test(start_paused = true)]

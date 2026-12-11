@@ -60,6 +60,15 @@ real range is to turn the camera and watch where it stops.
    count that works beside the UI's own visible flag, released when the run ends). It then waits up
    to 20 seconds for the first picture, because a stream that was asleep needs a moment to open.
    Pictures still come only from the local decoded frame (ADR-0056), never from a snapshot API.
+   The hold follows the camera's tile, not one handle: stopping a tile closes its handle and
+   starting it again makes a new one (a decoder change, Retry, a bridge restart). Keeping the
+   first handle would leave the run with a dead one and the new tile unheld, so the Map would
+   pause it, and a camera without a position would read the missing pictures as movement until the
+   direction timeout. The tile code therefore tells the run each time the camera's handle changes
+   (`composition/tile_follow.rs`), and the run moves its hold to the new tile at the next picture.
+   Cancelling the run on a restart was rejected: it would end a good measurement with a bare
+   "cancelled" for something the user did not do. While the camera has no tile there is no picture,
+   as for a camera that never had one.
 8. **It leaves a trace.** The start, each phase, the end and every refusal or failure are written
    to the log under the `pan-measure` target (info, and warn for a refusal or a failure). Device
    ids are not logged because a device id can carry a camera serial; a line has the run number and
