@@ -773,6 +773,20 @@ It ships in the default build.
   (`site.json`) and `LearnedFile` (zones, transit histograms, height sums); both are versioned,
   keep unknown fields, and a newer version opens read-only. The grid size is checked on open. `SiteFile::rebuilt` carries owner
   edits and blind-spot names over a new build.
+- **Spatial section** (`model/spatial`, ADR-0073, P0.1): `SiteFile.spatial` is an optional
+  `Spatial` with buildings (closed footprint) and standalone walls (open polyline) as
+  `Structure`s, sparse `GroundSample`s, a `MountEstimate` per camera from the build and owner
+  `mount_facts` (`Indoor`, `Outdoor`, `OnWall { structure, side }`, `Unknown`). Every value is
+  marked `detected` or `owner` and has a confidence or uncertainty. A 2D map writes no `spatial`
+  key, so the format version stays 1; an older build keeps the section as an unknown field. An
+  owner structure with `replaces` hides the detection it corrects without deleting it; a mount
+  fact wins over the camera's estimate only. `rebuilt` keeps every owner value, lets the fresh
+  build's detections win (one found again within 2 m keeps its key) and keeps an old detection
+  that was not found again unless a camera it came from left the map, moved more than 0.5 m or
+  turned more than 10 degrees. `geometry` holds the plane helpers; `SiteFile::placement` and
+  `outside_cameras` say which cameras are outdoors (fact, else estimate, else position against
+  the footprints; unknown within an outline's uncertainty or without buildings). An owner camera
+  height stays an `OwnerEdit::CameraHeight`.
 - **App wiring** (`camdeck-app/src/sitemap/`): `Msg::Sitemap(SitemapMsg)` and
   `Effect::Sitemap(SitemapEffect)` follow the usual reducer path. `sitemap::observe` reads PTZ
   effects (`Effect::Ptz`, `Effect::ScheduledGotoPreset`) before they run and calls
@@ -791,7 +805,9 @@ It ships in the default build.
   the real tracker, story engine, `solve_poses`, `calib` and `grid` on synthetic yards and prints
   the error against the truth. `--clips` is not implemented yet.
 
-Privacy limits: `site.json` has poses, the grid and blind-spot names. `learned.json` holds
+Privacy limits: `site.json` has poses, the grid, blind-spot names and, with the spatial
+section, outlines of buildings and walls, ground heights and camera mounts (geometry only, no
+pictures). `learned.json` holds
 aggregates only. Neither has tracks, appearance data or per-crossing times.
 
 Known gaps in this version:
