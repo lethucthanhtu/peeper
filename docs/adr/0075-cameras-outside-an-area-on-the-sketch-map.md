@@ -3,7 +3,7 @@
 - Status: Accepted 2026-12-11
 - Date: 2026-12-11
 - Amends: ADR-0060 (camera areas and the 2D area sketch)
-- Builds on: ADR-0070 (one map screen), ADR-0071 (wall and corner placement)
+- Builds on: ADR-0060 (camera areas and the 2D area sketch), ADR-0070 (one map screen)
 
 ## Context
 
@@ -17,9 +17,11 @@ camera could not be placed where it really is.
 1. **Placement is derived, never stored.** A camera is `Inside` its area, `OnWall` or `Outside`.
    The class comes from its position and the area rectangle
    (`src/camdeck-config/src/map_placement.rs`). Config has no new field.
-2. **Snap.** A pointer drop within 12 world units of the wall (the map is 1000 x 650) snaps onto
-   the wall. A drop inside the area keeps the old clamp below the title header, so positions saved
-   inside an area behave exactly as before.
+2. **Snap.** A pointer drop within 16 world units of the wall (the map is 1000 x 650) snaps onto
+   the wall. 16 is the margin every saved point keeps from the canvas edge, so a wall flush with
+   the canvas edge stays a wall after a reload. Every older inside position is at least 18 units
+   from the wall, so it stays inside. A drop inside the area keeps the old clamp below the title
+   header, so positions saved inside an area behave exactly as before.
 3. **Clamp to the canvas.** Drags and saved points clamp to the map canvas, not to the area.
    Auto-placement of cameras with no saved position is unchanged: inside the area, below the
    header.
@@ -27,14 +29,18 @@ camera could not be placed where it really is.
    an area or on its wall joins that area. A camera with no area that is dropped in empty space
    stays unassigned. Drag-to-unassign is gone; the area editor and **Manage areas** unassign.
 5. **Arrow keys do not snap.** Arrow steps (25 units, `Shift` 10, `Ctrl` 75) use a new
-   `Msg::NudgeCameraOnMap` that only clamps to the canvas, so a step crosses the wall.
+   `Msg::NudgeCameraOnMap`, so a step crosses the wall. A step never stops in the margin below
+   the title header or along the walls: leaving the inside it lands on the wall it heads for,
+   and entering it lands in the usable inside.
 6. **Moving and resizing an area.** Moving an area translates its cameras, as before. Resizing
-   keeps inside cameras inside, wall cameras on the wall, and outdoor cameras where they are.
+   keeps inside cameras inside, wall cameras on the same wall, and outdoor cameras where they
+   are. A point on two areas' walls joins the camera's current area, else the nearest wall.
 7. **Drawing and words.** An outdoor camera is drawn outside the frame with a thin dashed leader
    line to the nearest wall point of its area. Its AccessKit name, tooltip, the footer drop hint
    and the status say "outside <area>" or "on the wall of <area>" (Vietnamese "ngoài <area>" and
    "trên tường <area>").
-8. **Scope.** The built Site map tab is not changed.
+8. **Scope.** The built Site map tab (ADR-0073) is not changed. The "wall" here is an area's
+   sketch frame, not the 3D wall cues of ADR-0071.
 
 ## Consequences
 
