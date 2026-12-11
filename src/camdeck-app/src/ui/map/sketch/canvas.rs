@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use camdeck_config::areas::{ResolvedAreaRect, area_at_point};
+use camdeck_config::areas::ResolvedAreaRect;
+use camdeck_config::map_placement::{WallPlacement, drop_area};
 use camdeck_core::ids::DeviceId;
 use eframe::egui::{self, CornerRadius, Sense, Stroke, Vec2};
 
@@ -12,6 +13,7 @@ use super::drag::ActiveDrag;
 use super::grid::paint_grid;
 use super::marker::show_camera_marker;
 use super::transform::MapTransform;
+use super::wall;
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 use crate::ui::TileSource;
@@ -73,15 +75,26 @@ pub(super) fn show_canvas(
         })
         .collect();
 
-    // Determine currently hovered drop target area while dragging a camera.
-    let dragging_cam_target: Option<String> = match &mem.drag {
+    // The area a dragged camera would belong to if dropped now, and where it would land.
+    let dragging_cam_target: Option<(&DeviceId, Option<&str>, _)> = match &mem.drag {
         Some(ActiveDrag::Camera {
+            id,
             current_world,
             moved: true,
             ..
-        }) => area_at_point(&live_areas, *current_world).map(ToOwned::to_owned),
+        }) => {
+            let cam = layout.cameras.iter().find(|c| c.id == *id);
+            let current = cam.and_then(|c| c.area_id.as_deref());
+            let target = drop_area(&live_areas, *current_world, current);
+            cam.map(|c| (&c.id, target, *current_world))
+        }
         _ => None,
     };
+    // An area lights up as the drop target only when the camera would land in it or on its wall.
+    let highlighted = dragging_cam_target.and_then(|(_, target, pos)| {
+        let indoors = wall::placement(&live_areas, target, pos) != Some(WallPlacement::Outside);
+        target.filter(|_| indoors)
+    });
 
     // Paint unassigned band guide when present.
     if let Some(band) = layout.unassigned_band {
@@ -116,7 +129,7 @@ pub(super) fn show_canvas(
     // Render area regions (background, title bar, drag-to-move, inline rename, resize handle).
     for area in &live_areas {
         let (area_name, cam_count) = area_info.get(area.id.as_str()).copied().unwrap_or(("", 0));
-        let is_drop_target = dragging_cam_target.as_deref() == Some(area.id.as_str());
+        let is_drop_target = highlighted == Some(area.id.as_str());
         show_area_region(
             &mut canvas_ui,
             state,
@@ -135,6 +148,15 @@ pub(super) fn show_canvas(
         .iter()
         .map(|s| (s.id.as_str(), s.name.as_str()))
         .collect();
+    // Leaders first, so every marker pill sits on top of them.
+    for cam in &layout.cameras {
+        // A dragged camera leads to the area it would join if dropped now.
+        let (area_id, pos) = match dragging_cam_target {
+            Some((id, target, pos)) if *id == cam.id => (target, pos),
+            _ => (cam.area_id.as_deref(), cam.pos),
+        };
+        wall::paint_leader(&painter, xform, &live_areas, area_id, pos);
+    }
     for cam in &layout.cameras {
         let cam_name = label_of(&cam.id);
         let tile_state = TileState::of(tile::view_now(state, tiles, &cam.id).as_ref(), false);
@@ -158,14 +180,7 @@ pub(super) fn show_canvas(
         );
     }
 
-    match &mem.drag {
-        Some(ActiveDrag::Camera { moved: true, .. }) => match dragging_cam_target.as_deref() {
-            Some(aid) => area_names
-                .get(aid)
-                .map(|n| i18n::map_drop_in_area(n))
-                .unwrap_or_default(),
-            None => i18n::t(Key::MapDropUnassigned).to_owned(),
-        },
-        _ => String::new(),
-    }
+    dragging_cam_target
+        .map(|(_, target, pos)| wall::drop_hint(&live_areas, &area_names, target, pos))
+        .unwrap_or_default()
 }

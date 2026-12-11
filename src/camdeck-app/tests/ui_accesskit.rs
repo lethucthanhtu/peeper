@@ -41,6 +41,8 @@ mod common;
 mod fullscreen;
 #[path = "ui_accesskit/map.rs"]
 mod map;
+#[path = "ui_accesskit/map_wall.rs"]
+mod map_wall;
 #[path = "ui_accesskit/toast.rs"]
 mod toast;
 #[path = "ui_accesskit/update_dialog.rs"]
@@ -7040,62 +7042,6 @@ fn map2d_inline_rename_error_uses_assertive_live_label_outside_canvas() {
         err.rect(),
         g1_live,
         g1_rect
-    );
-}
-
-#[test]
-fn map2d_arrow_move_stops_at_area_edge_and_never_silently_unassigns() {
-    use camdeck_config::areas::{Area, MapRect};
-
-    let _restore = setup_english_dark();
-    let env = Env::new();
-    let mut state = state_for_areas(&env.data_dir);
-    let garden_rect = MapRect {
-        x: 200.0,
-        y: 120.0,
-        w: 220.0,
-        h: 180.0,
-    };
-    state.settings.areas = vec![Area {
-        id: "area:garden".into(),
-        name: "Garden".into(),
-        cameras: vec![DeviceId::lan("garden-1")],
-        map_rect: Some(garden_rect),
-    }];
-    state.map_open = true;
-    let mut harness = whole_window(&env, state);
-    harness.run();
-
-    let g1_id = DeviceId::lan("garden-1");
-    let g1_label = harness
-        .query_all_by_role(Role::Button)
-        .find_map(|n| {
-            let lbl = n.accesskit_node().label()?.to_owned();
-            lbl.starts_with("Garden 1, ").then_some(lbl)
-        })
-        .expect("Garden 1 visible");
-    harness
-        .get_by_role_and_label(Role::Button, &g1_label)
-        .focus();
-    harness.run();
-
-    // Press ArrowLeft repeatedly past the left edge of Garden (into empty canvas space).
-    for _ in 0..10 {
-        harness.key_press(EguiKey::ArrowLeft);
-        harness.run();
-        apply_msgs(&mut harness);
-        harness.run();
-    }
-
-    assert_eq!(
-        harness.state().state.area_of(&g1_id).map(|a| a.id.as_str()),
-        Some("area:garden"),
-        "repeated ArrowLeft past area edge must never silently unassign camera"
-    );
-    let pos = harness.state().state.settings.map_cameras[g1_id.as_str()];
-    assert!(
-        garden_rect.contains(pos),
-        "camera must stop at Garden's inner edge ({garden_rect:?}), got {pos:?}"
     );
 }
 

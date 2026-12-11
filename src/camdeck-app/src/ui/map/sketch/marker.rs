@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use camdeck_config::areas::{MapPoint, ResolvedAreaRect, area_at_point};
+use camdeck_config::areas::{MapPoint, ResolvedAreaRect};
+use camdeck_config::map_placement::drop_area;
 use camdeck_core::ids::DeviceId;
 use eframe::egui::{self, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2, accesskit::Role};
 
@@ -11,6 +12,7 @@ use super::keys::{
     KEY_STEP, KEY_STEP_COARSE, KEY_STEP_FINE, consume_arrow_delta, consume_key, lock_arrows,
 };
 use super::transform::MapTransform;
+use super::wall;
 use super::{Map2dState, MapFocus};
 use crate::i18n::{self, Key};
 use crate::state::Msg;
@@ -45,15 +47,9 @@ pub(super) fn show_camera_marker(
         &mem.drag,
         Some(ActiveDrag::Camera { id, moved: true, .. }) if id == &cam_id
     );
-    let world_pos = match &mem.drag {
-        Some(ActiveDrag::Camera {
-            id,
-            current_world,
-            moved: true,
-            ..
-        }) if id == &cam_id => *current_world,
-        _ => resolved_pos,
-    };
+    let world_pos = wall::shown_pos(mem.drag.as_ref(), &cam_id, resolved_pos);
+    // Outside its area or on its wall: the words say so; inside keeps the older wording.
+    let wall_spot = area_name.zip(wall::placement(live_areas, current_area_id, world_pos));
 
     let screen_center = xform.world_to_screen(world_pos);
     let galley_probe = ui.painter().layout_no_wrap(
@@ -71,7 +67,9 @@ pub(super) fn show_camera_marker(
         Sense::click_and_drag(),
     );
     let state_word = tile_state.label();
-    let a11y_label = i18n::map_camera_a11y(cam_name, state_word, area_name);
+    let a11y_label = wall_spot
+        .and_then(|(a, p)| i18n::map::wall::camera_a11y(cam_name, state_word, a, p))
+        .unwrap_or_else(|| i18n::map_camera_a11y(cam_name, state_word, area_name));
     set_a11y(
         ui,
         &resp,
@@ -154,7 +152,8 @@ pub(super) fn show_camera_marker(
         pal.text,
     );
 
-    let tip = match area_name {
+    let spot = wall_spot.and_then(|(a, p)| i18n::map::wall::spot(a, p));
+    let tip = match spot.as_deref().or(area_name) {
         Some(a) => format!("{cam_name} · {state_word} · {a}"),
         None => format!("{cam_name} · {state_word}"),
     };
@@ -171,32 +170,21 @@ pub(super) fn show_camera_marker(
             } else {
                 KEY_STEP
             };
+            // Arrow steps cross a wall freely (only the canvas edge stops them); leaving every
+            // area keeps the camera in its current one, now outside it.
             let candidate = world_pos.translated(dx * step, dy * step);
-            let hit_area = area_at_point(live_areas, candidate);
-            // An arrow move that would leave all areas stops at the current area's edge instead
-            // of silently unassigning the camera.
-            let target_area = match (current_area_id, hit_area) {
-                (_, Some(hit)) => Some(hit.to_owned()),
-                (Some(cur), None) => Some(cur.to_owned()),
-                (None, None) => None,
-            };
-            let next_pos = if let Some(ref tid) = target_area {
-                live_areas
-                    .iter()
-                    .find(|a| a.id == *tid)
-                    .map(|a| a.rect.clamp_point_inside(candidate))
-                    .unwrap_or(candidate)
-            } else {
-                candidate
-            };
-            let target_name = target_area
-                .as_deref()
-                .and_then(|aid| area_names.get(aid).copied());
-            mem.announce(i18n::map_status_moved_cam(cam_name, target_name));
-            msgs.push(Msg::MoveCameraOnMap {
+            let target_area = drop_area(live_areas, candidate, current_area_id);
+            mem.announce(wall::moved_status(
+                live_areas,
+                area_names,
+                cam_name,
+                target_area,
+                candidate,
+            ));
+            msgs.push(Msg::NudgeCameraOnMap {
                 camera: cam_id.clone(),
-                pos: next_pos,
-                area_id: target_area,
+                pos: candidate,
+                area_id: target_area.map(ToOwned::to_owned),
             });
         } else if consume_key(ui.ctx(), egui::Key::Enter) || consume_key(ui.ctx(), egui::Key::Space)
         {
@@ -256,15 +244,19 @@ pub(super) fn show_camera_marker(
             }
         }
         if moved {
-            let target_area = area_at_point(live_areas, current_world).map(ToOwned::to_owned);
-            let target_name = target_area
-                .as_deref()
-                .and_then(|aid| area_names.get(aid).copied());
-            mem.announce(i18n::map_status_moved_cam(cam_name, target_name));
+            // A drop outside every area keeps the camera in its area, now outdoors.
+            let target_area = drop_area(live_areas, current_world, current_area_id);
+            mem.announce(wall::moved_status(
+                live_areas,
+                area_names,
+                cam_name,
+                target_area,
+                current_world,
+            ));
             msgs.push(Msg::MoveCameraOnMap {
                 camera: cam_id.clone(),
                 pos: current_world,
-                area_id: target_area,
+                area_id: target_area.map(ToOwned::to_owned),
             });
             return;
         }

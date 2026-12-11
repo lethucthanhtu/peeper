@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use camdeck_config::areas::{AreaLayoutInput, MapPoint, ResolvedMapLayout, compute_map_layout};
+use camdeck_config::map_placement;
 use camdeck_core::ids::DeviceId;
 
 use super::areas::canonicalize_saved_areas;
@@ -108,7 +109,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     for m in &members {
                         state.settings.map_cameras.remove(m.as_str());
                     }
-                    let moved = next.clamp_point_inside(pos.translated(dx, dy));
+                    // Cameras keep their spot relative to the walls: inside
+                    // stays inside, an outdoor camera stays outdoors.
+                    let moved = pos.translated(dx, dy);
                     state
                         .settings
                         .map_cameras
@@ -122,6 +125,12 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let Some(next) = rect.sanitize() else {
                 return Vec::new();
             };
+            let layout = state.map_layout();
+            let prev = layout
+                .areas
+                .iter()
+                .find(|a| a.id == id)
+                .map_or(next, |a| a.rect);
             let Some(area) = state.settings.areas.iter_mut().find(|a| a.id == id) else {
                 return Vec::new();
             };
@@ -136,11 +145,11 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     for m in &members {
                         state.settings.map_cameras.remove(m.as_str());
                     }
-                    let clamped = next.clamp_point_inside(pos);
+                    let followed = map_placement::follow_resize(prev, next, pos);
                     state
                         .settings
                         .map_cameras
-                        .insert(canonical.as_str().to_owned(), clamped);
+                        .insert(canonical.as_str().to_owned(), followed);
                 }
             }
             canonicalize_saved_areas(state);
@@ -150,62 +159,12 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             camera,
             pos,
             area_id,
-        } => {
-            if state.camera(&camera).is_none() {
-                return Vec::new();
-            }
-            let Some(clean_pos) = pos.sanitize() else {
-                return Vec::new();
-            };
-            if let Some(ref target_id) = area_id
-                && !state.settings.areas.iter().any(|a| a.id == *target_id)
-            {
-                return Vec::new();
-            }
-            let (canonical, members) = state.area_group(&camera);
-            if let Some(ref target_id) = area_id {
-                let already_in_target = state
-                    .settings
-                    .areas
-                    .iter()
-                    .find(|a| a.id == *target_id)
-                    .is_some_and(|a| a.cameras.iter().any(|c| members.contains(c)));
-                if !already_in_target {
-                    for area in &mut state.settings.areas {
-                        area.cameras.retain(|c| !members.contains(c));
-                    }
-                    if let Some(target) =
-                        state.settings.areas.iter_mut().find(|a| a.id == *target_id)
-                    {
-                        target.cameras.push(canonical.clone());
-                    }
-                }
-            } else {
-                for area in &mut state.settings.areas {
-                    area.cameras.retain(|c| !members.contains(c));
-                }
-            }
-            let final_pos = if let Some(ref target_id) = area_id {
-                state
-                    .map_layout()
-                    .areas
-                    .into_iter()
-                    .find(|a| a.id == *target_id)
-                    .map(|a| a.rect.clamp_point_inside(clean_pos))
-                    .unwrap_or(clean_pos)
-            } else {
-                clean_pos
-            };
-            for m in &members {
-                state.settings.map_cameras.remove(m.as_str());
-            }
-            state
-                .settings
-                .map_cameras
-                .insert(canonical.as_str().to_owned(), final_pos);
-            canonicalize_saved_areas(state);
-            vec![Effect::SaveConfig]
-        }
+        } => place_camera(state, &camera, pos, area_id, true),
+        Msg::NudgeCameraOnMap {
+            camera,
+            pos,
+            area_id,
+        } => place_camera(state, &camera, pos, area_id, false),
         Msg::ResetMapLayout => {
             if !state.has_custom_map_positions() {
                 return Vec::new();
@@ -257,4 +216,68 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         other => unrouted(other),
     }
+}
+
+/// Puts `camera` at `pos` and makes it a member of `area_id` (`None`: unassigned). A pointer
+/// drop (`settle`) snaps onto a nearby wall and keeps an inside drop clear of the title header
+/// (`map_placement::settle_drop`); a key step lands exactly where asked, so it never gets stuck
+/// at a wall or an inset. Either way the point is clamped to the map canvas.
+fn place_camera(
+    state: &mut AppState,
+    camera: &DeviceId,
+    pos: MapPoint,
+    area_id: Option<String>,
+    settle: bool,
+) -> Vec<Effect> {
+    if state.camera(camera).is_none() {
+        return Vec::new();
+    }
+    let Some(clean_pos) = pos.sanitize() else {
+        return Vec::new();
+    };
+    if let Some(ref target_id) = area_id
+        && !state.settings.areas.iter().any(|a| a.id == *target_id)
+    {
+        return Vec::new();
+    }
+    let (canonical, members) = state.area_group(camera);
+    if let Some(ref target_id) = area_id {
+        let already_in_target = state
+            .settings
+            .areas
+            .iter()
+            .find(|a| a.id == *target_id)
+            .is_some_and(|a| a.cameras.iter().any(|c| members.contains(c)));
+        if !already_in_target {
+            for area in &mut state.settings.areas {
+                area.cameras.retain(|c| !members.contains(c));
+            }
+            if let Some(target) = state.settings.areas.iter_mut().find(|a| a.id == *target_id) {
+                target.cameras.push(canonical.clone());
+            }
+        }
+    } else {
+        for area in &mut state.settings.areas {
+            area.cameras.retain(|c| !members.contains(c));
+        }
+    }
+    let target_rect = match (&area_id, settle) {
+        (Some(target_id), true) => state
+            .map_layout()
+            .areas
+            .into_iter()
+            .find(|a| a.id == *target_id)
+            .map(|a| a.rect),
+        _ => None,
+    };
+    let final_pos = target_rect.map_or(clean_pos, |r| map_placement::settle_drop(r, clean_pos));
+    for m in &members {
+        state.settings.map_cameras.remove(m.as_str());
+    }
+    state
+        .settings
+        .map_cameras
+        .insert(canonical.as_str().to_owned(), final_pos);
+    canonicalize_saved_areas(state);
+    vec![Effect::SaveConfig]
 }

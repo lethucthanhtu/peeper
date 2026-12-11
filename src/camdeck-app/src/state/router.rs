@@ -220,6 +220,7 @@ fn route(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::MoveArea { .. }
         | Msg::ResizeArea { .. }
         | Msg::MoveCameraOnMap { .. }
+        | Msg::NudgeCameraOnMap { .. }
         | Msg::ResetMapLayout
         | Msg::Sitemap(..)
         | Msg::OpenCameraFromMap(..)) => map::reduce(state, m),

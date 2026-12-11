@@ -500,13 +500,23 @@ pub enum Msg {
         id: String,
         rect: MapRect,
     },
-    /// Resizes an area's 2D sketch map region and clamps its member cameras' saved markers inside it.
+    /// Resizes an area's 2D sketch map region. Saved markers keep their side of the wall
+    /// (`map_placement::follow_resize`): inside stays inside, on the wall follows it, outside stays.
     ResizeArea {
         id: String,
         rect: MapRect,
     },
     /// Moves a camera marker on the 2D sketch map and updates its area membership (`Some` or unassigned).
+    /// The drop settles against the target area (`map_placement::settle_drop`): near the wall snaps
+    /// onto it, inside keeps clear of the header, outside stays where it was dropped on the canvas.
     MoveCameraOnMap {
+        camera: DeviceId,
+        pos: MapPoint,
+        area_id: Option<String>,
+    },
+    /// Moves a camera marker one key step: like [`Msg::MoveCameraOnMap`], but the point is only
+    /// clamped to the map canvas, so repeated steps cross a wall instead of sticking to it.
+    NudgeCameraOnMap {
         camera: DeviceId,
         pos: MapPoint,
         area_id: Option<String>,

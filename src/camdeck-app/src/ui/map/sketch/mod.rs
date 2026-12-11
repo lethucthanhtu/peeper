@@ -50,6 +50,7 @@ mod new_area;
 mod rename;
 mod suggestions;
 mod transform;
+mod wall;
 
 /// Transient UI state for the area sketch on the Map screen. Owned by `UiState`.
 #[derive(Debug, Default)]
