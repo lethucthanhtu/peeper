@@ -791,14 +791,14 @@ It ships in the default build.
   `camdeck_pano::build3d`) runs one build per process in its own JSON-lines protocol
   (`protocol::build3d`, `v` 1): one request, progress lines (`stage`, `fraction`, `eta_s`) at most
   twice a second, one result. A `Pipeline` of `Stage`s runs on at most 4 threads; each finished
-  stage writes an atomic, input-fingerprinted checkpoint, so a stopped build keeps only finished
+  stage writes an atomic checkpoint keyed by its input, the resolution and the stage version, so a stopped build keeps only finished
   stages and a rerun skips them; `result.json` is written only after the last stage. Until the
   estimator exists the pipeline is one pass-through stage. In the app, `build3d::gate` turns a
   measured `Machine` (`probe`) into `Ready(Profile)`, `Refused` or `Deferred` (named constants:
   4 CPUs, 8 GB, 3 GB free disk; 4-7 CPUs get 2 threads and half resolution; battery waits), and
   `Build3dState` is what the Map screen will show. `runner` launches the helper through
   `spawn_helper` with a 2048 MB cap and a 60-minute limit, checks the protocol version, reports
-  the Job's peak memory and has `install` replace `site.json` atomically only with a complete
+  the Job's peak memory (on failure too) and has `install` replace `site.json` atomically only with a complete
   result and only if the 2D file did not change meanwhile; any failure leaves it untouched.
 - **App wiring** (`camdeck-app/src/sitemap/`): `Msg::Sitemap(SitemapMsg)` and
   `Effect::Sitemap(SitemapEffect)` follow the usual reducer path. `sitemap::observe` reads PTZ
