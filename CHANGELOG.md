@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.47] - 2026-12-11
+
 ### Fixed
 - **Measure turning range** on the **Map** did nothing: the camera did not turn and nothing was shown. The Map hides the camera tiles, so after a few seconds a camera's picture was asleep, and a camera that cannot report its position then had nothing to measure by. Peeper now keeps that camera's picture awake while it measures, waits up to 20 seconds for it, and, when it still cannot measure, says so in red in the side panel and that the camera did not move. The measurement also writes what it does to the log.
 
