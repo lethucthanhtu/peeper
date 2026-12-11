@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Groundwork for the 3D site map's first build (not shown in the app yet). The build runs in the background helper with its own limits: at most 2 GB of memory, 4 processor cores, low priority and one hour. It saves its progress step by step, and your 2D map is only replaced when a build has finished completely; a failed or stopped build leaves it as it was. A PC with fewer than 4 cores, less than 8 GB of memory or less than 3 GB of free disk space is told why it cannot build the 3D map, a laptop on battery waits for mains power, and the 2D map always stays available.
+
 ## [0.5.47] - 2026-12-11
 
 ### Fixed
