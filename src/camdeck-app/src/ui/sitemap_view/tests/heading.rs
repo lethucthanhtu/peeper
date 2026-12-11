@@ -278,3 +278,14 @@ fn leaving_the_heading_field_unchanged_sends_nothing() {
     let sent = sent(&rig);
     assert!(!sent.iter().any(|m| m.contains("CameraYaw")), "{sent:?}");
 }
+
+#[test]
+fn the_map_stays_flat_while_the_heading_is_asked() {
+    let rig = rig(asking(135.0), empty_site());
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::RadioButton, "3D")
+            .is_none()
+    );
+    assert!(arrow_label(&rig).starts_with("Heading of Gate"));
+}

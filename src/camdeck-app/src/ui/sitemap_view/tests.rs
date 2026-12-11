@@ -28,6 +28,7 @@ use crate::ui::theme;
 
 mod facing;
 mod heading;
+mod iso;
 mod map_screen;
 mod measure;
 mod result;
@@ -507,10 +508,14 @@ fn view_round_trips_between_site_and_screen() {
 
 /// How long the frame that draws the view asks to wait before the next one.
 fn repaint_delay(state: &AppState, site: &Site) -> Duration {
+    repaint_delay_from(state, site, ViewState::default())
+}
+
+/// [`repaint_delay`], starting from the view state `mem`.
+fn repaint_delay_from(state: &AppState, site: &Site, mut mem: ViewState) -> Duration {
     let ctx = egui::Context::default();
     i18n::install_fonts(&ctx);
     theme::install(&ctx);
-    let mut mem = ViewState::default();
     let mut delay = Duration::ZERO;
     for _ in 0..3 {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {

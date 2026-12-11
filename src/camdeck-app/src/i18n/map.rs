@@ -5,6 +5,8 @@
 use super::{Lang, current};
 
 pub mod facing;
+// The 3D view of the site map.
+pub mod iso;
 pub mod pan_range;
 pub mod wall;
 
