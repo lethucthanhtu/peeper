@@ -65,6 +65,8 @@ type JpegRx = oneshot::Receiver<Result<Vec<u8>, Error>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Ui {
     visible: bool,
+    /// How many [`LiveHold`]s keep the tile awake, whatever `visible` says.
+    holds: u32,
     target: TileSize,
     /// The source region to decode and whether to scale it sharp (ADR-0053).
     crop: (CropRect, bool),
@@ -175,6 +177,7 @@ impl TileRunner {
         let (ctrl_tx, ctrl_rx) = mpsc::unbounded_channel();
         let (ui_tx, ui_rx) = watch::channel(Ui {
             visible: true,
+            holds: 0,
             target: DEFAULT_TARGET,
             crop: (CropRect::FULL, false),
         });
@@ -266,6 +269,14 @@ impl TileHandle {
             ui.visible = visible;
             changed
         });
+    }
+
+    /// Keeps the tile awake (decoding and handing off frames, or reopening if it had paused)
+    /// while the returned [`LiveHold`] lives, even when the UI hides the tile. The UI's own
+    /// visibility is kept and applies again once the last hold is released.
+    pub fn hold_live(self: &Arc<Self>) -> LiveHold {
+        self.ui.send_modify(|ui| ui.holds += 1);
+        LiveHold(Arc::clone(self))
     }
 
     pub fn set_target(&self, target: TileSize) {
@@ -397,6 +408,17 @@ impl TileHandle {
             .await
             .map_err(|_| Error::Timeout)?
             .map_err(|_| gone())?
+    }
+}
+
+/// Keeps a tile awake while it lives; see [`TileHandle::hold_live`].
+pub struct LiveHold(Arc<TileHandle>);
+
+impl Drop for LiveHold {
+    fn drop(&mut self) {
+        self.0
+            .ui
+            .send_modify(|ui| ui.holds = ui.holds.saturating_sub(1));
     }
 }
 
@@ -764,12 +786,13 @@ impl Runner {
                 p.s.pipe.set_crop(crop, sharp);
             }
         }
-        if ui.visible != self.visible {
-            self.visible = ui.visible;
+        let visible = ui.visible || ui.holds > 0;
+        if visible != self.visible {
+            self.visible = visible;
             if let Some(s) = &self.cur {
-                s.pipe.set_visible(ui.visible);
+                s.pipe.set_visible(visible);
             }
-            self.queue.push_back(if ui.visible {
+            self.queue.push_back(if visible {
                 Event::Visible
             } else {
                 Event::Hidden
@@ -2133,6 +2156,68 @@ mod tests {
         runner.on_wake(Wake::Timer).await;
         runner.settle().await;
         assert_eq!(runner.state, State::Paused);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_held_tile_stays_awake_while_the_ui_hides_it() {
+        let (mut runner, handle, _rig, _id) = live_runner().await;
+        let handle = Arc::new(handle);
+        let hold = handle.hold_live();
+        handle.set_visible(false);
+        runner.apply_ui();
+        assert!(runner.visible, "the hold keeps the tile visible");
+        assert!(runner.queue.is_empty(), "no Hidden event is queued");
+        tokio::time::advance(runner.tuning.hidden_pause).await;
+        runner.on_wake(Wake::Timer).await;
+        runner.settle().await;
+        assert_eq!(runner.state.kind(), StateKind::Live);
+        assert!(runner.cur.is_some(), "the session stays open");
+
+        drop(hold);
+        runner.apply_ui();
+        assert!(
+            !runner.visible,
+            "the UI's hide applies once the hold is gone"
+        );
+        assert_eq!(runner.queue, VecDeque::from([Event::Hidden]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hold_wakes_a_tile_the_ui_already_paused() {
+        let (mut runner, handle, _rig, _id) = live_runner().await;
+        let handle = Arc::new(handle);
+        handle.set_visible(false);
+        runner.apply_ui();
+        runner.settle().await;
+        tokio::time::advance(runner.tuning.hidden_pause).await;
+        runner.on_wake(Wake::Timer).await;
+        runner.settle().await;
+        assert_eq!(runner.state, State::Paused);
+
+        let _hold = handle.hold_live();
+        runner.apply_ui();
+        runner.settle().await;
+        assert_ne!(
+            runner.state.kind(),
+            StateKind::Paused,
+            "the held tile is opening a session again"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_tile_hides_only_after_the_last_hold_goes() {
+        let (mut runner, handle, _rig, _id) = live_runner().await;
+        let handle = Arc::new(handle);
+        handle.set_visible(false);
+        let (a, b) = (handle.hold_live(), handle.hold_live());
+        runner.apply_ui();
+        assert!(runner.visible);
+        drop(a);
+        runner.apply_ui();
+        assert!(runner.visible, "one hold is still left");
+        drop(b);
+        runner.apply_ui();
+        assert!(!runner.visible);
     }
 
     #[tokio::test(start_paused = true)]
