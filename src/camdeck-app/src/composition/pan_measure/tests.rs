@@ -380,6 +380,45 @@ fn a_stop_the_ui_gave_up_on_never_reaches_the_camera_after_the_new_owner() {
     assert_eq!(cam.log(), [Cmd::Move(OWNER)]);
 }
 
+/// Real time: a stop already handed to the camera when the runtime stalls cannot be called back.
+/// It reached the camera before the UI gave up, so the new owner's move still comes after it and
+/// stands. What happens on the wire past that point is out of the app's hands (ADR-0074).
+#[test]
+fn a_stop_already_sent_when_the_ui_gives_up_lands_before_the_new_owner() {
+    /// How long the stop's reply is held up, with the runtime stalled on it.
+    const STALL: Duration = Duration::from_millis(400);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let handle = rt.handle().clone();
+    let (quit, quitting) = tokio::sync::oneshot::channel::<()>();
+    let driver = std::thread::spawn(move || {
+        rt.block_on(async {
+            let _ = quitting.await;
+        });
+    });
+    let cam = Cam::new(None);
+    let stopping = Arc::clone(&cam);
+    let stop: BoxFuture<'static, ()> = Box::pin(async move {
+        let sent = stopping.stop();
+        std::thread::sleep(STALL);
+        let _ = sent.await;
+    });
+    wait_at_most(&handle, stop, Duration::from_millis(50));
+    drop(cam.continuous_move(
+        PtzVelocity::clamped(OWNER, 0.0, 0.0),
+        Duration::from_secs(1),
+    ));
+    std::thread::sleep(STALL * 2);
+    let _ = quit.send(());
+    driver.join().unwrap();
+
+    assert_eq!(cam.log(), [Cmd::Stop, Cmd::Move(OWNER)]);
+    assert!(cam.advance().vel > 0.0, "the new owner's move stands");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_removed_camera_is_stopped_and_brought_back_after_it_left_the_device_list() {
     let runner = Runner::default();

@@ -44,12 +44,20 @@ real range is to turn the camera and watch where it stops.
    - **A stop that runs over.** When the stop of a takeover (one second) or of quitting (two
      seconds) has not finished in time, for example because the camera is slow to answer, Peeper
      drops it and sends a bare stop on a fresh connection instead, for at most one more second,
-     and logs both. The dropped stop can then no longer reach the camera after the new owner's
-     command and stop that. Only after this does the new command go out, or the app close. The
+     and logs both. No part of the dropped stop that has not gone out yet is sent after that
+     (a request already on the wire: see the limit below). Only after this does the new command go out, or the app close. The
      app waits `GUARD_MARGIN` (half a second) longer than these limits, because their clock
      starts only when the stop really begins, which can be a little after the app starts waiting.
      If even that runs out (the runtime is stalled), the app drops the stop work before the new
-     command goes out, so a late stop cannot halt the new owner's move.
+     command goes out, so no stop starts after it.
+
+     **Limit, accepted.** Dropping the work cannot call back a stop request already written to the
+     network. Commands to a camera go out on separate requests with no shared queue (true of all
+     PTZ in Peeper, not only here), so the camera may, rarely, act on such a stop after the new
+     owner's command and halt it. This needs the runtime stalled for over two seconds while a
+     stop is mid-send. No client-side token or queue can close it: the request is already past
+     every point the app controls. It is accepted because the outcome is fail-safe: the camera
+     stops, nothing turns it the wrong way, and the owner's next press moves it again.
 6. **Kept in the site file.** The result is a `PanRange` per camera on the map: the two ends in
    the generic space (when known), the degrees between them, the degrees left of centre, a
    full-turn flag and where it came from. Facing uses it in place of 180 degrees per unit. Older
