@@ -394,3 +394,12 @@ fn turning_across_180_degrees_is_measured_the_short_way() {
     );
     assert_eq!(spatial.structures.len(), 2);
 }
+
+#[test]
+fn an_unknown_owner_mount_clears_the_fact_and_keeps_the_estimate() {
+    let mut spatial = detected();
+    spatial.set_mount_fact(cam("a"), Mount::Indoor);
+    spatial.set_mount_fact(cam("a"), Mount::Unknown);
+    assert!(!spatial.mount_facts.contains_key(&cam("a")));
+    assert_eq!(spatial.mount_of(&cam("a")), Mount::Outdoor);
+}

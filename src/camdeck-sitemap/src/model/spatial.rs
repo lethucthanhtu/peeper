@@ -215,8 +215,13 @@ impl Spatial {
     }
 
     /// Record the owner's fact of how `camera` is mounted. The detected estimate stays.
+    /// [`Mount::Unknown`] is no fact: it clears the owner's fact, so the estimate shows again.
     pub fn set_mount_fact(&mut self, camera: CameraKey, mount: Mount) {
-        self.mount_facts.insert(camera, mount);
+        if mount == Mount::Unknown {
+            self.mount_facts.remove(&camera);
+        } else {
+            self.mount_facts.insert(camera, mount);
+        }
     }
 
     /// How `camera` is mounted: the owner's fact, else the build's estimate, else unknown.
