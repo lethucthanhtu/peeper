@@ -380,14 +380,11 @@ fn a_stop_the_ui_gave_up_on_never_reaches_the_camera_after_the_new_owner() {
     assert_eq!(cam.log(), [Cmd::Move(OWNER)]);
 }
 
-/// Real time: a stop already handed to the camera when the runtime stalls cannot be called back.
-/// It reached the camera before the UI gave up, so the new owner's move still comes after it and
-/// stands. What happens on the wire past that point is out of the app's hands (ADR-0074).
+/// Real time: a stop already handed to the camera cannot be called back when the UI gives up. It
+/// reached the camera before the give-up, so the new owner's move still comes after it and stands.
+/// What happens on the wire past that point is out of the app's hands (ADR-0074).
 #[test]
 fn a_stop_already_sent_when_the_ui_gives_up_lands_before_the_new_owner() {
-    /// How long the stop's reply is held up, with the runtime stalled on it.
-    const STALL: Duration = Duration::from_millis(400);
-
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -400,10 +397,14 @@ fn a_stop_already_sent_when_the_ui_gives_up_lands_before_the_new_owner() {
         });
     });
     let cam = Cam::new(None);
-    let stopping = Arc::clone(&cam);
+    // The stop is handed to the camera before the UI starts waiting, and its reply is held up
+    // (the runtime stalled on it) until the test lets it go, so the UI is sure to give up.
+    // The stop borrows the camera; one leaked handle to this test's fake lets it outlive the scope.
+    let stopping: &'static Arc<Cam> = Box::leak(Box::new(Arc::clone(&cam)));
+    let sent = stopping.stop();
+    let (release, released) = std::sync::mpsc::channel::<()>();
     let stop: BoxFuture<'static, ()> = Box::pin(async move {
-        let sent = stopping.stop();
-        std::thread::sleep(STALL);
+        let _ = released.recv();
         let _ = sent.await;
     });
     wait_at_most(&handle, stop, Duration::from_millis(50));
@@ -411,7 +412,7 @@ fn a_stop_already_sent_when_the_ui_gives_up_lands_before_the_new_owner() {
         PtzVelocity::clamped(OWNER, 0.0, 0.0),
         Duration::from_secs(1),
     ));
-    std::thread::sleep(STALL * 2);
+    let _ = release.send(());
     let _ = quit.send(());
     driver.join().unwrap();
 
