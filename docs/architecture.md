@@ -765,6 +765,22 @@ It ships in the default build.
   and homography; feature `synth` adds a synthetic scene, a view renderer and `FakePtzCamera`.
   `camdeck-app` may depend on it only with `default-features = false`; `scripts/check-deps.ps1`
   checks that no image code reaches the app.
+- **Synthetic 2.5D truth** (`camdeck-geo::synth::yard3d`, behind feature `synth`): deterministic
+  seeded sites expose ground samples, structure and occluder footprints/heights, camera pose and
+  mount truth, person/moving-object tracks, ground-mask projections, and panorama corner bearings.
+  Panorama yaw is clockwise from site +Y and normalized to `[0, 360)`; relative yaw uses the same
+  convention from the camera home heading. Mount truth is deliberately duplicated in `camdeck-geo`
+  to keep the geometry crate independent of `camdeck-sitemap`:
+
+  | `camdeck_geo::CameraMountTruth` | `camdeck_sitemap::Mount` |
+  |---|---|
+  | `Indoor` | `Indoor` |
+  | `Outdoor` | `Outdoor` |
+  | `OnWall { structure, side }` | `OnWall { structure, side }` |
+  | `Unknown` | `Unknown` |
+
+  `TruthSide::{Left, Right}` maps directly to `Side::{Left, Right}`. `yard3d(seed)` supplements
+  and does not change the legacy `yard(seed)` fixture.
 - **`camdeck-sitemap`** (pure, shared with 4.10): `pose` and `pose_watch` hold `PoseState`
   (`Known`, `Settling`, `Unknown`) and react to PTZ moves. `build` is the Build-map state machine
   (`Idle`, `Capturing`, `Analysing`, `Draft`, `Asking`, `Ready`, `Failed`). It returns

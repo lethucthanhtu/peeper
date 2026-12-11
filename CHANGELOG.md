@@ -7,9 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- The `camdeck-geo` synthetic yard now exposes deterministic 2.5D geometry and evidence truth through `synth::yard3d(seed)`: varied ground heights, wall/building footprints and height bounds, camera height/tilt/mounts, opaque clutter, person head/foot tracks, ground-mask edges and PTZ panorama yaw observations. The scene marks missed detections, foliage-like clutter, moving-object false occluders, no-wall views and cross-view disagreement; existing `yard(seed)` output is unchanged.
-
 ## [0.5.47] - 2026-12-11
 
 ### Fixed

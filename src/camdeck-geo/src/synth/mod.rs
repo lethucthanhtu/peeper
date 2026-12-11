@@ -6,6 +6,8 @@
 //! [`crate::camera::PinholeCamera`] and emits image-space detections; [`ground_frame`] emits
 //! poles and standing people for calibration tests. No pixels, no real-site data, no clock: the
 //! same seed always gives the same output.
+//! [`yard3d`] adds seeded 2.5D site geometry, per-camera mount truth and geometric observation
+//! cues for evaluator lanes; it does not alter [`yard`].
 //!
 //! World frame: metres, +x east, +y north, camera 0 at the origin looking along +y. A camera's
 //! yaw is its heading in radians, 0 along +y and clockwise positive, which is the convention of
@@ -29,8 +31,8 @@ pub use view::SEE_RANGE_M;
 pub use walkers::{SynthClass, SynthDetection, walk};
 pub use yard::{Yard, YardCamera, yard};
 pub use yard3d::{
-    CameraMountTruth, CameraTruth, GroundMaskEdge, HardCase, PanoramaEdge, PersonPointTruth,
-    PersonTrackTruth, StructureTruth, TruthSide, Yard3d, yard3d,
+    CameraMountTruth, CameraTruth, GroundMaskEdge, HardCase, OccluderKind, OccluderTruth,
+    PanoramaEdge, PersonPointTruth, PersonTrackTruth, StructureTruth, TruthSide, Yard3d, yard3d,
 };
 
 /// Nominal walking speed in metres per second used for truth transit times.
