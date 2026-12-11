@@ -1630,32 +1630,32 @@ fn settings_toggles_tabs_and_folder_input_work_via_accesskit() {
     let _ =
         harness.get_by(|n| n.role() == Role::Alert && n.value().as_deref() == Some(error.as_str()));
 
-    // 7. A folder on the system drive is saved (owner decision D1, UX-06) and the field shows an
-    // accessible warning about it. The check never touches the disk.
-    let on_system = format!(r"{}\SystemSnaps", system_drive_root());
-    {
-        let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
-        input.focus();
-        input.set_text_value_accesskit(&on_system);
-    }
-    harness.run();
-    let apply_buttons: Vec<_> = harness
-        .get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply))
-        .collect();
-    apply_buttons[0].click();
-    harness.run();
-    assert_eq!(
-        harness.state().state.settings.snapshot_dir,
-        Some(PathBuf::from(&on_system))
-    );
-    // The warning is a polite status line: icon, the word "Warning:" and the message (UX-50).
+    // 7. A system-drive folder is saved (D1, UX-06) with a polite warning (UX-50), no disk access.
+    // Other saved folders may be on that drive too (CI's temp dir is), so compare with one off it.
     let warning = format!(
         "{}: {}",
         i18n::t(Key::SettingsStatusWarning),
         i18n::t(Key::SettingsDirOnSystemDrive)
     );
-    let _ = harness
-        .get_by(|n| n.role() == Role::Status && n.value().as_deref() == Some(warning.as_str()));
+    let mut save_snapshots = |dir: &str| {
+        let input = harness.get_by_role_and_label(Role::TextInput, snaps_label);
+        input.focus();
+        input.set_text_value_accesskit(dir);
+        harness.run();
+        let apply = harness.get_all_by_role_and_label(Role::Button, i18n::t(Key::Apply));
+        apply.into_iter().next().unwrap().click();
+        harness.run();
+        assert_eq!(
+            harness.state().state.settings.snapshot_dir,
+            Some(PathBuf::from(dir))
+        );
+        let on = harness
+            .query_all_by(|n| n.role() == Role::Status && n.value() == Some(warning.clone()));
+        on.count()
+    };
+    let elsewhere = save_snapshots(r"Z:\SystemSnaps");
+    let on_system = format!(r"{}\SystemSnaps", system_drive_root());
+    assert_eq!(save_snapshots(&on_system), elsewhere + 1);
 }
 
 /// `%SystemDrive%` as `X:`, falling back to `C:`.
