@@ -66,6 +66,8 @@ pub enum TruthSide {
 pub struct CameraTruth {
     /// Lens, world position and heading, in the same convention as [`YardCamera`].
     pub camera: YardCamera,
+    /// Index in `Yard::cameras`; `None` for a supplemental camera absent from the base yard.
+    pub yard_camera_index: Option<usize>,
     /// Lens height above local ground, metres.
     pub height_m: f32,
     /// Downward home-view tilt from horizontal, degrees.

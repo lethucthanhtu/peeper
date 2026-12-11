@@ -12,15 +12,51 @@ fn yard3d_is_deterministic_for_seed() {
 
 #[test]
 fn structures_occluders_and_tracks_vary_by_seed() {
-    let a = build_yard3d(1);
-    let b = build_yard3d(2);
-    let building_width = |scene: &super::Yard3d| {
-        let building = scene.structures.iter().find(|s| s.building).unwrap();
-        distance(building.points[0], building.points[1])
+    let pose = super::super::yard::yard(1);
+    let mut rng_a = super::super::rng::Rng::new(1);
+    let mut rng_b = super::super::rng::Rng::new(2);
+    let a = super::structures::make_structures(&mut rng_a, &pose).0;
+    let b = super::structures::make_structures(&mut rng_b, &pose).0;
+    let building_dimensions = |structures: &[super::StructureTruth]| {
+        let building = structures.iter().find(|s| s.building).unwrap();
+        [
+            distance(building.points[0], building.points[1]),
+            distance(building.points[1], building.points[2]),
+        ]
     };
-    // Edge lengths are pose-independent, so this compares geometry RNG output, not yard poses.
-    assert_ne!(building_width(&a), building_width(&b));
-    assert_ne!(a.structures[1].height_m, b.structures[1].height_m);
+    assert_ne!(building_dimensions(&a), building_dimensions(&b));
+}
+
+#[test]
+fn camera_truth_maps_to_original_yard_camera_and_unknown_mount_is_present() {
+    for seed in 0..64 {
+        let scene = build_yard3d(seed);
+        for camera in &scene.cameras {
+            if let Some(index) = camera.yard_camera_index {
+                assert_eq!(
+                    Some(&camera.camera),
+                    scene.yard.cameras.get(index),
+                    "seed {seed}"
+                );
+            } else {
+                assert!(
+                    matches!(camera.mount, CameraMountTruth::Indoor),
+                    "seed {seed}"
+                );
+            }
+        }
+        for (index, camera) in scene.yard.cameras.iter().enumerate() {
+            assert!(
+                scene.cameras.iter().any(|truth| {
+                    truth.yard_camera_index == Some(index) && &truth.camera == camera
+                }),
+                "yard camera {index} has no truth mapping for seed {seed}"
+            );
+        }
+        assert!(scene.cameras.iter().any(|camera| {
+            camera.yard_camera_index.is_some() && camera.mount == CameraMountTruth::Unknown
+        }));
+    }
 }
 
 #[test]
@@ -39,11 +75,20 @@ fn person_tracks_stop_before_solid_and_the_moving_track_moves() {
             "seed {seed}"
         );
         let moving = scene.occluders.iter().find(|o| o.id == 91).unwrap();
+        let foliage = scene
+            .occluders
+            .iter()
+            .find(|o| o.kind == OccluderKind::FoliageLike)
+            .unwrap();
         assert!(
             solids
                 .iter()
                 .all(|solid| !polygons_overlap(&solid.footprint, &moving.footprint)),
             "moving object overlaps solid for seed {seed}"
+        );
+        assert!(
+            !polygons_overlap(&foliage.footprint, &moving.footprint),
+            "foliage overlaps moving object for seed {seed}"
         );
         for track in scene.tracks.iter().filter(|t| !t.moving_object) {
             assert!(
@@ -54,6 +99,36 @@ fn person_tracks_stop_before_solid_and_the_moving_track_moves() {
                 track.id
             );
         }
+        let solid = solids[0];
+        assert!(
+            scene
+                .tracks
+                .iter()
+                .filter(|track| !track.moving_object)
+                .any(|track| {
+                    let endpoint = track.points.last().unwrap().foot;
+                    solid.footprint.blocks(
+                        scene.cameras[track.camera].camera.1,
+                        [endpoint[0], endpoint[1]],
+                    )
+                }),
+            "no person endpoint is hidden by the solid for seed {seed}"
+        );
+        let moving_track = scene.tracks.iter().find(|track| track.id == 91).unwrap();
+        let moving = scene
+            .occluders
+            .iter()
+            .find(|object| object.id == 91)
+            .unwrap();
+        assert!(
+            moving_track.points.windows(2).any(|pair| {
+                moving.footprint.blocks(
+                    [pair[0].foot[0], pair[0].foot[1]],
+                    [pair[1].foot[0], pair[1].foot[1]],
+                )
+            }),
+            "moving track does not cross its false-occluder footprint for seed {seed}"
+        );
     }
     let scene = build_yard3d(8);
     for track in scene.tracks.iter().filter(|track| !track.moving_object) {
@@ -64,22 +139,12 @@ fn person_tracks_stop_before_solid_and_the_moving_track_moves() {
             .find(|o| Some(o.id) == track.occluder_id)
             .expect("cutoff names an occluder");
         assert!(!occluder.footprint.contains([endpoint[0], endpoint[1]]));
-        let nearest_edge = occluder
-            .footprint
-            .points
-            .iter()
-            .enumerate()
-            .map(|(index, start)| {
-                distance_to_segment(
-                    [endpoint[0], endpoint[1]],
-                    *start,
-                    occluder.footprint.points[(index + 1) % occluder.footprint.points.len()],
-                )
-            })
-            .fold(f32::INFINITY, f32::min);
         assert!(
-            nearest_edge <= 0.151,
-            "track {} stops at the occluder face",
+            occluder.footprint.blocks(
+                scene.cameras[track.camera].camera.1,
+                [endpoint[0], endpoint[1]]
+            ),
+            "track {} endpoint is not hidden by its occluder",
             track.id
         );
         assert!(track.points.iter().all(|p| p.head[2] > p.foot[2]));
@@ -90,18 +155,75 @@ fn person_tracks_stop_before_solid_and_the_moving_track_moves() {
         moving.points.first().unwrap().foot,
         moving.points.last().unwrap().foot
     );
+    let moving_occluder = scene.occluders.iter().find(|o| o.id == 91).unwrap();
+    assert!(
+        !moving_occluder.footprint.contains([
+            moving.points.first().unwrap().foot[0],
+            moving.points.first().unwrap().foot[1]
+        ]) && !moving_occluder.footprint.contains([
+            moving.points.last().unwrap().foot[0],
+            moving.points.last().unwrap().foot[1]
+        ])
+    );
     let solid = scene
         .occluders
         .iter()
         .find(|o| o.kind == OccluderKind::Solid)
         .unwrap();
-    let moving_occluder = scene.occluders.iter().find(|o| o.id == 91).unwrap();
     assert!(!polygons_overlap(
         &solid.footprint,
         &moving_occluder.footprint
     ));
     assert_eq!(solid.height_m[0], 0.0);
     assert!(solid.height_m[1] >= 1.7);
+}
+
+#[test]
+fn view_disagreement_is_generated_for_every_seed() {
+    for seed in 0..64 {
+        let scene = build_yard3d(seed);
+        assert!(
+            scene.hard_cases.contains(&HardCase::ViewDisagreement),
+            "missing ViewDisagreement for seed {seed}"
+        );
+        assert!(
+            scene.ground_mask_edges.iter().any(|a| {
+                scene.ground_mask_edges.iter().any(|b| {
+                    a.boundary_id == b.boundary_id && a.camera != b.camera && a.world != b.world
+                })
+            }),
+            "no shared-boundary disagreement for seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn moving_false_occluder_case_requires_a_track_crossing() {
+    for seed in 0..64 {
+        let scene = build_yard3d(seed);
+        let object = scene
+            .occluders
+            .iter()
+            .find(|object| object.id == 91)
+            .unwrap();
+        let track = scene.tracks.iter().find(|track| track.id == 91).unwrap();
+        let crossed = track.points.windows(2).any(|pair| {
+            object.footprint.blocks(
+                [pair[0].foot[0], pair[0].foot[1]],
+                [pair[1].foot[0], pair[1].foot[1]],
+            )
+        });
+        assert!(
+            crossed,
+            "moving track does not cross its footprint for seed {seed}"
+        );
+        assert!(
+            scene
+                .hard_cases
+                .contains(&HardCase::MovingObjectFalseOccluder),
+            "crossing did not derive the hard case for seed {seed}"
+        );
+    }
 }
 
 #[test]

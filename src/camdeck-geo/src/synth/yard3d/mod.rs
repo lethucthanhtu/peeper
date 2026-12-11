@@ -83,9 +83,16 @@ fn derive_hard_cases(
     if tracks.iter().any(|track| {
         track.moving_object
             && track.occluder_id.is_some_and(|id| {
-                occluders
-                    .iter()
-                    .any(|object| object.id == id && object.kind == OccluderKind::MovingObject)
+                occluders.iter().any(|object| {
+                    object.id == id
+                        && object.kind == OccluderKind::MovingObject
+                        && track.points.windows(2).any(|pair| {
+                            object.footprint.blocks(
+                                [pair[0].foot[0], pair[0].foot[1]],
+                                [pair[1].foot[0], pair[1].foot[1]],
+                            )
+                        })
+                })
             })
     }) {
         cases.push(HardCase::MovingObjectFalseOccluder);

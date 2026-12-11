@@ -22,26 +22,45 @@ pub(super) fn make_tracks(
         .iter()
         .map(|point| point[0] * along[0] + point[1] * along[1])
         .fold(f32::INFINITY, f32::min);
+    let far_edge = solid
+        .footprint
+        .points
+        .iter()
+        .map(|point| point[0] * along[0] + point[1] * along[1])
+        .fold(f32::NEG_INFINITY, f32::max);
     let across_center = center[0] * across[0] + center[1] * across[1];
+    let across_half_width = solid
+        .footprint
+        .points
+        .iter()
+        .map(|point| (point[0] * across[0] + point[1] * across[1] - across_center).abs())
+        .fold(0.0_f32, f32::max);
     let moving_center = centroid(&moving.footprint.points);
     let start = offset(camera_position, along, 2.0);
     let mut tracks = Vec::new();
 
     for id in 0..3 {
         let lane = rng.range(-0.2, 0.2);
-        let endpoint = [
-            along[0] * (near_edge - 0.15) + across[0] * (across_center + lane),
-            along[1] * (near_edge - 0.15) + across[1] * (across_center + lane),
+        let bypass = across_center + lane + across_half_width + 0.35;
+        let feet = [
+            start,
+            [
+                along[0] * (near_edge - 0.15) + across[0] * bypass,
+                along[1] * (near_edge - 0.15) + across[1] * bypass,
+            ],
+            [
+                along[0] * (far_edge + 0.15) + across[0] * bypass,
+                along[1] * (far_edge + 0.15) + across[1] * bypass,
+            ],
+            [
+                along[0] * (far_edge + 0.2) + across[0] * (across_center + lane),
+                along[1] * (far_edge + 0.2) + across[1] * (across_center + lane),
+            ],
         ];
-        let points = (0..4)
-            .map(|index| {
-                let fraction = index as f32 / 3.0;
-                let foot = [
-                    start[0] + (endpoint[0] - start[0]) * fraction,
-                    start[1] + (endpoint[1] - start[1]) * fraction,
-                ];
-                person_point(index as f32 * 0.5, foot, 1.7, ground_slope)
-            })
+        let points = feet
+            .into_iter()
+            .enumerate()
+            .map(|(index, foot)| person_point(index as f32 * 0.5, foot, 1.7, ground_slope))
             .collect();
         tracks.push(PersonTrackTruth {
             id,
@@ -55,7 +74,7 @@ pub(super) fn make_tracks(
 
     let moving_points = (0..3)
         .map(|index| {
-            let foot = offset(moving_center, along, (index as f32 - 1.0) * 0.3);
+            let foot = offset(moving_center, along, (index as f32 - 1.0) * 0.8);
             person_point(index as f32 * 0.25, foot, 1.2, ground_slope)
         })
         .collect();

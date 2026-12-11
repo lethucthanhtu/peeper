@@ -85,6 +85,7 @@ pub(super) fn make_structures(
         .enumerate()
         .map(|(index, camera)| CameraTruth {
             camera: *camera,
+            yard_camera_index: Some(index),
             height_m: camera.0.height_m,
             tilt_deg: camera.0.tilt_rad.to_degrees(),
             mount: if index == 0 {
@@ -92,6 +93,9 @@ pub(super) fn make_structures(
                     structure: 2,
                     side: TruthSide::Left,
                 }
+            } else if index == 1 {
+                // The base layout has no mount evidence for this camera.
+                CameraMountTruth::Unknown
             } else {
                 CameraMountTruth::Outdoor
             },
@@ -104,6 +108,7 @@ pub(super) fn make_structures(
     let indoor_lens = yard.cameras[1].0;
     cameras.push(CameraTruth {
         camera: (indoor_lens, building_center, outward_yaw),
+        yard_camera_index: None,
         height_m: indoor_lens.height_m,
         tilt_deg: indoor_lens.tilt_rad.to_degrees(),
         mount: CameraMountTruth::Indoor,
@@ -135,7 +140,7 @@ pub(super) fn make_structures(
         },
         height_m: [1.0, rng.range(2.0, 4.0)],
     };
-    let moving_center = offset(solid_center, across, rng.range(2.0, 2.6));
+    let moving_center = offset(solid_center, across, -rng.range(2.0, 2.6));
     let moving = OccluderTruth {
         id: 91,
         kind: OccluderKind::MovingObject,
