@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use camdeck_config::areas::{MapPoint, ResolvedAreaRect};
-use camdeck_config::map_placement::drop_area;
+use camdeck_config::map_placement::{drop_area, settle_nudge};
 use camdeck_core::ids::DeviceId;
 use eframe::egui::{self, CornerRadius, Pos2, Rect, Sense, Stroke, Vec2, accesskit::Role};
 
@@ -170,10 +170,15 @@ pub(super) fn show_camera_marker(
             } else {
                 KEY_STEP
             };
-            // Arrow steps cross a wall freely (only the canvas edge stops them); leaving every
-            // area keeps the camera in its current one, now outside it.
-            let candidate = world_pos.translated(dx * step, dy * step);
-            let target_area = drop_area(live_areas, candidate, current_area_id);
+            // Arrow steps cross a wall freely (only the canvas edge stops them) but never stop
+            // on the title header; leaving every area keeps the camera in its current one, now
+            // outside it.
+            let step_to = world_pos.translated(dx * step, dy * step);
+            let target_area = drop_area(live_areas, step_to, current_area_id);
+            let candidate = live_areas
+                .iter()
+                .find(|a| Some(a.id.as_str()) == target_area)
+                .map_or(step_to, |a| settle_nudge(a.rect, world_pos, step_to));
             mem.announce(wall::moved_status(
                 live_areas,
                 area_names,

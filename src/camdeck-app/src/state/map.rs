@@ -216,8 +216,8 @@ fn remap_saved_markers(
 
 /// Puts `camera` at `pos` and makes it a member of `area_id` (`None`: unassigned). A pointer
 /// drop (`settle`) snaps onto a nearby wall and keeps an inside drop clear of the title header
-/// (`map_placement::settle_drop`); a key step lands exactly where asked, so it never gets stuck
-/// at a wall or an inset. Either way the point is clamped to the map canvas.
+/// (`map_placement::settle_drop`); a key step crosses walls freely but never stops in that
+/// margin (`map_placement::settle_nudge`). Either way the point is clamped to the map canvas.
 fn place_camera(
     state: &mut AppState,
     camera: &DeviceId,
@@ -237,6 +237,16 @@ fn place_camera(
         return Vec::new();
     }
     let (canonical, members) = state.area_group(camera);
+    let layout = state.map_layout();
+    let from = layout
+        .cameras
+        .iter()
+        .find(|c| members.contains(&c.id))
+        .map_or(clean_pos, |c| c.pos);
+    let target_rect = area_id
+        .as_ref()
+        .and_then(|id| layout.areas.into_iter().find(|a| a.id == *id))
+        .map(|a| a.rect);
     if let Some(ref target_id) = area_id {
         let already_in_target = state
             .settings
@@ -257,16 +267,13 @@ fn place_camera(
             area.cameras.retain(|c| !members.contains(c));
         }
     }
-    let target_rect = match (&area_id, settle) {
-        (Some(target_id), true) => state
-            .map_layout()
-            .areas
-            .into_iter()
-            .find(|a| a.id == *target_id)
-            .map(|a| a.rect),
-        _ => None,
-    };
-    let final_pos = target_rect.map_or(clean_pos, |r| map_placement::settle_drop(r, clean_pos));
+    let final_pos = target_rect.map_or(clean_pos, |r| {
+        if settle {
+            map_placement::settle_drop(r, clean_pos)
+        } else {
+            map_placement::settle_nudge(r, from, clean_pos)
+        }
+    });
     for m in &members {
         state.settings.map_cameras.remove(m.as_str());
     }

@@ -294,3 +294,60 @@ fn an_outdoor_camera_keeps_its_side_of_the_wall_when_the_area_moves_or_resizes()
     assert_eq!(st.settings.map_cameras[a.as_str()], carried);
     assert_eq!(st.area_of(&a).map(|ar| ar.id.as_str()), Some("area:house"));
 }
+
+#[test]
+fn an_arrow_step_never_parks_a_camera_on_the_area_title() {
+    let a = DeviceId::lan("cam-a");
+    let house = MapRect {
+        x: 300.0,
+        y: 200.0,
+        w: 300.0,
+        h: 200.0,
+    };
+    let dir = DataDir::resolve(
+        Some("E:\\test-camdeck".into()),
+        Path::new("E:\\test-camdeck"),
+    );
+    // Saved by an older version just below the title header.
+    let top_inner = MapPoint { x: 450.0, y: 240.0 };
+    let mut cfg = Config {
+        camera: vec![area_cam(&a, "Hall")],
+        areas: vec![Area {
+            id: "area:house".into(),
+            name: "House".into(),
+            cameras: vec![a.clone()],
+            map_rect: Some(house),
+        }],
+        ..Config::default()
+    };
+    cfg.map_cameras.insert(a.as_str().to_owned(), top_inner);
+    let mut st = AppState::new(&dir, &cfg, Layout::default());
+    let nudge = |st: &mut AppState, x: f32, y: f32| {
+        update(
+            st,
+            Msg::NudgeCameraOnMap {
+                camera: a.clone(),
+                pos: MapPoint { x, y },
+                area_id: Some("area:house".into()),
+            },
+        );
+        st.settings.map_cameras[a.as_str()]
+    };
+
+    // Up from the interior: past the title, onto the top wall.
+    assert_eq!(
+        nudge(&mut st, 450.0, 215.0),
+        MapPoint { x: 450.0, y: 200.0 }
+    );
+    // Up again: crosses the wall, now outside.
+    assert_eq!(
+        nudge(&mut st, 450.0, 175.0),
+        MapPoint { x: 450.0, y: 175.0 }
+    );
+    // Back down onto the wall stays there; one more step goes below the title.
+    assert_eq!(
+        nudge(&mut st, 450.0, 200.0),
+        MapPoint { x: 450.0, y: 200.0 }
+    );
+    assert_eq!(nudge(&mut st, 450.0, 225.0), top_inner);
+}
