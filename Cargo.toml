@@ -60,7 +60,7 @@ camdeck-geo = { path = "src/camdeck-geo" }
 camdeck-pano = { path = "src/camdeck-pano", default-features = false }
 
 # UI (camdeck-app only). No `persistence`, no `wgpu`; glow comes from `eframe::glow`.
-eframe = { version = "0.37.0", default-features = false, features = ["glow", "accesskit", "default_fonts", "system_fonts", "clipboard", "links"] }
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "accesskit", "default_fonts", "system_fonts", "clipboard", "links"] }
 
 # Media. FFmpeg comes from FFMPEG_DIR; no `build`, no GPL, no avdevice/avfilter. avformat is
 # only used to mux recordings into fragmented MP4 (ADR-0013).
@@ -68,7 +68,7 @@ eframe = { version = "0.37.0", default-features = false, features = ["glow", "ac
 # uses ffmpeg-sys-next directly, as the S1 spike did.
 ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec", "avformat", "swscale"] }
 retina = "0.4.22"
-windows = "0.62.2"
+windows = "0.101.0"
 
 # Gamepad input (camdeck-app only). Default `wgi` backend: Xbox and PlayStation pads (ADR-0022).
 gilrs = "0.11.2"
@@ -90,7 +90,7 @@ uniffi = { version = "0.33.0", default-features = false }
 diqwest = { version = "3.2.0", default-features = false }
 url = "2.5.9"
 socket2 = "0.6.5"
-if-addrs = "0.15.0"
+if-addrs = "0.16.0"
 
 # MCP server SDK (peeper-mcp only, ADR-0038, ADR-0047). No OAuth. The Streamable HTTP server is a
 # Tower service run on hyper (plain HTTP on 127.0.0.1); no TLS crate enters the tree. The test-only
@@ -111,15 +111,15 @@ static_assertions = "1"
 toml = "1.2.2"
 quick-xml = "0.42.0"
 schemars = "1.2.3"
-jsonschema = { version = "0.63.0", default-features = false }
+jsonschema = { version = "0.65.0", default-features = false }
 base64 = "0.23.1"
 hex = "0.4.3"
 sha1 = "0.11.0"
 sha2 = "0.11.1"
 # Verifies the minisign signature of an update MSI (ADR-0057). MIT, no dependencies.
 minisign-verify = "0.3.0"
-md-5 = "0.10"
-aes = "0.8.4"
+md-5 = "0.11"
+aes = "0.9.4"
 uuid = { version = "1.29.3", features = ["v4"] }
 # OS CSPRNG; already in the lock through uuid. Used for unguessable pipe names.
 getrandom = "0.4.3"
