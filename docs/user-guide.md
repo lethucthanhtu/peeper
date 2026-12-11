@@ -1522,6 +1522,20 @@ people have walked between cameras.
   turns grey and says "moved, waiting to re-locate". Peeper does not yet find its place again by
   itself: click **Build again** to place it again. The note is kept in memory only, so it also
   clears when you restart Peeper.
+- **Flat and 3D:** Above the map, **Flat** and **3D** switch between the ground plan and a view
+  from above at an angle. Switching does not build the map again, and the selected camera stays
+  selected. In 3D each building is a block and each standalone wall or fence a raised strip. The
+  solid part is the height Peeper is sure of; a dashed outline above it shows how much taller it
+  could be. A building whose height nothing tells is a flat outline marked "height unknown". Blue
+  means the cameras found it, grey that you set it, and the words above each one say so with
+  **Rough**, **Fair** or **Good**. Each camera sits at its height on a dashed post, with the part
+  of the ground it sees as a fan. Ground no camera sees is hatched. When Peeper is unsure whether
+  a camera is inside or outside, it asks one question at a time, for example "Is Gate inside or
+  outside?". **Inside** or **Outside** keeps your answer on the map and replaces Peeper's guess;
+  **Skip** hides the question until you restart Peeper. Use `Tab` to reach the toggle, the
+  question, each building, wall and camera; a screen reader reads their names, sources and
+  heights. A map built before Peeper found walls and heights stays flat, and **3D** only says to
+  build the map again.
 - **Live stories:** A **Live stories** list under the map shows the stories that are running now,
   as the same cards as the Tracking story window. Stories appear only when **Tracking story** is
   on in **Settings > Detection**. See [Tracking story](#tracking-story).
