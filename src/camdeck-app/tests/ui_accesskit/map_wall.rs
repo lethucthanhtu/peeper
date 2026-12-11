@@ -165,32 +165,44 @@ fn map2d_arrow_keys_cross_the_wall_and_keep_the_camera_in_its_area() {
 #[test]
 fn map2d_only_an_outdoor_camera_gets_a_leader_to_its_wall() {
     let _restore = setup_english_dark();
-    let env = Env::new();
-    let mut state = garden_state(&env);
-    let cams = &mut state.settings.map_cameras;
-    cams.insert(
-        DeviceId::lan("garden-1").as_str().into(),
-        MapPoint { x: 100.0, y: 200.0 },
-    );
-    cams.insert(
-        DeviceId::lan("garden-2").as_str().into(),
-        MapPoint { x: 300.0, y: 220.0 },
-    );
-    let mut harness = whole_window(&env, state);
-    harness.run();
+    // Garden 2 inside the area, then 6 units inside its left wall (counts as on the wall).
+    for (garden_2, spot) in [
+        ((300.0, 220.0), None),
+        ((206.0, 220.0), Some("on the wall")),
+    ] {
+        let env = Env::new();
+        let mut state = garden_state(&env);
+        let cams = &mut state.settings.map_cameras;
+        cams.insert(
+            DeviceId::lan("garden-1").as_str().into(),
+            MapPoint { x: 100.0, y: 200.0 },
+        );
+        cams.insert(
+            DeviceId::lan("garden-2").as_str().into(),
+            MapPoint {
+                x: garden_2.0,
+                y: garden_2.1,
+            },
+        );
+        let mut harness = whole_window(&env, state);
+        harness.run();
 
-    assert!(marker_label(&harness, "Garden 1").ends_with(", outside Garden"));
-    let inside = marker_label(&harness, "Garden 2");
-    assert!(
-        !inside.contains("outside") && !inside.contains("wall"),
-        "an inside camera keeps the old name: {inside}"
-    );
-    assert!(
-        leader_starts_at(&harness, marker_center(&harness, "Garden 1")),
-        "the outdoor camera has a leader"
-    );
-    assert!(
-        !leader_starts_at(&harness, marker_center(&harness, "Garden 2")),
-        "the inside camera has none"
-    );
+        assert!(marker_label(&harness, "Garden 1").ends_with(", outside Garden"));
+        let other = marker_label(&harness, "Garden 2");
+        match spot {
+            Some(words) => assert!(other.contains(words), "{other}"),
+            None => assert!(
+                !other.contains("outside") && !other.contains("wall"),
+                "an inside camera keeps the old name: {other}"
+            ),
+        }
+        assert!(
+            leader_starts_at(&harness, marker_center(&harness, "Garden 1")),
+            "the outdoor camera has a leader"
+        );
+        assert!(
+            !leader_starts_at(&harness, marker_center(&harness, "Garden 2")),
+            "a camera inside or on the wall has none: {other}"
+        );
+    }
 }
