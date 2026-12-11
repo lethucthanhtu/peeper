@@ -41,6 +41,9 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(2);
 pub const DIRECTION_TIMEOUT: Duration = Duration::from_secs(60);
 /// Longest the way back may take when there is no home preset.
 pub const RETURN_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a camera without a position waits for its first picture before it is called blind: a
+/// tile that was asleep needs time to open its stream again.
+pub const PICTURE_WAIT: Duration = Duration::from_secs(20);
 /// Reads in a row without change that make an end.
 pub const STALL_READS: u32 = 3;
 /// A pan change below this many generic units is no movement.
