@@ -15,7 +15,7 @@ mod job;
 mod locate;
 mod matching;
 mod pairs;
-mod parallel;
+pub(crate) mod parallel;
 mod register;
 mod render;
 mod scan_io;

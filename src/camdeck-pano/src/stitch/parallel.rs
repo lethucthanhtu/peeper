@@ -10,8 +10,17 @@ pub const MAX_THREADS: usize = 4;
 /// order. `f` runs once per item; an error in one item does not stop the others, so callers
 /// that care should check a budget inside `f`.
 pub fn map<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+    map_with(MAX_THREADS, items, f)
+}
+
+/// Like [`map`], on at most `threads` threads (and never more than [`MAX_THREADS`]).
+pub fn map_with<T: Sync, R: Send>(
+    threads: usize,
+    items: &[T],
+    f: impl Fn(usize, &T) -> R + Sync,
+) -> Vec<R> {
     let next = AtomicUsize::new(0);
-    let threads = MAX_THREADS.min(items.len()).max(1);
+    let threads = threads.min(MAX_THREADS).min(items.len()).max(1);
     let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {

@@ -29,6 +29,10 @@ required-features = ["stitch", "synth"]
 name = "helper_protocol"
 required-features = ["stitch", "synth"]
 
+[[test]]
+name = "build3d_protocol"
+required-features = ["stitch"]
+
 [dependencies]
 camdeck-core = { workspace = true, optional = true }
 camdeck-geo = { workspace = true, optional = true }

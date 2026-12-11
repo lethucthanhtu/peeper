@@ -99,12 +99,12 @@ pub fn read_lines(mut reader: impl BufRead, tx: &SyncSender<Input>) {
 
 /// Backstop for a job that does not honour its [`Budget`](super::Budget): dropping the guard
 /// disarms it; if it is still armed after `limit`, `on_stuck` runs.
-struct Watchdog {
+pub(crate) struct Watchdog {
     _disarm: mpsc::Sender<()>,
 }
 
 impl Watchdog {
-    fn arm(limit: Duration, on_stuck: fn()) -> Self {
+    pub(crate) fn arm(limit: Duration, on_stuck: fn()) -> Self {
         let (tx, rx) = mpsc::channel::<()>();
         std::thread::spawn(move || {
             if rx.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
@@ -115,7 +115,7 @@ impl Watchdog {
     }
 }
 
-fn exit_stuck() {
+pub(crate) fn exit_stuck() {
     eprintln!("peeper-stitch: a job ignored its time limit; exiting");
     std::process::exit(3);
 }
@@ -200,7 +200,8 @@ fn parse(line: &str) -> Result<Command, Reply> {
         .map_err(|e| Reply::failed(FailReason::BadRequest, format!("unknown request: {e}")))
 }
 
-fn send(out: &mut impl Write, reply: &Reply) -> std::io::Result<()> {
+/// Writes one reply line and flushes it.
+pub(crate) fn send(out: &mut impl Write, reply: &impl serde::Serialize) -> std::io::Result<()> {
     let line = serde_json::to_string(reply).map_err(std::io::Error::other)?;
     writeln!(out, "{line}")?;
     out.flush()

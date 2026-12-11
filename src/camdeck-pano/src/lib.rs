@@ -5,12 +5,15 @@
 //! `serde`, so the app can read a scan and map clicks on a panorama to camera angles without
 //! linking any image code. The heavy parts live behind features:
 //!
-//! - `stitch`: the stitcher and the `peeper-stitch` helper that runs it out of process;
+//! - `stitch`: the stitcher, the 3D site map first build ([`build3d`]) and the `peeper-stitch`
+//!   helper that runs them out of process;
 //! - `synth`: a synthetic panorama, a view renderer and a fake open-loop PTZ camera for tests.
 //!
 //! Nothing here opens a camera or a network connection. The stitcher reads frames only from the
 //! scan folder it is given.
 
+#[cfg(feature = "stitch")]
+pub mod build3d;
 pub mod geom;
 #[cfg(any(feature = "stitch", feature = "synth"))]
 mod jpeg;

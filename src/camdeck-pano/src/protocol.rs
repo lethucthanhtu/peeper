@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod build3d;
+
 /// The protocol version this build speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
 
