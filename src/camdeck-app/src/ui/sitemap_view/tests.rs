@@ -28,7 +28,8 @@ use crate::ui::theme;
 
 mod facing;
 mod heading;
-mod iso;
+/// Also the fixture of the 3D view's own unit tests.
+pub(super) mod iso;
 mod map_screen;
 mod measure;
 mod result;
@@ -121,7 +122,7 @@ fn state_with_map(n: usize) -> AppState {
     state
 }
 
-fn blind_spot(name: Option<&str>) -> BlindSpotEntry {
+pub(super) fn blind_spot(name: Option<&str>) -> BlindSpotEntry {
     BlindSpotEntry {
         key: 9,
         name: name.map(str::to_owned),

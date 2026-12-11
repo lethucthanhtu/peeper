@@ -40,8 +40,8 @@ const RING_PX: f32 = 10.0;
 pub struct IsoState {
     /// The 3D view is showing; off (the flat map) at start.
     pub(super) on: bool,
-    /// The last painted scene.
-    cache: Option<scene::Scene>,
+    /// The last map seen and its painted scene.
+    cache: Option<scene::Cache>,
     /// The cameras whose inside-or-outside question was skipped while the app runs.
     skipped: BTreeSet<CameraKey>,
 }
@@ -68,23 +68,27 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
         panels::note(ui, say::t(Word::Empty));
         return msgs;
     }
-    let asked = (!cx.state.sitemap.read_only)
-        .then(|| question::next(cx.site, &mem.iso.skipped))
-        .flatten();
-    if let Some(cam) = asked {
-        question::card(ui, &cam, &cx.name(&cam), &mut mem.iso.skipped, &mut msgs);
+    let mut cache = scene::sync(mem.iso.cache.take(), cx.site);
+    if !cx.state.sitemap.read_only {
+        cards(ui, cx, mem, &cache.asks, &mut msgs);
+    }
+    let legend = say::t(Word::Legend);
+    let roomy = ui.available_height() >= LEGEND_MIN_H;
+    if roomy {
+        panels::note(ui, legend);
         ui.add_space(space::XS);
     }
-    if ui.available_height() >= LEGEND_MIN_H {
-        panels::note(ui, say::t(Word::Legend));
-        ui.add_space(space::XS);
+    let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+    if !roomy {
+        // Too short for the legend above the map: it shows on hover instead, and a screen
+        // reader still hears it in the group's name.
+        resp.on_hover_text(legend);
     }
-    let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    let scene = scene::get(&mut mem.iso.cache, cx.site, look(cx, rect));
+    let scene = cache.scene(look(cx, rect));
     let builder = egui::UiBuilder::new()
         .max_rect(rect)
         .accessibility_role(Role::Group)
-        .accessibility_label(scene.label.clone());
+        .accessibility_label(format!("{} {legend}", scene.label));
     ui.scope_builder(builder, |ui| {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, radius::MD, theme::palette().bg_panel);
@@ -101,7 +105,8 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
             let resp = ui.interact(rect, id, Sense::click());
             set_a11y(ui, &resp, Role::Button, &eye.label, None);
             let resp = resp.on_hover_text(&eye.label);
-            if resp.clicked() || resp.gained_focus() {
+            // Only a click or Enter selects; moving focus with Tab does not.
+            if resp.clicked() {
                 mem.selected = Some(eye.view.clone());
             }
             if mem.selected.as_ref() == Some(&eye.view) {
@@ -111,7 +116,30 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
             theme::paint_focus_ring(ui, &resp, radius::MD);
         }
     });
+    mem.iso.cache = Some(cache);
     msgs
+}
+
+/// The card above the map: the answer the owner gave for the selected camera, with a way to
+/// change it, else the question about the next unsure camera.
+fn cards(
+    ui: &mut egui::Ui,
+    cx: &Ctx,
+    mem: &mut ViewState,
+    asks: &[CameraKey],
+    msgs: &mut Vec<Msg>,
+) {
+    question::forget_gone(&mut mem.iso.skipped, cx.site);
+    let selected = mem.selected.as_ref().map(|v| &v.camera);
+    if let Some((cam, said)) = selected.and_then(|cam| Some((cam, question::answer(cx.site, cam)?)))
+    {
+        question::answered(ui, cam, &cx.name(cam), said, msgs);
+    } else if let Some(cam) = question::next(asks, &mem.iso.skipped) {
+        question::card(ui, cam, &cx.name(cam), &mut mem.iso.skipped, msgs);
+    } else {
+        return;
+    }
+    ui.add_space(space::XS);
 }
 
 /// What the scene is drawn from this frame, besides the map.

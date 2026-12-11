@@ -34,6 +34,8 @@ pub enum Word {
     PlaceUnknown,
     /// The legend under the toggle.
     Legend,
+    /// Takes back the owner's inside-or-outside answer.
+    ClearAnswer,
 }
 
 /// `word` in the app language.
@@ -64,8 +66,9 @@ fn en(word: Word) -> &'static str {
         Word::Outside => "Outside",
         Word::PlaceUnknown => "inside or outside not known",
         Word::Legend => {
-            "Blue: found by the cameras. Grey: set by you. Solid: sure height; outline: could be taller. Hatched: no camera sees it."
+            "Blue = found by the cameras. Grey = set by you. Solid block = sure height. Dashed outline = could be taller. Striped ground = no camera sees it."
         }
+        Word::ClearAnswer => "Clear answer",
     }
 }
 
@@ -74,7 +77,7 @@ fn vi(word: Word) -> &'static str {
         Word::Toggle => "Kiểu bản đồ",
         Word::Flat => "Phẳng",
         Word::Iso => "3D",
-        Word::Empty => "Bản đồ này chưa có tường và độ cao. Hãy dựng lại bản đồ để xem dạng 3D.",
+        Word::Empty => "Bản đồ này chưa có tường và độ cao. Hãy tạo lại bản đồ để xem dạng 3D.",
         Word::Building => "Nhà",
         Word::Wall => "Tường",
         Word::Detected => "do camera tìm ra",
@@ -84,12 +87,13 @@ fn vi(word: Word) -> &'static str {
         Word::Outside => "Ngoài trời",
         Word::PlaceUnknown => "chưa rõ trong hay ngoài",
         Word::Legend => {
-            "Xanh: do camera tìm ra. Xám: do bạn đặt. Khối đặc: độ cao chắc chắn; viền: có thể cao hơn. Gạch chéo: không camera nào thấy."
+            "Xanh = do camera tìm ra. Xám = do bạn đặt. Khối đặc = độ cao chắc chắn. Viền nét đứt = có thể cao hơn. Nền kẻ sọc = không camera nào thấy."
         }
+        Word::ClearAnswer => "Xoá câu trả lời",
     }
 }
 
-/// How high a structure is: "2.5 to 4 m high", "at least 2.5 m high", "up to 4 m high". The
+/// How high a structure is: "2.5 to 4 m high", "at least 2.5 m high", "could be up to 4 m high". The
 /// numbers come already formatted.
 pub fn height(min: Option<&str>, max: Option<&str>) -> String {
     height_in(current(), min, max)
@@ -102,15 +106,15 @@ pub fn height_in(lang: Lang, min: Option<&str>, max: Option<&str>) -> String {
         (Lang::En, Some(a), Some(b)) if a == b => format!("{a} m high"),
         (Lang::En, Some(a), Some(b)) => format!("{a} to {b} m high"),
         (Lang::En, Some(a), None) => format!("at least {a} m high"),
-        (Lang::En, None, Some(b)) => format!("up to {b} m high"),
+        (Lang::En, None, Some(b)) => format!("could be up to {b} m high"),
         (Lang::Vi, Some(a), Some(b)) if a == b => format!("cao {a} m"),
         (Lang::Vi, Some(a), Some(b)) => format!("cao {a} đến {b} m"),
         (Lang::Vi, Some(a), None) => format!("cao ít nhất {a} m"),
-        (Lang::Vi, None, Some(b)) => format!("cao tối đa {b} m"),
+        (Lang::Vi, None, Some(b)) => format!("có thể cao tối đa {b} m"),
     }
 }
 
-/// "Gate, 3 m up, tilted 30° down": where a camera sits in the 3D view.
+/// "Gate, 3 m above ground, tilted 30° down": where a camera sits in the 3D view.
 pub fn camera(name: &str, height: &str, tilt: &str) -> String {
     camera_in(current(), name, height, tilt)
 }
@@ -118,8 +122,8 @@ pub fn camera(name: &str, height: &str, tilt: &str) -> String {
 /// Same as [`camera`], in a chosen language.
 pub fn camera_in(lang: Lang, name: &str, height: &str, tilt: &str) -> String {
     match lang {
-        Lang::En => format!("{name}, {height} m up, tilted {tilt}° down"),
-        Lang::Vi => format!("{name}, cao {height} m, chúc xuống {tilt}°"),
+        Lang::En => format!("{name}, {height} m above ground, tilted {tilt}° down"),
+        Lang::Vi => format!("{name}, cao {height} m so với mặt đất, nghiêng xuống {tilt}°"),
     }
 }
 
@@ -133,6 +137,21 @@ pub fn question_in(lang: Lang, camera: &str) -> String {
     match lang {
         Lang::En => format!("Is {camera} inside or outside?"),
         Lang::Vi => format!("{camera} ở trong nhà hay ngoài trời?"),
+    }
+}
+
+/// "Gate: you said inside.": the owner's answer, shown with a way to change it. `place` is
+/// [`Word::Inside`] or [`Word::Outside`].
+pub fn answered(camera: &str, place: Word) -> String {
+    answered_in(current(), camera, place)
+}
+
+/// Same as [`answered`], in a chosen language.
+pub fn answered_in(lang: Lang, camera: &str, place: Word) -> String {
+    let place = t_in(lang, place).to_lowercase();
+    match lang {
+        Lang::En => format!("{camera}: you said {place}."),
+        Lang::Vi => format!("{camera}: bạn đã chọn {place}."),
     }
 }
 
@@ -155,7 +174,7 @@ pub fn canvas_in(lang: Lang, buildings: usize, walls: usize, cameras: &str) -> S
 mod tests {
     use super::*;
 
-    const ALL: [Word; 13] = [
+    const ALL: [Word; 14] = [
         Word::Toggle,
         Word::Flat,
         Word::Iso,
@@ -169,6 +188,7 @@ mod tests {
         Word::Outside,
         Word::PlaceUnknown,
         Word::Legend,
+        Word::ClearAnswer,
     ];
 
     #[test]
@@ -189,7 +209,14 @@ mod tests {
         );
         assert_eq!(height_in(Lang::En, Some("3"), Some("3")), "3 m high");
         assert_eq!(height_in(Lang::En, Some("2"), None), "at least 2 m high");
-        assert_eq!(height_in(Lang::Vi, None, Some("4")), "cao tối đa 4 m");
+        assert_eq!(
+            height_in(Lang::En, None, Some("4")),
+            "could be up to 4 m high"
+        );
+        assert_eq!(
+            height_in(Lang::Vi, None, Some("4")),
+            "có thể cao tối đa 4 m"
+        );
         assert_eq!(height_in(Lang::En, None, None), "height unknown");
         assert_eq!(height_in(Lang::Vi, None, None), "chưa rõ độ cao");
     }
@@ -203,7 +230,19 @@ mod tests {
         );
         assert_eq!(
             camera_in(Lang::En, "Gate", "3", "30"),
-            "Gate, 3 m up, tilted 30° down"
+            "Gate, 3 m above ground, tilted 30° down"
+        );
+        assert_eq!(
+            camera_in(Lang::Vi, "Gate", "3", "30"),
+            "Gate, cao 3 m so với mặt đất, nghiêng xuống 30°"
+        );
+        assert_eq!(
+            answered_in(Lang::En, "Gate", Word::Inside),
+            "Gate: you said inside."
+        );
+        assert_eq!(
+            answered_in(Lang::Vi, "Gate", Word::Outside),
+            "Gate: bạn đã chọn ngoài trời."
         );
         assert_eq!(
             canvas_in(Lang::En, 1, 2, "Gate"),

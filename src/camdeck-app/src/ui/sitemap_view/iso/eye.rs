@@ -3,6 +3,7 @@
 
 use eframe::egui::{Align2, Pos2, Shape, Stroke, Vec2};
 
+use camdeck_geo::Source;
 use camdeck_sitemap::model::{Placement, SiteFile};
 use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{View, ViewKey};
@@ -33,12 +34,13 @@ pub struct Eye {
     pub view: ViewKey,
     /// The lens on the screen.
     pub at: Pos2,
-    /// "Gate, 3 m up, tilted 30° down, outside (found by the cameras)".
+    /// "Gate, 3 m above ground, tilted 30° down, outside (found by the cameras)".
     pub label: String,
 }
 
 /// The pose with the height of the spatial section, and its tilt for the home view (the mount
-/// estimate's tilt is taken at home), when it has them for this camera.
+/// estimate's tilt is taken at home), when it has them for this camera. A height or tilt the owner
+/// set on the pose wins over the mount estimate.
 fn mounted(site: &SiteFile, view: &ViewKey, pose: &CameraPose) -> CameraPose {
     let mut pose = pose.clone();
     if let Some(m) = site
@@ -46,8 +48,10 @@ fn mounted(site: &SiteFile, view: &ViewKey, pose: &CameraPose) -> CameraPose {
         .as_ref()
         .and_then(|s| s.mounts.get(&view.camera))
     {
-        pose.height_m.value = m.height_m.value;
-        if view.view == View::Home {
+        if pose.height_m.source != Source::OwnerSet {
+            pose.height_m.value = m.height_m.value;
+        }
+        if view.view == View::Home && pose.tilt_deg.source != Source::OwnerSet {
             pose.tilt_deg.value = m.tilt_deg.value;
         }
     }
@@ -123,8 +127,8 @@ pub fn paint(out: &mut Out, iso: &Iso, site: &SiteFile, sight: &Sight, pose: &Ca
     }
 }
 
-/// "Gate, 3 m up, tilted 30° down, outside (set by you)": the source is of the place only, since
-/// the owner answers inside or outside and never the height or the tilt.
+/// "Gate, 3 m above ground, tilted 30° down, outside (set by you)": the source is of the place
+/// only, since the owner answers inside or outside and never the height or the tilt.
 fn label(site: &SiteFile, view: &ViewKey, pose: &CameraPose, name: &str) -> String {
     let place = say::t(match site.placement(&view.camera) {
         Placement::Inside => Word::Inside,

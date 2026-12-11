@@ -10,6 +10,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::Map;
 
 use camdeck_geo::{Estimate, Source};
+use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::{
     HeightRange, Mount, MountEstimate, PoseBasis, Provenance, Side, Spatial, Structure,
     StructureKind,
@@ -26,7 +27,7 @@ use crate::ui::theme;
 const HOUSE: [[f32; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]];
 /// Gate sits inside the house, Yard on the outside of its east wall.
 const GATE_AT: [f32; 2] = [3.0, 3.0];
-const YARD_AT: [f32; 2] = [10.3, 6.0];
+pub(in crate::ui::sitemap_view) const YARD_AT: [f32; 2] = [10.2, 6.0];
 
 fn est(value: f32) -> Estimate<f32> {
     Estimate {
@@ -36,7 +37,12 @@ fn est(value: f32) -> Estimate<f32> {
     }
 }
 
-fn structure(id: u32, kind: StructureKind, points: &[[f32; 2]], height: HeightRange) -> Structure {
+pub(in crate::ui::sitemap_view) fn structure(
+    id: u32,
+    kind: StructureKind,
+    points: &[[f32; 2]],
+    height: HeightRange,
+) -> Structure {
     Structure {
         id,
         kind,
@@ -66,7 +72,7 @@ fn mount(at: [f32; 2], height: f32, mount: Mount, confidence: f32) -> MountEstim
 }
 
 /// The fixture map: Gate sure it is indoors, Yard unsure it is on the outside of the east wall.
-fn spatial_map() -> AppState {
+pub(in crate::ui::sitemap_view) fn spatial_map() -> AppState {
     let mut state = state_with_map(2);
     let Some(site) = state.sitemap.site.as_mut() else {
         panic!("a built map");
@@ -107,6 +113,11 @@ fn spatial_map() -> AppState {
     state
 }
 
+/// Yard, the camera the fixture is unsure of.
+pub(in crate::ui::sitemap_view) fn yard() -> CameraKey {
+    key(1)
+}
+
 /// The rig with the 3D view picked.
 fn in_3d(state: AppState) -> Rig {
     let mut rig = rig(state, empty_site());
@@ -133,23 +144,26 @@ fn label_of(rig: &Rig, part: &str) -> String {
 fn the_toggle_and_the_scene_have_names() {
     let rig = in_3d(spatial_map());
     rig.harness.get_by_role_and_label(Role::RadioButton, "Flat");
+    let legend = i18n::map::iso::t(i18n::map::iso::Word::Legend);
     rig.harness.get_by_role_and_label(
         Role::Group,
-        "3D map. Buildings: 1. Walls: 1. Cameras: Gate, Yard.",
+        &format!("3D map. Buildings: 1. Walls: 1. Cameras: Gate, Yard. {legend}"),
     );
     let house = label_of(&rig, "Building 1");
     assert_eq!(
         house,
         "Building 1, 2.5 to 4 m high, found by the cameras, good"
     );
-    let gate = rig.harness.get_by_label_contains("Gate, 2.4 m up");
+    let gate = rig
+        .harness
+        .get_by_label_contains("Gate, 2.4 m above ground");
     assert_eq!(gate.accesskit_node().role(), Role::Button);
-    let gate = label_of(&rig, "Gate, 2.4 m up");
+    let gate = label_of(&rig, "Gate, 2.4 m above ground");
     assert_eq!(
         gate,
-        "Gate, 2.4 m up, tilted 30° down, inside (found by the cameras)"
+        "Gate, 2.4 m above ground, tilted 30° down, inside (found by the cameras)"
     );
-    let yard = label_of(&rig, "Yard, 3 m up");
+    let yard = label_of(&rig, "Yard, 3 m above ground");
     assert!(yard.contains("outside"), "{yard}");
 }
 
@@ -187,7 +201,9 @@ fn isometric_toggle_keeps_camera_selection() {
         .click();
     rig.harness.run();
     rig.harness.get_by_label("Edit Yard");
-    rig.harness.get_by_label_contains("Gate, 2.4 m up").click();
+    rig.harness
+        .get_by_label_contains("Gate, 2.4 m above ground")
+        .click();
     rig.harness.run();
     rig.harness.get_by_label("Edit Gate");
     rig.harness
@@ -202,7 +218,8 @@ fn isometric_toggle_keeps_camera_selection() {
 #[test]
 fn low_confidence_asks_one_question() {
     let rig = in_3d(spatial_map());
-    rig.harness.get_by_label("Is Yard inside or outside?");
+    rig.harness
+        .get_by_role_and_label(Role::Group, "Is Yard inside or outside?");
     assert!(
         rig.harness
             .query_by_label("Is Gate inside or outside?")
@@ -275,8 +292,35 @@ fn owner_fact_overrides_auto_fact() {
             .query_by_label_contains("inside or outside?")
             .is_none()
     );
-    let yard = label_of(&rig, "Yard, 3 m up");
+    let yard = label_of(&rig, "Yard, 3 m above ground");
     assert!(yard.ends_with("inside (set by you)"), "{yard}");
+}
+
+#[test]
+fn a_given_answer_can_be_cleared() {
+    let mut state = spatial_map();
+    update(
+        &mut state,
+        SitemapMsg::SetMountFact {
+            camera: yard(),
+            mount: Mount::Outdoor,
+        },
+    );
+    let mut rig = in_3d(state);
+    rig.harness
+        .get_by_label_contains("Yard, 3 m above ground")
+        .click();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Group, "Yard: you said outside.");
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Clear answer")
+        .click();
+    rig.harness.run();
+    let cleared = sent(&rig)
+        .into_iter()
+        .any(|m| m.contains("SetMountFact") && m.contains("Unknown"));
+    assert!(cleared, "{:?}", sent(&rig));
 }
 
 #[test]
@@ -346,11 +390,18 @@ fn nothing_overlaps_at_the_smallest_window() {
     let toggle = harness
         .get_by_role_and_label(Role::RadioButton, "3D")
         .rect();
-    let question = harness.get_by_label("Is Yard inside or outside?").rect();
+    let question = harness
+        .get_by_role_and_label(Role::Label, "Is Yard inside or outside?")
+        .rect();
     let skip = harness.get_by_role_and_label(Role::Button, "Skip").rect();
     assert!(toggle.bottom() <= question.top(), "{toggle:?} {question:?}");
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0));
-    for part in ["Building 1", "Wall 1", "Gate, 2.4 m up", "Yard, 3 m up"] {
+    for part in [
+        "Building 1",
+        "Wall 1",
+        "Gate, 2.4 m above ground",
+        "Yard, 3 m above ground",
+    ] {
         let rect = harness.get_by_label_contains(part).rect();
         assert!(skip.bottom() <= rect.top(), "{part}: {skip:?} {rect:?}");
         assert!(window.contains_rect(rect), "{part}: {rect:?}");

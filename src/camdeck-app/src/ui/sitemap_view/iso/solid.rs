@@ -96,7 +96,8 @@ fn label(s: &Structure, ordinal: usize) -> String {
         StructureKind::Building => Word::Building,
         StructureKind::Wall => Word::Wall,
     });
-    let min = s.height.min_m.map(words::num);
+    // A floor of 0 m says nothing: "at least 0 m" reads as unknown.
+    let min = s.height.min_m.filter(|h| *h > 0.0).map(words::num);
     let max = s.height.max_m.map(words::num);
     let height = say::height(min.as_deref(), max.as_deref());
     format!("{kind} {ordinal}, {height}, {}", source(s))

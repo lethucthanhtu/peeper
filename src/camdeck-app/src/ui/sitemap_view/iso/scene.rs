@@ -6,20 +6,23 @@
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke};
 
 use camdeck_geo::grid::PackedGrid;
-use camdeck_sitemap::ViewKey;
 use camdeck_sitemap::model::{SiteFile, Structure, StructureKind, geometry};
+use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::eye::{self, Eye};
 use super::project::{Iso, depth};
+use super::question;
 use super::solid::{self, Item};
 use crate::i18n::Lang;
 use crate::i18n::map::iso as say;
 use crate::ui::sitemap_view::canvas::{CellRun, Cone, cell_corner, cell_fill, cell_runs};
 use crate::ui::theme::Palette;
 
-/// Opacity of the blind-cell tint, and of its hatch line.
+/// Opacity of the blind-cell tint, and of its hatch line. The hatch is opaque so it stands out
+/// at least 3:1 from the tint in both themes (WCAG 1.4.11); the flat map's cone tint is not
+/// used here.
 const BLIND_ALPHA: f32 = 0.25;
-const HATCH_ALPHA: f32 = 0.7;
+const HATCH_ALPHA: f32 = 1.0;
 /// Size of the words painted in the scene, points.
 const CAPTION_PT: f32 = 11.0;
 /// Rough width of one character and height of one line of a caption, in points per point of
@@ -29,6 +32,8 @@ const LINE_H: f32 = 1.3;
 /// How many times a caption moves up one line to get clear of another before it is left out
 /// (its words stay in the screen-reader name).
 const NUDGES: usize = 3;
+/// The least room kept between two captions, points.
+const CAPTION_GAP: f32 = 2.0;
 
 /// Shapes and words drawn into the scene, in painting order.
 #[derive(Debug)]
@@ -43,7 +48,7 @@ pub struct Out {
 }
 
 impl Out {
-    fn new(bounds: Rect) -> Self {
+    pub(super) fn new(bounds: Rect) -> Self {
         Self {
             shapes: Vec::new(),
             texts: Vec::new(),
@@ -67,7 +72,10 @@ impl Out {
             .map(|i| at - egui::vec2(0.0, i as f32 * line))
             .find(|at| {
                 let rect = align.anchor_size(*at, size);
-                !self.taken.iter().any(|t| t.intersects(rect))
+                !self
+                    .taken
+                    .iter()
+                    .any(|t| t.intersects(rect.expand(CAPTION_GAP)))
             });
         if let Some(at) = free {
             self.taken.push(align.anchor_size(at, size));
@@ -103,10 +111,18 @@ pub struct Look {
     pub cameras: Vec<String>,
 }
 
+/// The map the 3D view last saw, what it asks about, and its scene once drawn.
+#[derive(Debug)]
+pub struct Cache {
+    site: SiteFile,
+    /// The cameras the inside-or-outside question may ask about, least sure first.
+    pub asks: Vec<CameraKey>,
+    scene: Option<Scene>,
+}
+
 /// One built scene: what to paint and what can be focused.
 #[derive(Debug)]
 pub struct Scene {
-    site: SiteFile,
     look: Look,
     out: Out,
     /// "3D map. Buildings: 1. Walls: 1. Cameras: Gate, Yard."
@@ -127,27 +143,43 @@ impl Scene {
     }
 }
 
-/// The scene of `site` seen as `look`: the cached one when neither changed, else a new one. The
-/// map is only copied when the scene is rebuilt.
-pub fn get<'a>(cache: &'a mut Option<Scene>, site: &SiteFile, look: Look) -> &'a Scene {
-    let scene = match cache.take() {
-        Some(scene) if scene.look == look && scene.site == *site => scene,
-        _ => build(site.clone(), look),
-    };
-    cache.insert(scene)
+/// The cache for `site`: `cache` when the map did not change, else a new one with no scene yet.
+/// The map is only copied when it changed. The key is the map itself, not a revision number:
+/// the map is changed in several places across the app, and a missed bump would show a stale
+/// scene. Comparing is a walk over plain data with no allocation, once a frame.
+pub fn sync(cache: Option<Cache>, site: &SiteFile) -> Cache {
+    match cache {
+        Some(cache) if cache.site == *site => cache,
+        _ => Cache {
+            asks: question::candidates(site),
+            site: site.clone(),
+            scene: None,
+        },
+    }
+}
+
+impl Cache {
+    /// The scene seen as `look`: the drawn one when the look did not change, else a new one.
+    pub fn scene(&mut self, look: Look) -> &Scene {
+        let scene = match self.scene.take() {
+            Some(scene) if scene.look == look => scene,
+            _ => build(&self.site, look),
+        };
+        self.scene.insert(scene)
+    }
 }
 
 /// Builds the scene: fits the projection, then paints far to near.
-fn build(site: SiteFile, look: Look) -> Scene {
+fn build(site: &SiteFile, look: Look) -> Scene {
     let structures: Vec<_> = site
         .spatial
         .iter()
         .flat_map(|s| s.structures_in_effect())
         .collect();
-    let iso = Iso::fit(look.rect, points(&site, &structures, &look.sights));
+    let iso = Iso::fit(look.rect, points(site, &structures, &look.sights));
     let mut out = Out::new(look.rect);
     ground(&mut out, &iso, &site.grid, &look.palette);
-    blind(&mut out, &iso, &site, &look.palette);
+    blind(&mut out, &iso, site, &look.palette);
     let mut order: Vec<_> = structures
         .iter()
         .map(|s| {
@@ -168,7 +200,7 @@ fn build(site: SiteFile, look: Look) -> Scene {
         .iter()
         .filter_map(|sight| {
             let pose = site.cameras.get(&sight.view)?;
-            Some(eye::paint(&mut out, &iso, &site, sight, pose))
+            Some(eye::paint(&mut out, &iso, site, sight, pose))
         })
         .collect();
     let count = |kind| structures.iter().filter(|s| s.kind == kind).count();
@@ -178,7 +210,6 @@ fn build(site: SiteFile, look: Look) -> Scene {
         &look.cameras.join(", "),
     );
     Scene {
-        site,
         look,
         out,
         label,
@@ -266,3 +297,6 @@ fn cell_quad(iso: &Iso, a: (i32, i32), b: (i32, i32), fill: Color32) -> Shape {
         .collect();
     Shape::convex_polygon(pts, fill, Stroke::NONE)
 }
+
+#[cfg(test)]
+mod tests;
