@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use camdeck_sitemap::build::{self, BuildEffect, BuildMsg, BuildState, Summary};
-use camdeck_sitemap::model::{OwnerEdit, SiteFile};
+use camdeck_sitemap::model::{Mount, OwnerEdit, SiteFile};
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::pose_watch::{MoveCause, on_ptz};
 use camdeck_sitemap::{CameraKey, ViewKey};
@@ -113,6 +113,25 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
             } else {
                 Vec::new()
             }
+        }
+        SitemapMsg::SetMountFact { camera, mount } => {
+            let Some(site) = writable(&mut state.sitemap) else {
+                return Vec::new();
+            };
+            let on_map = site.cameras.keys().any(|v| v.camera == camera);
+            let Some(spatial) = site.spatial.as_mut().filter(|_| on_map) else {
+                return Vec::new();
+            };
+            // An answer that changes nothing (a double click) does not rewrite the file.
+            let unchanged = match spatial.mount_facts.get(&camera) {
+                Some(old) => *old == mount,
+                None => mount == Mount::Unknown,
+            };
+            if unchanged {
+                return Vec::new();
+            }
+            spatial.set_mount_fact(camera, mount);
+            save(&state.sitemap)
         }
         SitemapMsg::SetKnownDistance { a, b, metres } => {
             let edit = state

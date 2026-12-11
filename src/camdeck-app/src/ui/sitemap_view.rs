@@ -15,7 +15,8 @@
 //! - `measure` has "Measure turning range", its question, its progress and its result;
 //! - `edit` has the text fields that change a camera or name a blind spot;
 //! - `facing` has the "which way does it look?" card and the heading field, `turn` the arrow on
-//!   the map that answers it, and `bearing` the maths they share.
+//!   the map that answers it, and `bearing` the maths they share;
+//! - `iso` has the Flat / 3D toggle and the 3D view of the walls, buildings and camera heights.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -33,6 +34,7 @@ mod bearing;
 mod canvas;
 mod edit;
 mod facing;
+mod iso;
 mod mark;
 mod markers;
 mod measure;
@@ -93,6 +95,8 @@ pub struct ViewState {
     sweep_first: bool,
     /// The zone the owner picked on the map, with its rename draft.
     pub(crate) zone: Option<crate::ui::map::zone_bar::ZoneEdit>,
+    /// The Flat / 3D toggle and the cached 3D scene.
+    iso: iso::IsoState,
 }
 
 /// Tells the view which PTZ cameras "Sweep PTZ cameras first" could scan; call once a frame
@@ -169,7 +173,17 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     let side_w = (avail.width() * SIDE_SHARE).min(SIDE_MAX_W);
     let (canvas_rect, side_rect) = split(avail, side_w);
     ui.scope_builder(egui::UiBuilder::new().max_rect(canvas_rect), |ui| {
-        msgs.extend(markers::canvas(ui, &cx, mem, stories));
+        // The heading question turns its arrow on the flat map, so the map stays flat (and the
+        // toggle hidden) while that question is open.
+        let turning = facing::open(state).is_some();
+        if !turning {
+            iso::toggle(ui, &mut mem.iso);
+        }
+        if mem.iso.on && !turning {
+            msgs.extend(iso::canvas(ui, &cx, mem));
+        } else {
+            msgs.extend(markers::canvas(ui, &cx, mem, stories));
+        }
     });
     ui.scope_builder(egui::UiBuilder::new().max_rect(side_rect), |ui| {
         egui::ScrollArea::vertical()

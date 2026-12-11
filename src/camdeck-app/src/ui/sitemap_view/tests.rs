@@ -28,6 +28,8 @@ use crate::ui::theme;
 
 mod facing;
 mod heading;
+/// Also the fixture of the 3D view's own unit tests.
+pub(super) mod iso;
 mod map_screen;
 mod measure;
 mod result;
@@ -120,7 +122,7 @@ fn state_with_map(n: usize) -> AppState {
     state
 }
 
-fn blind_spot(name: Option<&str>) -> BlindSpotEntry {
+pub(super) fn blind_spot(name: Option<&str>) -> BlindSpotEntry {
     BlindSpotEntry {
         key: 9,
         name: name.map(str::to_owned),
@@ -507,10 +509,14 @@ fn view_round_trips_between_site_and_screen() {
 
 /// How long the frame that draws the view asks to wait before the next one.
 fn repaint_delay(state: &AppState, site: &Site) -> Duration {
+    repaint_delay_from(state, site, ViewState::default())
+}
+
+/// [`repaint_delay`], starting from the view state `mem`.
+fn repaint_delay_from(state: &AppState, site: &Site, mut mem: ViewState) -> Duration {
     let ctx = egui::Context::default();
     i18n::install_fonts(&ctx);
     theme::install(&ctx);
-    let mut mem = ViewState::default();
     let mut delay = Duration::ZERO;
     for _ in 0..3 {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {

@@ -26,7 +26,7 @@ const CONE_STEPS: usize = 12;
 /// A cone never opens wider than this, degrees (a wider one is no longer convex).
 const MAX_CONE_DEG: f32 = 170.0;
 /// Opacity of the cones and of the blind-spot tint.
-const CONE_ALPHA: f32 = 0.18;
+pub const CONE_ALPHA: f32 = 0.18;
 const BLIND_ALPHA: f32 = 0.35;
 /// Radius of the ring that marks a live story, pixels.
 const STORY_RING_PX: f32 = 14.0;
@@ -165,24 +165,9 @@ pub fn paint(
 fn paint_cells(painter: &egui::Painter, frame: &Frame, g: &PackedGrid) {
     let p = theme::palette();
     let (w, h) = (g.w as usize, g.h as usize);
-    let kind = |x: usize, y: usize| g.kinds.get(y * w + x).copied().unwrap_or(0);
-    for y in 0..h {
-        let mut x = 0;
-        while x < w {
-            let k = kind(x, y);
-            if k == 0 {
-                x += 1;
-                continue;
-            }
-            let start = x;
-            while x < w && kind(x, y) == k {
-                x += 1;
-            }
-            let fill = if k == 2 { p.border_strong } else { p.bg_card };
-            let (cx, cy) = (g.origin[0] + start as i32, g.origin[1] + y as i32);
-            let run = cell_rect(frame, cx, cy, g.origin[0] + x as i32, cy + 1);
-            painter.rect_filled(run, 0.0, fill);
-        }
+    for run in cell_runs(g) {
+        let rect = cell_rect(frame, run.x0, run.y, run.x1, run.y + 1);
+        painter.rect_filled(rect, 0.0, cell_fill(run.kind, p));
     }
     if frame.px(CELL_M) >= MIN_OUTLINE_PX && w > 0 && h > 0 {
         let stroke = Stroke::new(1.0, p.border.gamma_multiply(0.4));
@@ -216,20 +201,80 @@ fn paint_cells(painter: &egui::Painter, frame: &Frame, g: &PackedGrid) {
 /// The wedge a camera sees: its apex, an arc at `reach_m` along `c`, translucent.
 fn cone(frame: &Frame, pose: &CameraPose, c: Cone) -> Shape {
     let colour = camera_colour(c.known);
-    let apex = pose.xy.value;
-    let reach = reach_m(pose);
-    let half = (pose.hfov_deg.value * 0.5).clamp(1.0, MAX_CONE_DEG * 0.5);
-    let mut pts = vec![frame.to_screen(apex)];
-    for i in 0..=CONE_STEPS {
-        let t = i as f32 / CONE_STEPS as f32;
-        let a = (c.yaw_deg + (2.0 * t - 1.0) * half).to_radians();
-        pts.push(frame.to_screen([apex[0] + a.sin() * reach, apex[1] + a.cos() * reach]));
-    }
+    let mut pts = vec![frame.to_screen(pose.xy.value)];
+    pts.extend(
+        arc(pose, c, reach_m(pose), CONE_STEPS)
+            .into_iter()
+            .map(|m| frame.to_screen(m)),
+    );
     Shape::convex_polygon(
         pts,
         colour.gamma_multiply(CONE_ALPHA),
         Stroke::new(1.0, colour.gamma_multiply(CONE_ALPHA * 2.0)),
     )
+}
+
+/// The far edge of what a camera sees along `c`: `steps + 1` points, metres, on an arc of
+/// radius `reach` round the camera, the cone's width capped so the wedge stays convex.
+pub fn arc(pose: &CameraPose, c: Cone, reach: f32, steps: usize) -> Vec<[f32; 2]> {
+    let apex = pose.xy.value;
+    let half = (pose.hfov_deg.value * 0.5).clamp(1.0, MAX_CONE_DEG * 0.5);
+    (0..=steps)
+        .map(|i| {
+            let t = i as f32 / steps as f32;
+            let a = (c.yaw_deg + (2.0 * t - 1.0) * half).to_radians();
+            [apex[0] + a.sin() * reach, apex[1] + a.cos() * reach]
+        })
+        .collect()
+}
+
+/// A row of equal non-empty grid cells, from cell `x0` up to (not including) `x1` in row `y`,
+/// all in site cell coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellRun {
+    /// The first cell.
+    pub x0: i32,
+    /// One past the last cell.
+    pub x1: i32,
+    /// The row.
+    pub y: i32,
+    /// The cell kind (1 open, 2 obstacle).
+    pub kind: u8,
+}
+
+/// The runs of equal non-empty cells of `g`, row by row from the south.
+pub fn cell_runs(g: &PackedGrid) -> impl Iterator<Item = CellRun> + '_ {
+    let (w, h) = (g.w as usize, g.h as usize);
+    let kind = move |x: usize, y: usize| g.kinds.get(y * w + x).copied().unwrap_or(0);
+    (0..h).flat_map(move |y| {
+        let mut runs = Vec::new();
+        let mut x = 0;
+        while x < w {
+            let k = kind(x, y);
+            let start = x;
+            while x < w && kind(x, y) == k {
+                x += 1;
+            }
+            if k != 0 {
+                runs.push(CellRun {
+                    x0: g.origin[0] + start as i32,
+                    x1: g.origin[0] + x as i32,
+                    y: g.origin[1] + y as i32,
+                    kind: k,
+                });
+            }
+        }
+        runs
+    })
+}
+
+/// The fill of a run of cells of `kind`.
+pub fn cell_fill(kind: u8, p: &theme::Palette) -> Color32 {
+    if kind == 2 {
+        p.border_strong
+    } else {
+        p.bg_card
+    }
 }
 
 /// A ring at the camera a person left through and a line to where they are expected. Overdue is

@@ -135,6 +135,14 @@ pub enum SitemapMsg {
         /// The distance, metres.
         metres: f32,
     },
+    /// The owner answered how a camera is mounted (inside or outside). The detected estimate
+    /// stays; [`camdeck_sitemap::model::Mount::Unknown`] clears the owner's answer.
+    SetMountFact {
+        /// The camera.
+        camera: CameraKey,
+        /// The owner's answer.
+        mount: camdeck_sitemap::model::Mount,
+    },
     /// The PTZ observer read this pan (ONVIF generic, -1..1) from a camera, as it already does
     /// to find the preset; nothing extra is asked of the camera.
     Panned(camdeck_core::ids::DeviceId, f32),
