@@ -125,6 +125,13 @@ fn the_reader_rejects_long_and_non_utf8_lines_and_carries_on() {
 }
 
 #[test]
+fn a_too_long_last_line_without_newline_is_rejected() {
+    let got = read_all(&vec![b'x'; MAX_LINE_BYTES + 1]);
+    assert_eq!(got.len(), 1);
+    assert!(matches!(got[0], Input::Rejected(_)), "{:?}", got[0]);
+}
+
+#[test]
 fn rejected_input_is_answered_with_bad_request() {
     let (tx, rx) = input_queue();
     tx.send(Input::Rejected("too long".into())).expect("send");

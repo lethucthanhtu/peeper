@@ -88,8 +88,12 @@ pub fn read_lines(mut reader: impl BufRead, tx: &SyncSender<Input>) {
             }
         }
     }
-    // A last line without a newline still counts.
-    if !too_long && !line.is_empty() {
+    // A last line without a newline still counts, and is still answered when it is too long.
+    if too_long {
+        let _ = tx.send(Input::Rejected(format!(
+            "request line is longer than {MAX_LINE_BYTES} bytes"
+        )));
+    } else if !line.is_empty() {
         let _ = tx.send(match String::from_utf8(line) {
             Ok(text) => Input::Line(text),
             Err(_) => Input::Rejected("request line is not valid UTF-8".into()),

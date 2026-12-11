@@ -44,6 +44,23 @@ fn checkpoint_of_other_input_is_ignored() {
 }
 
 #[test]
+fn a_new_checkpoint_replaces_a_stale_one() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let checkpoints = Checkpoints::new(dir.path());
+    std::fs::create_dir_all(checkpoints.path(0, "site").parent().expect("parent")).expect("dir");
+    std::fs::write(checkpoints.path(0, "site"), b"{broken").expect("corrupt");
+    checkpoints
+        .save(0, "site", "old", &json!({"a": 1}))
+        .expect("save over a corrupt file");
+    checkpoints
+        .save(0, "site", "new", &json!({"a": 2}))
+        .expect("save over a stale file");
+
+    assert_eq!(checkpoints.load(0, "site", "old"), None);
+    assert_eq!(checkpoints.load(0, "site", "new"), Some(json!({"a": 2})));
+}
+
+#[test]
 fn fingerprint_follows_content() {
     assert_eq!(fingerprint(&json!({"a": 1})), fingerprint(&json!({"a": 1})));
     assert_ne!(fingerprint(&json!({"a": 1})), fingerprint(&json!({"a": 2})));
