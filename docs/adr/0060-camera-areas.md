@@ -1,6 +1,6 @@
 # ADR-0060: Camera areas and name-based grouping suggestions
 
-- Status: accepted
+- Status: accepted (amended 2026-12-11 by ADR-0075: a camera may sit outside its area or on its wall on the sketch map)
 - Date: 2026-12-08
 - Relates to: ADR-0008 (TOML config), ADR-0027 (per-preset detection areas), ADR-0041 (camera list groups), ADR-0051 (E2E sync)
 

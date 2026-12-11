@@ -1407,13 +1407,17 @@ for the keyboard shortcuts. A **Build map from cameras** button sits above it (s
   compares camera images to build suggestions.
 - **Open a camera:** Click a camera marker (or focus it and press `Enter` or `Space`) to leave the
   map and open that camera in focus view.
-- **Arrange with the mouse:** Drag a camera marker to move it inside its area, drop it into another
-  area to move it there, or drop it outside all areas to take it out of its area. Drag an area's
+- **Arrange with the mouse:** Drag a camera marker to move it, and drop it inside another area to
+  move it there. A camera can sit inside its area, on its wall or outside it (see
+  [Place an outdoor camera](#place-an-outdoor-camera)). Dropping a camera outside every area does
+  not take it out of its area; to do that, use **Manage areas**. Drag an area's
   title bar to move the area (its cameras move with it), drag the bottom-right corner handle to
-  resize it, and click the pencil icon (or double-click the title) to rename it.
+  resize it, and click the pencil icon (or double-click the title) to rename it. Resizing an area
+  keeps the cameras inside it inside, the cameras on its wall on the wall, and the cameras outside
+  where they are.
 - **Arrange with the keyboard:** Focus a camera marker and press the `Arrow` keys (`Shift+Arrow`
-  for small steps, `Ctrl+Arrow` for larger jumps across areas) to move it. Moves stop at the edge
-  of the area and never take a camera out of it by accident. Focus an area and use `Arrow` keys to
+  for small steps, `Ctrl+Arrow` for larger jumps) to move it. Moves stop only at the edge of the
+  map, so a camera can step across the wall of its area. Focus an area and use `Arrow` keys to
   move it, `Shift+Arrow` to resize it, or `Enter`, `Space` or `F2` to rename it (`Enter` saves,
   `Esc` cancels without closing the map).
 - **Saved and reset:** Area sizes and camera positions are saved automatically. Click
@@ -1422,6 +1426,23 @@ for the keyboard shortcuts. A **Build map from cameras** button sits above it (s
   return to the camera grid.
 - **Manage areas:** **Manage areas** opens **Settings > Areas**, the list editor, where you create,
   rename, delete and reorder areas and assign cameras.
+
+##### Place an outdoor camera
+
+A camera on the outside of the house wall still belongs to an area. You do not have to put it
+inside the frame.
+
+1. Drag the camera marker outside the area's frame, or select it and press the `Arrow` keys until
+   it steps past the wall.
+2. To put it on the wall itself, drop it close to the wall. It snaps onto the wall.
+3. Look for the thin dashed line from the camera to the wall. It shows which area the camera
+   belongs to. The camera's tooltip and its screen reader name say "outside" or "on the wall of"
+   that area.
+4. To take the camera out of the area, open **Manage areas** and change its area there. Dropping
+   it in empty space does not do this.
+
+A camera dropped inside an area, or on its wall, joins that area. A camera that is in no area and
+is dropped in empty space stays in no area.
 
 Building a map never moves a camera unless you tick **Sweep PTZ cameras first**, and nothing
 leaves your computer.

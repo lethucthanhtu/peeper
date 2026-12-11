@@ -32,6 +32,8 @@ pub const MAP_AREA_HEADER_H: f32 = 40.0;
 pub const MAP_MARKER_INSET: f32 = 28.0;
 /// Height reserved along the bottom for auto-placed unassigned cameras.
 pub const MAP_UNASSIGNED_BAND_H: f32 = 108.0;
+/// Margin from the canvas edge that every saved marker point is clamped to.
+pub const MAP_POINT_PAD: f32 = 16.0;
 
 /// Saved 2D sketch map point in logical map coordinates (`0..=MAP_WORLD_W`, `0..=MAP_WORLD_H`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -47,22 +49,20 @@ impl MapPoint {
         if !self.x.is_finite() || !self.y.is_finite() {
             return None;
         }
-        let pad = 16.0;
         Some(MapPoint {
-            x: self.x.clamp(pad, MAP_WORLD_W - pad),
-            y: self.y.clamp(pad, MAP_WORLD_H - pad),
+            x: self.x.clamp(MAP_POINT_PAD, MAP_WORLD_W - MAP_POINT_PAD),
+            y: self.y.clamp(MAP_POINT_PAD, MAP_WORLD_H - MAP_POINT_PAD),
         })
     }
 
     /// Shifts by `(dx, dy)` and clamps within the canvas.
     #[must_use]
     pub fn translated(self, dx: f32, dy: f32) -> Self {
-        MapPoint {
+        let moved = MapPoint {
             x: self.x + dx,
             y: self.y + dy,
-        }
-        .sanitize()
-        .unwrap_or(self)
+        };
+        moved.sanitize().unwrap_or(self)
     }
 }
 

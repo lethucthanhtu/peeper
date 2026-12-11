@@ -44,7 +44,7 @@
 2878 src/camdeck-app/src/ui/theme.rs
 3077 src/camdeck-app/src/ui/tile.rs
 1312 src/camdeck-app/src/ui/toast.rs
-8619 src/camdeck-app/tests/ui_accesskit.rs
+8564 src/camdeck-app/tests/ui_accesskit.rs
 1896 src/camdeck-bridge-ezviz/src/api/fake.rs
 1774 src/camdeck-bridge-ezviz/src/api/http.rs
 955 src/camdeck-bridge-ezviz/src/api/mod.rs

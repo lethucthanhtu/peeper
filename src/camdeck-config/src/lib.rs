@@ -7,6 +7,7 @@ pub mod import;
 pub mod import_done;
 #[cfg(windows)]
 pub mod keyring_store;
+pub mod map_placement;
 pub mod migrate;
 pub mod model;
 pub mod paths;
