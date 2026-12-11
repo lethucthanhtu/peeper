@@ -19,6 +19,7 @@ mod truth;
 mod view;
 mod walkers;
 mod yard;
+mod yard3d;
 
 pub use frame::{SynthFrame, ground_frame};
 pub use geom::Polygon;
@@ -27,6 +28,10 @@ pub use truth::{BlindSpot, TransitTruth, Truth};
 pub use view::SEE_RANGE_M;
 pub use walkers::{SynthClass, SynthDetection, walk};
 pub use yard::{Yard, YardCamera, yard};
+pub use yard3d::{
+    CameraMountTruth, CameraTruth, GroundMaskEdge, HardCase, PanoramaEdge, PersonPointTruth,
+    PersonTrackTruth, StructureTruth, TruthSide, Yard3d, yard3d,
+};
 
 /// Nominal walking speed in metres per second used for truth transit times.
 pub const WALK_SPEED_MPS: f32 = 1.3;
