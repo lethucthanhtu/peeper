@@ -8,12 +8,13 @@ use eframe::egui;
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
+use camdeck_core::ids::DeviceId;
 use camdeck_sitemap::model::{PanRange, RangeSource};
 
 use super::{dev, empty_site, key, state_with_map};
 use crate::i18n::{self, map::pan_range as words};
-use crate::pan_measure::Phase;
-use crate::state::pan_measure::{MeasureMsg, Running};
+use crate::pan_measure::{Failure, Phase};
+use crate::state::pan_measure::{MeasureMsg, Outcome, Refusal, Running};
 use crate::state::{AppState, Msg};
 use crate::ui::sitemap_view::{ViewState, show};
 use crate::ui::theme;
@@ -35,10 +36,15 @@ impl Rig {
 
 /// The built map of `state` where camera 0 can turn on its own.
 fn rig(state: AppState) -> Rig {
+    rig_with(state, vec![dev(0)])
+}
+
+/// The built map of `state` where the cameras `ptz` can turn on their own.
+fn rig_with(state: AppState, ptz: Vec<DeviceId>) -> Rig {
     let msgs = Rc::new(RefCell::new(Vec::new()));
     let out = Rc::clone(&msgs);
     let mut mem = ViewState {
-        ptz: vec![dev(0)],
+        ptz,
         ..ViewState::default()
     };
     let site = empty_site();
@@ -132,6 +138,38 @@ fn a_running_measurement_shows_its_phase_and_cancel() {
         sent,
         vec![format!("{:?}", Msg::PanMeasure(MeasureMsg::Cancel))]
     );
+}
+
+#[test]
+fn a_failed_measurement_says_why_in_the_panel() {
+    let mut state = state_with_map(1);
+    state.pan_measure.last = Some(Outcome::Failed {
+        device: dev(0),
+        failure: Failure::Blind,
+    });
+    let rig = rig(state);
+    rig.harness
+        .get_by_label(&words::failed("Gate", &Failure::Blind));
+}
+
+#[test]
+fn a_refused_measurement_says_why_in_the_panel() {
+    let mut state = state_with_map(1);
+    state.pan_measure.last = Some(Outcome::Refused(Refusal::Recording));
+    let rig = rig(state);
+    rig.harness.get_by_label(words::refused(Refusal::Recording));
+}
+
+#[test]
+fn a_result_stays_visible_when_no_turning_camera_is_on_the_map() {
+    let mut state = state_with_map(1);
+    state.pan_measure.last = Some(Outcome::Failed {
+        device: dev(0),
+        failure: Failure::Timeout,
+    });
+    let rig = rig_with(state, Vec::new());
+    rig.harness
+        .get_by_label(&words::failed("Gate", &Failure::Timeout));
 }
 
 #[test]

@@ -164,7 +164,8 @@ pub fn refused_in(lang: Lang, why: Refusal) -> &'static str {
 }
 
 /// Why a measurement of `name` gave no range. The camera was stopped and sent back, except
-/// after someone took control of it: then it was only stopped.
+/// after someone took control of it (then it was only stopped) and when it had no picture and no
+/// position (then it never moved).
 pub fn failed(name: &str, why: &Failure) -> String {
     failed_in(current(), name, why)
 }
@@ -184,16 +185,26 @@ pub fn failed_in(lang: Lang, name: &str, why: &Failure) -> String {
                  Camera không được đưa về."
             );
         }
+        (Lang::En, Failure::Blind) => {
+            return format!(
+                "{name} was not measured: no picture came from the camera and it reports no \
+                 position, so there was nothing to measure by. The camera did not move."
+            );
+        }
+        (Lang::Vi, Failure::Blind) => {
+            return format!(
+                "Chưa đo được {name}: camera không gửi hình và không báo vị trí nên không có \
+                 gì để đo. Camera chưa xoay."
+            );
+        }
         (Lang::En, Failure::Timeout) => "it took too long to reach an end",
         (Lang::En, Failure::Cancelled) => "it was cancelled",
         (Lang::En, Failure::Camera(_)) => "the camera did not answer",
-        (Lang::En, Failure::Blind) => "the camera gives no position and no picture",
         (Lang::En, Failure::NoMovement) => "the camera did not seem to turn",
         (Lang::En, Failure::NoDegrees) => "neither its position nor its picture tells how far",
         (Lang::Vi, Failure::Timeout) => "mất quá lâu để đến một đầu",
         (Lang::Vi, Failure::Cancelled) => "đã bị huỷ",
         (Lang::Vi, Failure::Camera(_)) => "camera không trả lời",
-        (Lang::Vi, Failure::Blind) => "camera không báo vị trí và không có hình",
         (Lang::Vi, Failure::NoMovement) => "camera có vẻ không xoay",
         (Lang::Vi, Failure::NoDegrees) => "cả vị trí lẫn hình đều không cho biết xoay bao xa",
     };
@@ -267,6 +278,18 @@ mod tests {
             "Gate was not measured: it took too long to reach an end. It was sent back."
         );
         assert!(failed_in(Lang::Vi, "Gate", &Failure::Cancelled).contains("đưa về"));
+    }
+
+    #[test]
+    fn a_camera_with_no_picture_and_no_position_says_it_did_not_move() {
+        let en = failed_in(Lang::En, "Gate", &Failure::Blind);
+        assert!(en.contains("no picture"), "{en}");
+        assert!(en.contains("did not move"), "{en}");
+        assert!(!en.contains("sent back"), "{en}");
+        let vi = failed_in(Lang::Vi, "Gate", &Failure::Blind);
+        assert!(vi.contains("không gửi hình"), "{vi}");
+        assert!(vi.contains("chưa xoay"), "{vi}");
+        assert!(!vi.contains("đưa về"), "{vi}");
     }
 
     #[test]

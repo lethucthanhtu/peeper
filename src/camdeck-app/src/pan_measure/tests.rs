@@ -301,6 +301,73 @@ async fn no_position_and_no_picture_moves_nothing() {
     assert!(fake.log().is_empty());
 }
 
+/// The live picture of a tile that is still waking up: nothing for the first `misses` grabs.
+struct Late<'a> {
+    inner: &'a Fake,
+    misses: std::sync::atomic::AtomicU32,
+}
+
+impl<'a> Late<'a> {
+    fn new(inner: &'a Fake, misses: u32) -> Self {
+        Self {
+            inner,
+            misses: std::sync::atomic::AtomicU32::new(misses),
+        }
+    }
+}
+
+impl Frames for Late<'_> {
+    fn grab(&self) -> BoxFuture<'_, Option<Thumb>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let waiting = self
+            .misses
+            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if waiting {
+            Box::pin(async { None })
+        } else {
+            self.inner.grab()
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_picture_that_is_late_is_waited_for_not_called_blind() {
+    // A tile that was asleep needs a moment to bring its picture back; the camera gives no
+    // position, so the measurement waits for the picture instead of giving up at once.
+    let fake = Fake::new(Some((-150.0, 120.0)), None, Feed::Live);
+    let late = Late::new(&fake, 6);
+    let range = run(&fake, &late, &request()).await.unwrap();
+    assert_eq!(range.source, RangeSource::Pictures);
+    assert!(ends_with_stop(&fake));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_picture_that_never_comes_gives_up_after_the_wait_and_moves_nothing() {
+    let fake = Fake::new(Some((-150.0, 120.0)), None, Feed::Off);
+    let began = Instant::now();
+    assert_eq!(run(&fake, &fake, &request()).await, Err(Failure::Blind));
+    assert!(began.elapsed() >= PICTURE_WAIT);
+    assert!(began.elapsed() < PICTURE_WAIT + TICK * 2);
+    assert!(fake.log().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_while_waiting_for_the_picture_sends_nothing() {
+    let fake = Fake::new(Some((-150.0, 120.0)), None, Feed::Off);
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        stop.cancel();
+    });
+    let began = Instant::now();
+    let result = measure(&fake, &fake, &request(), &cancel, &|_| {}).await;
+    assert_eq!(result, Err(Failure::Cancelled));
+    assert!(began.elapsed() < Duration::from_secs(4));
+    assert!(fake.log().is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_camera_that_never_stops_times_out_and_is_stopped_and_sent_home() {
     // Turns all the way round, no position to see the wrap: the picture never stops moving.

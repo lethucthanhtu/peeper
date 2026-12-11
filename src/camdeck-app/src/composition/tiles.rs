@@ -27,6 +27,7 @@ use super::ptz_routing::{
     PtzPins, match_cloud_preset_names_by_serial, match_cloud_tap_to_point_by_serial, pin_ptz,
 };
 use super::runtime::Notifier;
+use super::tile_follow::{Current, Follow};
 use super::{CloudDevices, PtzRoute, match_cloud_playback_by_serial, ptz_route};
 use crate::state::{Msg, PtzCmd, RecordEvent};
 use crate::ui::TileSource;
@@ -339,6 +340,8 @@ pub(super) struct PlaybackTile {
 pub struct Tiles {
     /// `Arc` so a snapshot can run on the runtime while the UI keeps the handle.
     pub handles: HashMap<DeviceId, Arc<TileHandle>>,
+    /// Hears when the handle of the one camera it follows changes (ADR-0074).
+    follow: Follow,
     pub slots: HashMap<DeviceId, Arc<FrameSlot>>,
     pub(super) watches: HashMap<DeviceId, watch::Receiver<TileView>>,
     pub(super) devices: HashMap<DeviceId, Arc<TileDevice>>,
@@ -503,12 +506,26 @@ impl Tiles {
         }
     }
 
+    /// Adds the tile of `id` (a restart makes a new handle) and tells the one that follows it.
+    pub(super) fn insert_handle(&mut self, id: DeviceId, handle: TileHandle) {
+        let handle = Arc::new(handle);
+        self.follow.publish(&id, Some(handle.clone()));
+        self.handles.insert(id, handle);
+    }
+
+    /// The tile of `id`, kept right across a stop and a restart, for work on the runtime. Replaces
+    /// the camera followed before.
+    pub(super) fn follow(&mut self, id: &DeviceId) -> Current {
+        self.follow.start(id, self.handles.get(id).cloned())
+    }
+
     pub fn stop(&mut self, id: &DeviceId) {
         if let Some(h) = self.handles.remove(id) {
             // The outcome is still reported: `recorders` keeps the handle.
             h.stop_recording();
             h.close();
         }
+        self.follow.publish(id, None);
         self.slots.remove(id);
         self.watches.remove(id);
         self.devices.remove(id);

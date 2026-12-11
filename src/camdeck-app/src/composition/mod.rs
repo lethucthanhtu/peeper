@@ -46,6 +46,7 @@ mod scan;
 mod sitemap;
 mod snapshot_batch;
 mod talk;
+mod tile_follow;
 mod tiles;
 
 pub use cloud::CloudDevices;
@@ -199,7 +200,7 @@ fn spawn_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) -> bool {
     }
     rt.tiles.watches.insert(id.clone(), handle.state());
     rt.tiles.slots.insert(id.clone(), slot);
-    rt.tiles.handles.insert(id, Arc::new(handle));
+    rt.tiles.insert_handle(id, handle);
     true
 }
 

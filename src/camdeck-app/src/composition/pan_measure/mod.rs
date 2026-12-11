@@ -6,6 +6,7 @@
 //! stop. The runner bounds that stop (with a bare stop in its place when it runs over), so the
 //! wait is short.
 
+mod live;
 mod runner;
 #[cfg(test)]
 mod tests;
@@ -16,16 +17,14 @@ use std::time::Duration;
 use camdeck_core::error::Error;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::{BoxFuture, Device};
-use camdeck_media::runner::TileHandle;
-use camdeck_pano::geom::Thumb;
 use tokio::runtime::Handle;
 
+use self::live::Live;
 use self::runner::{Connecting, Job, Runner};
 use super::TileDevice;
 use super::runtime::{Notifier, Runtime};
-use crate::pan_measure::{Frames, Phase, Request};
+use crate::pan_measure::{Phase, Request};
 use crate::state::pan_measure::{Ending, MeasureEffect, MeasureMsg};
-use crate::state::scan::{PixelLayout, thumbnail};
 use crate::state::{AppState, Msg};
 
 /// Longest wait for the camera's connection before the measurement gives up.
@@ -37,7 +36,7 @@ fn runner() -> &'static Runner {
 }
 
 /// Runs one effect of the measurement.
-pub(super) fn run(rt: &Runtime, _state: &AppState, effect: MeasureEffect, n: Notifier) {
+pub(super) fn run(rt: &mut Runtime, _state: &AppState, effect: MeasureEffect, n: Notifier) {
     match effect {
         MeasureEffect::Start {
             seq,
@@ -48,14 +47,14 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: MeasureEffect, n: Not
     }
 }
 
-fn start(rt: &Runtime, seq: u64, device: DeviceId, request: Request, n: Notifier) {
+fn start(rt: &mut Runtime, seq: u64, device: DeviceId, request: Request, n: Notifier) {
     let job = Job {
         seq,
         connect: Box::pin(connect(rt.tiles.ptz_device(&device))),
         device: device.clone(),
         request,
     };
-    let frames = Live(rt.tiles.handles.get(&device).cloned());
+    let frames = Live::new(rt.tiles.follow(&device));
     let progress = {
         let n = n.clone();
         move |phase: Phase| n.send(Msg::PanMeasure(MeasureMsg::Progress { seq, phase }))
@@ -104,31 +103,4 @@ async fn connect(dev: Option<Arc<TileDevice>>) -> Result<Arc<dyn Device>, Error>
     tokio::time::timeout(CONNECT_TIMEOUT, dev.get())
         .await
         .unwrap_or(Err(Error::Timeout))
-}
-
-/// The decoded live picture of the measured camera, when it has a tile.
-struct Live(Option<Arc<TileHandle>>);
-
-impl Frames for Live {
-    fn grab(&self) -> BoxFuture<'_, Option<Thumb>> {
-        Box::pin(async move {
-            let jpeg = self.0.as_ref()?.frame_jpeg().await.ok()?;
-            tokio::task::spawn_blocking(move || decode(&jpeg))
-                .await
-                .ok()
-                .flatten()
-        })
-    }
-}
-
-fn decode(jpeg: &[u8]) -> Option<Thumb> {
-    let frame = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
-        .ok()?
-        .to_rgb8();
-    thumbnail(
-        frame.width() as usize,
-        frame.height() as usize,
-        frame.as_raw(),
-        PixelLayout::RGB,
-    )
 }

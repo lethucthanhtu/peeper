@@ -4,6 +4,7 @@
 //! phase. Its moves never go through `Msg::Ptz`: [`MeasureEffect`] is the only path, and any
 //! other PTZ command for the measured camera hands it back to whoever sent it.
 
+mod log;
 mod reduce;
 
 pub(in crate::state) use reduce::{on_quit, on_removed, reduce, take_over};

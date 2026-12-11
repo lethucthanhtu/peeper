@@ -5,6 +5,7 @@ use camdeck_sitemap::model::{PanRange, RangeSource};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use super::frames::wait_for_picture;
 use super::home::{Offset, go_home};
 use super::{
     DIRECTION_TIMEOUT, Failure, Frames, KEEP_ALIVE, PAN_EPS, Phase, Pictures, Request, SPEED,
@@ -39,7 +40,7 @@ pub async fn measure(
         .ok()
         .map(|p| p.pan)
         .filter(|p| p.is_finite());
-    if start.is_none() && frames.grab().await.is_none() {
+    if start.is_none() && !wait_for_picture(frames, cancel).await? {
         // Nothing to tell where the camera is: do not move it at all.
         return Err(Failure::Blind);
     }

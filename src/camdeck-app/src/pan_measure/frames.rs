@@ -2,6 +2,10 @@
 
 use camdeck_core::traits::BoxFuture;
 use camdeck_pano::geom::{Thumb, thumb_shift};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use super::{Failure, PICTURE_WAIT, TICK};
 
 /// Largest shift between two frames the matcher looks for, share of the frame width.
 const MAX_DX: f64 = 0.6;
@@ -21,6 +25,38 @@ pub trait Frames: Send + Sync {
 impl Frames for () {
     fn grab(&self) -> BoxFuture<'_, Option<Thumb>> {
         Box::pin(async { None })
+    }
+}
+
+/// Waits for the first picture, for at most [`PICTURE_WAIT`]: a tile that was asleep needs a
+/// moment to open its stream again. `Ok(false)` means no picture came in time; a cancel ends the
+/// wait at once.
+pub async fn wait_for_picture(
+    frames: &dyn Frames,
+    cancel: &CancellationToken,
+) -> Result<bool, Failure> {
+    let began = Instant::now();
+    let deadline = began + PICTURE_WAIT;
+    loop {
+        let grabbed = tokio::select! {
+            () = cancel.cancelled() => return Err(Failure::Cancelled),
+            frame = tokio::time::timeout_at(deadline, frames.grab()) => frame.ok().flatten(),
+        };
+        if grabbed.is_some() {
+            tracing::info!(
+                target: "pan-measure",
+                waited_ms = began.elapsed().as_millis() as u64,
+                "pan-measure: live picture ready"
+            );
+            return Ok(true);
+        }
+        if began.elapsed() >= PICTURE_WAIT {
+            return Ok(false);
+        }
+        tokio::select! {
+            () = cancel.cancelled() => return Err(Failure::Cancelled),
+            () = tokio::time::sleep(TICK) => {}
+        }
     }
 }
 
