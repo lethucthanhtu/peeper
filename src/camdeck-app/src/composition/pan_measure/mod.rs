@@ -16,7 +16,7 @@ use std::time::Duration;
 use camdeck_core::error::Error;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::traits::{BoxFuture, Device};
-use camdeck_media::runner::TileHandle;
+use camdeck_media::runner::{LiveHold, TileHandle};
 use camdeck_pano::geom::Thumb;
 use tokio::runtime::Handle;
 
@@ -55,7 +55,7 @@ fn start(rt: &Runtime, seq: u64, device: DeviceId, request: Request, n: Notifier
         device: device.clone(),
         request,
     };
-    let frames = Live(rt.tiles.handles.get(&device).cloned());
+    let frames = Live::new(rt.tiles.handles.get(&device).cloned());
     let progress = {
         let n = n.clone();
         move |phase: Phase| n.send(Msg::PanMeasure(MeasureMsg::Progress { seq, phase }))
@@ -106,13 +106,25 @@ async fn connect(dev: Option<Arc<TileDevice>>) -> Result<Arc<dyn Device>, Error>
         .unwrap_or(Err(Error::Timeout))
 }
 
-/// The decoded live picture of the measured camera, when it has a tile.
-struct Live(Option<Arc<TileHandle>>);
+/// The decoded live picture of the measured camera, when it has a tile. While it lives (the whole
+/// run) the tile stays awake: the Map hides every tile, and a hidden tile soon closes its stream,
+/// which would leave a camera without a position blind (ADR-0074).
+struct Live {
+    tile: Option<Arc<TileHandle>>,
+    _awake: Option<LiveHold>,
+}
+
+impl Live {
+    fn new(tile: Option<Arc<TileHandle>>) -> Self {
+        let _awake = tile.as_ref().map(TileHandle::hold_live);
+        Self { tile, _awake }
+    }
+}
 
 impl Frames for Live {
     fn grab(&self) -> BoxFuture<'_, Option<Thumb>> {
         Box::pin(async move {
-            let jpeg = self.0.as_ref()?.frame_jpeg().await.ok()?;
+            let jpeg = self.tile.as_ref()?.frame_jpeg().await.ok()?;
             tokio::task::spawn_blocking(move || decode(&jpeg))
                 .await
                 .ok()

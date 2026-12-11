@@ -321,7 +321,7 @@ impl Frames for Late<'_> {
         use std::sync::atomic::Ordering::SeqCst;
         let waiting = self
             .misses
-            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
             .is_ok();
         if waiting {
             Box::pin(async { None })

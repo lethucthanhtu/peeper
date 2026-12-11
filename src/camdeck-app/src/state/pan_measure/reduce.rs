@@ -10,6 +10,7 @@ use super::super::effect::Effect;
 use super::super::msg::Msg;
 use super::super::scan::ScanEffect;
 use super::super::{AppState, PtzCmd, unrouted};
+use super::log;
 use super::{Ending, MeasureEffect, MeasureMsg, Outcome, Refusal, Running};
 use crate::pan_measure::Request;
 use crate::sitemap::SitemapEffect;
@@ -35,6 +36,7 @@ pub(in crate::state) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             };
             run.phase = Some(phase);
+            log::phase(seq, phase);
             let device = run.device.clone();
             hold_schedule(state, &device);
             Vec::new()
@@ -46,6 +48,7 @@ pub(in crate::state) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let Some(run) = state.pan_measure.running.take() else {
                 return Vec::new();
             };
+            log::done(seq, &result);
             match result {
                 Ok(range) => keep(state, run.device, range),
                 Err(failure) => {
@@ -110,6 +113,7 @@ fn start(state: &mut AppState, id: DeviceId) -> Vec<Effect> {
     let request = match may_start(state, &id) {
         Ok(request) => request,
         Err(why) => {
+            log::refused(&id, why);
             state.pan_measure.last = Some(Outcome::Refused(why));
             return Vec::new();
         }
@@ -123,6 +127,7 @@ fn start(state: &mut AppState, id: DeviceId) -> Vec<Effect> {
     });
     state.pan_measure.last = None;
     hold_schedule(state, &id);
+    log::started(seq, &id, &request);
     vec![Effect::PanMeasure(MeasureEffect::Start {
         seq,
         device: id,
@@ -174,11 +179,13 @@ fn cancel(state: &mut AppState, ending: Ending) -> Vec<Effect> {
         };
         run.phase = Some(crate::pan_measure::Phase::Returning);
         let seq = run.seq;
+        log::cut_short(seq, ending);
         return vec![Effect::PanMeasure(MeasureEffect::Cancel { seq, ending })];
     }
     let Some(run) = state.pan_measure.running.take() else {
         return Vec::new();
     };
+    log::cut_short(run.seq, ending);
     let failure = match ending {
         Ending::TakeOver => crate::pan_measure::Failure::TakenOver,
         _ => crate::pan_measure::Failure::Cancelled,
