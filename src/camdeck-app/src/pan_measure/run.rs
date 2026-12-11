@@ -5,7 +5,7 @@ use camdeck_sitemap::model::{PanRange, RangeSource};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::frames::wait_for_picture;
+use super::frames::{grab_within, wait_for_picture};
 use super::home::{Offset, go_home};
 use super::{
     DIRECTION_TIMEOUT, Failure, Frames, KEEP_ALIVE, PAN_EPS, Phase, Pictures, Request, SPEED,
@@ -110,7 +110,7 @@ async fn sweep(
     let mut pictures = Pictures::default();
     let mut last = from;
     let mut moved = false;
-    if let Some(frame) = frames.grab().await {
+    if let Some(frame) = grab_within(frames, cancel).await? {
         pictures.feed(frame);
     }
     if let Some(pan) = from {
@@ -131,7 +131,7 @@ async fn sweep(
             () = cancel.cancelled() => return Err(Failure::Cancelled),
             () = tokio::time::sleep(TICK) => {}
         }
-        let shift = match frames.grab().await {
+        let shift = match grab_within(frames, cancel).await? {
             Some(frame) => pictures.feed(frame),
             None => None,
         };
