@@ -10,7 +10,8 @@ use camdeck_lan::device::LanDevice;
 #[cfg(test)]
 use super::fetch_named_presets;
 use super::runtime::Notifier;
-use super::tiles::{TileDevice, preset_device_of, preset_names_of, ptz_device_of};
+use super::tile_route::{preset_device_of, preset_names_of, ptz_device_of};
+use super::tiles::TileDevice;
 use super::{CloudDevices, PTZ_TIMEOUT, fetch_named_presets_tracked};
 use crate::i18n;
 use crate::ptz_failure::PtzFailReason;
