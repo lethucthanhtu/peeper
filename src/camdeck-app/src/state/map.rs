@@ -100,24 +100,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             let dy = next.y - prev.y;
             area.map_rect = Some(next);
             let area_cams: Vec<DeviceId> = area.cameras.clone();
-            for cam in area_cams {
-                let (canonical, members) = state.area_group(&cam);
-                let existing = members
-                    .iter()
-                    .find_map(|m| state.settings.map_cameras.get(m.as_str()).copied());
-                if let Some(pos) = existing {
-                    for m in &members {
-                        state.settings.map_cameras.remove(m.as_str());
-                    }
-                    // Cameras keep their spot relative to the walls: inside
-                    // stays inside, an outdoor camera stays outdoors.
-                    let moved = pos.translated(dx, dy);
-                    state
-                        .settings
-                        .map_cameras
-                        .insert(canonical.as_str().to_owned(), moved);
-                }
-            }
+            // Cameras keep their spot relative to the walls: inside
+            // stays inside, an outdoor camera stays outdoors.
+            remap_saved_markers(state, area_cams, |pos| pos.translated(dx, dy));
             canonicalize_saved_areas(state);
             vec![Effect::SaveConfig]
         }
@@ -136,22 +121,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             };
             area.map_rect = Some(next);
             let area_cams: Vec<DeviceId> = area.cameras.clone();
-            for cam in area_cams {
-                let (canonical, members) = state.area_group(&cam);
-                let existing = members
-                    .iter()
-                    .find_map(|m| state.settings.map_cameras.get(m.as_str()).copied());
-                if let Some(pos) = existing {
-                    for m in &members {
-                        state.settings.map_cameras.remove(m.as_str());
-                    }
-                    let followed = map_placement::follow_resize(prev, next, pos);
-                    state
-                        .settings
-                        .map_cameras
-                        .insert(canonical.as_str().to_owned(), followed);
-                }
-            }
+            remap_saved_markers(state, area_cams, |pos| {
+                map_placement::follow_resize(prev, next, pos)
+            });
             canonicalize_saved_areas(state);
             vec![Effect::SaveConfig]
         }
@@ -215,6 +187,30 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             fx
         }
         other => unrouted(other),
+    }
+}
+
+/// Rewrites the saved marker of each camera in `cameras` through `remap`, under its canonical id.
+/// Cameras without a saved marker keep their auto-placement.
+fn remap_saved_markers(
+    state: &mut AppState,
+    cameras: Vec<DeviceId>,
+    remap: impl Fn(MapPoint) -> MapPoint,
+) {
+    for cam in cameras {
+        let (canonical, members) = state.area_group(&cam);
+        let existing = members
+            .iter()
+            .find_map(|m| state.settings.map_cameras.get(m.as_str()).copied());
+        if let Some(pos) = existing {
+            for m in &members {
+                state.settings.map_cameras.remove(m.as_str());
+            }
+            state
+                .settings
+                .map_cameras
+                .insert(canonical.as_str().to_owned(), remap(pos));
+        }
     }
 }
 

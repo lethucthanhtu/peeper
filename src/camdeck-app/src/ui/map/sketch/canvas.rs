@@ -91,10 +91,11 @@ pub(super) fn show_canvas(
         _ => None,
     };
     // An area lights up as the drop target only when the camera would land in it or on its wall.
-    let highlighted = dragging_cam_target.and_then(|(_, target, pos)| {
-        let indoors = wall::placement(&live_areas, target, pos) != Some(WallPlacement::Outside);
-        target.filter(|_| indoors)
-    });
+    let highlighted = dragging_cam_target
+        .filter(|(_, target, pos)| {
+            wall::placement(&live_areas, *target, *pos) != Some(WallPlacement::Outside)
+        })
+        .and_then(|(_, target, _)| target);
 
     // Paint unassigned band guide when present.
     if let Some(band) = layout.unassigned_band {
