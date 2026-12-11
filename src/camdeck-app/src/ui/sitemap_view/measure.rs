@@ -21,7 +21,7 @@ use crate::state::pan_measure::{MeasureMsg, Outcome};
 use crate::state::{AppState, Msg};
 use crate::ui::TileSource;
 use crate::ui::confirm::{confirm, polite};
-use crate::ui::theme::{ButtonKind, space};
+use crate::ui::theme::{self, ButtonKind, radius, space};
 
 /// How often the panel redraws while a camera is measured, so its line follows the phases.
 const MEASURE_REPAINT: Duration = Duration::from_millis(500);
@@ -53,6 +53,7 @@ pub(super) fn lines(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut
         .cloned()
         .collect();
     if on_map.is_empty() {
+        last_result(ui, state);
         return;
     }
     let mut ask = false;
@@ -89,11 +90,33 @@ pub(super) fn lines(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut
     if ask {
         mem.measure_focus = true;
     }
-    if let Some(last) = &state.pan_measure.last {
-        let line = ui.label(outcome(state, last));
-        polite(ui, &line);
-    }
+    last_result(ui, state);
     ui.add_space(space::SM);
+}
+
+/// The last result. A refusal or a failure stands out in the danger colour, so a measurement
+/// that gave nothing is never taken for a button that did nothing; a range reads as a note.
+fn last_result(ui: &mut egui::Ui, state: &AppState) {
+    let Some(last) = &state.pan_measure.last else {
+        return;
+    };
+    let words = outcome(state, last);
+    if matches!(last, Outcome::Measured { .. }) {
+        let line = ui.label(words);
+        polite(ui, &line);
+        return;
+    }
+    let p = theme::palette();
+    egui::Frame::new()
+        .fill(p.danger_bg)
+        .stroke(egui::Stroke::new(1.0, p.danger))
+        .corner_radius(radius::MD)
+        .inner_margin(space::SM)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let line = ui.label(egui::RichText::new(words).color(p.text));
+            polite(ui, &line);
+        });
 }
 
 /// The button shows only when nothing is measured and the map can be written.

@@ -53,10 +53,26 @@ real range is to turn the camera and watch where it stops.
    full-turn flag and where it came from. Facing uses it in place of 180 degrees per unit. Older
    site files load unchanged. There is no device-stated range: ONVIF gives none.
 
+7. **The picture is kept awake.** The Map hides every tile, and a hidden tile closes its stream
+   after ten seconds. Without a stream a camera with no position (the EZVIZ cloud twin of a LAN
+   camera) has no picture either, and the measurement would stop before the first move. So while
+   it runs, the measurement holds the measured camera's tile awake (`TileHandle::hold_live`, a
+   count that works beside the UI's own visible flag, released when the run ends). It then waits up
+   to 20 seconds for the first picture, because a stream that was asleep needs a moment to open.
+   Pictures still come only from the local decoded frame (ADR-0056), never from a snapshot API.
+8. **It leaves a trace.** The start, each phase, the end and every refusal or failure are written
+   to the log under the `pan-measure` target (info, and warn for a refusal or a failure). Device
+   ids are not logged because bridge ids carry camera serials; a line has the run number and the
+   kind of provider instead. In the panel a refusal or failure shows in the danger colour, and it
+   shows even when no turning camera is left on the map.
+
 ## Consequences
 
 - A measured camera's arrow on the map turns by the right amount.
-- A camera without a position and without pictures cannot be measured; Peeper says so.
+- A camera without a position and without pictures cannot be measured; Peeper says so, and says
+  that the camera did not move (it is not "sent back", because it never left).
+- The camera's stream stays open for the length of the run even though the Map hides the tile; it
+  is released when the run ends, and the tile then sleeps again by the usual rules.
 - The recording of the measured camera shows the sweep; the question warns about this.
 - A recording that starts during the measurement (an event on that camera) does not stop it: only
   a recording already running refuses a start. This is an accepted exception, so the measurement
