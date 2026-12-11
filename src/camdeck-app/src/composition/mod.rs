@@ -57,7 +57,6 @@ pub use ptz_observer::sync_ptz_observers;
 pub use runtime::{BridgeRt, Runtime, health_watch, lan_configs};
 use runtime::{LoginMaps, Notifier, on_login_step, on_login_submitted};
 pub use talk::{probe_device, probe_report};
-use tile_route::{preset_device_of, preset_names_of};
 use tiles::{DeviceSnapshot, PlaybackOpener, PlaybackTile, not_playback};
 pub use tiles::{TileDevice, Tiles, ffmpeg_missing_view, opener_for};
 
@@ -256,10 +255,9 @@ async fn probe_lan(
 ) {
     // A failed probe may still have set the PTZ-failed flag the route depends on.
     let _ = lan.probe().await;
-    let names = preset_names_of(&lan, &dev, &cloud);
-    if let Some((list, cloud_named)) =
-        fetch_named_presets_tracked(preset_device_of(&lan, &dev, &cloud), names).await
-    {
+    let names = tile_route::preset_names_of(&lan, &dev, &cloud);
+    let from = tile_route::preset_device_of(&lan, &dev, &cloud);
+    if let Some((list, cloud_named)) = fetch_named_presets_tracked(from, names).await {
         n.send(Msg::PresetsLoaded(id.clone(), list));
         n.send(Msg::PresetCloudNames(id, cloud_named));
         return;
