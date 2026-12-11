@@ -73,7 +73,7 @@ where
             .take(MAX_LINE)
             .read_line(&mut buf)
             .await
-            .map_err(|_| Build3dError::Ended)?;
+            .map_err(read_error)?;
         if n == 0 {
             return Err(Build3dError::Ended);
         }
@@ -100,6 +100,16 @@ where
                 ..
             } => return Err(Build3dError::Failed(reason)),
         }
+    }
+}
+
+/// A failed read of a reply line. Bytes that are not UTF-8, such as a character cut at
+/// [`MAX_LINE`], are a broken helper; any other failure means the pipe is gone.
+fn read_error(e: std::io::Error) -> Build3dError {
+    if e.kind() == std::io::ErrorKind::InvalidData {
+        Build3dError::Protocol
+    } else {
+        Build3dError::Ended
     }
 }
 

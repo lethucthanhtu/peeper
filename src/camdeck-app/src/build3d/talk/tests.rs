@@ -109,3 +109,11 @@ async fn an_unreadable_pipe_is_ended() {
     let result = talk(&mut app_in, app_out, &job(), |_| {}).await;
     assert_eq!(result, Err(Build3dError::Ended));
 }
+
+#[tokio::test]
+async fn a_character_cut_at_the_line_limit_is_a_protocol_error() {
+    // "é" is two bytes; the limit falls between them, so the cut line is not valid UTF-8.
+    let long = format!("{}é tail\n", "x".repeat(MAX_LINE as usize - 1));
+    let (result, _, _) = exchange(&long).await;
+    assert_eq!(result, Err(Build3dError::Protocol));
+}

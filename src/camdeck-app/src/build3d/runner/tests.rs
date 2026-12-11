@@ -190,7 +190,7 @@ impl Fixture {
         std::fs::read(site_path(self.dir.path())).expect("site")
     }
 
-    async fn run(&self, launcher: &FakeLauncher) -> Result<Outcome, Build3dError> {
+    async fn run(&self, launcher: &FakeLauncher) -> Outcome {
         run_with_timeout(
             launcher,
             &self.job,
@@ -207,12 +207,9 @@ async fn memory_cap_applied_to_3d_command() {
     let fx = Fixture::new();
     fx.write_result(&site_bytes(2.0));
     let launcher = FakeLauncher::lines(&[OK]);
-    fx.run(&launcher).await.expect("run");
+    assert_eq!(fx.run(&launcher).await.result, Ok(()));
+    // Literal values, not the constants: the test fails if the cap or the command changes.
     assert_eq!(launcher.calls(), vec![(vec!["build3d".to_owned()], 2048)]);
-    assert_eq!(MEMORY_MB, 2048);
-    assert_eq!(ARGS, [SUBCOMMAND]);
-    assert_eq!(HELPER, "peeper-stitch.exe");
-    assert_eq!(TIMEOUT, Duration::from_secs(3600));
 }
 
 #[tokio::test]
@@ -229,8 +226,8 @@ async fn an_ok_build_installs_its_result_and_reports_progress() {
         Duration::from_secs(30),
         |p| seen.push(p),
     )
-    .await
-    .expect("run");
+    .await;
+    assert_eq!(outcome.result, Ok(()));
     assert_eq!(fx.site_on_disk(), built);
     assert_ne!(fx.site_on_disk(), fx.original);
     assert_eq!(outcome.peak_memory_bytes, None);
@@ -245,8 +242,41 @@ async fn peak_memory_is_reported_in_the_outcome() {
     fx.write_result(&site_bytes(2.0));
     let mut launcher = FakeLauncher::lines(&[OK]);
     launcher.peak = Some(1_500_000_000);
-    let outcome = fx.run(&launcher).await.expect("run");
+    let outcome = fx.run(&launcher).await;
+    assert_eq!(outcome.result, Ok(()));
     assert_eq!(outcome.peak_memory_bytes, Some(1_500_000_000));
+}
+
+#[tokio::test]
+async fn peak_memory_is_reported_when_the_build_fails_too() {
+    // An out-of-memory helper ends without a result: the peak is what explains it.
+    let fx = Fixture::new();
+    let mut launcher = FakeLauncher::lines(&[PROGRESS]);
+    launcher.peak = Some(2_147_000_000);
+    let outcome = fx.run(&launcher).await;
+    assert_eq!(outcome.result, Err(Build3dError::Ended));
+    assert_eq!(outcome.peak_memory_bytes, Some(2_147_000_000));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timeout_kills_the_helper_and_leaves_the_site_file() {
+    let fx = Fixture::new();
+    // A result file from an earlier run is there; a timed-out build must not install it.
+    fx.write_result(&site_bytes(2.0));
+    let mut launcher = FakeLauncher::new(Script::Hang(vec![PROGRESS.into()]));
+    launcher.peak = Some(900_000_000);
+    let outcome = run_with_timeout(
+        &launcher,
+        &fx.job,
+        &fx.installer,
+        Duration::from_secs(60),
+        |_| {},
+    )
+    .await;
+    assert_eq!(outcome.result, Err(Build3dError::Timeout));
+    assert!(launcher.killed.load(Ordering::SeqCst));
+    assert_eq!(fx.site_on_disk(), fx.original);
+    assert_eq!(outcome.peak_memory_bytes, Some(900_000_000));
 }
 
 #[tokio::test(start_paused = true)]
@@ -299,7 +329,7 @@ async fn helper_failure_leaves_2d_map_untouched() {
             |_| {},
         )
         .await;
-        assert_eq!(got, Err(expected), "{name}");
+        assert_eq!(got.result, Err(expected), "{name}");
         assert_eq!(fx.site_on_disk(), fx.original, "{name}");
         assert!(launcher.killed.load(Ordering::SeqCst), "{name}: killed");
     }
@@ -311,7 +341,7 @@ async fn a_newer_result_file_is_not_installed() {
     let mut value: serde_json::Value = serde_json::from_slice(&site_bytes(2.0)).expect("json");
     value["version"] = serde_json::json!(999);
     fx.write_result(&serde_json::to_vec(&value).expect("bytes"));
-    let got = fx.run(&FakeLauncher::lines(&[OK])).await;
+    let got = fx.run(&FakeLauncher::lines(&[OK])).await.result;
     assert_eq!(got, Err(Build3dError::BadResult));
     assert_eq!(fx.site_on_disk(), fx.original);
 }
@@ -324,7 +354,7 @@ async fn protocol_version_mismatch_rejected() {
     ] {
         let fx = Fixture::new();
         fx.write_result(&site_bytes(2.0));
-        let got = fx.run(&FakeLauncher::lines(&[line, OK])).await;
+        let got = fx.run(&FakeLauncher::lines(&[line, OK])).await.result;
         let found = if line.contains("\"v\":2") { 2 } else { 0 };
         assert_eq!(got, Err(Build3dError::VersionMismatch { found }), "{line}");
         assert_ne!(found, VERSION);
@@ -343,7 +373,7 @@ async fn an_edit_during_the_build_blocks_the_install() {
     launcher.on_launch = Some(Box::new(move || {
         std::fs::write(&path, &edit).expect("edit");
     }));
-    let got = fx.run(&launcher).await;
+    let got = fx.run(&launcher).await.result;
     assert_eq!(got, Err(Build3dError::Stale));
     assert_eq!(fx.site_on_disk(), edited);
 }
@@ -353,9 +383,9 @@ async fn a_helper_that_is_not_there_or_will_not_start_is_reported() {
     let fx = Fixture::new();
     let mut launcher = FakeLauncher::lines(&[OK]);
     launcher.fail = Some(io::ErrorKind::NotFound);
-    assert_eq!(fx.run(&launcher).await, Err(Build3dError::Missing));
+    assert_eq!(fx.run(&launcher).await.result, Err(Build3dError::Missing));
     launcher.fail = Some(io::ErrorKind::PermissionDenied);
-    assert_eq!(fx.run(&launcher).await, Err(Build3dError::Start));
+    assert_eq!(fx.run(&launcher).await.result, Err(Build3dError::Start));
     assert_eq!(fx.site_on_disk(), fx.original);
 }
 
@@ -365,7 +395,9 @@ async fn an_unreadable_site_file_stops_the_build_before_it_starts() {
     std::fs::remove_file(site_path(fx.dir.path())).expect("remove");
     std::fs::create_dir(site_path(fx.dir.path())).expect("dir in the way");
     let launcher = FakeLauncher::lines(&[OK]);
-    assert_eq!(fx.run(&launcher).await, Err(Build3dError::Site));
+    let outcome = fx.run(&launcher).await;
+    assert_eq!(outcome.result, Err(Build3dError::Site));
+    assert_eq!(outcome.peak_memory_bytes, None);
     assert!(launcher.calls().is_empty());
 }
 

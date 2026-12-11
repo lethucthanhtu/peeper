@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use camdeck_bridge::host::spawner::Child;
-use camdeck_pano::protocol::build3d::{Job, RESULT_FILE, SUBCOMMAND};
+use camdeck_pano::protocol::build3d::{JOB_TIMEOUT, Job, RESULT_FILE, SUBCOMMAND};
 use camdeck_sitemap::model::SiteFile;
 use sha2::{Digest, Sha256};
 
@@ -24,16 +24,26 @@ use super::talk::{Progress, talk};
 pub const HELPER: &str = "peeper-stitch.exe";
 /// The helper's memory cap in MB. The 3D build holds more than a panorama stitch does.
 pub const MEMORY_MB: u32 = 2048;
-/// The longest a build may run before it is killed.
+/// The longest a build may run before it is killed. The helper's own limit
+/// ([`JOB_TIMEOUT`]) is a few minutes shorter, so a slow build ends with the helper's typed
+/// timeout reply rather than a kill.
 pub const TIMEOUT: Duration = Duration::from_secs(3600);
+
+/// How much sooner the helper gives up than the app.
+const HELPER_MARGIN_S: u64 = 3 * 60;
+const _: () = assert!(JOB_TIMEOUT.as_secs() + HELPER_MARGIN_S <= TIMEOUT.as_secs());
 /// The helper's command line.
 pub const ARGS: [&str; 1] = [SUBCOMMAND];
 
-/// What a finished build reports besides the installed map.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a build ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
-    /// The most memory the helper's process tree committed, when the platform counted it.
+    /// The most memory the helper's process tree committed, when the platform counted it and
+    /// the helper started. Reported on failure too: after an out-of-memory end it is the clue.
     pub peak_memory_bytes: Option<u64>,
+    /// `Ok` when the 3D map was installed; otherwise why not. On an error the 2D site file is
+    /// as it was.
+    pub result: Result<(), Build3dError>,
 }
 
 /// Starts the helper. A trait so tests run without a process.
@@ -94,7 +104,7 @@ pub async fn run(
     job: &Job,
     installer: &dyn SiteInstall,
     on_progress: impl FnMut(Progress),
-) -> Result<Outcome, Build3dError> {
+) -> Outcome {
     run_with_timeout(launcher, job, installer, TIMEOUT, on_progress).await
 }
 
@@ -107,7 +117,33 @@ pub async fn run_with_timeout(
     installer: &dyn SiteInstall,
     limit: Duration,
     on_progress: impl FnMut(Progress),
-) -> Result<Outcome, Build3dError> {
+) -> Outcome {
+    let mut peak_memory_bytes = None;
+    let result = build(
+        launcher,
+        job,
+        installer,
+        limit,
+        on_progress,
+        &mut peak_memory_bytes,
+    )
+    .await;
+    Outcome {
+        peak_memory_bytes,
+        result,
+    }
+}
+
+/// The build behind [`run_with_timeout`]; stores the helper's peak memory in `peak` as soon
+/// as the helper has ended, whatever the result.
+async fn build(
+    launcher: &dyn Launcher,
+    job: &Job,
+    installer: &dyn SiteInstall,
+    limit: Duration,
+    on_progress: impl FnMut(Progress),
+    peak: &mut Option<u64>,
+) -> Result<(), Build3dError> {
     let before = digest(installer)?;
     let args = ARGS.map(str::to_owned);
     let child = launcher.launch(&args, MEMORY_MB).map_err(|e| {
@@ -130,13 +166,12 @@ pub async fn run_with_timeout(
     });
     let talked = tokio::time::timeout(limit, talk(&mut stdin, stdout, job, on_progress)).await;
     // The job object keeps the peak until the handle is dropped, so ask before the kill.
-    let peak_memory_bytes = handle.peak_memory_bytes();
+    *peak = handle.peak_memory_bytes();
     handle.kill();
     drain.abort();
-    tracing::info!(peak_memory_bytes, "3d build helper ended");
+    tracing::info!(peak_memory_bytes = *peak, "3d build helper ended");
     talked.map_err(|_| Build3dError::Timeout)??;
-    install_result(job, installer, before)?;
-    Ok(Outcome { peak_memory_bytes })
+    install_result(job, installer, before)
 }
 
 /// A fingerprint of the 2D site file: `None` when there is no file.

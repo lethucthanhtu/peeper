@@ -1,19 +1,28 @@
 //! The Windows calls behind [`super::SystemProbe`].
-#![allow(unsafe_code)] // GlobalMemoryStatusEx / GetDiskFreeSpaceExW / GetSystemPowerStatus.
+#![allow(unsafe_code)] // Memory, disk and power status calls into kernel32.
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{
+    GetPhysicallyInstalledSystemMemory, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+};
 use windows::core::PCWSTR;
 
-/// `ACLineStatus` value for "running on battery".
-const AC_OFFLINE: u8 = 0;
+use super::PowerStatus;
 
-/// Installed physical memory in bytes.
-pub fn total_ram_bytes() -> Option<u64> {
+/// Physically installed memory in KB, as the firmware's memory tables list it.
+pub fn installed_ram_kb() -> Option<u64> {
+    let mut kb = 0u64;
+    // SAFETY: `kb` is a live, writable u64 for the whole call.
+    unsafe { GetPhysicallyInstalledSystemMemory(&mut kb) }.ok()?;
+    Some(kb)
+}
+
+/// Physical memory Windows can use, in bytes (installed memory minus what is reserved).
+pub fn visible_ram_bytes() -> Option<u64> {
     let mut status = MEMORYSTATUSEX {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
@@ -40,11 +49,13 @@ pub fn free_disk_bytes(dir: &Path) -> Option<u64> {
     Some(free)
 }
 
-/// True when Windows says the PC runs on battery. An unknown state or a failed call counts as
-/// mains power: the build is only delayed on a clear "battery".
-pub fn on_battery() -> bool {
+/// The power status, or `None` when Windows could not read it.
+pub fn power_status() -> Option<PowerStatus> {
     let mut status = SYSTEM_POWER_STATUS::default();
     // SAFETY: `status` is a live, writable SYSTEM_POWER_STATUS.
-    let read = unsafe { GetSystemPowerStatus(&mut status) };
-    read.is_ok() && status.ACLineStatus == AC_OFFLINE
+    unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
+    Some(PowerStatus {
+        ac_line: status.ACLineStatus,
+        battery_flag: status.BatteryFlag,
+    })
 }

@@ -29,7 +29,12 @@ pub enum Build3dState {
         peak_memory_bytes: Option<u64>,
     },
     /// The build did not install a map; the 2D map is as it was.
-    Failed(Build3dError),
+    Failed {
+        /// Why the build ended without a map.
+        error: Build3dError,
+        /// The most memory the helper used, when it started and the platform counted it.
+        peak_memory_bytes: Option<u64>,
+    },
 }
 
 impl Build3dState {
@@ -43,25 +48,14 @@ impl Build3dState {
     }
 
     /// The state after a run ended.
-    pub fn from_result(result: Result<Outcome, Build3dError>) -> Self {
-        match result {
-            Ok(outcome) => Self::Done {
-                peak_memory_bytes: outcome.peak_memory_bytes,
+    pub fn from_outcome(outcome: Outcome) -> Self {
+        let peak_memory_bytes = outcome.peak_memory_bytes;
+        match outcome.result {
+            Ok(()) => Self::Done { peak_memory_bytes },
+            Err(error) => Self::Failed {
+                error,
+                peak_memory_bytes,
             },
-            Err(error) => Self::Failed(error),
-        }
-    }
-
-    /// Whether the 2D map stays available and editable. It does in every state: the 3D build
-    /// never blocks it. The match has no wildcard, so a new state must answer this too.
-    pub fn keeps_2d_map(&self) -> bool {
-        match self {
-            Self::Unavailable(_)
-            | Self::Waiting(_)
-            | Self::Ready(_)
-            | Self::Running { .. }
-            | Self::Done { .. }
-            | Self::Failed(_) => true,
         }
     }
 }

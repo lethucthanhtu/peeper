@@ -4,8 +4,8 @@
 //! This module decides whether this PC may run it ([`gate`], [`probe`]), starts the helper and
 //! reads its answers ([`runner`], [`talk`]), and installs the finished map over the 2D site file
 //! only when that file has not changed meanwhile ([`install`]). A build that ends any other way
-//! leaves the 2D site file exactly as it was; the 2D map and the owner's edits are never
-//! blocked by the 3D build ([`state::Build3dState::keeps_2d_map`]).
+//! leaves the 2D site file exactly as it was, and no state of the build ([`state`]) blocks
+//! the 2D map or the owner's edits.
 
 pub mod error;
 pub mod gate;
