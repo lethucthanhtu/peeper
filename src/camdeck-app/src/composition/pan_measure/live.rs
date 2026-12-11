@@ -165,6 +165,33 @@ mod tests {
         assert_eq!(new.holds(), 0);
     }
 
+    /// The production path: the sweep only ever calls `grab`, which moves the hold to a restarted
+    /// tile on its own.
+    #[tokio::test(start_paused = true)]
+    async fn a_grab_after_a_restart_holds_the_new_tile_and_lets_the_old_one_go() {
+        let (first, _rig1) = tile();
+        let mut tiles = Tiles::default();
+        tiles.insert_handle(id(), first);
+        let old = tiles.handles[&id()].clone();
+        let live = Live::new(tiles.follow(&id()));
+        assert!(live.grab().await.is_none());
+        assert_eq!(old.holds(), 1);
+
+        tiles.stop(&id());
+        let (second, _rig2) = tile();
+        tiles.insert_handle(id(), second);
+        let new = tiles.handles[&id()].clone();
+        assert_eq!(new.holds(), 0, "nothing holds the new tile until a grab");
+
+        // The silent tile has no picture; the grab still takes the hold on it.
+        assert!(live.grab().await.is_none());
+        assert_eq!(old.holds(), 0, "the dead tile is let go");
+        assert_eq!(new.holds(), 1, "the new tile is held awake");
+
+        drop(live);
+        assert_eq!(new.holds(), 0, "the hold ends with the run");
+    }
+
     #[tokio::test]
     async fn a_stopped_tile_is_let_go_and_a_later_one_is_held() {
         let (first, _rig1) = tile();

@@ -434,3 +434,69 @@ async fn a_cancel_before_the_first_move_sends_nothing() {
     );
     assert!(fake.log().is_empty(), "{:?}", fake.log());
 }
+
+/// The live picture of a tile whose frame never comes (a tile that just restarted).
+struct Hung;
+
+impl Frames for Hung {
+    fn grab(&self) -> BoxFuture<'_, Option<Thumb>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_during_a_grab_that_never_resolves_stops_the_camera_at_once() {
+    // The move goes out after the first grab gives up (1 s); the next grab starts at 1.5 s and
+    // would hold the sweep until 2.5 s. The cancel at 2 s must not wait for it.
+    let fake = Fake::closed();
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        stop.cancel();
+    });
+    let began = Instant::now();
+    // The way back starts the moment the sweep gives up; the trip home itself takes a while.
+    let returning = Mutex::new(None);
+    let result = measure(&fake, &Hung, &request(), &cancel, &|p| {
+        if p == Phase::Returning {
+            *returning.lock().unwrap() = Some(began.elapsed());
+        }
+    })
+    .await;
+    assert_eq!(result, Err(Failure::Cancelled));
+    assert!(fake.log().iter().any(|c| matches!(c, Cmd::Move(_))));
+    assert!(ends_with_stop(&fake), "{:?}", fake.log());
+    let left_sweep = returning.lock().unwrap().expect("the camera was sent home");
+    assert!(
+        left_sweep < Duration::from_millis(2100),
+        "the sweep took {left_sweep:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_during_the_first_grab_of_a_sweep_sends_nothing() {
+    // The camera has a position, so the sweep starts at once and its first grab hangs.
+    let fake = Fake::closed();
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        stop.cancel();
+    });
+    let began = Instant::now();
+    let result = measure(&fake, &Hung, &request(), &cancel, &|_| {}).await;
+    assert_eq!(result, Err(Failure::Cancelled));
+    assert!(began.elapsed() < Duration::from_millis(400));
+    assert!(fake.log().is_empty(), "{:?}", fake.log());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_grab_that_never_resolves_is_a_missing_picture() {
+    // Positions alone still measure the ends, exactly as with no pictures at all.
+    let fake = Fake::closed();
+    let range = run(&fake, &Hung, &request()).await.unwrap();
+    assert_eq!(range.source, RangeSource::Positions);
+    assert!(range.left_limit.is_some() && range.right_limit.is_some());
+    assert!(ends_with_stop(&fake));
+}

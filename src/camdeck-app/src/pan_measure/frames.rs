@@ -1,5 +1,7 @@
 //! The pictures of a sweep: where frames come from, and the degrees they add up to.
 
+use std::time::Duration;
+
 use camdeck_core::traits::BoxFuture;
 use camdeck_pano::geom::{Thumb, thumb_shift};
 use tokio::time::Instant;
@@ -25,6 +27,22 @@ pub trait Frames: Send + Sync {
 impl Frames for () {
     fn grab(&self) -> BoxFuture<'_, Option<Thumb>> {
         Box::pin(async { None })
+    }
+}
+
+/// Longest one grab of a sweep may take. A tile that just restarted can keep a grab waiting for
+/// seconds; the sweep reads the position every [`TICK`], so a late picture counts as a missing one.
+pub(super) const GRAB_WAIT: Duration = Duration::from_millis(1000);
+
+/// One grab of a sweep: the picture, or `None` when there is none within [`GRAB_WAIT`]. A cancel
+/// ends it at once, so the camera is not left turning while a picture is awaited.
+pub(super) async fn grab_within(
+    frames: &dyn Frames,
+    cancel: &CancellationToken,
+) -> Result<Option<Thumb>, Failure> {
+    tokio::select! {
+        () = cancel.cancelled() => Err(Failure::Cancelled),
+        frame = tokio::time::timeout(GRAB_WAIT, frames.grab()) => Ok(frame.ok().flatten()),
     }
 }
 
