@@ -21,7 +21,7 @@ use windows::Win32::System::JobObjects::{
     CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, TerminateJobObject,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 use windows::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
@@ -194,6 +194,28 @@ impl ChildControl for JobChild {
 
     fn pid(&self) -> u32 {
         self.pid
+    }
+
+    fn peak_memory_bytes(&self) -> Option<u64> {
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: `self.job` is an open job handle owned by `self`; `info` is a live, writable
+        // JOBOBJECT_EXTENDED_LIMIT_INFORMATION and the size passed matches it.
+        let queried = unsafe {
+            QueryInformationJobObject(
+                Some(raw(&self.job)),
+                JobObjectExtendedLimitInformation,
+                (&raw mut info).cast(),
+                size_of_val(&info) as u32,
+                None,
+            )
+        };
+        match queried {
+            Ok(()) => Some(info.PeakProcessMemoryUsed as u64),
+            Err(e) => {
+                tracing::debug!(pid = self.pid, %e, "QueryInformationJobObject failed");
+                None
+            }
+        }
     }
 }
 
@@ -416,6 +438,18 @@ mod tests {
         let mut s = String::new();
         quote_arg(arg, &mut s);
         s
+    }
+
+    #[tokio::test]
+    async fn helper_job_reports_its_peak_memory() {
+        let data = tempfile::tempdir().unwrap();
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let cmd = Path::new(&system).join("System32").join("cmd.exe");
+        let child = spawn_helper(&cmd, data.path(), &["/c".into(), "exit 0".into()], 64).unwrap();
+        assert_eq!(child.handle.wait().await, Some(0));
+        let peak = child.handle.peak_memory_bytes().unwrap();
+        assert!(peak > 0, "a process that ran committed some memory");
+        assert!(peak < 64 * 1024 * 1024, "the job cap held: {peak}");
     }
 
     #[test]

@@ -32,6 +32,11 @@ pub trait ChildControl: Send + Sync {
     /// Resolves to the exit code once the process has exited, `None` if unknown.
     fn wait(&self) -> BoxFuture<'static, Option<i32>>;
     fn pid(&self) -> u32;
+    /// The most memory any process of the tree has committed so far, in bytes, if the
+    /// platform keeps count (a Windows job object does). `None` when unknown.
+    fn peak_memory_bytes(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Owner of a spawned process tree. Dropping it closes the job, which kills the tree.
@@ -56,6 +61,12 @@ impl ChildHandle {
 
     pub fn pid(&self) -> u32 {
         self.inner.pid()
+    }
+
+    /// See [`ChildControl::peak_memory_bytes`]. Ask before killing the tree: the count is
+    /// kept until the handle is dropped.
+    pub fn peak_memory_bytes(&self) -> Option<u64> {
+        self.inner.peak_memory_bytes()
     }
 }
 

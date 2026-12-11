@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Groundwork for the 3D site map's first build (not shown in the app yet). The build runs in the background helper with its own limits: at most 2 GB of memory, 4 processor cores, low priority and one hour. It saves its progress step by step, and your 2D map is only replaced when a build has finished completely; a failed or stopped build leaves it as it was. A PC with fewer than 4 cores, less than 8 GB of memory or less than 3 GB of free disk space is told why it cannot build the 3D map, a laptop on battery waits for mains power, and the 2D map always stays available.
+
 ### Changed
 - On the **Map** area sketch, a camera can now sit outside its area, for example one mounted on the outside of the house wall. Before, every drag and arrow key kept a camera inside its area frame. Now you can drag it past the frame or press the arrow keys past the wall, and it keeps its area. Drop it near the wall and it snaps onto the wall. A thin dashed line shows which area an outdoor camera belongs to, and its tooltip and screen reader name say "outside" or "on the wall of" that area. Dropping a camera outside every area no longer takes it out of its area; use **Manage areas** for that.
 

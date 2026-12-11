@@ -9,6 +9,7 @@ pub mod app;
 pub mod area_sync;
 pub mod autostart;
 pub mod brand;
+pub mod build3d;
 pub mod cam_settings;
 pub mod camera_label;
 pub mod clip;
