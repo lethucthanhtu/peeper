@@ -193,16 +193,18 @@ fn a_system_drive_folder_shows_the_word_warning() {
         i18n::t(Key::SettingsStatusWarning),
         i18n::t(Key::SettingsDirOnSystemDrive)
     );
-    // The saved folder may already sit on the system drive (CI's temp dir does), so count
-    // the warnings before and after typing instead of expecting exactly one.
+    // The saved folders may already sit on the system drive (CI's temp dir does), so compare
+    // a typed folder off the system drive with one on it instead of expecting exactly one.
     let warnings = |h: &Harness<'_, Hs>| {
         h.query_all_by(|n| n.role() == Role::Status && n.value().as_deref() == Some(line.as_str()))
             .count()
     };
-    let before = warnings(&h);
+    h.state_mut().mem.input = "Z:/Peeper/shots".to_owned();
+    h.run();
+    let elsewhere = warnings(&h);
     h.state_mut().mem.input = "C:/Peeper/shots".to_owned();
     h.run();
-    assert_eq!(warnings(&h), before + 1);
+    assert_eq!(warnings(&h), elsewhere + 1);
 }
 
 #[test]
