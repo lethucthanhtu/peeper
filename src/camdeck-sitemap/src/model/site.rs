@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use super::file::{self, FileError, Opened, Versioned, pairs, rekey_map};
 use super::range::PanRange;
 use super::reach::PanReach;
+use super::spatial::Spatial;
 use crate::key::{CameraKey, ViewKey};
 use crate::pose::CameraPose;
 
@@ -106,6 +107,10 @@ pub struct SiteFile {
     /// until the owner measures one; a file from before the measurement existed has none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ranges: BTreeMap<CameraKey, PanRange>,
+    /// Buildings, walls, ground heights and camera mounts (ADR-0073). `None` for a 2D map; a
+    /// build before this section existed keeps it as an unknown field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spatial: Option<Spatial>,
     /// When the map was built, seconds since the Unix epoch.
     pub built_at: u64,
     /// Fields written by a newer version, kept so they are not lost.
@@ -146,6 +151,7 @@ impl SiteFile {
             scale,
             reach: BTreeMap::new(),
             ranges: BTreeMap::new(),
+            spatial: None,
             built_at,
             extra: Map::new(),
         }
@@ -218,8 +224,8 @@ impl SiteFile {
         }
     }
 
-    /// The canonical key of a camera changed (twin groups): move its views, edits, reach, range
-    /// and the origin to `new`. Where `new` already has a view, its pose and edits win over the old ones.
+    /// The canonical key of a camera changed (twin groups): move its views, edits, reach, range,
+    /// mounts and the origin to `new`. Where `new` already has a view, its pose and edits win over the old ones.
     pub fn rekey(&mut self, old: &CameraKey, new: &CameraKey) {
         if self.origin.camera == *old {
             self.origin.camera = new.clone();
@@ -234,6 +240,9 @@ impl SiteFile {
             && let Some(range) = self.ranges.remove(old)
         {
             self.ranges.entry(new.clone()).or_insert(range);
+        }
+        if let Some(spatial) = &mut self.spatial {
+            spatial.rekey(old, new);
         }
         rekey_map(&mut self.edits, old, new, |kept, moved| {
             for edit in moved {

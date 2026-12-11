@@ -5,6 +5,8 @@
 //! - [`SiteFile`] is derived by Build map: camera poses, the occupancy grid and the blind spots.
 //!   The owner's edits and the names of blind spots live in it too and are carried over by
 //!   [`SiteFile::rebuilt`], anchored to a [`ViewKey`] or a stable blind-spot key.
+//! - [`Spatial`] is the optional 2.5D part of the site file: buildings, walls, ground heights
+//!   and camera mounts, each marked detected or owner-entered (ADR-0073).
 //! - [`LearnedFile`] keeps aggregates across rebuilds: entry/exit zones, transit-time histograms
 //!   and running height sums. It holds no tracks, no appearance data and no per-crossing
 //!   timestamps.
@@ -23,6 +25,7 @@ mod reach;
 mod reach_tests;
 mod rebuild;
 mod site;
+mod spatial;
 #[cfg(test)]
 mod tests;
 
@@ -31,3 +34,7 @@ pub use learned::{HeightAgg, LEARNED_VERSION, LearnedFile};
 pub use range::{DEFAULT_DEG_PER_UNIT, MIN_UNITS, PanRange, RangeSource, deg_per_unit};
 pub use reach::PanReach;
 pub use site::{BlindSpotEntry, Origin, OwnerEdit, SITE_VERSION, SiteFile};
+pub use spatial::{
+    GroundSample, HeightRange, Mount, MountEstimate, NearestWall, Placement, PoseBasis, Provenance,
+    Side, Spatial, Structure, StructureKind, geometry,
+};

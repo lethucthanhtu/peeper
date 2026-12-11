@@ -12,7 +12,7 @@ use crate::pose::CameraPose;
 use crate::transit::TransitStats;
 use crate::zones::{Zone, ZoneId, ZoneKind};
 
-fn est(value: f32, source: Source) -> Estimate<f32> {
+pub(super) fn est(value: f32, source: Source) -> Estimate<f32> {
     Estimate {
         value,
         cov: 0.25,
@@ -20,7 +20,7 @@ fn est(value: f32, source: Source) -> Estimate<f32> {
     }
 }
 
-fn pose_at(x: f32, y: f32, height: f32) -> CameraPose {
+pub(super) fn pose_at(x: f32, y: f32, height: f32) -> CameraPose {
     CameraPose {
         xy: Estimate {
             value: [x, y],
@@ -35,11 +35,11 @@ fn pose_at(x: f32, y: f32, height: f32) -> CameraPose {
     }
 }
 
-fn cam(name: &str) -> CameraKey {
+pub(super) fn cam(name: &str) -> CameraKey {
     CameraKey(name.to_string())
 }
 
-fn home(name: &str) -> ViewKey {
+pub(super) fn home(name: &str) -> ViewKey {
     ViewKey {
         camera: cam(name),
         view: View::Home,
@@ -116,7 +116,7 @@ fn learned() -> LearnedFile {
     file
 }
 
-fn with_json(bytes: &[u8], edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+pub(super) fn with_json(bytes: &[u8], edit: impl FnOnce(&mut Value)) -> Vec<u8> {
     let mut value: Value = serde_json::from_slice(bytes).expect("valid json");
     edit(&mut value);
     serde_json::to_vec(&value).expect("serialise")
