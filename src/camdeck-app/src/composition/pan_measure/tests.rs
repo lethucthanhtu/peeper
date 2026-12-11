@@ -14,7 +14,7 @@ use tokio::runtime::Handle;
 use tokio::time::{Instant, sleep};
 
 use super::runner::{Connecting, Job, Runner, longest_wait};
-use super::wait;
+use super::{wait, wait_at_most};
 use crate::pan_measure::{Failure, Request};
 use crate::state::pan_measure::Ending;
 
@@ -335,6 +335,49 @@ fn the_ui_wait_lets_a_late_bare_stop_out_before_the_new_owner_moves() {
     driver.join().unwrap();
 
     assert_eq!(cam.log()[before..], [Cmd::Stop, Cmd::Move(OWNER)]);
+}
+
+/// Real time, on a runtime stalled past the UI's wait: the UI gives up and the stop it gave up
+/// on never goes out, so it cannot halt the new owner's move once the runtime runs again.
+#[test]
+fn a_stop_the_ui_gave_up_on_never_reaches_the_camera_after_the_new_owner() {
+    /// How long the runtime is stalled before it could poll the stop.
+    const STALL: Duration = Duration::from_millis(400);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let handle = rt.handle().clone();
+    let (quit, quitting) = tokio::sync::oneshot::channel::<()>();
+    let driver = std::thread::spawn(move || {
+        rt.block_on(async {
+            let _ = quitting.await;
+        });
+    });
+    let cam = Cam::new(None);
+    let (stalled, stalled_now) = std::sync::mpsc::channel();
+    handle.spawn(async move {
+        let _ = stalled.send(());
+        std::thread::sleep(STALL);
+    });
+    stalled_now.recv().unwrap();
+
+    let stopping = Arc::clone(&cam);
+    let stop: BoxFuture<'static, ()> = Box::pin(async move {
+        let _ = stopping.stop().await;
+    });
+    wait_at_most(&handle, stop, Duration::from_millis(50));
+    // The new owner's command, sent once the UI's wait is over.
+    drop(cam.continuous_move(
+        PtzVelocity::clamped(OWNER, 0.0, 0.0),
+        Duration::from_secs(1),
+    ));
+    std::thread::sleep(STALL * 2);
+    let _ = quit.send(());
+    driver.join().unwrap();
+
+    assert_eq!(cam.log(), [Cmd::Move(OWNER)]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -48,6 +48,8 @@ real range is to turn the camera and watch where it stops.
      command and stop that. Only after this does the new command go out, or the app close. The
      app waits `GUARD_MARGIN` (half a second) longer than these limits, because their clock
      starts only when the stop really begins, which can be a little after the app starts waiting.
+     If even that runs out (the runtime is stalled), the app drops the stop work before the new
+     command goes out, so a late stop cannot halt the new owner's move.
 6. **Kept in the site file.** The result is a `PanRange` per camera on the map: the two ends in
    the generic space (when known), the degrees between them, the degrees left of centre, a
    full-turn flag and where it came from. Facing uses it in place of 180 degrees per unit. Older

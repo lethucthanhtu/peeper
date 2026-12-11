@@ -80,17 +80,24 @@ const GUARD_MARGIN: Duration = Duration::from_millis(500);
 /// runner bounds `work` itself; the UI gives up only past that bound plus [`GUARD_MARGIN`], as a
 /// guard against a stalled runtime.
 fn wait(handle: &Handle, work: BoxFuture<'static, ()>, ending: Ending) {
-    let longest = runner::longest_wait(ending) + GUARD_MARGIN;
+    wait_at_most(handle, work, runner::longest_wait(ending) + GUARD_MARGIN);
+}
+
+/// Runs `work` on `handle` and blocks the UI thread for `longest` at most. When it runs over,
+/// the work is aborted rather than left running: a stop still pending would otherwise reach the
+/// camera after the next owner's command and halt it.
+fn wait_at_most(handle: &Handle, work: BoxFuture<'static, ()>, longest: Duration) {
     let (tx, rx) = std::sync::mpsc::channel();
-    handle.spawn(async move {
+    let task = handle.spawn(async move {
         work.await;
         let _ = tx.send(());
     });
     if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(longest) {
-        // The runner should have ended the stop before this; the next owner's command may now go
-        // out before the stop (ADR-0074).
+        // The runner should have ended the stop before this. Fail closed: no stop goes out from
+        // here on, so none can land after the next owner's command (ADR-0074).
+        task.abort();
         super::ptz_fallback::warn_failed(
-            "measurement stop outlasted the UI wait",
+            "measurement stop outlasted the UI wait, dropped",
             &Error::Timeout,
             "pan-measure",
         );
