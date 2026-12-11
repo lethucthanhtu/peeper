@@ -62,8 +62,9 @@ real range is to turn the camera and watch where it stops.
    Pictures still come only from the local decoded frame (ADR-0056), never from a snapshot API.
 8. **It leaves a trace.** The start, each phase, the end and every refusal or failure are written
    to the log under the `pan-measure` target (info, and warn for a refusal or a failure). Device
-   ids are not logged because bridge ids carry camera serials; a line has the run number and the
-   kind of provider instead. In the panel a refusal or failure shows in the danger colour, and it
+   ids are not logged because a device id can carry a camera serial; a line has the run number and
+   the kind of provider instead, and a failure is logged by its kind, never by its text (a camera's
+   error text can carry an address). In the panel a refusal or failure shows in the danger colour, and it
    shows even when no turning camera is left on the map.
 
 ## Consequences

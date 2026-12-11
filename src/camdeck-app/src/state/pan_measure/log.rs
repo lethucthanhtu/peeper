@@ -56,11 +56,44 @@ pub(super) fn done(seq: u64, result: &Result<PanRange, Failure>) {
             full_turn = range.full_turn,
             "turning-range measurement done"
         ),
+        // A cancel or a takeover is what the owner or another controller asked for.
+        Err(failure @ (Failure::Cancelled | Failure::TakenOver)) => tracing::info!(
+            target: TARGET,
+            seq,
+            failure = kind(failure),
+            "turning-range measurement stopped"
+        ),
         Err(failure) => tracing::warn!(
             target: TARGET,
             seq,
-            failure = ?failure,
+            failure = kind(failure),
             "turning-range measurement gave no range"
         ),
+    }
+}
+
+/// The name of a failure without its payload: a camera's error text can carry an address or a
+/// serial, so only the variant is written here (`ptz_fallback::warn_failed` logs the scrubbed
+/// detail).
+fn kind(failure: &Failure) -> &'static str {
+    match failure {
+        Failure::Timeout => "timeout",
+        Failure::Cancelled => "cancelled",
+        Failure::Camera(_) => "camera",
+        Failure::Blind => "blind",
+        Failure::NoMovement => "no-movement",
+        Failure::NoDegrees => "no-degrees",
+        Failure::TakenOver => "taken-over",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_camera_failure_is_named_without_its_text() {
+        let failure = Failure::Camera("no answer from 192.0.2.10 serial FAKE123".to_owned());
+        assert_eq!(kind(&failure), "camera");
     }
 }

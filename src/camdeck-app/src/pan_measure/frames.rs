@@ -36,13 +36,15 @@ pub async fn wait_for_picture(
     cancel: &CancellationToken,
 ) -> Result<bool, Failure> {
     let began = Instant::now();
+    let deadline = began + PICTURE_WAIT;
     loop {
         let grabbed = tokio::select! {
             () = cancel.cancelled() => return Err(Failure::Cancelled),
-            frame = frames.grab() => frame,
+            frame = tokio::time::timeout_at(deadline, frames.grab()) => frame.ok().flatten(),
         };
         if grabbed.is_some() {
             tracing::info!(
+                target: "pan-measure",
                 waited_ms = began.elapsed().as_millis() as u64,
                 "pan-measure: live picture ready"
             );
