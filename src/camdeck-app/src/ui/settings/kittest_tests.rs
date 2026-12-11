@@ -188,14 +188,21 @@ fn a_rejected_folder_shows_an_icon_and_the_word_error() {
 #[test]
 fn a_system_drive_folder_shows_the_word_warning() {
     let mut h = open(SettingsSection::Storage, |_| {});
-    h.state_mut().mem.input = "C:/Peeper/shots".to_owned();
-    h.run();
     let line = format!(
         "{}: {}",
         i18n::t(Key::SettingsStatusWarning),
         i18n::t(Key::SettingsDirOnSystemDrive)
     );
-    by_role_text(&h, Role::Status, &line);
+    // The saved folder may already sit on the system drive (CI's temp dir does), so count
+    // the warnings before and after typing instead of expecting exactly one.
+    let warnings = |h: &Harness<'_, Hs>| {
+        h.query_all_by(|n| n.role() == Role::Status && n.value().as_deref() == Some(line.as_str()))
+            .count()
+    };
+    let before = warnings(&h);
+    h.state_mut().mem.input = "C:/Peeper/shots".to_owned();
+    h.run();
+    assert_eq!(warnings(&h), before + 1);
 }
 
 #[test]
