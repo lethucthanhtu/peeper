@@ -5744,12 +5744,11 @@ fn with_default_motion_a_live_tile_without_a_picture_shows_a_turning_spinner() {
             .is_some(),
         "the live tile says it is waiting for a picture"
     );
-    // The turning spinner asks for a repaint every frame, so the window never settles;
-    // the still dots of reduced motion would let it settle.
-    assert!(
-        harness.try_run().is_err(),
-        "the spinner keeps the window repainting"
-    );
+    // The turning spinner repaints every frame, so the window never settles; the still dots
+    // that Windows "animations off" brings (as on CI runners) would let it settle.
+    let os_still = camdeck_app::ui::motion::reduced(&harness.ctx);
+    let settles = harness.try_run().is_ok();
+    assert_eq!(settles, os_still, "the spinner repaints, still dots settle");
 }
 
 #[test]
