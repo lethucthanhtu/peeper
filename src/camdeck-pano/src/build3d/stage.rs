@@ -18,10 +18,19 @@ pub trait Stage: Send + Sync {
         1
     }
 
+    /// The version of the stage's algorithm. Raise it when the stage's output changes for the
+    /// same input, so checkpoints from the old version are not reused.
+    fn version(&self) -> u32 {
+        1
+    }
+
     /// Runs the stage. Long stages call [`StageCtx::check`] between units of work and report
     /// with [`StageCtx::progress`].
     fn run(&self, ctx: &mut StageCtx<'_>, input: Value) -> Result<Value, BuildError>;
 }
+
+/// Receives a stage's progress; an error (nobody is listening) stops the build.
+pub(super) type Report<'a> = &'a mut dyn FnMut(f32) -> std::io::Result<()>;
 
 /// What a running stage may use: its thread budget, the resolution, the time limit and a
 /// progress callback.
@@ -29,7 +38,8 @@ pub struct StageCtx<'a> {
     threads: usize,
     resolution: Resolution,
     budget: &'a Budget,
-    report: &'a mut dyn FnMut(f32),
+    report: Report<'a>,
+    report_error: Option<std::io::Error>,
 }
 
 impl<'a> StageCtx<'a> {
@@ -37,14 +47,20 @@ impl<'a> StageCtx<'a> {
         threads: usize,
         resolution: Resolution,
         budget: &'a Budget,
-        report: &'a mut dyn FnMut(f32),
+        report: Report<'a>,
     ) -> Self {
         Self {
             threads,
             resolution,
             budget,
             report,
+            report_error: None,
         }
+    }
+
+    /// The first progress error, if reporting failed while the stage ran.
+    pub(super) fn finish(mut self) -> Result<(), BuildError> {
+        self.report_error.take().map_or(Ok(()), |e| Err(e.into()))
     }
 
     /// The most worker threads this stage may use.
@@ -57,14 +73,23 @@ impl<'a> StageCtx<'a> {
         self.resolution
     }
 
-    /// `Err(Timeout)` once the build's time limit has passed.
-    pub fn check(&self) -> Result<(), BuildError> {
+    /// `Err(Timeout)` once the build's time limit has passed, `Err(Io)` once progress could
+    /// not be reported.
+    pub fn check(&mut self) -> Result<(), BuildError> {
+        if let Some(e) = self.report_error.take() {
+            return Err(e.into());
+        }
         self.budget.check().map_err(|_| BuildError::Timeout)
     }
 
-    /// Reports how much of this stage is done, from 0 to 1.
+    /// Reports how much of this stage is done, from 0 to 1. A failed report is kept and stops
+    /// the stage at its next [`Self::check`] (or when it returns).
     pub fn progress(&mut self, fraction: f32) {
-        (self.report)(fraction.clamp(0.0, 1.0));
+        if self.report_error.is_none()
+            && let Err(e) = (self.report)(fraction.clamp(0.0, 1.0))
+        {
+            self.report_error = Some(e);
+        }
     }
 
     /// Maps `f` over `items` on at most [`Self::threads`] threads, results in input order.

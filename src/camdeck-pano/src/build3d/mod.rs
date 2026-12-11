@@ -7,7 +7,7 @@
 //! files, and the next build with the same input skips the stages that already finished.
 //!
 //! The limits follow ADR-0073: at most four worker threads (fewer if the request asks), a hard
-//! time limit (60 minutes by default), CPU only, and progress lines at most twice a second
+//! time limit (55 minutes by default, a little under the app's), CPU only, and progress lines at most twice a second
 //! ([`ProgressThrottle`]). The memory cap and the below-normal priority come from the Windows
 //! job object the app starts the helper in.
 //!
@@ -22,7 +22,7 @@ mod serve;
 mod stage;
 mod throttle;
 
-pub use checkpoint::{Checkpoints, fingerprint};
+pub use checkpoint::{Checkpoints, checkpoint_key, fingerprint};
 pub use error::BuildError;
 pub use pipeline::{Pipeline, thread_budget};
 pub use serve::{Build3dConfig, JOB_TIMEOUT, serve_one};

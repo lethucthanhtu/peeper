@@ -66,3 +66,14 @@ fn fingerprint_follows_content() {
     assert_ne!(fingerprint(&json!({"a": 1})), fingerprint(&json!({"a": 2})));
     assert_eq!(fingerprint(&json!({})).len(), 16);
 }
+
+#[test]
+fn checkpoint_key_covers_resolution_and_stage_version() {
+    let input = json!({"a": 1});
+    let key = checkpoint_key(&input, Resolution::Full, 1);
+
+    assert_eq!(key, checkpoint_key(&json!({"a": 1}), Resolution::Full, 1));
+    assert_ne!(key, checkpoint_key(&input, Resolution::Half, 1));
+    assert_ne!(key, checkpoint_key(&input, Resolution::Full, 2));
+    assert_ne!(key, checkpoint_key(&json!({"a": 2}), Resolution::Full, 1));
+}

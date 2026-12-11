@@ -62,18 +62,16 @@ impl Stage for Crowd {
     }
 }
 
-/// Sleeps, then checks the time limit like a long stage would.
-struct Slow(&'static str, Duration);
+/// Stops as a stage that reached the time limit does, without waiting for a real clock.
+struct OutOfTime(&'static str);
 
-impl Stage for Slow {
+impl Stage for OutOfTime {
     fn name(&self) -> &'static str {
         self.0
     }
 
-    fn run(&self, ctx: &mut StageCtx<'_>, input: Value) -> Result<Value, BuildError> {
-        std::thread::sleep(self.1);
-        ctx.check()?;
-        Ok(input)
+    fn run(&self, _: &mut StageCtx<'_>, _: Value) -> Result<Value, BuildError> {
+        Err(BuildError::Timeout)
     }
 }
 
@@ -105,7 +103,7 @@ fn thread_count_never_exceeds_budget() {
         let job = job(dir.path(), requested);
         std::fs::remove_dir_all(&job.work).ok();
         Pipeline::new(vec![Box::new(crowd)])
-            .run(&job, &Budget::new(LONG), &mut |_, _| {})
+            .run(&job, &Budget::new(LONG), &mut |_, _| Ok(()))
             .expect("build");
         let peak = peak.load(Ordering::SeqCst);
         assert!(peak >= 1);
@@ -122,20 +120,31 @@ fn thread_count_never_exceeds_budget() {
 fn timeout_keeps_only_completed_checkpoints() {
     let dir = tempfile::tempdir().expect("temp dir");
     let job = job(dir.path(), 2);
+    let runs = Arc::new(AtomicUsize::new(0));
     let pipeline = Pipeline::new(vec![
-        Box::new(Slow("first", Duration::ZERO)),
-        Box::new(Slow("second", Duration::from_millis(300))),
+        Box::new(Counted("first", Arc::clone(&runs))),
+        Box::new(OutOfTime("second")),
     ]);
 
-    let outcome = pipeline.run(
-        &job,
-        &Budget::new(Duration::from_millis(150)),
-        &mut |_, _| {},
-    );
+    let outcome = pipeline.run(&job, &Budget::new(LONG), &mut |_, _| Ok(()));
 
     assert!(matches!(outcome, Err(BuildError::Timeout)), "{outcome:?}");
     assert_eq!(checkpoint_names(&job), ["01-first.json"]);
     assert_eq!(result_of(&job), None, "no result after a timeout");
+}
+
+#[test]
+fn a_spent_budget_runs_no_stage() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let job = job(dir.path(), 2);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let pipeline = Pipeline::new(vec![Box::new(Counted("first", Arc::clone(&runs)))]);
+
+    let outcome = pipeline.run(&job, &Budget::new(Duration::ZERO), &mut |_, _| Ok(()));
+
+    assert!(matches!(outcome, Err(BuildError::Timeout)), "{outcome:?}");
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    assert!(checkpoint_names(&job).is_empty());
 }
 
 #[test]
@@ -145,13 +154,9 @@ fn resumed_build_skips_finished_stages() {
     let runs = Arc::new(AtomicUsize::new(0));
     let first = Pipeline::new(vec![
         Box::new(Counted("a", Arc::clone(&runs))),
-        Box::new(Slow("stuck", Duration::from_millis(300))),
+        Box::new(OutOfTime("stuck")),
     ]);
-    let stopped = first.run(
-        &job,
-        &Budget::new(Duration::from_millis(150)),
-        &mut |_, _| {},
-    );
+    let stopped = first.run(&job, &Budget::new(LONG), &mut |_, _| Ok(()));
     assert!(matches!(stopped, Err(BuildError::Timeout)));
 
     let second = Pipeline::new(vec![
@@ -159,7 +164,7 @@ fn resumed_build_skips_finished_stages() {
         Box::new(Counted("b", Arc::clone(&runs))),
     ]);
     second
-        .run(&job, &Budget::new(LONG), &mut |_, _| {})
+        .run(&job, &Budget::new(LONG), &mut |_, _| Ok(()))
         .expect("build");
 
     assert_eq!(
@@ -186,7 +191,8 @@ fn progress_covers_the_whole_build_in_order() {
 
     pipeline
         .run(&job, &Budget::new(LONG), &mut |stage, f| {
-            seen.push((stage.to_owned(), f))
+            seen.push((stage.to_owned(), f));
+            Ok(())
         })
         .expect("build");
 
@@ -202,7 +208,7 @@ fn first_build_passes_the_site_through() {
     let job = job(dir.path(), 4);
 
     Pipeline::first_build()
-        .run(&job, &Budget::new(LONG), &mut |_, _| {})
+        .run(&job, &Budget::new(LONG), &mut |_, _| Ok(()))
         .expect("build");
 
     assert_eq!(
@@ -220,7 +226,7 @@ fn unreadable_site_fails_without_result() {
     std::fs::write(Path::new(&job.work).join(RESULT_FILE), "{}").expect("old result");
     std::fs::write(&job.site, "[1, 2]").expect("site");
 
-    let outcome = Pipeline::first_build().run(&job, &Budget::new(LONG), &mut |_, _| {});
+    let outcome = Pipeline::first_build().run(&job, &Budget::new(LONG), &mut |_, _| Ok(()));
     assert!(
         matches!(outcome, Err(BuildError::BadSite(_))),
         "{outcome:?}"
@@ -232,9 +238,90 @@ fn unreadable_site_fails_without_result() {
         .join("missing.json")
         .to_string_lossy()
         .into_owned();
-    let outcome = Pipeline::first_build().run(&job, &Budget::new(LONG), &mut |_, _| {});
+    let outcome = Pipeline::first_build().run(&job, &Budget::new(LONG), &mut |_, _| Ok(()));
     assert!(
         matches!(outcome, Err(BuildError::BadSite(_))),
         "{outcome:?}"
     );
+}
+
+#[test]
+fn a_checkpoint_is_not_reused_at_another_resolution() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut job = job(dir.path(), 1);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let pipeline = Pipeline::new(vec![Box::new(Counted("a", Arc::clone(&runs)))]);
+
+    job.resolution = Resolution::Half;
+    pipeline
+        .run(&job, &Budget::new(LONG), &mut |_, _| Ok(()))
+        .expect("half");
+    job.resolution = Resolution::Full;
+    pipeline
+        .run(&job, &Budget::new(LONG), &mut |_, _| Ok(()))
+        .expect("full");
+    pipeline
+        .run(&job, &Budget::new(LONG), &mut |_, _| Ok(()))
+        .expect("full again");
+
+    assert_eq!(runs.load(Ordering::SeqCst), 2, "half once, full once");
+}
+
+/// The same stage name at a given algorithm version; counts its runs.
+struct Versioned(u32, Arc<AtomicUsize>);
+
+impl Stage for Versioned {
+    fn name(&self) -> &'static str {
+        "algo"
+    }
+
+    fn version(&self) -> u32 {
+        self.0
+    }
+
+    fn run(&self, _: &mut StageCtx<'_>, input: Value) -> Result<Value, BuildError> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        Ok(input)
+    }
+}
+
+#[test]
+fn a_new_stage_version_runs_the_stage_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let job = job(dir.path(), 1);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let build = |version| {
+        Pipeline::new(vec![Box::new(Versioned(version, Arc::clone(&runs)))])
+            .run(&job, &Budget::new(LONG), &mut |_, _| Ok(()))
+            .expect("build");
+    };
+
+    build(1);
+    build(2);
+    build(2);
+
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        2,
+        "version 1 once, version 2 once"
+    );
+}
+
+#[test]
+fn a_progress_error_stops_the_build() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let job = job(dir.path(), 1);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let pipeline = Pipeline::new(vec![
+        Box::new(Counted("a", Arc::clone(&runs))),
+        Box::new(Counted("b", Arc::clone(&runs))),
+    ]);
+
+    let outcome = pipeline.run(&job, &Budget::new(LONG), &mut |_, _| {
+        Err(std::io::Error::other("nobody is listening"))
+    });
+
+    assert!(matches!(outcome, Err(BuildError::Io(_))), "{outcome:?}");
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "stage b never ran");
+    assert_eq!(result_of(&job), None);
 }

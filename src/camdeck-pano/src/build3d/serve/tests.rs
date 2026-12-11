@@ -164,3 +164,54 @@ fn no_request_means_no_reply() {
 
     assert!(out.is_empty());
 }
+
+#[test]
+fn site_and_work_must_be_absolute_paths() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let good: Value = serde_json::from_str(&request(dir.path())).expect("json");
+    for (field, path) in [
+        ("site", ""),
+        ("site", "site.json"),
+        ("work", ""),
+        ("work", "build3d"),
+    ] {
+        let mut line = good.clone();
+        line[field] = Value::from(path);
+
+        let replies = serve_lines(
+            vec![Input::Line(line.to_string())],
+            &quick(),
+            &Pipeline::first_build(),
+        );
+
+        assert_eq!(replies.len(), 1, "{field}={path:?}");
+        assert_eq!(failure(&replies[0]), Some(FailReason::BadRequest));
+    }
+    assert!(!dir.path().join("build3d").exists(), "nothing ran");
+}
+
+/// A pipe whose reader has gone.
+struct Closed;
+
+impl Write for Closed {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_progress_write_error_stops_the_build() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (tx, rx) = mpsc::sync_channel(1);
+    tx.send(Input::Line(request(dir.path()))).expect("send");
+
+    let outcome = serve_one(&rx, &mut Closed, &quick(), &Pipeline::first_build());
+
+    assert!(outcome.is_err());
+    let work = dir.path().join("build3d");
+    assert!(!work.join(RESULT_FILE).exists(), "the build stopped");
+}

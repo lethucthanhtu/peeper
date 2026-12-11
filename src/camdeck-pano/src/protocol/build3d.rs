@@ -12,7 +12,14 @@
 //! written atomically, so a stopped or killed build leaves only complete files behind. The
 //! helper never writes the app's site file; installing the result is the app's job.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
+
+/// The longest a first build may run in the helper. It is a few minutes under the app's own
+/// 60-minute limit (ADR-0073), so the helper's typed `timeout` reply arrives before the app
+/// gives up and kills it.
+pub const JOB_TIMEOUT: Duration = Duration::from_secs(55 * 60);
 
 /// The `peeper-stitch` subcommand that runs a 3D build.
 pub const SUBCOMMAND: &str = "build3d";
@@ -44,9 +51,10 @@ impl Request {
 /// What to build and with which budget.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Job {
-    /// The 2D site file to start from (read only).
+    /// The 2D site file to start from (read only). An absolute path.
     pub site: String,
-    /// The work folder for checkpoints and the result. The helper creates it if needed.
+    /// The work folder for checkpoints and the result, an absolute path. The helper creates it
+    /// if needed.
     pub work: String,
     /// Worker threads the build may use. The helper uses at most this many and never more
     /// than its own cap of four.

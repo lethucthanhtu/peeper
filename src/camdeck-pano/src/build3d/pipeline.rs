@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::BuildError;
 use super::atomic::write_atomic;
-use super::checkpoint::{Checkpoints, fingerprint};
+use super::checkpoint::{Checkpoints, checkpoint_key};
 use super::stage::{PassThrough, Stage, StageCtx};
 use crate::protocol::build3d::{Job, RESULT_FILE};
 use crate::stitch::Budget;
@@ -38,14 +38,15 @@ impl Pipeline {
     }
 
     /// Runs the build. `progress` receives the running stage and the fraction of the whole
-    /// build done. Stages whose checkpoint matches their input are skipped. The result file is
+    /// build done; when it fails (nobody is listening), the build stops with that error. Stages
+    /// whose checkpoint matches their input, the resolution and their version are skipped. The result file is
     /// written only when every stage has finished; an old one is removed first, so after a
     /// failure the work folder never holds a result.
     pub fn run(
         &self,
         job: &Job,
         budget: &Budget,
-        progress: &mut dyn FnMut(&str, f32),
+        progress: &mut dyn FnMut(&str, f32) -> std::io::Result<()>,
     ) -> Result<(), BuildError> {
         let work = Path::new(&job.work);
         std::fs::create_dir_all(work)?;
@@ -61,22 +62,24 @@ impl Pipeline {
         let mut done = 0u32;
         for (index, stage) in self.stages.iter().enumerate() {
             let name = stage.name();
-            let input = fingerprint(&value);
+            let key = checkpoint_key(&value, job.resolution, stage.version());
             let (base, weight) = (done, stage.weight());
             let share = move |within: f32| (base as f32 + within * weight as f32) / total as f32;
-            value = match checkpoints.load(index, name, &input) {
+            value = match checkpoints.load(index, name, &key) {
                 Some(saved) => saved,
                 None => {
                     let mut report = |within: f32| progress(name, share(within));
                     let mut ctx = StageCtx::new(threads, job.resolution, budget, &mut report);
                     ctx.check()?;
-                    let output = stage.run(&mut ctx, value)?;
-                    checkpoints.save(index, name, &input, &output)?;
+                    let output = stage.run(&mut ctx, value);
+                    ctx.finish()?;
+                    let output = output?;
+                    checkpoints.save(index, name, &key, &output)?;
                     output
                 }
             };
             done += weight;
-            progress(name, share(1.0));
+            progress(name, share(1.0))?;
         }
         let bytes = serde_json::to_vec_pretty(&value).map_err(std::io::Error::other)?;
         write_atomic(&result, &bytes)?;

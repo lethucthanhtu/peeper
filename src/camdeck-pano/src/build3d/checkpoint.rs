@@ -1,9 +1,10 @@
 //! One checkpoint file per finished stage, so a stopped build resumes where it was.
 //!
 //! A checkpoint is `<work>/checkpoints/NN-<stage>.json` and holds the stage's output together
-//! with a fingerprint of the input it was computed from. It is written atomically, and one that
-//! is missing, unreadable, from another format version or from another input is ignored: the
-//! stage simply runs again.
+//! with a key made of a fingerprint of the input it was computed from, the build's resolution
+//! and the stage's version ([`checkpoint_key`]). It is written atomically, and one that
+//! is missing, unreadable, from another format version or saved under another key is ignored:
+//! the stage simply runs again.
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::atomic::write_atomic;
-use crate::protocol::build3d::CHECKPOINT_DIR;
+use crate::protocol::build3d::{CHECKPOINT_DIR, Resolution};
 
 /// The checkpoint file format version.
 const FORMAT: u32 = 1;
@@ -43,32 +44,36 @@ impl Checkpoints {
         self.dir.join(format!("{:02}-{stage}.json", index + 1))
     }
 
-    /// The saved output of a stage, if it was computed from an input with fingerprint `input`.
-    pub fn load(&self, index: usize, stage: &str, input: &str) -> Option<Value> {
+    /// The saved output of a stage, if it was saved under `key` (see [`checkpoint_key`]).
+    pub fn load(&self, index: usize, stage: &str, key: &str) -> Option<Value> {
         let bytes = std::fs::read(self.path(index, stage)).ok()?;
         let record: Record = serde_json::from_slice(&bytes).ok()?;
-        (record.v == FORMAT && record.stage == stage && record.input == input)
-            .then_some(record.data)
+        (record.v == FORMAT && record.stage == stage && record.input == key).then_some(record.data)
     }
 
     /// Saves a stage's output atomically.
-    pub fn save(
-        &self,
-        index: usize,
-        stage: &str,
-        input: &str,
-        data: &Value,
-    ) -> std::io::Result<()> {
+    pub fn save(&self, index: usize, stage: &str, key: &str, data: &Value) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         let record = Record {
             v: FORMAT,
             stage: stage.to_owned(),
-            input: input.to_owned(),
+            input: key.to_owned(),
             data: data.clone(),
         };
         let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
         write_atomic(&self.path(index, stage), &bytes)
     }
+}
+
+/// The key a stage's checkpoint is saved under. A checkpoint is reused only for the same input,
+/// the same resolution (a half-resolution result is not a full-resolution one) and the same
+/// stage version (a changed algorithm must not reuse old data).
+pub fn checkpoint_key(input: &Value, resolution: Resolution, stage_version: u32) -> String {
+    let resolution = match resolution {
+        Resolution::Full => "full",
+        Resolution::Half => "half",
+    };
+    format!("{}-{resolution}-v{stage_version}", fingerprint(input))
 }
 
 /// A stable fingerprint of a stage input (64-bit FNV-1a of its JSON text, in hex).
