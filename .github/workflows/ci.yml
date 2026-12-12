@@ -156,11 +156,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Git for Windows' usr\bin is dropped from PATH so GNU link.exe cannot shadow MSVC's.
+      # -NoSync: CI has no sync variables; only the release build must have them.
       - name: Build the MSI
         shell: pwsh
         run: |
           $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notlike '*\Git\usr\bin*' }) -join ';'
-          .\scripts\installer.ps1
+          .\scripts\installer.ps1 -NoSync
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Smoke-test install, upgrade into the custom folder, uninstall
