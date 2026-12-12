@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - On the **Map** area sketch, a camera can now sit outside its area, for example one mounted on the outside of the house wall. Before, every drag and arrow key kept a camera inside its area frame. Now you can drag it past the frame or press the arrow keys past the wall, and it keeps its area. Drop it near the wall and it snaps onto the wall. A thin dashed line shows which area an outdoor camera belongs to, and its tooltip and screen reader name say "outside" or "on the wall of" that area. Dropping a camera outside every area no longer takes it out of its area; use **Manage areas** for that.
 
+### Fixed
+- After the PC woke from sleep, Peeper showed one notification for every event from the sleep. Now those events give one summary such as "3 events while the PC was asleep", with the same settings as the startup summary: **At startup** set to **Nothing**, Do Not Disturb or notifications switched off show nothing. Every event is still in the notification panel, and new events after waking notify as before.
+
 ## [0.5.47] - 2026-12-11
 
 ### Fixed

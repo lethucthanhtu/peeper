@@ -48,6 +48,7 @@ mod presets;
 mod reload;
 mod schedule;
 mod sync;
+mod wake;
 
 pub(super) fn state_with(id: &DeviceId) -> AppState {
     let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));

@@ -867,11 +867,11 @@ pub struct NotificationConfig {
     /// Optional Do Not Disturb schedule (start hour/min, end hour/min, 24-hour local time).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dnd: Option<DndSchedule>,
-    /// What to show at start-up for events that happened while Peeper was closed.
+    /// What to show for events that happened while Peeper was closed or the PC was asleep.
     pub at_startup: StartupNotify,
 }
 
-/// Start-up behaviour for events missed while Peeper was closed.
+/// Behaviour for events missed while Peeper was closed or the PC was asleep (ADR-0076).
 ///
 /// An event is *old* when it is stamped before Peeper started; old events never
 /// toast one by one. A *missed* event is an old event stamped after the last-seen
@@ -879,10 +879,10 @@ pub struct NotificationConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StartupNotify {
-    /// One toast "N events while Peeper was closed", none when N is 0.
+    /// One toast "N events while Peeper was closed" or "... the PC was asleep"; none if 0.
     #[default]
     Summary,
-    /// No start-up toast at all.
+    /// No summary toast at all, at start-up or after a sleep.
     Nothing,
 }
 

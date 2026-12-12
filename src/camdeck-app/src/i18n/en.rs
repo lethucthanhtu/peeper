@@ -1220,11 +1220,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsCurrentVersion => "Current version {version}.",
         Key::SettingsNotificationsEnabledHint => "Shown with a snapshot when an event happens.",
         Key::SettingsNotificationsDndHint => "Events are recorded, no notification is shown.",
-        Key::NotifyStartupSummary => "{n} events while Peeper was closed",
         Key::SettingsNotificationsGeneral => "General",
         Key::SettingsNotificationsAtStartup => "At startup",
         Key::SettingsNotificationsAtStartupHint => {
-            "For events that happened while Peeper was closed."
+            "For events that happened while Peeper was closed or the PC was asleep."
         }
         Key::SettingsNotificationsAtStartupSummary => "Summary",
         Key::SettingsNotificationsAtStartupNothing => "Nothing",

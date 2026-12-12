@@ -219,7 +219,7 @@ pub enum Effect {
         time_label: String,
     },
     /// Sends [`Msg::StartupSummaryDue`] after the wait, so history that arrives in
-    /// several pages is counted once.
+    /// several pages, at start-up or after a PC sleep, is counted once.
     StartupSummaryAfter(std::time::Duration),
     FetchAlarmPicture(DeviceId, AlarmId, Option<usize>),
     /// Fetches and downscales an alarm's list preview.

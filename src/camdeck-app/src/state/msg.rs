@@ -366,8 +366,14 @@ pub enum Msg {
     AlarmReceived(AlarmEvent),
     /// An alarm from local detection, with the analysed frame for the toast picture.
     LocalAlarm(AlarmEvent, Option<crate::notify_toast::Preview>),
-    /// The start-up wait is over: show the "events while Peeper was closed" summary.
+    /// The summary wait is over: show the "events while Peeper was closed" or "while the
+    /// PC was asleep" summary.
     StartupSummaryDue,
+    /// The PC woke from sleep, noticed at `woke_at`. Arms the catch-up for the events from
+    /// the sleep.
+    WokeFromSleep {
+        woke_at: std::time::SystemTime,
+    },
     ToggleNotificationCenter,
     /// Opens the centre and leaves it open (the startup summary toast was clicked).
     OpenNotificationCenter,

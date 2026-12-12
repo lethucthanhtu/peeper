@@ -188,7 +188,7 @@ fn summary_count(fx: &[Effect]) -> Option<String> {
 }
 
 /// A Do Not Disturb range that covers the current local minute.
-fn dnd_covering_now() -> camdeck_config::model::DndSchedule {
+pub(super) fn dnd_covering_now() -> camdeck_config::model::DndSchedule {
     let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
     let mins = now.hour() as u16 * 60 + now.minute() as u16;
     let at = |m: u16| (((m % 1440) / 60) as u8, ((m % 1440) % 60) as u8);
