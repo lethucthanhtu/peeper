@@ -9,12 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::key::CameraKey;
 
 mod flow;
+mod geometry;
 mod outcome;
 mod question;
 #[cfg(test)]
 mod tests;
 
 pub use flow::update;
+pub use geometry::{CameraKeyId, SiteCues, merge_findings};
 pub use outcome::{Outcome, Summary};
 pub use question::{Answer, Question, QuestionInputs, pick_question, wrap_deg};
 
