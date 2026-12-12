@@ -50,10 +50,7 @@ async fn run_wake_watch(notifier: Notifier) {
         if let Some(asleep_since) = watch.tick(now) {
             let slept = now.duration_since(asleep_since).unwrap_or_default();
             tracing::info!(slept_secs = slept.as_secs(), "woke from sleep");
-            notifier.send(Msg::WokeFromSleep {
-                asleep_since,
-                woke_at: now,
-            });
+            notifier.send(Msg::WokeFromSleep { woke_at: now });
         }
     }
 }
@@ -93,6 +90,13 @@ mod tests {
             None,
             "only the first tick after waking"
         );
+    }
+
+    #[test]
+    fn the_gap_must_exceed_the_threshold() {
+        let mut watch = WakeWatch::new(at(0));
+        assert_eq!(watch.tick(at(30)), None, "exactly 30 s is not a sleep");
+        assert_eq!(watch.tick(at(30 + 31)), Some(at(30)));
     }
 
     #[test]

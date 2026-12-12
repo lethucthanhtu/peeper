@@ -12,7 +12,7 @@ use super::playback::PlaybackStatus;
 use super::{AppState, unrouted, update};
 
 mod wake;
-pub use wake::Wake;
+pub use wake::{CATCH_UP_START, Wake};
 
 /// One alarm entry in the notification history.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,11 +199,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 alarm_id: None,
             }]
         }
-        Msg::WokeFromSleep {
-            asleep_since,
-            woke_at,
-        } => {
-            state.notifications.wake = Some(Wake::new(asleep_since, woke_at));
+        Msg::WokeFromSleep { woke_at } => {
+            // A new sleep starts a new catch-up: the old batches are dropped.
+            state.notifications.wake = Some(Wake::new(woke_at));
             Vec::new()
         }
         Msg::ToggleNotificationCenter => {
@@ -453,11 +451,12 @@ fn receive_alarm(
         return schedule_summary(n);
     }
     if let Some(wake) = n.wake.as_mut()
-        && wake.catch_up(&alarm.device_id, alarm.at, now)
+        && wake.admit_late(&alarm.device_id, alarm.at, now)
     {
-        // Late from the sleep: filed, and counted like start-up history (ADR-0076).
-        if !wake.missed(alarm.at) || cfg.at_startup != camdeck_config::model::StartupNotify::Summary
-        {
+        // Late from the sleep: filed, and counted into one summary (ADR-0076). Every late
+        // event that passed the dedupe counts, also one from before the sleep that Peeper
+        // never received.
+        if cfg.at_startup != camdeck_config::model::StartupNotify::Summary {
             return Vec::new();
         }
         n.missed_asleep += 1;

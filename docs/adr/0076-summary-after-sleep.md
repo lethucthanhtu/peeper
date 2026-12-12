@@ -16,7 +16,7 @@ start of the app, not of the sleep. So every event from the sleep took the live 
 
 1. **Detect the wake-up with the wall clock.** A tokio task (`composition/alarms/wake.rs`) ticks
    every 2 s and compares `SystemTime::now()` with the previous tick. A gap above 30 s means the
-   process did not run: the PC slept. It sends `Msg::WokeFromSleep { asleep_since, woke_at }`
+   process did not run: the PC slept. It sends `Msg::WokeFromSleep { woke_at }`
    once; normal ticks send nothing. This needs no OS hook, works for S3, hibernate and Modern
    Standby, and does not depend on whether the monotonic clock counts the sleep. A clock set
    back only moves the reference.
@@ -27,11 +27,19 @@ start of the app, not of the sleep. So every event from the sleep took the live 
    `Wake`. An event stamped before `woke_at` is late. A camera's first late event opens that
    camera's batch, and for `HISTORY_WINDOW` (2 minutes) after that its late events go to the
    notification centre and do not toast on their own. The batch opens on arrival, not at
-   `woke_at`, so a slow reconnect (an expired session, a captcha) still gets its summary. One
-   stamped after `asleep_since` (the last tick before the sleep, which plays the role of the
-   seen marker) is counted into the summary. One from before the sleep is a replay and is only
-   filed. An event stamped after `woke_at`, or a late one after its camera's batch has closed,
-   toasts as before.
+   `woke_at`, so a slow reconnect (an expired session) still gets its summary. Every late event
+   in a batch that passed the notification centre's dedupe is counted into the summary, also
+   one from before the sleep that Peeper never received (a bridge dropped it): before this
+   change it would have toasted. A replay of an event Peeper already has is caught by the
+   dedupe and only filed. An event stamped at or after `woke_at`, or a late one after its
+   camera's batch has closed, toasts as before.
+   - **Start bound: 5 minutes** (`CATCH_UP_START`). A camera's batch opens only if its first late
+     event arrives within 5 minutes of `woke_at`. That covers the network coming back and a
+     bridge logging in again with retries. It also bounds the harm of a camera clock running
+     behind by S: its live events from the first S after waking look late. Inside the bound they
+     go into the summary (filed, not lost); after it the camera gets no batch and they toast. A
+     reconnect that needs the user (a captcha solved later) falls outside and toasts one by one,
+     as before this change.
 3. **The same summary path and settings as start-up.** The count shares the start-up summary
    wait (`Effect::StartupSummaryAfter`, 10 s) and `Msg::StartupSummaryDue`, so notifications
    off, **At startup**, Do Not Disturb, muted kinds and muted cameras all apply exactly as at
@@ -47,9 +55,12 @@ start of the app, not of the sleep. So every event from the sleep took the live 
 - No event is lost: every one is in the notification centre and the history as before.
 - A wall clock set forward by more than 30 s looks like a sleep. That only arms the catch-up, and
   live events (stamped after `woke_at`) still toast, so the effect is harmless.
-- An event that reaches Peeper before the first tick after waking (at most 2 s) still toasts.
-- A camera clock running behind can make a live event just after waking count as late; it is
-  then in the summary, not lost.
+- An event that reaches the reducer before `Msg::WokeFromSleep` (at most one 2 s tick after
+  waking, for example one buffered in a socket at resume) still toasts on its own. Deriving the
+  wake from such an event's arrival would need the reducer to tell a late live event from a
+  sleep, which is what the wall clock is for, so this is accepted.
+- A camera clock running behind can make a live event in the first minutes after waking count
+  as late; it is then in the summary, not lost, and the start bound limits it to 5 minutes.
 - A second sleep replaces the first `Wake`: stragglers from the first sleep that arrive after
   the second wake are filed but not counted.
 - The **At startup** hint now says it covers sleep too.

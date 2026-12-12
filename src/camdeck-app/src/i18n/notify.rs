@@ -14,6 +14,7 @@ pub fn closed_summary(n: usize) -> String {
 /// Same as [`closed_summary`], in a chosen language.
 pub fn closed_summary_in(lang: Lang, n: usize) -> String {
     match lang {
+        Lang::En if n == 1 => format!("1 event while {APP_NAME} was closed"),
         Lang::En => format!("{n} events while {APP_NAME} was closed"),
         Lang::Vi => format!("{n} sự kiện khi {APP_NAME} đang đóng"),
     }
@@ -27,6 +28,7 @@ pub fn asleep_summary(n: usize) -> String {
 /// Same as [`asleep_summary`], in a chosen language.
 pub fn asleep_summary_in(lang: Lang, n: usize) -> String {
     match lang {
+        Lang::En if n == 1 => "1 event while the PC was asleep".to_owned(),
         Lang::En => format!("{n} events while the PC was asleep"),
         Lang::Vi => format!("{n} sự kiện khi máy tính đang ngủ"),
     }
@@ -57,6 +59,22 @@ mod tests {
         assert_eq!(
             asleep_summary_in(Lang::Vi, 2),
             "2 sự kiện khi máy tính đang ngủ"
+        );
+    }
+
+    #[test]
+    fn one_event_is_singular_in_english() {
+        assert_eq!(
+            closed_summary_in(Lang::En, 1),
+            "1 event while Peeper was closed"
+        );
+        assert_eq!(
+            asleep_summary_in(Lang::En, 1),
+            "1 event while the PC was asleep"
+        );
+        assert_eq!(
+            asleep_summary_in(Lang::Vi, 1),
+            "1 sự kiện khi máy tính đang ngủ"
         );
     }
 }
