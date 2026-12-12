@@ -1047,8 +1047,8 @@ login took; old events after that (for example after a reconnect) are not counte
 2 minutes, events stamped up to 5 minutes in the future also count as history, in case the
 camera's clock runs ahead. On the first start (no `notify-seen` yet) nothing is counted.
 
-The same holds after the PC wakes from sleep. Events from the sleep that arrive in the first
-2 minutes after waking do not show one toast each: they fill the notification panel and give one
+The same holds after the PC wakes from sleep. Events from the sleep that a camera delivers
+when it reconnects do not show one toast each: they fill the notification panel and give one
 summary such as "3 events while the PC was asleep". The **At startup** choice, Do Not Disturb and
 **Enable system notifications** apply to it as to the startup summary. Events that happen after
 waking notify as usual.

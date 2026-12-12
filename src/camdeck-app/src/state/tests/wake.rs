@@ -73,18 +73,39 @@ fn events_after_resume_give_one_summary() {
 #[test]
 fn live_event_after_catch_up_window_toasts_normally() {
     let dev = DeviceId::bridge("ezviz", "cam1");
-    // Woke up long ago: the catch-up window has closed.
-    let (mut st, _) = woken(&dev, HISTORY_WINDOW + MIN);
-    let fx = update(
-        &mut st,
-        Msg::AlarmReceived(alarm(&dev, "live", std::time::SystemTime::now())),
-    );
-    assert!(is_toast(&fx), "{fx:?}");
-    // Within the window, an event that happens after waking is live too.
-    let (mut st, _) = woken(&dev, Duration::ZERO);
+    let (mut st, asleep_since) = woken(&dev, Duration::ZERO);
+    // An event that happens after waking is live, even while the catch-up runs.
     let now = std::time::SystemTime::now();
     let fx = update(&mut st, Msg::AlarmReceived(alarm(&dev, "now", now)));
     assert!(is_toast(&fx), "{fx:?}");
+    // The first late event opens the camera's batch; once that batch has closed, a late
+    // event toasts on its own, as after start-up.
+    let wake = st.notifications.wake.as_mut().expect("woken");
+    assert!(wake.catch_up(&dev, asleep_since + MIN, now - HISTORY_WINDOW - MIN));
+    let fx = update(
+        &mut st,
+        Msg::AlarmReceived(alarm(&dev, "late", asleep_since + MIN)),
+    );
+    assert!(is_toast(&fx), "{fx:?}");
+}
+
+#[test]
+fn slow_reconnect_after_resume_still_gives_one_summary() {
+    let dev = DeviceId::bridge("ezviz", "cam1");
+    // Woke well over the window ago, but the camera only reconnects now (a captcha).
+    let (mut st, asleep_since) = woken(&dev, HISTORY_WINDOW + MIN * 3);
+    for id in ["a", "b", "c"] {
+        let fx = update(
+            &mut st,
+            Msg::AlarmReceived(alarm(&dev, id, asleep_since + MIN)),
+        );
+        assert!(!is_toast(&fx), "{fx:?}");
+    }
+    let fx = update(&mut st, Msg::StartupSummaryDue);
+    let [Effect::ShowToast { kind_label, .. }] = fx.as_slice() else {
+        panic!("expected one summary toast, got {fx:?}");
+    };
+    assert_eq!(*kind_label, crate::i18n::notify::asleep_summary(3));
 }
 
 #[test]

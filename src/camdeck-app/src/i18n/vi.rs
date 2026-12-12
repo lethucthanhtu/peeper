@@ -1208,7 +1208,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotificationsDndHint => "Chỉ ghi sự kiện, không bật thông báo.",
         Key::SettingsNotificationsGeneral => "Chung",
         Key::SettingsNotificationsAtStartup => "Khi khởi động",
-        Key::SettingsNotificationsAtStartupHint => "Cho các sự kiện xảy ra khi Peeper đang đóng.",
+        Key::SettingsNotificationsAtStartupHint => "Cho các sự kiện xảy ra khi Peeper đang đóng hoặc máy tính đang ngủ.",
         Key::SettingsNotificationsAtStartupSummary => "Tóm tắt",
         Key::SettingsNotificationsAtStartupNothing => "Không hiện",
         Key::SettingsNotificationsKindsHint => {

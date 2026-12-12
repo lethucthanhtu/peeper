@@ -203,10 +203,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             asleep_since,
             woke_at,
         } => {
-            state.notifications.wake = Some(Wake {
-                asleep_since,
-                woke_at,
-            });
+            state.notifications.wake = Some(Wake::new(asleep_since, woke_at));
             Vec::new()
         }
         Msg::ToggleNotificationCenter => {
@@ -455,7 +452,9 @@ fn receive_alarm(
         n.missed += 1;
         return schedule_summary(n);
     }
-    if let Some(wake) = n.wake.filter(|w| w.catch_up(alarm.at, now)) {
+    if let Some(wake) = n.wake.as_mut()
+        && wake.catch_up(&alarm.device_id, alarm.at, now)
+    {
         // Late from the sleep: filed, and counted like start-up history (ADR-0076).
         if !wake.missed(alarm.at) || cfg.at_startup != camdeck_config::model::StartupNotify::Summary
         {

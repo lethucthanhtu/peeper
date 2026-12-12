@@ -23,12 +23,15 @@ start of the app, not of the sleep. So every event from the sleep took the live 
    - Not the existing `WM_POWERBROADCAST` hook: it is merged with network changes into
      `Msg::Resumed`, which only resumes tiles, and Modern Standby does not always send it.
    - Not event age alone: a live event that the cloud delivers late would be swallowed too.
-2. **A catch-up window, like the start-up history.** The reducer keeps the last `Wake`. For
-   `HISTORY_WINDOW` (2 minutes) after `woke_at`, an event stamped before `woke_at` is late: it
-   goes to the notification centre and does not toast on its own. One stamped after
-   `asleep_since` (the last tick before the sleep, which plays the role of the seen marker) is
-   counted into the summary. One from before the sleep is a replay and is only filed. An event
-   stamped after `woke_at`, or any event once the window has closed, toasts as before.
+2. **A catch-up batch per camera, like the start-up history.** The reducer keeps the last
+   `Wake`. An event stamped before `woke_at` is late. A camera's first late event opens that
+   camera's batch, and for `HISTORY_WINDOW` (2 minutes) after that its late events go to the
+   notification centre and do not toast on their own. The batch opens on arrival, not at
+   `woke_at`, so a slow reconnect (an expired session, a captcha) still gets its summary. One
+   stamped after `asleep_since` (the last tick before the sleep, which plays the role of the
+   seen marker) is counted into the summary. One from before the sleep is a replay and is only
+   filed. An event stamped after `woke_at`, or a late one after its camera's batch has closed,
+   toasts as before.
 3. **The same summary path and settings as start-up.** The count shares the start-up summary
    wait (`Effect::StartupSummaryAfter`, 10 s) and `Msg::StartupSummaryDue`, so notifications
    off, **At startup**, Do Not Disturb, muted kinds and muted cameras all apply exactly as at
@@ -42,8 +45,11 @@ start of the app, not of the sleep. So every event from the sleep took the live 
 ## Consequences
 
 - No event is lost: every one is in the notification centre and the history as before.
-- A wall clock set forward by more than 30 s looks like a sleep. That only opens the window, and
+- A wall clock set forward by more than 30 s looks like a sleep. That only arms the catch-up, and
   live events (stamped after `woke_at`) still toast, so the effect is harmless.
 - An event that reaches Peeper before the first tick after waking (at most 2 s) still toasts.
-- A camera clock running behind can make a live event in the first 2 minutes count as late; it
-  is then in the summary, not lost.
+- A camera clock running behind can make a live event just after waking count as late; it is
+  then in the summary, not lost.
+- A second sleep replaces the first `Wake`: stragglers from the first sleep that arrive after
+  the second wake are filed but not counted.
+- The **At startup** hint now says it covers sleep too.

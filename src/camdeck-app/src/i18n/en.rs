@@ -1223,7 +1223,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotificationsGeneral => "General",
         Key::SettingsNotificationsAtStartup => "At startup",
         Key::SettingsNotificationsAtStartupHint => {
-            "For events that happened while Peeper was closed."
+            "For events that happened while Peeper was closed or the PC was asleep."
         }
         Key::SettingsNotificationsAtStartupSummary => "Summary",
         Key::SettingsNotificationsAtStartupNothing => "Nothing",
