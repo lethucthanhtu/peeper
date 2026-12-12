@@ -40,3 +40,5 @@ nam = "nam"
 tme = "tme"
 # EZVIZ queryStorageStatus reply key (vendor spelling).
 formating = "formating"
+# FPT Telecom, a Vietnamese camera provider (docs/research).
+fpt = "fpt"
