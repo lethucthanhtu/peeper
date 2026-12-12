@@ -1,5 +1,6 @@
 # Smoke test for the Peeper MSI. It installs silently into a scratch folder, checks the result,
 # uninstalls, and checks that nothing is left behind except a data folder the test planted.
+# Before that it checks, without installing, that the default folder is %LOCALAPPDATA%\Programs\Peeper.
 #   - files: peeper.exe, peeper.mcpb (the Claude Desktop extension; peeper-mcp.exe must be absent),
 #     the FFmpeg DLLs, bridges\ezviz, bridges\imou, models\yolox_nano.onnx, THIRD_PARTY_NOTICES.md
 #   - Start Menu shortcut with AppUserModelID "Peeper"; no desktop shortcut by default
@@ -112,6 +113,36 @@ function New-UpgradeMsi([string]$Path, [string]$Version) {
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
     return $newCode
 }
+
+# With no INSTALLFOLDER given and no saved folder, the default must be the user's own programs
+# folder: a user without admin rights cannot write C:\Program Files. Resolved without installing;
+# AppSearch is skipped so a folder saved on this PC does not hide the default.
+function Get-DefaultInstallFolder([string]$Path) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db = $installer.OpenDatabase($Path, 0)
+    $view = $db.OpenView('SELECT `Action`, `Condition` FROM `InstallUISequence` ORDER BY `Sequence`')
+    $view.Execute()
+    $steps = @()
+    while ($row = $view.Fetch()) { $steps += , @($row.StringData(1), $row.StringData(2)) }
+    $view.Close()
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
+    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    $installer.UILevel = 2
+    $session = $installer.OpenPackage($Path, 1)
+    foreach ($step in $steps) {
+        $action, $condition = $step
+        if ($action -notin 'SetINSTALLFOLDER', 'SetDefaultInstallFolder', 'CostInitialize', 'FileCost', 'CostFinalize') { continue }
+        if ($condition -and $session.EvaluateCondition($condition) -ne 1) { continue }
+        [void]$session.DoAction($action)
+    }
+    $folder = $session.Property('INSTALLFOLDER')
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($session)
+    return $folder
+}
+$expectedDefault = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Peeper'
+$resolvedDefault = Get-DefaultInstallFolder $Msi
+Check ($resolvedDefault.TrimEnd('\') -ieq $expectedDefault) "default folder is $expectedDefault (got '$resolvedDefault')"
 
 Write-Host "install $Msi -> $InstallDir"
 $code = Invoke-Msiexec @('/i', "`"$Msi`"", '/qn', '/norestart', "INSTALLFOLDER=`"$InstallDir\`"", '/l*v', "`"$log`"")

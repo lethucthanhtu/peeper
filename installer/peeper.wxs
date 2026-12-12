@@ -32,7 +32,9 @@
     <Property Id="ARPPRODUCTICON" Value="PeeperIcon" />
     <Property Id="ARPNOREPAIR" Value="1" />
 
-    <!-- In a per-user package this resolves to %LOCALAPPDATA%\Programs. -->
+    <!-- Only the parent in the Directory table. A per-user package does not redirect it, so it
+         would stay C:\Program Files, which a user without admin rights cannot write; the default
+         folder is set to %LOCALAPPDATA%\Programs\Peeper below (SetDefaultInstallFolder). -->
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="Peeper" />
     </StandardDirectory>
@@ -47,6 +49,11 @@
     </Property>
     <SetProperty Id="INSTALLFOLDER" Value="[SAVEDINSTALLFOLDER]" After="AppSearch" Sequence="both"
                  Condition="SAVEDINSTALLFOLDER AND NOT INSTALLFOLDER" />
+    <!-- First install with no folder given: the user's own programs folder, writable without admin
+         rights. -->
+    <SetProperty Action="SetDefaultInstallFolder" Id="INSTALLFOLDER"
+                 Value="[LocalAppDataFolder]Programs\Peeper\" After="SetINSTALLFOLDER" Sequence="both"
+                 Condition="NOT INSTALLFOLDER" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <StandardDirectory Id="ProgramMenuFolder" />
     <StandardDirectory Id="DesktopFolder" />
