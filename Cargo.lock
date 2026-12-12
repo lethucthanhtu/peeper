@@ -1107,6 +1107,7 @@ version = "0.5.48"
 dependencies = [
  "camdeck-core",
  "camdeck-geo",
+ "camdeck-sitemap",
  "fastrand",
  "futures",
  "image",
