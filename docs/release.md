@@ -45,7 +45,8 @@ scripts\installer.ps1 -NoSync    # build an MSI without cloud sync (CI smoke tes
 
 The script stops before building when `PEEPER_SYNC_URL` or `PEEPER_SYNC_ANON_KEY` is empty or
 invalid, because an MSI built without them shows "Local mode" and has no Google sign-in.
-`-NoSync` skips the check and prints a warning.
+`-NoSync` skips the check and prints a warning. The check reads only the environment, so with
+`-NoBuild` rebuild first with the same values.
 
 The script:
 

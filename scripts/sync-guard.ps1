@@ -21,7 +21,7 @@ function Assert-CamDeckSyncBuild([switch]$NoSync) {
     $key = "$env:PEEPER_SYNC_ANON_KEY".Trim()
     if (-not $key) {
         $problems += 'PEEPER_SYNC_ANON_KEY is empty'
-    } elseif ($key -notmatch '^[\x21-\x7E]{1,4096}$') {
+    } elseif ($key -cnotmatch '^[\x21-\x7E]{1,4096}\z') {
         $problems += 'PEEPER_SYNC_ANON_KEY is not a valid key (1 to 4096 printable characters, no spaces)'
     }
     if ($problems) {
@@ -34,7 +34,7 @@ function Test-CamDeckSyncUrl([string]$Url) {
     if (-not $Url.StartsWith('https://', [StringComparison]::Ordinal)) { return $false }
     $authority = $Url.Substring('https://'.Length)
     if ($authority.EndsWith('/')) { $authority = $authority.Substring(0, $authority.Length - 1) }
-    if ($authority -notmatch '^(?<host>[A-Za-z0-9.-]+)(:(?<port>\d{1,5}))?$') { return $false }
+    if ($authority -cnotmatch '^(?<host>[A-Za-z0-9.-]+)(:(?<port>[0-9]{1,5}))?\z') { return $false }
     $h = $Matches['host']
     if ($h.StartsWith('.') -or $h.StartsWith('-') -or $h.EndsWith('.')) { return $false }
     if ($Matches['port'] -and (([int]$Matches['port'] -lt 1) -or ([int]$Matches['port'] -gt 65535))) { return $false }

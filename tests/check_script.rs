@@ -171,6 +171,11 @@ fn sync_guard_rejects_what_the_app_would_drop_without_printing_it() {
         "https://abc.supabase.co:99999",
         "https://.abc.co",
         "https://abc.co.",
+        "https://-abc.co",
+        "HTTPS://abc.co",
+        "https://\u{130}x.co",
+        "https://x.co\n/",
+        "https://x.co:\u{668}\u{660}",
     ] {
         let out = sync_guard(
             &[("PEEPER_SYNC_URL", bad), ("PEEPER_SYNC_ANON_KEY", SYNC_KEY)],
@@ -182,15 +187,22 @@ fn sync_guard_rejects_what_the_app_would_drop_without_printing_it() {
         assert!(!err.contains(SYNC_KEY), "key printed: {err}");
         assert!(bad.len() < 12 || !err.contains(bad), "url printed: {err}");
     }
-    let out = sync_guard(
-        &[
-            ("PEEPER_SYNC_URL", SYNC_URL),
-            ("PEEPER_SYNC_ANON_KEY", "a b"),
-        ],
-        "",
-    );
-    assert!(!out.status.success());
-    assert!(stderr(&out).contains("not a valid key"));
+}
+
+#[test]
+fn sync_guard_rejects_keys_the_app_would_drop() {
+    let too_long = "k".repeat(4097);
+    // "a b" has a space; U+212A (Kelvin sign) is not printable ASCII although it folds to "k".
+    for bad in ["a b", too_long.as_str(), "\u{212a}", "k\u{212a}"] {
+        let out = sync_guard(
+            &[("PEEPER_SYNC_URL", SYNC_URL), ("PEEPER_SYNC_ANON_KEY", bad)],
+            "",
+        );
+        assert!(!out.status.success(), "key of {} chars passed", bad.len());
+        let err = stderr(&out);
+        assert!(err.contains("not a valid key"), "{err}");
+        assert!(bad.len() < 4 || !err.contains(bad), "key printed");
+    }
 }
 
 #[test]
@@ -205,6 +217,20 @@ fn sync_guard_passes_with_both_values() {
             "",
         );
         assert!(out.status.success(), "{url}: {}", stderr(&out));
+    }
+    // The app trims the key, and accepts one of exactly 4096 characters.
+    let longest = "k".repeat(4096);
+    for key in ["  k  ", longest.as_str()] {
+        let out = sync_guard(
+            &[("PEEPER_SYNC_URL", SYNC_URL), ("PEEPER_SYNC_ANON_KEY", key)],
+            "",
+        );
+        assert!(
+            out.status.success(),
+            "key of {} chars: {}",
+            key.len(),
+            stderr(&out)
+        );
     }
 }
 

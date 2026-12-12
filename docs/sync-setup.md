@@ -119,9 +119,9 @@ A build has sync only if it was compiled with both `PEEPER_SYNC_URL` and `PEEPER
 An empty value counts as unset.
 
 The release workflow (`.github/workflows/release.yml`) reads them from GitHub Actions **repository
-variables** and passes them to the Windows build. If a variable does not exist, the build gets an
-empty value and ships without sync. `scripts\installer.ps1` refuses to build a local MSI when
-either value is empty or invalid; `-NoSync` skips that check on purpose (CI does).
+variables** and passes them to the Windows build. If a variable is missing or invalid, the release
+job fails before it builds, so a release never ships without sync. `scripts\installer.ps1` stops
+the same way for a local MSI; `-NoSync` skips that check on purpose (CI does).
 
 1. In the GitHub repository, open **Settings > Secrets and variables > Actions > Variables**.
 2. Click **New repository variable** and add:
