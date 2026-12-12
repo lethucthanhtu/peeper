@@ -137,14 +137,14 @@ fn slow_reconnect_after_resume_still_gives_one_summary() {
 #[test]
 fn a_second_wake_starts_a_new_catch_up() {
     let dev = DeviceId::bridge("ezviz", "cam1");
-    // After the first wake, an event from an hour ago is live: it toasts on its own.
+    // After the first wake, an event from 50 minutes ago is live: it toasts on its own.
     let (mut st, _) = woken(&dev, MIN * 180);
-    let hour_ago = std::time::SystemTime::now() - MIN * 50;
-    let fx = update(&mut st, Msg::AlarmReceived(alarm(&dev, "a", hour_ago)));
+    let min50_ago = std::time::SystemTime::now() - MIN * 50;
+    let fx = update(&mut st, Msg::AlarmReceived(alarm(&dev, "a", min50_ago)));
     assert!(is_toast(&fx), "{fx:?}");
     // A second sleep: the same kind of event is now from that sleep and is summarised.
     wake(&mut st, Duration::ZERO);
-    let fx = update(&mut st, Msg::AlarmReceived(alarm(&dev, "b", hour_ago)));
+    let fx = update(&mut st, Msg::AlarmReceived(alarm(&dev, "b", min50_ago)));
     assert!(!is_toast(&fx), "{fx:?}");
     assert_eq!(
         summary_label(&mut st),

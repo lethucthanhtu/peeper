@@ -69,8 +69,9 @@ start of the app, not of the sleep. So every event from the sleep took the live 
   per event from the sleep. The bound existed to limit a camera clock running behind, but the
   batch already limits that: it opens at most once per camera per wake and closes after
   `HISTORY_WINDOW` (2 minutes), after which late-looking events toast as live. So a lagging
-  clock costs at most one summary toast instead of 2 minutes of single toasts, and nothing is
-  filed silently. Dropping late events after a bound instead was rejected: a lagging camera's
+  clock costs at most one summary toast instead of 2 minutes of single toasts. With **At
+  startup = Nothing** those 2 minutes are filed silently (rule 4), now once per camera per wake
+  at any time after waking, not only within 5 minutes of it. Dropping late events after a bound instead was rejected: a lagging camera's
   live alerts would then be filed with no toast at all.
 - **Count past the centre cap.** The notification centre keeps the newest
   `NotificationCenter::MAX_ALARMS` (500) events, and an event pushed out of it passes the dedupe
