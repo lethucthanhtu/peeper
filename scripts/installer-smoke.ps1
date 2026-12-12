@@ -115,34 +115,44 @@ function New-UpgradeMsi([string]$Path, [string]$Version) {
 }
 
 # With no INSTALLFOLDER given and no saved folder, the default must be the user's own programs
-# folder: a user without admin rights cannot write C:\Program Files. Resolved without installing;
-# AppSearch is skipped so a folder saved on this PC does not hide the default.
-function Get-DefaultInstallFolder([string]$Path) {
+# folder: a user without admin rights cannot write C:\Program Files. Resolved without installing,
+# once per sequence (InstallExecuteSequence is what /qn and the in-app updater run); AppSearch is
+# skipped so a folder saved on this PC does not hide the default.
+function Get-DefaultInstallFolder([string]$Path, [string]$Sequence) {
+    $release = { param($o) if ($o) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) } }
     $installer = New-Object -ComObject WindowsInstaller.Installer
-    $db = $installer.OpenDatabase($Path, 0)
-    $view = $db.OpenView('SELECT `Action`, `Condition` FROM `InstallUISequence` ORDER BY `Sequence`')
-    $view.Execute()
-    $steps = @()
-    while ($row = $view.Fetch()) { $steps += , @($row.StringData(1), $row.StringData(2)) }
-    $view.Close()
-    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
-    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($db)
-    [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-    $installer.UILevel = 2
-    $session = $installer.OpenPackage($Path, 1)
-    foreach ($step in $steps) {
-        $action, $condition = $step
-        if ($action -notin 'SetINSTALLFOLDER', 'SetDefaultInstallFolder', 'CostInitialize', 'FileCost', 'CostFinalize') { continue }
-        if ($condition -and $session.EvaluateCondition($condition) -ne 1) { continue }
-        [void]$session.DoAction($action)
+    $db = $null; $view = $null; $session = $null
+    try {
+        $db = $installer.OpenDatabase($Path, 0)
+        $view = $db.OpenView("SELECT ``Action``, ``Condition`` FROM ``$Sequence`` ORDER BY ``Sequence``")
+        [void]$view.Execute()
+        $steps = @()
+        while ($row = $view.Fetch()) {
+            $steps += , @($row.StringData(1), $row.StringData(2))
+            & $release $row
+        }
+        [void]$view.Close()
+        & $release $view; $view = $null
+        & $release $db; $db = $null
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        $installer.UILevel = 2
+        $session = $installer.OpenPackage($Path, 1)
+        foreach ($step in $steps) {
+            $action, $condition = $step
+            if ($action -notin 'SetINSTALLFOLDER', 'SetDefaultInstallFolder', 'CostInitialize', 'FileCost', 'CostFinalize') { continue }
+            if ($condition -and $session.EvaluateCondition($condition) -ne 1) { continue }
+            [void]$session.DoAction($action)
+        }
+        return $session.Property('INSTALLFOLDER')
+    } finally {
+        & $release $session; & $release $view; & $release $db; & $release $installer
     }
-    $folder = $session.Property('INSTALLFOLDER')
-    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($session)
-    return $folder
 }
 $expectedDefault = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Peeper'
-$resolvedDefault = Get-DefaultInstallFolder $Msi
-Check ($resolvedDefault.TrimEnd('\') -ieq $expectedDefault) "default folder is $expectedDefault (got '$resolvedDefault')"
+foreach ($sequence in 'InstallUISequence', 'InstallExecuteSequence') {
+    $resolvedDefault = Get-DefaultInstallFolder $Msi $sequence
+    Check ($resolvedDefault.TrimEnd('\') -ieq $expectedDefault) "$sequence default folder is $expectedDefault (got '$resolvedDefault')"
+}
 
 Write-Host "install $Msi -> $InstallDir"
 $code = Invoke-Msiexec @('/i', "`"$Msi`"", '/qn', '/norestart', "INSTALLFOLDER=`"$InstallDir\`"", '/l*v', "`"$log`"")
