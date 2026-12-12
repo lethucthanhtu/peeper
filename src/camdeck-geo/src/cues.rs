@@ -25,10 +25,10 @@ mod height;
 mod structures;
 mod vec2;
 
-#[cfg(test)]
-mod tests;
 #[cfg(all(test, feature = "synth"))]
 mod synth_eval;
+#[cfg(test)]
+mod tests;
 
 use crate::estimate::Estimate;
 
