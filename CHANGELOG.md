@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.49] - 2026-12-12
+
+### Fixed
+- Installing Peeper on a PC where you are not an administrator stopped with "The installer has insufficient privileges to access this directory: C:\Program Files\Peeper". A new install now goes to your own programs folder (`%LOCALAPPDATA%\Programs\Peeper`), which needs no administrator rights. An existing install keeps its folder on update, and you can still pick another folder in the installer.
+
 ## [0.5.48] - 2026-12-12
 
 ### Added
