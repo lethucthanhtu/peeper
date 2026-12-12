@@ -108,11 +108,11 @@ pub(super) fn footprint_iou(truth: &[V2], found: &[V2]) -> f32 {
         ((hi[1] - lo[1]) / CELL_M).ceil() as usize,
     );
     let mut both = 0usize;
-    for ix in 0..nx {
-        for iy in 0..ny {
+    for col in 0..nx {
+        for row in 0..ny {
             let c = [
-                lo[0] + (ix as f32 + 0.5) * CELL_M,
-                lo[1] + (iy as f32 + 0.5) * CELL_M,
+                lo[0] + (col as f32 + 0.5) * CELL_M,
+                lo[1] + (row as f32 + 0.5) * CELL_M,
             ];
             if inside(truth, c) && inside(found, c) {
                 both += 1;
