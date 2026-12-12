@@ -50,7 +50,7 @@ jobs:
       # The action picks the tool versions from manifests inside its own pinned commit and checks
       # each download against the checksum in them, so bumping the action is how tools update.
       - name: Install cargo tools
-        uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest,cargo-deny,cargo-audit,cargo-machete,typos
 
