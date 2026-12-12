@@ -27,6 +27,8 @@ mod vec2;
 
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, feature = "synth"))]
+mod synth_eval;
 
 use crate::estimate::Estimate;
 
