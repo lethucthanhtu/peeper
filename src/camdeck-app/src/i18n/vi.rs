@@ -1206,7 +1206,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsCurrentVersion => "Phiên bản hiện tại {version}.",
         Key::SettingsNotificationsEnabledHint => "Hiện kèm ảnh chụp khi có sự kiện.",
         Key::SettingsNotificationsDndHint => "Chỉ ghi sự kiện, không bật thông báo.",
-        Key::NotifyStartupSummary => "{n} sự kiện khi Peeper đang đóng",
         Key::SettingsNotificationsGeneral => "Chung",
         Key::SettingsNotificationsAtStartup => "Khi khởi động",
         Key::SettingsNotificationsAtStartupHint => "Cho các sự kiện xảy ra khi Peeper đang đóng.",

@@ -11,6 +11,9 @@ use super::msg::Msg;
 use super::playback::PlaybackStatus;
 use super::{AppState, unrouted, update};
 
+mod wake;
+pub use wake::Wake;
+
 /// One alarm entry in the notification history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlarmView {
@@ -87,6 +90,10 @@ pub struct NotificationCenter {
     /// Alarms that came from a camera while it was scanned or just after: filed, but never
     /// toasted (ADR-0046 section 7).
     pub during_scan: HashSet<AlarmId>,
+    /// The last wake-up from sleep; its catch-up window decides which events are late.
+    pub wake: Option<Wake>,
+    /// Events from the sleep that would have toasted, for the summary.
+    pub missed_asleep: usize,
 }
 
 impl NotificationCenter {
@@ -164,7 +171,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         Msg::StartupSummaryDue => {
             // History that arrives after this (a slow second login) gets its own summary.
             state.notifications.summary_scheduled = false;
-            let n = std::mem::take(&mut state.notifications.missed);
+            let closed = std::mem::take(&mut state.notifications.missed);
+            let asleep = std::mem::take(&mut state.notifications.missed_asleep);
+            let n = closed + asleep;
             let cfg = &state.settings.notifications;
             if n == 0
                 || !cfg.enabled
@@ -175,9 +184,12 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             vec![Effect::ShowToast {
                 camera_name: crate::brand::APP_NAME.to_owned(),
-                kind_label: crate::i18n::t(crate::i18n::Key::NotifyStartupSummary)
-                    .replace("{n}", &n.to_string())
-                    .replace("{app}", crate::brand::APP_NAME),
+                // Both at once only if the PC slept right after start-up; "closed" wins.
+                kind_label: if closed > 0 {
+                    crate::i18n::notify::closed_summary(n)
+                } else {
+                    crate::i18n::notify::asleep_summary(n)
+                },
                 time_label: String::new(),
                 picture_path: None,
                 // Clicking it runs the Notifications action instead of focusing a camera.
@@ -186,6 +198,16 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 )),
                 alarm_id: None,
             }]
+        }
+        Msg::WokeFromSleep {
+            asleep_since,
+            woke_at,
+        } => {
+            state.notifications.wake = Some(Wake {
+                asleep_since,
+                woke_at,
+            });
+            Vec::new()
         }
         Msg::ToggleNotificationCenter => {
             let open = !state.notifications.open;
@@ -354,6 +376,15 @@ fn set_notification_center(state: &mut AppState, open: bool) {
     }
 }
 
+/// Schedules the summary wait once; later missed events only raise the count.
+fn schedule_summary(n: &mut NotificationCenter) -> Vec<Effect> {
+    if n.summary_scheduled {
+        return Vec::new();
+    }
+    n.summary_scheduled = true;
+    vec![Effect::StartupSummaryAfter(STARTUP_SUMMARY_DELAY)]
+}
+
 fn receive_alarm(
     state: &mut AppState,
     alarm: AlarmEvent,
@@ -422,11 +453,16 @@ fn receive_alarm(
             return Vec::new();
         }
         n.missed += 1;
-        if n.summary_scheduled {
+        return schedule_summary(n);
+    }
+    if let Some(wake) = n.wake.filter(|w| w.catch_up(alarm.at, now)) {
+        // Late from the sleep: filed, and counted like start-up history (ADR-0076).
+        if !wake.missed(alarm.at) || cfg.at_startup != camdeck_config::model::StartupNotify::Summary
+        {
             return Vec::new();
         }
-        n.summary_scheduled = true;
-        return vec![Effect::StartupSummaryAfter(STARTUP_SUMMARY_DELAY)];
+        n.missed_asleep += 1;
+        return schedule_summary(n);
     }
 
     if dnd_active(cfg) {

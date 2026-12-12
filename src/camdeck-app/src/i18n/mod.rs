@@ -8,6 +8,7 @@ mod en;
 mod errors;
 mod format;
 pub mod map;
+pub mod notify;
 pub mod offline;
 pub mod scan;
 mod vi;
@@ -1143,7 +1144,6 @@ define_keys! {
     SettingsCurrentVersion,
     SettingsNotificationsEnabledHint,
     SettingsNotificationsDndHint,
-    NotifyStartupSummary,
     SettingsNotificationsGeneral,
     SettingsNotificationsAtStartup,
     SettingsNotificationsAtStartupHint,

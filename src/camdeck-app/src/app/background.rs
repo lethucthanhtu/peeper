@@ -5,11 +5,12 @@ use super::CamDeckApp;
 use crate::state::Msg;
 
 impl CamDeckApp {
-    /// Starts the update, preset and record-sync tickers, then syncs once.
+    /// Starts the update, preset and record-sync tickers and the sleep watch, then syncs once.
     pub(super) fn start_tickers(&mut self) {
         self.rt.start_update_ticker();
         self.rt.start_preset_scheduler();
         self.rt.start_sync_ticker();
+        self.rt.start_wake_watch();
         // Sync on start: a signed-in account syncs without a click (ADR-0061).
         self.dispatch(vec![Msg::SyncStart]);
     }

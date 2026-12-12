@@ -178,6 +178,7 @@ fn route(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         m @ (Msg::AlarmReceived(..)
         | Msg::LocalAlarm(..)
         | Msg::StartupSummaryDue
+        | Msg::WokeFromSleep { .. }
         | Msg::ToggleNotificationCenter
         | Msg::OpenNotificationCenter
         | Msg::CloseNotificationCenter

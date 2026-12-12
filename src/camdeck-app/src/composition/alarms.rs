@@ -8,6 +8,8 @@ use tokio::sync::broadcast;
 use super::runtime::Notifier;
 use crate::state::Msg;
 
+mod wake;
+
 /// Listens for `ProviderEvent::Alarm` events from a bridge provider and posts them to `Notifier`.
 ///
 /// Runs until the provider's broadcast channel closes or the task is aborted.
