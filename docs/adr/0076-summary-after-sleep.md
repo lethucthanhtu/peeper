@@ -33,13 +33,9 @@ start of the app, not of the sleep. So every event from the sleep took the live 
    change it would have toasted. A replay of an event Peeper already has is caught by the
    dedupe and only filed. An event stamped at or after `woke_at`, or a late one after its
    camera's batch has closed, toasts as before.
-   - **Start bound: 5 minutes** (`CATCH_UP_START`). A camera's batch opens only if its first late
-     event arrives within 5 minutes of `woke_at`. That covers the network coming back and a
-     bridge logging in again with retries. It also bounds the harm of a camera clock running
-     behind by S: its live events from the first S after waking look late. Inside the bound they
-     go into the summary (filed, not lost); after it the camera gets no batch and they toast. A
-     reconnect that needs the user (a captcha solved later) falls outside and toasts one by one,
-     as before this change.
+   - **No start bound** (changed in review round 3, see Implementation notes). A camera's batch
+     opens on its first late event however long after `woke_at` it comes, once per camera per
+     wake.
 3. **The same summary path and settings as start-up.** The count shares the start-up summary
    wait (`Effect::StartupSummaryAfter`, 10 s) and `Msg::StartupSummaryDue`, so notifications
    off, **At startup**, Do Not Disturb, muted kinds and muted cameras all apply exactly as at
@@ -59,8 +55,27 @@ start of the app, not of the sleep. So every event from the sleep took the live 
   waking, for example one buffered in a socket at resume) still toasts on its own. Deriving the
   wake from such an event's arrival would need the reducer to tell a late live event from a
   sleep, which is what the wall clock is for, so this is accepted.
-- A camera clock running behind can make a live event in the first minutes after waking count
-  as late; it is then in the summary, not lost, and the start bound limits it to 5 minutes.
+- A camera clock running behind can make a live event after waking count as late; it is then in
+  the summary, not lost, and only for the 2 minutes of that camera's one batch.
 - A second sleep replaces the first `Wake`: stragglers from the first sleep that arrive after
   the second wake are filed but not counted.
 - The **At startup** hint now says it covers sleep too.
+
+## Implementation notes
+
+- **Review round 3 (2026-12-12): `CATCH_UP_START` removed.** Round 2 added a 5-minute start
+  bound: a camera whose first late event came more than 5 minutes after waking got no batch, so a
+  camera that reconnected later (an expired session, a captcha solved later) flooded one toast
+  per event from the sleep. The bound existed to limit a camera clock running behind, but the
+  batch already limits that: it opens at most once per camera per wake and closes after
+  `HISTORY_WINDOW` (2 minutes), after which late-looking events toast as live. So a lagging
+  clock costs at most one summary toast instead of 2 minutes of single toasts, and nothing is
+  filed silently. Dropping late events after a bound instead was rejected: a lagging camera's
+  live alerts would then be filed with no toast at all.
+- **Count past the centre cap.** The notification centre keeps the newest
+  `NotificationCenter::MAX_ALARMS` (500) events, and an event pushed out of it passes the dedupe
+  again, so a count above 500 cannot be checked. The summary then reads "500+ events ..." ("500+
+  sự kiện ..."), for the start-up and the sleep wording alike.
+- Tests go through the public behaviour: the reducer (`Msg::WokeFromSleep`, `Msg::AlarmReceived`,
+  `Msg::StartupSummaryDue`) and `Wake::admit_late` with a fixed clock; no test reads the
+  `Wake` state or a test-only re-export.

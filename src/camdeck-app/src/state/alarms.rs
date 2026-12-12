@@ -12,8 +12,6 @@ use super::playback::PlaybackStatus;
 use super::{AppState, unrouted, update};
 
 mod wake;
-#[cfg(test)]
-pub use wake::CATCH_UP_START;
 pub use wake::Wake;
 
 /// One alarm entry in the notification history.

@@ -1051,7 +1051,9 @@ The same holds after the PC wakes from sleep. Events from the sleep that a camer
 when it reconnects do not show one toast each: they fill the notification panel and give one
 summary such as "3 events while the PC was asleep". The **At startup** choice, Do Not Disturb and
 **Enable system notifications** apply to it as to the startup summary. Events that happen after
-waking notify as usual.
+waking notify as usual. A camera that reconnects late, even hours after waking, still gives one
+summary: its events from before the wake are gathered for 2 minutes from the first one, once per
+camera per wake.
 
 ## Gamepad
 
