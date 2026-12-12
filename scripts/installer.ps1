@@ -7,17 +7,25 @@
 #   3. WiX Toolset 6 compiles installer\peeper.wxs from that stage dir.
 # WiX is found through -Wix, $env:CAMDECK_WIX, E:\Applications\WiX\6.0.2, or `wix` on PATH.
 # A WiX folder holds wix.dll (run with `dotnet`, any runtime >= 6) and ext\WixToolset.{UI,Util}.wixext.dll.
-# Usage: scripts\installer.ps1 [-NoBuild] [-Wix <folder or wix.exe>]
+# Usage: scripts\installer.ps1 [-NoBuild] [-NoSync] [-Wix <folder or wix.exe>]
+# Cloud sync is compiled in from PEEPER_SYNC_URL and PEEPER_SYNC_ANON_KEY, so the script stops before
+# building when either is empty or invalid (an MSI without them shows "Local mode", no Google sign-in).
+# -NoSync builds an MSI without sync on purpose (the CI smoke test) and only warns. The check also runs
+# with -NoBuild; it reads the environment, so make sure the reused exe was built with the same values.
 # Runs under Windows PowerShell 5.1 and pwsh 7. Exits non-zero when anything is missing.
 param(
     [switch]$NoBuild,
+    [switch]$NoSync,
     [string]$Wix
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
+. (Join-Path $PSScriptRoot 'sync-guard.ps1')
 
 $repo = $camdeckRepo
 Set-Location $repo
+
+Assert-CamDeckSyncBuild -NoSync:$NoSync
 
 # Returns @{ Cmd = <exe>; Pre = <args before 'build'>; Ext = <folder with the .wixext.dll files or $null> }.
 function Find-Wix {

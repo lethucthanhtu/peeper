@@ -120,7 +120,8 @@ An empty value counts as unset.
 
 The release workflow (`.github/workflows/release.yml`) reads them from GitHub Actions **repository
 variables** and passes them to the Windows build. If a variable does not exist, the build gets an
-empty value and ships without sync.
+empty value and ships without sync. `scripts\installer.ps1` refuses to build a local MSI when
+either value is empty or invalid; `-NoSync` skips that check on purpose (CI does).
 
 1. In the GitHub repository, open **Settings > Secrets and variables > Actions > Variables**.
 2. Click **New repository variable** and add:
@@ -261,7 +262,7 @@ account and token is the one thing the schemas do not separate. The reasoning is
 
 | What you see | Cause and fix |
 |--------------|---------------|
-| Settings says "Local mode" and shows no sign-in button. | The build has no URL or key, or the URL is not `https`, or the **Cloud sync** switch in Settings is off. Check the two repository variables, then build again. A release build ignores environment variables. |
+| Settings says "Local mode" and shows no sign-in button. | The build has no URL or key, or the URL is not `https`, or the **Cloud sync** switch in Settings is off. Check the two repository variables, then build again. For a local MSI, set both variables in your shell before `scripts\installer.ps1`, which stops when they are missing unless you pass `-NoSync`. A release build ignores environment variables at run time. |
 | The browser shows "redirect URL not allowed" or goes to the Site URL. | The loopback is not on the allow-list. See step 4. |
 | Google shows "Error 400: redirect_uri_mismatch". | The Google client's redirect URI is not exactly `https://<project-ref>.supabase.co/auth/v1/callback`. See step 3.2. |
 | Google shows "Access blocked: app has not completed verification" or "403: access_denied". | The consent screen is in Testing and your account is not a test user. Add it, or publish the app. |

@@ -1,16 +1,17 @@
 //! `scripts/check.ps1 -E2E` must fail, not skip, when the Web UI cannot be tested. The rule
 //! lives in `scripts/web.ps1`; these tests dot-source it in Windows PowerShell with a scratch
-//! repo folder and a PATH that does or does not hold a `pnpm`.
+//! repo folder and a PATH that does or does not hold a `pnpm`. The same way, `scripts/sync-guard.ps1`
+//! (the cloud-sync check of `scripts/installer.ps1`) is run with different sync variables.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-fn web_ps1() -> PathBuf {
+fn script_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("scripts")
-        .join("web.ps1")
+        .join(name)
 }
 
 fn powershell() -> PathBuf {
@@ -20,8 +21,17 @@ fn powershell() -> PathBuf {
 
 /// Runs `call` after dot-sourcing web.ps1, with `path` as the only PATH entry.
 fn run(call: &str, path: &Path) -> Output {
-    let script = format!(". '{}'; {call}", web_ps1().display());
+    run_script("web.ps1", call, path, &[])
+}
+
+/// Same for any script in `scripts/`; `env` is set on top of the inherited environment, and a
+/// sync variable not listed is removed so the test does not see the developer's own values.
+fn run_script(name: &str, call: &str, path: &Path, env: &[(&str, &str)]) -> Output {
+    let script = format!(". '{}'; {call}", script_path(name).display());
     Command::new(powershell())
+        .env_remove("PEEPER_SYNC_URL")
+        .env_remove("PEEPER_SYNC_ANON_KEY")
+        .envs(env.iter().copied())
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -104,4 +114,104 @@ fn e2e_goes_ahead_with_web_and_pnpm() {
     let out = assert_e2e(&s);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(has_web(&s));
+}
+
+const SYNC_URL: &str = "https://abc.supabase.co";
+const SYNC_KEY: &str = "fake-anon-key";
+
+/// Runs the guard with the given sync variables (none are set unless listed) and arguments.
+fn sync_guard(env: &[(&str, &str)], args: &str) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    run_script(
+        "sync-guard.ps1",
+        &format!("Assert-CamDeckSyncBuild {args}"),
+        dir.path(),
+        env,
+    )
+}
+
+#[test]
+fn sync_guard_fails_when_both_values_are_missing() {
+    let out = sync_guard(&[], "");
+    assert!(!out.status.success());
+    let err = stderr(&out);
+    assert!(err.contains("PEEPER_SYNC_URL is empty"), "{err}");
+    assert!(err.contains("PEEPER_SYNC_ANON_KEY is empty"), "{err}");
+    assert!(err.contains("-NoSync"), "{err}");
+}
+
+#[test]
+fn sync_guard_fails_when_one_value_is_missing_or_blank() {
+    let out = sync_guard(&[("PEEPER_SYNC_URL", SYNC_URL)], "");
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("PEEPER_SYNC_ANON_KEY is empty"));
+    let out = sync_guard(
+        &[
+            ("PEEPER_SYNC_URL", SYNC_URL),
+            ("PEEPER_SYNC_ANON_KEY", "   "),
+        ],
+        "",
+    );
+    assert!(!out.status.success());
+    let out = sync_guard(&[("PEEPER_SYNC_ANON_KEY", SYNC_KEY)], "");
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("PEEPER_SYNC_URL is empty"));
+}
+
+#[test]
+fn sync_guard_rejects_what_the_app_would_drop_without_printing_it() {
+    // The app's SyncConfig::new returns None for each of these.
+    for bad in [
+        "http://abc.supabase.co",
+        "abc.supabase.co",
+        "https://",
+        "https://abc.supabase.co/rest/v1",
+        "https://user@abc.supabase.co",
+        "https://abc.supabase.co:0",
+        "https://abc.supabase.co:99999",
+        "https://.abc.co",
+        "https://abc.co.",
+    ] {
+        let out = sync_guard(
+            &[("PEEPER_SYNC_URL", bad), ("PEEPER_SYNC_ANON_KEY", SYNC_KEY)],
+            "",
+        );
+        assert!(!out.status.success(), "{bad} passed");
+        let err = stderr(&out);
+        assert!(err.contains("not a valid https://"), "{bad}: {err}");
+        assert!(!err.contains(SYNC_KEY), "key printed: {err}");
+        assert!(bad.len() < 12 || !err.contains(bad), "url printed: {err}");
+    }
+    let out = sync_guard(
+        &[
+            ("PEEPER_SYNC_URL", SYNC_URL),
+            ("PEEPER_SYNC_ANON_KEY", "a b"),
+        ],
+        "",
+    );
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("not a valid key"));
+}
+
+#[test]
+fn sync_guard_passes_with_both_values() {
+    for url in [
+        SYNC_URL,
+        "  https://abc.supabase.co/ ",
+        "https://localhost:8443",
+    ] {
+        let out = sync_guard(
+            &[("PEEPER_SYNC_URL", url), ("PEEPER_SYNC_ANON_KEY", SYNC_KEY)],
+            "",
+        );
+        assert!(out.status.success(), "{url}: {}", stderr(&out));
+    }
+}
+
+#[test]
+fn sync_guard_no_sync_passes_with_a_warning_and_no_values() {
+    let out = sync_guard(&[], "-NoSync");
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("without cloud sync"), "{text}");
 }
