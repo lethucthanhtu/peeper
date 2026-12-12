@@ -142,6 +142,8 @@ function Get-DefaultInstallFolder([string]$Path, [string]$Sequence) {
             if ($action -notin 'SetINSTALLFOLDER', 'SetDefaultInstallFolder', 'CostInitialize', 'FileCost', 'CostFinalize') { continue }
             if ($condition -and $session.EvaluateCondition($condition) -ne 1) { continue }
             [void]$session.DoAction($action)
+            # Folders are fixed at CostFinalize; a folder set after it would not reach the install.
+            if ($action -eq 'CostFinalize') { break }
         }
         return $session.Property('INSTALLFOLDER')
     } finally {
