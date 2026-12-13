@@ -43,10 +43,13 @@
 //! are only meaningful inside one `"cues"` object; `"keys"` is what ties them to the
 //! [`CameraKey`]s of the site file.
 
+use std::collections::BTreeSet;
+
 use camdeck_geo::cues::{CueSet, Findings, FoundKind, FoundStructure};
 use serde::{Deserialize, Serialize};
 
 use crate::key::CameraKey;
+use crate::model::geometry::centroid;
 use crate::model::{HeightRange, Mount, Provenance, Spatial, Structure, StructureKind};
 
 /// The top-level `"cues"` value of the site JSON given to the 3D build.
@@ -80,12 +83,20 @@ fn camera_of(keys: &[CameraKeyId], id: u32) -> Option<&CameraKey> {
     keys.iter().find(|k| k.id == id).map(|k| &k.key)
 }
 
+/// A found structure takes the key of an earlier detection of the same kind whose centre is
+/// this close, metres (the same radius the site-file rebuild uses, ADR-0073).
+const MATCH_RADIUS_M: f32 = 2.0;
+
 /// Puts the structures in `findings` into `previous` and returns the new section.
 ///
-/// Every earlier [`Provenance::Detected`] structure is dropped and each found structure is
-/// added as a fresh detection with a key no structure, correction or mount of `previous`
-/// used. Owner structures, and the detections they replace, are left as they are, as are
-/// `ground`, `mounts`, `mount_facts` and `extra`. A height the estimator could not bound
+/// A found structure that matches an earlier [`Provenance::Detected`] structure (same kind,
+/// centre within [`MATCH_RADIUS_M`], closest pairs first, each earlier detection used once)
+/// takes that detection's key, so an owner correction that `replaces` it and a mount that
+/// points at it keep working. Every other found structure gets a key no structure, correction
+/// or mount of `previous` used. An earlier detection that was not found again is dropped unless
+/// something still refers to it (an owner structure replaces it, or a mount estimate or mount
+/// fact stands on it); those are kept as they are. Owner structures, `ground`, `mounts`,
+/// `mount_facts` and `extra` are left as they are. A height the estimator could not bound
 /// stays unknown. Camera ids that `keys` does not name are left out of `seen_by`.
 pub fn merge_findings(
     previous: Option<Spatial>,
@@ -94,14 +105,84 @@ pub fn merge_findings(
 ) -> Spatial {
     let mut spatial = previous.unwrap_or_default();
     let mut next = next_key(&spatial);
-    spatial
-        .structures
-        .retain(|s| s.source != Provenance::Detected);
-    for found in &findings.structures {
-        spatial.structures.push(detected(next, found, keys));
-        next = next.saturating_add(1);
+    let referenced = referenced_keys(&spatial);
+    let (old, owner): (Vec<Structure>, Vec<Structure>) = std::mem::take(&mut spatial.structures)
+        .into_iter()
+        .partition(|s| s.source == Provenance::Detected);
+    let claimed = match_old(&old, &findings.structures);
+    let mut found_again = vec![false; old.len()];
+    for (found, from) in findings.structures.iter().zip(claimed) {
+        let id = match from {
+            Some(i) => {
+                found_again[i] = true;
+                old[i].id
+            }
+            None => {
+                let id = next;
+                next = next.saturating_add(1);
+                id
+            }
+        };
+        spatial.structures.push(detected(id, found, keys));
     }
+    let kept = old
+        .into_iter()
+        .zip(found_again)
+        .filter(|(s, again)| !again && referenced.contains(&s.id))
+        .map(|(s, _)| s);
+    spatial.structures.extend(kept.chain(owner));
+    spatial.structures.sort_by_key(|s| s.id);
     spatial
+}
+
+/// The keys an owner correction or a mount points at.
+fn referenced_keys(spatial: &Spatial) -> BTreeSet<u32> {
+    let replaced = spatial
+        .structures
+        .iter()
+        .filter(|s| s.source == Provenance::Owner)
+        .filter_map(|s| s.replaces);
+    let mounts = (spatial.mount_facts.values())
+        .chain(spatial.mounts.values().map(|m| &m.mount))
+        .filter_map(Mount::structure);
+    replaced.chain(mounts).collect()
+}
+
+/// For each found structure, the earlier detection it continues, if any: same kind, centres
+/// within [`MATCH_RADIUS_M`], closest pairs first, each earlier detection used once.
+fn match_old(old: &[Structure], found: &[FoundStructure]) -> Vec<Option<usize>> {
+    let mut pairs: Vec<(f32, usize, usize)> = Vec::new();
+    for (i, o) in old.iter().enumerate() {
+        for (j, f) in found.iter().enumerate() {
+            if kind_of(f.kind) != o.kind {
+                continue;
+            }
+            let (Some(a), Some(b)) = (centroid(&o.points), centroid(&f.points)) else {
+                continue;
+            };
+            let d = (a[0] - b[0]).hypot(a[1] - b[1]);
+            if d <= MATCH_RADIUS_M {
+                pairs.push((d, i, j));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let mut used = vec![false; old.len()];
+    let mut claimed = vec![None; found.len()];
+    for (_, i, j) in pairs {
+        if !used[i] && claimed[j].is_none() {
+            used[i] = true;
+            claimed[j] = Some(i);
+        }
+    }
+    claimed
+}
+
+fn kind_of(kind: FoundKind) -> StructureKind {
+    match kind {
+        FoundKind::Wall => StructureKind::Wall,
+        FoundKind::Building => StructureKind::Building,
+    }
 }
 
 /// A key above every key a structure has or a correction or mount points at, so a dropped
@@ -132,10 +213,7 @@ fn detected(id: u32, found: &FoundStructure, keys: &[CameraKeyId]) -> Structure 
     seen_by.dedup();
     Structure {
         id,
-        kind: match found.kind {
-            FoundKind::Wall => StructureKind::Wall,
-            FoundKind::Building => StructureKind::Building,
-        },
+        kind: kind_of(found.kind),
         points: found.points.clone(),
         height: HeightRange {
             min_m: found.height.min_m,

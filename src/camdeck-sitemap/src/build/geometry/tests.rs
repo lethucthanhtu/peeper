@@ -157,19 +157,111 @@ fn a_rebuild_with_nothing_found_drops_the_old_detections() {
 }
 
 #[test]
-fn owner_structures_survive_untouched() {
-    let mut owner = structure(5, Provenance::Owner);
-    owner.replaces = Some(2);
-    owner.points = vec![[9.0, 9.0], [9.0, 12.0]];
-    let before = with_structures(vec![structure(2, Provenance::Detected), owner.clone()]);
+fn a_refound_detection_keeps_its_key() {
+    let mut old = structure(4, Provenance::Detected);
+    old.points = vec![[0.0, 4.2], [6.0, 4.2]];
     let out = merge_findings(
-        Some(before),
+        Some(with_structures(vec![old])),
         &findings(vec![found(FoundKind::Wall, &WALL, &[])]),
         &[],
     );
-    assert_eq!(out.structures.len(), 2);
-    assert_eq!(out.structures[0], owner);
-    assert_eq!(out.structures[1].source, Provenance::Detected);
+    assert_eq!(out.structures.len(), 1);
+    assert_eq!(out.structures[0].id, 4);
+    assert_eq!(out.structures[0].points, WALL.to_vec());
+}
+
+#[test]
+fn a_found_building_does_not_take_a_wall_key() {
+    let mut old = structure(4, Provenance::Detected);
+    old.points = WALL.to_vec();
+    let ring = [[0.0, 3.0], [6.0, 3.0], [6.0, 5.0], [0.0, 5.0]];
+    let out = merge_findings(
+        Some(with_structures(vec![old])),
+        &findings(vec![found(FoundKind::Building, &ring, &[])]),
+        &[],
+    );
+    assert_eq!(out.structures.len(), 1);
+    assert_eq!(out.structures[0].id, 5);
+}
+
+#[test]
+fn each_old_detection_passes_its_key_to_the_closest_find_only() {
+    let mut old = structure(4, Provenance::Detected);
+    old.points = WALL.to_vec();
+    let near = [[0.0, 4.1], [6.0, 4.1]];
+    let farther = [[0.0, 5.0], [6.0, 5.0]];
+    let out = merge_findings(
+        Some(with_structures(vec![old])),
+        &findings(vec![
+            found(FoundKind::Wall, &farther, &[]),
+            found(FoundKind::Wall, &near, &[]),
+        ]),
+        &[],
+    );
+    let ids: Vec<(u32, Vec<[f32; 2]>)> = out
+        .structures
+        .iter()
+        .map(|s| (s.id, s.points.clone()))
+        .collect();
+    assert_eq!(ids, vec![(4, near.to_vec()), (5, farther.to_vec())]);
+}
+
+/// The section after the owner moved detected wall 2 (by an owner wall 5 that replaces it)
+/// and a camera was placed on wall 2 and estimated on wall 3.
+fn corrected_site() -> Spatial {
+    let mut detected = structure(2, Provenance::Detected);
+    detected.points = WALL.to_vec();
+    let mut other = structure(3, Provenance::Detected);
+    other.points = vec![[20.0, 0.0], [20.0, 6.0]];
+    let mut owner = structure(5, Provenance::Owner);
+    owner.replaces = Some(2);
+    owner.points = vec![[0.0, 4.5], [6.0, 4.5]];
+    let mut site = with_structures(vec![detected, other, owner]);
+    site.mount_facts.insert(
+        CameraKey("front".into()),
+        Mount::OnWall {
+            structure: 2,
+            side: Side::Left,
+        },
+    );
+    site
+}
+
+fn assert_refs_hold(spatial: &Spatial) {
+    let in_effect: Vec<u32> = spatial.structures_in_effect().map(|s| s.id).collect();
+    assert!(!in_effect.contains(&2), "owner wall 5 still hides wall 2");
+    assert!(in_effect.contains(&5));
+    let ids: Vec<u32> = spatial.structures.iter().map(|s| s.id).collect();
+    for mount in spatial.mount_facts.values() {
+        if let Some(id) = mount.structure() {
+            assert!(ids.contains(&id), "mount ref {id} dangles in {ids:?}");
+        }
+    }
+}
+
+#[test]
+fn owner_corrections_and_mount_refs_hold_over_two_rebuilds() {
+    let owner = corrected_site().structures[2].clone();
+    let again = findings(vec![found(FoundKind::Wall, &WALL, &[])]);
+    let once = merge_findings(Some(corrected_site()), &again, &[]);
+    assert_refs_hold(&once);
+    let twice = merge_findings(Some(once), &again, &[]);
+    assert_refs_hold(&twice);
+    let ids: Vec<u32> = twice.structures.iter().map(|s| s.id).collect();
+    assert_eq!(
+        ids,
+        vec![2, 5],
+        "wall 3 was not found again and nothing used it"
+    );
+    assert_eq!(twice.structures[1], owner);
+}
+
+#[test]
+fn a_replaced_or_mounted_detection_not_found_again_is_kept() {
+    let out = merge_findings(Some(corrected_site()), &Findings::default(), &[]);
+    let ids: Vec<u32> = out.structures.iter().map(|s| s.id).collect();
+    assert_eq!(ids, vec![2, 5]);
+    assert_refs_hold(&out);
 }
 
 #[test]
@@ -188,7 +280,7 @@ fn fresh_keys_avoid_dropped_and_referenced_keys() {
         Some(before),
         &findings(vec![
             found(FoundKind::Wall, &WALL, &[]),
-            found(FoundKind::Wall, &[[0.0, 0.0], [0.0, 2.0]], &[]),
+            found(FoundKind::Wall, &[[20.0, 0.0], [20.0, 2.0]], &[]),
         ]),
         &[],
     );
