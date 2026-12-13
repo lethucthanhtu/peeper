@@ -30,6 +30,8 @@ struct State {
     access: HashMap<String, String>,
     refreshes: usize,
     logouts: usize,
+    /// Sessions ended by `scope=others` calls.
+    others_revoked: usize,
     fail_next: Option<u16>,
     offline_next: bool,
     records: RecordStore,
@@ -203,6 +205,11 @@ impl MockSupabase {
         lock(&self.state).logouts
     }
 
+    /// How many other sessions `scope=others` calls have ended.
+    pub fn others_revoked(&self) -> usize {
+        lock(&self.state).others_revoked
+    }
+
     /// Every access token stops working (as if it expired early).
     pub fn expire_access(&self) {
         lock(&self.state).access.clear();
@@ -322,6 +329,28 @@ impl MockSupabase {
                 s.logouts += 1;
                 s.refresh.remove(&refresh);
                 s.access.retain(|_, r| *r != refresh);
+                ApiResponse {
+                    status: 204,
+                    body: String::new(),
+                }
+            }
+            "/auth/v1/logout?scope=others" => {
+                let Some(mine) = Self::bearer(&s, req) else {
+                    return answer(401, json!({}));
+                };
+                let user = s.owners.get(&mine).cloned().unwrap_or_default();
+                let others: Vec<String> = s
+                    .owners
+                    .iter()
+                    .filter(|(r, u)| **u == user && **r != mine)
+                    .map(|(r, _)| r.clone())
+                    .collect();
+                for r in &others {
+                    s.refresh.remove(r);
+                    s.owners.remove(r);
+                    s.access.retain(|_, a| a != r);
+                }
+                s.others_revoked += others.len();
                 ApiResponse {
                     status: 204,
                     body: String::new(),
@@ -553,6 +582,27 @@ mod tests {
         assert_eq!(res.status, 200, "{}", res.body);
         let v: Value = serde_json::from_str(&res.body).unwrap();
         v["access_token"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn logout_others_keeps_the_caller_and_ends_the_rest_of_that_account() {
+        let mock = MockSupabase::new();
+        let mine = signed_in_as_user(&mock, "user1");
+        let other = signed_in_as_user(&mock, "user1");
+        let stranger = signed_in_as_user(&mock, "user2");
+        let call = |token: &str, path: &str| {
+            let req = ApiRequest::post(path, "{}".into()).bearer(token);
+            mock.send(&req).unwrap().status
+        };
+        assert_eq!(call(&mine, "/auth/v1/logout?scope=others"), 204);
+        assert_eq!(mock.others_revoked(), 1);
+        let read = |t: &str| {
+            let req = ApiRequest::rpc("read_escrow", "{}".into()).bearer(t);
+            mock.send(&req).unwrap().status
+        };
+        assert_eq!(read(&mine), 200);
+        assert_eq!(read(&other), 401, "the other session is gone");
+        assert_eq!(read(&stranger), 200, "another account is untouched");
     }
 
     #[test]

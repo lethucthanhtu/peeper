@@ -134,6 +134,17 @@ pub fn logout(http: &dyn ApiHttp, access_token: &str) -> Result<(), AuthError> {
     }
 }
 
+/// Ends every session of the account except this one. Unlike [`logout`], only a 2xx counts:
+/// a 401 means the caller's own session was already dead and nothing else was revoked.
+pub fn logout_others(http: &dyn ApiHttp, access_token: &str) -> Result<(), AuthError> {
+    let req = ApiRequest::post("/auth/v1/logout?scope=others", "{}".into()).bearer(access_token);
+    let res = http.send(&req).map_err(|_| AuthError::Network)?;
+    match res.status {
+        200..=299 => Ok(()),
+        _ => Err(AuthError::Network),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +258,22 @@ mod tests {
             logout(&Canned::new(503, ""), "at").unwrap_err(),
             AuthError::Network
         );
+    }
+
+    #[test]
+    fn logout_others_needs_a_2xx_answer() {
+        let http = Canned::new(204, "");
+        logout_others(&http, "at").unwrap();
+        let seen = http.seen.lock().unwrap();
+        assert_eq!(seen[0].path_and_query, "/auth/v1/logout?scope=others");
+        assert_eq!(seen[0].header("Authorization"), Some("Bearer at"));
+        drop(seen);
+        // A dead caller session revoked nothing, so it must not read as success.
+        for status in [401, 403, 404, 503] {
+            assert_eq!(
+                logout_others(&Canned::new(status, ""), "at").unwrap_err(),
+                AuthError::Network
+            );
+        }
     }
 }
