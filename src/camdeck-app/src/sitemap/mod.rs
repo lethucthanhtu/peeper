@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use camdeck_geo::{Estimate, Method};
-use camdeck_sitemap::build::{Build, Confirmed, Frames};
+use camdeck_sitemap::build::{Build, Frames};
 use camdeck_sitemap::model::SiteFile;
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{CameraKey, ViewKey};
@@ -174,8 +174,6 @@ pub enum SitemapEffect {
         cams: Vec<CameraKey>,
         /// What each camera's analysis found.
         analyses: Vec<CameraAnalysis>,
-        /// A value the owner just confirmed.
-        confirmed: Option<Confirmed>,
         /// The map as it is now, so the owner's edits and blind-spot names carry over.
         previous: Option<Box<SiteFile>>,
     },

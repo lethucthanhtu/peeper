@@ -1,41 +1,9 @@
-use camdeck_geo::{Estimate, Method, Source};
-
 use super::*;
 
 mod outcome;
 
 fn cam(n: &str) -> CameraKey {
     CameraKey(n.to_string())
-}
-
-fn est(value: f32, rel_sigma: f32, source: Source) -> Estimate<f32> {
-    Estimate {
-        value,
-        cov: (value * rel_sigma).powi(2),
-        source,
-    }
-}
-
-fn good_inputs() -> QuestionInputs {
-    QuestionInputs {
-        heights: vec![
-            (cam("a"), est(3.0, 0.05, Source::Default)),
-            (cam("b"), est(4.0, 0.05, Source::Default)),
-        ],
-        distances: vec![(cam("a"), cam("b"), est(18.0, 0.05, Source::Default))],
-        headings: vec![],
-    }
-}
-
-fn rough_inputs() -> QuestionInputs {
-    QuestionInputs {
-        heights: vec![
-            (cam("a"), est(3.0, 0.4, Source::Default)),
-            (cam("b"), est(4.0, 0.05, Source::Default)),
-        ],
-        distances: vec![(cam("a"), cam("b"), est(18.0, 0.2, Source::Default))],
-        headings: vec![],
-    }
 }
 
 fn start(b: &mut Build, cams: &[&str]) -> Vec<BuildEffect> {
@@ -114,10 +82,7 @@ fn build_flow_reaches_ready_without_helper() {
     assert_eq!(*b.state(), BuildState::Analysing { done: 1, of: 2 });
     let fx = analysed(&mut b, "b", true);
     assert_eq!(*b.state(), BuildState::Draft);
-    assert_eq!(
-        fx,
-        vec![BuildEffect::Solve(None), BuildEffect::DeleteStills]
-    );
+    assert_eq!(fx, vec![BuildEffect::Solve, BuildEffect::DeleteStills]);
 
     let fx = update(&mut b, BuildMsg::Solved);
     assert_eq!(*b.state(), BuildState::Ready);
@@ -132,7 +97,7 @@ fn no_ptz_effect_in_p0() {
         match e {
             BuildEffect::GrabStills { .. } => false,
             BuildEffect::Analyse(_) => false,
-            BuildEffect::Solve(_) => false,
+            BuildEffect::Solve => false,
             BuildEffect::Save => false,
             BuildEffect::DeleteStills => false,
         }
@@ -164,49 +129,13 @@ fn failed_analysis_is_skipped() {
     assert!(analysed(&mut b, "a", false).is_empty());
     let fx = analysed(&mut b, "b", true);
     assert_eq!(*b.state(), BuildState::Draft);
-    assert!(fx.contains(&BuildEffect::Solve(None)));
+    assert!(fx.contains(&BuildEffect::Solve));
 }
 
 fn run_partial(b: &mut Build) {
     start(b, &["a", "b"]);
     grabbed(b, "a", Frames::Day);
     grabbed(b, "b", Frames::Day);
-}
-
-#[test]
-fn picks_scale_question_when_scale_is_rough() {
-    // A rough camera height is the biggest uncertainty.
-    assert_eq!(
-        pick_question(&rough_inputs()),
-        Some(Question::CameraHeight {
-            cam: cam("a"),
-            guess_m: 3.0
-        })
-    );
-
-    // With good heights, a fair camera distance is asked instead.
-    let mut inputs = rough_inputs();
-    inputs.heights[0].1 = est(3.0, 0.05, Source::Default);
-    assert_eq!(
-        pick_question(&inputs),
-        Some(Question::KnownDistance {
-            a: cam("a"),
-            b: cam("b"),
-            guess_m: 18.0
-        })
-    );
-}
-
-#[test]
-fn no_question_when_all_good() {
-    assert_eq!(pick_question(&good_inputs()), None);
-    assert_eq!(pick_question(&QuestionInputs::default()), None);
-
-    // A value the owner already set is never asked again, however wide its variance.
-    let mut inputs = rough_inputs();
-    inputs.heights[0].1 = est(3.0, 0.4, Source::OwnerSet);
-    inputs.distances.clear();
-    assert_eq!(pick_question(&inputs), None);
 }
 
 #[test]
@@ -276,60 +205,4 @@ fn start_is_ignored_while_a_build_runs() {
     start(&mut b, &["a"]);
     assert!(start(&mut b, &["b"]).is_empty());
     assert_eq!(*b.state(), BuildState::Capturing);
-}
-
-fn heading(value: f32, sigma_deg: f32, source: Source) -> Estimate<f32> {
-    Estimate {
-        value,
-        cov: sigma_deg * sigma_deg,
-        source,
-    }
-}
-
-fn with_headings(headings: Vec<(CameraKey, Estimate<f32>)>) -> QuestionInputs {
-    QuestionInputs {
-        headings,
-        ..rough_inputs()
-    }
-}
-
-#[test]
-fn a_guessed_heading_is_asked_before_heights_and_distances() {
-    let inputs = with_headings(vec![(
-        cam("b"),
-        heading(120.0, 20.0, Source::Auto(Method::Transit)),
-    )]);
-    assert_eq!(
-        pick_question(&inputs),
-        Some(Question::CameraHeading {
-            cam: cam("b"),
-            guess_deg: 120.0
-        })
-    );
-}
-
-#[test]
-fn the_least_certain_heading_is_asked_first() {
-    let inputs = with_headings(vec![
-        (cam("a"), heading(10.0, 15.0, Source::Auto(Method::Transit))),
-        (cam("b"), heading(200.0, 45.0, Source::Default)),
-        (cam("c"), heading(90.0, 45.0, Source::Auto(Method::Transit))),
-    ]);
-    // b and c tie; the first listed wins so the order is stable between builds.
-    assert_eq!(
-        pick_question(&inputs),
-        Some(Question::CameraHeading {
-            cam: cam("b"),
-            guess_deg: 200.0
-        })
-    );
-}
-
-#[test]
-fn an_owner_heading_is_never_asked_again() {
-    let inputs = with_headings(vec![(cam("b"), heading(120.0, 0.0, Source::OwnerSet))]);
-    assert!(matches!(
-        pick_question(&inputs),
-        Some(Question::CameraHeight { .. })
-    ));
 }

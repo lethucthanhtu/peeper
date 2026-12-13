@@ -67,7 +67,7 @@
 1024 src/camdeck-bridge/src/host/stderr.rs
 1481 src/camdeck-bridge/src/host/supervisor.rs
 1851 src/camdeck-bridge/src/proto/methods.rs
-1916 src/camdeck-config/src/areas.rs
+1906 src/camdeck-config/src/areas.rs
 2569 src/camdeck-config/src/model.rs
 1193 src/camdeck-config/src/store.rs
 856 src/camdeck-lan/src/device.rs

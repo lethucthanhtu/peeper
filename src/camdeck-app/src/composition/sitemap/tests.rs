@@ -421,7 +421,6 @@ async fn solve_answers_with_the_map_and_save_writes_it() {
                 CameraAnalysis::unmeasured(cam(0)),
                 CameraAnalysis::unmeasured(cam(1)),
             ],
-            confirmed: None,
             previous: None,
         })
         .await;
@@ -440,7 +439,6 @@ async fn solve_without_cameras_fails_softly() {
         .execute(SitemapEffect::Solve {
             cams: Vec::new(),
             analyses: Vec::new(),
-            confirmed: None,
             previous: None,
         })
         .await;
@@ -457,7 +455,7 @@ async fn a_failed_save_is_reported() {
         },
     );
     let Some(site) =
-        crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 0, false)
+        crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, 0, false)
     else {
         panic!("one camera makes a map");
     };
@@ -473,7 +471,7 @@ async fn saves_that_arrive_out_of_order_keep_the_newest_map() {
     let newer = runner_on(&f, saves);
     let map = |n: u8| {
         let analyses: Vec<_> = (0..n).map(|i| CameraAnalysis::unmeasured(cam(i))).collect();
-        Box::new(crate::sitemap::build_site(&analyses, None, None, 0, false).expect("a map"))
+        Box::new(crate::sitemap::build_site(&analyses, None, 0, false).expect("a map"))
     };
     assert!(newer.execute(SitemapEffect::Save(map(2))).await.is_none());
     assert!(older.execute(SitemapEffect::Save(map(1))).await.is_none());
@@ -489,7 +487,7 @@ async fn saves_in_order_all_reach_the_disk() {
     let first = runner_on(&f, saves.clone());
     let second = runner_on(&f, saves);
     let Some(site) =
-        crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 0, false)
+        crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, 0, false)
     else {
         panic!("one camera makes a map");
     };
@@ -540,7 +538,7 @@ fn site_path(root: &Path) -> PathBuf {
 }
 
 fn sample_site() -> SiteFile {
-    crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, None, 1, false)
+    crate::sitemap::build_site(&[CameraAnalysis::unmeasured(cam(0))], None, 1, false)
         .expect("one camera makes a map")
 }
 

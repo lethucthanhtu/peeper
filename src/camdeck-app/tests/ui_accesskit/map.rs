@@ -148,7 +148,7 @@ fn built(data_dir: &DataDir) -> AppState {
     let Some(SitemapEffect::Solve { analyses, .. }) = last.into_iter().next() else {
         panic!("the solver was not asked");
     };
-    let Some(mut site) = build_site(&analyses, None, None, 1, false) else {
+    let Some(mut site) = build_site(&analyses, None, 1, false) else {
         panic!("the synthetic cameras gave no site");
     };
     for (i, xy) in [[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]

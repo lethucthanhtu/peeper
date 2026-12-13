@@ -105,7 +105,7 @@ fn analysed(b: &mut Build, cam: &CameraKey, ok: bool) -> Vec<BuildEffect> {
 /// the site file. The stills are no longer needed.
 fn draft(b: &mut Build) -> Vec<BuildEffect> {
     b.state = BuildState::Draft;
-    vec![BuildEffect::Solve(None), BuildEffect::DeleteStills]
+    vec![BuildEffect::Solve, BuildEffect::DeleteStills]
 }
 
 /// The draft is placed: save it and the map is ready. Nothing is asked (ADR-0078 §3).

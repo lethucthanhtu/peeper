@@ -5,16 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use camdeck_geo::Estimate;
 use camdeck_geo::grid::MAX_CAMERAS;
 use camdeck_geo::solve::{Placement, solve_fixed};
-use camdeck_sitemap::build::Confirmed;
-use camdeck_sitemap::build::Question;
-use camdeck_sitemap::model::{Origin, OwnerEdit, SiteFile};
+use camdeck_sitemap::model::{Origin, SiteFile};
 use camdeck_sitemap::mount::{self, Cues};
 use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{CameraKey, View, ViewKey};
 
 use super::analysis::CameraAnalysis;
 use super::default_estimate;
-use super::edit::{clean_edit, distance_edit, views_of};
 use super::grid::{draw, regrid};
 use super::heading::{fixed_headings, yaw_source};
 use super::pairs::pair_evidence;
@@ -50,13 +47,11 @@ pub fn without_new_offline(
 /// camera 0 at the origin and every camera the pictures link to it (see `pairs`). A camera with
 /// no chain of evidence goes on a row beside camera 0, drawn Rough. `appearance` is the owner's
 /// setting: when on, the looks in the analyses pair the people of crowded stills. `previous`
-/// carries the owner's edits and the names of blind spots over; `confirmed` (an answer to the
-/// question card) is recorded as an owner edit. The owner's headings, kept or just answered, are
+/// carries the owner's edits and the names of blind spots over. The owner's kept headings are
 /// exact in the solve (see `heading`). Each measured camera's inside/outside guess is stored in
 /// the spatial section, when there is one (see `camdeck_sitemap::mount`).
 pub fn build_site(
     analyses: &[CameraAnalysis],
-    confirmed: Option<&Confirmed>,
     previous: Option<&SiteFile>,
     built_at: u64,
     appearance: bool,
@@ -72,7 +67,7 @@ pub fn build_site(
         camera: sorted.first()?.cam.clone(),
     };
     let keys: Vec<&CameraKey> = sorted.iter().map(|a| &a.cam).collect();
-    let fixed = fixed_headings(&keys, previous, confirmed);
+    let fixed = fixed_headings(&keys, previous);
     let placements = solve_fixed(sorted.len(), &pair_evidence(&sorted, appearance), &fixed);
     let cameras: BTreeMap<ViewKey, CameraPose> = sorted
         .iter()
@@ -93,9 +88,6 @@ pub fn build_site(
         Some(old) => old.rebuilt(fresh),
         None => fresh,
     };
-    if let Some(c) = confirmed {
-        apply_confirmed(&mut site, c);
-    }
     let cues: BTreeMap<CameraKey, Cues> = sorted
         .iter()
         .filter(|a| a.measured())
@@ -115,7 +107,6 @@ pub fn build_site(
 pub fn build_all(
     cams: &[CameraKey],
     analyses: &[CameraAnalysis],
-    confirmed: Option<&Confirmed>,
     previous: Option<&SiteFile>,
     built_at: u64,
     appearance: bool,
@@ -130,7 +121,7 @@ pub fn build_all(
             .iter()
             .map(|c| CameraAnalysis::unmeasured((*c).clone())),
     );
-    let mut site = build_site(&all, confirmed, previous, built_at, appearance)?;
+    let mut site = build_site(&all, previous, built_at, appearance)?;
     // Old places only fit when the frame is the same: the old origin is again camera 0.
     let Some(old) = previous.filter(|old| old.origin == site.origin) else {
         return Some(site);
@@ -181,33 +172,6 @@ fn pose_of(a: &CameraAnalysis, placement: Option<Placement>, index: usize) -> Ca
         tilt_deg: a.tilt_deg,
         hfov_deg: a.hfov_deg,
         distortion: [0.0; 2],
-    }
-}
-
-/// Records the owner's answer as an edit, so it survives every later rebuild.
-fn apply_confirmed(site: &mut SiteFile, c: &Confirmed) {
-    match &c.question {
-        Question::CameraHeight { cam, .. } => {
-            set_camera_edit(site, cam, OwnerEdit::CameraHeight(c.value))
-        }
-        Question::CameraHeading { cam, .. } => {
-            set_camera_edit(site, cam, OwnerEdit::CameraYaw(c.value))
-        }
-        Question::KnownDistance { a, b, .. } => {
-            if let Some((view, edit)) = distance_edit(site, a, b, c.value) {
-                site.set_edit(view, edit);
-            }
-        }
-    }
-}
-
-/// Sets `edit` on every view of `cam`, once it is cleaned.
-fn set_camera_edit(site: &mut SiteFile, cam: &CameraKey, edit: OwnerEdit) {
-    let Some(edit) = clean_edit(edit) else {
-        return;
-    };
-    for view in views_of(site, cam) {
-        site.set_edit(view, edit);
     }
 }
 

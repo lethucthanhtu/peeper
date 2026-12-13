@@ -92,7 +92,7 @@ pub struct ViewState {
 
 /// Tells the view which PTZ cameras "Measure turning range" could measure; call once a frame
 /// before [`prebuild`] or [`show`].
-pub fn offer_sweep(mem: &mut ViewState, state: &AppState, tiles: &dyn crate::ui::TileSource) {
+pub fn track_ptz_cameras(mem: &mut ViewState, state: &AppState, tiles: &dyn crate::ui::TileSource) {
     mem.ptz = measure::ptz_cameras(state, tiles);
 }
 

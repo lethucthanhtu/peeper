@@ -18,7 +18,7 @@ fn seen(n: u8, sky: Option<f32>) -> CameraAnalysis {
 
 /// A previous site with a spatial section and no structure in it, so only the sky decides.
 fn previous(cams: &[CameraKey]) -> SiteFile {
-    let mut site = build_all(cams, &[], None, None, 1, false).expect("site");
+    let mut site = build_all(cams, &[], None, 1, false).expect("site");
     site.spatial = Some(Spatial::default());
     site
 }
@@ -34,7 +34,6 @@ fn a_build_stores_the_guess_of_a_measured_camera() {
     let site = build_all(
         &cams,
         &[seen(0, Some(0.5)), seen(1, Some(0.0))],
-        None,
         Some(&old),
         2,
         false,
@@ -52,7 +51,7 @@ fn a_build_stores_the_guess_of_a_measured_camera() {
 #[test]
 fn a_build_without_a_spatial_section_adds_none() {
     let cams = [key(0)];
-    let site = build_all(&cams, &[seen(0, Some(0.5))], None, None, 1, false).expect("site");
+    let site = build_all(&cams, &[seen(0, Some(0.5))], None, 1, false).expect("site");
     assert_eq!(site.spatial, None);
 }
 
@@ -60,12 +59,11 @@ fn a_build_without_a_spatial_section_adds_none() {
 fn an_unmeasured_camera_keeps_its_guess_and_the_owner_fact_wins() {
     let cams = [key(0), key(1)];
     let both = [seen(0, Some(0.5)), seen(1, Some(0.5))];
-    let mut first = build_all(&cams, &both, None, Some(&previous(&cams)), 2, false).expect("site");
+    let mut first = build_all(&cams, &both, Some(&previous(&cams)), 2, false).expect("site");
     let space = first.spatial.as_mut().expect("spatial");
     space.set_mount_fact(key(0), Mount::Indoor);
     // Night now: camera 1 gave nothing usable.
-    let second =
-        build_all(&cams, &[seen(0, Some(0.5))], None, Some(&first), 3, false).expect("site");
+    let second = build_all(&cams, &[seen(0, Some(0.5))], Some(&first), 3, false).expect("site");
     let s = spatial(&second);
     assert_eq!(s.mount_of(&key(0)), Mount::Indoor, "the owner fact wins");
     assert_eq!(

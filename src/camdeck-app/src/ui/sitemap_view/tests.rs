@@ -101,7 +101,7 @@ fn solved(state: &mut AppState, n: usize) -> SiteFile {
     let Some(SitemapEffect::Solve { analyses, .. }) = last.into_iter().next() else {
         panic!("the solver was not asked");
     };
-    build_site(&analyses, None, None, 1, false).expect("a site")
+    build_site(&analyses, None, 1, false).expect("a site")
 }
 
 /// A state showing a solved map of `n` cameras (build ready, every pose known).

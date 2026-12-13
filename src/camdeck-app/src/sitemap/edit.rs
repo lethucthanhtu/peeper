@@ -59,12 +59,3 @@ pub fn distance_edit(
     let edit = clean_edit(OwnerEdit::CameraPosition(to))?;
     Some((view_b.clone(), edit))
 }
-
-/// Every view of `camera` in the map.
-pub(super) fn views_of(site: &SiteFile, camera: &CameraKey) -> Vec<ViewKey> {
-    site.cameras
-        .keys()
-        .filter(|k| k.camera == *camera)
-        .cloned()
-        .collect()
-}

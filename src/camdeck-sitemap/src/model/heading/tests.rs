@@ -100,16 +100,6 @@ fn a_camera_with_several_views_is_flagged_once_by_its_first_view() {
 }
 
 #[test]
-fn question_inputs_carry_the_guessed_headings() {
-    let site = site_of(vec![
-        (home("a"), est(0.0, 0.0, Source::Default)),
-        (home("c"), est(90.0, 100.0, Source::Auto(Method::Transit))),
-    ]);
-    let inputs = site.question_inputs();
-    assert_eq!(inputs.headings, site.guessed_headings());
-}
-
-#[test]
 fn forgetting_a_heading_drops_it_from_every_view_of_that_camera_only() {
     let fresh = || {
         site_of(vec![
