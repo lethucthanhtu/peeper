@@ -12,6 +12,7 @@ use super::store::StoreError;
 use super::*;
 use crate::sitemap::CameraAnalysis;
 
+mod build3d;
 mod daylight;
 mod stills;
 

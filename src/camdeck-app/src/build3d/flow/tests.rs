@@ -41,17 +41,33 @@ fn a_check_measures_the_pc_and_shows_the_gate_answer() {
     assert_eq!(b.state, Build3dState::Checking);
 
     let refusal = Refusal::TooFewCpus { have: 2, need: 4 };
-    update(&mut b, &mut site, false, Build3dMsg::Checked(Ok(Readiness::Refused(refusal))));
+    update(
+        &mut b,
+        &mut site,
+        false,
+        Build3dMsg::Checked(Ok(Readiness::Refused(refusal))),
+    );
     assert_eq!(b.blocker(true, false), Some(Blocker::Refused(refusal)));
-    update(&mut b, &mut site, false, Build3dMsg::Checked(Err(ProbeError::Memory)));
-    assert_eq!(b.blocker(true, false), Some(Blocker::Unmeasured(ProbeError::Memory)));
+    update(
+        &mut b,
+        &mut site,
+        false,
+        Build3dMsg::Checked(Err(ProbeError::Memory)),
+    );
+    assert_eq!(
+        b.blocker(true, false),
+        Some(Blocker::Unmeasured(ProbeError::Memory))
+    );
     update(
         &mut b,
         &mut site,
         false,
         Build3dMsg::Checked(Ok(Readiness::Deferred(Deferral::OnBattery))),
     );
-    assert_eq!(b.blocker(true, false), Some(Blocker::Deferred(Deferral::OnBattery)));
+    assert_eq!(
+        b.blocker(true, false),
+        Some(Blocker::Deferred(Deferral::OnBattery))
+    );
     assert_eq!(update(&mut b, &mut site, false, Build3dMsg::Start), vec![]);
 }
 
@@ -83,7 +99,12 @@ fn a_build_runs_installs_and_replaces_the_map_in_memory() {
         fraction: 0.25,
         eta_s: Some(90),
     };
-    update(&mut b, &mut site, false, Build3dMsg::Progress(progress.clone()));
+    update(
+        &mut b,
+        &mut site,
+        false,
+        Build3dMsg::Progress(progress.clone()),
+    );
     assert_eq!(b.state, progress.into());
 
     let fx = update(&mut b, &mut site, false, built(3.0));
@@ -96,8 +117,20 @@ fn a_build_runs_installs_and_replaces_the_map_in_memory() {
     );
     assert_eq!(site, Some(map(3.0)));
     assert_eq!(b.state, Build3dState::Installing);
-    update(&mut b, &mut site, false, Build3dMsg::Installed { peak_memory_bytes: Some(7) });
-    assert_eq!(b.state, Build3dState::Done { peak_memory_bytes: Some(7) });
+    update(
+        &mut b,
+        &mut site,
+        false,
+        Build3dMsg::Installed {
+            peak_memory_bytes: Some(7),
+        },
+    );
+    assert_eq!(
+        b.state,
+        Build3dState::Done {
+            peak_memory_bytes: Some(7)
+        }
+    );
     // The gate's yes still holds: the owner may build again.
     assert_eq!(b.blocker(true, false), None);
 }
@@ -108,7 +141,7 @@ fn an_edit_during_the_build_drops_the_result_and_keeps_the_edit() {
     update(&mut b, &mut site, false, Build3dMsg::Start);
     site = Some(map(1.5));
     let fx = update(&mut b, &mut site, false, built(3.0));
-    assert_eq!(fx, vec![Build3dEffect::Release]);
+    assert!(fx.is_empty());
     assert_eq!(site, Some(map(1.5)));
     assert_eq!(
         b.state,
@@ -124,7 +157,7 @@ fn a_map_that_turned_read_only_is_not_replaced() {
     let (mut b, mut site) = ready();
     update(&mut b, &mut site, false, Build3dMsg::Start);
     let fx = update(&mut b, &mut site, true, built(3.0));
-    assert_eq!(fx, vec![Build3dEffect::Release]);
+    assert!(fx.is_empty());
     assert_eq!(site, Some(map(1.0)));
 }
 
@@ -157,7 +190,12 @@ fn a_late_check_or_progress_does_not_hide_the_run_state() {
     let (mut b, mut site) = ready();
     update(&mut b, &mut site, false, Build3dMsg::Start);
     assert_eq!(update(&mut b, &mut site, false, Build3dMsg::Check), vec![]);
-    update(&mut b, &mut site, false, Build3dMsg::Checked(Err(ProbeError::Memory)));
+    update(
+        &mut b,
+        &mut site,
+        false,
+        Build3dMsg::Checked(Err(ProbeError::Memory)),
+    );
     assert_eq!(b.state, Build3dState::Starting);
     let outcome = Outcome {
         peak_memory_bytes: None,

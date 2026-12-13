@@ -49,7 +49,6 @@ pub(crate) fn site_bytes(scale: f32) -> Vec<u8> {
     site(scale).to_bytes().expect("bytes")
 }
 
-
 /// What the fake helper does after it has read the request.
 #[derive(Clone)]
 pub(crate) enum Script {
@@ -154,4 +153,3 @@ impl Launcher for FakeLauncher {
         })
     }
 }
-

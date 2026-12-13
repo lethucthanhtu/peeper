@@ -198,7 +198,10 @@ async fn build(
     *peak = handle.peak_memory_bytes();
     handle.kill();
     // Nothing may touch the work folder until the helper is gone; a stuck exit is not waited out.
-    if tokio::time::timeout(EXIT_WAIT, handle.wait()).await.is_err() {
+    if tokio::time::timeout(EXIT_WAIT, handle.wait())
+        .await
+        .is_err()
+    {
         tracing::warn!("3d build helper did not confirm its exit");
     }
     drain.abort();

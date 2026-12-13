@@ -55,6 +55,15 @@ pub fn work_dir(data_root: &Path) -> PathBuf {
         .fold(data_root.to_path_buf(), |p, s| p.join(s))
 }
 
+/// Deletes the work folder (checkpoints and `result.json`) once its map is installed. Call it
+/// only when no helper runs: the next build starts from scratch. A missing folder is fine.
+pub fn remove_work(data_root: &Path) -> io::Result<()> {
+    match std::fs::remove_dir_all(work_dir(data_root)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 impl SiteInstall for FsSiteInstall {
     fn current(&self) -> io::Result<Option<Vec<u8>>> {
         match std::fs::read(&self.path) {

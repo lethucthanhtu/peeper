@@ -72,8 +72,6 @@ pub enum Build3dEffect {
         /// The most memory the helper used, when the platform counted it.
         peak_memory_bytes: Option<u64>,
     },
-    /// The finished map was dropped: free the data folder for the next build.
-    Release,
 }
 
 /// Why Start cannot be pressed now.
@@ -161,7 +159,10 @@ pub fn update(
             _ => vec![],
         },
         Build3dMsg::Progress(p) => {
-            if matches!(b.state, Build3dState::Starting | Build3dState::Running { .. }) {
+            if matches!(
+                b.state,
+                Build3dState::Starting | Build3dState::Running { .. }
+            ) {
                 b.state = p.into();
             }
             vec![]
@@ -176,7 +177,7 @@ pub fn update(
                     error: Build3dError::Stale,
                     peak_memory_bytes,
                 };
-                return vec![Build3dEffect::Release];
+                return vec![];
             }
             *site = Some((*built).clone());
             b.state = Build3dState::Installing;

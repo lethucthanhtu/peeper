@@ -49,3 +49,19 @@ fn a_staged_install_reads_the_disk_but_never_writes_it() {
     assert_eq!(staged.take(), Some(b"3d".to_vec()));
     assert_eq!(staged.take(), None);
 }
+
+#[test]
+fn removing_the_work_folder_deletes_its_files_and_forgives_a_missing_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    remove_work(dir.path()).expect("nothing to remove");
+    let work = work_dir(dir.path());
+    std::fs::create_dir_all(work.join("checkpoints")).expect("mkdir");
+    std::fs::write(work.join("result.json"), b"{}").expect("write");
+    FsSiteInstall::new(dir.path()).install(b"2d").expect("seed");
+    remove_work(dir.path()).expect("remove");
+    assert!(!work.exists());
+    assert!(
+        site_path(dir.path()).exists(),
+        "the site file is not the work folder"
+    );
+}
