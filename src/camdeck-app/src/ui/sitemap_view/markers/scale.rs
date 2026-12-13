@@ -31,7 +31,8 @@ pub struct Bar {
     pub px: f32,
     /// The scale is only Fair: the text starts with "~".
     pub approx: bool,
-    /// The scale error at one sigma, percent (ADR-0078: Good 10, Fair 20).
+    /// The scale error at one sigma, percent: Good 10, Fair 30 (the top of the Fair range, so
+    /// the bar never claims less than it may be off).
     pub percent: u32,
 }
 
@@ -41,7 +42,7 @@ impl Bar {
     pub fn new(px_per_m: f32, level: ConfidenceLabel) -> Option<Self> {
         let (approx, percent) = match level {
             ConfidenceLabel::Rough => return None,
-            ConfidenceLabel::Fair => (true, 20),
+            ConfidenceLabel::Fair => (true, 30),
             ConfidenceLabel::Good => (false, 10),
         };
         let metres = NICE_M
@@ -135,7 +136,8 @@ mod tests {
         };
         assert_eq!(bar.metres, 20.0);
         assert_eq!(bar.text(), "~20 m");
-        assert_eq!(bar.percent, 20);
+        // Fair runs up to a 30% sigma: the bar never claims less.
+        assert_eq!(bar.percent, 30);
     }
 
     #[test]

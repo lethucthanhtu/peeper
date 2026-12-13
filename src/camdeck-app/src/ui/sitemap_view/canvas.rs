@@ -77,11 +77,11 @@ impl Frame {
         metres * self.px_per_m
     }
 
-    /// The same view `zoom` times closer, its centre moved by `pan` metres.
-    pub fn zoomed(self, zoom: f32, pan: [f32; 2]) -> Self {
+    /// The same screen centre showing site point `centre_m` (metres) at `px_per_m` pixels a metre.
+    pub fn at(self, centre_m: [f32; 2], px_per_m: f32) -> Self {
         Frame {
-            centre_m: [self.centre_m[0] + pan[0], self.centre_m[1] + pan[1]],
-            px_per_m: self.px_per_m * zoom,
+            centre_m,
+            px_per_m,
             ..self
         }
     }

@@ -44,7 +44,7 @@ words!(
     "Khung bản đồ. Phím cộng và trừ để phóng to, thu nhỏ, phím 0 để vừa khung, phím mũi tên để di chuyển"
 );
 
-/// "Scale bar: ~5 m, ±20% (1 sigma)", the tooltip and the screen-reader name of the bar.
+/// "Scale bar: ~5 m, ±30% (1 sigma)", the tooltip and the screen-reader name of the bar.
 /// `length` is the bar's text ("~5 m"), `percent` the scale error at one sigma.
 pub fn bar(length: &str, percent: u32) -> String {
     bar_in(current(), length, percent)
@@ -81,8 +81,8 @@ mod tests {
     #[test]
     fn the_bar_says_its_length_and_error() {
         assert_eq!(
-            bar_in(Lang::En, "~5 m", 20),
-            "Scale bar: ~5 m, ±20% (1 sigma)"
+            bar_in(Lang::En, "~5 m", 30),
+            "Scale bar: ~5 m, ±30% (1 sigma)"
         );
         assert_eq!(
             bar_in(Lang::Vi, "5 m", 10),

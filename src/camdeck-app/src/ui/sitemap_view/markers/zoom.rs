@@ -1,9 +1,11 @@
 //! Zoom and pan of the flat map (audit D-map-03). The view starts fitted to the whole map; the
 //! wheel, a pinch, a drag on the background, the `+`, `-` and Fit buttons and, with the map
 //! surface focused, the `+`, `-`, `0` and arrow keys move it. The view lives in egui's temp
-//! memory, so it is not saved.
+//! memory, so it is not saved, and starts fitted again on a rebuilt or another map.
 
 use eframe::egui::{self, Align, Key, Layout, Pos2, Rect, Role, Sense, UiBuilder, Vec2};
+
+use camdeck_sitemap::model::SiteFile;
 
 use super::set_a11y;
 use crate::i18n::map::scale as say;
@@ -22,68 +24,76 @@ const WHEEL_PER_PX: f32 = 0.002;
 /// The side of the zoom buttons, pixels.
 const BUTTON_PX: f32 = 24.0;
 
-/// How far the view is from the fitted one: zoomed `zoom` times, its centre moved `pan` metres.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct View {
-    zoom: f32,
-    pan: [f32; 2],
-}
-
-impl Default for View {
-    fn default() -> Self {
-        View {
-            zoom: 1.0,
-            pan: [0.0; 2],
-        }
-    }
+/// What the canvas shows: the whole map, or a fixed place and scale the owner zoomed or panned
+/// to. A fixed view stays put when a camera moves and the fitted box changes with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum View {
+    /// Fitted to the whole map.
+    #[default]
+    Fit,
+    /// Site point `centre_m` (metres) at the centre of the canvas, `px_per_m` pixels a metre.
+    At { centre_m: [f32; 2], px_per_m: f32 },
 }
 
 impl View {
     fn apply(self, fit: Frame) -> Frame {
-        fit.zoomed(self.zoom, self.pan)
+        match self {
+            View::Fit => fit,
+            View::At { centre_m, px_per_m } => fit.at(centre_m, px_per_m),
+        }
     }
 
     /// Zoomed by `factor`, the site point under screen point `at` kept in place.
     fn zoom_at(self, fit: Frame, factor: f32, at: Pos2) -> Self {
-        let site = self.apply(fit).to_site(at);
-        let zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
-        let centre = fit.zoomed(zoom, self.pan).pinned(site, at).centre_m();
-        let base = fit.centre_m();
-        View {
-            zoom,
-            pan: [centre[0] - base[0], centre[1] - base[1]],
-        }
+        let now = self.apply(fit);
+        let site = now.to_site(at);
+        let base = fit.px(1.0);
+        let px_per_m = (now.px(1.0) * factor).clamp(base * MIN_ZOOM, base * MAX_ZOOM);
+        let centre_m = now.at(now.centre_m(), px_per_m).pinned(site, at).centre_m();
+        View::At { centre_m, px_per_m }
     }
 
     /// Moved with the map dragged `delta` pixels.
     fn dragged(self, fit: Frame, delta: Vec2) -> Self {
-        let px_per_m = fit.zoomed(self.zoom, self.pan).px(1.0);
-        View {
-            pan: [
-                self.pan[0] - delta.x / px_per_m,
-                self.pan[1] + delta.y / px_per_m,
-            ],
-            ..self
+        if delta == Vec2::ZERO {
+            return self;
+        }
+        let now = self.apply(fit);
+        let px_per_m = now.px(1.0);
+        let c = now.centre_m();
+        View::At {
+            centre_m: [c[0] - delta.x / px_per_m, c[1] + delta.y / px_per_m],
+            px_per_m,
         }
     }
+}
+
+/// Which map a stored view belongs to: a rebuilt or another map starts fitted again, while the
+/// owner moving a camera keeps the view.
+pub fn site_key(site: &SiteFile) -> egui::Id {
+    egui::Id::NULL.with((&site.origin.camera.0, site.built_at))
 }
 
 fn view_id(ui: &egui::Ui) -> egui::Id {
     ui.scope_id().with("sitemap.view")
 }
 
-fn load(ui: &egui::Ui) -> View {
-    ui.data(|d| d.get_temp(view_id(ui))).unwrap_or_default()
+fn load(ui: &egui::Ui, site: egui::Id) -> View {
+    let stored: Option<(egui::Id, View)> = ui.data(|d| d.get_temp(view_id(ui)));
+    stored
+        .filter(|(key, _)| *key == site)
+        .map(|(_, view)| view)
+        .unwrap_or_default()
 }
 
-fn store(ui: &egui::Ui, view: View) {
-    ui.data_mut(|d| d.insert_temp(view_id(ui), view));
+fn store(ui: &egui::Ui, site: egui::Id, view: View) {
+    ui.data_mut(|d| d.insert_temp(view_id(ui), (site, view)));
 }
 
 /// The frame the map is drawn in: `fit` zoomed and panned by the owner. Makes the background of
 /// `rect` a focusable surface that takes the wheel, pinch, drag and keys.
-pub fn frame(ui: &mut egui::Ui, rect: Rect, fit: Frame) -> Frame {
-    let mut view = load(ui);
+pub fn frame(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) -> Frame {
+    let mut view = load(ui, site);
     let resp = ui.interact(rect, view_id(ui), Sense::click_and_drag());
     set_a11y(ui, &resp, Role::Pane, say::surface(), None);
     if resp.clicked() {
@@ -111,8 +121,22 @@ pub fn frame(ui: &mut egui::Ui, rect: Rect, fit: Frame) -> Frame {
         view = keys(ui, &resp, fit, rect, view);
     }
     theme::paint_focus_ring(ui, &resp, theme::radius::MD);
-    store(ui, view);
+    store(ui, site, view);
     view.apply(fit)
+}
+
+/// Centres the view on site point `point` (metres), at the scale of `frame`, when it is drawn
+/// outside `rect`: a camera reached with Tab is never focused off screen.
+pub fn reveal(ui: &egui::Ui, rect: Rect, frame: &Frame, site: egui::Id, point: [f32; 2]) {
+    if rect.contains(frame.to_screen(point)) {
+        return;
+    }
+    let view = View::At {
+        centre_m: point,
+        px_per_m: frame.px(1.0),
+    };
+    store(ui, site, view);
+    ui.ctx().request_repaint();
 }
 
 /// `+` and `-` zoom about the centre, `0` fits, the arrows pan a tenth of the canvas.
@@ -149,7 +173,7 @@ fn keys(ui: &egui::Ui, resp: &egui::Response, fit: Frame, rect: Rect, view: View
 }
 
 /// The Zoom in, Zoom out and Fit buttons at the bottom right of `rect`.
-pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame) {
+pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) {
     let pad = theme::space::SM;
     let size = Vec2::splat(BUTTON_PX);
     // Laid out left to right in visual order (−, +, Fit) so Tab and a screen
@@ -164,7 +188,7 @@ pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame) {
         Pos2::new(rect.right() - pad - width, rect.bottom() - pad - BUTTON_PX),
         Pos2::new(rect.right() - pad, rect.bottom() - pad),
     );
-    let mut view = load(ui);
+    let mut view = load(ui, site);
     let before = view;
     let layout = Layout::left_to_right(Align::Center);
     ui.scope_builder(UiBuilder::new().max_rect(strip).layout(layout), |ui| {
@@ -179,7 +203,7 @@ pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame) {
         }
     });
     if view != before {
-        store(ui, view);
+        store(ui, site, view);
         ui.ctx().request_repaint();
     }
 }
@@ -202,6 +226,11 @@ mod tests {
         Frame::fit(rect, [-10.0, -10.0], [10.0, 10.0])
     }
 
+    /// How many times closer than the fitted view `view` is.
+    fn zoom(view: View) -> f32 {
+        view.apply(fit()).px(1.0) / fit().px(1.0)
+    }
+
     #[test]
     fn zooming_keeps_the_point_under_the_pointer() {
         let at = pos2(300.0, 80.0);
@@ -209,7 +238,7 @@ mod tests {
         let view = View::default().zoom_at(fit(), 2.0, at);
         let moved = view.apply(fit()).to_screen(site);
         assert!((moved - at).length() < 1e-3, "{moved:?} vs {at:?}");
-        assert_eq!(view.zoom, 2.0);
+        assert!((zoom(view) - 2.0).abs() < 1e-5);
     }
 
     #[test]
@@ -218,11 +247,11 @@ mod tests {
         for _ in 0..40 {
             view = view.zoom_at(fit(), STEP, pos2(200.0, 150.0));
         }
-        assert_eq!(view.zoom, MAX_ZOOM);
+        assert!((zoom(view) - MAX_ZOOM).abs() < 1e-3);
         for _ in 0..80 {
             view = view.zoom_at(fit(), 1.0 / STEP, pos2(200.0, 150.0));
         }
-        assert_eq!(view.zoom, MIN_ZOOM);
+        assert!((zoom(view) - MIN_ZOOM).abs() < 1e-5);
     }
 
     #[test]
@@ -232,5 +261,23 @@ mod tests {
         let view = View::default().dragged(fit(), vec2(30.0, -20.0));
         let after = view.apply(fit()).to_screen(site);
         assert!((after - before - vec2(30.0, -20.0)).length() < 1e-3);
+    }
+
+    #[test]
+    fn a_fixed_view_ignores_a_new_fit() {
+        let view = View::default().zoom_at(fit(), 2.0, pos2(100.0, 100.0));
+        let other = Frame::fit(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0)),
+            [-50.0, -50.0],
+            [50.0, 50.0],
+        );
+        let (a, b) = (view.apply(fit()), view.apply(other));
+        assert_eq!(a.centre_m(), b.centre_m());
+        assert_eq!(a.px(1.0), b.px(1.0));
+    }
+
+    #[test]
+    fn an_idle_frame_keeps_the_view_fitted() {
+        assert_eq!(View::Fit.dragged(fit(), Vec2::ZERO), View::Fit);
     }
 }

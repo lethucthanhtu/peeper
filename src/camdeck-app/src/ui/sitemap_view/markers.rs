@@ -76,7 +76,9 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
     let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
     let (min, max) = canvas::bounds(cx.site, |v, p| mark::cone(cx, v, p));
     let fit = Frame::fit(rect, min, max);
-    let frame = zoom::frame(ui, rect, fit);
+    let site = zoom::site_key(cx.site);
+    let frame = zoom::frame(ui, rect, fit, site);
+    let mut focused = None;
     let label = group_label(cx);
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -103,14 +105,18 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
                 ui.ctx().request_repaint();
             }
             blind_spots(ui, cx, &frame, mem);
-            msgs.extend(cameras(ui, cx, &frame, mem));
+            msgs.extend(cameras(ui, cx, &frame, mem, &mut focused));
             if let Some((cam, guess)) = facing::open(cx.state) {
                 turn::arrow(ui, cx, &frame, Draft::sync(&mut mem.heading, cam, guess));
             }
         },
     );
+    // Stored on the outer ui: the view's id is not the same inside the scope.
+    if let Some(point) = focused {
+        zoom::reveal(ui, rect, &frame, site, point);
+    }
     scale::paint(ui, rect, &frame, &cx.site.scale);
-    zoom::controls(ui, rect, fit);
+    zoom::controls(ui, rect, fit, site);
     msgs
 }
 
@@ -182,7 +188,14 @@ fn cell_box(frame: &Frame, x: i32, y: i32) -> Rect {
 }
 
 /// One dot per camera view: focusable, selectable, draggable and movable with the arrow keys.
-fn cameras(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) -> Vec<Msg> {
+/// `focused` gets the place (metres) of a camera that took the keyboard focus this frame.
+fn cameras(
+    ui: &mut egui::Ui,
+    cx: &Ctx,
+    frame: &Frame,
+    mem: &mut ViewState,
+    focused: &mut Option<[f32; 2]>,
+) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let p = theme::palette();
     let editable = !cx.state.sitemap.read_only;
@@ -209,6 +222,9 @@ fn cameras(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) -> V
         let resp = resp.on_hover_text(label);
         if resp.clicked() || resp.drag_started() || resp.gained_focus() {
             mem.selected = Some(view.clone());
+        }
+        if resp.gained_focus() {
+            *focused = Some(at);
         }
         if editable {
             msgs.extend(drag(ui, &resp, frame, view, mem));

@@ -26,8 +26,11 @@ rate, the verdict and the baseline. The rows follow the section 5a pass rule:
 - a pooled minimum: 100 cameras for an error, 200 decided cases for a rate; to reach it, add
   held-out seeds, never loosen a tolerance;
 - a one-sided 95% percentile bootstrap bound (2000 resamples, fixed seed, so the bound never
-  changes between runs): the upper bound for an error, the lower bound for a rate;
-- the abstention cap, checked on the upper bound of the abstention share.
+  changes between runs): the upper bound for an error, the lower bound for a rate. The bootstrap
+  resamples clusters, one per (seed, camera), not single values: the replicates of one camera
+  share their truth, so resampling them one by one would make the bound too tight;
+- the abstention cap, checked on the upper bound of the abstention share, bootstrapped over the
+  same clusters.
 
 Each gate has an owning slice and an enforced flag:
 
@@ -51,9 +54,9 @@ synthetic yards, I on the seeded image fixture.
 | G | Inside/outside clean, right among decided (footprint cue) | >= 95%, undecided <= 20% | 1570 | 99.0% | 98.5% | 10.8% | yes | S6 |
 | G | Inside/outside clean, ECE | <= 0.05 | 1570 | 0.011 | 0.011 | - | yes | S6 |
 | G | Inside/outside clean, worst band shortfall | <= 0.10 | 1570 | 0.011 | 0.011 | - | yes | S6 |
-| G | Inside/outside hard, right among decided | >= 90%, undecided <= 40% | 6701 | 71.0% | 70.1% | 4.8% | no | S6 |
-| G | Inside/outside hard, ECE | <= 0.05 | 6701 | - | 0.285 | - | no | S6 |
-| G | Inside/outside hard, worst band shortfall | <= 0.10 | 6701 | - | 0.335 | - | no | S6 |
+| G | Inside/outside hard, right among decided | >= 90%, undecided <= 40% | 6701 | 71.0% | 67.3% | 4.8% | no | S6 |
+| G | Inside/outside hard, ECE | <= 0.05 | 6701 | - | 0.312 | - | no | S6 |
+| G | Inside/outside hard, worst band shortfall | <= 0.10 | 6701 | - | 0.348 | - | no | S6 |
 | G | Inside/outside on a wall, not called inside (5e own row; no ADR target, the hard set's 90% used) | >= 90% | 1760 | 89.4% | 88.2% | - | no | S6 |
 | I | Inside/outside with sky, not worse than footprint only (paired score) | >= 0, undecided <= 20% | 200 | -0.005 | -0.015 | 27.0% | no | S5 |
 | I | Sky alone never decides (share undecided) | 100% | 200 | 87.5% | 83.5% | - | no | S5 |
@@ -67,9 +70,10 @@ The inside/outside rows judge the footprint-containment cue of the fixture below
 decided at T2 = 0.80). Next to them the table prints the product's mount guess
 (`camdeck_sitemap::mount::guess`) re-measured on the same cases: 99.9% right at 88% decided on
 the clean set, 85.2% right at 30% decided on the hard set, 96.7% not called inside on a wall (earlier: 97.8% / 82.3% at 58% / 37%).
-The placement rows use the oracle handoffs of `--synthetic` (earlier oracle row: 7.57 m mean XY,
-29.4 deg mean heading, 36.7% blind-spot top-1). On the window-sky cases the two variants are right
-on 100% and 98% of the cases they decide (earlier: 53%); the gate misses on the abstention cap.
+The placement rows use the oracle handoffs of `--synthetic`; their baselines are computed from
+the same run, the mean of the per-seed means of the oracle row: 5.88 m XY, 24.8 deg heading,
+36.5% blind-spot top-1. On the window-sky cases the two variants are right on 100% and 98% of the
+cases they decide; the gate misses on the abstention cap.
 Findings for S5: the sky cue alone decides 12.5% of the cases, and with sky 27% of the cases stay
 undecided, over the 20% cap. Finding for S6: on the hard set the footprint cue is right on 71.0%
 of the cases it decides.
@@ -123,6 +127,9 @@ so they run in the same job rather than only nightly.
 1. Write the runner in `src/camdeck-app/src/bin/map_eval/gates/` (one module per estimator). It
    returns `(Gate, Measure)` pairs: `Gate::new(class, name, stat, goal, slice)` plus `min_n`,
    `abstain_cap` and `baseline`, and a `Measure::Sample` of pooled values on `seeds::HELD_OUT`.
+   Fill the sample with `Sample::add(cluster, value, abstained)` (or `Sample::abstain(cluster)`
+   for a case with no value), the cluster from `cluster_id(seed, index)` with `index` the camera
+   or item of that yard, so the bootstrap resamples a camera's cases together.
 2. Remove its `NOT BUILT` row from `gates/pending.rs` and call the runner from `gates::run`.
 3. Run the command above. Set `enforced: true` once it passes; update the tables here.
 

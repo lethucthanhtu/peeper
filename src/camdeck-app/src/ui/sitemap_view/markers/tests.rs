@@ -1,7 +1,9 @@
 //! The canvas as a whole: zoom and pan from the keyboard and the buttons, the scale bar and its
 //! confidence, and the fitted view holding every camera's cone. Synthetic fixture only.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Key};
@@ -15,11 +17,16 @@ use crate::i18n;
 use crate::sitemap::reach_m;
 use crate::state::AppState;
 use crate::story::site::Site;
-use crate::ui::sitemap_view::tests::iso::spatial_map;
+use crate::ui::sitemap_view::tests::iso::{YARD_AT, spatial_map};
 use crate::ui::sitemap_view::{ViewState, show};
 use crate::ui::theme;
 
 fn rig(state: AppState) -> Harness<'static> {
+    rig_shared(Rc::new(RefCell::new(state)))
+}
+
+/// A rig whose state the test can still change between frames.
+fn rig_shared(state: Rc<RefCell<AppState>>) -> Harness<'static> {
     let mut mem = ViewState::default();
     let site = Site {
         stories: Vec::new(),
@@ -34,7 +41,7 @@ fn rig(state: AppState) -> Harness<'static> {
             theme::install(ctx);
         })
         .build_ui(move |ui| {
-            show(ui, &state, &mut mem, &site);
+            show(ui, &state.borrow(), &mut mem, &site);
         });
     harness.run();
     harness
@@ -160,4 +167,62 @@ fn the_fitted_bounds_hold_every_cone() {
         }
     }
     assert!(seen > 0, "the fixture has cones");
+}
+
+/// The on-screen box of the map surface.
+fn surface(h: &Harness<'_>) -> egui::Rect {
+    h.get_by_label_contains("Map view.").rect()
+}
+
+#[test]
+fn focusing_a_camera_off_screen_brings_it_into_view() {
+    let mut h = rig(spatial_map());
+    h.get_by_label_contains("Map view.").focus();
+    h.run();
+    for _ in 0..8 {
+        press(&mut h, Key::Plus);
+    }
+    for _ in 0..12 {
+        press(&mut h, Key::ArrowRight);
+    }
+    let canvas = surface(&h);
+    assert!(
+        !canvas.contains(camera_at(&h, "Gate")),
+        "Gate still on screen"
+    );
+    h.query_all_by_label_contains("Gate")
+        .find(|n| n.accesskit_node().role() == Role::Button)
+        .unwrap_or_else(|| panic!("a camera button for Gate"))
+        .focus();
+    h.run();
+    h.run();
+    let gate = camera_at(&h, "Gate");
+    assert!(canvas.contains(gate), "{gate:?} outside {canvas:?}");
+}
+
+#[test]
+fn moving_a_camera_keeps_the_view_and_a_new_site_fits_again() {
+    let state = Rc::new(RefCell::new(spatial_map()));
+    let mut h = rig_shared(Rc::clone(&state));
+    h.get_by_label_contains("Map view.").focus();
+    h.run();
+    press(&mut h, Key::Plus);
+    press(&mut h, Key::Plus);
+    let gate = camera_at(&h, "Gate");
+    let far = [60.0, 60.0];
+    if let Some(site) = state.borrow_mut().sitemap.site.as_mut() {
+        for pose in site.cameras.values_mut().filter(|p| p.xy.value == YARD_AT) {
+            pose.xy.value = far;
+        }
+    }
+    h.run();
+    let moved = camera_at(&h, "Gate");
+    assert!((moved - gate).length() < 0.5, "{moved:?} vs {gate:?}");
+    // A rebuilt map is a new site: the view fits it again.
+    if let Some(site) = state.borrow_mut().sitemap.site.as_mut() {
+        site.built_at += 1;
+    }
+    h.run();
+    let fresh = rig(state.borrow().clone());
+    assert!((spread(&h) - spread(&fresh)).abs() < 0.5);
 }
