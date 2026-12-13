@@ -43,18 +43,24 @@ pub(super) struct Build3dEnv {
 }
 
 impl Build3dEnv {
-    /// The real one: the helper beside the app, this PC's probe, the process-wide guard.
+    /// The real one: this PC's probe and the process-wide guard. The helper is not looked for
+    /// yet; only a start needs it, see [`Build3dEnv::with_helper`].
     pub(super) fn production(root: PathBuf) -> Self {
-        let launcher = HelperLauncher::next_to_app(root.clone())
-            .ok()
-            .map(|l| Arc::new(l) as Arc<dyn Launcher>);
         Self {
             root,
             probe: Arc::new(SystemProbe),
-            launcher,
+            launcher: None,
             flights: Flights::shared(),
             limit: TIMEOUT,
         }
+    }
+
+    /// This env with the helper that sits beside the app, or none when it is not there.
+    pub(super) fn with_helper(mut self) -> Self {
+        self.launcher = HelperLauncher::next_to_app(self.root.clone())
+            .ok()
+            .map(|l| Arc::new(l) as Arc<dyn Launcher>);
+        self
     }
 
     /// Starts one effect. A claim on the data folder is made now; the rest runs in the future.
@@ -165,7 +171,10 @@ fn ended(peak_memory_bytes: Option<u64>, error: Build3dError) -> Build3dMsg {
 
 /// Entry from the composition root: runs one 3D effect in the background.
 pub(super) fn run(rt: &Runtime, runner: Runner, effect: Build3dEffect, n: Notifier) {
-    let env = Build3dEnv::production(rt.data_dir().root().to_path_buf());
+    let mut env = Build3dEnv::production(rt.data_dir().root().to_path_buf());
+    if matches!(effect, Build3dEffect::Start(_)) {
+        env = env.with_helper();
+    }
     let send: Send3d = Arc::new(move |m| n.send(Msg::Sitemap(SitemapMsg::Build3d(m))));
     rt.handle.spawn(env.begin(runner, effect, send));
 }

@@ -58,7 +58,7 @@ fn idle(ui: &mut egui::Ui, cx: &Ctx, msgs: &mut Vec<Msg>) {
         Build3dState::Failed { error, .. } => failure(ui, error),
         _ => {}
     }
-    let blocker = b.blocker(true, cx.state.sitemap.read_only);
+    let blocker = b.blocker(cx.state.sitemap.site.is_some(), cx.state.sitemap.read_only);
     let reason = blocker.map(say::blocker);
     match &reason {
         Some(text) => note(ui, text),
