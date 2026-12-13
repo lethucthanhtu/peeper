@@ -119,7 +119,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SyncDeviceNoticeSeen => {
             state.sync.device_notice_seen();
-            Vec::new()
+            save_devices(&state.sync)
         }
         Msg::SyncDevicesSeen(account, ids) => {
             state.sync.devices_seen_before(&account, ids);
@@ -127,7 +127,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::SyncKeyView(result) => {
             state.sync.key_view_ready(result);
-            Vec::new()
+            save_devices(&state.sync)
         }
         Msg::SyncRefreshDevices => refresh_key_view(&state.sync),
         Msg::SyncSignOut { forget_data } => {
@@ -165,6 +165,14 @@ fn sync_next(sync: &SyncFlow, account: Option<Account>) -> Vec<Effect> {
 fn read_mode_if_due(sync: &mut SyncFlow) -> Option<Effect> {
     let account = sync.mode_read_due()?;
     Some(Effect::SyncMode(account, sync.mode.epoch))
+}
+
+/// Saves the device list the user has seen, once no notice is waiting (see `devices_to_save`).
+fn save_devices(sync: &SyncFlow) -> Vec<Effect> {
+    let save = sync.devices_to_save();
+    save.map(|(a, ids)| Effect::SyncDevicesSave(a, ids))
+        .into_iter()
+        .collect()
 }
 
 /// Fetches the device list again when the keys are usable here.

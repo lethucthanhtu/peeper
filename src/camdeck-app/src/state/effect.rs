@@ -32,6 +32,9 @@ pub enum Effect {
     SyncPushRecords,
     /// Fetches the device list; answers with [`Msg::SyncKeyView`].
     SyncKeyView(Account),
+    /// Saves the device ids the user has seen, so a device added while this PC is closed shows
+    /// on the next start. Local only; nothing answers.
+    SyncDevicesSave(Account, Vec<String>),
     /// Reads the account's recovery mode; answers with [`Msg::SyncModeReady`] carrying the same
     /// epoch. Costs server reads, so the reducer sends it once per sign-in and after a change.
     SyncMode(Account, u64),

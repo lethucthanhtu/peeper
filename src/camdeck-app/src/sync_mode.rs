@@ -29,7 +29,7 @@ use crate::sync_flow::Account;
 pub const STRICT_CONFIRMED_NAME: &str = "sync/strict-confirmed";
 
 /// Who an account is, for the local flags that belong to one account: a hash of the email,
-/// trimmed and lower-cased. Not secret, and not reversible by reading the store.
+/// trimmed and lower-cased. A tag, not a secret: a hash of an email can be guessed with a dictionary.
 pub fn account_tag(account: &Account) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"camdeck-account-v1:");

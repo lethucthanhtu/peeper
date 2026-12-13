@@ -189,6 +189,15 @@ impl DirectoryKeys {
         *lock(&self.last_escrow) = status;
     }
 
+    /// [`Self::record`] for the end of a change that began in `session`: dropped when this PC
+    /// forgot the account meanwhile, so one account's "Stored" never reaches the next sign-in.
+    fn record_in(&self, session: u64, status: EscrowStatus) {
+        let now = lock(&self.session);
+        if *now == session {
+            self.record(status);
+        }
+    }
+
     /// Switch the account to `mode` by making a new recovery code, see [`ModeChange`].
     ///
     /// Strict deletes the escrow row first, so a failed delete changes nothing, then rotates; the
@@ -235,7 +244,7 @@ impl DirectoryKeys {
                 (code, status)
             }
         };
-        self.record(status);
+        self.record_in(session, status);
         if mode == EscrowMode::Strict {
             self.confirm_strict(session, account);
         }
@@ -258,6 +267,7 @@ impl DirectoryKeys {
         rotation: Rotation,
         rotate: impl FnOnce() -> Result<RecoveryCode, KeyError>,
     ) -> Result<KeyDone, SyncError> {
+        let session = self.current_session();
         self.record(EscrowStatus::NotUsed);
         let prep = match &self.escrow {
             Some(escrow) => escrow.prepare_rotation(&*self.dir, rotation),
@@ -265,7 +275,7 @@ impl DirectoryKeys {
         };
         let code = rotate().map_err(key_error)?;
         if let Some(escrow) = &self.escrow {
-            self.record(escrow.finish_rotation(prep, &code));
+            self.record_in(session, escrow.finish_rotation(prep, &code));
         }
         Ok(KeyDone::NewRecovery(recovery_text(&code)))
     }
@@ -389,11 +399,14 @@ impl SyncKeys for DirectoryKeys {
                     // No escrow in this build: the account is Strict, made by this device.
                     self.confirm_strict(session, account);
                 }
-                self.record(match &self.escrow {
-                    Some(escrow) if escrow.publish(&*self.dir, &code) => EscrowStatus::Stored,
-                    Some(_) => EscrowStatus::NotStored,
-                    None => EscrowStatus::NotUsed,
-                });
+                self.record_in(
+                    session,
+                    match &self.escrow {
+                        Some(escrow) if escrow.publish(&*self.dir, &code) => EscrowStatus::Stored,
+                        Some(_) => EscrowStatus::NotStored,
+                        None => EscrowStatus::NotUsed,
+                    },
+                );
                 Ok(KeyOutcome::NewRecovery(recovery_text(&code)))
             }
             KeyState::AwaitingApproval { code, confirmed } => {
@@ -420,7 +433,7 @@ impl SyncKeys for DirectoryKeys {
         }
     }
 
-    fn view(&self, account: &Account) -> Result<KeyView, SyncError> {
+    fn view(&self, _: &Account) -> Result<KeyView, SyncError> {
         let (svc, me) = self.service()?;
         let pending = svc
             .pending()
@@ -444,12 +457,15 @@ impl SyncKeys for DirectoryKeys {
             })
             .collect();
         devices.sort_by(|a, b| b.this_device.cmp(&a.this_device).then(a.name.cmp(&b.name)));
-        devices::save(&*self.store, account, devices.iter().map(|d| d.id.as_str()));
         Ok(KeyView { devices, pending })
     }
 
     fn devices_seen(&self, account: &Account) -> Option<Vec<String>> {
         devices::load(&*self.store, account)
+    }
+
+    fn save_devices_seen(&self, account: &Account, ids: &[String]) {
+        devices::save(&*self.store, account, ids);
     }
 
     fn act(&self, account: &Account, action: &KeyAction) -> Result<KeyDone, SyncError> {

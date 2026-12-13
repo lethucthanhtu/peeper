@@ -73,7 +73,8 @@ fn forget_all_local_deletes_every_sync_entry_without_touching_the_network() {
         dk.prepare(&account()),
         Ok(KeyOutcome::NewRecovery(_))
     ));
-    dk.view(&account()).unwrap();
+    let listed = dk.view(&account()).unwrap();
+    dk.save_devices_seen(&account(), &ids_of(&listed));
     let names = [
         DEVICE_ID_NAME,
         keys::KEYRING_NAME,
@@ -407,7 +408,13 @@ fn a_device_added_while_this_pc_was_closed_is_named_on_the_next_list() {
         None,
         "the first list ever has nothing to compare to"
     );
-    a.view(&account()).unwrap();
+    let first_view = a.view(&account()).unwrap();
+    assert_eq!(
+        a.devices_seen(&account()),
+        None,
+        "fetching a list does not mark it as seen"
+    );
+    a.save_devices_seen(&account(), &ids_of(&first_view));
     let saved = a.devices_seen(&account()).expect("the list was saved");
     assert_eq!(saved.len(), 1);
 
@@ -425,14 +432,34 @@ fn a_device_added_while_this_pc_was_closed_is_named_on_the_next_list() {
     let notice = crate::sync_flow::DeviceNotice::added_since(&saved, &view).unwrap();
     assert_eq!(notice.added, vec!["laptop".to_owned()]);
     assert!(notice.removed.is_empty());
-    assert_eq!(a.devices_seen(&account()).unwrap().len(), 2);
+    assert_eq!(
+        a.devices_seen(&account()),
+        Some(saved),
+        "the new list stays unsaved until the user has seen it"
+    );
+}
+
+fn ids_of(view: &crate::sync_flow::KeyView) -> Vec<String> {
+    view.devices.iter().map(|d| d.id.clone()).collect()
+}
+
+#[test]
+fn a_list_over_the_cap_saves_nothing_so_no_id_is_reported_as_added_every_session() {
+    let dir = Arc::new(MemoryDirectory::new());
+    let (a, _) = first(&dir);
+    a.save_devices_seen(&account(), &["x".to_owned()]);
+    assert!(a.devices_seen(&account()).is_some());
+    let many: Vec<String> = (0..31).map(|i| format!("id{i}")).collect();
+    a.save_devices_seen(&account(), &many);
+    assert_eq!(a.devices_seen(&account()), None);
 }
 
 #[test]
 fn the_saved_device_list_belongs_to_one_account() {
     let dir = Arc::new(MemoryDirectory::new());
     let (a, _) = first(&dir);
-    a.view(&account()).unwrap();
+    let v = a.view(&account()).unwrap();
+    a.save_devices_seen(&account(), &ids_of(&v));
     let other = Account {
         email: "other@b.c".into(),
     };

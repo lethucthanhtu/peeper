@@ -29,15 +29,20 @@ pub fn load(store: &dyn LocalKeyStore, account: &Account) -> Option<Vec<String>>
     )
 }
 
-/// Save the ids of the list just fetched. A store that cannot save leaves the old list, which
-/// at worst shows a device once more.
-pub fn save<'a>(
-    store: &dyn LocalKeyStore,
-    account: &Account,
-    ids: impl IntoIterator<Item = &'a str>,
-) {
+/// Save the ids the user has seen. A store that cannot save leaves the old list, which at worst
+/// shows a device once more.
+pub fn save(store: &dyn LocalKeyStore, account: &Account, ids: &[String]) {
+    // A list over the cap cannot be kept whole, and a cut one would report the cut ids as added
+    // in every session: keep nothing, so no list is compared.
+    if ids.len() > MAX_IDS {
+        store.delete(DEVICES_SEEN_NAME);
+        return;
+    }
+    if load(store, account).as_deref() == Some(ids) {
+        return; // unchanged: every refresh of the list would otherwise rewrite the store
+    }
     let mut bytes = account_tag(account).to_vec();
-    for id in ids.into_iter().take(MAX_IDS) {
+    for id in ids {
         bytes.extend_from_slice(id.as_bytes());
         bytes.push(b'\n');
     }

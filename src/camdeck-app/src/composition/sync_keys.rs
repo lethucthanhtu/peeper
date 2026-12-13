@@ -33,7 +33,7 @@ pub(super) fn read_mode(rt: &Runtime, n: Notifier, epoch: u64) {
 pub(super) fn view(rt: &Runtime, n: Notifier, account: Account) {
     let keys = rt.sync_keys.clone();
     rt.handle.spawn_blocking(move || {
-        // Before the fetch, which saves the new list over the old one.
+        // What the user last saw; the first list after sign-in is compared to it.
         if let Some(ids) = keys.devices_seen(&account) {
             n.send(Msg::SyncDevicesSeen(account.clone(), ids));
         }
@@ -49,4 +49,171 @@ pub(super) fn act(rt: &Runtime, n: Notifier, account: Account, action: KeyAction
         let done = crate::sync_flow::skip_saved_step_done(&action, done, keys.escrow_status());
         n.send(Msg::SyncKeyDone(done));
     });
+}
+
+/// Deletes everything this PC keeps for sync (local only).
+pub(super) fn forget_all(rt: &Runtime) {
+    let keys = rt.sync_keys.clone();
+    rt.handle.spawn_blocking(move || keys.forget_all_local());
+}
+
+/// Saves the device ids the user has seen (local only).
+pub(super) fn save_devices(rt: &Runtime, account: Account, ids: Vec<String>) {
+    let keys = rt.sync_keys.clone();
+    rt.handle
+        .spawn_blocking(move || keys.save_devices_seen(&account, &ids));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use camdeck_config::model::{Config, Layout};
+    use camdeck_config::paths::DataDir;
+    use camdeck_config::store::ConfigStore;
+    use camdeck_core::secret::{InMemorySecretStore, SecretStore};
+    use camdeck_lan::provider::LanProvider;
+
+    use super::*;
+    use crate::state::{AppState, Effect};
+    use crate::sync_escrow::{EscrowMode, EscrowStatus};
+    use crate::sync_flow::{KeyDone, KeyOutcome, KeyView, RecoveryText, SyncError, SyncKeys};
+
+    /// Keys that answer fixed values and record what the effects ask of them.
+    struct SpyKeys {
+        saved: Mutex<Vec<Vec<String>>>,
+    }
+
+    impl SyncKeys for SpyKeys {
+        fn prepare(&self, _: &Account) -> Result<KeyOutcome, SyncError> {
+            Ok(KeyOutcome::Ready)
+        }
+        fn view(&self, _: &Account) -> Result<KeyView, SyncError> {
+            Ok(KeyView::default())
+        }
+        fn devices_seen(&self, _: &Account) -> Option<Vec<String>> {
+            Some(vec!["old".into()])
+        }
+        fn save_devices_seen(&self, _: &Account, ids: &[String]) {
+            self.saved.lock().unwrap().push(ids.to_vec());
+        }
+        fn act(&self, _: &Account, _: &KeyAction) -> Result<KeyDone, SyncError> {
+            Ok(KeyDone::NewRecovery(RecoveryText::new("code".into())))
+        }
+        fn forget_local(&self) {}
+        fn mode(&self) -> Result<EscrowMode, SyncError> {
+            Ok(EscrowMode::Easy)
+        }
+        fn escrow_status(&self) -> EscrowStatus {
+            EscrowStatus::Stored
+        }
+        fn forget_all_local(&self) {}
+    }
+
+    fn account() -> Account {
+        Account {
+            email: "a@b.c".into(),
+        }
+    }
+
+    struct Fixture {
+        _home: tempfile::TempDir,
+        tokio: tokio::runtime::Runtime,
+        rt: Runtime,
+        state: AppState,
+        keys: Arc<SpyKeys>,
+    }
+
+    fn fixture() -> Fixture {
+        let home = tempfile::tempdir().unwrap();
+        let dir = DataDir::resolve(
+            Some(home.path().join("data").into()),
+            Path::new("E:\\unused"),
+        );
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+        let lan = Arc::new(LanProvider::new(store.clone(), None));
+        let state = AppState::new(&dir, &Config::default(), Layout::default());
+        let mut rt = Runtime::new(
+            tokio.handle().clone(),
+            Arc::new(ConfigStore::new(dir)),
+            store,
+            lan,
+            home.path().join("bridges"),
+        );
+        let keys = Arc::new(SpyKeys {
+            saved: Mutex::new(Vec::new()),
+        });
+        rt.sync_keys = keys.clone();
+        Fixture {
+            _home: home,
+            tokio,
+            rt,
+            state,
+            keys,
+        }
+    }
+
+    /// The first `count` messages from background work.
+    fn msgs(f: &Fixture, count: usize) -> Vec<Msg> {
+        let _ = &f.tokio;
+        let mut got = Vec::new();
+        camdeck_core::test_support::wait_until(
+            "no message",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || {
+                got.extend(f.rt.drain_msgs());
+                got.len() >= count
+            },
+        );
+        got
+    }
+
+    #[test]
+    fn a_list_fetch_sends_the_saved_ids_before_the_list() {
+        let mut f = fixture();
+        super::super::apply(Effect::SyncKeyView(account()), &f.state, &mut f.rt);
+        let got = msgs(&f, 2);
+        assert!(
+            matches!(&got[0], Msg::SyncDevicesSeen(a, ids) if *a == account() && ids == &["old"]),
+            "the saved ids come first: {:?}",
+            got[0]
+        );
+        assert!(matches!(&got[1], Msg::SyncKeyView(Ok(_))), "{:?}", got[1]);
+    }
+
+    #[test]
+    fn removing_a_device_with_the_code_stored_shows_no_code() {
+        let mut f = fixture();
+        let effect = Effect::SyncKeyAction(account(), KeyAction::Remove("x".into()));
+        super::super::apply(effect, &f.state, &mut f.rt);
+        let got = msgs(&f, 1);
+        assert!(
+            matches!(&got[0], Msg::SyncKeyDone(Ok(KeyDone::Rotated))),
+            "{:?}",
+            got[0]
+        );
+    }
+
+    #[test]
+    fn the_save_effect_reaches_the_keys() {
+        let mut f = fixture();
+        let ids = vec!["me".to_owned(), "b".to_owned()];
+        let effect = Effect::SyncDevicesSave(account(), ids.clone());
+        super::super::apply(effect, &f.state, &mut f.rt);
+        camdeck_core::test_support::wait_until(
+            "not saved",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || !f.keys.saved.lock().unwrap().is_empty(),
+        );
+        assert_eq!(*f.keys.saved.lock().unwrap(), vec![ids]);
+    }
 }

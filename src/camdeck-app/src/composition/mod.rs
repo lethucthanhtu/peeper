@@ -530,6 +530,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::SyncKeys(account) => sync_keys::prepare(rt, n, account),
         Effect::SyncMode(_, epoch) => sync_keys::read_mode(rt, n, epoch),
         Effect::SyncKeyView(account) => sync_keys::view(rt, n, account),
+        Effect::SyncDevicesSave(account, ids) => sync_keys::save_devices(rt, account, ids),
         Effect::SyncKeyAction(account, action) => sync_keys::act(rt, n, account, action),
         Effect::SyncRun(account) => records::run(state, rt, account),
         Effect::SyncPushRecords => records::push(state, rt),
@@ -549,8 +550,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::ForgetLanSecret(id) => records::forget_lan_secret(rt, &id),
         Effect::SyncForgetLocal => {
             records::forget(rt);
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || keys.forget_all_local());
+            sync_keys::forget_all(rt);
         }
         Effect::SaveConfig => {
             save_config(state, rt, &n);

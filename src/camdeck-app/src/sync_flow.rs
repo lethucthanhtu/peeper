@@ -223,11 +223,13 @@ pub trait SyncKeys: Send + Sync {
     fn prepare(&self, account: &Account) -> Result<KeyOutcome, SyncError>;
     /// The devices on the account and the approvals waiting for this one.
     fn view(&self, account: &Account) -> Result<KeyView, SyncError>;
-    /// The ids of the devices the last list fetched on this PC held, if one was saved for
-    /// `account`. Read before [`Self::view`], which saves the new list. Local only.
+    /// The ids of the devices the user last saw in the list on this PC, if any were saved for
+    /// `account`. Local only.
     fn devices_seen(&self, _: &Account) -> Option<Vec<String>> {
         None
     }
+    /// Saves the ids of the devices the user has now seen (see [`Self::devices_seen`]).
+    fn save_devices_seen(&self, _: &Account, _: &[String]) {}
     fn act(&self, account: &Account, action: &KeyAction) -> Result<KeyDone, SyncError>;
     /// Forgets this PC's copy of the keys (sign-out). The account itself is untouched.
     fn forget_local(&self);
@@ -550,14 +552,6 @@ impl SyncFlow {
                 self.key_view = Some(view);
             }
             Err(e) => self.key_error = Some(e),
-        }
-    }
-
-    /// What the last session saw of the device list, for `account`. Only the first list after
-    /// sign-in uses it, and an answer for another account (a quick sign-out and sign-in) is dropped.
-    pub fn devices_seen_before(&mut self, account: &Account, ids: Vec<String>) {
-        if self.account.as_ref() == Some(account) && self.key_view.is_none() {
-            self.devices_before = Some(ids);
         }
     }
 

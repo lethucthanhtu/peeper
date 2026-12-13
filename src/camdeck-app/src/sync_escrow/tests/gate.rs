@@ -128,6 +128,34 @@ fn a_sign_out_during_a_switch_to_strict_leaves_the_gate_closed() {
     );
 }
 
+/// Runs `forget_local` on `keys` inside the next commit: a sign-out in the middle of a change.
+fn sign_out_during_next_commit(w: &World, keys: &Arc<DirectoryKeys>) {
+    let hook = keys.clone();
+    *w.dir.on_commit.lock().unwrap() = Some(Box::new(move || hook.forget_local()));
+}
+
+#[test]
+fn a_sign_out_during_setup_does_not_carry_stored_into_the_next_session() {
+    let w = World::new();
+    let a = Arc::new(w.pc("desk", true));
+    sign_out_during_next_commit(&w, &a);
+    let _ = a.prepare(&account());
+    *w.dir.on_commit.lock().unwrap() = None;
+    assert_eq!(a.escrow_status(), EscrowStatus::NotUsed);
+}
+
+#[test]
+fn a_sign_out_during_a_switch_to_easy_does_not_carry_stored_either() {
+    let w = World::new();
+    let (a, _) = w.started();
+    a.set_mode(&account(), EscrowMode::Strict).unwrap();
+    let a = Arc::new(a);
+    sign_out_during_next_commit(&w, &a);
+    let _ = a.set_mode(&account(), EscrowMode::Easy);
+    *w.dir.on_commit.lock().unwrap() = None;
+    assert_eq!(a.escrow_status(), EscrowStatus::NotUsed);
+}
+
 #[test]
 fn a_mode_read_that_says_easy_clears_the_flag() {
     let w = World::new();

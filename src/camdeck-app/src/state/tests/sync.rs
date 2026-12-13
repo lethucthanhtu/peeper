@@ -412,3 +412,61 @@ fn a_saved_list_for_another_account_or_after_sign_out_is_ignored() {
     );
     assert_eq!(st.sync.devices_before, None, "nobody is signed in");
 }
+
+fn saves(fx: &[Effect]) -> Vec<Vec<String>> {
+    fx.iter()
+        .filter_map(|e| match e {
+            Effect::SyncDevicesSave(_, ids) => Some(ids.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn overlapping_fetches_at_sign_in_keep_the_first_baseline() {
+    let mut st = signed_in_state();
+    update(
+        &mut st,
+        Msg::SyncDevicesSeen(sync_account(), vec!["me".into()]),
+    );
+    // A second fetch answers before the first list is shown, with a fresher saved list.
+    update(
+        &mut st,
+        Msg::SyncDevicesSeen(sync_account(), vec!["me".into(), "b".into()]),
+    );
+    update(
+        &mut st,
+        Msg::SyncKeyView(Ok(listing(&[("me", "desk"), ("b", "laptop")]))),
+    );
+    let notice = st
+        .sync
+        .device_notice
+        .clone()
+        .expect("the first baseline holds");
+    assert_eq!(notice.added, vec!["laptop".to_owned()]);
+}
+
+#[test]
+fn the_seen_list_is_saved_only_when_no_notice_is_waiting() {
+    // A pending notice: nothing is saved, so a restart shows the notice again.
+    let mut st = signed_in_state();
+    update(
+        &mut st,
+        Msg::SyncDevicesSeen(sync_account(), vec!["me".into()]),
+    );
+    let fx = update(
+        &mut st,
+        Msg::SyncKeyView(Ok(listing(&[("me", "desk"), ("b", "laptop")]))),
+    );
+    assert!(st.sync.device_notice.is_some());
+    assert!(saves(&fx).is_empty(), "a pending notice saves nothing");
+
+    // The user dismisses it: the list on screen is now the seen one.
+    let fx = update(&mut st, Msg::SyncDeviceNoticeSeen);
+    assert_eq!(saves(&fx), vec![vec!["me".to_owned(), "b".to_owned()]]);
+
+    // A list with nothing new is saved at once.
+    let mut st = signed_in_state();
+    let fx = update(&mut st, Msg::SyncKeyView(Ok(listing(&[("me", "desk")]))));
+    assert_eq!(saves(&fx), vec![vec!["me".to_owned()]]);
+}
