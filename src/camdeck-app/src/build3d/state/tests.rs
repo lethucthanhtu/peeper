@@ -66,3 +66,21 @@ fn a_finished_run_becomes_done_or_failed_with_its_peak_memory() {
         }
     );
 }
+
+#[test]
+fn a_new_state_is_unchecked_and_only_a_run_is_busy() {
+    assert_eq!(Build3dState::default(), Build3dState::Unchecked);
+    assert!(!Build3dState::Unchecked.is_busy());
+    assert!(!Build3dState::Checking.is_busy());
+    assert!(Build3dState::Starting.is_busy());
+    assert!(Build3dState::Installing.is_busy());
+    assert!(
+        Build3dState::Running {
+            stage: "features".into(),
+            fraction: 0.5,
+            eta_s: None
+        }
+        .is_busy()
+    );
+    assert!(!Build3dState::Done { peak_memory_bytes: None }.is_busy());
+}

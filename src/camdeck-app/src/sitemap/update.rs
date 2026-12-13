@@ -148,7 +148,20 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
             super::facing::on_pan(state, &id, pan);
             Vec::new()
         }
+        SitemapMsg::Build3d(m) => build3d(&mut state.sitemap, m),
     }
+}
+
+/// Runs one message through the 3D build. A finished map replaces the 2D one in memory at once,
+/// as a loaded file would, so a later 2D save writes on top of it, never over it.
+fn build3d(s: &mut SitemapState, m: crate::build3d::Build3dMsg) -> Vec<Effect> {
+    let effects = crate::build3d::flow::update(&mut s.build3d, &mut s.site, s.read_only, m);
+    for e in &effects {
+        if let crate::build3d::Build3dEffect::Install { site, .. } = e {
+            keep_moved(s, site);
+        }
+    }
+    wrap(effects.into_iter().map(SitemapEffect::Build3d))
 }
 
 fn wait_for_daylight(s: &mut SitemapState) -> Vec<Effect> {

@@ -41,6 +41,12 @@ pub enum Build3dError {
     /// The finished map could not be written.
     #[error("the 3D map could not be saved")]
     Install,
+    /// The owner stopped the build; its work folder is kept so the next run resumes.
+    #[error("the 3D build was stopped")]
+    Cancelled,
+    /// A build already runs for this data folder; only one may run at a time.
+    #[error("a 3D build is already running")]
+    Busy,
 }
 
 /// The user's words for a helper failure.

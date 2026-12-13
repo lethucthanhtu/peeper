@@ -1,158 +1,14 @@
 //! Tests for the 3D build runner, with a fake helper over in-memory pipes.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-use camdeck_bridge::host::spawner::{ChildControl, ChildHandle};
-use camdeck_geo::grid::PackedGrid;
-use camdeck_geo::{Estimate, Source};
 use camdeck_pano::protocol::build3d::{FailReason, Resolution, VERSION};
-use camdeck_sitemap::key::CameraKey;
-use camdeck_sitemap::model::Origin;
-use futures::future::BoxFuture;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use super::fake::{FakeLauncher, OK, PROGRESS, Script, site_bytes};
 use super::*;
 use crate::build3d::install::FsSiteInstall;
 
-const OK: &str = r#"{"v":1,"event":"result","status":"ok"}"#;
 const FAILED: &str = r#"{"v":1,"event":"result","status":"failed","reason":"io"}"#;
-const PROGRESS: &str = r#"{"v":1,"event":"progress","stage":"site","fraction":0.5,"eta_s":10}"#;
-
-/// A site file with synthetic content; `scale` tells two sites apart.
-fn site(scale: f32) -> SiteFile {
-    SiteFile::new(
-        Origin {
-            camera: CameraKey("a".into()),
-        },
-        BTreeMap::new(),
-        PackedGrid {
-            origin: [-1, -2],
-            w: 2,
-            h: 2,
-            kinds: vec![0, 1, 1, 2],
-            cams: vec![0, 1, 3, 2],
-        },
-        vec![],
-        Estimate {
-            value: scale,
-            cov: 0.25,
-            source: Source::Default,
-        },
-        1_800_000_000,
-    )
-}
-
-fn site_bytes(scale: f32) -> Vec<u8> {
-    site(scale).to_bytes().expect("bytes")
-}
-
-/// What the fake helper does after it has read the request.
-#[derive(Clone)]
-enum Script {
-    /// Send these lines, then exit.
-    Lines(Vec<String>),
-    /// Send these lines, then run until killed.
-    Hang(Vec<String>),
-}
-
-struct Control {
-    killed: Arc<AtomicBool>,
-    peak: Option<u64>,
-}
-
-impl ChildControl for Control {
-    fn kill(&self) {
-        self.killed.store(true, Ordering::SeqCst);
-    }
-
-    fn wait(&self) -> BoxFuture<'static, Option<i32>> {
-        Box::pin(std::future::ready(None))
-    }
-
-    fn pid(&self) -> u32 {
-        1
-    }
-
-    fn peak_memory_bytes(&self) -> Option<u64> {
-        self.peak
-    }
-}
-
-struct FakeLauncher {
-    script: Script,
-    peak: Option<u64>,
-    fail: Option<io::ErrorKind>,
-    /// Runs when the helper starts: a stand-in for the owner editing during the build.
-    on_launch: Option<Box<dyn Fn() + Send + Sync>>,
-    calls: Mutex<Vec<(Vec<String>, u32)>>,
-    killed: Arc<AtomicBool>,
-}
-
-impl FakeLauncher {
-    fn new(script: Script) -> Self {
-        Self {
-            script,
-            peak: None,
-            fail: None,
-            on_launch: None,
-            calls: Mutex::new(Vec::new()),
-            killed: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    fn lines(lines: &[&str]) -> Self {
-        Self::new(Script::Lines(
-            lines.iter().map(|l| (*l).to_owned()).collect(),
-        ))
-    }
-
-    fn calls(&self) -> Vec<(Vec<String>, u32)> {
-        self.calls.lock().expect("calls").clone()
-    }
-}
-
-impl Launcher for FakeLauncher {
-    fn launch(&self, args: &[String], memory_mb: u32) -> io::Result<Child> {
-        self.calls
-            .lock()
-            .expect("calls")
-            .push((args.to_vec(), memory_mb));
-        if let Some(kind) = self.fail {
-            return Err(io::Error::from(kind));
-        }
-        if let Some(hook) = &self.on_launch {
-            hook();
-        }
-        let (app_in, helper_in) = tokio::io::duplex(1 << 16);
-        let (helper_out, app_out) = tokio::io::duplex(1 << 16);
-        let script = self.script.clone();
-        tokio::spawn(async move {
-            let mut helper_out = helper_out;
-            let mut request = String::new();
-            let mut reader = BufReader::new(helper_in);
-            let _ = reader.read_line(&mut request).await;
-            let (Script::Lines(lines) | Script::Hang(lines)) = &script;
-            for line in lines {
-                let _ = helper_out.write_all(format!("{line}\n").as_bytes()).await;
-            }
-            if matches!(script, Script::Hang(_)) {
-                std::future::pending::<()>().await;
-            }
-        });
-        Ok(Child {
-            stdin: Box::new(app_in),
-            stdout: Box::new(app_out),
-            stderr: Box::new(tokio::io::empty()),
-            handle: ChildHandle::new(Control {
-                killed: Arc::clone(&self.killed),
-                peak: self.peak,
-            }),
-        })
-    }
-}
 
 /// A data folder holding a 2D site file, and the job that points at it.
 struct Fixture {
@@ -424,4 +280,34 @@ fn the_helper_is_found_only_beside_the_app() {
     assert_eq!(helper_beside(&app), Err(Build3dError::Missing));
     std::fs::write(dir.path().join(HELPER), b"x").expect("helper");
     assert_eq!(helper_beside(&app), Ok(dir.path().join(HELPER)));
+}
+
+#[tokio::test]
+async fn a_stop_kills_the_helper_and_keeps_the_site_file_and_the_work_folder() {
+    let fx = Fixture::new();
+    // A result from an earlier run: a stopped build must neither install nor delete it.
+    fx.write_result(&site_bytes(2.0));
+    let launcher = FakeLauncher::new(Script::Hang(vec![PROGRESS.into()]));
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let mut tx = Some(tx);
+    let stop = async {
+        let _ = rx.await;
+    };
+    let outcome = run_until(
+        &launcher,
+        &fx.job,
+        &fx.installer,
+        Duration::from_secs(30),
+        stop,
+        |_| {
+            if let Some(tx) = tx.take() {
+                let _ = tx.send(());
+            }
+        },
+    )
+    .await;
+    assert_eq!(outcome.result, Err(Build3dError::Cancelled));
+    assert!(launcher.killed.load(Ordering::SeqCst));
+    assert_eq!(fx.site_on_disk(), fx.original);
+    assert!(Path::new(&fx.job.work).join(RESULT_FILE).is_file());
 }

@@ -642,7 +642,8 @@ fn moves_a_camera(e: &SitemapEffect) -> bool {
         | SitemapEffect::Solve { .. }
         | SitemapEffect::Save(_)
         | SitemapEffect::DeleteStills
-        | SitemapEffect::WakeInDaylight { .. } => false,
+        | SitemapEffect::WakeInDaylight { .. }
+        | SitemapEffect::Build3d(_) => false,
     }
 }
 

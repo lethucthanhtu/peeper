@@ -69,6 +69,8 @@ pub struct SitemapState {
     pub sweep: sweep::Sweep,
     /// The pans the PTZ observer read, per camera, for the facing marks. In memory only.
     pub pans: BTreeMap<CameraKey, camdeck_sitemap::facing::PanTrack>,
+    /// The 3D first build started from the Map screen (ADR-0073).
+    pub build3d: crate::build3d::Build3d,
 }
 
 /// Input to [`update`].
@@ -146,6 +148,8 @@ pub enum SitemapMsg {
     /// The PTZ observer read this pan (ONVIF generic, -1..1) from a camera, as it already does
     /// to find the preset; nothing extra is asked of the camera.
     Panned(camdeck_core::ids::DeviceId, f32),
+    /// A step of the 3D first build (ADR-0073).
+    Build3d(crate::build3d::Build3dMsg),
 }
 
 /// Work for the composition root. None of these moves a camera: they read pictures the cameras
@@ -187,6 +191,8 @@ pub enum SitemapEffect {
         /// The ticket to answer with.
         ticket: u64,
     },
+    /// Work of the 3D first build; it runs a local helper, never a camera.
+    Build3d(crate::build3d::Build3dEffect),
 }
 
 /// A default value that is not measured: wide enough to read as Rough.

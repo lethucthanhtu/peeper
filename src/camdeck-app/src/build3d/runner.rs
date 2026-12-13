@@ -32,6 +32,9 @@ pub const TIMEOUT: Duration = Duration::from_secs(3600);
 /// How much sooner the helper gives up than the app.
 const HELPER_MARGIN_S: u64 = 3 * 60;
 const _: () = assert!(JOB_TIMEOUT.as_secs() + HELPER_MARGIN_S <= TIMEOUT.as_secs());
+/// How long to wait for the helper to confirm its exit after the kill.
+const EXIT_WAIT: Duration = Duration::from_secs(10);
+
 /// The helper's command line.
 pub const ARGS: [&str; 1] = [SUBCOMMAND];
 
@@ -118,12 +121,28 @@ pub async fn run_with_timeout(
     limit: Duration,
     on_progress: impl FnMut(Progress),
 ) -> Outcome {
+    let never = std::future::pending();
+    run_until(launcher, job, installer, limit, never, on_progress).await
+}
+
+/// Runs a build like [`run_with_timeout`] that also ends with [`Build3dError::Cancelled`] when
+/// `stop` completes first. A stopped build kills the helper and keeps its work folder, so the
+/// next run resumes from its checkpoints.
+pub async fn run_until(
+    launcher: &dyn Launcher,
+    job: &Job,
+    installer: &dyn SiteInstall,
+    limit: Duration,
+    stop: impl Future<Output = ()>,
+    on_progress: impl FnMut(Progress),
+) -> Outcome {
     let mut peak_memory_bytes = None;
+    let budget = Budget { limit, stop };
     let result = build(
         launcher,
         job,
         installer,
-        limit,
+        budget,
         on_progress,
         &mut peak_memory_bytes,
     )
@@ -134,13 +153,19 @@ pub async fn run_with_timeout(
     }
 }
 
-/// The build behind [`run_with_timeout`]; stores the helper's peak memory in `peak` as soon
+/// When a build must end early: after `limit`, or as soon as `stop` completes.
+struct Budget<S> {
+    limit: Duration,
+    stop: S,
+}
+
+/// The build behind [`run_until`]; stores the helper's peak memory in `peak` as soon
 /// as the helper has ended, whatever the result.
 async fn build(
     launcher: &dyn Launcher,
     job: &Job,
     installer: &dyn SiteInstall,
-    limit: Duration,
+    budget: Budget<impl Future<Output = ()>>,
     on_progress: impl FnMut(Progress),
     peak: &mut Option<u64>,
 ) -> Result<(), Build3dError> {
@@ -164,13 +189,21 @@ async fn build(
     let drain = tokio::spawn(async move {
         let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
     });
-    let talked = tokio::time::timeout(limit, talk(&mut stdin, stdout, job, on_progress)).await;
+    let talking = tokio::time::timeout(budget.limit, talk(&mut stdin, stdout, job, on_progress));
+    let talked = tokio::select! {
+        talked = talking => talked.map_err(|_| Build3dError::Timeout),
+        () = budget.stop => Err(Build3dError::Cancelled),
+    };
     // The job object keeps the peak until the handle is dropped, so ask before the kill.
     *peak = handle.peak_memory_bytes();
     handle.kill();
+    // Nothing may touch the work folder until the helper is gone; a stuck exit is not waited out.
+    if tokio::time::timeout(EXIT_WAIT, handle.wait()).await.is_err() {
+        tracing::warn!("3d build helper did not confirm its exit");
+    }
     drain.abort();
     tracing::info!(peak_memory_bytes = *peak, "3d build helper ended");
-    talked.map_err(|_| Build3dError::Timeout)??;
+    talked??;
     install_result(job, installer, before)
 }
 
@@ -203,5 +236,7 @@ fn install_result(
     })
 }
 
+#[cfg(test)]
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;
