@@ -26,6 +26,7 @@ use crate::sync_flow::{
     Account, DeviceRow, KeyAction, KeyDone, KeyOutcome, KeyView, PendingRow, RecoveryText,
     SyncError, SyncKeys,
 };
+use crate::sync_escrow::{Escrow, EscrowDirectory};
 
 /// Where this device's id is kept. Not secret, but it lives next to the keys it belongs to.
 pub const DEVICE_ID_NAME: &str = "sync/device-id";
@@ -82,17 +83,16 @@ impl LocalKeyStore for SecretStoreKeys {
     }
 }
 
-/// [`SyncKeys`] backed by `camdeck-sync`'s key service.
+/// [`SyncKeys`] backed by `camdeck-sync`'s key service, with escrow support.
 pub struct DirectoryKeys {
     dir: Arc<dyn KeyDirectory>,
     store: Arc<dyn LocalKeyStore>,
     name: String,
     kdf: KdfParams,
+    escrow: Option<Escrow>,
 }
 
 impl DirectoryKeys {
-    /// Keys for this PC, shown as `name` in the device list. `kdf` is the recovery code's cost;
-    /// use [`KdfParams::DEFAULT`] outside tests.
     pub fn new(
         dir: Arc<dyn KeyDirectory>,
         store: Arc<dyn LocalKeyStore>,
@@ -104,7 +104,14 @@ impl DirectoryKeys {
             store,
             name,
             kdf,
+            escrow: None,
         }
+    }
+
+    /// Turn escrow on for this PC. Without it the Locked path is pairing only.
+    pub fn with_escrow(mut self, dir: Arc<dyn EscrowDirectory>) -> Self {
+        self.escrow = Some(Escrow::new(dir));
+        self
     }
 
     /// This device's id: a random UUID made on first use and kept in the secret store.

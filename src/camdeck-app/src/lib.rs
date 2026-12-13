@@ -62,6 +62,7 @@ pub mod state;
 pub mod storage_drive;
 pub mod story;
 pub mod sync_flow;
+pub mod sync_escrow;
 pub mod sync_keys;
 pub mod talk;
 pub mod tray;
