@@ -484,6 +484,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             | Effect::SyncCancelSignIn
             | Effect::SyncKeys(_)
             | Effect::SyncKeyView(_)
+            | Effect::SyncMode(_)
             | Effect::SyncKeyAction(..)
             | Effect::SyncRun(_)
             | Effect::SyncPushRecords => return,
@@ -528,7 +529,20 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::SyncKeys(account) => {
             let keys = rt.sync_keys.clone();
             rt.handle.spawn_blocking(move || {
-                n.send(Msg::SyncKeysReady(keys.prepare(&account)));
+                let outcome = keys.prepare(&account);
+                // Easy: a code the server now holds is not shown (ADR-0077).
+                let outcome = crate::sync_flow::skip_saved_step(outcome, keys.escrow_status());
+                n.send(Msg::SyncKeysReady(outcome));
+            });
+        }
+        Effect::SyncMode(_) => {
+            let keys = rt.sync_keys.clone();
+            rt.handle.spawn_blocking(move || {
+                let read = keys.mode().map(|mode| crate::sync_flow::ModeRead {
+                    mode,
+                    escrow: keys.escrow_status(),
+                });
+                n.send(Msg::SyncModeReady(read));
             });
         }
         Effect::SyncKeyView(account) => {
@@ -2172,6 +2186,7 @@ mod startup_update_tests {
             Effect::SyncCancelSignIn,
             Effect::SyncKeys(account.clone()),
             Effect::SyncKeyView(account.clone()),
+            Effect::SyncMode(account.clone()),
             Effect::SyncKeyAction(
                 account.clone(),
                 crate::sync_flow::KeyAction::RegenerateRecovery,

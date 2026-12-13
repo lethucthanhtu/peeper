@@ -28,6 +28,7 @@ use crate::sync_flow::{
     Account, DeviceRow, KeyAction, KeyDone, KeyOutcome, KeyView, PendingRow, RecoveryText,
     SyncError, SyncKeys,
 };
+use crate::sync_mode;
 
 /// Where this device's id is kept. Not secret, but it lives next to the keys it belongs to.
 pub const DEVICE_ID_NAME: &str = "sync/device-id";
@@ -145,6 +146,11 @@ impl DirectoryKeys {
         *lock(&self.last_escrow)
     }
 
+    /// May camera passwords sync from this PC? Local state only, see [`sync_mode`].
+    pub fn secret_sync_allowed(&self) -> bool {
+        sync_mode::secret_sync_allowed(&*self.store)
+    }
+
     fn record(&self, status: EscrowStatus) {
         *lock(&self.last_escrow) = status;
     }
@@ -167,6 +173,11 @@ impl DirectoryKeys {
             .ok_or(ModeError::Failed(SyncError::Unavailable))?;
         let (svc, _) = self.service().map_err(ModeError::Failed)?;
         self.record(EscrowStatus::NotUsed);
+        if mode == EscrowMode::Easy {
+            // Easy puts the code on the server: from here this device no longer vouches for
+            // Strict, even if the switch fails half way.
+            sync_mode::clear_strict(&*self.store);
+        }
         let (code, status) = match mode {
             EscrowMode::Strict => {
                 escrow
@@ -190,6 +201,9 @@ impl DirectoryKeys {
             }
         };
         self.record(status);
+        if mode == EscrowMode::Strict {
+            sync_mode::mark_strict(&*self.store);
+        }
         tracing::info!("sync escrow mode set to {mode:?}");
         Ok(ModeChange {
             code: recovery_text(&code),
@@ -335,6 +349,10 @@ impl SyncKeys for DirectoryKeys {
                 let code = svc.first_setup(self.kdf).map_err(key_error)?;
                 tracing::info!("sync account created, this device holds the keys");
                 // A new account starts Easy. Never done for an account that already exists.
+                if self.escrow.is_none() {
+                    // No escrow in this build: the account is Strict, made by this device.
+                    sync_mode::mark_strict(&*self.store);
+                }
                 self.record(match &self.escrow {
                     Some(escrow) if escrow.publish(&*self.dir, &code) => EscrowStatus::Stored,
                     Some(_) => EscrowStatus::NotStored,
@@ -416,6 +434,15 @@ impl SyncKeys for DirectoryKeys {
             KeyAction::RegenerateRecovery => {
                 self.rotated(Rotation::Regenerate, || svc.regenerate_recovery(self.kdf))
             }
+            KeyAction::SetMode(mode) => match self.set_mode(*mode) {
+                Ok(change) => Ok(KeyDone::ModeSet {
+                    mode: *mode,
+                    code: change.code,
+                    escrowed: change.escrowed,
+                }),
+                Err(ModeError::Failed(e)) => Err(e),
+                Err(ModeError::RotationPending(e)) => Ok(KeyDone::ModeHalfDone(e)),
+            },
             KeyAction::Recover(text) => {
                 let code = RecoveryCode::parse(text.expose_secret())
                     .map_err(|_| SyncError::BadRecoveryCode)?;
@@ -438,6 +465,15 @@ impl SyncKeys for DirectoryKeys {
         if let Ok((svc, _)) = self.service() {
             svc.forget_local();
         }
+        sync_mode::clear_strict(&*self.store);
+    }
+
+    fn mode(&self) -> Result<EscrowMode, SyncError> {
+        DirectoryKeys::mode(self)
+    }
+
+    fn escrow_status(&self) -> EscrowStatus {
+        DirectoryKeys::escrow_status(self)
     }
 
     fn forget_all_local(&self) {
@@ -450,6 +486,7 @@ impl SyncKeys for DirectoryKeys {
             keys::PAIR_NONCE_NAME,
             keys::PAIR_APPROVER_NAME,
             keys::PAIR_CONFIRMED_NAME,
+            sync_mode::STRICT_CONFIRMED_NAME,
         ] {
             self.store.delete(name);
         }

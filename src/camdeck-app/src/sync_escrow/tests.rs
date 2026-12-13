@@ -757,3 +757,5 @@ fn the_logs_never_hold_a_code() {
         assert!(!text.contains(code.reveal()) && !text.contains(&digits));
     }
 }
+
+mod gate;

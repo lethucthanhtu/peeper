@@ -48,6 +48,7 @@ mod presets;
 mod reload;
 mod schedule;
 mod sync;
+mod sync_mode;
 mod wake;
 
 pub(super) fn state_with(id: &DeviceId) -> AppState {

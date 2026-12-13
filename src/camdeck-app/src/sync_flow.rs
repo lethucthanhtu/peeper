@@ -16,6 +16,11 @@ use camdeck_core::secret::SecretString;
 use camdeck_core::sync::lock;
 use secrecy::ExposeSecret as _;
 
+use crate::sync_escrow::{EscrowMode, EscrowStatus};
+
+mod mode;
+pub use mode::{ModeRead, ModeState, ModeView, skip_saved_step};
+
 /// The signed-in account. Only what the UI shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Account {
@@ -131,6 +136,10 @@ pub enum KeyOutcome {
     Ready,
     /// First device on the account: keys were made, and this recovery code must be shown once.
     NewRecovery(RecoveryText),
+    /// First device on the account, and the server keeps the recovery code (Easy mode, ADR-0077):
+    /// keys were made and there is no code for the user to save. Made from `NewRecovery` by
+    /// [`mode::skip_saved_step`].
+    Escrowed,
     /// Another device holds the account key: approve this PC there, matching `code`. The code
     /// is `None` until the other device has answered the request (ADR-0051, pairing).
     /// `confirmed` once the user said here that the other device shows the same code: only then
@@ -178,6 +187,8 @@ pub enum KeyAction {
     Recover(SecretString),
     /// While waiting for approval: the other device shows the same code as this PC.
     ConfirmPairing,
+    /// Switches the account to Easy or Strict. Makes a new recovery code.
+    SetMode(EscrowMode),
 }
 
 /// What a finished [`KeyAction`] did.
@@ -192,6 +203,16 @@ pub enum KeyDone {
     NewRecovery(RecoveryText),
     /// This PC now trusts the device that showed the same code.
     PairingConfirmed,
+    /// The account is now in `mode`. `code` is the new recovery code; `escrowed` says whether the
+    /// server holds it (always false for Strict).
+    ModeSet {
+        mode: EscrowMode,
+        code: RecoveryText,
+        escrowed: bool,
+    },
+    /// The switch to Strict is half done: the server no longer keeps the code, but the new one was
+    /// not made. Trying again finishes it.
+    ModeHalfDone(SyncError),
 }
 
 /// The device list changed since the last time this PC fetched it: a device was removed (and the
@@ -247,6 +268,12 @@ pub trait SyncKeys: Send + Sync {
     fn act(&self, account: &Account, action: &KeyAction) -> Result<KeyDone, SyncError>;
     /// Forgets this PC's copy of the keys (sign-out). The account itself is untouched.
     fn forget_local(&self);
+    /// The account's recovery mode, read from the server. One call costs server reads and a key
+    /// derivation: the flow calls it once and keeps the answer (see [`ModeState`]).
+    fn mode(&self) -> Result<EscrowMode, SyncError>;
+    /// Whether the server holds the account's recovery code, as the last change left it. Free:
+    /// answers from memory.
+    fn escrow_status(&self) -> EscrowStatus;
     /// Deletes everything this PC keeps for sync: the keyring, the device secret, the account
     /// pin, the pairing state and the device id ("Also forget sync data on this device"). No
     /// network call, and nothing is created on the way.
@@ -268,6 +295,12 @@ impl SyncKeys for NoKeys {
         Err(SyncError::Unavailable)
     }
     fn forget_local(&self) {}
+    fn mode(&self) -> Result<EscrowMode, SyncError> {
+        Err(SyncError::Unavailable)
+    }
+    fn escrow_status(&self) -> EscrowStatus {
+        EscrowStatus::NotUsed
+    }
     fn forget_all_local(&self) {}
 }
 
@@ -466,6 +499,8 @@ pub struct SyncFlow {
     pub key_error: Option<SyncError>,
     /// The device list changed since this PC last saw it.
     pub device_notice: Option<DeviceNotice>,
+    /// The account's recovery mode, read once and kept.
+    pub mode: ModeState,
 }
 
 impl Default for SyncFlow {
@@ -480,6 +515,7 @@ impl Default for SyncFlow {
             key_busy: false,
             key_error: None,
             device_notice: None,
+            mode: ModeState::default(),
         }
     }
 }
@@ -574,6 +610,13 @@ impl SyncFlow {
                 self.status = SyncStatus::NeedsKey;
                 None
             }
+            Ok(KeyOutcome::Escrowed) => {
+                // Easy: the server holds the code, so there is nothing to save. We just made
+                // the account that way, so the mode is known without a read.
+                self.keys = KeyPhase::Ready;
+                self.mode = ModeState::known(EscrowMode::Easy, EscrowStatus::Stored);
+                self.account.clone()
+            }
             Ok(KeyOutcome::AwaitingApproval { code, confirmed }) => {
                 self.keys = KeyPhase::AwaitingApproval { code, confirmed };
                 self.status = SyncStatus::NeedsKey;
@@ -657,6 +700,7 @@ impl SyncFlow {
             return None;
         }
         self.key_busy = false;
+        let result = self.settle_mode(result)?;
         match result {
             Ok(KeyDone::Recovered) => {
                 self.keys = KeyPhase::Ready;
@@ -677,6 +721,8 @@ impl SyncFlow {
                 None
             }
             Ok(KeyDone::Approved | KeyDone::Denied) => None,
+            // `settle_mode` took these.
+            Ok(KeyDone::ModeSet { .. } | KeyDone::ModeHalfDone(_)) => None,
             Err(e) => {
                 self.key_error = Some(e);
                 None
@@ -693,6 +739,7 @@ impl SyncFlow {
         self.key_busy = false;
         self.key_error = None;
         self.device_notice = None;
+        self.mode = ModeState::default();
     }
 
     /// The tone and key of the one-line status, for the Settings chip and for a title-bar

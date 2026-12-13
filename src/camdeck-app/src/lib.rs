@@ -64,6 +64,7 @@ pub mod story;
 pub mod sync_escrow;
 pub mod sync_flow;
 pub mod sync_keys;
+pub mod sync_mode;
 pub mod talk;
 pub mod tray;
 pub mod ui;

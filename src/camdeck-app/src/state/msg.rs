@@ -22,7 +22,7 @@ use crate::clip::ClipMsg;
 use crate::detection_area::AreaMsg;
 
 use crate::sync_flow::{
-    Account, KeyAction, KeyDone, KeyOutcome, KeyView, Preview, SyncError, SyncReport,
+    Account, KeyAction, KeyDone, KeyOutcome, KeyView, ModeRead, Preview, SyncError, SyncReport,
 };
 use crate::update::{CheckOutcome, UpdateError};
 
@@ -146,6 +146,10 @@ pub enum Msg {
     SyncKeyDone(Result<KeyDone, SyncError>),
     /// The device list arrived.
     SyncKeyView(Result<KeyView, SyncError>),
+    /// The account's recovery mode was read (once per sign-in, see [`crate::sync_flow::ModeState`]).
+    SyncModeReady(Result<ModeRead, SyncError>),
+    /// "Try again" after the mode could not be read.
+    SyncModeRetry,
     /// The user dismissed the "devices changed" notice.
     SyncDeviceNoticeSeen,
     /// "Check again" on a new device's request: fetch the device list again, so the code shows

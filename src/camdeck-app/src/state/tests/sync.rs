@@ -44,7 +44,8 @@ fn the_app_start_asks_the_service_and_a_left_over_account_syncs_at_once() {
     let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
     assert!(matches!(
         fx.as_slice(),
-        [Effect::SyncRun(a), Effect::SyncKeyView(b)] if *a == sync_account() && *b == sync_account()
+        [Effect::SyncRun(a), Effect::SyncKeyView(b), Effect::SyncMode(c)]
+            if *a == sync_account() && *b == sync_account() && *c == sync_account()
     ));
 }
 
@@ -144,7 +145,11 @@ fn signing_in_syncs_without_another_click() {
     let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
     assert!(matches!(
         fx.as_slice(),
-        [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+        [
+            Effect::SyncRun(_),
+            Effect::SyncKeyView(_),
+            Effect::SyncMode(_)
+        ]
     ));
     let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
     assert!(
@@ -223,7 +228,7 @@ fn the_first_sync_waits_until_the_recovery_code_is_saved() {
     assert!(update(&mut st, Msg::SyncNow).is_empty());
     assert!(matches!(
         update(&mut st, Msg::SyncRecoverySaved).as_slice(),
-        [Effect::SyncRun(_)]
+        [Effect::SyncRun(_), Effect::SyncMode(_)]
     ));
     assert_eq!(st.sync.keys, crate::sync_flow::KeyPhase::Ready);
 }
@@ -284,7 +289,11 @@ fn a_recovery_code_unlocks_then_syncs_and_lists_the_devices() {
     let fx = update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::Recovered)));
     assert!(matches!(
         fx.as_slice(),
-        [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+        [
+            Effect::SyncRun(_),
+            Effect::SyncKeyView(_),
+            Effect::SyncMode(_)
+        ]
     ));
 }
 
