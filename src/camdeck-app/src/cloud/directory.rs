@@ -74,6 +74,12 @@ struct RequestRow {
 }
 
 #[derive(Deserialize)]
+struct EscrowRow {
+    escrow_data: String,
+    generation: i64,
+}
+
+#[derive(Deserialize)]
 struct KindRow {
     kind: String,
 }
@@ -136,6 +142,33 @@ impl SupabaseDirectory {
     pub fn record_kinds(&self) -> Result<Vec<String>, DirError> {
         let rows: Vec<KindRow> = self.get("records?select=kind&deleted=eq.false")?;
         Ok(rows.into_iter().map(|r| r.kind).collect())
+    }
+
+    /// Stores the escrow row of the account (Easy mode): the recovery code is
+    /// stored as sent.
+    pub fn put_escrow(&self, data: &[u8], generation: u64) -> Result<(), DirError> {
+        self.rpc(
+            "put_escrow",
+            json!({ "escrow_data": bytea(data), "generation": generation }),
+        )
+        .map(drop)
+    }
+
+    /// The account's escrow row, if one exists.
+    pub fn read_escrow(&self) -> Result<Option<(Vec<u8>, u64)>, DirError> {
+        let body = self.rpc("read_escrow", json!({}))?;
+        let rows: Vec<EscrowRow> = serde_json::from_str(&body).map_err(|_| DirError::Network)?;
+        let Some(r) = rows.first() else {
+            return Ok(None);
+        };
+        let data = from_bytea(&r.escrow_data).ok_or(DirError::Network)?;
+        let generation = u64::try_from(r.generation).map_err(|_| DirError::Network)?;
+        Ok(Some((data, generation)))
+    }
+
+    /// Removes the escrow row. Missing rows are not an error.
+    pub fn delete_escrow(&self) -> Result<(), DirError> {
+        self.rpc("delete_escrow", json!({})).map(drop)
     }
 }
 
@@ -427,6 +460,24 @@ mod tests {
         );
         mock.dir().advance_clock(3600);
         dir.request_approval(info(&b), [0; 32]).unwrap();
+    }
+
+    #[test]
+    fn escrow_round_trips_and_generation() {
+        let (_, dir) = setup();
+        assert!(dir.read_escrow().unwrap().is_none());
+        dir.put_escrow(&[1, 2, 3], 7).unwrap();
+        assert_eq!(dir.read_escrow().unwrap(), Some((vec![1, 2, 3], 7)));
+        dir.put_escrow(&[4], 8).unwrap();
+        assert_eq!(dir.read_escrow().unwrap(), Some((vec![4], 8)));
+        dir.delete_escrow().unwrap();
+        assert!(dir.read_escrow().unwrap().is_none());
+    }
+
+    #[test]
+    fn escrow_read_returns_none_when_empty() {
+        let (_, dir) = setup();
+        assert!(dir.read_escrow().unwrap().is_none());
     }
 
     #[test]
