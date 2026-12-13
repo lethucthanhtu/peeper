@@ -6,9 +6,9 @@
 
     <!-- Bottom tabs -->
     <string name="tab_cameras">Camera</string>
-    <string name="tab_notifications">Thông báo</string>
+    <string name="tab_notifications">Cảnh báo</string>
     <string name="tab_settings">Cài đặt</string>
-    <string name="unread_badge_desc">%1$d thông báo chưa đọc</string>
+    <string name="unread_badge_desc">%1$d cảnh báo chưa đọc</string>
 
     <!-- Common -->
     <string name="action_back">Quay lại</string>
@@ -120,9 +120,9 @@
     <string name="error_internal">Có lỗi xảy ra. Thử lại sau.</string>
 
     <!-- Notifications -->
-    <string name="notifications_title">Thông báo</string>
+    <string name="notifications_title">Cảnh báo</string>
     <string name="notifications_mark_read">Đánh dấu đã đọc</string>
-    <string name="notifications_empty">Chưa có thông báo</string>
+    <string name="notifications_empty">Chưa có cảnh báo</string>
     <string name="notif_filter_all">Tất cả</string>
     <string name="notif_filter_person">Có người</string>
     <string name="notif_filter_motion">Chuyển động</string>

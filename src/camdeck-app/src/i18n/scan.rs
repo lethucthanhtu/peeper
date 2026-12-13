@@ -103,7 +103,7 @@ words!(
     scan_approval_vendor,
     scan_approval_vendor_in,
     "This app cannot turn off the camera maker's own alerts on your phone or its recording to the SD card.",
-    "Ứng dụng này không tắt được thông báo trên điện thoại của hãng camera và việc ghi vào thẻ nhớ."
+    "Ứng dụng này không tắt được cảnh báo trên điện thoại của hãng camera và việc ghi vào thẻ nhớ."
 );
 words!(
     /// Third approval point.

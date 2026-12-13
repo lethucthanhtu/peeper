@@ -164,7 +164,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::QuickTracking => "Theo dõi",
         Key::QuickTrackingTip => "Tự xoay theo người chuyển động",
         Key::QuickAlarmLight => "Đèn",
-        Key::QuickAlarmLightTip => "Đèn cảnh báo",
+        Key::QuickAlarmLightTip => "Đèn báo động",
         Key::QuickFlip => "Lật hình",
         Key::QuickFlipTip => "Lật ngược hình ảnh",
         Key::QuickSiren => "Còi",
@@ -420,7 +420,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectMaxCameras => "Số camera cùng lúc",
         Key::DetectSensitivity => "Độ nhạy chuyển động",
         Key::DetectBorder => "Tô viền ô camera",
-        Key::DetectNotify => "Thêm nhận diện vào thông báo",
+        Key::DetectNotify => "Thêm nhận diện vào cảnh báo",
         Key::DetectStatusOff => "Nhận diện cục bộ đang tắt.",
         Key::DetectStatusNoCameraAdded => {
             "Đã bật nhận diện. Hãy thêm camera trước, rồi đặt sang Chuyển động hoặc Vật thể."
@@ -534,7 +534,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ActPtzZoomOut => "Zoom ra",
         Key::ActEco => "Bật hoặc tắt chế độ tiết kiệm",
         Key::ActSettings => "Mở cài đặt",
-        Key::ActNotifications => "Hiện hoặc ẩn thông báo",
+        Key::ActNotifications => "Hiện hoặc ẩn cảnh báo",
         Key::ActQuickPrivacy => "Bật hoặc tắt chế độ riêng tư",
         Key::ActQuickTracking => "Bật hoặc tắt tự động theo dõi",
         Key::ActQuickAlarmLight => "Bật hoặc tắt đèn báo động",
@@ -750,8 +750,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotificationsKinds => "Loại sự kiện",
 
         // Notification centre & events
-        Key::NotificationsTitle => "Thông báo",
-        Key::NotificationsBellTooltip => "Thông báo",
+        Key::NotificationsTitle => "Cảnh báo",
+        Key::NotificationsBellTooltip => "Cảnh báo",
         Key::NotificationsMarkAllRead => "Đánh dấu đã đọc",
         Key::NotificationsFilterAllCameras => "Tất cả camera",
         Key::NotificationsFilterAllKinds => "Tất cả sự kiện",
@@ -1017,7 +1017,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaEdit => "Sửa vùng phát hiện…",
         Key::AreaReadOnlyHint => "Camera này chỉ cho Peeper đọc vùng phát hiện.",
         Key::AreaHelp => {
-            "Kéo trên hình để đánh dấu hoặc bỏ đánh dấu ô. Chỉ ô được đánh dấu mới báo động."
+            "Kéo trên hình để đánh dấu hoặc bỏ đánh dấu ô. Chỉ ô được đánh dấu mới gửi cảnh báo."
         }
         Key::AreaHumanZone => "Vùng này dùng cho phát hiện người.",
         Key::AreaCells => "Đã đánh dấu {on} / {total} ô",
@@ -1038,7 +1038,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaIssueNotMasks => "Dữ liệu vùng ở dạng Peeper chưa hiểu được.",
         Key::AreaIssueMaskCount => "Số hàng của vùng không khớp với chiều cao lưới.",
         Key::AreaIssueMaskTooWide => "Một hàng của vùng rộng hơn lưới.",
-        Key::AreaEmptyWarn => "Chưa đánh dấu ô nào: camera sẽ không báo động khi có chuyển động.",
+        Key::AreaEmptyWarn => "Chưa đánh dấu ô nào: camera sẽ không cảnh báo khi có chuyển động.",
         Key::AreaNoPicture => "Chưa có hình: lưới hiện trên nền trống.",
         Key::AreaTarget => "Vùng cho",
         Key::AreaTargetCamera => "Camera (mọi góc nhìn)",
@@ -1535,7 +1535,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::PtzNotResponding => "Không phản hồi. Thử lại",
         Key::PtzNotRespondingHint => "Camera chưa nhận lệnh vừa rồi. Bấm để gửi lại.",
         Key::PtzPresetDeletedUndoable => {
-            "Đã xóa {preset}. Bấm Hoàn tác trước khi thông báo này tắt để lấy lại."
+            "Đã xóa {preset}. Bấm Hoàn tác trước khi dòng này biến mất để lấy lại."
         }
         Key::PtzPresetUndo => "Hoàn tác",
         // --- lane 2: add camera and import ---
@@ -1611,7 +1611,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsThemeHintSystem => "Theo Windows khi bạn chọn Theo hệ thống.",
         Key::SettingsStatusError => "Lỗi",
-        Key::SettingsStatusWarning => "Cảnh báo",
+        Key::SettingsStatusWarning => "Lưu ý",
         Key::SettingsStartMinimizedNeedsRun => "Hãy bật công tắc phía trên trước.",
         Key::SyncCloudSwitchTitle => "Đồng bộ đám mây",
         Key::SyncCloudSwitchHint => {
@@ -1662,7 +1662,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsMcpControlAskYes => "Bật",
         Key::NotificationsEmptyHint => "Cảnh báo từ camera sẽ hiện ở đây khi có sự kiện.",
-        Key::NotificationsEmptyFiltered => "Không có thông báo nào khớp với bộ lọc này.",
+        Key::NotificationsEmptyFiltered => "Không có cảnh báo nào khớp với bộ lọc này.",
         Key::SettingsSearchHint => "Tìm trong cài đặt",
         Key::SettingsSearchResults => "Kết quả tìm kiếm",
         Key::SettingsSearchNone => "Không có cài đặt nào khớp với từ khóa.",
@@ -1698,8 +1698,8 @@ pub fn lookup(key: Key) -> &'static str {
         // --- lane 1 ---
         // lane 1: shell
         Key::ShellSearchClear => "Xóa tìm kiếm",
-        Key::ShellAlertsOn => "Cảnh báo: Bật",
-        Key::ShellAlertsOff => "Cảnh báo: Tắt",
+        Key::ShellAlertsOn => "Cảnh báo: bật",
+        Key::ShellAlertsOff => "Cảnh báo: tắt",
         Key::ShellAlertsTip => "Cảnh báo cho {camera}. Chế độ: {mode}. Bấm để chuyển sang {next}.",
         Key::ShellRowRename => "Đổi tên",
         Key::ShellRowEdit => "Sửa camera…",

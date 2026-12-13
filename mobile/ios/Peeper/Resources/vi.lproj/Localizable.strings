@@ -4,9 +4,9 @@
 
 /* Tabs */
 "tab.cameras" = "Camera";
-"tab.notifications" = "Thông báo";
+"tab.notifications" = "Cảnh báo";
 "tab.settings" = "Cài đặt";
-"tab.unreadBadge" = "%d thông báo chưa đọc";
+"tab.unreadBadge" = "%d cảnh báo chưa đọc";
 
 /* Common */
 "action.back" = "Quay lại";
@@ -137,9 +137,9 @@
 "error.engineStart" = "Không khởi động được lõi ứng dụng.";
 
 /* Notifications */
-"notifications.title" = "Thông báo";
+"notifications.title" = "Cảnh báo";
 "notifications.markRead" = "Đánh dấu đã đọc";
-"notifications.empty" = "Chưa có thông báo";
+"notifications.empty" = "Chưa có cảnh báo";
 "notifications.unread" = "Chưa đọc";
 "notifications.picture" = "Ảnh chụp lúc có sự kiện";
 "notifications.item.accessibility" = "%@, %@, %@";

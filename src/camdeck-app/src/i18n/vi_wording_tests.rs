@@ -125,3 +125,36 @@ fn the_watching_count_reads_as_a_count_in_vietnamese() {
     let text = tr(Lang::Vi, Key::ListWatching);
     assert_eq!(text, "Đang xem {live}/{total}");
 }
+
+/// Keys that name a camera alert (the switch, the list, the bell). Rule Q18: "Cảnh báo" means
+/// alert, "Thông báo" is kept for Windows notifications only.
+const ALERT_KEYS: [Key; 9] = [
+    Key::ShellAlertsOn,
+    Key::ShellAlertsOff,
+    Key::NotificationsTitle,
+    Key::NotificationsBellTooltip,
+    Key::NotificationsEmptyHint,
+    Key::NotificationsEmptyFiltered,
+    Key::ActNotifications,
+    Key::DetectNotify,
+    Key::SideBridgeAlerts,
+];
+
+#[test]
+fn alert_texts_say_canh_bao_never_thong_bao() {
+    for key in ALERT_KEYS {
+        let vi = tr(Lang::Vi, key).to_lowercase();
+        assert!(!vi.contains("thông báo"), "{key:?}: {vi}");
+        assert!(vi.contains("cảnh báo"), "{key:?}: {vi}");
+        let en = tr(Lang::En, key).to_lowercase();
+        assert!(!en.contains("notification"), "{key:?}: {en}");
+    }
+}
+
+#[test]
+fn the_tray_switch_names_windows_notifications_in_both_languages() {
+    for key in [Key::TrayAlertsOn, Key::TrayAlertsOff] {
+        assert!(tr(Lang::Vi, key).starts_with("Thông báo"), "{key:?}");
+        assert!(tr(Lang::En, key).starts_with("Notifications"), "{key:?}");
+    }
+}

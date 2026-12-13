@@ -424,7 +424,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::DetectMaxCameras => "Cameras at once",
         Key::DetectSensitivity => "Motion sensitivity",
         Key::DetectBorder => "Highlight the tile border",
-        Key::DetectNotify => "Add detections to notifications",
+        Key::DetectNotify => "Add detections to alerts",
         Key::DetectStatusOff => "Local detection is off.",
         Key::DetectStatusNoCameraAdded => {
             "Detection is on. Add a camera first, then set it to Motion or Objects."
@@ -540,7 +540,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ActPtzZoomOut => "Zoom out",
         Key::ActEco => "Eco mode on or off",
         Key::ActSettings => "Open settings",
-        Key::ActNotifications => "Show or hide notifications",
+        Key::ActNotifications => "Show or hide alerts",
         Key::ActQuickPrivacy => "Privacy mode on or off",
         Key::ActQuickTracking => "Auto tracking on or off",
         Key::ActQuickAlarmLight => "Alarm light on or off",
@@ -574,11 +574,11 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsEco => "Eco mode",
         Key::SettingsEcoHint => {
-            "Uses as little CPU and power as possible. Alarms still arrive. Auto quality plays the sub stream, redraws are capped, local detection runs at the Saver speed, and cameras without detection stop while the window is hidden or not in focus."
+            "Uses as little CPU and power as possible. Alerts still arrive. Auto quality plays the sub stream, redraws are capped, local detection runs at the Saver speed, and cameras without detection stop while the window is hidden or not in focus."
         }
         Key::SettingsMcpAllow => "Allow AI agents (MCP)",
         Key::SettingsMcpAllowHint => {
-            "Lets an AI app you run on this PC, such as Claude, read the camera list, snapshots, recent alarms and the update status. It connects to a web address on this PC only (127.0.0.1) and needs a secret token. Other programs and users on this PC can reach that address, and only the token stops them, so keep this off on a shared Windows account. Off by default."
+            "Lets an AI app you run on this PC, such as Claude, read the camera list, snapshots, recent alerts and the update status. It connects to a web address on this PC only (127.0.0.1) and needs a secret token. Other programs and users on this PC can reach that address, and only the token stops them, so keep this off on a shared Windows account. Off by default."
         }
         Key::SettingsMcpControl => "Let AI agents control Peeper",
         Key::SettingsMcpControlHint => {
@@ -603,8 +603,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::McpActAppStatus => "Read the app status",
         Key::McpActListCameras => "List the cameras",
         Key::McpActSnapshot => "Take a snapshot from {camera}",
-        Key::McpActAlarms => "Read the {n} newest alarms",
-        Key::McpActAlarmsPictures => "Read the {n} newest alarms with their pictures",
+        Key::McpActAlarms => "Read the {n} newest alerts",
+        Key::McpActAlarmsPictures => "Read the {n} newest alerts with their pictures",
         Key::McpActGetEco => "Read Eco mode",
         Key::McpActUpdateStatus => "Check the update status",
         Key::McpActFocus => "Show {camera} in the main window",
@@ -756,8 +756,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SettingsNotificationsKinds => "Event kinds",
 
         // Notification centre & events
-        Key::NotificationsTitle => "Notifications",
-        Key::NotificationsBellTooltip => "Notifications",
+        Key::NotificationsTitle => "Alerts",
+        Key::NotificationsBellTooltip => "Alerts",
         Key::NotificationsMarkAllRead => "Mark all read",
         Key::NotificationsFilterAllCameras => "All cameras",
         Key::NotificationsFilterAllKinds => "All kinds",
@@ -1681,8 +1681,8 @@ pub fn lookup(key: Key) -> &'static str {
             "Let AI agents control Peeper? They can open cameras, change the layout, record and move PTZ cameras."
         }
         Key::SettingsMcpControlAskYes => "Turn on",
-        Key::NotificationsEmptyHint => "Alarms from your cameras show up here when they happen.",
-        Key::NotificationsEmptyFiltered => "No notifications match this filter.",
+        Key::NotificationsEmptyHint => "Alerts from your cameras show up here when they happen.",
+        Key::NotificationsEmptyFiltered => "No alerts match this filter.",
         Key::SettingsSearchHint => "Search settings",
         Key::SettingsSearchResults => "Search results",
         Key::SettingsSearchNone => "No setting matches your search.",
@@ -1753,8 +1753,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::ShortcutSingleKeysHint => {
             "Letters, digits and punctuation that act without Ctrl or Alt. Off, only shortcuts with Ctrl or Alt, the arrows, Space and the ? help sheet work. They never act while you type."
         }
-        Key::TrayAlertsOn => "Alerts: On",
-        Key::TrayAlertsOff => "Alerts: Off",
+        Key::TrayAlertsOn => "Notifications: On",
+        Key::TrayAlertsOff => "Notifications: Off",
         Key::TraySnapshotAll => "Snapshot all cameras",
         Key::TraySnapshotsSaved => "{saved} of {total} snapshots saved",
         Key::TrayOpenSettings => "Open settings",

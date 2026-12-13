@@ -3,9 +3,9 @@
 
 /* Tabs */
 "tab.cameras" = "Cameras";
-"tab.notifications" = "Notifications";
+"tab.notifications" = "Alerts";
 "tab.settings" = "Settings";
-"tab.unreadBadge" = "%d unread notifications";
+"tab.unreadBadge" = "%d unread alerts";
 
 /* Common */
 "action.back" = "Back";
@@ -136,9 +136,9 @@
 "error.engineStart" = "The app engine could not start.";
 
 /* Notifications */
-"notifications.title" = "Notifications";
+"notifications.title" = "Alerts";
 "notifications.markRead" = "Mark all as read";
-"notifications.empty" = "No notifications yet";
+"notifications.empty" = "No alerts yet";
 "notifications.unread" = "Unread";
 "notifications.picture" = "Picture taken at the event";
 "notifications.item.accessibility" = "%@, %@, %@";

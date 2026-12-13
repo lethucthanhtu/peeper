@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Wording: the bell list and the on/off switch are now **Alerts** (VI "Cảnh báo"), a camera alarm is **Alarm** ("Báo động"), and **Notifications** ("Thông báo") means Windows notifications only, including the tray switch, in the desktop and mobile apps.
+
 ## [0.5.50] - 2026-12-13
 
 ### Added

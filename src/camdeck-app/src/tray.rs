@@ -1023,7 +1023,7 @@ mod tests {
                 (MENU_OPEN, "Open Peeper", true, true),
                 (MENU_SNAPSHOT_ALL, "Snapshot all cameras", true, false),
                 (MENU_OPEN_SETTINGS, "Open settings", true, false),
-                (MENU_TOGGLE_ALERTS, "Alerts: On", true, false),
+                (MENU_TOGGLE_ALERTS, "Notifications: On", true, false),
                 (MENU_QUIT, "Quit", true, false),
             ]
         );
@@ -1092,11 +1092,11 @@ mod tests {
         i18n::set_lang(Lang::En);
         let en_on = MenuLabels::current(true);
         assert_eq!(en_on.open, "Open Peeper");
-        assert_eq!(en_on.toggle_alerts, "Alerts: On");
+        assert_eq!(en_on.toggle_alerts, "Notifications: On");
         assert_eq!(en_on.quit, "Quit");
 
         let en_off = MenuLabels::current(false);
-        assert_eq!(en_off.toggle_alerts, "Alerts: Off");
+        assert_eq!(en_off.toggle_alerts, "Notifications: Off");
 
         i18n::set_lang(Lang::Vi);
         let vi_on = MenuLabels::current(true);
