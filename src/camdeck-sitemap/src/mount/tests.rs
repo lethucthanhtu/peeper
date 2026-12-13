@@ -7,9 +7,13 @@ use camdeck_geo::{Estimate, Method, Source};
 use serde_json::{Map, Value};
 
 use super::*;
-use crate::key::{View, ViewKey};
-use crate::model::{HeightRange, Origin, Provenance, Side, SiteFile, Structure, StructureKind};
+use crate::key::{CameraKey, View, ViewKey};
+use crate::model::{
+    HeightRange, Origin, PoseBasis, Provenance, Side, SiteFile, Structure, StructureKind,
+};
 use crate::pose::CameraPose;
+
+mod apply;
 
 /// The house of every test: 10 m by 8 m, its corner at the origin.
 pub(super) const HOUSE: [[f32; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]];

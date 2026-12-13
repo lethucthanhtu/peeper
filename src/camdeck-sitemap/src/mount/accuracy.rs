@@ -1,8 +1,11 @@
 //! How often the guess is right on a synthetic neighbourhood of cameras, and whether its
 //! confidence means what it says. Run with `--nocapture` to see the numbers.
 
+use serde_json::Map;
+
 use super::tests::{at, house};
 use super::*;
+use crate::model::PoseBasis;
 
 /// Trials per run; the generator is seeded, so the numbers are the same every run.
 const TRIALS: usize = 4000;

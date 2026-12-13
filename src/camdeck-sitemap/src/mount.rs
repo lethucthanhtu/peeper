@@ -11,15 +11,14 @@
 //! [`fill`]). The sketch lives in the app's config and changes without a build, so the view adds
 //! it on top (see [`with_sketch`]). An owner fact always wins and is never touched here.
 
-use std::collections::BTreeMap;
-
 use camdeck_geo::Estimate;
-use serde_json::Map;
 
-use crate::key::CameraKey;
-use crate::model::{Mount, MountEstimate, PoseBasis, SiteFile, Spatial};
+use crate::model::{Mount, MountEstimate, Spatial};
 
 mod lean;
+mod store;
+
+pub use store::{apply_sketch, fill};
 
 #[cfg(test)]
 mod accuracy;
@@ -117,43 +116,4 @@ pub fn with_sketch(stored: Option<&MountEstimate>, sketch: Option<SketchCue>) ->
     Some(Guess::of(
         stored.map_or(0.0, |g| g.lean()) + sketch.unwrap_or(0.0),
     ))
-}
-
-/// Store the guess of every camera with `cues` (the cameras the build measured) in the spatial
-/// section. A camera without cues keeps the estimate carried from the last build. Height and
-/// tilt of a new estimate come from the camera's pose; an existing estimate keeps its own.
-/// Owner facts are not touched: they win over the estimate when read.
-pub fn fill(site: &mut SiteFile, cues: &BTreeMap<CameraKey, Cues>) {
-    let Some(spatial) = site.spatial.as_mut() else {
-        return;
-    };
-    // Views sort with `Home` first, so the first view of a camera is its home.
-    let mut done: Vec<&CameraKey> = Vec::new();
-    for (view, pose) in &site.cameras {
-        let camera = &view.camera;
-        let Some(cue) = cues.get(camera).filter(|_| !done.contains(&camera)) else {
-            continue;
-        };
-        done.push(camera);
-        let guess = guess(spatial, &pose.xy, *cue);
-        if guess.mount == Mount::Unknown {
-            spatial.mounts.remove(camera);
-            continue;
-        }
-        let basis = PoseBasis::of(pose);
-        let entry = spatial
-            .mounts
-            .entry(camera.clone())
-            .or_insert_with(|| MountEstimate {
-                height_m: pose.height_m,
-                tilt_deg: pose.tilt_deg,
-                mount: Mount::Unknown,
-                confidence: 0.0,
-                basis,
-                extra: Map::new(),
-            });
-        entry.mount = guess.mount;
-        entry.confidence = guess.confidence;
-        entry.basis = basis;
-    }
 }
