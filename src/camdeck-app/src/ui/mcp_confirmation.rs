@@ -28,20 +28,26 @@ pub enum Choice {
     Deny,
 }
 
+/// How long, in seconds, the Allow buttons of a new prompt ignore clicks, so the second click of
+/// a double-click on the previous prompt cannot allow a call the user has not read.
+const ALLOW_ARM_SECS: f64 = 0.4;
+
 /// The prompts on screen and the answer the user just gave.
 #[derive(Default)]
 pub struct State {
     pub prompts: Vec<Prompt>,
     pub choice: Option<(u64, Choice)>,
-    focused: Option<u64>,
+    /// The prompt on screen and the egui time it first appeared.
+    shown: Option<(u64, f64)>,
 }
 
 /// Draws the oldest prompt as a modal popup over the main window. Every answer is a secondary
 /// button and Deny comes first and holds the focus, so a stray Enter never allows anything;
-/// closing the popup (Esc or the close button) also denies.
+/// closing the popup (Esc or the close button) also denies. The Allow buttons of a new prompt
+/// ignore clicks for [`ALLOW_ARM_SECS`].
 pub fn show(ctx: &egui::Context, state: &mut State) {
     let Some(prompt) = state.prompts.first().cloned() else {
-        state.focused = None;
+        state.shown = None;
         return;
     };
     let spec = ModalSpec::new(
@@ -89,11 +95,15 @@ fn footer(ui: &mut egui::Ui, state: &mut State, prompt: &Prompt) -> Option<Choic
         choices.push(Choice::Session);
         actions.push(DialogAction::secondary(i18n::t(Key::McpAllowSession)));
     }
-    let responses = theme::dialog_action_responses(ui, &actions);
-    if state.focused != Some(prompt.id) {
-        theme::focus_if(ui, &responses[0], true);
-        state.focused = Some(prompt.id);
+    let now = ui.input(|i| i.time);
+    let first_frame = state.shown.is_none_or(|(id, _)| id != prompt.id);
+    if first_frame {
+        state.shown = Some((prompt.id, now));
     }
+    let armed = state
+        .shown
+        .is_some_and(|(_, at)| now - at >= ALLOW_ARM_SECS);
+    let responses = theme::dialog_action_responses(ui, &actions, first_frame.then_some(0));
     if let Some(session) = responses.get(2) {
         ui.ctx().accesskit_node_builder(session.id, |node| {
             node.set_description(i18n::t(Key::McpAllowSessionHint));
@@ -103,6 +113,7 @@ fn footer(ui: &mut egui::Ui, state: &mut State, prompt: &Prompt) -> Option<Choic
         .iter()
         .position(egui::Response::clicked)
         .map(|i| choices[i])
+        .filter(|&c| c == Choice::Deny || armed)
 }
 
 #[cfg(test)]
@@ -113,9 +124,15 @@ mod tests {
     use super::*;
 
     fn harness(can_remember: bool) -> egui_kittest::Harness<'static, State> {
+        harness_stepping(can_remember, 0.25)
+    }
+
+    /// A harness whose frames are `step_dt` seconds apart.
+    fn harness_stepping(can_remember: bool, step_dt: f32) -> egui_kittest::Harness<'static, State> {
         i18n::set_lang(i18n::Lang::En);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(egui::vec2(640.0, 360.0))
+            .with_step_dt(step_dt)
             .with_context_setup(|ctx| {
                 i18n::install_fonts(ctx);
                 crate::ui::theme::install(ctx);
@@ -190,6 +207,65 @@ mod tests {
     fn escape_denies() {
         let mut harness = harness(true);
         harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(harness.state().choice, Some((7, Choice::Deny)));
+    }
+
+    fn prompt(id: u64) -> Prompt {
+        Prompt {
+            id,
+            client: "Test client".into(),
+            action: "Turn Eco mode on".into(),
+            can_remember: true,
+        }
+    }
+
+    #[test]
+    fn the_close_button_denies() {
+        let mut harness = harness(true);
+        harness.get_by_label(i18n::close_dialog()).click();
+        harness.run();
+        assert_eq!(harness.state().choice, Some((7, Choice::Deny)));
+    }
+
+    #[test]
+    fn the_next_prompt_gets_the_deny_focus_again() {
+        let mut harness = harness(true);
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(harness.state().choice, Some((7, Choice::Deny)));
+        harness.state_mut().prompts = vec![prompt(8)];
+        harness.state_mut().choice = None;
+        harness.run();
+        harness.key_press(egui::Key::Enter);
+        harness.run();
+        assert_eq!(harness.state().choice, Some((8, Choice::Deny)));
+    }
+
+    #[test]
+    fn allow_ignores_clicks_right_after_a_prompt_appears() {
+        let mut harness = harness_stepping(true, 0.05);
+        harness.get_by_label(i18n::t(Key::McpAllowOnce)).click();
+        harness.run();
+        assert_eq!(harness.state().choice, None, "too soon to allow");
+        harness.run_steps(10);
+        harness.get_by_label(i18n::t(Key::McpAllowOnce)).click();
+        harness.run();
+        assert_eq!(harness.state().choice, Some((7, Choice::Once)));
+
+        // A quick second click lands on the next prompt: it must not answer it.
+        harness.state_mut().prompts = vec![prompt(8)];
+        harness.state_mut().choice = None;
+        harness.run();
+        harness.get_by_label(i18n::t(Key::McpAllowSession)).click();
+        harness.run();
+        assert_eq!(harness.state().choice, None, "carry-over click allowed");
+    }
+
+    #[test]
+    fn deny_works_right_after_a_prompt_appears() {
+        let mut harness = harness_stepping(true, 0.05);
+        harness.get_by_label(i18n::t(Key::McpDeny)).click();
         harness.run();
         assert_eq!(harness.state().choice, Some((7, Choice::Deny)));
     }

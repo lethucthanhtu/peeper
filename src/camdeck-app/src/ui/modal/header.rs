@@ -91,7 +91,8 @@ pub(super) fn popup_header_with_extra(
         if drag_right > bar_rect.left() {
             let drag_rect =
                 Rect::from_min_max(bar_rect.min, Pos2::new(drag_right, bar_rect.bottom()));
-            let resp = ui.interact(drag_rect, id.with("drag"), Sense::click_and_drag());
+            // Not focusable: the drag strip is no Tab stop between Close and the body.
+            let resp = ui.interact(drag_rect, id.with("drag"), Sense::CLICK | Sense::DRAG);
             if resizable && resp.double_clicked() {
                 let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
                 ui.ctx()

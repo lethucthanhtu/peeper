@@ -162,7 +162,7 @@ Font family: Windows system **Segoe UI** with Vietnamese glyph coverage (already
   - Right: header actions (`ICON_BUTTON`, `30 px`), then a `28 × 28 px` ghost close icon button
     (`Icon::Close`) at the right edge, subtle `bg_hover` fill on hover, accessible label
     `i18n::close_dialog()`.
-  - Tab order: title, header actions, Close, then the body.
+  - Tab order: header actions, Close, then the body. The title drag strip is not a Tab stop.
   - Bottom edge: `1 px` hairline divider (`pal.border`).
 - **Scrollable Body**:
   - Vertical `ScrollArea` with solid non-floating scrollbar gutter (`theme::scroll_style()`).
