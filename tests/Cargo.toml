@@ -92,6 +92,10 @@ name = "perf"
 path = "perf.rs"
 
 [[test]]
+name = "perf_budget"
+path = "perf_budget.rs"
+
+[[test]]
 name = "support_harness"
 path = "support_harness.rs"
 

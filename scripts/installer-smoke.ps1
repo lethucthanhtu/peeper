@@ -1,5 +1,6 @@
 # Smoke test for the Peeper MSI. It installs silently into a scratch folder, checks the result,
 # uninstalls, and checks that nothing is left behind except a data folder the test planted.
+# Before that it checks, without installing, that the default folder is %LOCALAPPDATA%\Programs\Peeper.
 #   - files: peeper.exe, peeper.mcpb (the Claude Desktop extension; peeper-mcp.exe must be absent),
 #     the FFmpeg DLLs, bridges\ezviz, bridges\imou, models\yolox_nano.onnx, THIRD_PARTY_NOTICES.md
 #   - Start Menu shortcut with AppUserModelID "Peeper"; no desktop shortcut by default
@@ -111,6 +112,48 @@ function New-UpgradeMsi([string]$Path, [string]$Version) {
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($info)
     [void][Runtime.InteropServices.Marshal]::ReleaseComObject($db)
     return $newCode
+}
+
+# With no INSTALLFOLDER given and no saved folder, the default must be the user's own programs
+# folder: a user without admin rights cannot write C:\Program Files. Resolved without installing,
+# once per sequence (InstallExecuteSequence is what /qn and the in-app updater run); AppSearch is
+# skipped so a folder saved on this PC does not hide the default.
+function Get-DefaultInstallFolder([string]$Path, [string]$Sequence) {
+    $release = { param($o) if ($o) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) } }
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db = $null; $view = $null; $session = $null
+    try {
+        $db = $installer.OpenDatabase($Path, 0)
+        $view = $db.OpenView("SELECT ``Action``, ``Condition`` FROM ``$Sequence`` ORDER BY ``Sequence``")
+        [void]$view.Execute()
+        $steps = @()
+        while ($row = $view.Fetch()) {
+            $steps += , @($row.StringData(1), $row.StringData(2))
+            & $release $row
+        }
+        [void]$view.Close()
+        & $release $view; $view = $null
+        & $release $db; $db = $null
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        $installer.UILevel = 2
+        $session = $installer.OpenPackage($Path, 1)
+        foreach ($step in $steps) {
+            $action, $condition = $step
+            if ($action -notin 'SetINSTALLFOLDER', 'SetDefaultInstallFolder', 'CostInitialize', 'FileCost', 'CostFinalize') { continue }
+            if ($condition -and $session.EvaluateCondition($condition) -ne 1) { continue }
+            [void]$session.DoAction($action)
+            # Folders are fixed at CostFinalize; a folder set after it would not reach the install.
+            if ($action -eq 'CostFinalize') { break }
+        }
+        return $session.Property('INSTALLFOLDER')
+    } finally {
+        & $release $session; & $release $view; & $release $db; & $release $installer
+    }
+}
+$expectedDefault = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\Peeper'
+foreach ($sequence in 'InstallUISequence', 'InstallExecuteSequence') {
+    $resolvedDefault = Get-DefaultInstallFolder $Msi $sequence
+    Check ($resolvedDefault.TrimEnd('\') -ieq $expectedDefault) "$sequence default folder is $expectedDefault (got '$resolvedDefault')"
 }
 
 Write-Host "install $Msi -> $InstallDir"

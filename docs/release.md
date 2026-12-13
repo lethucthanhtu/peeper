@@ -40,7 +40,13 @@ Then, from the repo root:
 ```powershell
 scripts\installer.ps1            # release build, stage, then wix build
 scripts\installer.ps1 -NoBuild   # reuse the existing release build
+scripts\installer.ps1 -NoSync    # build an MSI without cloud sync (CI smoke test, never ship it)
 ```
+
+The script stops before building when `PEEPER_SYNC_URL` or `PEEPER_SYNC_ANON_KEY` is empty or
+invalid, because an MSI built without them shows "Local mode" and has no Google sign-in.
+`-NoSync` skips the check and prints a warning. The check reads only the environment, so with
+`-NoBuild` rebuild first with the same values.
 
 The script:
 
@@ -321,7 +327,7 @@ signature is what Peeper itself checks.
 `scripts\release.ps1` does the same locally:
 
 ```powershell
-scripts\installer.ps1                 # build the MSI
+scripts\installer.ps1                 # build the MSI (needs PEEPER_SYNC_URL and PEEPER_SYNC_ANON_KEY set)
 scripts\installer-smoke.ps1           # test it
 scripts\release.ps1 -DryRun           # every check, writes the .sha256, creates nothing
 scripts\release.ps1 -NotesFile notes.md

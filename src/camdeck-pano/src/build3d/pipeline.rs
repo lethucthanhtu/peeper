@@ -7,10 +7,13 @@ use serde_json::Value;
 use super::BuildError;
 use super::atomic::write_atomic;
 use super::checkpoint::{Checkpoints, checkpoint_key};
-use super::stage::{PassThrough, Stage, StageCtx};
+use super::stage::{Stage, StageCtx};
 use crate::protocol::build3d::{Job, RESULT_FILE};
 use crate::stitch::Budget;
 use crate::stitch::parallel::MAX_THREADS;
+
+mod geometry;
+use geometry::Geometry;
 
 /// The worker threads a build may use: what the request asks for, at least one and never more
 /// than [`MAX_THREADS`].
@@ -31,10 +34,11 @@ impl Pipeline {
         Self { stages }
     }
 
-    /// The first-build pipeline the helper runs. Until the 3D estimator exists it is a single
-    /// [`PassThrough`] stage.
+    /// The first-build pipeline the helper runs: the `"geometry"` stage, which turns the site's
+    /// top-level `"cues"` into detected walls and buildings under `"spatial"`. A site without
+    /// cues comes out unchanged.
     pub fn first_build() -> Self {
-        Self::new(vec![Box::new(PassThrough)])
+        Self::new(vec![Box::new(Geometry)])
     }
 
     /// Runs the build. `progress` receives the running stage and the fraction of the whole

@@ -203,7 +203,7 @@ fn progress_covers_the_whole_build_in_order() {
 }
 
 #[test]
-fn first_build_passes_the_site_through() {
+fn first_build_passes_a_site_without_cues_through() {
     let dir = tempfile::tempdir().expect("temp dir");
     let job = job(dir.path(), 4);
 
@@ -215,7 +215,7 @@ fn first_build_passes_the_site_through() {
         result_of(&job),
         Some(json!({"cameras": [{"name": "gate"}]}))
     );
-    assert_eq!(checkpoint_names(&job), ["01-site.json"]);
+    assert_eq!(checkpoint_names(&job), ["01-geometry.json"]);
 }
 
 #[test]
@@ -323,5 +323,105 @@ fn a_progress_error_stops_the_build() {
 
     assert!(matches!(outcome, Err(BuildError::Io(_))), "{outcome:?}");
     assert_eq!(runs.load(Ordering::SeqCst), 1, "stage b never ran");
+    assert_eq!(result_of(&job), None);
+}
+
+/// A site whose cues describe one wall along y = 4: a ground-mask edge and a corner on it.
+fn site_with_wall_cues() -> Value {
+    json!({
+        "cameras": [{"name": "gate"}],
+        "cues": {
+            "keys": [{"id": 1, "key": "gate"}],
+            "cameras": [{"id": 1, "xy": [3.0, 0.0], "xy_sigma_m": 0.1}],
+            "ground_edges": [{"camera": 1, "ends": [[0.0, 4.0], [6.0, 4.0]], "sigma_m": 0.1}],
+            "corners": [{"camera": 1, "at": [6.0, 4.0], "sigma_m": 0.1}],
+        },
+    })
+}
+
+fn run_first_build(job: &Job) -> Result<(), BuildError> {
+    Pipeline::first_build().run(job, &Budget::new(LONG), &mut |_, _| Ok(()))
+}
+
+#[test]
+fn cues_become_detected_structures_in_the_result() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let job = job(dir.path(), 2);
+    std::fs::write(&job.site, site_with_wall_cues().to_string()).expect("site");
+
+    run_first_build(&job).expect("build");
+
+    let result = result_of(&job).expect("result");
+    let structures = result["spatial"]["structures"]
+        .as_array()
+        .expect("structures");
+    assert!(!structures.is_empty(), "{result}");
+    assert_eq!(structures[0]["source"], json!("detected"));
+    assert_eq!(structures[0]["seen_by"], json!(["gate"]));
+    assert_eq!(
+        result["cues"],
+        site_with_wall_cues()["cues"],
+        "cues are kept"
+    );
+}
+
+#[test]
+fn a_site_without_cues_gets_no_spatial_section() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let job = job(dir.path(), 2);
+
+    run_first_build(&job).expect("build");
+
+    let result = result_of(&job).expect("result");
+    assert!(result.get("spatial").is_none(), "{result}");
+}
+
+#[test]
+fn empty_cues_find_no_structure_and_keep_owner_facts() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let job = job(dir.path(), 2);
+    let owner = json!({
+        "id": 3, "kind": "wall", "points": [[0.0, 0.0], [2.0, 0.0]], "source": "owner",
+        "confidence": 1.0, "uncertainty_m": 0.1, "future_field": 7,
+    });
+    let old_detection = json!({
+        "id": 1, "kind": "wall", "points": [[5.0, 5.0], [8.0, 5.0]], "source": "detected",
+        "confidence": 0.5, "uncertainty_m": 0.3,
+    });
+    let site = json!({
+        "cues": {},
+        "spatial": {"structures": [old_detection, owner], "future_section": true},
+    });
+    std::fs::write(&job.site, site.to_string()).expect("site");
+
+    run_first_build(&job).expect("build");
+
+    let result = result_of(&job).expect("result");
+    let structures = result["spatial"]["structures"]
+        .as_array()
+        .expect("structures");
+    assert_eq!(structures.len(), 1, "{result}");
+    assert_eq!(structures[0]["id"], json!(3));
+    assert_eq!(structures[0]["source"], json!("owner"));
+    assert_eq!(
+        structures[0]["future_field"],
+        json!(7),
+        "unknown field kept"
+    );
+    assert_eq!(result["spatial"]["future_section"], json!(true));
+}
+
+#[test]
+fn unreadable_cues_fail_the_build_without_result() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let job = job(dir.path(), 2);
+    std::fs::write(&job.site, r#"{"cues": {"corners": "no"}}"#).expect("site");
+
+    let outcome = run_first_build(&job);
+
+    assert!(
+        matches!(outcome, Err(BuildError::BadSite(_))),
+        "{outcome:?}"
+    );
     assert_eq!(result_of(&job), None);
 }

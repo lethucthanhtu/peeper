@@ -2,8 +2,14 @@
 //!
 //! [`start`] wraps the app. It stamps the first presented frame against the process
 //! creation time, samples the private working set and the tiles' decode paths after
-//! [`SAMPLE_AFTER`], writes a small JSON report and closes the window.
-#![allow(unsafe_code)] // GetProcessTimes / GetProcessMemoryInfo; see `win`.
+//! [`SAMPLE_AFTER`], writes a small JSON report and closes the window. It also counts the
+//! decoded frames the UI skipped ([`frames`]).
+#![allow(unsafe_code)] // GetProcessTimes / GetProcessMemoryInfo; see `win` and `cpu`.
+
+pub mod cpu;
+pub mod frames;
+
+pub use frames::taken;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -66,6 +72,12 @@ pub struct Report {
     pub decode_paths: Vec<String>,
     /// Number of running tiles when sampled.
     pub tiles: u64,
+    /// Frames the UI painted, all tiles, up to the sample.
+    pub frames_presented: u64,
+    /// Decoded frames replaced before the UI painted them (not pre-decode demux drops).
+    pub frames_skipped: u64,
+    /// `frames_skipped` as a percentage of all decoded frames.
+    pub frame_drop_pct: f64,
 }
 
 impl Report {
@@ -124,6 +136,7 @@ pub fn write_report(path: &Path, report: &Report) -> std::io::Result<()> {
 /// Wraps `app` so it measures itself and writes `path` after [`SAMPLE_AFTER`].
 pub fn start(path: PathBuf, app: CamDeckApp) -> PerfApp {
     tracing::info!(path = %path.display(), "perf report enabled");
+    frames::enable();
     PerfApp {
         inner: app,
         path,
@@ -163,6 +176,7 @@ impl PerfApp {
             .map(|h| h.state().borrow().path)
             .collect();
         let mem = win::memory();
+        let shown = frames::totals();
         Report {
             first_present_ms: self.first_present_ms.unwrap_or(f64::NAN),
             private_ws_mb_60s: mem.map_or(f64::NAN, |m| bytes_to_mb(m.private_working_set)),
@@ -176,6 +190,9 @@ impl PerfApp {
             peak_private_bytes_mb: mem.map_or(f64::NAN, |m| bytes_to_mb(m.peak_private_bytes)),
             tiles: views.len() as u64,
             decode_paths: decode_paths(views),
+            frames_presented: shown.presented,
+            frames_skipped: shown.skipped,
+            frame_drop_pct: shown.drop_pct(),
         }
     }
 }
@@ -316,6 +333,9 @@ mod tests {
             peak_private_bytes_mb: 450.0,
             decode_paths: vec!["hw".into()],
             tiles: 2,
+            frames_presented: 300,
+            frames_skipped: 3,
+            frame_drop_pct: 0.99,
         };
         let v: serde_json::Value = serde_json::from_str(&r.to_json()).unwrap();
         assert_eq!(v["first_present_ms"], 412.5);
@@ -328,7 +348,10 @@ mod tests {
         assert_eq!(v["peak_private_bytes_mb"], 450.0);
         assert_eq!(v["decode_paths"], serde_json::json!(["hw"]));
         assert_eq!(v["tiles"], 2);
-        assert_eq!(v.as_object().unwrap().len(), 10);
+        assert_eq!(v["frames_presented"], 300);
+        assert_eq!(v["frames_skipped"], 3);
+        assert_eq!(v["frame_drop_pct"], 0.99);
+        assert_eq!(v.as_object().unwrap().len(), 13);
     }
 
     #[test]
@@ -396,6 +419,9 @@ mod tests {
             peak_private_bytes_mb: 8.0,
             decode_paths: vec![],
             tiles: 0,
+            frames_presented: 0,
+            frames_skipped: 0,
+            frame_drop_pct: 0.0,
         };
         write_report(&path, &r).unwrap();
         let back: serde_json::Value =
