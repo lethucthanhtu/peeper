@@ -10,6 +10,7 @@ pub mod facing;
 // The 3D view of the site map.
 pub mod iso;
 pub mod pan_range;
+pub mod scale;
 pub mod wall;
 
 /// Why an area is suggested: its cameras sit close together on the built map.

@@ -1,0 +1,236 @@
+//! Zoom and pan of the flat map (audit D-map-03). The view starts fitted to the whole map; the
+//! wheel, a pinch, a drag on the background, the `+`, `-` and Fit buttons and, with the map
+//! surface focused, the `+`, `-`, `0` and arrow keys move it. The view lives in egui's temp
+//! memory, so it is not saved.
+
+use eframe::egui::{self, Align, Key, Layout, Pos2, Rect, Role, Sense, UiBuilder, Vec2};
+
+use super::set_a11y;
+use crate::i18n::map::scale as say;
+use crate::ui::sitemap_view::canvas::Frame;
+use crate::ui::theme;
+
+/// The view never zooms out or in further than this, times the fitted view.
+const MIN_ZOOM: f32 = 0.5;
+const MAX_ZOOM: f32 = 16.0;
+/// One press of `+` or `-` zooms by this factor.
+const STEP: f32 = 1.25;
+/// One arrow key press pans by this share of the canvas.
+const PAN_SHARE: f32 = 0.1;
+/// Zoom factor per pixel of wheel scroll, as a power of e.
+const WHEEL_PER_PX: f32 = 0.002;
+/// The side of the zoom buttons, pixels.
+const BUTTON_PX: f32 = 24.0;
+
+/// How far the view is from the fitted one: zoomed `zoom` times, its centre moved `pan` metres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct View {
+    zoom: f32,
+    pan: [f32; 2],
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View {
+            zoom: 1.0,
+            pan: [0.0; 2],
+        }
+    }
+}
+
+impl View {
+    fn apply(self, fit: Frame) -> Frame {
+        fit.zoomed(self.zoom, self.pan)
+    }
+
+    /// Zoomed by `factor`, the site point under screen point `at` kept in place.
+    fn zoom_at(self, fit: Frame, factor: f32, at: Pos2) -> Self {
+        let site = self.apply(fit).to_site(at);
+        let zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let centre = fit.zoomed(zoom, self.pan).pinned(site, at).centre_m();
+        let base = fit.centre_m();
+        View {
+            zoom,
+            pan: [centre[0] - base[0], centre[1] - base[1]],
+        }
+    }
+
+    /// Moved with the map dragged `delta` pixels.
+    fn dragged(self, fit: Frame, delta: Vec2) -> Self {
+        let px_per_m = fit.zoomed(self.zoom, self.pan).px(1.0);
+        View {
+            pan: [
+                self.pan[0] - delta.x / px_per_m,
+                self.pan[1] + delta.y / px_per_m,
+            ],
+            ..self
+        }
+    }
+}
+
+fn view_id(ui: &egui::Ui) -> egui::Id {
+    ui.scope_id().with("sitemap.view")
+}
+
+fn load(ui: &egui::Ui) -> View {
+    ui.data(|d| d.get_temp(view_id(ui))).unwrap_or_default()
+}
+
+fn store(ui: &egui::Ui, view: View) {
+    ui.data_mut(|d| d.insert_temp(view_id(ui), view));
+}
+
+/// The frame the map is drawn in: `fit` zoomed and panned by the owner. Makes the background of
+/// `rect` a focusable surface that takes the wheel, pinch, drag and keys.
+pub fn frame(ui: &mut egui::Ui, rect: Rect, fit: Frame) -> Frame {
+    let mut view = load(ui);
+    let resp = ui.interact(rect, view_id(ui), Sense::click_and_drag());
+    set_a11y(ui, &resp, Role::Pane, say::surface(), None);
+    if resp.clicked() {
+        resp.request_focus();
+    }
+    if resp.dragged() {
+        view = view.dragged(fit, resp.drag_delta());
+    }
+    if resp.contains_pointer() {
+        let (pinch, wheel, pointer) = ui.input(|i| {
+            (
+                i.zoom_delta(),
+                i.smooth_scroll_delta.y,
+                i.pointer.hover_pos(),
+            )
+        });
+        let factor = pinch * (wheel * WHEEL_PER_PX).exp();
+        if let Some(at) = pointer.filter(|_| factor != 1.0) {
+            view = view.zoom_at(fit, factor, at);
+            // The wheel zoomed the map: a scroll area round it must not scroll as well.
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+        }
+    }
+    if resp.has_focus() {
+        view = keys(ui, &resp, fit, rect, view);
+    }
+    theme::paint_focus_ring(ui, &resp, theme::radius::MD);
+    store(ui, view);
+    view.apply(fit)
+}
+
+/// `+` and `-` zoom about the centre, `0` fits, the arrows pan a tenth of the canvas.
+fn keys(ui: &egui::Ui, resp: &egui::Response, fit: Frame, rect: Rect, view: View) -> View {
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            resp.id,
+            egui::EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..Default::default()
+            },
+        );
+    });
+    // Ctrl/Cmd or Alt with + - 0 belong to the app's own zoom, not the map.
+    if ui.input(|i| i.modifiers.command || i.modifiers.alt) {
+        return view;
+    }
+    let pressed = |key: Key| ui.input(|i| i.key_pressed(key));
+    let mut view = view;
+    if pressed(Key::Plus) || pressed(Key::Equals) {
+        view = view.zoom_at(fit, STEP, rect.center());
+    }
+    if pressed(Key::Minus) {
+        view = view.zoom_at(fit, 1.0 / STEP, rect.center());
+    }
+    if pressed(Key::Num0) {
+        view = View::default();
+    }
+    let dx = f32::from(pressed(Key::ArrowRight)) - f32::from(pressed(Key::ArrowLeft));
+    let dy = f32::from(pressed(Key::ArrowUp)) - f32::from(pressed(Key::ArrowDown));
+    let step = rect.size() * PAN_SHARE;
+    view.dragged(fit, Vec2::new(-dx * step.x, dy * step.y))
+}
+
+/// The Zoom in, Zoom out and Fit buttons at the bottom right of `rect`.
+pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame) {
+    let pad = theme::space::SM;
+    let size = Vec2::splat(BUTTON_PX);
+    // Laid out left to right in visual order (−, +, Fit) so Tab and a screen
+    // reader meet the buttons in the order the eye does.
+    let fit_w = egui::WidgetText::from(say::fit())
+        .into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button)
+        .size()
+        .x
+        + 2.0 * ui.spacing().button_padding.x;
+    let width = 2.0 * BUTTON_PX + fit_w.max(BUTTON_PX) + 2.0 * ui.spacing().item_spacing.x;
+    let strip = Rect::from_min_max(
+        Pos2::new(rect.right() - pad - width, rect.bottom() - pad - BUTTON_PX),
+        Pos2::new(rect.right() - pad, rect.bottom() - pad),
+    );
+    let mut view = load(ui);
+    let before = view;
+    let layout = Layout::left_to_right(Align::Center);
+    ui.scope_builder(UiBuilder::new().max_rect(strip).layout(layout), |ui| {
+        if button(ui, "\u{2212}", say::zoom_out(), size) {
+            view = view.zoom_at(fit, 1.0 / STEP, rect.center());
+        }
+        if button(ui, "+", say::zoom_in(), size) {
+            view = view.zoom_at(fit, STEP, rect.center());
+        }
+        if button(ui, say::fit(), say::fit(), size) {
+            view = View::default();
+        }
+    });
+    if view != before {
+        store(ui, view);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// A small button showing `text`, named `name` for a screen reader; whether it was clicked.
+fn button(ui: &mut egui::Ui, text: &str, name: &str, size: Vec2) -> bool {
+    let resp = ui.add(egui::Button::new(text).min_size(size));
+    set_a11y(ui, &resp, Role::Button, name, None);
+    resp.on_hover_text(name).clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{pos2, vec2};
+
+    use super::*;
+
+    fn fit() -> Frame {
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0));
+        Frame::fit(rect, [-10.0, -10.0], [10.0, 10.0])
+    }
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_pointer() {
+        let at = pos2(300.0, 80.0);
+        let site = fit().to_site(at);
+        let view = View::default().zoom_at(fit(), 2.0, at);
+        let moved = view.apply(fit()).to_screen(site);
+        assert!((moved - at).length() < 1e-3, "{moved:?} vs {at:?}");
+        assert_eq!(view.zoom, 2.0);
+    }
+
+    #[test]
+    fn the_zoom_stays_within_its_limits() {
+        let mut view = View::default();
+        for _ in 0..40 {
+            view = view.zoom_at(fit(), STEP, pos2(200.0, 150.0));
+        }
+        assert_eq!(view.zoom, MAX_ZOOM);
+        for _ in 0..80 {
+            view = view.zoom_at(fit(), 1.0 / STEP, pos2(200.0, 150.0));
+        }
+        assert_eq!(view.zoom, MIN_ZOOM);
+    }
+
+    #[test]
+    fn dragging_moves_the_map_with_the_pointer() {
+        let site = [1.0, 2.0];
+        let before = fit().to_screen(site);
+        let view = View::default().dragged(fit(), vec2(30.0, -20.0));
+        let after = view.apply(fit()).to_screen(site);
+        assert!((after - before - vec2(30.0, -20.0)).length() < 1e-3);
+    }
+}

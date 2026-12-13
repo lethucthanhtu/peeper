@@ -22,7 +22,7 @@ const MARGIN_M: f32 = 2.0;
 /// The side of the map when nothing is on it, metres.
 const EMPTY_HALF_M: f32 = 5.0;
 /// Corners on the arc of a camera cone.
-const CONE_STEPS: usize = 12;
+pub const CONE_STEPS: usize = 12;
 /// A cone never opens wider than this, degrees (a wider one is no longer convex).
 const MAX_CONE_DEG: f32 = 170.0;
 /// Opacity of the cones and of the blind-spot tint.
@@ -76,6 +76,31 @@ impl Frame {
     pub fn px(&self, metres: f32) -> f32 {
         metres * self.px_per_m
     }
+
+    /// The same view `zoom` times closer, its centre moved by `pan` metres.
+    pub fn zoomed(self, zoom: f32, pan: [f32; 2]) -> Self {
+        Frame {
+            centre_m: [self.centre_m[0] + pan[0], self.centre_m[1] + pan[1]],
+            px_per_m: self.px_per_m * zoom,
+            ..self
+        }
+    }
+
+    /// The same scale, moved so site point `site` (metres) is at screen point `at`.
+    pub fn pinned(self, site: [f32; 2], at: Pos2) -> Self {
+        Frame {
+            centre_m: [
+                site[0] - (at.x - self.centre_px.x) / self.px_per_m,
+                site[1] + (at.y - self.centre_px.y) / self.px_per_m,
+            ],
+            ..self
+        }
+    }
+
+    /// The site point (metres) at the centre of the view.
+    pub fn centre_m(self) -> [f32; 2] {
+        self.centre_m
+    }
 }
 
 /// The colour of a camera: a camera that moved and is not located again is drawn greyed.
@@ -94,8 +119,12 @@ pub struct Cone {
     pub known: bool,
 }
 
-/// The box (metres) that holds the grid and every camera, with a margin.
-pub fn bounds(site: &SiteFile) -> ([f32; 2], [f32; 2]) {
+/// The box (metres) that holds the grid, every camera and the far edge of each cone drawn by
+/// `cone_of`, with a margin.
+pub fn bounds(
+    site: &SiteFile,
+    cone_of: impl Fn(&camdeck_sitemap::ViewKey, &CameraPose) -> Option<Cone>,
+) -> ([f32; 2], [f32; 2]) {
     let mut lo = [f32::INFINITY; 2];
     let mut hi = [f32::NEG_INFINITY; 2];
     let mut take = |p: [f32; 2]| {
@@ -112,8 +141,13 @@ pub fn bounds(site: &SiteFile) -> ([f32; 2], [f32; 2]) {
             g.origin[1] + g.h as i32,
         ));
     }
-    for pose in site.cameras.values() {
+    for (view, pose) in &site.cameras {
         take(pose.xy.value);
+        if let Some(c) = cone_of(view, pose) {
+            arc(pose, c, reach_m(pose), CONE_STEPS)
+                .into_iter()
+                .for_each(&mut take);
+        }
     }
     if !lo[0].is_finite() {
         return ([-EMPTY_HALF_M; 2], [EMPTY_HALF_M; 2]);

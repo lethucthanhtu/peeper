@@ -24,6 +24,12 @@ use crate::ui::map::zone_bar::ZoneEdit;
 use crate::ui::story_card::text::fill;
 use crate::ui::theme::{self, radius};
 
+mod label;
+mod scale;
+#[cfg(test)]
+mod tests;
+mod zoom;
+
 /// The side of the area a camera or a blind spot can be hit in, pixels.
 const HIT_PX: f32 = 26.0;
 /// Radius of a camera dot, pixels.
@@ -68,8 +74,9 @@ impl Ctx<'_> {
 pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    let (min, max) = canvas::bounds(cx.site);
-    let frame = Frame::fit(rect, min, max);
+    let (min, max) = canvas::bounds(cx.site, |v, p| mark::cone(cx, v, p));
+    let fit = Frame::fit(rect, min, max);
+    let frame = zoom::frame(ui, rect, fit);
     let label = group_label(cx);
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -77,6 +84,8 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             .accessibility_role(Role::Group)
             .accessibility_label(label),
         |ui| {
+            // Zoomed in, the cameras and their names stay inside the canvas.
+            ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             let painter = ui.painter_at(rect);
             canvas::paint(
                 &painter,
@@ -100,6 +109,8 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             }
         },
     );
+    scale::paint(ui, rect, &frame, &cx.site.scale);
+    zoom::controls(ui, rect, fit);
     msgs
 }
 
@@ -175,6 +186,7 @@ fn cameras(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) -> V
     let mut msgs = Vec::new();
     let p = theme::palette();
     let editable = !cx.state.sitemap.read_only;
+    let mut labels = label::Labels::default();
     for (view, pose) in &cx.site.cameras {
         let known = cx.known(view);
         let facing = mark::of(cx, view);
@@ -213,13 +225,9 @@ fn cameras(ui: &mut egui::Ui, cx: &Ctx, frame: &Frame, mem: &mut ViewState) -> V
         if mem.selected.as_ref() == Some(view) {
             painter.circle_stroke(centre, DOT_PX + 4.0, egui::Stroke::new(2.0, colour));
         }
-        painter.text(
-            centre + Vec2::new(DOT_PX + 6.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            &name,
-            theme::font(theme::text::CAPTION),
-            if shown { p.text } else { p.text_faint },
-        );
+        let ink = if shown { p.text } else { p.text_muted };
+        let at = centre + Vec2::new(DOT_PX + 6.0, 0.0);
+        label::paint(painter, &mut labels, at, &name, ink);
         theme::paint_focus_ring(ui, &resp, radius::MD);
     }
     msgs
