@@ -1,5 +1,6 @@
-//! "Sweep PTZ cameras first" on the Map screen: the checkbox, the approval text, the messages
-//! that Build map sends, and the progress while the sweep runs. Synthetic cameras only.
+//! PTZ cameras on the Map screen while no map is built (ADR-0078 S1): no sweep option, an
+//! automatic start that never moves a camera, a plain retry after a failed build, and the
+//! progress while a sweep runs. Synthetic cameras only.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,14 +15,14 @@ use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::traits::Preset;
 use camdeck_media::path::TileView;
 
-use super::{dev, state_with};
+use super::{dev, live, state_with};
 use crate::i18n::{self, scan as words};
-use crate::state::scan::ScanEvent;
+use crate::state::scan::{ConfigMode, ScanConfig, ScanEvent, ScanPlan, plan};
 use crate::state::{AppState, Msg};
 use crate::ui::TileSource;
 use crate::ui::grid::GridMemory;
 use crate::ui::map::sketch::Map2dState;
-use crate::ui::sitemap_view::{ViewState, sweep};
+use crate::ui::sitemap_view::ViewState;
 use crate::ui::theme;
 
 /// Every camera reports pan, tilt and saved positions; no live video.
@@ -108,87 +109,81 @@ fn rig(state: AppState, ptz: bool) -> Rig {
 }
 
 const OPTION: &str = "Sweep PTZ cameras first";
+const BUILD: &str = "Build map from cameras";
+
+/// Whether any sent message would move a camera: a scan, a sweep or a PTZ command.
+fn moves_a_camera(sent: &[String]) -> bool {
+    sent.iter()
+        .any(|m| m.contains("Scan(") || m.contains("SweepThenBuild") || m.contains("Ptz("))
+}
+
+/// A sweep plan over the two saved positions of camera 0.
+fn a_plan() -> ScanPlan {
+    let caps = PtzCaps {
+        continuous: true,
+        presets: true,
+        ..PtzCaps::default()
+    };
+    let cfg = ScanConfig {
+        presets: vec![PresetId::new("1"), PresetId::new("2")],
+        home: PresetId::new("1"),
+        mode: ConfigMode::Presets {
+            stops: vec![PresetId::new("2")],
+        },
+        hfov_prior_deg: 60.0,
+    };
+    plan(&caps, &cfg).expect("a plan")
+}
 
 #[test]
-fn the_option_shows_unticked_and_a_plain_build_sends_a_plain_start() {
-    let mut rig = rig(state(), true);
-    rig.harness.get_by_role_and_label(Role::CheckBox, OPTION);
+fn the_map_screen_offers_no_sweep_and_no_build_button() {
+    let rig = rig(state(), true);
     assert!(
         rig.harness
-            .query_by_label(words::scan_approval_title())
-            .is_none(),
-        "the approval text waits for the tick"
+            .query_by_role_and_label(Role::CheckBox, OPTION)
+            .is_none()
     );
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Build map from cameras")
-        .click();
-    rig.harness.run();
+    assert!(rig.harness.query_by_label(words::sweep_consent()).is_none());
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, BUILD)
+            .is_none()
+    );
+    assert!(rig.sent().is_empty(), "{:?}", rig.sent());
+}
+
+#[test]
+fn a_live_ptz_camera_starts_a_plain_build_that_moves_no_camera() {
+    let mut st = state();
+    crate::state::scan::make_scannable(&mut st, &dev(0));
+    live(&mut st, 0);
+    let rig = rig(st, true);
     let sent = rig.sent();
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("Sitemap(StartBuild)"), "{sent:?}");
+    assert!(!moves_a_camera(&sent), "{sent:?}");
 }
 
 #[test]
-fn ticking_shows_the_approval_and_build_sends_approve_then_the_sweep() {
-    let mut rig = rig(state(), true);
-    rig.harness
-        .get_by_role_and_label(Role::CheckBox, OPTION)
-        .click();
-    rig.harness.run();
-    rig.harness.get_by_label(words::scan_approval_title());
-    rig.harness.get_by_label(words::sweep_consent());
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Build map from cameras")
-        .click();
-    rig.harness.run();
-    let sent = rig.sent();
-    assert_eq!(sent.len(), 2, "{sent:?}");
-    assert!(sent[0].contains("Scan(Approve)"), "{sent:?}");
-    assert!(sent[1].contains("SweepThenBuild"), "{sent:?}");
-    assert!(sent[1].contains("synthetic-cam-0"), "{sent:?}");
-    assert!(
-        !sent[1].contains("synthetic-cam-1"),
-        "a camera with no saved positions is not swept: {sent:?}"
-    );
-}
-
-#[test]
-fn an_already_approved_session_is_not_asked_again() {
+fn after_a_failed_build_the_retry_is_a_plain_build() {
     let mut st = state();
-    crate::state::update(&mut st, Msg::Scan(ScanEvent::Approve));
-    assert!(st.scan.approved);
-    let mut rig = rig(st, true);
-    rig.harness
-        .get_by_role_and_label(Role::CheckBox, OPTION)
-        .click();
-    rig.harness.run();
-    assert!(
-        rig.harness
-            .query_by_label(words::scan_approval_title())
-            .is_none()
+    crate::state::scan::make_scannable(&mut st, &dev(0));
+    crate::state::update(
+        &mut st,
+        Msg::Sitemap(crate::sitemap::SitemapMsg::Failed("x".into())),
     );
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Build map from cameras")
-        .click();
-    rig.harness.run();
-    let sent = rig.sent();
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert!(sent[0].contains("SweepThenBuild"), "{sent:?}");
-}
-
-#[test]
-fn without_a_scannable_camera_the_option_is_not_offered() {
-    let mut rig = rig(state(), false);
+    let mut rig = rig(st, true);
     assert!(
         rig.harness
             .query_by_role_and_label(Role::CheckBox, OPTION)
             .is_none()
     );
     rig.harness
-        .get_by_role_and_label(Role::Button, "Build map from cameras")
+        .get_by_role_and_label(Role::Button, BUILD)
         .click();
     rig.harness.run();
     let sent = rig.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("Sitemap(StartBuild)"), "{sent:?}");
 }
 
@@ -196,12 +191,13 @@ fn without_a_scannable_camera_the_option_is_not_offered() {
 fn while_the_sweep_runs_the_screen_says_which_camera_and_cancel_stops_it() {
     let mut st = state();
     crate::state::scan::make_scannable(&mut st, &dev(0));
-    let plans = sweep::offer(&st, &PtzTiles(true)).plans;
-    assert_eq!(plans.len(), 1);
     crate::state::update(&mut st, Msg::Scan(ScanEvent::Approve));
     crate::state::update(
         &mut st,
-        Msg::Sitemap(crate::sitemap::SitemapMsg::SweepThenBuild(plans)),
+        Msg::Sitemap(crate::sitemap::SitemapMsg::SweepThenBuild(vec![(
+            dev(0),
+            a_plan(),
+        )])),
     );
     assert!(st.sitemap.sweep.is_active());
     let mut rig = rig(st, true);
@@ -213,28 +209,4 @@ fn while_the_sweep_runs_the_screen_says_which_camera_and_cancel_stops_it() {
     rig.harness.run();
     let sent = rig.sent();
     assert!(sent.iter().any(|m| m.contains("CancelBuild")), "{sent:?}");
-}
-
-#[test]
-fn after_a_failed_build_the_option_and_its_consent_are_shown_again() {
-    let mut st = state();
-    crate::state::update(
-        &mut st,
-        Msg::Sitemap(crate::sitemap::SitemapMsg::Failed("x".into())),
-    );
-    let mut rig = rig(st, true);
-    rig.harness
-        .get_by_role_and_label(Role::CheckBox, OPTION)
-        .click();
-    rig.harness.run();
-    rig.harness.get_by_label(words::sweep_consent());
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Build map from cameras")
-        .click();
-    rig.harness.run();
-    let sent = rig.sent();
-    assert!(
-        sent.iter().any(|m| m.contains("SweepThenBuild")),
-        "{sent:?}"
-    );
 }

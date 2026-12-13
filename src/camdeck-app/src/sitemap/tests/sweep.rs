@@ -238,7 +238,6 @@ fn reaches_land_in_the_solved_site_with_their_words_and_carry_over() {
     assert_eq!(rough.label(), ConfidenceLabel::Rough);
 
     // A build without a sweep keeps what the last sweep learned.
-    run(&mut st, SitemapMsg::Answer(Answer::Skip));
     let again = solved_site(&mut st, 2);
     assert_eq!(again.reach.len(), 2);
     assert_eq!(again.reach.get(&key(0)), Some(good));

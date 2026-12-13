@@ -4,7 +4,7 @@
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
-use camdeck_sitemap::build::{Answer, Frames};
+use camdeck_sitemap::build::Frames;
 
 use super::{effects, empty_site, key, rig, sent, state_with};
 use crate::sitemap::{CameraAnalysis, SitemapEffect, SitemapMsg, build_all};
@@ -39,7 +39,6 @@ fn mixed() -> AppState {
     };
     let site = build_all(&cams, &analyses, None, None, 1, false).expect("a site");
     effects(&mut state, SitemapMsg::Solved(Box::new(site)));
-    effects(&mut state, SitemapMsg::Answer(Answer::Skip));
     state
 }
 

@@ -1,11 +1,11 @@
-//! The scene's cache, painting order and geometry, the cameras' heights and fans, and whom the
-//! question asks. Synthetic fixture only (the house of the 3D view tests).
+//! The scene's cache, painting order and geometry, the cameras' heights and fans, and the
+//! inside-or-outside answer. Synthetic fixture only (the house of the 3D view tests).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use eframe::egui::{Color32, Rect, Shape, pos2, vec2};
 
-use camdeck_geo::{Method, Source};
+use camdeck_geo::Source;
 use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::{HeightRange, Mount, SiteFile, StructureKind};
 use camdeck_sitemap::mount::SketchCue;
@@ -23,11 +23,6 @@ use crate::ui::theme::{self, ThemeMode, contrast, palette_for};
 /// No sketch placements: the owner has not moved anything on the flat map.
 fn no_sketch() -> BTreeMap<CameraKey, SketchCue> {
     BTreeMap::new()
-}
-
-/// Whom the question asks on `site`, the mount estimates from its positions in.
-fn asks(site: &SiteFile) -> Vec<CameraKey> {
-    sync(None, site, &no_sketch()).asks
 }
 
 fn site() -> SiteFile {
@@ -244,86 +239,14 @@ fn a_far_seeing_camera_fan_stops_at_8_m() {
 }
 
 #[test]
-fn nothing_is_asked_without_a_closed_building() {
-    let mut site = site();
-    assert_eq!(asks(&site), vec![yard()]);
-    if let Some(spatial) = site.spatial.as_mut() {
-        spatial.structures.retain(|s| s.kind == StructureKind::Wall);
-    }
-    assert!(asks(&site).is_empty());
-}
-
-#[test]
-fn a_camera_with_no_estimate_clearly_placed_by_its_position_is_not_asked() {
-    let mut site = site();
-    if let Some(spatial) = site.spatial.as_mut() {
-        spatial.mounts.clear();
-    }
-    for (view, pose) in &mut site.cameras {
-        if view.camera == yard() {
-            // Well clear of the east wall and known to 20 cm, so plainly outside the house.
-            pose.xy.value = [13.0, 4.0];
-            pose.xy.cov = [[0.04, 0.0], [0.0, 0.04]];
-            pose.xy.source = Source::Auto(Method::SharedFeatures);
-        }
-    }
-    assert!(asks(&site).is_empty());
-    // The same spot known only to 6 m could be on either side of the house.
-    for (view, pose) in &mut site.cameras {
-        if view.camera == yard() {
-            pose.xy.cov = [[36.0, 0.0], [0.0, 36.0]];
-        }
-    }
-    assert_eq!(asks(&site), vec![yard()]);
-}
-
-#[test]
-fn an_answered_camera_is_not_asked_and_can_be_cleared() {
+fn an_answered_camera_shows_its_answer_and_can_be_cleared() {
     let mut site = site();
     if let Some(spatial) = site.spatial.as_mut() {
         spatial.set_mount_fact(yard(), Mount::Outdoor);
     }
-    assert!(asks(&site).is_empty());
-    assert_eq!(
-        question::answer(&site, &yard()),
-        Some(crate::i18n::map::iso::Word::Outside)
-    );
+    assert_eq!(question::answer(&site, &yard()), Some(Word::Outside));
     if let Some(spatial) = site.spatial.as_mut() {
         spatial.set_mount_fact(yard(), Mount::Unknown);
     }
     assert_eq!(question::answer(&site, &yard()), None);
-    assert_eq!(asks(&site), vec![yard()]);
-}
-
-#[test]
-fn skips_of_cameras_gone_from_the_map_are_forgotten() {
-    let mut site = site();
-    let mut skipped = BTreeSet::from([yard()]);
-    question::forget_gone(&mut skipped, &site);
-    assert_eq!(skipped, BTreeSet::from([yard()]));
-    assert_eq!(question::next(&[yard()], &skipped), None);
-    site.cameras.retain(|view, _| view.camera != yard());
-    question::forget_gone(&mut skipped, &site);
-    assert!(skipped.is_empty());
-}
-
-#[test]
-fn an_unlinked_camera_with_no_estimate_is_not_asked_because_of_its_made_up_place() {
-    let mut site = site();
-    if let Some(spatial) = site.spatial.as_mut() {
-        spatial.mounts.clear();
-    }
-    // Yard is unlinked: the build gave it a spot only to put it on the map, so the spot is no
-    // reason to ask. The same camera with a measured spot near the wall is still asked.
-    assert!(asks(&site).is_empty());
-    for pose in site.cameras.values_mut() {
-        pose.xy.source = Source::Auto(Method::SharedFeatures);
-    }
-    assert_eq!(asks(&site), vec![yard()]);
-}
-
-#[test]
-fn an_unlinked_camera_whose_pictures_give_a_weak_estimate_is_still_asked() {
-    let site = site();
-    assert_eq!(asks(&site), vec![yard()], "the stored weak wall estimate");
 }

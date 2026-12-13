@@ -1,6 +1,7 @@
-//! The 3D view of the map: the toggle, the structures and cameras a screen reader hears, the one
-//! inside-or-outside question and the repaint budget. Synthetic fixture only: one house with a
-//! camera inside, one camera on the outside of its east wall and one free-standing wall.
+//! The 3D view of the map: the toggle, the structures and cameras a screen reader hears, no
+//! inside-or-outside question (ADR-0078 S1) and the repaint budget. Synthetic fixture only: one
+//! house with a camera inside, one camera on the outside of its east wall and one free-standing
+//! wall.
 
 use std::time::Duration;
 
@@ -170,7 +171,7 @@ fn the_toggle_and_the_scene_have_names() {
     );
     let yard = label_of(&rig, "Yard, 3 m above ground");
     assert!(yard.contains("outside"), "{yard}");
-    // Yard is the one the question asks about, so its label does not call the place estimated.
+    // Yard is the unsure one, so its label does not call the place estimated.
     assert!(!yard.contains("estimated by the app"), "{yard}");
 }
 
@@ -223,57 +224,27 @@ fn isometric_toggle_keeps_camera_selection() {
 }
 
 #[test]
-fn low_confidence_asks_one_question() {
-    let rig = in_3d(spatial_map());
-    rig.harness
-        .get_by_role_and_label(Role::Group, "Is Yard inside or outside?");
-    assert!(
-        rig.harness
-            .query_by_label("Is Gate inside or outside?")
-            .is_none(),
-        "a sure camera is not asked"
-    );
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Outside")
-        .click();
-    let mut rig = rig;
-    rig.harness.run();
-    let msgs = sent(&rig);
-    assert!(
-        msgs.iter()
-            .any(|m| m.contains("SetMountFact") && m.contains("Outdoor")),
-        "{msgs:?}"
-    );
-}
-
-#[test]
-fn a_camera_its_position_places_is_not_asked() {
+fn the_3d_view_asks_nothing() {
+    // Yard is unsure (a weak estimate by the east wall) and Gate has no mount found.
     let mut state = spatial_map();
     if let Some(spatial) = state.sitemap.site.as_mut().and_then(|s| s.spatial.as_mut()) {
-        // Gate has no mount found, but it stands well inside the house.
         spatial.mounts.remove(&key(0));
     }
     let rig = in_3d(state);
+    for name in ["Yard", "Gate"] {
+        assert!(
+            rig.harness
+                .query_by_label(&format!("Is {name} inside or outside?"))
+                .is_none(),
+            "{name} is not asked"
+        );
+    }
     assert!(
         rig.harness
-            .query_by_label("Is Gate inside or outside?")
+            .query_by_role_and_label(Role::Button, "Skip")
             .is_none()
     );
-}
-
-#[test]
-fn question_can_be_skipped() {
-    let mut rig = in_3d(spatial_map());
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Skip")
-        .click();
-    rig.harness.run();
-    assert!(
-        rig.harness
-            .query_by_label("Is Yard inside or outside?")
-            .is_none()
-    );
-    assert!(sent(&rig).iter().all(|m| !m.contains("SetMountFact")));
+    assert!(sent(&rig).is_empty());
 }
 
 #[test]
@@ -397,11 +368,6 @@ fn nothing_overlaps_at_the_smallest_window() {
     let toggle = harness
         .get_by_role_and_label(Role::RadioButton, "3D")
         .rect();
-    let question = harness
-        .get_by_role_and_label(Role::Label, "Is Yard inside or outside?")
-        .rect();
-    let skip = harness.get_by_role_and_label(Role::Button, "Skip").rect();
-    assert!(toggle.bottom() <= question.top(), "{toggle:?} {question:?}");
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0));
     for part in [
         "Building 1",
@@ -410,7 +376,7 @@ fn nothing_overlaps_at_the_smallest_window() {
         "Yard, 3 m above ground",
     ] {
         let rect = harness.get_by_label_contains(part).rect();
-        assert!(skip.bottom() <= rect.top(), "{part}: {skip:?} {rect:?}");
+        assert!(toggle.bottom() <= rect.top(), "{part}: {toggle:?} {rect:?}");
         assert!(window.contains_rect(rect), "{part}: {rect:?}");
     }
 }

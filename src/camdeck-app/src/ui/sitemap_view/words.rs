@@ -1,9 +1,8 @@
 //! The words of the site map: confidence as a word with a range, never a bare number or a
-//! percentage, and the sentences of the question card and the screen-reader labels.
+//! percentage, and the screen-reader labels.
 
 use camdeck_geo::{ConfidenceLabel, Estimate, Source};
 use camdeck_sitemap::CameraKey;
-use camdeck_sitemap::build::Question;
 use camdeck_sitemap::model::{BlindSpotEntry, SiteFile};
 
 use crate::i18n::{self, Key};
@@ -118,23 +117,6 @@ pub fn blind_label(entry: &BlindSpotEntry, ordinal: usize) -> String {
     let area = num(entry.spot.area_m2);
     let desc = fill(Key::SmBlindDesc, &[("area", &area)]);
     format!("{}. {desc}", blind_name(entry, ordinal))
-}
-
-/// The sentence of the question card; `name` turns a camera key into its display name.
-pub fn question(q: &Question, name: impl Fn(&CameraKey) -> String) -> String {
-    match q {
-        Question::CameraHeight { cam, guess_m } => fill(
-            Key::SmQuestionHeight,
-            &[("camera", &name(cam)), ("guess", &num(*guess_m))],
-        ),
-        Question::KnownDistance { a, b, guess_m } => fill(
-            Key::SmQuestionDistance,
-            &[("a", &name(a)), ("b", &name(b)), ("guess", &num(*guess_m))],
-        ),
-        Question::CameraHeading { cam, .. } => {
-            fill(Key::SmQuestionHeading, &[("camera", &name(cam))])
-        }
-    }
 }
 
 #[cfg(test)]

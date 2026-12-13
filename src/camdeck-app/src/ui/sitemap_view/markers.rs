@@ -11,9 +11,8 @@ use camdeck_sitemap::model::{OwnerEdit, SiteFile};
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
-use super::bearing::Draft;
 use super::canvas::{self, Frame};
-use super::{ViewState, facing, mark, turn, words};
+use super::{ViewState, mark, words};
 use crate::i18n::{self, Key as Text};
 use crate::sitemap::SitemapMsg;
 use crate::sitemap::zones::Zone;
@@ -106,9 +105,6 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             }
             blind_spots(ui, cx, &frame, mem);
             msgs.extend(cameras(ui, cx, &frame, mem, &mut focused));
-            if let Some((cam, guess)) = facing::open(cx.state) {
-                turn::arrow(ui, cx, &frame, Draft::sync(&mut mem.heading, cam, guess));
-            }
         },
     );
     // Stored on the outer ui: the view's id is not the same inside the scope.

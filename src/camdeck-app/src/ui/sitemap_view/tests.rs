@@ -15,7 +15,7 @@ use camdeck_config::model::{CameraConfig, Config, Layout};
 use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::BlindSpot;
-use camdeck_sitemap::build::{Answer, BuildMsg, Frames, Question};
+use camdeck_sitemap::build::Frames;
 use camdeck_sitemap::model::{BlindSpotEntry, OwnerEdit, SiteFile};
 use camdeck_sitemap::{CameraKey, Class, StoryId, StoryState, ViewKey};
 
@@ -104,24 +104,11 @@ fn solved(state: &mut AppState, n: usize) -> SiteFile {
     build_site(&analyses, None, None, 1, false).expect("a site")
 }
 
-/// A solved map of `n` cameras whose open question is about a height or distance, not a heading
-/// (the synthetic solve leaves every heading a guess, which a heading question would ask first).
-fn asking_scale(n: usize) -> AppState {
-    let mut state = state_with(n);
-    let site = solved(&mut state, n);
-    let mut inputs = site.question_inputs();
-    inputs.headings.clear();
-    state.sitemap.site = Some(site);
-    camdeck_sitemap::build::update(&mut state.sitemap.build, BuildMsg::Solved(inputs));
-    state
-}
-
 /// A state showing a solved map of `n` cameras (build ready, every pose known).
 fn state_with_map(n: usize) -> AppState {
     let mut state = state_with(n);
     let site = solved(&mut state, n);
     effects(&mut state, SitemapMsg::Solved(Box::new(site)));
-    effects(&mut state, SitemapMsg::Answer(Answer::Skip));
     state
 }
 
@@ -198,19 +185,112 @@ fn story() -> camdeck_sitemap::Story {
 }
 
 #[test]
-fn empty_state_shows_build_map_button() {
-    let state = state_with(2);
-    let mut rig = rig(state, empty_site());
+fn empty_state_has_no_build_button() {
+    let rig = rig(state_with(2), empty_site());
     rig.harness
         .get_by_label("Works best after a few people have walked between cameras.");
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Build map from cameras")
-        .click();
-    rig.harness.run();
-    let sent = sent(&rig);
     assert!(
-        sent.iter().any(|m| m.contains("Sitemap(StartBuild)")),
-        "{sent:?}"
+        rig.harness
+            .query_by_role_and_label(Role::Button, "Build map from cameras")
+            .is_none()
+    );
+}
+
+/// Marks camera `n` of `state` as streaming live.
+fn live(state: &mut AppState, n: usize) {
+    state.tiles.insert(
+        dev(n),
+        camdeck_media::path::TileView {
+            state: camdeck_media::session::StateKind::Live,
+            path: None,
+            decoder: None,
+            hint: None,
+            stream: camdeck_core::caps::StreamId::Main,
+            retry: None,
+        },
+    );
+}
+
+/// Draws one frame of the view of `state` with the view state `mem`; returns what it sent.
+fn frame(state: &AppState, mem: &mut ViewState) -> Vec<Msg> {
+    let ctx = egui::Context::default();
+    i18n::install_fonts(&ctx);
+    theme::install(&ctx);
+    let mut sent = Vec::new();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        sent = show(ui, state, mem, &empty_site());
+    });
+    out.textures_delta.clear();
+    sent
+}
+
+fn starts(msgs: &[Msg]) -> usize {
+    msgs.iter()
+        .filter(|m| matches!(m, Msg::Sitemap(SitemapMsg::StartBuild)))
+        .count()
+}
+
+#[test]
+fn the_build_starts_by_itself_once_a_camera_is_live() {
+    let mut state = state_with(2);
+    let mut mem = ViewState::default();
+    assert_eq!(starts(&frame(&state, &mut mem)), 0, "no camera is live yet");
+    live(&mut state, 0);
+    assert_eq!(starts(&frame(&state, &mut mem)), 1);
+    assert_eq!(starts(&frame(&state, &mut mem)), 0, "once per session");
+}
+
+#[test]
+fn the_build_does_not_start_again_after_cancel() {
+    let mut state = state_with(2);
+    live(&mut state, 0);
+    let mut mem = ViewState::default();
+    for m in frame(&state, &mut mem) {
+        crate::state::update(&mut state, m);
+    }
+    assert!(state.sitemap.build.is_busy());
+    effects(&mut state, SitemapMsg::CancelBuild);
+    assert_eq!(starts(&frame(&state, &mut mem)), 0);
+}
+
+#[test]
+fn the_automatic_start_never_moves_a_camera() {
+    let mut state = state_with(2);
+    live(&mut state, 0);
+    live(&mut state, 1);
+    let mut mem = ViewState::default();
+    let sent = frame(&state, &mut mem);
+    assert_eq!(starts(&sent), 1, "{sent:?}");
+    for m in sent {
+        assert!(
+            !matches!(m, Msg::Scan(_) | Msg::Ptz(..)),
+            "auto-start sent {m:?}"
+        );
+        for e in crate::state::update(&mut state, m) {
+            assert!(
+                !matches!(e, Effect::Ptz(..) | Effect::Scan(_)),
+                "auto-start moved a camera: {e:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_build_does_not_start_by_itself_over_a_map_or_a_newer_file() {
+    let mut mapped = state_with_map(2);
+    live(&mut mapped, 0);
+    assert_eq!(
+        starts(&frame(&mapped, &mut ViewState::default())),
+        0,
+        "a map exists"
+    );
+    let mut unreadable = state_with(2);
+    effects(&mut unreadable, SitemapMsg::Unreadable);
+    live(&mut unreadable, 0);
+    assert_eq!(
+        starts(&frame(&unreadable, &mut ViewState::default())),
+        0,
+        "unreadable file"
     );
 }
 
@@ -257,68 +337,6 @@ fn draft_shows_ranges_not_bare_numbers() {
     assert!(
         rig.harness.query_by_label_contains("%").is_none(),
         "no percentages"
-    );
-}
-
-#[test]
-fn question_card_has_yes_change_skip() {
-    let state = asking_scale(2);
-    assert!(matches!(
-        state.sitemap.build.state(),
-        camdeck_sitemap::build::BuildState::Asking(_)
-    ));
-    let mut rig = rig(state, empty_site());
-    rig.harness.get_by_role_and_label(Role::Button, "Yes");
-    rig.harness
-        .get_by_role_and_label(Role::Button, "It's ___ m");
-    rig.harness.get_by_role_and_label(Role::Button, "Skip");
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Yes")
-        .click();
-    rig.harness.run();
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Skip")
-        .click();
-    rig.harness.run();
-    let sent = sent(&rig);
-    assert!(sent.iter().any(|m| m.contains("Answer(Yes)")), "{sent:?}");
-    assert!(sent.iter().any(|m| m.contains("Answer(Skip)")), "{sent:?}");
-}
-
-#[test]
-fn question_is_a_sentence_with_the_camera_name() {
-    let mut state = state_with(2);
-    let site = solved(&mut state, 2);
-    effects(&mut state, SitemapMsg::Solved(Box::new(site)));
-    let rig = rig(state, empty_site());
-    let asked = rig
-        .harness
-        .query_by_label_contains("One question:")
-        .is_some();
-    assert!(asked);
-}
-
-#[test]
-fn its_value_sends_the_typed_metres() {
-    let state = asking_scale(2);
-    let mut rig = rig(state, empty_site());
-    rig.harness
-        .get_by_role_and_label(Role::Button, "It's ___ m")
-        .click();
-    rig.harness.run();
-    rig.harness.get_by_label("Value in metres").focus();
-    rig.harness
-        .key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    rig.harness.get_by_label("Value in metres").type_text("4.5");
-    rig.harness.run();
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Set")
-        .click();
-    rig.harness.run();
-    let sent = sent(&rig);
-    assert!(
-        sent.iter().any(|m| m.contains("Answer(Value(4.5))")),
-        "{sent:?}"
     );
 }
 
@@ -550,15 +568,6 @@ fn zero_idle_repaints() {
         repaint_delay(&building, &empty_site()) < idle,
         "a running build keeps drawing"
     );
-}
-
-#[test]
-fn question_guess_is_what_yes_confirms() {
-    let q = Question::CameraHeight {
-        cam: key(0),
-        guess_m: 3.0,
-    };
-    assert_eq!(q.guess(), 3.0);
 }
 
 #[test]

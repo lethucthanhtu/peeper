@@ -2,10 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use super::question::{Answer, pick_question};
 use super::{
-    Build, BuildEffect, BuildMsg, BuildState, Confirmed, Frames, Outcome, STILL_SPACING_S,
-    STILLS_PER_CAMERA,
+    Build, BuildEffect, BuildMsg, BuildState, Frames, Outcome, STILL_SPACING_S, STILLS_PER_CAMERA,
 };
 use crate::key::CameraKey;
 
@@ -15,8 +13,7 @@ pub fn update(b: &mut Build, m: BuildMsg) -> Vec<BuildEffect> {
         BuildMsg::Start { cams, offline } => start(b, cams, &offline),
         BuildMsg::Grabbed { cam, frames } => grabbed(b, cam, frames),
         BuildMsg::Analysed { cam, ok } => analysed(b, &cam, ok),
-        BuildMsg::Solved(inputs) => solved(b, &inputs),
-        BuildMsg::Answered(a) => answered(b, a),
+        BuildMsg::Solved => solved(b),
         BuildMsg::Cancel => cancel(b),
         BuildMsg::Failed(why) => fail(b, why),
     }
@@ -111,45 +108,13 @@ fn draft(b: &mut Build) -> Vec<BuildEffect> {
     vec![BuildEffect::Solve(None), BuildEffect::DeleteStills]
 }
 
-fn solved(b: &mut Build, inputs: &super::QuestionInputs) -> Vec<BuildEffect> {
+/// The draft is placed: save it and the map is ready. Nothing is asked (ADR-0078 §3).
+fn solved(b: &mut Build) -> Vec<BuildEffect> {
     if b.state != BuildState::Draft {
         return Vec::new();
     }
-    let question = if b.asked { None } else { pick_question(inputs) };
-    match question {
-        Some(q) => {
-            b.asked = true;
-            b.state = BuildState::Asking(q.clone());
-            vec![BuildEffect::Save, BuildEffect::Ask(q)]
-        }
-        None => {
-            b.state = BuildState::Ready;
-            vec![BuildEffect::Save]
-        }
-    }
-}
-
-fn answered(b: &mut Build, a: Answer) -> Vec<BuildEffect> {
-    let BuildState::Asking(q) = &b.state else {
-        return Vec::new();
-    };
-    let value = match a {
-        Answer::Yes => q.guess(),
-        Answer::Value(v) => match q.accept(v) {
-            Some(v) => v,
-            None => return Vec::new(),
-        },
-        Answer::Skip => {
-            b.state = BuildState::Ready;
-            return Vec::new();
-        }
-    };
-    let confirmed = Confirmed {
-        question: q.clone(),
-        value,
-    };
-    b.state = BuildState::Draft;
-    vec![BuildEffect::Solve(Some(confirmed))]
+    b.state = BuildState::Ready;
+    vec![BuildEffect::Save]
 }
 
 fn cancel(b: &mut Build) -> Vec<BuildEffect> {
@@ -159,8 +124,6 @@ fn cancel(b: &mut Build) -> Vec<BuildEffect> {
             b.outcomes.clear();
             BuildState::Idle
         }
-        // The draft is already saved: closing the card keeps it, as a skip does.
-        BuildState::Asking(_) => BuildState::Ready,
         BuildState::Idle | BuildState::Ready | BuildState::Failed(_) => b.state.clone(),
     };
     b.waiting = BTreeSet::new();

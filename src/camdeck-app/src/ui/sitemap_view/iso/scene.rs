@@ -14,7 +14,6 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::eye::{self, Eye};
 use super::project::{Iso, depth};
-use super::question;
 use super::solid::{self, Item};
 use crate::i18n::Lang;
 use crate::i18n::map::iso as say;
@@ -114,7 +113,7 @@ pub struct Look {
     pub cameras: Vec<String>,
 }
 
-/// The map the 3D view last saw, what it asks about, and its scene once drawn.
+/// The map the 3D view last saw and its scene once drawn.
 #[derive(Debug)]
 pub struct Cache {
     site: SiteFile,
@@ -122,8 +121,6 @@ pub struct Cache {
     sketch: BTreeMap<CameraKey, SketchCue>,
     /// The map with the sketch added to its mount estimates: what the view reads, never saved.
     shown: SiteFile,
-    /// The cameras the inside-or-outside question may ask about, least sure first.
-    pub asks: Vec<CameraKey>,
     scene: Option<Scene>,
 }
 
@@ -166,7 +163,6 @@ pub fn sync(
             let mut shown = site.clone();
             mount::apply_sketch(&mut shown, sketch);
             Cache {
-                asks: question::candidates(&shown),
                 site: site.clone(),
                 sketch: sketch.clone(),
                 shown,

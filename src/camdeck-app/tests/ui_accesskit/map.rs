@@ -1,5 +1,5 @@
 //! AccessKit tests for the one Map screen (ADR-0070): a single "Map" entry; before any build the
-//! area sketch with the "Build map from cameras" button and its area suggestions; after a build
+//! area sketch and its area suggestions, with no build button (ADR-0078 S1); after a build
 //! the areas as zones and the suggestions of close cameras. Synthetic cameras only.
 
 use camdeck_app::i18n::{self, Key};
@@ -9,7 +9,7 @@ use camdeck_config::model::{CameraConfig, Config, Layout};
 use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_sitemap::CameraKey;
-use camdeck_sitemap::build::{Answer, Frames};
+use camdeck_sitemap::build::Frames;
 use eframe::egui::Key as EguiKey;
 use eframe::egui::accesskit::{Role, Toggled};
 use egui_kittest::Harness;
@@ -18,7 +18,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use super::{Env, WindowHs, apply_msgs, setup_english_dark, state_for_areas, whole_window};
 
 #[test]
-fn the_map_is_one_entry_and_opens_on_the_sketch_with_the_build_button() {
+fn the_map_is_one_entry_and_opens_on_the_sketch_with_no_build_button() {
     let _restore = setup_english_dark();
     let env = Env::new();
     let mut harness = whole_window(&env, state_for_areas(&env.data_dir));
@@ -39,9 +39,14 @@ fn the_map_is_one_entry_and_opens_on_the_sketch_with_the_build_button() {
     harness.run();
     assert!(harness.state().state.map_open);
 
-    // Before any build the screen is the area sketch with the build button on top.
+    // Before any build the screen is the area sketch; the map builds itself, so no build button.
     let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::MapNewArea));
-    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SmBuild));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::SmBuild))
+            .is_none(),
+        "the empty map has no build button"
+    );
 }
 
 #[test]
@@ -188,7 +193,6 @@ fn built(data_dir: &DataDir) -> AppState {
         }
     }
     sitemap(&mut state, SitemapMsg::Solved(Box::new(site)));
-    sitemap(&mut state, SitemapMsg::Answer(Answer::Skip));
     let _ = update(&mut state, Msg::OpenMap);
     state
 }

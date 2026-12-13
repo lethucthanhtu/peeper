@@ -1,8 +1,9 @@
-//! Build-map state machine and the one-question picker (task M3).
+//! Build-map state machine (task M3).
 //!
 //! The machine is pure: [`update`] takes a message and returns the [`BuildEffect`]s the app
-//! should carry out. No effect can move a camera; P0 only reads pictures the cameras already
-//! produce (the exhaustive test `no_ptz_effect_in_p0` keeps it so).
+//! should carry out. It never asks the owner anything (ADR-0078 §3). No effect can move a
+//! camera; P0 only reads pictures the cameras already produce (the exhaustive test
+//! `no_ptz_effect_in_p0` keeps it so).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +19,7 @@ mod tests;
 pub use flow::update;
 pub use geometry::{CameraKeyId, SiteCues, merge_findings};
 pub use outcome::{Outcome, Summary};
-pub use question::{Answer, Question, QuestionInputs, pick_question, wrap_deg};
+pub use question::{Question, QuestionInputs, pick_question, wrap_deg};
 
 /// Main-stream stills grabbed per camera.
 pub const STILLS_PER_CAMERA: u8 = 5;
@@ -42,8 +43,6 @@ pub enum BuildState {
     },
     /// Every camera is analysed and the solver is placing them; the stills are gone.
     Draft,
-    /// The draft is saved and shown with this one question.
-    Asking(Question),
     /// The map is built and saved.
     Ready,
     /// The build stopped; the text is shown to the owner.
@@ -64,7 +63,7 @@ pub enum Frames {
 /// Input to the state machine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BuildMsg {
-    /// The owner pressed "Build map" for these cameras.
+    /// Build the map for these cameras (started by the app once cameras are live, or Rebuild).
     Start {
         /// Every canonical camera of the site.
         cams: Vec<CameraKey>,
@@ -85,11 +84,9 @@ pub enum BuildMsg {
         /// Whether a ground plane was found.
         ok: bool,
     },
-    /// The solver finished; these are the values that remain uncertain.
-    Solved(QuestionInputs),
-    /// The owner answered the question card.
-    Answered(Answer),
-    /// The owner pressed Cancel (or closed the card).
+    /// The solver finished.
+    Solved,
+    /// The owner pressed Cancel.
     Cancel,
     /// Something outside the machine failed (disk, helper); the text is shown.
     Failed(String),
@@ -124,8 +121,6 @@ pub enum BuildEffect {
     Save,
     /// Delete every temporary still of this build.
     DeleteStills,
-    /// Show this question card.
-    Ask(Question),
 }
 
 /// A build in progress: the visible [`BuildState`] plus the bookkeeping behind it.
@@ -142,8 +137,6 @@ pub struct Build {
     usable: Vec<CameraKey>,
     /// Cameras whose analysis has not finished yet.
     pending: BTreeSet<CameraKey>,
-    /// Whether this build already asked its one question.
-    asked: bool,
 }
 
 impl Build {
@@ -152,15 +145,12 @@ impl Build {
         &self.state
     }
 
-    /// Whether a build is under way (taking stills, analysing, placing or asking its question):
+    /// Whether a build is under way (taking stills, analysing or placing):
     /// a new start is ignored until it ends.
     pub fn is_busy(&self) -> bool {
         matches!(
             self.state,
-            BuildState::Capturing
-                | BuildState::Analysing { .. }
-                | BuildState::Draft
-                | BuildState::Asking(_)
+            BuildState::Capturing | BuildState::Analysing { .. } | BuildState::Draft
         )
     }
 }

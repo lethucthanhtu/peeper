@@ -8,13 +8,9 @@
 //! - `project` maps metres to the isometric screen;
 //! - `scene` paints the ground and the blind cells and caches the whole scene;
 //! - `solid` draws the structures, `eye` the cameras;
-//! - `question` asks the one inside-or-outside question.
-
-use std::collections::BTreeSet;
+//! - `question` shows the selected camera's inside-or-outside card.
 
 use eframe::egui::{self, Rect, Role, Sense, Vec2, WidgetInfo};
-
-use camdeck_sitemap::CameraKey;
 
 use super::markers::{Ctx, set_a11y};
 use super::{ViewState, mark, panels};
@@ -44,8 +40,6 @@ pub struct IsoState {
     cache: Option<scene::Cache>,
     /// Where the owner put each camera on the flat map, kept while the layout does not change.
     sketches: question::Sketches,
-    /// The cameras whose inside-or-outside question was skipped while the app runs.
-    skipped: BTreeSet<CameraKey>,
 }
 
 /// The Flat / 3D toggle, named "Map view" for a screen reader.
@@ -63,7 +57,7 @@ pub fn toggle(ui: &mut egui::Ui, mem: &mut IsoState) {
     ui.add_space(space::XS);
 }
 
-/// The 3D canvas, with the question above it when the build is unsure of a camera.
+/// The 3D canvas, with the selected camera's inside-or-outside card above it.
 pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
     let mut msgs = Vec::new();
     if cx.site.spatial.is_none() {
@@ -124,15 +118,8 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
 }
 
 /// The card above the map: for the selected camera the answer the owner gave, else what the app
-/// estimated, each with a way to change it; else the question about the next unsure camera.
-fn cards(
-    ui: &mut egui::Ui,
-    cx: &Ctx,
-    mem: &mut ViewState,
-    cache: &scene::Cache,
-    msgs: &mut Vec<Msg>,
-) {
-    question::forget_gone(&mut mem.iso.skipped, cx.site);
+/// estimated, each with a way to change it. The map never asks about a camera (ADR-0078 S1).
+fn cards(ui: &mut egui::Ui, cx: &Ctx, mem: &ViewState, cache: &scene::Cache, msgs: &mut Vec<Msg>) {
     let selected = mem.selected.as_ref().map(|v| &v.camera);
     let shown = cache.shown();
     if let Some((cam, said)) = selected.and_then(|cam| Some((cam, question::answer(shown, cam)?))) {
@@ -141,8 +128,6 @@ fn cards(
         selected.and_then(|cam| Some((cam, question::estimate(shown, cam)?)))
     {
         question::estimated(ui, cam, &cx.name(cam), called, msgs);
-    } else if let Some(cam) = question::next(&cache.asks, &mem.iso.skipped) {
-        question::card(ui, cam, &cx.name(cam), &mut mem.iso.skipped, msgs);
     } else {
         return;
     }

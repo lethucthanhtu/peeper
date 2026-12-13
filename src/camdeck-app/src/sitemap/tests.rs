@@ -8,7 +8,7 @@ use camdeck_config::model::{CameraConfig, Config, Layout, ScheduleTime};
 use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::traits::PtzVelocity;
-use camdeck_sitemap::build::{Answer, BuildState, Frames};
+use camdeck_sitemap::build::{BuildState, Frames};
 use camdeck_sitemap::model::{Opened, OwnerEdit, SiteFile};
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{CameraKey, View, ViewKey};
@@ -201,7 +201,7 @@ fn analysis_results_reach_the_solver() {
 }
 
 #[test]
-fn solved_draft_is_saved_and_asks_one_question() {
+fn a_solved_draft_is_saved_and_ready_without_a_question() {
     let mut st = state_with(2);
     let site = solved_site(&mut st, 2);
     let fx = run(&mut st, SitemapMsg::Solved(Box::new(site.clone())));
@@ -209,66 +209,8 @@ fn solved_draft_is_saved_and_asks_one_question() {
         fx.iter()
             .any(|e| matches!(e, SitemapEffect::Save(s) if **s == site))
     );
-    assert!(matches!(st.sitemap.build.state(), BuildState::Asking(_)));
-    assert_eq!(st.sitemap.site.as_ref(), Some(&site));
-}
-
-#[test]
-fn answering_yes_solves_again_with_the_confirmed_value() {
-    let mut st = state_with(2);
-    let site = solved_site(&mut st, 2);
-    run(&mut st, SitemapMsg::Solved(Box::new(site)));
-    let fx = run(&mut st, SitemapMsg::Answer(Answer::Yes));
-    let Some(SitemapEffect::Solve {
-        confirmed,
-        previous,
-        analyses,
-        ..
-    }) = fx.first()
-    else {
-        panic!("expected Solve, got {fx:?}");
-    };
-    assert!(confirmed.is_some());
-    assert!(previous.is_some());
-    assert_eq!(
-        analyses.len(),
-        2,
-        "the analyses are kept until the draft is final"
-    );
-}
-
-#[test]
-fn looks_are_wiped_once_the_draft_waits_for_the_owner() {
-    let mut st = state_with(2);
-    let site = solved_site(&mut st, 2);
-    let px: Vec<u8> = (0..16 * 16).flat_map(|_| [40, 80, 200, 255]).collect();
-    let hist = camdeck_sitemap::appearance::Hist::from_bgra(&px, 16, 16, 64, [0.0, 0.0, 1.0, 1.0])
-        .expect("a 16x16 frame");
-    for a in st.sitemap.analyses.values_mut() {
-        a.seen.push(Sighting {
-            still: 0,
-            foot: [8.0, 16.0],
-            look: Some(Look::new(hist.clone())),
-        });
-    }
-    run(&mut st, SitemapMsg::Solved(Box::new(site)));
-    assert!(matches!(st.sitemap.build.state(), BuildState::Asking(_)));
-    // The owner may answer much later; no look waits for them.
-    let looks = st.sitemap.analyses.values().flat_map(|a| &a.seen);
-    assert!(
-        looks.clone().count() > 0,
-        "the people stay for the re-solve"
-    );
-    assert!(looks.into_iter().all(|s| s.look.is_none()));
-}
-
-#[test]
-fn skipping_the_question_finishes_the_build() {
-    let mut st = state_with(2);
-    let site = solved_site(&mut st, 2);
-    run(&mut st, SitemapMsg::Solved(Box::new(site)));
-    run(&mut st, SitemapMsg::Answer(Answer::Skip));
     assert_eq!(*st.sitemap.build.state(), BuildState::Ready);
+    assert_eq!(st.sitemap.site.as_ref(), Some(&site));
     assert!(st.sitemap.analyses.is_empty());
 }
 
@@ -320,7 +262,6 @@ fn editing_a_camera_updates_the_map_and_saves() {
     let mut st = state_with(1);
     let site = solved_site(&mut st, 1);
     run(&mut st, SitemapMsg::Solved(Box::new(site)));
-    run(&mut st, SitemapMsg::Answer(Answer::Skip));
     let view = known_view(&st, 0);
     let fx = run(
         &mut st,
@@ -462,7 +403,6 @@ fn a_rebuild_makes_a_moved_camera_known_again() {
     let mut st = state_with(1);
     let site = solved_site(&mut st, 1);
     run(&mut st, SitemapMsg::Solved(Box::new(site)));
-    run(&mut st, SitemapMsg::Answer(Answer::Skip));
     let v = PtzVelocity {
         pan: 0.5,
         tilt: 0.0,
@@ -480,7 +420,6 @@ fn a_moved_camera_without_a_new_picture_stays_unknown_after_a_rebuild() {
     let mut st = state_with(2);
     let site = solved_site(&mut st, 2);
     run(&mut st, SitemapMsg::Solved(Box::new(site)));
-    run(&mut st, SitemapMsg::Answer(Answer::Skip));
     let v = PtzVelocity {
         pan: 0.5,
         tilt: 0.0,
@@ -672,7 +611,6 @@ fn no_sitemap_effect_moves_a_camera() {
             analysis: Some(analysis(1)),
         },
         SitemapMsg::Solved(Box::new(site.clone())),
-        SitemapMsg::Answer(Answer::Value(4.0)),
         SitemapMsg::Solved(Box::new(site.clone())),
         SitemapMsg::Edit(view, OwnerEdit::CameraYaw(10.0)),
         SitemapMsg::RenameBlindSpot {

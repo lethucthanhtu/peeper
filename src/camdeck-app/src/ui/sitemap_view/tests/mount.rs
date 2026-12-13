@@ -1,6 +1,5 @@
-//! The 3D view asks about a camera only when the app cannot tell inside from outside on its
-//! own: a sure estimate shows as "estimated", the owner's word beats it, and the sketch can settle
-//! a camera its position cannot.
+//! Inside or outside in the 3D view: the map never asks (ADR-0078 S1), a sure estimate shows as
+//! "estimated", the owner's word beats it, and the sketch can settle a camera its position cannot.
 
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
@@ -58,11 +57,14 @@ fn a_clear_outdoor_camera_is_not_asked_and_says_it_is_estimated() {
 }
 
 #[test]
-fn an_ambiguous_camera_is_still_asked() {
+fn an_ambiguous_camera_is_not_asked() {
     // Yard stands by the east wall with an uncertain pose and a weak estimate.
     let rig = in_3d(spatial_map());
-    rig.harness
-        .get_by_role_and_label(Role::Group, "Is Yard inside or outside?");
+    assert!(
+        rig.harness
+            .query_by_label("Is Yard inside or outside?")
+            .is_none()
+    );
 }
 
 #[test]

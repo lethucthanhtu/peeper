@@ -103,13 +103,12 @@ fn step(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
             } else if (state.sitemap.build.is_busy() || state.sitemap.sweep.is_active())
                 && !state.sitemap.read_only
             {
-                // A build or an open question is still there: try the next morning instead.
+                // A build or a sweep is still running: try the next morning instead.
                 wait_for_daylight(&mut state.sitemap)
             } else {
                 start(state)
             }
         }
-        SitemapMsg::Answer(a) => forward(&mut state.sitemap, BuildMsg::Answered(a)),
         SitemapMsg::Grabbed { cam, frames } => {
             forward(&mut state.sitemap, BuildMsg::Grabbed { cam, frames })
         }
@@ -235,13 +234,6 @@ fn forward(s: &mut SitemapState, m: BuildMsg) -> Vec<Effect> {
     ) {
         s.analyses.clear();
     }
-    // The owner may answer the question much later, so looks never wait for them: a re-solve
-    // pairs crowded stills on time and place only (ADR-0067).
-    if matches!(s.build.state(), BuildState::Asking(_)) {
-        for a in s.analyses.values_mut() {
-            a.seen.iter_mut().for_each(|p| p.look = None);
-        }
-    }
     out
 }
 
@@ -264,7 +256,6 @@ fn to_effects(s: &SitemapState, e: BuildEffect) -> Vec<Effect> {
         }
         BuildEffect::Save => save(s),
         BuildEffect::DeleteStills => wrap([SitemapEffect::DeleteStills]),
-        BuildEffect::Ask(_) => Vec::new(),
     }
 }
 
@@ -289,12 +280,11 @@ fn solved(s: &mut SitemapState, site: SiteFile) -> Vec<Effect> {
     for (camera, reach) in s.sweep.take_reaches() {
         site.set_reach(camera, reach);
     }
-    let inputs = site.question_inputs();
     mark_known(s, &site);
     // The new map's headings are where the cameras look now: take new pan anchors.
     s.pans.clear();
     s.site = Some(site);
-    forward(s, BuildMsg::Solved(inputs))
+    forward(s, BuildMsg::Solved)
 }
 
 /// A freshly solved map was built from what the cameras show now: every view of a camera looked

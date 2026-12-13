@@ -6,7 +6,6 @@ use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use camdeck_geo::{Method, Source};
-use camdeck_sitemap::build::Answer;
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{View, ViewKey};
 
@@ -27,7 +26,6 @@ fn built(deg: f32, source: Source) -> AppState {
         }
     }
     effects(&mut state, SitemapMsg::Solved(Box::new(site)));
-    effects(&mut state, SitemapMsg::Answer(Answer::Skip));
     state
 }
 

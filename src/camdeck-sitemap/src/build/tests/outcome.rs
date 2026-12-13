@@ -82,7 +82,7 @@ fn outcomes_wait_for_the_camera_and_reset_on_the_next_build() {
     assert_eq!(b.summary(), Summary::default());
     grabbed(&mut b, "a", Frames::Night);
     grabbed(&mut b, "b", Frames::Night);
-    update(&mut b, BuildMsg::Solved(good_inputs()));
+    update(&mut b, BuildMsg::Solved);
     assert_eq!(*b.state(), BuildState::Ready);
     assert_eq!(b.summary().night, 2);
 

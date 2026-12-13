@@ -12,7 +12,6 @@ fn built() -> AppState {
     let mut st = state_with(1);
     let site = solved_site(&mut st, 1);
     run(&mut st, SitemapMsg::Solved(Box::new(site)));
-    run(&mut st, SitemapMsg::Answer(Answer::Skip));
     st
 }
 

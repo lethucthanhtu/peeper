@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use camdeck_geo::{Estimate, Method};
-use camdeck_sitemap::build::{Answer, Build, Confirmed, Frames};
+use camdeck_sitemap::build::{Build, Confirmed, Frames};
 use camdeck_sitemap::model::SiteFile;
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{CameraKey, ViewKey};
@@ -99,8 +99,6 @@ pub enum SitemapMsg {
     DaylightDue(u64),
     /// The wait with this ticket could not run (the local time is unknown).
     RetryLost(u64),
-    /// The owner answered the question card.
-    Answer(Answer),
     /// The stills of one camera are in (or could not be taken).
     Grabbed {
         /// The canonical camera.

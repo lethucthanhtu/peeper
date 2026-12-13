@@ -368,10 +368,7 @@ async fn stills_deleted_after_build_and_on_cancel() {
     );
     let mut state = app_state(1);
     drive(&mut state, &r, SitemapMsg::StartBuild).await;
-    assert!(matches!(
-        state.sitemap.build.state(),
-        BuildState::Asking(_) | BuildState::Ready
-    ));
+    assert_eq!(*state.sitemap.build.state(), BuildState::Ready);
     assert!(state.sitemap.site.is_some());
     assert!(
         lock(&f.stills.files).is_empty(),

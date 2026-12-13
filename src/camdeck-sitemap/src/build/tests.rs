@@ -119,7 +119,7 @@ fn build_flow_reaches_ready_without_helper() {
         vec![BuildEffect::Solve(None), BuildEffect::DeleteStills]
     );
 
-    let fx = update(&mut b, BuildMsg::Solved(good_inputs()));
+    let fx = update(&mut b, BuildMsg::Solved);
     assert_eq!(*b.state(), BuildState::Ready);
     assert_eq!(fx, vec![BuildEffect::Save]);
 }
@@ -135,15 +135,12 @@ fn no_ptz_effect_in_p0() {
             BuildEffect::Solve(_) => false,
             BuildEffect::Save => false,
             BuildEffect::DeleteStills => false,
-            BuildEffect::Ask(_) => false,
         }
     }
 
     let mut b = Build::default();
     let mut all = run_to_solve(&mut b);
-    all.extend(update(&mut b, BuildMsg::Solved(rough_inputs())));
-    all.extend(update(&mut b, BuildMsg::Answered(Answer::Value(3.2))));
-    all.extend(update(&mut b, BuildMsg::Solved(rough_inputs())));
+    all.extend(update(&mut b, BuildMsg::Solved));
     all.extend(update(&mut b, BuildMsg::Cancel));
     assert!(all.len() > 6);
     assert!(all.iter().all(|e| !moves_camera(e)));
@@ -213,65 +210,21 @@ fn no_question_when_all_good() {
 }
 
 #[test]
-fn at_most_one_question_per_build() {
+fn a_solved_draft_is_ready_without_a_question() {
+    // ADR-0078 §3: the build never asks. A draft whose values are still rough is saved and ready.
     let mut b = Build::default();
     run_to_solve(&mut b);
-    let fx = update(&mut b, BuildMsg::Solved(rough_inputs()));
-    let asked = Question::CameraHeight {
-        cam: cam("a"),
-        guess_m: 3.0,
-    };
-    assert_eq!(*b.state(), BuildState::Asking(asked.clone()));
-    assert_eq!(fx, vec![BuildEffect::Save, BuildEffect::Ask(asked.clone())]);
-
-    // The owner answers; the re-solve is still rough, but the build does not ask again.
-    let fx = update(&mut b, BuildMsg::Answered(Answer::Yes));
-    assert_eq!(*b.state(), BuildState::Draft);
-    assert_eq!(
-        fx,
-        vec![BuildEffect::Solve(Some(Confirmed {
-            question: asked,
-            value: 3.0
-        }))]
-    );
-    let fx = update(&mut b, BuildMsg::Solved(rough_inputs()));
+    let fx = update(&mut b, BuildMsg::Solved);
     assert_eq!(*b.state(), BuildState::Ready);
     assert_eq!(fx, vec![BuildEffect::Save]);
+    assert!(!b.is_busy());
 }
 
 #[test]
-fn typed_value_is_what_the_solver_gets() {
+fn solved_outside_a_draft_does_nothing() {
     let mut b = Build::default();
-    run_to_solve(&mut b);
-    update(&mut b, BuildMsg::Solved(rough_inputs()));
-    let fx = update(&mut b, BuildMsg::Answered(Answer::Value(2.5)));
-    assert!(matches!(
-        fx.as_slice(),
-        [BuildEffect::Solve(Some(Confirmed { value, .. }))] if *value == 2.5
-    ));
-}
-
-#[test]
-fn nonsense_value_keeps_asking() {
-    let mut b = Build::default();
-    run_to_solve(&mut b);
-    update(&mut b, BuildMsg::Solved(rough_inputs()));
-    for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
-        assert!(update(&mut b, BuildMsg::Answered(Answer::Value(bad))).is_empty());
-        assert!(matches!(b.state(), BuildState::Asking(_)), "{bad}");
-    }
-}
-
-#[test]
-fn skip_keeps_auto_value() {
-    let mut b = Build::default();
-    run_to_solve(&mut b);
-    update(&mut b, BuildMsg::Solved(rough_inputs()));
-    let fx = update(&mut b, BuildMsg::Answered(Answer::Skip));
-
-    assert_eq!(*b.state(), BuildState::Ready);
-    // No re-solve and no owner value: the auto value and its confidence stay as saved.
-    assert!(fx.is_empty());
+    assert!(update(&mut b, BuildMsg::Solved).is_empty());
+    assert_eq!(*b.state(), BuildState::Idle);
 }
 
 #[test]
@@ -285,7 +238,7 @@ fn stills_deleted_after_build_and_on_cancel() {
     // After a normal build the stills are deleted exactly once.
     let mut b = Build::default();
     let mut all = run_to_solve(&mut b);
-    all.extend(update(&mut b, BuildMsg::Solved(good_inputs())));
+    all.extend(update(&mut b, BuildMsg::Solved));
     assert_eq!(count(&all), 1);
 
     // Cancel in every busy state deletes them and returns to idle.
@@ -299,7 +252,7 @@ fn stills_deleted_after_build_and_on_cancel() {
             analysed(&mut b, "a", true);
         }
         if stop_at >= 3 {
-            update(&mut b, BuildMsg::Solved(rough_inputs()));
+            update(&mut b, BuildMsg::Solved);
         }
         let fx = update(&mut b, BuildMsg::Cancel);
         assert_eq!(fx, vec![BuildEffect::DeleteStills], "stop_at {stop_at}");
@@ -379,73 +332,4 @@ fn an_owner_heading_is_never_asked_again() {
         pick_question(&inputs),
         Some(Question::CameraHeight { .. })
     ));
-}
-
-/// Run a build that asks for the heading of camera "b" (guess 120 deg).
-fn asking_heading(b: &mut Build) {
-    run_to_solve(b);
-    update(
-        b,
-        BuildMsg::Solved(with_headings(vec![(
-            cam("b"),
-            heading(120.0, 30.0, Source::Auto(Method::Transit)),
-        )])),
-    );
-    assert!(matches!(
-        b.state(),
-        BuildState::Asking(Question::CameraHeading { .. })
-    ));
-}
-
-fn confirmed_value(fx: &[BuildEffect]) -> Option<f32> {
-    match fx {
-        [BuildEffect::Solve(Some(Confirmed { value, .. }))] => Some(*value),
-        _ => None,
-    }
-}
-
-#[test]
-fn looks_right_confirms_the_turned_arrow_in_degrees() {
-    let mut b = Build::default();
-    asking_heading(&mut b);
-    let fx = update(&mut b, BuildMsg::Answered(Answer::Value(135.0)));
-    assert_eq!(confirmed_value(&fx), Some(135.0));
-    assert_eq!(*b.state(), BuildState::Draft);
-}
-
-#[test]
-fn a_heading_answer_is_wrapped_to_a_compass_bearing() {
-    for (typed, want) in [(0.0, 0.0), (-90.0, 270.0), (360.0, 0.0), (725.0, 5.0)] {
-        let mut b = Build::default();
-        asking_heading(&mut b);
-        let fx = update(&mut b, BuildMsg::Answered(Answer::Value(typed)));
-        let got = confirmed_value(&fx);
-        assert!(
-            got.is_some_and(|v| (v - want).abs() < 1e-3),
-            "{typed} -> {got:?}"
-        );
-    }
-}
-
-#[test]
-fn a_heading_that_is_not_a_number_keeps_asking() {
-    let mut b = Build::default();
-    asking_heading(&mut b);
-    for bad in [f32::NAN, f32::INFINITY] {
-        assert!(update(&mut b, BuildMsg::Answered(Answer::Value(bad))).is_empty());
-        assert!(matches!(b.state(), BuildState::Asking(_)), "{bad}");
-    }
-}
-
-#[test]
-fn yes_on_a_heading_keeps_the_guess_and_skip_keeps_it_unconfirmed() {
-    let mut b = Build::default();
-    asking_heading(&mut b);
-    let fx = update(&mut b, BuildMsg::Answered(Answer::Yes));
-    assert_eq!(confirmed_value(&fx), Some(120.0));
-
-    let mut b = Build::default();
-    asking_heading(&mut b);
-    assert!(update(&mut b, BuildMsg::Answered(Answer::Skip)).is_empty());
-    assert_eq!(*b.state(), BuildState::Ready);
 }

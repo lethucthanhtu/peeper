@@ -1,4 +1,5 @@
-//! The one question a build may ask, and the answers the owner can give.
+//! The question picker. ADR-0078 §3 stopped the build from asking; the picker and `Question`
+//! remain only for the confirmed-value path still in the solver, which a follow-up removes.
 
 use camdeck_geo::{ConfidenceLabel, Estimate, Source};
 
@@ -41,20 +42,6 @@ impl Question {
             Self::CameraHeading { guess_deg, .. } => *guess_deg,
         }
     }
-
-    /// The owner's answer as the value to store, or `None` when it cannot be one: a heading is
-    /// any finite angle (wrapped to `0..360`), a height or distance must be above zero.
-    pub fn accept(&self, value: f32) -> Option<f32> {
-        if !value.is_finite() {
-            return None;
-        }
-        match self {
-            Self::CameraHeading { .. } => Some(wrap_deg(value)),
-            Self::CameraHeight { .. } | Self::KnownDistance { .. } => {
-                (value > 0.0).then_some(value)
-            }
-        }
-    }
 }
 
 /// `deg` as a compass bearing in `0..360`.
@@ -62,17 +49,6 @@ pub fn wrap_deg(deg: f32) -> f32 {
     let wrapped = deg.rem_euclid(360.0);
     // `rem_euclid` can round up to exactly 360 for tiny negative inputs.
     if wrapped >= 360.0 { 0.0 } else { wrapped }
-}
-
-/// What the owner did with the question card.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Answer {
-    /// "Yes": the automatic value is right, keep it as owner-confirmed.
-    Yes,
-    /// "It's ___ m" (metres), or "Looks right" on a turned heading arrow (degrees).
-    Value(f32),
-    /// "Skip": keep the automatic value and its confidence.
-    Skip,
 }
 
 /// The uncertain values of a solved draft, as far as the question picker needs them.

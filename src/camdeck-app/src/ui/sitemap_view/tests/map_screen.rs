@@ -13,7 +13,6 @@ use camdeck_core::caps::Capabilities;
 use camdeck_core::frame::{DecodedFrame, TileSize};
 use camdeck_core::ids::DeviceId;
 use camdeck_media::path::TileView;
-use camdeck_sitemap::build::Answer;
 
 use super::{dev, effects, key, solved, state_with};
 use crate::i18n;
@@ -113,7 +112,6 @@ fn built_at(at: [[f32; 2]; 3]) -> AppState {
         }
     }
     effects(&mut state, SitemapMsg::Solved(Box::new(site)));
-    effects(&mut state, SitemapMsg::Answer(Answer::Skip));
     state
 }
 
@@ -128,18 +126,20 @@ fn make_area(state: &mut AppState, name: &str, cams: &[usize]) {
 }
 
 #[test]
-fn before_a_build_the_sketch_shows_with_the_build_button() {
-    let mut rig = rig(state_with(2));
+fn before_a_build_the_sketch_shows_with_no_build_button() {
+    let rig = rig(state_with(2));
     // The area sketch is the screen: its New area button is there.
     rig.harness
         .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapNewArea));
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Build map from cameras")
-        .click();
-    rig.harness.run();
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, "Build map from cameras")
+            .is_none()
+    );
+    // No camera is live yet, so the build has not started by itself either.
     let sent = rig.sent();
     assert!(
-        sent.iter().any(|m| m.contains("Sitemap(StartBuild)")),
+        sent.iter().all(|m| !m.contains("Sitemap(StartBuild)")),
         "{sent:?}"
     );
 }
