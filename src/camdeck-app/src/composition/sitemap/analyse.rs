@@ -20,6 +20,10 @@ use super::looks::looks_of;
 use super::people::PersonFinder;
 use crate::sitemap::{CameraAnalysis, Look, Sighting, measured};
 
+mod sky;
+#[cfg(test)]
+mod tests;
+
 /// What the pictures of one camera show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Findings {
@@ -36,6 +40,11 @@ pub trait Evidence: Send + Sync {
     /// Findings in one JPEG of `size` (width, height) pixels. Looks are taken only when
     /// `appearance` is on.
     fn find(&self, jpeg: &[u8], size: (u32, u32), appearance: bool) -> Findings;
+
+    /// Share, `0..=1`, of the top of one JPEG that is open sky; `None` when it cannot say.
+    fn sky(&self, _jpeg: &[u8]) -> Option<f32> {
+        None
+    }
 }
 
 /// The production evidence: decodes the still, then looks for vertical lines and standing people.
@@ -61,6 +70,11 @@ impl Evidence for ImageEvidence {
             people,
             looks,
         }
+    }
+
+    fn sky(&self, jpeg: &[u8]) -> Option<f32> {
+        let img = image::load_from_memory(jpeg).ok()?.to_rgb8();
+        sky::share(&img)
     }
 }
 
@@ -88,7 +102,9 @@ pub fn analyse(
     let mut found = Findings::default();
     let mut out = CameraAnalysis::unmeasured(cam.clone());
     out.size = size;
+    let mut skies = Vec::new();
     for (still, jpeg) in stills {
+        skies.extend(evidence.sky(jpeg));
         let f = evidence.find(jpeg, size, appearance);
         for (i, (foot, _)) in f.people.iter().enumerate() {
             out.seen.push(Sighting {
@@ -100,6 +116,7 @@ pub fn analyse(
         found.lines.extend(f.lines);
         found.people.extend(f.people);
     }
+    out.sky = (!skies.is_empty()).then(|| skies.iter().sum::<f32>() / skies.len() as f32);
     let Some(base) = out.pinhole() else {
         return Some(out);
     };

@@ -71,6 +71,9 @@ pub struct CameraAnalysis {
     /// Every person seen in every still, the evidence for placing cameras next to each other
     /// (see `pairs`). Several sightings of one still are the people of one moment.
     pub seen: Vec<Sighting>,
+    /// Share, `0..=1`, of the top of the day stills that is open sky, a cue that the camera is
+    /// outdoors; `None` when no still could say.
+    pub sky: Option<f32>,
 }
 
 impl CameraAnalysis {
@@ -85,6 +88,7 @@ impl CameraAnalysis {
             roll_deg: 0.0,
             size: (0, 0),
             seen: Vec::new(),
+            sky: None,
         }
     }
 

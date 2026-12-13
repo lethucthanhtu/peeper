@@ -8,6 +8,7 @@ use camdeck_geo::solve::{Placement, solve_fixed};
 use camdeck_sitemap::build::Confirmed;
 use camdeck_sitemap::build::Question;
 use camdeck_sitemap::model::{Origin, OwnerEdit, SiteFile};
+use camdeck_sitemap::mount::{self, Cues};
 use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{CameraKey, View, ViewKey};
 
@@ -51,7 +52,8 @@ pub fn without_new_offline(
 /// setting: when on, the looks in the analyses pair the people of crowded stills. `previous`
 /// carries the owner's edits and the names of blind spots over; `confirmed` (an answer to the
 /// question card) is recorded as an owner edit. The owner's headings, kept or just answered, are
-/// exact in the solve (see `heading`).
+/// exact in the solve (see `heading`). Each measured camera's inside/outside guess is stored in
+/// the spatial section, when there is one (see `camdeck_sitemap::mount`).
 pub fn build_site(
     analyses: &[CameraAnalysis],
     confirmed: Option<&Confirmed>,
@@ -94,6 +96,12 @@ pub fn build_site(
     if let Some(c) = confirmed {
         apply_confirmed(&mut site, c);
     }
+    let cues: BTreeMap<CameraKey, Cues> = sorted
+        .iter()
+        .filter(|a| a.measured())
+        .map(|a| (a.cam.clone(), Cues { sky: a.sky }))
+        .collect();
+    mount::fill(&mut site, &cues);
     regrid(&mut site);
     Some(site)
 }
@@ -203,5 +211,7 @@ fn set_camera_edit(site: &mut SiteFile, cam: &CameraKey, edit: OwnerEdit) {
     }
 }
 
+#[cfg(test)]
+mod mount_tests;
 #[cfg(test)]
 mod tests;
