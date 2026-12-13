@@ -16,8 +16,9 @@ Notifications, Device Sheet, Clip Export, or the Alarm Picture Viewer outside th
 onto another monitor.
 
 - **Decorations**: follow the user's `[ui] system_title_bar` preference live.
-  - *Frameless (default)*: custom header bar (`44 px`) with title + close button, native OS drag
-    (`ViewportCommand::StartDrag`), 1 px outer `border_strong` frame, and edge/corner resize
+  - *Frameless (default)*: custom header bar (`52 px`, `size::POPUP_HEADER_H`) with title + close
+    button, native OS drag (`ViewportCommand::StartDrag`), 1 px outer `border` frame
+    (`theme::popup_stroke`), and edge/corner resize
     handles for resizable popups.
   - *System title bar*: native Windows title bar carries the title and close control; the inner
     content starts directly below without duplicating the title bar.
@@ -108,8 +109,8 @@ There is no `SM` (4 px) token any more; the blueprint folded it into `MD`.
   `spread: 0` (`window_shadow`: dark `rgba(0, 0, 0, 0.58)`, light `rgba(0, 0, 0, 0.14)`).
 - **Floating menu / combo popup**: `offset: [0, 6]`, `blur: 20`, `spread: 2` (`popup_shadow`:
   dark `rgba(0, 0, 0, 0.48)`, light `rgba(0, 0, 0, 0.11)`).
-- **Native OS popups**: rely on Windows DWM drop shadow (with a 1 px `border_strong` outline in
-  frameless mode for crisp separation on dark/light desktops).
+- **Native OS popups**: rely on Windows DWM drop shadow (with the same 1 px `border` outline as an
+  embedded window, `theme::popup_stroke`, in frameless mode).
 
 ---
 
@@ -139,9 +140,9 @@ Font family: Windows system **Segoe UI** with Vietnamese glyph coverage (already
 
 | Role | Token | Size | Weight | Colour |
 |---|---|---|---|---|
-| Empty-state / About headline | `DISPLAY` | `26.0 pt` | Semibold (`strong`) | `text` |
-| Window / section heading | `HEADING` | `20.0 pt` | Semibold (`strong`) | `text` |
-| Dialog header title | `TITLE` | `16.0 pt` | Semibold (`strong`) | `text` |
+| Empty-state / About headline | `DISPLAY` | `26.0 pt` | Semibold (`font_semibold`) | `text` |
+| Window / section heading | `HEADING` | `20.0 pt` | Semibold (`font_semibold`) | `text` |
+| Dialog header title | `TITLE` | `16.0 pt` | Semibold (`font_semibold`) | `text` |
 | Row label / body copy | `BODY` | `14.0 pt` | Regular (or `strong` for emphasis) | `text` |
 | Secondary / helper text | `BODY_SM` | `12.5 pt` | Regular | `text_muted` |
 | Group heading / caption / badge | `CAPTION` | `11.5 pt` | Semibold (group titles) / Regular | `text_faint` / `text_muted` |
@@ -150,18 +151,26 @@ Font family: Windows system **Segoe UI** with Vietnamese glyph coverage (already
 
 ## 5. Header & Footer Anatomy
 
+- **Surface**: every popup, native or embedded, fills with `theme::popup_surface` (`bg_raised`)
+  and draws a 1 px `border` hairline (`theme::popup_stroke`); `theme::popup_frame` combines both.
+  The surface colour lives in that one token.
 - **Header** (frameless OS popup & embedded fallback):
-  - Full-width horizontal bar (`44 px` height), `16 px` horizontal padding.
-  - Left: dialog title (`text::TITLE`, semibold, `pal.text`), draggable to move the OS window.
-  - Right: `28 × 28 px` ghost circular/rounded close icon button (`Icon::Close`), subtle `bg_hover`
-    fill on hover, accessible label `i18n::close_dialog()`.
+  - Full-width horizontal bar (`52 px`, `size::POPUP_HEADER_H`), `20 px` left and `8 px` right
+    padding.
+  - Left: dialog title (`text::TITLE`, `theme::font_semibold`, `pal.text`), draggable to move the
+    OS window.
+  - Right: header actions (`ICON_BUTTON`, `30 px`), then a `28 × 28 px` ghost close icon button
+    (`Icon::Close`) at the right edge, subtle `bg_hover` fill on hover, accessible label
+    `i18n::close_dialog()`.
+  - Tab order: title, header actions, Close, then the body.
   - Bottom edge: `1 px` hairline divider (`pal.border`).
 - **Scrollable Body**:
   - Vertical `ScrollArea` with solid non-floating scrollbar gutter (`theme::scroll_style()`).
-  - Padding: `16 px` horizontal, `14–16 px` vertical.
+  - Padding: `20 px` horizontal, `16 px` vertical.
 - **Sticky Footer**:
-  - Top edge: `1 px` hairline divider (`pal.border`), background `bg_panel` or `bg_raised`.
-  - Padding: `12 px` vertical, `16 px` horizontal.
+  - Top edge: `1 px` hairline divider (`pal.border`), background `bg_panel`
+    (`theme::popup_footer_fill`), bottom corners rounded with the embedded window.
+  - Padding: `12 px` vertical, `20 px` horizontal (`size::POPUP_FOOTER_H` `58 px` total).
   - Right-aligned action buttons (`8 px` gap): non-primary actions on the left, primary action on
     the far right (`theme::dialog_actions`).
 
@@ -215,7 +224,7 @@ The Settings popup uses a two-pane master-detail layout (`720 × 540` default, `
 
 ### Buttons (`theme::ButtonKind`)
 
-All buttons have `32 px` height in popups (`size::DIALOG_BUTTON_H`), `8 px` corner radius, fixed
+All buttons have `34 px` height in popups (`size::DIALOG_BUTTON_H`), `8 px` corner radius, fixed
 border width across states (no hover jump), and a `2 px` `accent` keyboard focus ring.
 
 | Kind | Idle Fill | Border | Text | Hover / Pressed |
@@ -253,14 +262,14 @@ components).
 | Token | Dark (`#RRGGBB`) | Light (`#RRGGBB`) | Role |
 |---|---|---|---|
 | `bg_app` | `#141517` | `#F6F3EE` | Main window canvas |
-| `bg_panel` | `#1C1E21` | `#FFFFFF` | Settings left nav, toolbar, sidebar, footer strip |
+| `bg_panel` | `#1C1E21` | `#FFFFFF` | Settings left nav, toolbar, sidebar, popup footer strip |
 | `bg_raised` | `#25282C` | `#FFFFFF` | Popup window background |
 | `bg_card` | `#2A2D32` | `#F9F7F3` | Grouped settings cards inside popups |
 | `bg_input` | `#141517` | `#F6F3EE` | Text inputs, combo boxes, inset wells |
 | `bg_hover` | `#2E3238` | `#EFEBE4` | Hover fill, secondary button fill |
 | `bg_active` | `#383D44` | `#E5E0D6` | Active nav pill, pressed state |
-| `border` | `#2F3338` | `#E2DDD3` | Hairline dividers, card borders |
-| `border_strong` | `#7E8590` | `#837C70` | Frameless window outline, secondary button border, toggle off outline and knob |
+| `border` | `#2F3338` | `#E2DDD3` | Hairline dividers, card borders, popup outline |
+| `border_strong` | `#7E8590` | `#837C70` | Secondary button border, toggle off outline and knob |
 | `text` | `#ECEAE6` | `#1F1D1A` | Primary text |
 | `text_muted` | `#B4B1AA` | `#58534A` | Secondary text, row descriptions |
 | `text_faint` | `#9C998F` | `#665F55` | Group headings, hints, placeholders |

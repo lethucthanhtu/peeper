@@ -299,9 +299,13 @@ pub fn set_mode(mode: ThemeMode) {
 
 mod accent;
 pub use accent::*;
+mod actions;
+pub use actions::*;
 pub(crate) mod input;
 mod segmented;
 pub use segmented::*;
+mod popup;
+pub use popup::*;
 mod status;
 pub use status::*;
 
@@ -1603,70 +1607,6 @@ pub fn dialog_button_order(kinds: &[ButtonKind]) -> Vec<usize> {
             .map(|(i, _)| i),
     );
     order
-}
-
-fn action_width(ui: &egui::Ui, label: &str) -> f32 {
-    let font = font_semibold(text::BODY);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), font, palette().text);
-    let pad_x = ui.spacing().button_padding.x * 2.0;
-    (galley.size().x + pad_x + 2.0).max(size::DIALOG_BUTTON_MIN_W)
-}
-
-/// Renders a right-aligned dialog button bar with consistent size, spacing and order
-/// (primary on the right), creating widgets left-to-right so Tab order matches visual order.
-/// Returns the index in `actions` of the button clicked this frame, if any.
-pub fn dialog_actions(ui: &mut egui::Ui, actions: &[DialogAction<'_>]) -> Option<usize> {
-    dialog_actions_with_focus(ui, actions, false)
-}
-
-/// Like [`dialog_actions`], optionally requesting keyboard focus on the primary button.
-pub fn dialog_actions_with_focus(
-    ui: &mut egui::Ui,
-    actions: &[DialogAction<'_>],
-    focus_primary: bool,
-) -> Option<usize> {
-    if actions.is_empty() {
-        return None;
-    }
-    let kinds: Vec<ButtonKind> = actions.iter().map(|a| a.kind).collect();
-    let order = dialog_button_order(&kinds);
-    let gap = space::SM;
-    let total_w: f32 = order
-        .iter()
-        .map(|&i| action_width(ui, actions[i].label))
-        .sum::<f32>()
-        + gap * (order.len().saturating_sub(1) as f32);
-
-    let mut clicked = None;
-    let mut focused_any = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        let lead = (ui.available_width() - total_w).max(0.0);
-        if lead > 0.0 {
-            ui.add_space(lead);
-        }
-        for &idx in &order {
-            let act = &actions[idx];
-            let kind = shown_kind(act.kind, act.enabled);
-            let btn = button(kind, act.label)
-                .min_size(egui::vec2(size::DIALOG_BUTTON_MIN_W, size::DIALOG_BUTTON_H));
-            let mut resp = add_kind(ui, kind, btn, act.enabled);
-            if let Some(tip) = act.disabled_tip {
-                resp = resp.on_disabled_hover_text(tip);
-            }
-            if focus_primary && !focused_any && act.kind == ButtonKind::Primary && act.enabled {
-                focus_if(ui, &resp, true);
-                focused_any = true;
-            }
-            paint_focus_ring(ui, &resp, DIALOG_ACTION_RING);
-            if resp.clicked() {
-                clicked = Some(idx);
-            }
-        }
-    });
-    clicked
 }
 
 /// Moves keyboard focus to `resp` when `should_focus` is `true`, scheduling a repaint so

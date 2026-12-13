@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Wording: the bell list and the on/off switch are now **Alerts** (VI "Cảnh báo"), a camera alarm is **Alarm** ("Báo động"), and **Notifications** ("Thông báo") means Windows notifications only, including the tray switch, in the desktop and mobile apps.
 - Map: in the camera editor, the **Known distance to** picker now says "Choose a camera" until you pick one, and after you enter a distance a short "Saved: 12 m" line confirms it.
 - The Peeper sign-in form now says, before you sign in, that new accounts start in Easy mode, where the server keeps your recovery code, and that you can switch to Strict later in Settings. `PRIVACY.md` now describes account sync and both modes.
+- Popups and dialogs share one look: a raised surface with a thin outline, a footer strip, semibold titles and Tab moving from header actions to Close to the body. The AI agent approval prompt is now a regular popup with Deny first and focused.
 
 ### Added
 - Developers: `map_eval --gates` judges every 2D map accuracy gate of ADR-0078 on 120 held-out synthetic seeds, with a footprint-containment fixture and a rendered window-sky image fixture; a new CI workflow runs it on map code changes and nightly. No change to the app.

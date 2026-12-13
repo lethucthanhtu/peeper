@@ -8,12 +8,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use camdeck_config::model::PopupRect;
-use eframe::egui::{self, Align, Align2, Layout, Pos2, Rect, RichText, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align, Align2, Layout, Pos2, Rect, Sense, Stroke, Vec2};
 
-use super::icons::{self, Icon};
-use super::theme::{self, radius, size, space, text};
+use super::icons::Icon;
+use super::theme::{self, radius, size, space};
 use super::titlebar;
-use crate::i18n;
 use crate::popup_a11y;
 use crate::popup_os::{Handoff, PopupOs, SystemPopupOs, focus_handoff};
 use crate::state::Msg;
@@ -730,8 +729,15 @@ fn show_scrollable_styled<S, B, F>(
         sep_rect.center().y,
         Stroke::new(1.0, pal.border),
     );
+    // An embedded window (root viewport) has rounded corners the strip must follow.
+    let embedded = ui.ctx().viewport_id() == egui::ViewportId::ROOT;
     let footer_out = egui::Frame::new()
-        .fill(pal.transparent)
+        .fill(theme::popup_footer_fill(pal))
+        .corner_radius(egui::CornerRadius {
+            sw: if embedded { radius::POPUP } else { 0 },
+            se: if embedded { radius::POPUP } else { 0 },
+            ..Default::default()
+        })
         .inner_margin(egui::Margin::symmetric(space::S20 as i8, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -769,92 +775,6 @@ pub fn show_inline<S, B, F>(
     )
 }
 
-/// Renders the Hearth popup header bar (optional leading icon, bold title left, optional right
-/// action + ghost close button right, hairline divider below). When `draggable` is `true`,
-/// dragging the header moves the OS window.
-fn popup_header(
-    ui: &mut egui::Ui,
-    id: egui::Id,
-    icon: Option<Icon>,
-    title: &str,
-    draggable: bool,
-    resizable: bool,
-) -> bool {
-    popup_header_with_extra(ui, id, icon, title, draggable, resizable, |_| {})
-}
-
-fn popup_header_with_extra(
-    ui: &mut egui::Ui,
-    id: egui::Id,
-    icon: Option<Icon>,
-    title: &str,
-    draggable: bool,
-    resizable: bool,
-    extra: impl FnOnce(&mut egui::Ui),
-) -> bool {
-    let pal = theme::palette();
-    let mut closed = false;
-    let bar_w = ui.available_width();
-    let (bar_rect, _) =
-        ui.allocate_exact_size(egui::vec2(bar_w, size::POPUP_HEADER_H), Sense::hover());
-    ui.painter().hline(
-        bar_rect.x_range(),
-        bar_rect.bottom(),
-        Stroke::new(1.0, pal.border),
-    );
-
-    let inner = egui::Rect::from_min_max(
-        Pos2::new(bar_rect.left() + space::S20, bar_rect.top()),
-        Pos2::new(bar_rect.right() - space::SM, bar_rect.bottom()),
-    );
-    let mut right_edge_left = bar_rect.right();
-    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-        ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            if let Some(ic) = icon {
-                icons::glyph(ui, ic, 16.0, pal.text_muted);
-            }
-            ui.label(
-                RichText::new(title)
-                    .font(theme::font(text::TITLE))
-                    .color(pal.text)
-                    .strong(),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = space::SM;
-                let resp = theme::close_icon_button(ui, i18n::close_dialog());
-                right_edge_left = resp.rect.left();
-                if resp.clicked() {
-                    closed = true;
-                }
-                let before = ui.cursor().right();
-                extra(ui);
-                let after = ui.cursor().right();
-                if after < before {
-                    right_edge_left = after;
-                }
-            });
-        });
-    });
-
-    if draggable {
-        let drag_right = right_edge_left - space::SM;
-        if drag_right > bar_rect.left() {
-            let drag_rect =
-                Rect::from_min_max(bar_rect.min, Pos2::new(drag_right, bar_rect.bottom()));
-            let resp = ui.interact(drag_rect, id.with("drag"), Sense::click_and_drag());
-            if resizable && resp.double_clicked() {
-                let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
-                ui.ctx()
-                    .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-            } else if resp.drag_started_by(egui::PointerButton::Primary) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-        }
-    }
-    closed
-}
-
 /// Paints a 1 px outer border and (when `resizable`) handles frameless edge/corner resizing on a
 /// child OS popup window.
 fn handle_popup_frameless_chrome(ctx: &egui::Context, id: egui::Id, resizable: bool) {
@@ -868,12 +788,7 @@ fn handle_popup_frameless_chrome(ctx: &egui::Context, id: egui::Id, resizable: b
         egui::Order::Foreground,
         id.with("frameless.border"),
     ))
-    .rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(1.0, p.border_strong),
-        egui::StrokeKind::Inside,
-    );
+    .rect_stroke(rect, 0.0, theme::popup_stroke(p), egui::StrokeKind::Inside);
     if !resizable || egui::Popup::is_any_open(ctx) {
         return;
     }
@@ -941,7 +856,7 @@ pub fn show_window<S, B, F>(
 
                 let mut value = None;
                 egui::CentralPanel::no_frame()
-                    .frame(egui::Frame::new().fill(pal.bg_panel))
+                    .frame(egui::Frame::new().fill(theme::popup_surface(pal)))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let content_top = ui.cursor().top();
@@ -1026,7 +941,7 @@ pub fn show_window<S, B, F>(
 
 /// Embedded fallback modal renderer: draws a Beeper-styled centred [`egui::Window`] inside the
 /// main viewport when native viewports are unavailable (e.g. headless tests or OS failure).
-fn show_embedded_window<S, B, F>(
+pub(crate) fn show_embedded_window<S, B, F>(
     ctx: &egui::Context,
     spec: ModalSpec<'_>,
     state: &mut S,
@@ -1072,9 +987,8 @@ fn show_embedded_window<S, B, F>(
         .max_width(max_w)
         .max_height(max_h)
         .frame(
-            egui::Frame::window(&ctx.global_style())
-                .fill(pal.bg_panel)
-                .stroke(Stroke::new(1.0, pal.border))
+            theme::popup_frame(pal)
+                .shadow(ctx.global_style().visuals.window_shadow)
                 .corner_radius(radius::POPUP)
                 .inner_margin(egui::Margin::ZERO),
         )
@@ -1273,7 +1187,7 @@ pub fn show_anchored_panel<S, H>(
                 let pal = theme::palette();
 
                 egui::CentralPanel::no_frame()
-                    .frame(egui::Frame::new().fill(pal.bg_panel))
+                    .frame(egui::Frame::new().fill(theme::popup_surface(pal)))
                     .show(ui, |ui| {
                         let content_top = ui.cursor().top();
                         if !system_title_bar
@@ -1365,9 +1279,8 @@ fn show_embedded_anchored_panel<S, H>(
         .order(egui::Order::Foreground)
         .interactable(true)
         .show(ctx, |ui| {
-            egui::Frame::window(&ctx.global_style())
-                .fill(pal.bg_panel)
-                .stroke(Stroke::new(1.0, pal.border))
+            theme::popup_frame(pal)
+                .shadow(ctx.global_style().visuals.window_shadow)
                 .corner_radius(radius::POPUP)
                 .inner_margin(egui::Margin::same(margin as i8))
                 .show(ui, |ui| {
@@ -1471,7 +1384,7 @@ pub fn show_hearth_panel<S, H>(
                 let pal = theme::palette();
 
                 egui::CentralPanel::no_frame()
-                    .frame(egui::Frame::new().fill(pal.bg_panel))
+                    .frame(egui::Frame::new().fill(theme::popup_surface(pal)))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let content_top = ui.cursor().top();
@@ -1607,9 +1520,8 @@ fn show_embedded_hearth_panel<S, H>(
         .order(egui::Order::Foreground)
         .interactable(true)
         .show(ctx, |ui| {
-            egui::Frame::window(&ctx.global_style())
-                .fill(pal.bg_panel)
-                .stroke(Stroke::new(1.0, pal.border))
+            theme::popup_frame(pal)
+                .shadow(ctx.global_style().visuals.window_shadow)
                 .corner_radius(radius::POPUP)
                 .inner_margin(egui::Margin::ZERO)
                 .show(ui, |ui| {
@@ -1655,6 +1567,8 @@ fn show_embedded_hearth_panel<S, H>(
     PanelEvent::Open
 }
 
+mod header;
+use header::{popup_header, popup_header_with_extra};
 mod lightbox;
 #[cfg(test)]
 use lightbox::build_lightbox_viewport_builder;

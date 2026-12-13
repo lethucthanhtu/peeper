@@ -3,6 +3,8 @@
 
 use eframe::egui;
 
+use super::modal::{self, ModalSpec};
+use super::theme::{self, DialogAction, space};
 use crate::i18n::{self, Key};
 
 /// One call waiting for the user's answer.
@@ -34,58 +36,79 @@ pub struct State {
     focused: Option<u64>,
 }
 
-/// Draws the oldest prompt as a modal dialog. Deny holds the focus first, so a stray Enter never
-/// allows anything.
+/// Draws the oldest prompt as a modal popup over the main window. Every answer is a secondary
+/// button and Deny comes first and holds the focus, so a stray Enter never allows anything;
+/// closing the popup (Esc or the close button) also denies.
 pub fn show(ctx: &egui::Context, state: &mut State) {
     let Some(prompt) = state.prompts.first().cloned() else {
         state.focused = None;
         return;
     };
-    let title = i18n::t(Key::McpPromptTitle);
-    egui::Window::new(title)
-        .id(egui::Id::unique("camdeck.mcp.confirmation"))
-        .collapsible(false)
-        .resizable(false)
-        .show(ctx, |ui| {
-            ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
-                node.set_role(egui::accesskit::Role::Dialog);
-                node.set_label(title);
-                node.set_modal();
-            });
+    let spec = ModalSpec::new(
+        egui::Id::unique("camdeck.mcp.confirmation"),
+        "mcp_confirmation",
+        i18n::t(Key::McpPromptTitle),
+    )
+    .widths(360.0, 460.0)
+    .resizable(false)
+    .modal(true)
+    .embedded(true);
+    let outcome = modal::show_embedded_window(
+        ctx,
+        spec,
+        state,
+        |ui, _| {
             ui.label(format!(
                 "{} {}",
                 prompt.client,
                 i18n::t(Key::McpPromptWants)
             ));
+            ui.add_space(space::SM);
             ui.label(&prompt.action);
-            ui.horizontal(|ui| {
-                if ui.button(i18n::t(Key::McpAllowOnce)).clicked() {
-                    state.choice = Some((prompt.id, Choice::Once));
-                }
-                if prompt.can_remember {
-                    let session = ui.button(i18n::t(Key::McpAllowSession));
-                    ui.ctx().accesskit_node_builder(session.id, |node| {
-                        node.set_description(i18n::t(Key::McpAllowSessionHint));
-                    });
-                    if session.clicked() {
-                        state.choice = Some((prompt.id, Choice::Session));
-                    }
-                }
-                let deny = ui.button(i18n::t(Key::McpDeny));
-                if state.focused != Some(prompt.id) {
-                    deny.request_focus();
-                    state.focused = Some(prompt.id);
-                }
-                if deny.clicked() {
-                    state.choice = Some((prompt.id, Choice::Deny));
-                }
-            });
+        },
+        |ui, state, ()| footer(ui, state, &prompt),
+    );
+    let choice = if outcome.closed {
+        Some(Choice::Deny)
+    } else {
+        outcome.value.flatten()
+    };
+    if let Some(choice) = choice {
+        state.choice = Some((prompt.id, choice));
+    }
+}
+
+/// The answers, left to right: Deny, Allow once and, when allowed, Allow for this session.
+fn footer(ui: &mut egui::Ui, state: &mut State, prompt: &Prompt) -> Option<Choice> {
+    let mut choices = vec![Choice::Deny, Choice::Once];
+    let mut actions = vec![
+        DialogAction::secondary(i18n::t(Key::McpDeny)),
+        DialogAction::secondary(i18n::t(Key::McpAllowOnce)),
+    ];
+    if prompt.can_remember {
+        choices.push(Choice::Session);
+        actions.push(DialogAction::secondary(i18n::t(Key::McpAllowSession)));
+    }
+    let responses = theme::dialog_action_responses(ui, &actions);
+    if state.focused != Some(prompt.id) {
+        theme::focus_if(ui, &responses[0], true);
+        state.focused = Some(prompt.id);
+    }
+    if let Some(session) = responses.get(2) {
+        ui.ctx().accesskit_node_builder(session.id, |node| {
+            node.set_description(i18n::t(Key::McpAllowSessionHint));
         });
+    }
+    responses
+        .iter()
+        .position(egui::Response::clicked)
+        .map(|i| choices[i])
 }
 
 #[cfg(test)]
 mod tests {
-    use egui_kittest::kittest::Queryable;
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::*;
 
@@ -140,6 +163,35 @@ mod tests {
             harness.run();
             assert_eq!(harness.state().choice, Some((7, expected)));
         }
+    }
+
+    #[test]
+    fn deny_comes_first_and_holds_the_focus() {
+        let harness = harness(true);
+        let labels = [
+            i18n::t(Key::McpDeny),
+            i18n::t(Key::McpAllowOnce),
+            i18n::t(Key::McpAllowSession),
+        ];
+        let lefts: Vec<f32> = labels
+            .iter()
+            .map(|l| harness.get_by_role_and_label(Role::Button, l).rect().min.x)
+            .collect();
+        assert!(lefts.windows(2).all(|w| w[0] < w[1]), "order: {lefts:?}");
+        assert!(
+            harness
+                .get_by_role_and_label(Role::Button, labels[0])
+                .accesskit_node()
+                .is_focused()
+        );
+    }
+
+    #[test]
+    fn escape_denies() {
+        let mut harness = harness(true);
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert_eq!(harness.state().choice, Some((7, Choice::Deny)));
     }
 
     #[test]

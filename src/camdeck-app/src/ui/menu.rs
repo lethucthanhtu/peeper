@@ -316,9 +316,8 @@ pub fn inset_separator(ui: &mut egui::Ui) {
 pub fn heading(ui: &mut egui::Ui, label: &str) {
     ui.label(
         RichText::new(label)
-            .size(text::CAPTION)
-            .color(theme::palette().text_muted)
-            .strong(),
+            .font(theme::font_semibold(text::CAPTION))
+            .color(theme::palette().text_muted),
     );
 }
 

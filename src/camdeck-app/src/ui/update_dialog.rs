@@ -150,8 +150,7 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
             };
             ui.label(
                 egui::RichText::new(title)
-                    .font(theme::font(theme::text::TITLE))
-                    .strong()
+                    .font(theme::font_semibold(theme::text::TITLE))
                     .color(p.text),
             );
             muted(
@@ -165,8 +164,7 @@ pub fn show_body(ui: &mut egui::Ui, state: &AppState, mem: &mut UpdateDialogStat
     if !lines.is_empty() {
         ui.label(
             egui::RichText::new(i18n::t(Key::UpdateNotes))
-                .font(theme::font(theme::text::CAPTION))
-                .strong()
+                .font(theme::font_semibold(theme::text::CAPTION))
                 .color(p.text_muted),
         );
         ui.add_space(theme::space::XS);
