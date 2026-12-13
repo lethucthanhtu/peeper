@@ -18,6 +18,9 @@
 mod approval;
 mod devices;
 mod form;
+mod mode;
+#[cfg(test)]
+mod mode_tests;
 #[cfg(test)]
 mod kittest_tests;
 mod recovery;
@@ -37,6 +40,7 @@ use crate::sync_flow::{KeyPhase, SyncFlow, SyncReport, SyncStatus, SyncStatusTex
 use approval::approval_card;
 use devices::devices;
 pub use form::SyncForm;
+use mode::mode_section;
 use recovery::recovery_card;
 pub use status::{error_text, status_icon, status_text, tone};
 use status::{needs_key_note, status};
@@ -324,6 +328,7 @@ fn keys(ui: &mut egui::Ui, sync: &SyncFlow, form: &mut SyncForm, msgs: &mut Vec<
             approval_card(ui, sync, form, code.as_deref(), *confirmed, msgs);
         }
         KeyPhase::Ready => {
+            mode_section(ui, sync, form, msgs);
             if let Some(view) = &sync.key_view {
                 devices(ui, sync, view, form, msgs);
             }

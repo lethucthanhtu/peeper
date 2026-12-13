@@ -177,7 +177,9 @@ pub(super) fn device_notice(ui: &mut egui::Ui, notice: &DeviceNotice, msgs: &mut
         lines.push(i18n::sync_devices_removed(&notice.removed.join(", ")));
     }
     if !notice.added.is_empty() {
-        lines.push(i18n::sync_devices_added(&notice.added.join(", ")));
+        lines.push(i18n::sync_mode::new_device_signed_in(
+            &notice.added.join(", "),
+        ));
     }
     let words = lines.join(" ");
     let p = theme::palette();
