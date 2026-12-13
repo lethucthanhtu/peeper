@@ -18,11 +18,11 @@
 mod approval;
 mod devices;
 mod form;
+#[cfg(test)]
+mod kittest_tests;
 mod mode;
 #[cfg(test)]
 mod mode_tests;
-#[cfg(test)]
-mod kittest_tests;
 mod recovery;
 mod save_code;
 mod status;
