@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: in the camera editor, the **Known distance to** picker now says "Choose a camera" until you pick one, and after you enter a distance a short "Saved: 12 m" line confirms it.
 - The Peeper sign-in form now says, before you sign in, that new accounts start in Easy mode, where the server keeps your recovery code, and that you can switch to Strict later in Settings. `PRIVACY.md` now describes account sync and both modes.
 - Popups and dialogs share one look: a raised surface with a thin outline (now `border` instead of `border_strong`), a footer strip, semibold titles and Tab moving from header actions to Close to the body. The AI agent approval prompt is now a regular popup with Deny first and focused, and it ignores Allow clicks for 0.4 s after a new request appears.
+- Map: the Map screen is now one canvas. The area sketch is gone; the map builds by itself as soon as a camera is live, never asks you a question and never moves a camera. You can zoom, pan, read a scale bar, and labels keep a halo so they stay readable. Areas are still created in Settings.
+- Map: each camera shows a **Good**, **Fair** or **Low** badge with the reason. Only your own edit shows Good; the map's own guess stops at Fair, with a scale of about 30%. One tap on **Confirm** or **Change** settles it, and your edit survives a rebuild. The old "Rough" level is now "Low" (VI "Thấp").
+- Map: cameras the map cannot place yet wait in a tray with the reason, not on the canvas. Each camera has a plain Inside, Outside or Unsure label; Unsure is neutral.
 
 ### Added
 - Developers: `map_eval --gates` judges every 2D map accuracy gate of ADR-0078 on 120 held-out synthetic seeds, with a footprint-containment fixture and a rendered window-sky image fixture; a new CI workflow runs it on map code changes and nightly. No change to the app.

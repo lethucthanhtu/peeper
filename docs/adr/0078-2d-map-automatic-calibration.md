@@ -146,7 +146,7 @@ The mockup review found displays that the schema did not feed. These fields are 
 | Display | Field | Where |
 |---|---|---|
 | Badge on every fact | `source` (auto, owner or default), `confidence` (calibrated c), `owner` flag (true once the owner confirms or changes the fact) | `site.json`, on each `Estimate` (`src/camdeck-geo/src/estimate.rs`) |
-| Scale text | scale sigma and its level (Good "+/-10%", Fair "+/-20%", Low "scale unknown", bar hidden); the tooltip says "1 sigma" | `site.json` |
+| Scale text | scale sigma and its level (Good "+/-10%", Fair "+/-30%", Low "scale unknown", bar hidden); the tooltip says "1 sigma" | `site.json` |
 | Blind-region rows | region id and area in m2, with the T7 floor and the count of smaller areas | derived from the grids; not stored |
 | Coverage figures | areas of the outdoor polygon, of each camera's visible polygon and of the PTZ reach polygon, from the grids | derived; not stored |
 | "Before" coverage when a camera goes offline | recompute with that camera masked | derived live; not stored |
@@ -205,6 +205,7 @@ Pass rule for a G or I gate:
 - Seeds: at least 20 held-out seeds. They are listed in S0 and disjoint from the tuning seeds.
 - Pooling: per-camera (or per-case) values are pooled over seeds. Minimum pooled sample: 100 cameras, or 200 decided cases for a rate. If the 20 seeds give fewer, add seeds, not tolerance.
 - Statistic: the one-sided 95% bootstrap bound must meet the gate (upper bound for an error, lower bound for a rate). Median and p90 are reported next to the mean.
+- Resampling unit: the bootstrap resamples whole (seed, camera) clusters, not single cameras, because cameras of one seed share a site (S0 implementation, 2026-12-14).
 - A row passes only if its abstention cap also passes.
 - A gate the method cannot reach goes back to the owner. It is never lowered silently.
 
