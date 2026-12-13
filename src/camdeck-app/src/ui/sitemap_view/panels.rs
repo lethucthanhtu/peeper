@@ -26,7 +26,12 @@ pub(super) fn button(ui: &mut egui::Ui, kind: ButtonKind, label: &str) -> egui::
 }
 
 /// Like [`button`], but greyed out and marked disabled for a screen reader when `enabled` is false.
-fn button_if(ui: &mut egui::Ui, kind: ButtonKind, label: &str, enabled: bool) -> egui::Response {
+pub(super) fn button_if(
+    ui: &mut egui::Ui,
+    kind: ButtonKind,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
     let resp = theme::add_button(ui, kind, label, enabled);
     set_a11y(ui, &resp, egui::Role::Button, label, None);
     if !enabled {
@@ -157,6 +162,7 @@ pub fn side(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site, ms
     edit::camera(ui, cx, mem, msgs);
     let open = mem.selected.as_ref().map(|v| &v.camera);
     crate::ui::map::side::show(ui, cx.state, cx.unplaced, open, msgs);
+    super::build3d::section(ui, cx, msgs);
     edit::blind_spots(ui, cx, mem, msgs);
     live_stories(ui, stories);
 }

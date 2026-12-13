@@ -36,7 +36,26 @@ fn wrap(effects: impl IntoIterator<Item = SitemapEffect>) -> Vec<Effect> {
 
 /// Applies one [`SitemapMsg`]. Every effect it returns is an [`Effect::Sitemap`]; none moves a
 /// camera.
+///
+/// The first time a map exists, it also asks the 3D gate to look at this PC, so the Map screen can
+/// say at once whether the first 3D build is possible.
 pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
+    let mut effects = step(state, m);
+    if state.sitemap.site.is_some()
+        && matches!(
+            state.sitemap.build3d.state,
+            crate::build3d::Build3dState::Unchecked
+        )
+    {
+        effects.extend(build3d(
+            &mut state.sitemap,
+            crate::build3d::Build3dMsg::Check,
+        ));
+    }
+    effects
+}
+
+fn step(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
     match m {
         SitemapMsg::Load => wrap([SitemapEffect::Load]),
         SitemapMsg::Loaded(opened) => {
@@ -148,7 +167,26 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
             super::facing::on_pan(state, &id, pan);
             Vec::new()
         }
+        SitemapMsg::Build3d(m) => build3d(&mut state.sitemap, m),
     }
+}
+
+/// Runs one message through the 3D build. A finished map replaces the 2D one in memory at once,
+/// as a loaded file would, so a later 2D save writes on top of it, never over it. If its save
+/// fails, the 2D map is put back, so the poses are placed from it again.
+fn build3d(s: &mut SitemapState, m: crate::build3d::Build3dMsg) -> Vec<Effect> {
+    let ended = matches!(m, crate::build3d::Build3dMsg::Ended(_));
+    let effects = crate::build3d::flow::update(&mut s.build3d, &mut s.site, s.read_only, m);
+    for e in &effects {
+        if let crate::build3d::Build3dEffect::Install { site, .. } = e {
+            keep_moved(s, site);
+        }
+    }
+    if ended && let Some(site) = s.site.take() {
+        keep_moved(s, &site);
+        s.site = Some(site);
+    }
+    wrap(effects.into_iter().map(SitemapEffect::Build3d))
 }
 
 fn wait_for_daylight(s: &mut SitemapState) -> Vec<Effect> {

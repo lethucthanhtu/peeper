@@ -23,6 +23,7 @@ use crate::sitemap::{SitemapEffect, SitemapMsg, build_all};
 use crate::state::{AppState, Msg};
 
 mod analyse;
+mod build3d;
 mod daylight;
 mod lines;
 mod looks;
@@ -73,6 +74,14 @@ impl Saves {
     fn ticket(&self) -> u64 {
         self.next.fetch_add(1, Ordering::SeqCst) + 1
     }
+}
+
+/// What [`Runner::ordered_save`] did with a map.
+#[derive(Debug, PartialEq, Eq)]
+enum Saved {
+    Written,
+    /// A newer save was on the disk already, so this one was dropped.
+    Superseded,
 }
 
 /// The one save order of the process, shared by every effect the app runs.
@@ -151,6 +160,8 @@ impl Runner {
                 })
             }
             SitemapEffect::Save(site) => self.save(&site),
+            // The 3D build runs in `run`, beside the runner, never in it.
+            SitemapEffect::Build3d(_) => None,
             SitemapEffect::DeleteStills => {
                 self.delete_stills();
                 None
@@ -163,17 +174,23 @@ impl Runner {
 
     /// Writes the map unless a newer save already reached the disk.
     fn save(&self, site: &camdeck_sitemap::model::SiteFile) -> Option<SitemapMsg> {
+        let failed = self.ordered_save(site).err()?;
+        Some(SitemapMsg::Failed(failed.to_string()))
+    }
+
+    /// The save queue itself: takes the lock, drops the save if a newer one is on the disk, else
+    /// writes it. The 3D install goes through here too, so it cannot interleave with a 2D save.
+    fn ordered_save(
+        &self,
+        site: &camdeck_sitemap::model::SiteFile,
+    ) -> Result<Saved, store::StoreError> {
         let mut written = lock(&self.saves.written);
         if self.ticket < *written {
-            return None;
+            return Ok(Saved::Superseded);
         }
-        match self.site.save(site) {
-            Ok(()) => {
-                *written = self.ticket;
-                None
-            }
-            Err(e) => Some(SitemapMsg::Failed(e.to_string())),
-        }
+        self.site.save(site)?;
+        *written = self.ticket;
+        Ok(Saved::Written)
     }
 
     /// Startup: sweeps stills a crash left behind, then reads the saved map. A file that cannot
@@ -263,6 +280,10 @@ pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Noti
     let mut runner = Runner::new(rt.data_dir().root(), Arc::new(stills));
     runner.appearance = state.settings.detection.story_appearance;
     runner.clock = Arc::clone(&rt.clock);
+    if let SitemapEffect::Build3d(effect) = effect {
+        build3d::run(rt, runner, effect, n);
+        return;
+    }
     rt.handle.spawn(async move {
         if let Some(msg) = runner.execute(effect).await {
             n.send(Msg::Sitemap(msg));

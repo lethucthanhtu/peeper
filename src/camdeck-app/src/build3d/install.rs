@@ -6,6 +6,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// The site file under the data folder; the same file the 2D map saves to.
 const SITE_PATH: [&str; 2] = ["sitemap", "site.json"];
@@ -54,6 +55,15 @@ pub fn work_dir(data_root: &Path) -> PathBuf {
         .fold(data_root.to_path_buf(), |p, s| p.join(s))
 }
 
+/// Deletes the work folder (checkpoints and `result.json`) once its map is installed. Call it
+/// only when no helper runs: the next build starts from scratch. A missing folder is fine.
+pub fn remove_work(data_root: &Path) -> io::Result<()> {
+    match std::fs::remove_dir_all(work_dir(data_root)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 impl SiteInstall for FsSiteInstall {
     fn current(&self) -> io::Result<Option<Vec<u8>>> {
         match std::fs::read(&self.path) {
@@ -74,6 +84,40 @@ impl SiteInstall for FsSiteInstall {
             std::fs::create_dir_all(parent)?;
         }
         camdeck_config::atomic::write_atomic(&self.path, bytes)
+    }
+}
+
+/// Reads the 2D site file on disk but keeps what a build installs in memory, so the app can
+/// write it through its ordered save queue rather than beside it.
+#[derive(Debug)]
+pub struct StagedInstall {
+    disk: FsSiteInstall,
+    staged: Mutex<Option<Vec<u8>>>,
+}
+
+impl StagedInstall {
+    /// Reads the site file under `data_root`; installs nothing on disk.
+    pub fn new(data_root: &Path) -> Self {
+        Self {
+            disk: FsSiteInstall::new(data_root),
+            staged: Mutex::new(None),
+        }
+    }
+
+    /// The bytes the build installed, once.
+    pub fn take(&self) -> Option<Vec<u8>> {
+        self.staged.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+}
+
+impl SiteInstall for StagedInstall {
+    fn current(&self) -> io::Result<Option<Vec<u8>>> {
+        self.disk.current()
+    }
+
+    fn install(&self, bytes: &[u8]) -> io::Result<()> {
+        *self.staged.lock().unwrap_or_else(|e| e.into_inner()) = Some(bytes.to_vec());
+        Ok(())
     }
 }
 

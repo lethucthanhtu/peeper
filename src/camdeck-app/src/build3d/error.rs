@@ -2,7 +2,8 @@
 
 use camdeck_pano::protocol::build3d::FailReason;
 
-/// Why a 3D build did not replace the 2D site file. In every case the 2D site file is as it was.
+/// Why a 3D build did not replace the 2D site file. In every case the 2D site file on disk is as
+/// it was.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Build3dError {
     /// The helper is not installed next to the app.
@@ -41,6 +42,16 @@ pub enum Build3dError {
     /// The finished map could not be written.
     #[error("the 3D map could not be saved")]
     Install,
+    /// The finished map could not be written and the map was edited meanwhile, so the edited map
+    /// (which holds the 3D result) stays in use and is saved with the next change.
+    #[error("the 3D map could not be saved yet, and the map was edited meanwhile")]
+    Unsaved,
+    /// The owner stopped the build; its work folder is kept so the next run resumes.
+    #[error("the 3D build was stopped")]
+    Cancelled,
+    /// A build already runs for this data folder; only one may run at a time.
+    #[error("a 3D build is already running")]
+    Busy,
 }
 
 /// The user's words for a helper failure.

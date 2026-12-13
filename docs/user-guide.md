@@ -1547,6 +1547,15 @@ people have walked between cameras.
   question, each building, wall and camera; a screen reader reads their names, sources and heights.
   A map built before Peeper found walls and heights stays flat, and **3D** only says to build the
   map again.
+- **First 3D build:** In the panel beside the map, the **3D map** section builds walls, buildings and camera
+  heights from the 2D map. It first says whether this PC can do it: it needs 4 processors, 8 GB of
+  memory and 3 GB of free disk space, and it waits while the PC runs on battery. When the PC is not
+  ready, **Build 3D map** is off and the line above it says why. A build can take up to an hour. It
+  shows the step it is on, a progress bar and the time left, and runs in the background, so you can
+  keep using Peeper. **Cancel** stops it and keeps the work files. If it does not finish, the section
+  says why in plain words, your 2D map is untouched, and **Try the 3D build again** starts over.
+  When it finishes, the 3D view shows the result, and the work files are deleted. Quitting Peeper
+  stops a running build.
 - **Live stories:** A **Live stories** list under the map shows the stories that are running now,
   as the same cards as the Tracking story window. Stories appear only when **Tracking story** is
   on in **Settings > Detection**. See [Tracking story](#tracking-story).

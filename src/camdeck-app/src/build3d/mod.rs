@@ -8,6 +8,8 @@
 //! the 2D map or the owner's edits.
 
 pub mod error;
+pub mod flight;
+pub mod flow;
 pub mod gate;
 pub mod install;
 pub mod probe;
@@ -16,9 +18,11 @@ pub mod state;
 mod talk;
 
 pub use error::Build3dError;
+pub use flight::{Flight, Flights};
+pub use flow::{Blocker, Build3d, Build3dEffect, Build3dMsg};
 pub use gate::{Deferral, Machine, Profile, Readiness, Refusal, assess};
-pub use install::{FsSiteInstall, SiteInstall, work_dir};
+pub use install::{FsSiteInstall, SiteInstall, StagedInstall, remove_work, work_dir};
 pub use probe::{MachineProbe, ProbeError, SystemProbe};
-pub use runner::{HelperLauncher, Launcher, Outcome, run, run_with_timeout};
+pub use runner::{HelperLauncher, Launcher, Outcome, run, run_until, run_with_timeout};
 pub use state::Build3dState;
 pub use talk::Progress;

@@ -26,6 +26,7 @@ use crate::state::{AppState, Effect, Msg};
 use crate::story::site::Site;
 use crate::ui::theme;
 
+mod build3d;
 mod facing;
 mod heading;
 /// Also the fixture of the 3D view's own unit tests.
