@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Map: you can now build the first 3D map from the Map screen. It first checks that this PC is up to it (4 processors, 8 GB memory, 3 GB free disk, not on battery), then builds in the background with progress for each step, a Cancel button and results in plain words. Your 2D map is never overwritten.
 - The 3D map now works out by itself whether each camera is inside or outside, from where you drew it, where it stands and what it sees, and asks only when it cannot tell. Your own answer always wins.
 - The 3D site map now finds walls and buildings, and how tall they are, from what the cameras see: where the ground view is cut off and where tops of walls show. Walls you corrected or cameras you placed on a wall keep their link after the map is rebuilt.
 
