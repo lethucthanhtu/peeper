@@ -76,9 +76,9 @@ to copy the camera list. It does this only when you start the import.
 On the phones, the EZVIZ and Imou parts run inside the app, and send the same data to the same
 clouds.
 
-Nothing else is sent. Peeper does not download anything at run time except updates and, if you sign in, your
-synced data. Fonts
-come from your system, and the detection model is part of the install.
+Nothing else is sent. Peeper does not download anything at run time except updates and, if you
+sign in, your synced data. Fonts come from your system, and the detection model is part of the
+install.
 
 ## Peeper account sync (optional)
 
@@ -88,10 +88,12 @@ The Windows app can sync between your PCs through a Peeper account
 password. Without an account, Peeper stays in local mode and sends nothing to the sync service.
 
 - **What syncs:** your camera list (with each camera's address, ports, user name and stream
-  paths; some cameras put a token in the stream path), names, areas, settings and the
-  do-not-disturb schedule, encrypted on your device. Layouts do not sync. The service stores the encrypted
-  data, your e-mail address, and a list of your devices with their PC name and a random id that
-  Peeper makes up (not a serial number or hardware id).
+  paths; some cameras put a token in the stream path), names, rooms, settings and the
+  do-not-disturb schedule, encrypted on your device. Layouts do not sync. The service stores the
+  encrypted data, your e-mail address, and a list of your devices with their PC name and a
+  random id that Peeper makes up (not a serial number or hardware id). Even in Strict mode, the
+  service can see how many records you have, their kind, size and time, and your devices' public
+  keys.
 - **What never syncs:** camera passwords, verification codes, cloud sign-in tokens and app
   secrets. You enter them again on each device. Also never synced: file paths, window positions,
   per-PC hardware choices, the MCP section and logs.
@@ -100,9 +102,9 @@ password. Without an account, Peeper stays in local mode and sends nothing to th
   ([ADR-0077](docs/adr/0077-easy-mode-server-escrowed-recovery-code.md)):
   - **Easy:** new accounts start in Easy mode. The server keeps your recovery code, so it could
     read your synced data. A new device needs only your sign-in.
-  - **Strict:** the server does not keep your recovery code. Data synced from then on can be
-    read only by your devices. A new device is approved from one you already use by comparing a short code, or
-    with the recovery code. Peeper shows the code once; it does not keep it.
+  - **Strict:** the server does not keep your recovery code. Data synced from then on can be read
+    only by your devices. A new device is approved from one you already use by comparing a short
+    code, or with the recovery code. Peeper shows the code once; it does not keep it.
 
   Accounts made before Easy mode existed stay Strict. You can switch to Strict (or back to Easy)
   later in Settings; each switch makes a new recovery code, and a switch to Easy signs out your
