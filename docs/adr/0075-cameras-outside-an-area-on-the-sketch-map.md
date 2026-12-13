@@ -1,6 +1,6 @@
 # ADR-0075: Cameras outside an area on the sketch map
 
-- Status: Accepted 2026-12-11
+- Status: Superseded 2026-12-13 by ADR-0078 for the Map screen (accepted 2026-12-11)
 - Date: 2026-12-11
 - Amends: ADR-0060 (camera areas and the 2D area sketch)
 - Builds on: ADR-0060 (camera areas and the 2D area sketch), ADR-0070 (one map screen)
@@ -63,3 +63,7 @@ camera could not be placed where it really is.
   to it, and the camera could never cross it with the keys.
 - **Keep drag-to-unassign for drops outside every area.** Rejected: it cannot be told apart from
   placing an outdoor camera.
+
+## Superseded 2026-12-13 by ADR-0078
+
+[ADR-0078](0078-2d-map-automatic-calibration.md) retires the area sketch, and with it the sketch walls and snapping of this ADR, from the Map screen. The derived class (`Inside`, `OnWall`, `Outside`) is still read from the saved sketch fields, as a weak inside/outside prior only. The text above is kept as the record.

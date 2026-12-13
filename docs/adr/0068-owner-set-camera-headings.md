@@ -1,6 +1,6 @@
 # ADR-0068: Asking the owner for guessed camera headings
 
-- Status: Proposed 2026-12-10 (owner-approved, Q-32)
+- Status: Proposed 2026-12-10 (owner-approved, Q-32). Decision 4 superseded 2026-12-13 by ADR-0078
 - Date: 2026-12-10
 - Builds on: ADR-0064 (spatial map), ADR-0067 (placement cues and the weighted solve)
 
@@ -72,3 +72,7 @@ with `SiteFile::guessed_headings` saying which ones are guesses.
   space, so a reported heading is approximate.
 - **The area sketch shows no facing mark.** It is drawn only before a build, when no heading is
   known yet, and a guessed mark there would mislead.
+
+## Superseded in part 2026-12-13: decision 4 (ADR-0078)
+
+Decision 4 (asking the owner for a heading) is superseded by [ADR-0078](0078-2d-map-automatic-calibration.md): the map asks no calibration question. A heading it cannot observe shows a Low cone with one optional Confirm or Change tap; an owner edit is still stored with source `owner`. The other decisions stand. The text above is kept as the record.

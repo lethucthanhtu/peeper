@@ -1,6 +1,6 @@
 # ADR-0069: Every camera on the site map after Build map
 
-- Status: Proposed 2026-12-10
+- Status: Proposed 2026-12-10. The row of unlinked cameras superseded 2026-12-13 by ADR-0078
 - Date: 2026-12-10
 - Builds on: ADR-0064 (spatial map), ADR-0067 (placement cues), ADR-0068 (owner-set headings)
 
@@ -88,3 +88,7 @@ unlinked row.
   back online to measure it.
 - The state is read once, when the build starts. A camera that goes offline during the build
   falls under "no picture".
+
+## Superseded in part 2026-12-13: the row of unlinked cameras (ADR-0078)
+
+Drawing unlinked cameras in a row on the canvas is superseded by [ADR-0078](0078-2d-map-automatic-calibration.md): unlinked cameras go to a tray beside the map, not onto the canvas. The other decisions stand. The text above is kept as the record.

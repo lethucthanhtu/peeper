@@ -1,6 +1,6 @@
 # ADR-0064: Spatial site map and blind-spot tracking
 
-- Status: Accepted (owner, 2026-12-09: O1 depth model only after its weights and training-data licences check out; O4 overdue cue on the map only; O7 at most 60 moves per camera per night; O8 background detection off by default with a per-camera switch; every real-camera trial asked for separately)
+- Status: Accepted (owner, 2026-12-09: O1 depth model only after its weights and training-data licences check out; O4 overdue cue on the map only; O7 at most 60 moves per camera per night; O8 background detection off by default with a per-camera switch; every real-camera trial asked for separately). Amended 2026-12-13 by ADR-0078: phase order, decisions 10 and 11, story default
 - Date: 2026-12-09
 - Design: [spatial map design](../superpowers/specs/2026-12-09-spatial-map-design.md)
 - Plan: [spatial map plan](../superpowers/plans/2026-12-09-spatial-map.md)
@@ -157,3 +157,12 @@ P1 is built as an opt-in step before Build map. The owner decided that the map u
 - **Reach.** Each finished scan gives a `PanReach` (`camdeck-sitemap::model::reach`): the yaw range of the stitched frames, relative to the pose of the frame taken at the home position (0 when no frame was placed there). The range's `Estimate` gives the label. It is good when at least 90 % of frames were placed and the scan was not cut by its budget, fair from 60 %, and rough below that. Fewer than two placed frames, or a range of zero or over 360°, gives no reach. Reaches are stored in `SiteFile.reach` by canonical camera, follow a camera rekey, and are dropped for cameras not on the map. The side panel shows them rounded to 10° with the label.
 - **Fallback.** A refused start, an aborted scan or a failed stitch skips the remaining sweeps and builds from stills, with a one-line reason (no camera, refused, stopped early, no usable range). A shutdown during a sweep starts no build. Cancel stops the running scan and the build.
 - **Not done in this step.** No pan-range wedge on the canvas, only the side-panel line. The reach does not yet widen the ground estimate or the cones. Using it for placement belongs to the panorama viewer and click-to-point work. Detector events on the scanned camera follow ADR-0046: only the camera's own sweep-impossible alarms abort, and Peeper's own detection does not abort a sweep. This narrows item 10's "abort on any detector event" until the story can tell sweep-caused motion apart.
+
+## Amendment 2026-12-13: ADR-0078
+
+[ADR-0078](0078-2d-map-automatic-calibration.md) (accepted 2026-12-13) changes four parts of this ADR for the 2D map. The text above is kept as the record.
+
+- **Phase order (decision 2).** Autonomy no longer comes last. For the 2D map the build order is ADR-0078's slices S0 to S8: an honest screen, transit persistence, prediction, live facing and the PTZ scan, notification pictures, then blind spots and placement. Prediction comes before PTZ because it needs no camera movement and no consent. 3D (P3) stays paused until 2D is complete.
+- **PTZ wording (decision 10).** The approval is one tap per PTZ camera per scan, in the scan card on the Map, not one approval per session. There is no standing opt-in: P2's standing per-camera opt-in with quiet hours is not taken, so ADR-0046 requirement 1 holds for the map without the P2 exception. A camera is scanned once; a re-scan is only offered, never started. ADR-0046 budgets, aborts, masking, alert quieting and park are unchanged.
+- **Percent rule (decision 11).** "Likelihood is ordinal, never a percentage" is replaced. A camera pair with at least 20 transits shows a rounded percentage and a time range, the nominal 80% window (for example "8 in 10 arrive within 12-25 s"). A pair below 20 shows "Learning k of 20" with no number. The rule applies per pair.
+- **Story default.** `story_tracking` and `story_appearance` default to on, for cameras that are already decoded and running detection. One Map toolbar switch turns the prediction layer off. Background detection for hidden cameras (O8) stays off by default.

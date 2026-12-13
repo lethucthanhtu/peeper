@@ -1,6 +1,6 @@
 # ADR-0060: Camera areas and name-based grouping suggestions
 
-- Status: accepted (amended 2026-12-11 by ADR-0075: a camera may sit outside its area or on its wall on the sketch map)
+- Status: accepted (amended 2026-12-11 by ADR-0075: a camera may sit outside its area or on its wall on the sketch map; amended 2026-12-13 by ADR-0078: areas become labels on the map)
 - Date: 2026-12-08
 - Relates to: ADR-0008 (TOML config), ADR-0027 (per-preset detection areas), ADR-0041 (camera list groups), ADR-0051 (E2E sync)
 
@@ -141,3 +141,13 @@ Unassigned canonical cameras (with linked LAN + cloud twins collapsed so signals
 ## Addendum 2026-12-10: one map screen
 
 The area sketch described here is no longer its own screen. ADR-0070 merges it with the site map into one screen called Map: the sketch is what Map shows before a map is built, and after a build the areas are drawn as zones on the site map. The areas, their file format and the sketch tools stay as decided here. The sidebar **Area map** button and the **Open 2D map** button in Settings are now **Map** and **Open map**.
+
+## Amendment 2026-12-13: areas become labels (ADR-0078)
+
+[ADR-0078](0078-2d-map-automatic-calibration.md) retires the area sketch from the Map screen. The text above is kept as the record.
+
+- Areas stay: `id`, `name` and `cameras` in `[[areas]]`, the Settings > Areas page, name-based suggestions and Ignore are unchanged.
+- On the Map, areas are named zones: their names are drawn as labels on the one metric canvas and in a zone strip above it. There is no sketch view before a build.
+- The sketch fields `map_rect` and `map_cameras` stay readable but new code never writes them. They are used only as a weak inside/outside prior, never as metres, placement or scale.
+- Dragging and resizing on the sketch and `Msg::ResetMapLayout` leave the Map screen. An owner edit of a camera position goes to the site data, not to `map_cameras`.
+- No config version bump and no migration (ADR-0078 section 1a).

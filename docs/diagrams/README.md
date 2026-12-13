@@ -22,7 +22,7 @@ Open any `.html` file directly in a browser to pan, zoom, toggle theme, inspect 
 
 ## Graph & Validation Notes
 
-- Codebase orientation used the existing AST knowledge graph (`E:/lethu/LETU/projects/camdeck/graphify-out/graph.json`) via `graphify query`. The optional LLM semantic docs layer was skipped (no Gemini API key set, shared graph lives outside this worktree, and disk is tight).
+- Codebase orientation used the existing AST knowledge graph (the graph in `graphify-out/`) via `graphify query`. The optional LLM semantic docs layer was skipped (no Gemini API key was set).
 - Every diagram passed Archify `finalize --quality showcase` (9/9 showcase validation checks, zero warnings, verified source line ranges at commit `dedb3c5`, and real-browser layout/theme checks).
 - Diagram 8 was verified at commit `3b33154` the same way (finalize showcase: validate, deliver, check, browser-check all pass).
 - Diagram 9 was verified at commit `9590d15` the same way (finalize showcase: validate, deliver, check, browser-check all pass).

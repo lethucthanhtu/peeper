@@ -1,6 +1,6 @@
 # ADR-0056: PTZ preset preview thumbnails and editable names
 
-- Status: accepted
+- Status: accepted (amended 2026-12-13 by ADR-0078: a second picture source for the map, see the amendment at the end)
 - Date: 2026-12-07
 - Relates to: ADR-0008 (TOML config), ADR-0027 (per-preset detection areas), ADR-0029 (preset schedules), ADR-0046 (local frame capture), ADR-0051 (E2E sync), ADR-0059 (provider preset names are canonical)
 
@@ -64,3 +64,12 @@ Thumbnails are captured purely from the locally decoded live video stream via `T
 - **Positive**: Every PTZ camera (ONVIF, Imou, EZVIZ, future bridges) gets visual preset previews with zero cloud dependency, bounded disk and GPU memory usage, and inline renaming that writes through to vendors that support safe in-place rename.
 - **Trade-offs**: A preset created before this feature has no thumbnail until the user recalls it once (at which point it settles and captures automatically). Re-capturing on arrival assumes the camera finishes panning within the settle window (4 s); slower cameras will capture on the next visit or can be updated by saving at the position.
 - **Live verification needed**: Imou write shapes and ONVIF H8c `PresetName` retention still await hardware checks. The EZVIZ cloud preset list is read-only and on by default (Q-13 answered 2026-12-08, verified live; ADR-0059). EZVIZ cloud preset writes (rename, goto, clear) stay behind `CAMDECK_EZVIZ_CLOUD_PRESETS`, off by default.
+
+## Amendment 2026-12-13: picture source for the map (ADR-0078)
+
+[ADR-0078](0078-2d-map-automatic-calibration.md) owner decision 2 adds one picture source for map calibration only. It applies from ADR-0078 slice S5, which ships it.
+
+- Preset thumbnails keep the local-frame rule above: locally decoded frames only, never a device or cloud snapshot.
+- The map may also read a notification picture that the toast path has already saved on this PC, once, when it is saved, with the camera known at alarm time. The map never fetches a picture from a vendor or cloud, never indexes the cache and never deletes a cached file.
+- From such a picture the map keeps per-camera numbers only (yaw samples, picture counts, brightness per day-part). It stores no pixels and no thumbnails. People and vehicles are masked before registration.
+- The details are in ADR-0078 section 9.

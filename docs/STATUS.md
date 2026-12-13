@@ -51,6 +51,5 @@ ADR-0079:
   - transit persistence (S1b) and the other stored data (ADR-0078, section 9);
   - audio analysis (ADR-0079): crash dumps and page files, saved-path metadata, audio-free counters.
 - Follow-up amendments to other ADRs, listed in the last section of each new ADR:
-  - ADR-0064, ADR-0060, ADR-0056 and ADR-0046 (ADR-0078);
-  - "Superseded by ADR-0078" notes on ADR-0070 decision 2, ADR-0075, ADR-0068 decision 4 and ADR-0069;
   - the ADR-0025 addendum on the speech runtime, after the S6 link audit (ADR-0079).
+  - Done 2026-12-13: the ADR-0078 amendments to ADR-0064, ADR-0060, ADR-0056 and ADR-0046, and the "Superseded by ADR-0078" notes on ADR-0070 decision 2, ADR-0075, ADR-0068 decision 4 and ADR-0069.

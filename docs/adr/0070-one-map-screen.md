@@ -1,6 +1,6 @@
 # ADR-0070: One map screen
 
-- Status: Accepted (owner, 2026-12-10)
+- Status: Accepted (owner, 2026-12-10). Decision 2 superseded 2026-12-13 by ADR-0078
 - Date: 2026-12-10
 - Amends: ADR-0060 (camera areas and the 2D area sketch), ADR-0064 (spatial site map)
 - Builds on: ADR-0067 (placement cues), ADR-0069 (every camera on the site map)
@@ -74,3 +74,7 @@ areas were not visible on the real layout.
   cheap to recompute.
 - **Rename the site map "Bản đồ thực địa" and keep the sketch as "Sơ đồ khu vực".** Rejected: it
   keeps two screens and two names for one idea.
+
+## Superseded in part 2026-12-13: decision 2 (ADR-0078)
+
+Decision 2 (the area sketch before a build) is superseded by [ADR-0078](0078-2d-map-automatic-calibration.md). The Map is one metric canvas from the start; before data it shows an empty state and scan progress, never a sketch. Areas stay as labelled zones. The other decisions stand. The text above is kept as the record.

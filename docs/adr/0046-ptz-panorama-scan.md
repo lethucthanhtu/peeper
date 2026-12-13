@@ -1,6 +1,6 @@
 # ADR-0046: PTZ panorama scan (2D only)
 
-- Status: accepted
+- Status: accepted (amended 2026-12-13 by ADR-0078: a second picture source for the map, see the amendment at the end)
 - Date: 2026-12-05
 - Supersedes: nothing. Narrows `docs/research/3d-scan.md` to its 2D part; 3D reconstruction stays out of scope.
 
@@ -474,3 +474,12 @@ tools (none exist; any must stay read-only).
 - R. Hartley, A. Zisserman, *Multiple View Geometry*, ch. 4 (normalised DLT).
 - crates.io: `imageproc` 0.27.0 (MIT), `nalgebra` 0.35 (Apache-2.0), checked 2026-12-05.
 - Code: `camdeck-core/src/traits.rs`, `camdeck-core/src/caps.rs`, `camdeck-app/src/state.rs` (`Msg::Ptz`, `Effect::ScheduledGotoPreset`), `camdeck-app/src/composition/mod.rs`, `camdeck-app/src/ui/pad.rs`, `camdeck-app/src/mcp.rs`, `camdeck-media/src/runner.rs`, `camdeck-app/src/detect/`, `camdeck-config/src/paths.rs`.
+
+## Amendment 2026-12-13: picture source for the map (ADR-0078)
+
+[ADR-0078](0078-2d-map-automatic-calibration.md) owner decision 2 adds one picture source for map calibration only. It applies from ADR-0078 slice S5, which ships it.
+
+- Scan capture keeps the local-frame rule above: locally decoded frames only, never a device or cloud snapshot.
+- The map may also read a notification picture that the toast path has already saved on this PC, once, when it is saved, with the camera known at alarm time. The map never fetches a picture from a vendor or cloud, never indexes the cache and never deletes a cached file.
+- From such a picture the map keeps per-camera numbers only (yaw samples, picture counts, brightness per day-part). It stores no pixels and no thumbnails. People and vehicles are masked before registration.
+- The details are in ADR-0078 section 9.
