@@ -37,7 +37,7 @@ fn mixed() -> AppState {
     let Some(SitemapEffect::Solve { analyses, cams, .. }) = solve.into_iter().next() else {
         panic!("the solver was not asked");
     };
-    let site = build_all(&cams, &analyses, None, None, 1, false).expect("a site");
+    let site = build_all(&cams, &analyses, None, 1, false).expect("a site");
     effects(&mut state, SitemapMsg::Solved(Box::new(site)));
     state
 }

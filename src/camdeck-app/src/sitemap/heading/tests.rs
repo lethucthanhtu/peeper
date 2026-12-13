@@ -2,7 +2,6 @@
 
 use camdeck_geo::solve::Heading;
 use camdeck_geo::{Method, Source};
-use camdeck_sitemap::build::{Confirmed, Question};
 use camdeck_sitemap::model::OwnerEdit;
 use camdeck_sitemap::{CameraKey, View, ViewKey};
 
@@ -16,7 +15,7 @@ fn key(n: u8) -> CameraKey {
 
 fn site_of(n: u8) -> SiteFile {
     let a: Vec<CameraAnalysis> = (0..n).map(|i| CameraAnalysis::unmeasured(key(i))).collect();
-    build_site(&a, None, None, 1, false).expect("site")
+    build_site(&a, None, 1, false).expect("site")
 }
 
 fn view(n: u8, v: View) -> ViewKey {
@@ -26,22 +25,12 @@ fn view(n: u8, v: View) -> ViewKey {
     }
 }
 
-fn heading_answer(n: u8, deg: f32) -> Confirmed {
-    Confirmed {
-        question: Question::CameraHeading {
-            cam: key(n),
-            guess_deg: 0.0,
-        },
-        value: deg,
-    }
-}
-
 #[test]
 fn a_kept_owner_heading_is_fixed_in_radians_at_its_solve_index() {
     let mut site = site_of(3);
     site.set_edit(view(2, View::Home), OwnerEdit::CameraYaw(90.0));
     let (k0, k1, k2) = (key(0), key(1), key(2));
-    let fixed = fixed_headings(&[&k0, &k1, &k2], Some(&site), None);
+    let fixed = fixed_headings(&[&k0, &k1, &k2], Some(&site));
     assert_eq!(fixed.len(), 1);
     assert_eq!(fixed[0].cam, 2);
     assert!((fixed[0].yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
@@ -53,7 +42,7 @@ fn the_home_view_heading_wins_over_a_preset_view() {
     site.set_edit(view(0, View::Preset(1)), OwnerEdit::CameraYaw(-90.0));
     site.set_edit(view(0, View::Home), OwnerEdit::CameraYaw(45.0));
     let k0 = key(0);
-    let fixed = fixed_headings(&[&k0], Some(&site), None);
+    let fixed = fixed_headings(&[&k0], Some(&site));
     assert_eq!(fixed.len(), 1);
     assert!((fixed[0].yaw - 45f32.to_radians()).abs() < 1e-6);
 }
@@ -63,34 +52,8 @@ fn other_edits_and_no_previous_map_fix_nothing() {
     let mut site = site_of(2);
     site.set_edit(view(1, View::Home), OwnerEdit::CameraHeight(4.0));
     let (k0, k1) = (key(0), key(1));
-    assert!(fixed_headings(&[&k0, &k1], Some(&site), None).is_empty());
-    assert!(fixed_headings(&[&k0, &k1], None, None).is_empty());
-}
-
-#[test]
-fn a_new_answer_comes_last_so_it_beats_the_kept_heading() {
-    let mut site = site_of(2);
-    site.set_edit(view(1, View::Home), OwnerEdit::CameraYaw(10.0));
-    let (k0, k1) = (key(0), key(1));
-    let answer = heading_answer(1, 200.0);
-    let fixed = fixed_headings(&[&k0, &k1], Some(&site), Some(&answer));
-    let last = fixed.last().expect("a fixed heading");
-    assert_eq!(last.cam, 1);
-    assert!((last.yaw - 200f32.to_radians()).abs() < 1e-5);
-}
-
-#[test]
-fn an_answer_for_a_camera_not_in_the_solve_or_another_question_fixes_nothing() {
-    let k0 = key(0);
-    assert!(fixed_headings(&[&k0], None, Some(&heading_answer(5, 30.0))).is_empty());
-    let height = Confirmed {
-        question: Question::CameraHeight {
-            cam: key(0),
-            guess_m: 3.0,
-        },
-        value: 3.0,
-    };
-    assert!(fixed_headings(&[&k0], None, Some(&height)).is_empty());
+    assert!(fixed_headings(&[&k0, &k1], Some(&site)).is_empty());
+    assert!(fixed_headings(&[&k0, &k1], None).is_empty());
 }
 
 #[test]
@@ -105,18 +68,19 @@ fn a_solved_heading_keeps_what_it_rests_on() {
 }
 
 #[test]
-fn an_answered_heading_is_kept_on_every_view_and_through_a_rebuild() {
+fn an_owner_heading_is_solved_as_set_and_kept_through_a_rebuild() {
     let a = [
         CameraAnalysis::unmeasured(key(0)),
         CameraAnalysis::unmeasured(key(1)),
     ];
-    let first = build_site(&a, None, None, 1, false).expect("site");
-    let answered =
-        build_site(&a, Some(&heading_answer(1, 270.0)), Some(&first), 2, false).expect("site");
+    let mut first = build_site(&a, None, 1, false).expect("site");
+    let yaw = crate::sitemap::clean_edit(OwnerEdit::CameraYaw(270.0)).expect("a heading");
+    first.set_edit(view(1, View::Home), yaw);
+    let answered = build_site(&a, Some(&first), 2, false).expect("site");
     let pose = &answered.cameras[&view(1, View::Home)];
     assert_eq!(pose.yaw_deg.source, Source::OwnerSet);
     assert!((pose.yaw_deg.value - -90.0).abs() < 1e-4);
-    let rebuilt = build_site(&a, None, Some(&answered), 3, false).expect("site");
+    let rebuilt = build_site(&a, Some(&answered), 3, false).expect("site");
     assert_eq!(
         rebuilt.cameras[&view(1, View::Home)].yaw_deg.value,
         pose.yaw_deg.value
@@ -157,7 +121,7 @@ fn a_camera_that_moved_loses_its_owner_heading_and_settling_ones_keep_it() {
     forget_moved_headings(&mut s);
     let site = s.site.expect("site");
     let (k0, k1, k2) = (key(0), key(1), key(2));
-    let kept: Vec<usize> = fixed_headings(&[&k0, &k1, &k2], Some(&site), None)
+    let kept: Vec<usize> = fixed_headings(&[&k0, &k1, &k2], Some(&site))
         .iter()
         .map(|f| f.cam)
         .collect();

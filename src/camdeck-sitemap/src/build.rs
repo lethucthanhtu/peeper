@@ -12,19 +12,24 @@ use crate::key::CameraKey;
 mod flow;
 mod geometry;
 mod outcome;
-mod question;
 #[cfg(test)]
 mod tests;
 
 pub use flow::update;
 pub use geometry::{CameraKeyId, SiteCues, merge_findings};
 pub use outcome::{Outcome, Summary};
-pub use question::{Question, QuestionInputs, pick_question, wrap_deg};
 
 /// Main-stream stills grabbed per camera.
 pub const STILLS_PER_CAMERA: u8 = 5;
 /// Seconds between two stills of one camera.
 pub const STILL_SPACING_S: u16 = 20;
+
+/// `deg` as a compass bearing in `0..360`.
+pub fn wrap_deg(deg: f32) -> f32 {
+    let wrapped = deg.rem_euclid(360.0);
+    // `rem_euclid` can round up to exactly 360 for tiny negative inputs.
+    if wrapped >= 360.0 { 0.0 } else { wrapped }
+}
 
 /// Where a build is, as the UI shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -92,15 +97,6 @@ pub enum BuildMsg {
     Failed(String),
 }
 
-/// A value the owner confirmed, to be fed to the next solve as owner-set.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Confirmed {
-    /// The question that was answered.
-    pub question: Question,
-    /// The confirmed or typed value: metres, or degrees for a heading.
-    pub value: f32,
-}
-
 /// Work for the app to do. None of these moves a camera.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BuildEffect {
@@ -115,8 +111,8 @@ pub enum BuildEffect {
     },
     /// Analyse the stills of this camera.
     Analyse(CameraKey),
-    /// Place the cameras and fill the grid, with the owner's confirmed value if there is one.
-    Solve(Option<Confirmed>),
+    /// Place the cameras and fill the grid.
+    Solve,
     /// Write the site file atomically.
     Save,
     /// Delete every temporary still of this build.

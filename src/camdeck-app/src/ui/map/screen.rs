@@ -47,7 +47,7 @@ fn draw(
     grid: &mut GridMemory,
 ) -> Vec<Msg> {
     ui.add_space(space::SM);
-    sitemap_view::offer_sweep(site_mem, state, tiles);
+    sitemap_view::track_ptz_cameras(site_mem, state, tiles);
     let found = state.sitemap.site.as_ref().map_or_else(Vec::new, |site| {
         zones::suggestions(state, site, crate::i18n::map::suggest_near)
     });

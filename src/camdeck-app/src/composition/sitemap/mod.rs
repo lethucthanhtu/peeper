@@ -144,13 +144,11 @@ impl Runner {
             SitemapEffect::Solve {
                 cams,
                 analyses,
-                confirmed,
                 previous,
             } => {
                 let (now, appearance) = (self.now, self.appearance);
                 let built = blocking(move || {
-                    let (confirmed, previous) = (confirmed.as_ref(), previous.as_deref());
-                    build_all(&cams, &analyses, confirmed, previous, now(), appearance)
+                    build_all(&cams, &analyses, previous.as_deref(), now(), appearance)
                 })
                 .await
                 .flatten();

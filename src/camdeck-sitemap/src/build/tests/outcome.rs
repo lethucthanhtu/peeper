@@ -24,7 +24,7 @@ fn mixed_outcomes_are_counted_and_still_reach_the_solver() {
     analysed(&mut b, "a", true);
     let fx = analysed(&mut b, "e", false);
     assert_eq!(*b.state(), BuildState::Draft);
-    assert!(fx.contains(&BuildEffect::Solve(None)));
+    assert!(fx.contains(&BuildEffect::Solve));
 
     assert_eq!(
         b.summary(),
@@ -53,10 +53,7 @@ fn only_night_pictures_still_build_a_map_of_every_camera() {
     let fx = grabbed(&mut b, "b", Frames::Unavailable);
 
     assert_eq!(*b.state(), BuildState::Draft);
-    assert_eq!(
-        fx,
-        vec![BuildEffect::Solve(None), BuildEffect::DeleteStills]
-    );
+    assert_eq!(fx, vec![BuildEffect::Solve, BuildEffect::DeleteStills]);
     assert_eq!(b.summary().night, 1);
     assert_eq!(b.summary().no_picture, 1);
     assert_eq!(b.summary().placed, 0);
@@ -70,7 +67,7 @@ fn no_ground_anywhere_still_builds_a_map() {
     let fx = analysed(&mut b, "b", false);
 
     assert_eq!(*b.state(), BuildState::Draft);
-    assert!(fx.contains(&BuildEffect::Solve(None)));
+    assert!(fx.contains(&BuildEffect::Solve));
     assert_eq!(b.summary().no_ground, 2);
 }
 

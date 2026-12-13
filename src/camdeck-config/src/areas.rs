@@ -56,16 +56,6 @@ impl MapPoint {
             y: self.y.clamp(MAP_POINT_PAD, MAP_WORLD_H - MAP_POINT_PAD),
         })
     }
-
-    /// Shifts by `(dx, dy)` and clamps within the canvas.
-    #[must_use]
-    pub fn translated(self, dx: f32, dy: f32) -> Self {
-        let moved = MapPoint {
-            x: self.x + dx,
-            y: self.y + dy,
-        };
-        moved.sanitize().unwrap_or(self)
-    }
 }
 
 /// Saved 2D sketch map rectangle for an area in logical map coordinates.

@@ -1,41 +1,32 @@
 //! The owner's headings as hard constraints on the solve, and what each solved heading rests on
 //! (ADR-0068).
 //!
-//! A heading the owner set (in the camera panel, or by answering the heading question) is fed to
-//! the solve as exact, so the cameras placed through that camera follow it. It survives every
-//! later Build map because it is an owner edit; it is dropped only when the owner changes it or
-//! the camera moved (`SiteFile::forget_heading`).
+//! A heading the owner set in the camera panel is fed to the solve as exact, so the cameras placed
+//! through that camera follow it. It survives every later Build map because it is an owner edit;
+//! it is dropped only when the owner changes it or the camera moved (`SiteFile::forget_heading`).
 
 use std::collections::BTreeSet;
 
 use camdeck_geo::solve::{FixedHeading, Heading};
 use camdeck_geo::{Method, Source};
-use camdeck_sitemap::build::{Confirmed, Question};
 use camdeck_sitemap::model::{OwnerEdit, SiteFile};
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{CameraKey, View};
 
 use super::SitemapState;
 
-/// The owner's headings for the cameras in solve order: kept edits from `previous`, then the
-/// answer just given in `confirmed` (the solve lets the last one win).
+/// The owner's headings for the cameras in solve order, kept from the edits in `previous`.
 pub(super) fn fixed_headings(
     cams: &[&CameraKey],
     previous: Option<&SiteFile>,
-    confirmed: Option<&Confirmed>,
 ) -> Vec<FixedHeading> {
-    let kept = cams.iter().enumerate().filter_map(|(i, cam)| {
-        let deg = owner_heading(previous?, cam)?;
-        Some(fixed(i, deg))
-    });
-    let answered = confirmed.and_then(|c| match &c.question {
-        Question::CameraHeading { cam, .. } => {
-            let i = cams.iter().position(|k| *k == cam)?;
-            Some(fixed(i, c.value))
-        }
-        Question::CameraHeight { .. } | Question::KnownDistance { .. } => None,
-    });
-    kept.chain(answered).collect()
+    cams.iter()
+        .enumerate()
+        .filter_map(|(i, cam)| {
+            let deg = owner_heading(previous?, cam)?;
+            Some(fixed(i, deg))
+        })
+        .collect()
 }
 
 /// Where a solved heading came from, as the map records it.

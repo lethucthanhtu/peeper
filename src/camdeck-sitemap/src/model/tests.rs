@@ -385,29 +385,3 @@ fn rekey_keeps_the_entry_that_already_has_the_new_key() {
     assert_eq!(site.cameras.len(), 1);
     assert_eq!(site.cameras[&home("new")].xy.value, [7.0, 7.0]);
 }
-
-#[test]
-fn question_inputs_lists_heights_and_pair_distances() {
-    let mut site = site_with(
-        &[
-            ("a", 0.0, 0.0, 3.0),
-            ("b", 3.0, 4.0, 2.5),
-            ("c", 0.0, 8.0, 2.0),
-        ],
-        vec![],
-    );
-    site.set_edit(home("c"), OwnerEdit::CameraHeight(2.0));
-    let inputs = site.question_inputs();
-    assert_eq!(inputs.heights.len(), 3);
-    assert_eq!(inputs.distances.len(), 3);
-    let (a, b, d) = &inputs.distances[0];
-    assert_eq!((a, b), (&cam("a"), &cam("b")));
-    assert!((d.value - 5.0).abs() < 1e-4);
-    assert!(d.cov > 0.0);
-    let owner_height = inputs
-        .heights
-        .iter()
-        .find(|(c, _)| *c == cam("c"))
-        .map(|(_, h)| h.source);
-    assert_eq!(owner_height, Some(Source::OwnerSet));
-}

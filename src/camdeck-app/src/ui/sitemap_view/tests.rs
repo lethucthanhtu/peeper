@@ -109,7 +109,7 @@ fn solved(state: &mut AppState, n: usize) -> SiteFile {
         panic!("the solver was not asked");
     };
     // The map as it was goes in, as in the app, so the owner's edits carry over.
-    build_site(&analyses, None, previous.as_deref(), 1, false).expect("a site")
+    build_site(&analyses, previous.as_deref(), 1, false).expect("a site")
 }
 
 /// A state showing a solved map of `n` cameras (build ready, every pose known), each camera

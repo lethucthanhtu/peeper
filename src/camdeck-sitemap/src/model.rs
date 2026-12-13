@@ -17,7 +17,6 @@
 
 mod file;
 mod heading;
-mod inputs;
 mod learned;
 mod range;
 mod reach;
