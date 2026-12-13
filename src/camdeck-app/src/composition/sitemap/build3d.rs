@@ -137,10 +137,10 @@ impl Build3dEnv {
             // Superseded: a newer save, which holds this map and the edits after it, was
             // written already, so the map is installed all the same.
             Some(Ok(_)) => {
-                if self.flights.idle(&self.root) {
-                    if let Err(e) = remove_work(&self.root) {
-                        tracing::warn!(kind = %e.kind(), "3d build: the work folder was not deleted");
-                    }
+                if self.flights.idle(&self.root)
+                    && let Err(e) = remove_work(&self.root)
+                {
+                    tracing::warn!(kind = %e.kind(), "3d build: the work folder was not deleted");
                 }
                 Build3dMsg::Installed {
                     peak_memory_bytes: peak,

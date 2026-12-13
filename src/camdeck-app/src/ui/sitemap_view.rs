@@ -34,6 +34,7 @@ mod bearing;
 mod canvas;
 mod edit;
 mod facing;
+mod build3d;
 mod iso;
 mod mark;
 mod markers;
