@@ -82,7 +82,7 @@ pub fn secondary_should_activate(minimized_arg: bool) -> bool {
 pub enum TrayCommand {
     /// Double-click on the tray icon or "Open Peeper" menu item.
     Open,
-    /// "Alerts: On" / "Alerts: Off" menu item.
+    /// "Notifications: On" / "Notifications: Off" menu item.
     ToggleAlerts,
     /// "Snapshot all cameras" menu item.
     SnapshotAll,
@@ -130,7 +130,7 @@ pub struct MenuLabels {
     /// The greyed status line ("3 cameras, 2 live"). `None` leaves it out.
     pub status: Option<String>,
     pub open: String,
-    /// "Alerts: On" or "Alerts: Off": the state the alerts are in now.
+    /// "Notifications: On" or "Notifications: Off": the state the toasts are in now.
     pub toggle_alerts: String,
     pub snapshot_all: String,
     pub open_settings: String,
