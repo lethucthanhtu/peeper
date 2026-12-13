@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The 3D site map now finds walls and buildings, and how tall they are, from what the cameras see: where the ground view is cut off and where tops of walls show. Walls you corrected or cameras you placed on a wall keep their link after the map is rebuilt.
+
 ### Fixed
 - After a PC sleep, a camera that reconnects late, even hours after waking, now gives one summary instead of one notification per missed event.
 - The sleep and startup summaries read "500+ events" when more events arrived than the notification panel keeps, instead of a number that may not be exact.
