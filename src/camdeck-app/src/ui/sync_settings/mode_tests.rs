@@ -116,8 +116,10 @@ fn easy_with_an_unstored_code_says_so_and_retries_easy() {
 
 #[test]
 fn a_failed_read_shows_unknown_with_a_retry_and_offers_no_switch() {
-    let mut mode = ModeState::default();
-    mode.view = ModeView::Unknown;
+    let mode = ModeState {
+        view: ModeView::Unknown,
+        ..ModeState::default()
+    };
     let mut h = open(ready_with(mode));
     let _ = h.get_by_label(words::mode_title());
     assert!(

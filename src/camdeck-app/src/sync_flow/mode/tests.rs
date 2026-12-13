@@ -9,8 +9,10 @@ fn account() -> Account {
 
 /// Signed in with ready keys and the first read not yet sent.
 fn ready() -> SyncFlow {
-    let mut f = SyncFlow::default();
-    f.available = true;
+    let mut f = SyncFlow {
+        available: true,
+        ..SyncFlow::default()
+    };
     f.restored(true, Some(account()));
     f.keys_ready(Ok(KeyOutcome::Ready));
     f
