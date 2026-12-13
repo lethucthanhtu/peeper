@@ -3,7 +3,8 @@
 //!
 //! The built map replaces the in-memory map only when that map is still the one the build
 //! started from and may be written; otherwise the result is dropped as stale, so an edit made
-//! during the build is never lost.
+//! during the build is never lost. If the save of the finished map then fails, the 2D map is put
+//! back in memory, so the next edit never writes the 3D map unasked.
 
 use camdeck_sitemap::model::SiteFile;
 
@@ -23,6 +24,15 @@ pub struct Build3d {
     profile: Option<Profile>,
     /// The map the running build started from.
     base: Option<SiteFile>,
+    /// While the finished map is being saved: the map to go back to if the save fails.
+    undo: Option<Undo>,
+}
+
+/// The two maps around an install: the 2D one it replaced in memory and the 3D one put there.
+#[derive(Clone, Debug)]
+struct Undo {
+    before: SiteFile,
+    after: SiteFile,
 }
 
 /// Input to [`update`].
@@ -172,14 +182,19 @@ pub fn update(
             peak_memory_bytes,
         } => {
             let base = b.base.take();
-            if read_only || base.is_none() || *site != base {
+            let Some(before) = base.filter(|before| !read_only && site.as_ref() == Some(before))
+            else {
                 b.state = Build3dState::Failed {
                     error: Build3dError::Stale,
                     peak_memory_bytes,
                 };
                 return vec![];
-            }
+            };
             *site = Some((*built).clone());
+            b.undo = Some(Undo {
+                before,
+                after: (*built).clone(),
+            });
             b.state = Build3dState::Installing;
             vec![Build3dEffect::Install {
                 site: built,
@@ -187,12 +202,31 @@ pub fn update(
             }]
         }
         Build3dMsg::Installed { peak_memory_bytes } => {
+            b.undo = None;
             b.state = Build3dState::Done { peak_memory_bytes };
             vec![]
         }
         Build3dMsg::Ended(outcome) => {
             b.base = None;
-            b.state = Build3dState::from_outcome(outcome);
+            let undo = b.undo.take();
+            b.state = match undo {
+                // The save failed: the 2D map goes back unless it was edited meanwhile, in which
+                // case the edited map stays (it is saved with the next change) and says so.
+                Some(undo) if matches!(b.state, Build3dState::Installing) => {
+                    let peak_memory_bytes = outcome.peak_memory_bytes;
+                    let error = if site.as_ref() == Some(&undo.after) {
+                        *site = Some(undo.before);
+                        outcome.result.err().unwrap_or(Build3dError::Install)
+                    } else {
+                        Build3dError::Unsaved
+                    };
+                    Build3dState::Failed {
+                        error,
+                        peak_memory_bytes,
+                    }
+                }
+                _ => Build3dState::from_outcome(outcome),
+            };
             vec![]
         }
     }

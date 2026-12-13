@@ -37,6 +37,7 @@ fn errors() -> Vec<Build3dError> {
         Build3dError::Site,
         Build3dError::Stale,
         Build3dError::Install,
+        Build3dError::Unsaved,
         Build3dError::Cancelled,
         Build3dError::Busy,
     ]
@@ -89,7 +90,9 @@ fn every_blocker_and_error_is_worded_in_both_languages_without_code() {
                 !text.contains("::") && !text.contains('{'),
                 "{error:?}: {text}"
             );
-            assert!(text.contains(t_in(lang, Word::Unchanged)), "{error:?}");
+            // Only an unsaved result, kept in memory after an edit, may not say the map is as it was.
+            let says_unchanged = text.contains(t_in(lang, Word::Unchanged));
+            assert_eq!(says_unchanged, error != Build3dError::Unsaved, "{error:?}");
         }
     }
     assert_ne!(

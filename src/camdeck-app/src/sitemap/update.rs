@@ -172,13 +172,19 @@ fn step(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
 }
 
 /// Runs one message through the 3D build. A finished map replaces the 2D one in memory at once,
-/// as a loaded file would, so a later 2D save writes on top of it, never over it.
+/// as a loaded file would, so a later 2D save writes on top of it, never over it. If its save
+/// fails, the 2D map is put back, so the poses are placed from it again.
 fn build3d(s: &mut SitemapState, m: crate::build3d::Build3dMsg) -> Vec<Effect> {
+    let ended = matches!(m, crate::build3d::Build3dMsg::Ended(_));
     let effects = crate::build3d::flow::update(&mut s.build3d, &mut s.site, s.read_only, m);
     for e in &effects {
         if let crate::build3d::Build3dEffect::Install { site, .. } = e {
             keep_moved(s, site);
         }
+    }
+    if ended && let Some(site) = s.site.take() {
+        keep_moved(s, &site);
+        s.site = Some(site);
     }
     wrap(effects.into_iter().map(SitemapEffect::Build3d))
 }

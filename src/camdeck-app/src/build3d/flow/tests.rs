@@ -135,6 +135,69 @@ fn a_build_runs_installs_and_replaces_the_map_in_memory() {
     assert_eq!(b.blocker(true, false), None);
 }
 
+/// A build that has handed its finished map to the install, with the 3D map now in memory.
+fn installing() -> (Build3d, Option<SiteFile>) {
+    let (mut b, mut site) = ready();
+    update(&mut b, &mut site, false, Build3dMsg::Start);
+    update(&mut b, &mut site, false, built(3.0));
+    assert_eq!(site, Some(map(3.0)));
+    (b, site)
+}
+
+fn install_failed() -> Build3dMsg {
+    Build3dMsg::Ended(Outcome {
+        peak_memory_bytes: Some(7),
+        result: Err(Build3dError::Install),
+    })
+}
+
+#[test]
+fn a_failed_install_puts_the_2d_map_back_in_memory() {
+    let (mut b, mut site) = installing();
+    assert!(update(&mut b, &mut site, false, install_failed()).is_empty());
+    assert_eq!(site, Some(map(1.0)));
+    assert_eq!(
+        b.state,
+        Build3dState::Failed {
+            error: Build3dError::Install,
+            peak_memory_bytes: Some(7)
+        }
+    );
+    // The owner may try again, and that build starts from the restored map.
+    assert_eq!(update(&mut b, &mut site, false, Build3dMsg::Start).len(), 1);
+}
+
+#[test]
+fn a_failed_install_after_an_edit_keeps_the_edit_and_says_so() {
+    let (mut b, _) = installing();
+    let mut site = Some(map(3.5));
+    update(&mut b, &mut site, false, install_failed());
+    assert_eq!(site, Some(map(3.5)));
+    assert_eq!(
+        b.state,
+        Build3dState::Failed {
+            error: Build3dError::Unsaved,
+            peak_memory_bytes: Some(7)
+        }
+    );
+}
+
+#[test]
+fn a_saved_install_forgets_the_map_to_go_back_to() {
+    let (mut b, mut site) = installing();
+    update(
+        &mut b,
+        &mut site,
+        false,
+        Build3dMsg::Installed {
+            peak_memory_bytes: Some(7),
+        },
+    );
+    // A later end (of nothing in particular) never rolls the installed map back.
+    update(&mut b, &mut site, false, install_failed());
+    assert_eq!(site, Some(map(3.0)));
+}
+
 #[test]
 fn an_edit_during_the_build_drops_the_result_and_keeps_the_edit() {
     let (mut b, mut site) = ready();

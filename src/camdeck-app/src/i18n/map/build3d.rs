@@ -249,12 +249,13 @@ pub fn failure(error: &Build3dError) -> String {
 
 /// Same as [`failure`], in a chosen language.
 pub fn failure_in(lang: Lang, error: &Build3dError) -> String {
-    format!(
-        "{} {} {}",
-        t_in(lang, Word::FailedLead),
-        reason(lang, error),
-        t_in(lang, Word::Unchanged)
-    )
+    let lead = t_in(lang, Word::FailedLead);
+    let why = reason(lang, error);
+    // The 2D map is back in memory in every case but this one, where it was edited meanwhile.
+    if matches!(error, Build3dError::Unsaved) {
+        return format!("{lead} {why}");
+    }
+    format!("{lead} {why} {}", t_in(lang, Word::Unchanged))
 }
 
 fn reason(lang: Lang, error: &Build3dError) -> &'static str {
@@ -288,6 +289,9 @@ fn reason_en(error: &Build3dError) -> &'static str {
         Build3dError::Site => "the 2D map file could not be read.",
         Build3dError::Stale => "the 2D map changed meanwhile, so the result was not used.",
         Build3dError::Install => "the 3D map could not be saved.",
+        Build3dError::Unsaved => {
+            "the 3D map could not be saved. You edited the map meanwhile, so the edited map stays and is saved with your next change."
+        }
         Build3dError::Cancelled => "you stopped it. What is done is kept.",
         Build3dError::Busy => "another 3D build is already running.",
     }
@@ -313,6 +317,9 @@ fn reason_vi(error: &Build3dError) -> &'static str {
         Build3dError::Site => "không đọc được tệp bản đồ 2D.",
         Build3dError::Stale => "bản đồ 2D đã đổi trong lúc đó, nên không dùng kết quả.",
         Build3dError::Install => "không lưu được bản đồ 3D.",
+        Build3dError::Unsaved => {
+            "không lưu được bản đồ 3D. Bạn đã sửa bản đồ trong lúc đó, nên bản đã sửa được giữ lại và lưu cùng thay đổi tiếp theo."
+        }
         Build3dError::Cancelled => "bạn đã dừng. Phần đã làm được giữ lại.",
         Build3dError::Busy => "một bản đồ 3D khác đang được tạo.",
     }
