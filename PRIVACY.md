@@ -8,8 +8,10 @@ disagree, the code wins, and the page is a bug: please report it.
 
 - Peeper needs no account. It has no telemetry, no analytics and no crash reporting. Unless you
   sign in to the optional Peeper account, the project receives nothing from your copy of Peeper.
-- Your cameras, settings, snapshots, recordings and logs stay on your device.
-- Passwords, codes and tokens are kept in the system secret store, never in a file.
+- Your cameras, settings, snapshots, recordings and logs stay on your device. If you sign in to
+  account sync, your camera list and some settings are also uploaded, encrypted (see below).
+- Passwords, codes and tokens are kept in the system secret store, never in a file. In Easy mode
+  of account sync, the sync server also keeps your recovery code.
 - Peeper talks to the network only to reach your cameras, the vendor clouds of accounts you
   added yourself, GitHub to check for updates, and the Peeper sync service if you sign in.
 
@@ -67,13 +69,15 @@ to copy the camera list. It does this only when you start the import.
 | Imou cloud (`openapi.easy4ip.com`) | Only after you add an Imou account | Your own Imou Open Platform app id, and the requests needed to list cameras, play video and control them. The app secret itself is not sent: Peeper uses it to sign each request. Imou handles this data under its own privacy policy. |
 | GitHub (`api.github.com`, `github.com`, `*.githubusercontent.com`) | At most every 6 hours (at start and while Peeper runs), if **Check for updates automatically** is on (it is on by default) | A normal web request for the latest release. It contains Peeper's version in the user agent. GitHub sees your IP address, like for any web request. If an update is found and **Download updates in the background** is on, the installer is downloaded too. |
 | An AI app on the same PC (MCP) | Only if you turn on **Allow AI agents (MCP)**, which also starts the local server. Both MCP switches are off by default | Camera names, status, snapshots and alarm pictures that the AI app asks for. The server listens only on `127.0.0.1`, so other devices cannot reach it. The AI app may send what it gets to its own provider; that is under the AI app's terms. See [docs/mcp.md](docs/mcp.md). |
-| Peeper sync service | Only after you sign in to a Peeper account (Windows app, see below) | Your e-mail address, this PC's name, your synced data encrypted on this PC, and in Easy mode your recovery code. |
+| Google, in your browser | Only when you sign in to a Peeper account | Your Google sign-in, which happens in your browser. Google learns that you signed in to Peeper. From the sign-in answer, Peeper reads only your account id and e-mail address. |
+| Peeper sync service (Supabase, `*.supabase.co`) | Only after you sign in to a Peeper account (Windows app, see below) | Your e-mail address, this PC's name, your synced data encrypted on this PC, and in Easy mode your recovery code. Like any web service, the sign-in service sees your IP address and the user agent. |
 | Links in the app | Only when you click them | Your browser opens the page. |
 
 On the phones, the EZVIZ and Imou parts run inside the app, and send the same data to the same
 clouds.
 
-Nothing else is sent. Peeper does not download anything at run time except updates. Fonts
+Nothing else is sent. Peeper does not download anything at run time except updates and, if you sign in, your
+synced data. Fonts
 come from your system, and the detection model is part of the install.
 
 ## Peeper account sync (optional)
@@ -83,8 +87,9 @@ The Windows app can sync between your PCs through a Peeper account
 **Settings > Accounts & bridges**. Sign-in opens your browser; Peeper never sees your Google
 password. Without an account, Peeper stays in local mode and sends nothing to the sync service.
 
-- **What syncs:** your camera list (with each camera's address and user name), names, areas,
-  layouts, settings and schedules, encrypted on your device. The service stores the encrypted
+- **What syncs:** your camera list (with each camera's address, ports, user name and stream
+  paths; some cameras put a token in the stream path), names, areas, settings and the
+  do-not-disturb schedule, encrypted on your device. Layouts do not sync. The service stores the encrypted
   data, your e-mail address, and a list of your devices with their PC name and a random id that
   Peeper makes up (not a serial number or hardware id).
 - **What never syncs:** camera passwords, verification codes, cloud sign-in tokens and app
@@ -95,13 +100,15 @@ password. Without an account, Peeper stays in local mode and sends nothing to th
   ([ADR-0077](docs/adr/0077-easy-mode-server-escrowed-recovery-code.md)):
   - **Easy:** new accounts start in Easy mode. The server keeps your recovery code, so it could
     read your synced data. A new device needs only your sign-in.
-  - **Strict:** the server does not keep your recovery code, so only your devices can read your
-    synced data. A new device is approved from one you already use by comparing a short code, or
+  - **Strict:** the server does not keep your recovery code. Data synced from then on can be
+    read only by your devices. A new device is approved from one you already use by comparing a short code, or
     with the recovery code. Peeper shows the code once; it does not keep it.
 
   Accounts made before Easy mode existed stay Strict. You can switch to Strict (or back to Easy)
   later in Settings; each switch makes a new recovery code, and a switch to Easy signs out your
-  other devices.
+  other devices. Switching to Strict protects data synced after the switch. Data synced while
+  the account was in Easy may stay readable to anyone who kept the old recovery code, because
+  old keys are kept and old records are not encrypted again.
 
 ## Your choices
 
@@ -135,6 +142,10 @@ password. Without an account, Peeper stays in local mode and sends nothing to th
   code, awaiting live check ([threat model](docs/security/threat-model.md), gap 15).
 - **Both phones:** pictures you saved to the photo library or gallery stay there until you
   delete them.
+- **Peeper account:** the app has no button to delete the account yet. Signing out ends the
+  session and removes it from this PC; it deletes nothing on the sync server. To have your
+  account and its synced data deleted, ask through the private channel in
+  [SECURITY.md](SECURITY.md#reporting-a-security-problem).
 - **Data at the vendor:** Peeper cannot delete data that EZVIZ or Imou keep in their clouds.
   Use the vendor's app or contact the vendor.
 
