@@ -374,6 +374,22 @@ fn key_error(e: KeyError) -> SyncError {
     }
 }
 
+/// Unlocks this device with a recovery code the user typed.
+fn recover_typed(svc: &KeyService<'_>, text: &SecretString) -> Result<KeyDone, SyncError> {
+    let code = RecoveryCode::parse(text.expose_secret()).map_err(|_| SyncError::BadRecoveryCode)?;
+    match svc.recover(&code) {
+        Ok(()) => {
+            tracing::info!("sync recover with a typed code ok");
+            Ok(KeyDone::Recovered)
+        }
+        Err(KeyError::Crypto(CryptoError::BadRecoveryCode)) => {
+            tracing::warn!("sync recover refused: wrong recovery code");
+            Err(SyncError::BadRecoveryCode)
+        }
+        Err(e) => Err(key_error(e)),
+    }
+}
+
 fn recovery_text(code: &RecoveryCode) -> RecoveryText {
     RecoveryText::new(code.display().as_str().to_owned())
 }
@@ -500,21 +516,7 @@ impl SyncKeys for DirectoryKeys {
                 Err(ModeError::Failed(e)) => Err(e),
                 Err(ModeError::RotationPending(e)) => Ok(KeyDone::ModeHalfDone(e)),
             },
-            KeyAction::Recover(text) => {
-                let code = RecoveryCode::parse(text.expose_secret())
-                    .map_err(|_| SyncError::BadRecoveryCode)?;
-                match svc.recover(&code) {
-                    Ok(()) => {
-                        tracing::info!("sync recover with a typed code ok");
-                        Ok(KeyDone::Recovered)
-                    }
-                    Err(KeyError::Crypto(CryptoError::BadRecoveryCode)) => {
-                        tracing::warn!("sync recover refused: wrong recovery code");
-                        Err(SyncError::BadRecoveryCode)
-                    }
-                    Err(e) => Err(key_error(e)),
-                }
-            }
+            KeyAction::Recover(text) => recover_typed(&svc, text),
         }
     }
 
