@@ -14,6 +14,7 @@ use crate::model::{
 use crate::pose::CameraPose;
 
 mod apply;
+mod placeholder;
 
 /// The house of every test: 10 m by 8 m, its corner at the origin.
 pub(super) const HOUSE: [[f32; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]];
@@ -67,7 +68,7 @@ fn pose(x: f32, y: f32) -> CameraPose {
     }
 }
 
-fn cam(name: &str) -> CameraKey {
+pub(super) fn cam(name: &str) -> CameraKey {
     CameraKey(name.to_string())
 }
 
@@ -79,7 +80,7 @@ fn view(name: &str, view: View) -> ViewKey {
 }
 
 /// A site with the house and the given cameras at their home view.
-fn site(cameras: &[(&str, f32, f32)]) -> SiteFile {
+pub(super) fn site(cameras: &[(&str, f32, f32)]) -> SiteFile {
     let cameras = cameras
         .iter()
         .map(|&(name, x, y)| (view(name, View::Home), pose(x, y)))
@@ -136,15 +137,17 @@ fn close(a: f32, b: f32) -> bool {
 fn deep_inside_a_sure_building_is_indoor() {
     let g = guess(&house(0.9), &at(5.0, 4.0, 1.0), Cues::default());
     assert_eq!(g.mount, Mount::Indoor);
-    // Lean -3 * 0.9 = -2.7, confidence tanh(1.35).
-    assert!(close(g.confidence, 1.35f32.tanh()), "{g:?}");
+    // Lean -INSIDE_MAX * 0.9, confidence tanh(lean / 2).
+    let lean = lean::INSIDE_MAX * 0.9;
+    assert!(close(g.confidence, (lean / 2.0).tanh()), "{g:?}");
 }
 
 #[test]
 fn well_outside_every_building_is_outdoor() {
     let g = guess(&house(0.9), &at(20.0, 4.0, 1.0), Cues::default());
     assert_eq!(g.mount, Mount::Outdoor);
-    assert!(close(g.confidence, 0.9f32.tanh()), "{g:?}");
+    let lean = lean::OUTSIDE_MAX * 0.9;
+    assert!(close(g.confidence, (lean / 2.0).tanh()), "{g:?}");
 }
 
 #[test]
@@ -203,7 +206,10 @@ fn open_sky_leans_outdoors_and_a_sliver_does_not() {
     let empty = Spatial::default();
     let full = guess(&empty, &at(0.0, 0.0, 1.0), sky(0.5));
     assert_eq!(full.mount, Mount::Outdoor);
-    assert!(close(full.confidence, 1.25f32.tanh()), "{full:?}");
+    assert!(
+        close(full.confidence, (lean::SKY_MAX / 2.0).tanh()),
+        "{full:?}"
+    );
     assert_eq!(
         guess(&empty, &at(0.0, 0.0, 1.0), sky(0.03)).mount,
         Mount::Unknown
@@ -300,11 +306,11 @@ fn a_stored_mount_on_a_wall_is_kept() {
     );
 }
 
-fn cues(list: &[(&str, Cues)]) -> BTreeMap<CameraKey, Cues> {
+pub(super) fn cues(list: &[(&str, Cues)]) -> BTreeMap<CameraKey, Cues> {
     list.iter().map(|(n, c)| (cam(n), *c)).collect()
 }
 
-fn mounts(site: &SiteFile) -> &BTreeMap<CameraKey, MountEstimate> {
+pub(super) fn mounts(site: &SiteFile) -> &BTreeMap<CameraKey, MountEstimate> {
     &site.spatial.as_ref().expect("spatial").mounts
 }
 

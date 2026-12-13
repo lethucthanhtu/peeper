@@ -66,6 +66,13 @@ pub struct Guess {
 /// The highest confidence a stored guess is read back at, so its lean stays finite.
 const MAX_READ_CONFIDENCE: f32 = 0.999;
 
+/// The confidence below which the 3D view asks the owner instead of calling the mount itself.
+pub const ASK_BELOW: f32 = 0.5;
+
+/// The confidence from which the cues of a build overrule a mount the build put on a wall: the
+/// wall names a structure the position and the sky cannot, so they must be nearly sure.
+const OVERRULES_WALL: f32 = 0.8;
+
 impl Guess {
     /// The guess for a summed log-odds `lean`: positive is outdoors, negative indoors.
     fn of(lean: f32) -> Self {
@@ -96,7 +103,12 @@ impl Guess {
 
 /// The guess from a camera's position `xy` against the buildings of `spatial`, and its `cues`.
 pub fn guess(spatial: &Spatial, xy: &Estimate<[f32; 2]>, cues: Cues) -> Guess {
-    Guess::of(lean::position(spatial, xy) + lean::sky(cues.sky))
+    guess_at(spatial, Some(xy), cues)
+}
+
+/// As [`guess`], with `xy` `None` when the camera has no place worth reading: only the cues lean.
+fn guess_at(spatial: &Spatial, xy: Option<&Estimate<[f32; 2]>>, cues: Cues) -> Guess {
+    Guess::of(xy.map_or(0.0, |xy| lean::position(spatial, xy)) + lean::sky(cues.sky))
 }
 
 /// The stored build guess with the sketch added; `None` when neither says anything. A stored
@@ -109,11 +121,16 @@ pub fn with_sketch(stored: Option<&MountEstimate>, sketch: Option<SketchCue>) ->
     if let Some(g) = stored.as_ref().filter(|g| g.mount.structure().is_some()) {
         return Some(g.clone());
     }
+    add_sketch(stored, sketch)
+}
+
+/// `base` with the sketch added to its lean; `None` when neither says anything.
+fn add_sketch(base: Option<Guess>, sketch: Option<SketchCue>) -> Option<Guess> {
     let sketch = sketch.map(lean::sketch);
-    if stored.is_none() && sketch.is_none() {
+    if base.is_none() && sketch.is_none() {
         return None;
     }
     Some(Guess::of(
-        stored.map_or(0.0, |g| g.lean()) + sketch.unwrap_or(0.0),
+        base.map_or(0.0, |g| g.lean()) + sketch.unwrap_or(0.0),
     ))
 }

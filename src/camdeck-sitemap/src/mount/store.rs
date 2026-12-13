@@ -3,9 +3,10 @@
 
 use std::collections::BTreeMap;
 
+use camdeck_geo::{Estimate, Source};
 use serde_json::Map;
 
-use super::{Cues, Guess, SketchCue, guess, with_sketch};
+use super::{ASK_BELOW, Cues, Guess, OVERRULES_WALL, SketchCue, add_sketch, guess_at, with_sketch};
 use crate::key::CameraKey;
 use crate::model::{Mount, MountEstimate, PoseBasis, SiteFile, Spatial};
 use crate::pose::CameraPose;
@@ -19,6 +20,22 @@ fn homes(site: &SiteFile) -> Vec<(&CameraKey, &CameraPose)> {
         }
     }
     homes
+}
+
+/// The position of `camera` as a guess may read it: `None` for the made-up place an unlinked
+/// camera sits at (the build set no position for it), which says nothing about the buildings. The
+/// origin camera is at its true place by definition.
+fn place<'a>(
+    site: &SiteFile,
+    camera: &CameraKey,
+    pose: &'a CameraPose,
+) -> Option<&'a Estimate<[f32; 2]>> {
+    (pose.xy.source != Source::Default || *camera == site.origin.camera).then_some(&pose.xy)
+}
+
+/// A stored estimate that names a wall.
+fn on_wall(stored: Option<&MountEstimate>) -> bool {
+    stored.is_some_and(|m| m.mount.structure().is_some())
 }
 
 /// Keeps `guess` as the estimate of `camera`, or drops the estimate when nothing leans. Height
@@ -45,24 +62,31 @@ fn put(spatial: &mut Spatial, camera: &CameraKey, pose: &CameraPose, guess: Gues
 }
 
 /// Store the guess of every camera with `cues` (the cameras the build measured) in the spatial
-/// section. A camera without cues keeps the estimate carried from the last build. Owner facts
-/// are not touched: they win over the estimate when read.
+/// section. A camera without cues keeps the estimate carried from the last build, and so does one
+/// carried on a wall unless the cues are nearly sure. An unlinked camera is read from its
+/// pictures alone. Owner facts are not touched: they win over the estimate when read.
 pub fn fill(site: &mut SiteFile, cues: &BTreeMap<CameraKey, Cues>) {
     let Some(mut spatial) = site.spatial.take() else {
         return;
     };
     for (camera, pose) in homes(site) {
-        if let Some(cue) = cues.get(camera) {
-            let found = guess(&spatial, &pose.xy, *cue);
-            put(&mut spatial, camera, pose, found);
+        let Some(cue) = cues.get(camera) else {
+            continue;
+        };
+        let found = guess_at(&spatial, place(site, camera, pose), *cue);
+        if on_wall(spatial.mounts.get(camera)) && found.confidence < OVERRULES_WALL {
+            continue;
         }
+        put(&mut spatial, camera, pose, found);
     }
     site.spatial = Some(spatial);
 }
 
 /// Add the sketch to the estimates, for showing: a camera with no estimate gets the one its
-/// position gives, then the sketch is added to every camera the owner has not answered for. It
-/// is meant for a copy of the map: the sketch changes without a build, so it is never saved.
+/// position gives, then the sketch is added to every camera the owner has not answered for. A
+/// weak estimate on a wall holds no lean from the position, so the position and the sketch are
+/// read afresh and replace it when they settle the camera. It is meant for a copy of the map:
+/// the sketch changes without a build, so it is never saved.
 pub fn apply_sketch(site: &mut SiteFile, sketch: &BTreeMap<CameraKey, SketchCue>) {
     let Some(mut spatial) = site.spatial.take() else {
         return;
@@ -71,11 +95,18 @@ pub fn apply_sketch(site: &mut SiteFile, sketch: &BTreeMap<CameraKey, SketchCue>
         if spatial.mount_facts.contains_key(camera) {
             continue;
         }
-        if !spatial.mounts.contains_key(camera) {
-            let by_position = guess(&spatial, &pose.xy, Cues::default());
+        let cue = sketch.get(camera).copied();
+        let stored = spatial.mounts.get(camera);
+        let by_position = guess_at(&spatial, place(site, camera, pose), Cues::default());
+        let settled = if stored.is_none() {
             put(&mut spatial, camera, pose, by_position);
-        }
-        if let Some(both) = with_sketch(spatial.mounts.get(camera), sketch.get(camera).copied()) {
+            with_sketch(spatial.mounts.get(camera), cue)
+        } else if on_wall(stored) && stored.is_some_and(|m| m.confidence < ASK_BELOW) {
+            add_sketch(Some(by_position), cue).filter(|g| g.confidence >= ASK_BELOW)
+        } else {
+            with_sketch(stored, cue)
+        };
+        if let Some(both) = settled {
             put(&mut spatial, camera, pose, both);
         }
     }
