@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.50] - 2026-12-13
+
 ### Added
 - Sign-in on a new PC is now one step: sign in with your account and the PC joins your sync. Accounts in **Easy** mode keep an encrypted copy of the recovery code on the sync server, so the new PC does not need a code or an approval from another device.
 - **Settings > Sync** has an **Easy / Strict** switch. New accounts start in Easy. Existing accounts stay in Strict until you switch. Camera passwords sync only in Strict, where the server never holds a copy of the recovery code.
