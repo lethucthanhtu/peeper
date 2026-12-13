@@ -36,6 +36,8 @@ pub enum Word {
     Legend,
     /// Takes back the owner's inside-or-outside answer.
     ClearAnswer,
+    /// Source of an inside-or-outside call the app worked out itself.
+    Estimated,
 }
 
 /// `word` in the app language.
@@ -69,6 +71,7 @@ fn en(word: Word) -> &'static str {
             "Blue = found by the cameras. Grey = set by you. Solid block = sure height. Dashed outline = could be taller. Striped ground = no camera sees it."
         }
         Word::ClearAnswer => "Clear answer",
+        Word::Estimated => "estimated by the app",
     }
 }
 
@@ -90,6 +93,7 @@ fn vi(word: Word) -> &'static str {
             "Xanh = do camera tìm ra. Xám = do bạn đặt. Khối đặc = độ cao chắc chắn. Viền nét đứt = có thể cao hơn. Nền kẻ sọc = không camera nào thấy."
         }
         Word::ClearAnswer => "Xoá câu trả lời",
+        Word::Estimated => "ứng dụng ước đoán",
     }
 }
 
@@ -155,6 +159,21 @@ pub fn answered_in(lang: Lang, camera: &str, place: Word) -> String {
     }
 }
 
+/// "Gate: the app estimates outside. Correct it if it is wrong.": the app's own call, shown with
+/// a way to correct it. `place` is [`Word::Inside`] or [`Word::Outside`].
+pub fn estimated(camera: &str, place: Word) -> String {
+    estimated_in(current(), camera, place)
+}
+
+/// Same as [`estimated`], in a chosen language.
+pub fn estimated_in(lang: Lang, camera: &str, place: Word) -> String {
+    let place = t_in(lang, place).to_lowercase();
+    match lang {
+        Lang::En => format!("{camera}: the app estimates {place}. Correct it if it is wrong."),
+        Lang::Vi => format!("{camera}: ứng dụng đoán {place}. Hãy sửa nếu chưa đúng."),
+    }
+}
+
 /// "3D map. Buildings: 1. Walls: 1. Cameras: Gate, Yard.": the canvas name for a screen reader.
 pub fn canvas(buildings: usize, walls: usize, cameras: &str) -> String {
     canvas_in(current(), buildings, walls, cameras)
@@ -174,7 +193,7 @@ pub fn canvas_in(lang: Lang, buildings: usize, walls: usize, cameras: &str) -> S
 mod tests {
     use super::*;
 
-    const ALL: [Word; 14] = [
+    const ALL: [Word; 15] = [
         Word::Toggle,
         Word::Flat,
         Word::Iso,
@@ -189,6 +208,7 @@ mod tests {
         Word::PlaceUnknown,
         Word::Legend,
         Word::ClearAnswer,
+        Word::Estimated,
     ];
 
     #[test]
@@ -243,6 +263,14 @@ mod tests {
         assert_eq!(
             answered_in(Lang::Vi, "Gate", Word::Outside),
             "Gate: bạn đã chọn ngoài trời."
+        );
+        assert_eq!(
+            estimated_in(Lang::En, "Gate", Word::Outside),
+            "Gate: the app estimates outside. Correct it if it is wrong."
+        );
+        assert_eq!(
+            estimated_in(Lang::Vi, "Gate", Word::Inside),
+            "Gate: ứng dụng đoán trong nhà. Hãy sửa nếu chưa đúng."
         );
         assert_eq!(
             canvas_in(Lang::En, 1, 2, "Gate"),

@@ -57,7 +57,12 @@ pub(in crate::ui::sitemap_view) fn structure(
     }
 }
 
-fn mount(at: [f32; 2], height: f32, mount: Mount, confidence: f32) -> MountEstimate {
+pub(in crate::ui::sitemap_view) fn mount(
+    at: [f32; 2],
+    height: f32,
+    mount: Mount,
+    confidence: f32,
+) -> MountEstimate {
     MountEstimate {
         height_m: est(height),
         tilt_deg: est(30.0),
@@ -119,7 +124,7 @@ pub(in crate::ui::sitemap_view) fn yard() -> CameraKey {
 }
 
 /// The rig with the 3D view picked.
-fn in_3d(state: AppState) -> Rig {
+pub(super) fn in_3d(state: AppState) -> Rig {
     let mut rig = rig(state, empty_site());
     rig.harness
         .get_by_role_and_label(Role::RadioButton, "3D")
@@ -128,7 +133,7 @@ fn in_3d(state: AppState) -> Rig {
     rig
 }
 
-fn label_of(rig: &Rig, part: &str) -> String {
+pub(super) fn label_of(rig: &Rig, part: &str) -> String {
     let node = rig.harness.get_by_label_contains(part);
     let node = node.accesskit_node();
     // AccessKit keeps the text of a `Role::Label` node in its value.
@@ -161,10 +166,12 @@ fn the_toggle_and_the_scene_have_names() {
     let gate = label_of(&rig, "Gate, 2.4 m above ground");
     assert_eq!(
         gate,
-        "Gate, 2.4 m above ground, tilted 30° down, inside (found by the cameras)"
+        "Gate, 2.4 m above ground, tilted 30° down, inside (estimated by the app)"
     );
     let yard = label_of(&rig, "Yard, 3 m above ground");
     assert!(yard.contains("outside"), "{yard}");
+    // Yard is the one the question asks about, so its label does not call the place estimated.
+    assert!(!yard.contains("estimated by the app"), "{yard}");
 }
 
 #[test]

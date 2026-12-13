@@ -21,6 +21,7 @@ pub mod build;
 pub mod facing;
 pub mod key;
 pub mod model;
+pub mod mount;
 pub mod pairing;
 pub mod pose;
 pub mod pose_watch;

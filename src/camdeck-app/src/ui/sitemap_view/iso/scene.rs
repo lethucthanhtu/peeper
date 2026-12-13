@@ -3,10 +3,13 @@
 //! changes. A frame that changes none of these only copies the shapes, so an idle 3D map costs
 //! no rebuilding and asks for no new frame.
 
+use std::collections::BTreeMap;
+
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke};
 
 use camdeck_geo::grid::PackedGrid;
 use camdeck_sitemap::model::{SiteFile, Structure, StructureKind, geometry};
+use camdeck_sitemap::mount::{self, SketchCue};
 use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::eye::{self, Eye};
@@ -115,6 +118,10 @@ pub struct Look {
 #[derive(Debug)]
 pub struct Cache {
     site: SiteFile,
+    /// The sketch placements `shown` was worked out with.
+    sketch: BTreeMap<CameraKey, SketchCue>,
+    /// The map with the sketch added to its mount estimates: what the view reads, never saved.
+    shown: SiteFile,
     /// The cameras the inside-or-outside question may ask about, least sure first.
     pub asks: Vec<CameraKey>,
     scene: Option<Scene>,
@@ -143,27 +150,43 @@ impl Scene {
     }
 }
 
-/// The cache for `site`: `cache` when the map did not change, else a new one with no scene yet.
-/// The map is only copied when it changed. The key is the map itself, not a revision number:
-/// the map is changed in several places across the app, and a missed bump would show a stale
-/// scene. Comparing is a walk over plain data with no allocation, once a frame.
-pub fn sync(cache: Option<Cache>, site: &SiteFile) -> Cache {
+/// The cache for `site` seen with the owner's `sketch`: `cache` when neither changed, else a new
+/// one with no scene yet. The map is only copied when it changed. The key is the map itself, not
+/// a revision number: the map is changed in several places across the app, and a missed bump
+/// would show a stale scene. Comparing is a walk over plain data with no allocation, once a
+/// frame.
+pub fn sync(
+    cache: Option<Cache>,
+    site: &SiteFile,
+    sketch: &BTreeMap<CameraKey, SketchCue>,
+) -> Cache {
     match cache {
-        Some(cache) if cache.site == *site => cache,
-        _ => Cache {
-            asks: question::candidates(site),
-            site: site.clone(),
-            scene: None,
-        },
+        Some(cache) if cache.site == *site && cache.sketch == *sketch => cache,
+        _ => {
+            let mut shown = site.clone();
+            mount::apply_sketch(&mut shown, sketch);
+            Cache {
+                asks: question::candidates(&shown),
+                site: site.clone(),
+                sketch: sketch.clone(),
+                shown,
+                scene: None,
+            }
+        }
     }
 }
 
 impl Cache {
+    /// The map as the view shows it: the mount estimates include the sketch.
+    pub fn shown(&self) -> &SiteFile {
+        &self.shown
+    }
+
     /// The scene seen as `look`: the drawn one when the look did not change, else a new one.
     pub fn scene(&mut self, look: Look) -> &Scene {
         let scene = match self.scene.take() {
             Some(scene) if scene.look == look => scene,
-            _ => build(&self.site, look),
+            _ => build(&self.shown, look),
         };
         self.scene.insert(scene)
     }
