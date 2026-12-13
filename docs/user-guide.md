@@ -1539,6 +1539,8 @@ people have walked between cameras.
   **Fair** or **Good**. Each camera sits at its height on a dashed post, with the part of the ground
   it sees as a fan. Ground no camera sees is striped. When Peeper is unsure whether a camera is
   inside or outside, it asks one question at a time, for example "Is Gate inside or outside?".
+  Otherwise it works this out by itself from where you drew the camera, where it stands and what it
+  sees, and the camera card says "estimated by the app".
   **Inside** or **Outside** keeps your answer on the map and replaces Peeper's guess; **Skip** hides
   the question until you restart Peeper. To change an answer, click the camera: the card shows your
   answer, and **Clear answer** gives the choice back to Peeper. Use `Tab` to reach the toggle, the
