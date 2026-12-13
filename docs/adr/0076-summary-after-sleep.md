@@ -71,12 +71,13 @@ start of the app, not of the sleep. So every event from the sleep took the live 
   `HISTORY_WINDOW` (2 minutes), after which late-looking events toast as live. So a lagging
   clock costs at most one summary toast instead of 2 minutes of single toasts. With **At
   startup = Nothing** those 2 minutes are filed silently (rule 4), now once per camera per wake
-  at any time after waking, not only within 5 minutes of it. Dropping late events after a bound instead was rejected: a lagging camera's
-  live alerts would then be filed with no toast at all.
-- **Count past the centre cap.** The notification centre keeps the newest
-  `NotificationCenter::MAX_ALARMS` (500) events, and an event pushed out of it passes the dedupe
-  again, so a count above 500 cannot be checked. The summary then reads "500+ events ..." ("500+
-  sự kiện ..."), for the start-up and the sleep wording alike.
+  at any time after waking, not only within 5 minutes of it. Dropping late events after a bound
+  instead was rejected: a lagging camera's live alerts would then be filed with no toast at all.
+- **Count past the centre cap.** The count is approximate: the notification centre keeps the
+  newest `NotificationCenter::MAX_ALARMS` (500) events, and an event pushed out of it passes the
+  dedupe again if a camera delivers it again, so the count can run high, also below 500 when the
+  centre was already partly full. Above 500 the summary shows no exact number and reads "500+
+  events ..." ("500+ sự kiện ..."), for the start-up and the sleep wording alike.
 - Tests go through the public behaviour: the reducer (`Msg::WokeFromSleep`, `Msg::AlarmReceived`,
   `Msg::StartupSummaryDue`) and `Wake::admit_late` with a fixed clock; no test reads the
   `Wake` state or a test-only re-export.

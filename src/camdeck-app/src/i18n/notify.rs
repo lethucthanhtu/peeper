@@ -7,9 +7,10 @@ use super::{Lang, current};
 use crate::brand::APP_NAME;
 use crate::state::NotificationCenter;
 
-/// The count as the summary shows it: the centre keeps at most
-/// [`NotificationCenter::MAX_ALARMS`] events, and past that the count cannot be checked
-/// (an event pushed out of the centre passes the dedupe again), so it reads "500+".
+/// The count as the summary shows it. It is approximate: the centre keeps at most
+/// [`NotificationCenter::MAX_ALARMS`] events, and an event pushed out of it passes the dedupe
+/// again if delivered again, so the count can run high. Past the cap it reads "500+" rather
+/// than an exact-looking number.
 fn shown(n: usize) -> String {
     let cap = NotificationCenter::MAX_ALARMS;
     if n > cap {

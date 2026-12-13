@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- After a PC sleep, a camera that reconnects late, even hours after waking, now gives one summary instead of one notification per missed event.
+- The sleep and startup summaries read "500+ events" when more events arrived than the notification panel keeps, instead of a number that may not be exact.
+
 ## [0.5.48] - 2026-12-12
 
 ### Added
