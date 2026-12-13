@@ -32,6 +32,7 @@ mod heading;
 pub(super) mod iso;
 mod map_screen;
 mod measure;
+mod mount;
 mod result;
 mod sweep;
 

@@ -1,12 +1,14 @@
 //! The scene's cache, painting order and geometry, the cameras' heights and fans, and whom the
 //! question asks. Synthetic fixture only (the house of the 3D view tests).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{Color32, Rect, Shape, pos2, vec2};
 
 use camdeck_geo::Source;
+use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::{HeightRange, Mount, SiteFile, StructureKind};
+use camdeck_sitemap::mount::SketchCue;
 
 use super::{BLIND_ALPHA, Cache, HATCH_ALPHA, Look, Out, Sight, blind, ground, points, sync};
 use crate::i18n::Lang;
@@ -17,6 +19,14 @@ use crate::ui::sitemap_view::iso::{eye, question, solid};
 use crate::ui::sitemap_view::tests::blind_spot;
 use crate::ui::sitemap_view::tests::iso::{YARD_AT, spatial_map, structure, yard};
 use crate::ui::theme::{self, ThemeMode, contrast, palette_for};
+
+/// No sketch placements: the owner has not moved anything on the flat map.
+const NO_SKETCH: BTreeMap<CameraKey, SketchCue> = BTreeMap::new();
+
+/// Whom the question asks on `site`, the mount estimates from its positions in.
+fn asks(site: &SiteFile) -> Vec<CameraKey> {
+    sync(None, site, &NO_SKETCH).asks
+}
 
 fn site() -> SiteFile {
     let Some(site) = spatial_map().sitemap.site else {
@@ -77,18 +87,18 @@ fn the_blind_hatch_stands_out_in_both_themes() {
 #[test]
 fn the_scene_is_kept_until_the_map_or_the_look_changes() {
     let mut site = site();
-    let mut cache: Cache = sync(None, &site);
+    let mut cache: Cache = sync(None, &site, &NO_SKETCH);
     let marked = |cache: &mut Cache, look| cache.scene(look).label.clone();
     cache.scene(look(&site));
     if let Some(scene) = cache.scene.as_mut() {
         scene.label = "kept".into();
     }
-    let mut cache = sync(Some(cache), &site);
+    let mut cache = sync(Some(cache), &site, &NO_SKETCH);
     assert_eq!(marked(&mut cache, look(&site)), "kept");
     if let Some(pose) = site.cameras.values_mut().next() {
         pose.xy.value[0] += 1.0;
     }
-    let mut cache = sync(Some(cache), &site);
+    let mut cache = sync(Some(cache), &site, &NO_SKETCH);
     assert_ne!(
         marked(&mut cache, look(&site)),
         "kept",
@@ -128,7 +138,7 @@ fn the_ground_then_the_blind_cells_then_the_structures_then_the_cameras_are_pain
             eye::paint(&mut eyes, &iso, &site, sight, pose);
         }
     }
-    let mut cache = sync(None, &site);
+    let mut cache = sync(None, &site, &NO_SKETCH);
     let shapes = &cache.scene(look).out.shapes;
     assert!(
         shapes.starts_with(&under.shapes),
@@ -234,23 +244,34 @@ fn a_far_seeing_camera_fan_stops_at_8_m() {
 #[test]
 fn nothing_is_asked_without_a_closed_building() {
     let mut site = site();
-    assert_eq!(question::candidates(&site), vec![yard()]);
+    assert_eq!(asks(&site), vec![yard()]);
     if let Some(spatial) = site.spatial.as_mut() {
         spatial.structures.retain(|s| s.kind == StructureKind::Wall);
     }
-    assert!(question::candidates(&site).is_empty());
+    assert!(asks(&site).is_empty());
 }
 
 #[test]
-fn a_weak_mount_clearly_placed_by_its_position_is_not_asked() {
+fn a_camera_with_no_estimate_clearly_placed_by_its_position_is_not_asked() {
     let mut site = site();
+    if let Some(spatial) = site.spatial.as_mut() {
+        spatial.mounts.clear();
+    }
     for (view, pose) in &mut site.cameras {
         if view.camera == yard() {
-            // Well clear of the east wall, so plainly outside the house.
+            // Well clear of the east wall and known to 20 cm, so plainly outside the house.
             pose.xy.value = [13.0, 4.0];
+            pose.xy.cov = [[0.04, 0.0], [0.0, 0.04]];
         }
     }
-    assert!(question::candidates(&site).is_empty());
+    assert!(asks(&site).is_empty());
+    // The same spot known only to 6 m could be on either side of the house.
+    for (view, pose) in &mut site.cameras {
+        if view.camera == yard() {
+            pose.xy.cov = [[36.0, 0.0], [0.0, 36.0]];
+        }
+    }
+    assert_eq!(asks(&site), vec![yard()]);
 }
 
 #[test]
@@ -259,7 +280,7 @@ fn an_answered_camera_is_not_asked_and_can_be_cleared() {
     if let Some(spatial) = site.spatial.as_mut() {
         spatial.set_mount_fact(yard(), Mount::Outdoor);
     }
-    assert!(question::candidates(&site).is_empty());
+    assert!(asks(&site).is_empty());
     assert_eq!(
         question::answer(&site, &yard()),
         Some(crate::i18n::map::iso::Word::Outside)
@@ -268,7 +289,7 @@ fn an_answered_camera_is_not_asked_and_can_be_cleared() {
         spatial.set_mount_fact(yard(), Mount::Unknown);
     }
     assert_eq!(question::answer(&site, &yard()), None);
-    assert_eq!(question::candidates(&site), vec![yard()]);
+    assert_eq!(asks(&site), vec![yard()]);
 }
 
 #[test]

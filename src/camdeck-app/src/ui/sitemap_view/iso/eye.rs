@@ -135,11 +135,11 @@ fn label(site: &SiteFile, view: &ViewKey, pose: &CameraPose, name: &str) -> Stri
         Placement::Outside => Word::Outside,
         Placement::Unknown => Word::PlaceUnknown,
     });
-    let owner = site
-        .spatial
-        .as_ref()
-        .is_some_and(|s| s.mount_facts.contains_key(&view.camera));
-    let source = say::t(if owner { Word::Owner } else { Word::Detected });
+    let source = say::t(match site.spatial.as_ref() {
+        Some(s) if s.mount_facts.contains_key(&view.camera) => Word::Owner,
+        Some(s) if s.mounts.contains_key(&view.camera) => Word::Estimated,
+        _ => Word::Detected,
+    });
     let height = words::num(pose.height_m.value);
     let tilt = words::num(pose.tilt_deg.value);
     format!(

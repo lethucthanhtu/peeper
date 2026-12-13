@@ -68,9 +68,10 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
         panels::note(ui, say::t(Word::Empty));
         return msgs;
     }
-    let mut cache = scene::sync(mem.iso.cache.take(), cx.site);
+    let sketch = question::cues(cx.state);
+    let mut cache = scene::sync(mem.iso.cache.take(), cx.site, &sketch);
     if !cx.state.sitemap.read_only {
-        cards(ui, cx, mem, &cache.asks, &mut msgs);
+        cards(ui, cx, mem, &cache, &mut msgs);
     }
     let legend = say::t(Word::Legend);
     let roomy = ui.available_height() >= LEGEND_MIN_H;
@@ -120,21 +121,25 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
     msgs
 }
 
-/// The card above the map: the answer the owner gave for the selected camera, with a way to
-/// change it, else the question about the next unsure camera.
+/// The card above the map: for the selected camera the answer the owner gave, else what the app
+/// estimated, each with a way to change it; else the question about the next unsure camera.
 fn cards(
     ui: &mut egui::Ui,
     cx: &Ctx,
     mem: &mut ViewState,
-    asks: &[CameraKey],
+    cache: &scene::Cache,
     msgs: &mut Vec<Msg>,
 ) {
     question::forget_gone(&mut mem.iso.skipped, cx.site);
     let selected = mem.selected.as_ref().map(|v| &v.camera);
-    if let Some((cam, said)) = selected.and_then(|cam| Some((cam, question::answer(cx.site, cam)?)))
-    {
+    let shown = cache.shown();
+    if let Some((cam, said)) = selected.and_then(|cam| Some((cam, question::answer(shown, cam)?))) {
         question::answered(ui, cam, &cx.name(cam), said, msgs);
-    } else if let Some(cam) = question::next(asks, &mem.iso.skipped) {
+    } else if let Some((cam, called)) =
+        selected.and_then(|cam| Some((cam, question::estimate(shown, cam)?)))
+    {
+        question::estimated(ui, cam, &cx.name(cam), called, msgs);
+    } else if let Some(cam) = question::next(&cache.asks, &mem.iso.skipped) {
         question::card(ui, cam, &cx.name(cam), &mut mem.iso.skipped, msgs);
     } else {
         return;
