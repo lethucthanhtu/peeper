@@ -170,6 +170,8 @@ fn the_toggle_and_the_scene_have_names() {
     );
     let yard = label_of(&rig, "Yard, 3 m above ground");
     assert!(yard.contains("outside"), "{yard}");
+    // Yard is the one the question asks about, so its label does not call the place estimated.
+    assert!(!yard.contains("estimated by the app"), "{yard}");
 }
 
 #[test]

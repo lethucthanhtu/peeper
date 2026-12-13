@@ -10,6 +10,7 @@ use camdeck_sitemap::{View, ViewKey};
 
 use super::project::Iso;
 use super::scene::{Out, Sight};
+use super::solid::LOW_CONFIDENCE;
 use crate::i18n::map::iso::{self as say, Word};
 use crate::sitemap::reach_m;
 use crate::ui::sitemap_view::canvas::{CONE_ALPHA, Cone, arc, camera_colour};
@@ -135,15 +136,22 @@ fn label(site: &SiteFile, view: &ViewKey, pose: &CameraPose, name: &str) -> Stri
         Placement::Outside => Word::Outside,
         Placement::Unknown => Word::PlaceUnknown,
     });
-    let source = say::t(match site.spatial.as_ref() {
-        Some(s) if s.mount_facts.contains_key(&view.camera) => Word::Owner,
-        Some(s) if s.mounts.contains_key(&view.camera) => Word::Estimated,
-        _ => Word::Detected,
-    });
+    // A weak estimate says nothing about the source: the question card asks about it instead.
+    let source = match site.spatial.as_ref() {
+        Some(s) if s.mount_facts.contains_key(&view.camera) => Some(Word::Owner),
+        Some(s) => match s.mounts.get(&view.camera) {
+            Some(m) if m.confidence >= LOW_CONFIDENCE => Some(Word::Estimated),
+            Some(_) => None,
+            None => Some(Word::Detected),
+        },
+        None => Some(Word::Detected),
+    }
+    .map(|word| format!(" ({})", say::t(word)))
+    .unwrap_or_default();
     let height = words::num(pose.height_m.value);
     let tilt = words::num(pose.tilt_deg.value);
     format!(
-        "{}, {} ({source})",
+        "{}, {}{source}",
         say::camera(name, &height, &tilt),
         place.to_lowercase()
     )

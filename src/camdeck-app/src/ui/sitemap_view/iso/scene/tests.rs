@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{Color32, Rect, Shape, pos2, vec2};
 
-use camdeck_geo::Source;
+use camdeck_geo::{Method, Source};
 use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::{HeightRange, Mount, SiteFile, StructureKind};
 use camdeck_sitemap::mount::SketchCue;
@@ -21,11 +21,13 @@ use crate::ui::sitemap_view::tests::iso::{YARD_AT, spatial_map, structure, yard}
 use crate::ui::theme::{self, ThemeMode, contrast, palette_for};
 
 /// No sketch placements: the owner has not moved anything on the flat map.
-const NO_SKETCH: BTreeMap<CameraKey, SketchCue> = BTreeMap::new();
+fn no_sketch() -> BTreeMap<CameraKey, SketchCue> {
+    BTreeMap::new()
+}
 
 /// Whom the question asks on `site`, the mount estimates from its positions in.
 fn asks(site: &SiteFile) -> Vec<CameraKey> {
-    sync(None, site, &NO_SKETCH).asks
+    sync(None, site, &no_sketch()).asks
 }
 
 fn site() -> SiteFile {
@@ -87,18 +89,18 @@ fn the_blind_hatch_stands_out_in_both_themes() {
 #[test]
 fn the_scene_is_kept_until_the_map_or_the_look_changes() {
     let mut site = site();
-    let mut cache: Cache = sync(None, &site, &NO_SKETCH);
+    let mut cache: Cache = sync(None, &site, &no_sketch());
     let marked = |cache: &mut Cache, look| cache.scene(look).label.clone();
     cache.scene(look(&site));
     if let Some(scene) = cache.scene.as_mut() {
         scene.label = "kept".into();
     }
-    let mut cache = sync(Some(cache), &site, &NO_SKETCH);
+    let mut cache = sync(Some(cache), &site, &no_sketch());
     assert_eq!(marked(&mut cache, look(&site)), "kept");
     if let Some(pose) = site.cameras.values_mut().next() {
         pose.xy.value[0] += 1.0;
     }
-    let mut cache = sync(Some(cache), &site, &NO_SKETCH);
+    let mut cache = sync(Some(cache), &site, &no_sketch());
     assert_ne!(
         marked(&mut cache, look(&site)),
         "kept",
@@ -138,7 +140,7 @@ fn the_ground_then_the_blind_cells_then_the_structures_then_the_cameras_are_pain
             eye::paint(&mut eyes, &iso, &site, sight, pose);
         }
     }
-    let mut cache = sync(None, &site, &NO_SKETCH);
+    let mut cache = sync(None, &site, &no_sketch());
     let shapes = &cache.scene(look).out.shapes;
     assert!(
         shapes.starts_with(&under.shapes),
@@ -262,6 +264,7 @@ fn a_camera_with_no_estimate_clearly_placed_by_its_position_is_not_asked() {
             // Well clear of the east wall and known to 20 cm, so plainly outside the house.
             pose.xy.value = [13.0, 4.0];
             pose.xy.cov = [[0.04, 0.0], [0.0, 0.04]];
+            pose.xy.source = Source::Auto(Method::SharedFeatures);
         }
     }
     assert!(asks(&site).is_empty());
@@ -302,4 +305,25 @@ fn skips_of_cameras_gone_from_the_map_are_forgotten() {
     site.cameras.retain(|view, _| view.camera != yard());
     question::forget_gone(&mut skipped, &site);
     assert!(skipped.is_empty());
+}
+
+#[test]
+fn an_unlinked_camera_with_no_estimate_is_not_asked_because_of_its_made_up_place() {
+    let mut site = site();
+    if let Some(spatial) = site.spatial.as_mut() {
+        spatial.mounts.clear();
+    }
+    // Yard is unlinked: the build gave it a spot only to put it on the map, so the spot is no
+    // reason to ask. The same camera with a measured spot near the wall is still asked.
+    assert!(asks(&site).is_empty());
+    for pose in site.cameras.values_mut() {
+        pose.xy.source = Source::Auto(Method::SharedFeatures);
+    }
+    assert_eq!(asks(&site), vec![yard()]);
+}
+
+#[test]
+fn an_unlinked_camera_whose_pictures_give_a_weak_estimate_is_still_asked() {
+    let site = site();
+    assert_eq!(asks(&site), vec![yard()], "the stored weak wall estimate");
 }

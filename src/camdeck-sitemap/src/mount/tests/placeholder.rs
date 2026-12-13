@@ -52,7 +52,7 @@ fn an_unlinked_camera_is_still_read_from_its_pictures() {
 #[test]
 fn the_origin_camera_is_placed_even_with_a_default_source() {
     let mut site = site(&[("a", 5.0, 4.0)]);
-    for (_, pose) in &mut site.cameras {
+    for pose in site.cameras.values_mut() {
         pose.xy.source = Source::Default;
     }
     fill(&mut site, &cues(&[("a", Cues::default())]));

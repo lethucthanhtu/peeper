@@ -30,7 +30,14 @@ fn place<'a>(
     camera: &CameraKey,
     pose: &'a CameraPose,
 ) -> Option<&'a Estimate<[f32; 2]>> {
-    (pose.xy.source != Source::Default || *camera == site.origin.camera).then_some(&pose.xy)
+    is_placed(site, camera, pose).then_some(&pose.xy)
+}
+
+/// Whether the build really placed `camera`: false for the made-up place of an unlinked camera
+/// (position set by no measurement, only to give it a spot on the map). A question must not be
+/// asked just because such a place is uncertain.
+pub fn is_placed(site: &SiteFile, camera: &CameraKey, pose: &CameraPose) -> bool {
+    pose.xy.source != Source::Default || *camera == site.origin.camera
 }
 
 /// A stored estimate that names a wall.

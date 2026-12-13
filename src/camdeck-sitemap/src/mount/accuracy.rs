@@ -211,8 +211,8 @@ fn hard(rng: &mut Rng) -> Case {
 /// The guess the build and the view end with for `case`, or `None` when none is stored.
 fn run(case: &Case) -> Option<Guess> {
     let mut site = site(&[("b", 0.0, 0.0)]);
-    for (_, pose) in &mut site.cameras {
-        pose.xy = case.xy.clone();
+    for pose in site.cameras.values_mut() {
+        pose.xy = case.xy;
     }
     site.spatial = Some(case.spatial.clone());
     fill(&mut site, &cues(&[("b", Cues { sky: case.sky })]));

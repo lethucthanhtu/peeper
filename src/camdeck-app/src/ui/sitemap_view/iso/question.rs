@@ -5,12 +5,13 @@
 //! change or clear it; one the app called itself shows that call, with a way to correct it.
 //! The call comes from the position, the pictures and the 2D sketch (`camdeck_sitemap::mount`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, Role};
 
 use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::{Mount, Placement, SiteFile};
+use camdeck_sitemap::mount;
 
 use super::solid::LOW_CONFIDENCE;
 use crate::i18n::map::iso::{self as say, Word};
@@ -22,13 +23,14 @@ use crate::ui::theme::{self, ButtonKind, radius, space};
 
 mod sketch;
 
-pub use sketch::cues;
+pub use sketch::Sketches;
 
 /// The cameras worth asking about, least sure first: those with no owner fact whose mount the
 /// app cannot call with enough confidence. `site` is the map as shown, with the estimates from
 /// the position, the pictures and the sketch already in it (`mount::apply_sketch`). There is
 /// nothing to ask on a map without a closed building, since inside and outside mean nothing
-/// there.
+/// there. A camera the build never placed (it sits at a made-up spot) and that nothing else
+/// speaks for is not asked: its place is a guess about the map, not about the camera.
 pub fn candidates(site: &SiteFile) -> Vec<CameraKey> {
     let Some(spatial) = site.spatial.as_ref() else {
         return Vec::new();
@@ -36,17 +38,23 @@ pub fn candidates(site: &SiteFile) -> Vec<CameraKey> {
     if !spatial.structures_in_effect().any(|s| s.is_closed()) {
         return Vec::new();
     }
-    let mut cameras: Vec<&CameraKey> = site.cameras.keys().map(|v| &v.camera).collect();
-    cameras.dedup();
-    let mut asks: Vec<(f32, CameraKey)> = cameras
+    let mut placed: BTreeMap<&CameraKey, bool> = BTreeMap::new();
+    for (view, pose) in &site.cameras {
+        let here = mount::is_placed(site, &view.camera, pose);
+        *placed.entry(&view.camera).or_default() |= here;
+    }
+    let mut asks: Vec<(f32, CameraKey)> = placed
         .into_iter()
-        .filter(|cam| !spatial.mount_facts.contains_key(*cam))
-        .filter_map(|cam| {
+        .filter(|(cam, _)| !spatial.mount_facts.contains_key(*cam))
+        .filter_map(|(cam, placed)| {
             let sure = match spatial.mounts.get(cam) {
-                Some(m) if m.mount != Mount::Unknown => m.confidence,
-                _ => 0.0,
+                Some(m) if m.mount != Mount::Unknown => Some(m.confidence),
+                _ => None,
             };
-            (sure < LOW_CONFIDENCE).then(|| (sure, cam.clone()))
+            match sure {
+                Some(c) => (c < LOW_CONFIDENCE).then(|| (c, cam.clone())),
+                None => placed.then(|| (0.0, cam.clone())),
+            }
         })
         .collect();
     asks.sort_by(|a, b| a.0.total_cmp(&b.0));

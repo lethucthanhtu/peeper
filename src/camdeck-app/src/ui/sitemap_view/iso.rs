@@ -42,6 +42,8 @@ pub struct IsoState {
     pub(super) on: bool,
     /// The last map seen and its painted scene.
     cache: Option<scene::Cache>,
+    /// Where the owner put each camera on the flat map, kept while the layout does not change.
+    sketches: question::Sketches,
     /// The cameras whose inside-or-outside question was skipped while the app runs.
     skipped: BTreeSet<CameraKey>,
 }
@@ -68,8 +70,8 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
         panels::note(ui, say::t(Word::Empty));
         return msgs;
     }
-    let sketch = question::cues(cx.state);
-    let mut cache = scene::sync(mem.iso.cache.take(), cx.site, &sketch);
+    let sketch = mem.iso.sketches.of(cx.state);
+    let mut cache = scene::sync(mem.iso.cache.take(), cx.site, sketch);
     if !cx.state.sitemap.read_only {
         cards(ui, cx, mem, &cache, &mut msgs);
     }

@@ -18,7 +18,7 @@ use crate::model::{Mount, MountEstimate, Spatial};
 mod lean;
 mod store;
 
-pub use store::{apply_sketch, fill};
+pub use store::{apply_sketch, fill, is_placed};
 
 #[cfg(test)]
 mod accuracy;
