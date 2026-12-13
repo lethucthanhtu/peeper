@@ -49,7 +49,7 @@ fn scores_of(y: &Yard3d, findings: &Findings, seed: u64, all: &mut Vec<Score>) {
 }
 
 #[test]
-fn accuracy_over_twenty_yard3d_seeds() {
+fn accuracy_over_yard3d_seeds() {
     let mut all = Vec::new();
     let mut false_positives = 0;
     for seed in 0..SEEDS {
@@ -67,7 +67,7 @@ fn accuracy_over_twenty_yard3d_seeds() {
     let summary = summarise(&all);
     let fp_rate = false_positives as f32 / SEEDS as f32;
     eprintln!(
-        "wall IoU mean {:.3}, building IoU mean {:.3} (reported only), height error median {:?}, \
+        "wall IoU mean {:.3}, building IoU mean {:.3}, height error median {:?}, \
          recall {:.3}, FP rate {:.3}",
         summary.wall_iou, summary.building_iou, summary.height_err, summary.recall, fp_rate
     );
@@ -75,6 +75,11 @@ fn accuracy_over_twenty_yard3d_seeds() {
         summary.wall_iou >= 0.75,
         "wall IoU mean {}",
         summary.wall_iou
+    );
+    assert!(
+        summary.building_iou >= 0.7,
+        "building IoU mean {}",
+        summary.building_iou
     );
     let (median, _) = summary.height_err.unwrap_or((f32::MAX, 0));
     assert!(median <= 0.20, "median height error {median}");
@@ -116,19 +121,19 @@ fn conflicting_cues_widen_height_range() {
         let Some(before) = width(found) else {
             continue;
         };
-        let Some(camera) = cues
-            .top_edges
+        // A sighting measures only the nearest structure on its bearing, so not every camera that
+        // sees the building measures it: try each camera that has a top edge, keep the widest range.
+        let widest = found
+            .cameras
             .iter()
-            .map(|t| t.camera)
-            .find(|c| found.cameras.contains(c))
-        else {
-            continue;
-        };
-        let after_findings = estimate(&disagree(&cues, camera));
-        let Some((after, _)) = best_match(truth, &after_findings) else {
-            continue;
-        };
-        let Some(after_width) = width(after) else {
+            .filter(|c| cues.top_edges.iter().any(|t| t.camera == **c))
+            .filter_map(|&camera| {
+                let after = estimate(&disagree(&cues, camera));
+                let (building, _) = best_match(truth, &after)?;
+                Some((camera, width(building)?))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((camera, after_width)) = widest else {
             continue;
         };
         eprintln!(
