@@ -1,5 +1,5 @@
-//! AccessKit tests for the one Map screen (ADR-0070): a single "Map" entry; before any build the
-//! area sketch and its area suggestions, with no build button (ADR-0078 S1); after a build
+//! AccessKit tests for the one Map screen (ADR-0070, ADR-0078 S1): a single "Map" entry; before
+//! any build the area suggestions, with no build button (the map builds itself); after a build
 //! the areas as zones and the suggestions of close cameras. Synthetic cameras only.
 
 use camdeck_app::i18n::{self, Key};
@@ -39,7 +39,7 @@ fn the_map_is_one_entry_and_opens_on_the_sketch_with_no_build_button() {
     harness.run();
     assert!(harness.state().state.map_open);
 
-    // Before any build the screen is the area sketch; the map builds itself, so no build button.
+    // Before any build the screen has no build button: the map builds itself.
     let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::MapNewArea));
     assert!(
         harness
@@ -54,8 +54,8 @@ fn the_map_entry_shows_with_zero_areas_and_opens_on_the_empty_sketch() {
     let _restore = setup_english_dark();
     let env = Env::new();
 
-    // 1. With cameras and zero areas: sidebar Map button is visible, opens empty state with
-    //    explanation, Create area CTA, and ADR-0060 suggestions (never applied silently).
+    // With cameras and zero areas: the sidebar Map button is visible and opens the map with the
+    // ADR-0060 suggestions (never applied silently).
     let state = state_for_areas(&env.data_dir);
     assert!(state.areas().is_empty());
     let mut harness = whole_window(&env, state);
@@ -73,8 +73,6 @@ fn the_map_entry_shows_with_zero_areas_and_opens_on_the_empty_sketch() {
         "opening the map must never apply area suggestions silently"
     );
 
-    // Empty state explains areas and shows both Create area and ADR-0060 suggestion buttons.
-    let _ = harness.get_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle));
     let _ = harness.get_by_role_and_label(Role::Button, "Accept suggestion: Garden");
     let _ = harness.get_by_role_and_label(Role::Button, "Ignore suggestion: Garden");
 
@@ -90,39 +88,6 @@ fn the_map_entry_shows_with_zero_areas_and_opens_on_the_empty_sketch() {
             .is_focused(),
         "Escape from zero-area map must return focus to sidebar Map button"
     );
-
-    // Reopen and click Create area from the empty state card: opens & focuses the inline input,
-    // creating an area immediately leaves the empty state and renders the 2D canvas.
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
-        .click();
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    harness
-        .get_by_role_and_label(Role::Button, i18n::t(Key::MapEmptyCreateArea))
-        .click();
-    harness.run();
-    let input = harness.get_by_role_and_label(Role::TextInput, i18n::t(Key::AreasNewLabel));
-    assert!(
-        input.is_focused(),
-        "Create area button must focus the new-area input"
-    );
-    input.type_text("Backyard");
-    harness.run();
-    harness.key_press(EguiKey::Enter);
-    harness.run();
-    apply_msgs(&mut harness);
-    harness.run();
-    assert_eq!(harness.state().state.areas().len(), 1);
-    assert_eq!(harness.state().state.areas()[0].name, "Backyard");
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Heading, i18n::t(Key::MapEmptyAreasTitle))
-            .is_none(),
-        "creating the first area must leave the empty state"
-    );
-    let _ = harness.get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Backyard", 0));
 }
 
 const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];

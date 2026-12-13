@@ -3,18 +3,16 @@
 use std::collections::BTreeMap;
 
 use camdeck_config::areas::{AreaLayoutInput, MapPoint, ResolvedMapLayout, compute_map_layout};
-use camdeck_config::map_placement;
-use camdeck_core::ids::DeviceId;
 
-use super::areas::canonicalize_saved_areas;
 use super::effect::Effect;
 use super::msg::Msg;
 use super::playback::close_playback;
 use super::{AppState, unrouted};
 
 impl AppState {
-    /// Computes the deterministic 2D sketch map layout for all current areas and canonical cameras,
-    /// respecting saved area rectangles and camera marker positions (including across linked twins).
+    /// Computes the deterministic 2D layout for all current areas and canonical cameras, from the
+    /// retired area sketch's saved rectangles and marker positions (including across linked twins).
+    /// Read only: the site map uses it as a weak inside/outside prior (ADR-0078 §1a).
     pub fn map_layout(&self) -> ResolvedMapLayout {
         let summaries = self.area_groups();
         let unassigned = self.unassigned_cameras();
@@ -53,15 +51,9 @@ impl AppState {
             .collect();
         compute_map_layout(&inputs, &unassigned, &canonical_saved)
     }
-
-    /// Whether any area or camera has a custom saved 2D map position.
-    pub fn has_custom_map_positions(&self) -> bool {
-        self.settings.areas.iter().any(|a| a.map_rect.is_some())
-            || !self.settings.map_cameras.is_empty()
-    }
 }
 
-/// Opens the map and moves areas and cameras on it.
+/// Opens and closes the map, and opens a camera from it.
 pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     match msg {
         Msg::OpenMap => {
@@ -84,68 +76,6 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 state.audio.on = None;
                 close_playback(state)
             }
-        }
-        Msg::MoveArea { id, rect } => {
-            let Some(next) = rect.sanitize() else {
-                return Vec::new();
-            };
-            let layout = state.map_layout();
-            let Some(prev) = layout.areas.iter().find(|a| a.id == id).map(|a| a.rect) else {
-                return Vec::new();
-            };
-            let Some(area) = state.settings.areas.iter_mut().find(|a| a.id == id) else {
-                return Vec::new();
-            };
-            let dx = next.x - prev.x;
-            let dy = next.y - prev.y;
-            area.map_rect = Some(next);
-            let area_cams: Vec<DeviceId> = area.cameras.clone();
-            // Cameras keep their spot relative to the walls: inside
-            // stays inside, an outdoor camera stays outdoors.
-            remap_saved_markers(state, area_cams, |pos| pos.translated(dx, dy));
-            canonicalize_saved_areas(state);
-            vec![Effect::SaveConfig]
-        }
-        Msg::ResizeArea { id, rect } => {
-            let Some(next) = rect.sanitize() else {
-                return Vec::new();
-            };
-            let layout = state.map_layout();
-            let prev = layout
-                .areas
-                .iter()
-                .find(|a| a.id == id)
-                .map_or(next, |a| a.rect);
-            let Some(area) = state.settings.areas.iter_mut().find(|a| a.id == id) else {
-                return Vec::new();
-            };
-            area.map_rect = Some(next);
-            let area_cams: Vec<DeviceId> = area.cameras.clone();
-            remap_saved_markers(state, area_cams, |pos| {
-                map_placement::follow_resize(prev, next, pos)
-            });
-            canonicalize_saved_areas(state);
-            vec![Effect::SaveConfig]
-        }
-        Msg::MoveCameraOnMap {
-            camera,
-            pos,
-            area_id,
-        } => place_camera(state, &camera, pos, area_id, true),
-        Msg::NudgeCameraOnMap {
-            camera,
-            pos,
-            area_id,
-        } => place_camera(state, &camera, pos, area_id, false),
-        Msg::ResetMapLayout => {
-            if !state.has_custom_map_positions() {
-                return Vec::new();
-            }
-            for area in &mut state.settings.areas {
-                area.map_rect = None;
-            }
-            state.settings.map_cameras.clear();
-            vec![Effect::SaveConfig]
         }
         Msg::Sitemap(m) => crate::sitemap::update(state, m),
         Msg::OpenCameraFromMap(id) => {
@@ -188,99 +118,4 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         other => unrouted(other),
     }
-}
-
-/// Rewrites the saved marker of each camera in `cameras` through `remap`, under its canonical id.
-/// Cameras without a saved marker keep their auto-placement.
-fn remap_saved_markers(
-    state: &mut AppState,
-    cameras: Vec<DeviceId>,
-    remap: impl Fn(MapPoint) -> MapPoint,
-) {
-    for cam in cameras {
-        let (canonical, members) = state.area_group(&cam);
-        let existing = members
-            .iter()
-            .find_map(|m| state.settings.map_cameras.get(m.as_str()).copied());
-        if let Some(pos) = existing {
-            for m in &members {
-                state.settings.map_cameras.remove(m.as_str());
-            }
-            state
-                .settings
-                .map_cameras
-                .insert(canonical.as_str().to_owned(), remap(pos));
-        }
-    }
-}
-
-/// Puts `camera` at `pos` and makes it a member of `area_id` (`None`: unassigned). A pointer
-/// drop (`settle`) snaps onto a nearby wall and keeps an inside drop clear of the title header
-/// (`map_placement::settle_drop`); a key step crosses walls freely but never stops in that
-/// margin (`map_placement::settle_nudge`). Either way the point is clamped to the map canvas.
-fn place_camera(
-    state: &mut AppState,
-    camera: &DeviceId,
-    pos: MapPoint,
-    area_id: Option<String>,
-    settle: bool,
-) -> Vec<Effect> {
-    if state.camera(camera).is_none() {
-        return Vec::new();
-    }
-    let Some(clean_pos) = pos.sanitize() else {
-        return Vec::new();
-    };
-    if let Some(ref target_id) = area_id
-        && !state.settings.areas.iter().any(|a| a.id == *target_id)
-    {
-        return Vec::new();
-    }
-    let (canonical, members) = state.area_group(camera);
-    let layout = state.map_layout();
-    let from = layout
-        .cameras
-        .iter()
-        .find(|c| members.contains(&c.id))
-        .map_or(clean_pos, |c| c.pos);
-    let target_rect = area_id
-        .as_ref()
-        .and_then(|id| layout.areas.into_iter().find(|a| a.id == *id))
-        .map(|a| a.rect);
-    if let Some(ref target_id) = area_id {
-        let already_in_target = state
-            .settings
-            .areas
-            .iter()
-            .find(|a| a.id == *target_id)
-            .is_some_and(|a| a.cameras.iter().any(|c| members.contains(c)));
-        if !already_in_target {
-            for area in &mut state.settings.areas {
-                area.cameras.retain(|c| !members.contains(c));
-            }
-            if let Some(target) = state.settings.areas.iter_mut().find(|a| a.id == *target_id) {
-                target.cameras.push(canonical.clone());
-            }
-        }
-    } else {
-        for area in &mut state.settings.areas {
-            area.cameras.retain(|c| !members.contains(c));
-        }
-    }
-    let final_pos = target_rect.map_or(clean_pos, |r| {
-        if settle {
-            map_placement::settle_drop(r, clean_pos)
-        } else {
-            map_placement::settle_nudge(r, from, clean_pos)
-        }
-    });
-    for m in &members {
-        state.settings.map_cameras.remove(m.as_str());
-    }
-    state
-        .settings
-        .map_cameras
-        .insert(canonical.as_str().to_owned(), final_pos);
-    canonicalize_saved_areas(state);
-    vec![Effect::SaveConfig]
 }

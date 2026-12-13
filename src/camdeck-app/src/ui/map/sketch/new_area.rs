@@ -96,17 +96,3 @@ pub(super) fn show_new_area_bar(
         mem.creating_area = Some(draft);
     }
 }
-
-pub(super) fn open_new_area_draft(mem: &mut Map2dState) {
-    mem.renaming = None;
-    if let Some(draft) = mem.creating_area.as_mut() {
-        draft.focus_input = true;
-    } else {
-        mem.creating_area = Some(NewAreaDraft {
-            draft: String::new(),
-            error: None,
-            focus_input: true,
-            field: None,
-        });
-    }
-}

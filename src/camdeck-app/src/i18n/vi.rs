@@ -1357,37 +1357,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapAreaCountMany => "{n} khu vực",
         Key::MapBackToGrid => "Về lưới camera",
         Key::MapManageAreas => "Quản lý khu vực",
-        Key::MapAutoArrange => "Tự sắp xếp",
-        Key::MapAutoArrangeTip => "Đặt lại các vị trí đã lưu về bố cục tự động",
         Key::MapNewArea => "Khu vực mới",
-        Key::MapUnassignedBand => "Chưa gán khu vực",
-        Key::MapEmptyCameras => "Hãy thêm camera để đặt lên bản phác thảo khu vực.",
-        Key::MapEmptyAreasTitle => "Chưa có khu vực nào",
-        Key::MapEmptyAreasDesc => {
-            "Khu vực nhóm camera theo vị trí — như Sân vườn hay Cổng trước — để bạn sắp xếp trên bản phác thảo khu vực này và mở xem chỉ với một lần bấm."
-        }
-        Key::MapEmptyAreasSuggestHint => {
-            "Tạo khu vực mới bên dưới hoặc chấp nhận một gợi ý phía trên. Không có thay đổi nào được tự động áp dụng."
-        }
-        Key::MapEmptyCreateArea => "Tạo khu vực",
         Key::MapAreaA11y => "Khu vực: {name}, {count}",
-        Key::MapAreaDesc => {
-            "Enter hoặc F2 để đổi tên, phím mũi tên để di chuyển, Shift cộng mũi tên để đổi kích thước."
-        }
-        Key::MapResizeA11y => "Đổi kích thước khu vực: {name}",
-        Key::MapResizeDesc => {
-            "Phím mũi tên hoặc kéo để đổi kích thước; Enter hoặc Space để mở rộng."
-        }
-        Key::MapCameraInAreaA11y => "{camera}, {state}, thuộc {area}",
-        Key::MapCameraUnassignedA11y => "{camera}, {state}, chưa gán khu vực",
-        Key::MapCameraDesc => "Bấm Enter để mở, dùng phím mũi tên để di chuyển.",
-        Key::MapDropInArea => "Thả vào {area}",
-        Key::MapDropUnassigned => "Thả ngoài khu vực (chưa gán)",
-        Key::MapStatusMovedCamIn => "Đã chuyển {camera} sang {area}",
-        Key::MapStatusMovedCamOut => "Đã gỡ {camera} khỏi khu vực",
-        Key::MapStatusMovedArea => "Đã di chuyển khu vực {area}",
-        Key::MapStatusResizedArea => "Đã đổi kích thước khu vực {area}",
-        Key::MapStatusRenamedArea => "Đã đổi tên khu vực thành {area}",
         Key::SyncAccount => "Tài khoản Peeper",
         Key::SyncAccountHint => {
             "Tuỳ chọn. Đăng nhập bằng Google để kết nối máy này với tài khoản Peeper."
@@ -1590,10 +1561,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaDiscardAsk => "Bỏ thay đổi? Các chỉnh sửa vùng phát hiện chưa được lưu.",
         Key::AreaDiscard => "Bỏ thay đổi",
         Key::AreaKeepEditing => "Tiếp tục chỉnh sửa",
-        Key::MapHelpLine => "Bản phác vị trí các camera. Bấm camera để mở, kéo để đặt vị trí.",
-        Key::MapHelpKeys => {
-            "Khi đã chọn camera hoặc khu vực: phím mũi tên để di chuyển, Shift+mũi tên để đổi kích thước khu vực, F2 để đổi tên khu vực."
-        }
 
         // --- lane 3 ---
         Key::SettingsDirOnSystemDrive => {

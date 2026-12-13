@@ -211,22 +211,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         Msg::DeleteArea { id } => {
             let before = state.settings.areas.len();
-            let orphaned: Vec<DeviceId> = state
-                .settings
-                .areas
-                .iter()
-                .find(|a| a.id == id)
-                .map(|a| a.cameras.clone())
-                .unwrap_or_default();
             state.settings.areas.retain(|a| a.id != id);
             if state.settings.areas.len() == before {
                 return Vec::new();
-            }
-            for cam in orphaned {
-                let (_, members) = state.area_group(&cam);
-                for m in members {
-                    state.settings.map_cameras.remove(m.as_str());
-                }
             }
             canonicalize_saved_areas(state);
             vec![Effect::SaveConfig]
@@ -277,11 +264,6 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     {
                         target.cameras.push(canonical);
                     }
-                    // Moving to a different area via Settings/sidebar resets custom map coordinates
-                    // so the camera auto-places cleanly inside its new area.
-                    for m in &members {
-                        state.settings.map_cameras.remove(m.as_str());
-                    }
                 }
             } else {
                 let mut removed = false;
@@ -294,9 +276,6 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 }
                 if !removed {
                     return Vec::new();
-                }
-                for m in &members {
-                    state.settings.map_cameras.remove(m.as_str());
                 }
             }
             canonicalize_saved_areas(state);
@@ -373,9 +352,6 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 cameras: resolved,
                 map_rect: None,
             });
-            for cam in &to_remove {
-                state.settings.map_cameras.remove(cam.as_str());
-            }
             canonicalize_saved_areas(state);
             vec![Effect::SaveConfig]
         }

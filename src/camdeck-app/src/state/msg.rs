@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use camdeck_config::areas::{MapPoint, MapRect};
 use camdeck_config::import_done::ImportDone;
 use camdeck_config::model::{
     AccentPref, CameraConfig, CameraDetection, CameraPresetSchedule, DetectionConfig,
@@ -509,34 +508,6 @@ pub enum Msg {
     CloseMap,
     /// Toggles the Map screen.
     ToggleMap,
-    /// Moves an area's 2D sketch map region and shifts its member cameras' saved markers in lockstep.
-    MoveArea {
-        id: String,
-        rect: MapRect,
-    },
-    /// Resizes an area's 2D sketch map region. Saved markers keep their side of the wall
-    /// (`map_placement::follow_resize`): inside stays inside, on the wall follows it, outside stays.
-    ResizeArea {
-        id: String,
-        rect: MapRect,
-    },
-    /// Moves a camera marker on the 2D sketch map and updates its area membership (`Some` or unassigned).
-    /// The drop settles against the target area (`map_placement::settle_drop`): near the wall snaps
-    /// onto it, inside keeps clear of the header, outside stays where it was dropped on the canvas.
-    MoveCameraOnMap {
-        camera: DeviceId,
-        pos: MapPoint,
-        area_id: Option<String>,
-    },
-    /// Moves a camera marker one key step: like [`Msg::MoveCameraOnMap`], but the point is only
-    /// clamped to the map canvas, so repeated steps cross a wall instead of sticking to it.
-    NudgeCameraOnMap {
-        camera: DeviceId,
-        pos: MapPoint,
-        area_id: Option<String>,
-    },
-    /// Clears custom 2D map positions so all areas and cameras return to deterministic auto-layout.
-    ResetMapLayout,
     /// Opens a camera from the Map screen: closes the map, places the camera if unplaced,
     /// switches to its page, and focuses it in fullscreen view.
     OpenCameraFromMap(DeviceId),

@@ -10,7 +10,7 @@ use camdeck_sitemap::model::Mount;
 use super::iso::{in_3d, label_of, mount, spatial_map, yard};
 use super::{dev, key, sent};
 use crate::sitemap::{SitemapMsg, update as sitemap_update};
-use crate::state::{AppState, Msg, update};
+use crate::state::AppState;
 
 /// The fixture with Yard's stored estimate set to a sure `mount`.
 fn yard_sure_of(mount_found: Mount) -> AppState {
@@ -100,7 +100,7 @@ fn the_sketch_settles_a_camera_its_position_cannot() {
     if let Some(spatial) = state.sitemap.site.as_mut().and_then(|s| s.spatial.as_mut()) {
         spatial.mounts.remove(&yard());
     }
-    // The owner drew Yard well outside the frame of its area.
+    // An old file from the retired sketch saved Yard well outside the frame of its area.
     state.settings.areas.push(Area {
         id: "area:house".into(),
         name: "House".into(),
@@ -112,14 +112,10 @@ fn the_sketch_settles_a_camera_its_position_cannot() {
             h: 200.0,
         }),
     });
-    update(
-        &mut state,
-        Msg::MoveCameraOnMap {
-            camera: dev(1),
-            pos: MapPoint { x: 240.0, y: 300.0 },
-            area_id: Some("area:house".into()),
-        },
-    );
+    state
+        .settings
+        .map_cameras
+        .insert(dev(1).as_str().to_owned(), MapPoint { x: 240.0, y: 300.0 });
     let rig = in_3d(state);
     assert!(
         rig.harness

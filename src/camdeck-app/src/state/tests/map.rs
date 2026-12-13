@@ -1,107 +1,130 @@
-//! Reducer tests: The 2D map: drag, resize, persistence and opening a camera.
+//! Reducer tests: the Map screen. The retired area sketch's saved fields stay as loaded
+//! (ADR-0078 §1a); opening a camera from the map.
 
 use super::*;
 
-#[test]
-fn map2d_drag_move_resize_persistence_and_open_camera_work() {
-    let a = DeviceId::lan("cam-a");
-    let b = DeviceId::lan("cam-b");
-    let dir = DataDir::resolve(
-        Some("E:\\test-camdeck".into()),
-        Path::new("E:\\test-camdeck"),
-    );
+/// Three cameras in two areas, with the old sketch's saved rectangle and marker positions.
+fn sketch_state() -> (AppState, [DeviceId; 3]) {
+    let ids = [
+        DeviceId::lan("cam-a"),
+        DeviceId::lan("cam-b"),
+        DeviceId::lan("cam-c"),
+    ];
+    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
     let cfg = Config {
-        camera: vec![area_cam(&a, "Garden 1"), area_cam(&b, "Porch")],
+        camera: vec![
+            area_cam(&ids[0], "Garden 1"),
+            area_cam(&ids[1], "Porch"),
+            area_cam(&ids[2], "Gate"),
+        ],
         areas: vec![
             Area {
                 id: "area:garden".into(),
                 name: "Garden".into(),
-                cameras: vec![a.clone()],
-                map_rect: None,
+                cameras: vec![ids[0].clone(), ids[1].clone()],
+                map_rect: Some(MapRect {
+                    x: 40.0,
+                    y: 60.0,
+                    w: 320.0,
+                    h: 180.0,
+                }),
             },
             Area {
                 id: "area:front".into(),
                 name: "Front".into(),
-                cameras: vec![],
+                cameras: vec![ids[2].clone()],
                 map_rect: None,
             },
         ],
+        map_cameras: ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| {
+                let step = 40.0 * i as f32;
+                (
+                    id.as_str().to_owned(),
+                    MapPoint {
+                        x: 100.0 + step,
+                        y: 120.0,
+                    },
+                )
+            })
+            .collect(),
         ..Config::default()
     };
-    let mut st = AppState::new(&dir, &cfg, Layout::default());
+    (AppState::new(&dir, &cfg, Layout::default()), ids)
+}
 
-    // Move camera b onto Front area with an explicit map point -> assigns + persists.
-    let fx = update(
-        &mut st,
-        Msg::MoveCameraOnMap {
+#[test]
+fn no_msg_writes_the_retired_sketch_fields() {
+    let (mut st, [a, b, c]) = sketch_state();
+    let saved = st.settings.map_cameras.clone();
+    let garden_rect = st.areas()[0].map_rect;
+
+    for msg in [
+        Msg::OpenMap,
+        Msg::AssignCameraToArea {
             camera: b.clone(),
-            pos: MapPoint { x: 640.0, y: 180.0 },
             area_id: Some("area:front".into()),
         },
-    );
-    assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
-    assert_eq!(st.area_of(&b).map(|ar| ar.id.as_str()), Some("area:front"));
-    assert_eq!(
-        st.settings.map_cameras.get(b.as_str()),
-        Some(&MapPoint { x: 640.0, y: 180.0 })
-    );
-
-    // Move Front area -> shifts member camera b by the same delta.
-    let before_front = st
-        .map_layout()
-        .areas
-        .into_iter()
-        .find(|ar| ar.id == "area:front")
-        .unwrap()
-        .rect;
-    let moved_rect = MapRect {
-        x: before_front.x + 20.0,
-        y: before_front.y + 10.0,
-        w: before_front.w,
-        h: before_front.h,
-    };
-    let fx = update(
-        &mut st,
-        Msg::MoveArea {
-            id: "area:front".into(),
-            rect: moved_rect,
+        Msg::AssignCameraToArea {
+            camera: a.clone(),
+            area_id: None,
         },
-    );
-    assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
-    assert_eq!(st.areas()[1].map_rect, Some(moved_rect));
-    let shifted = st.settings.map_cameras[b.as_str()];
-    assert!(
-        moved_rect.contains(shifted),
-        "shifted camera stays inside area"
-    );
+        Msg::CreateArea {
+            name: "Shed".into(),
+        },
+        Msg::AcceptAreaSuggestion {
+            name: "Drive".into(),
+            cameras: vec![a.clone()],
+        },
+        Msg::DeleteArea {
+            id: "area:front".into(),
+        },
+        Msg::RemoveCamera(c.clone()),
+        Msg::CloseMap,
+    ] {
+        let label = format!("{msg:?}");
+        update(&mut st, msg);
+        assert_eq!(st.settings.map_cameras, saved, "after {label}");
+    }
+    let garden = st.areas().iter().find(|ar| ar.id == "area:garden");
+    assert_eq!(garden.and_then(|ar| ar.map_rect), garden_rect);
 
-    // Resize Front area -> clamps camera inside resized rect.
-    let smaller = MapRect {
-        x: moved_rect.x,
-        y: moved_rect.y,
-        w: 180.0,
-        h: 130.0,
-    };
+    // The loaded values reach the next save unchanged.
+    let cfg = st.to_config();
+    assert_eq!(cfg.map_cameras, saved);
+    let garden = cfg.areas.iter().find(|ar| ar.id == "area:garden");
+    assert_eq!(garden.and_then(|ar| ar.map_rect), garden_rect);
+}
+
+#[test]
+fn a_fresh_state_saves_no_sketch_fields() {
+    let id = DeviceId::lan("a");
+    let mut st = state_with(&id);
     update(
         &mut st,
-        Msg::ResizeArea {
-            id: "area:front".into(),
-            rect: smaller,
+        Msg::CreateArea {
+            name: "Garden".into(),
         },
     );
-    assert_eq!(st.areas()[1].map_rect, Some(smaller));
-    assert!(smaller.contains(st.settings.map_cameras[b.as_str()]));
-
-    // Round-trip through Config preserves map_rect and map_cameras.
-    let saved = st.to_config();
-    let reloaded = AppState::new(&dir, &saved, Layout::default());
-    assert_eq!(reloaded.areas()[1].map_rect, Some(smaller));
-    assert_eq!(
-        reloaded.settings.map_cameras.get(b.as_str()),
-        st.settings.map_cameras.get(b.as_str())
+    let area_id = Some(st.areas()[0].id.clone());
+    update(
+        &mut st,
+        Msg::AssignCameraToArea {
+            camera: id.clone(),
+            area_id,
+        },
     );
+    let cfg = st.to_config();
+    assert!(cfg.map_cameras.is_empty());
+    assert!(cfg.areas.iter().all(|ar| ar.map_rect.is_none()));
+    assert_eq!(cfg.version, 2);
+}
 
-    // OpenCameraFromMap closes map, places unplaced camera, starts tile, and focuses it.
+#[test]
+fn opening_a_camera_from_the_map_closes_it_and_focuses_the_camera() {
+    let (mut st, [_, b, _]) = sketch_state();
     update(&mut st, Msg::OpenMap);
     assert!(st.map_open);
     let fx = update(&mut st, Msg::OpenCameraFromMap(b.clone()));
@@ -112,33 +135,6 @@ fn map2d_drag_move_resize_persistence_and_open_camera_work() {
             .any(|e| matches!(e, Effect::StartTile(d) if d == &b))
     );
     assert!(fx.iter().any(|e| matches!(e, Effect::SaveLayout)));
-
-    // ResetMapLayout clears custom positions.
-    let fx = update(&mut st, Msg::ResetMapLayout);
-    assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
-    assert!(!st.has_custom_map_positions());
-
-    // A drop far outside the target area keeps the membership and stays outside,
-    // clamped only to the map canvas (an outdoor camera, ADR wall placement).
-    let front_rect = st
-        .map_layout()
-        .areas
-        .into_iter()
-        .find(|ar| ar.id == "area:front")
-        .unwrap()
-        .rect;
-    update(
-        &mut st,
-        Msg::MoveCameraOnMap {
-            camera: b.clone(),
-            pos: MapPoint { x: -50.0, y: 10.0 },
-            area_id: Some("area:front".into()),
-        },
-    );
-    let outdoor = st.settings.map_cameras[b.as_str()];
-    assert_eq!(st.area_of(&b).map(|ar| ar.id.as_str()), Some("area:front"));
-    assert_eq!(outdoor, MapPoint { x: 16.0, y: 16.0 });
-    assert!(!front_rect.contains(outdoor));
 }
 
 /// Starts a clip export on an open playback of `id`; returns its sequence number.
@@ -209,145 +205,4 @@ fn opening_the_map_forgets_a_day_events_fetch_parked_by_eco() {
             "no panel is left to fill (toggle: {toggle})"
         );
     }
-}
-
-#[test]
-fn an_outdoor_camera_keeps_its_side_of_the_wall_when_the_area_moves_or_resizes() {
-    use camdeck_config::map_placement::{WallPlacement, classify};
-    let a = DeviceId::lan("cam-a");
-    let house = MapRect {
-        x: 300.0,
-        y: 200.0,
-        w: 300.0,
-        h: 200.0,
-    };
-    let dir = DataDir::resolve(
-        Some("E:\\test-camdeck".into()),
-        Path::new("E:\\test-camdeck"),
-    );
-    let cfg = Config {
-        camera: vec![area_cam(&a, "Gate")],
-        areas: vec![Area {
-            id: "area:house".into(),
-            name: "House".into(),
-            cameras: vec![a.clone()],
-            map_rect: Some(house),
-        }],
-        ..Config::default()
-    };
-    let mut st = AppState::new(&dir, &cfg, Layout::default());
-
-    // Dropped just outside the left wall: snaps onto it.
-    update(
-        &mut st,
-        Msg::MoveCameraOnMap {
-            camera: a.clone(),
-            pos: MapPoint { x: 292.0, y: 300.0 },
-            area_id: Some("area:house".into()),
-        },
-    );
-    assert_eq!(
-        st.settings.map_cameras[a.as_str()],
-        MapPoint { x: 300.0, y: 300.0 }
-    );
-
-    // Dropped well outside: stays outdoors, membership kept.
-    update(
-        &mut st,
-        Msg::MoveCameraOnMap {
-            camera: a.clone(),
-            pos: MapPoint { x: 240.0, y: 300.0 },
-            area_id: Some("area:house".into()),
-        },
-    );
-    assert_eq!(
-        st.settings.map_cameras[a.as_str()],
-        MapPoint { x: 240.0, y: 300.0 }
-    );
-
-    // Moving the area carries the outdoor camera along, still outside.
-    let moved = MapRect { x: 350.0, ..house };
-    update(
-        &mut st,
-        Msg::MoveArea {
-            id: "area:house".into(),
-            rect: moved,
-        },
-    );
-    let carried = st.settings.map_cameras[a.as_str()];
-    assert_eq!(carried, MapPoint { x: 290.0, y: 300.0 });
-    assert_eq!(classify(moved, carried), WallPlacement::Outside);
-
-    // Shrinking the area does not pull the outdoor camera inside.
-    let smaller = MapRect {
-        w: 200.0,
-        h: 150.0,
-        ..moved
-    };
-    update(
-        &mut st,
-        Msg::ResizeArea {
-            id: "area:house".into(),
-            rect: smaller,
-        },
-    );
-    assert_eq!(st.settings.map_cameras[a.as_str()], carried);
-    assert_eq!(st.area_of(&a).map(|ar| ar.id.as_str()), Some("area:house"));
-}
-
-#[test]
-fn an_arrow_step_never_parks_a_camera_on_the_area_title() {
-    let a = DeviceId::lan("cam-a");
-    let house = MapRect {
-        x: 300.0,
-        y: 200.0,
-        w: 300.0,
-        h: 200.0,
-    };
-    let dir = DataDir::resolve(
-        Some("E:\\test-camdeck".into()),
-        Path::new("E:\\test-camdeck"),
-    );
-    // Saved by an older version just below the title header.
-    let top_inner = MapPoint { x: 450.0, y: 240.0 };
-    let mut cfg = Config {
-        camera: vec![area_cam(&a, "Hall")],
-        areas: vec![Area {
-            id: "area:house".into(),
-            name: "House".into(),
-            cameras: vec![a.clone()],
-            map_rect: Some(house),
-        }],
-        ..Config::default()
-    };
-    cfg.map_cameras.insert(a.as_str().to_owned(), top_inner);
-    let mut st = AppState::new(&dir, &cfg, Layout::default());
-    let nudge = |st: &mut AppState, x: f32, y: f32| {
-        update(
-            st,
-            Msg::NudgeCameraOnMap {
-                camera: a.clone(),
-                pos: MapPoint { x, y },
-                area_id: Some("area:house".into()),
-            },
-        );
-        st.settings.map_cameras[a.as_str()]
-    };
-
-    // Up from the interior: past the title, onto the top wall.
-    assert_eq!(
-        nudge(&mut st, 450.0, 215.0),
-        MapPoint { x: 450.0, y: 200.0 }
-    );
-    // Up again: crosses the wall, now outside.
-    assert_eq!(
-        nudge(&mut st, 450.0, 175.0),
-        MapPoint { x: 450.0, y: 175.0 }
-    );
-    // Back down onto the wall stays there; one more step goes below the title.
-    assert_eq!(
-        nudge(&mut st, 450.0, 200.0),
-        MapPoint { x: 450.0, y: 200.0 }
-    );
-    assert_eq!(nudge(&mut st, 450.0, 225.0), top_inner);
 }

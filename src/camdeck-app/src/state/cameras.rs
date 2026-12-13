@@ -290,15 +290,6 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     area.cameras.retain(|d| d != &id);
                 }
             }
-            if let Some(saved_pos) = state.settings.map_cameras.remove(id.as_str())
-                && let Some(ref rep) = area_replacement
-            {
-                state
-                    .settings
-                    .map_cameras
-                    .entry(rep.as_str().to_owned())
-                    .or_insert(saved_pos);
-            }
             for slot in state.layout.pages.iter_mut().flatten() {
                 if slot.as_ref() == Some(&id) {
                     *slot = None;

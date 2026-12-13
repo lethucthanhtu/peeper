@@ -1,5 +1,5 @@
-//! The one Map screen (ADR-0070): the area sketch before a build, the built map with the areas
-//! as zones after it, and the helpers they share.
+//! The one Map screen (ADR-0070, ADR-0078 S1): the site map with the areas as zones, and the
+//! helpers it uses.
 
 pub(crate) mod a11y;
 mod escape;

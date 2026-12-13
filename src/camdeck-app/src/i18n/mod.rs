@@ -1285,29 +1285,8 @@ define_keys! {
     MapAreaCountMany,
     MapBackToGrid,
     MapManageAreas,
-    MapAutoArrange,
-    MapAutoArrangeTip,
     MapNewArea,
-    MapUnassignedBand,
-    MapEmptyCameras,
-    MapEmptyAreasTitle,
-    MapEmptyAreasDesc,
-    MapEmptyAreasSuggestHint,
-    MapEmptyCreateArea,
     MapAreaA11y,
-    MapAreaDesc,
-    MapResizeA11y,
-    MapResizeDesc,
-    MapCameraInAreaA11y,
-    MapCameraUnassignedA11y,
-    MapCameraDesc,
-    MapDropInArea,
-    MapDropUnassigned,
-    MapStatusMovedCamIn,
-    MapStatusMovedCamOut,
-    MapStatusMovedArea,
-    MapStatusResizedArea,
-    MapStatusRenamedArea,
     SyncAccount,
     SyncAccountHint,
     SyncLocalMode,
@@ -1438,8 +1417,6 @@ define_keys! {
     AreaDiscardAsk,
     AreaDiscard,
     AreaKeepEditing,
-    MapHelpLine,
-    MapHelpKeys,
 
     // --- lane 3 ---
     SettingsDirOnSystemDrive,
@@ -1790,57 +1767,6 @@ pub fn map_area_a11y(name: &str, count: usize) -> String {
         "{count}",
         &areas_camera_count(count),
     )
-}
-
-pub fn map_resize_a11y(name: &str) -> String {
-    fmt1(current(), Key::MapResizeA11y, "{name}", name)
-}
-
-pub fn map_camera_a11y(camera: &str, state: &str, area: Option<&str>) -> String {
-    match area {
-        Some(a) => tr(current(), Key::MapCameraInAreaA11y)
-            .replace("{camera}", camera)
-            .replace("{state}", state)
-            .replace("{area}", a),
-        None => fmt2(
-            current(),
-            Key::MapCameraUnassignedA11y,
-            "{camera}",
-            camera,
-            "{state}",
-            state,
-        ),
-    }
-}
-
-pub fn map_drop_in_area(area: &str) -> String {
-    fmt1(current(), Key::MapDropInArea, "{area}", area)
-}
-
-pub fn map_status_moved_cam(camera: &str, area: Option<&str>) -> String {
-    match area {
-        Some(a) => fmt2(
-            current(),
-            Key::MapStatusMovedCamIn,
-            "{camera}",
-            camera,
-            "{area}",
-            a,
-        ),
-        None => fmt1(current(), Key::MapStatusMovedCamOut, "{camera}", camera),
-    }
-}
-
-pub fn map_status_moved_area(area: &str) -> String {
-    fmt1(current(), Key::MapStatusMovedArea, "{area}", area)
-}
-
-pub fn map_status_resized_area(area: &str) -> String {
-    fmt1(current(), Key::MapStatusResizedArea, "{area}", area)
-}
-
-pub fn map_status_renamed_area(area: &str) -> String {
-    fmt1(current(), Key::MapStatusRenamedArea, "{area}", area)
 }
 
 /// The text shown over a tile. Empty while the video plays.

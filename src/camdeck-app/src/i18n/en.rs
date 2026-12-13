@@ -1373,33 +1373,8 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapAreaCountMany => "{n} areas",
         Key::MapBackToGrid => "Back to grid",
         Key::MapManageAreas => "Manage areas",
-        Key::MapAutoArrange => "Auto-arrange",
-        Key::MapAutoArrangeTip => "Reset saved positions to the automatic layout",
         Key::MapNewArea => "New area",
-        Key::MapUnassignedBand => "Unassigned",
-        Key::MapEmptyCameras => "Add cameras to place them on the area sketch.",
-        Key::MapEmptyAreasTitle => "No areas yet",
-        Key::MapEmptyAreasDesc => {
-            "Areas group cameras by place — like Garden or Front door — so you can arrange them on this area sketch and open any camera in one click."
-        }
-        Key::MapEmptyAreasSuggestHint => {
-            "Create an area below or accept a suggested area above. Nothing is applied until you choose."
-        }
-        Key::MapEmptyCreateArea => "Create area",
         Key::MapAreaA11y => "Area: {name}, {count}",
-        Key::MapAreaDesc => "Enter or F2 renames, arrow keys move, Shift plus arrows resize.",
-        Key::MapResizeA11y => "Resize area: {name}",
-        Key::MapResizeDesc => "Arrow keys or drag to resize; Enter or Space expands.",
-        Key::MapCameraInAreaA11y => "{camera}, {state}, in {area}",
-        Key::MapCameraUnassignedA11y => "{camera}, {state}, unassigned",
-        Key::MapCameraDesc => "Press Enter to open, arrow keys to move.",
-        Key::MapDropInArea => "Drop in {area}",
-        Key::MapDropUnassigned => "Drop outside areas (unassigned)",
-        Key::MapStatusMovedCamIn => "Moved {camera} to {area}",
-        Key::MapStatusMovedCamOut => "Moved {camera} to unassigned",
-        Key::MapStatusMovedArea => "Moved area {area}",
-        Key::MapStatusResizedArea => "Resized area {area}",
-        Key::MapStatusRenamedArea => "Renamed area to {area}",
         Key::SyncAccount => "Peeper account",
         Key::SyncAccountHint => {
             "Optional. Sign in with Google to connect this PC to your Peeper account."
@@ -1606,12 +1581,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::AreaDiscardAsk => "Discard changes? Your edits to the detection area are not saved.",
         Key::AreaDiscard => "Discard",
         Key::AreaKeepEditing => "Keep editing",
-        Key::MapHelpLine => {
-            "A sketch of where your cameras are. Click a camera to open it, drag to place it."
-        }
-        Key::MapHelpKeys => {
-            "With a camera or area selected: arrow keys move it, Shift+arrows resize an area, F2 renames an area."
-        }
 
         // --- lane 3 ---
         Key::SettingsDirOnSystemDrive => {

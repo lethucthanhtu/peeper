@@ -1,5 +1,4 @@
-//! The map header: title, summary and the New area / Auto arrange (sketch only) / Manage areas /
-//! Back buttons.
+//! The map header: title, summary and the New area / Manage areas / Back buttons.
 
 use eframe::egui::{self, Align, Layout, RichText};
 
@@ -13,7 +12,6 @@ pub(super) fn show_header(
     ui: &mut egui::Ui,
     state: &AppState,
     camera_count: usize,
-    sketch: bool,
     mem: &mut Map2dState,
     msgs: &mut Vec<Msg>,
 ) {
@@ -43,28 +41,12 @@ pub(super) fn show_header(
                     if mem.creating_area.is_some() {
                         mem.creating_area = None;
                     } else {
-                        mem.renaming = None;
                         mem.creating_area = Some(NewAreaDraft {
                             draft: String::new(),
                             error: None,
                             focus_input: true,
                             field: None,
                         });
-                    }
-                }
-
-                // Auto arrange moves the sketch's boxes, so it only shows with the sketch.
-                if sketch {
-                    let has_custom = state.has_custom_map_positions();
-                    let arrange_btn = theme::add_button(
-                        ui,
-                        ButtonKind::Ghost,
-                        i18n::t(Key::MapAutoArrange),
-                        has_custom,
-                    )
-                    .on_hover_text(i18n::t(Key::MapAutoArrangeTip));
-                    if arrange_btn.clicked() {
-                        msgs.push(Msg::ResetMapLayout);
                     }
                 }
 

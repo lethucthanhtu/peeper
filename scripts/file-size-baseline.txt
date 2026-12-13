@@ -14,9 +14,9 @@
 1004 src/camdeck-app/src/composition/runtime.rs
 1184 src/camdeck-app/src/composition/tiles.rs
 1431 src/camdeck-app/src/detect/worker.rs
-1857 src/camdeck-app/src/i18n/en.rs
-4209 src/camdeck-app/src/i18n/mod.rs
-1839 src/camdeck-app/src/i18n/vi.rs
+1826 src/camdeck-app/src/i18n/en.rs
+4135 src/camdeck-app/src/i18n/mod.rs
+1806 src/camdeck-app/src/i18n/vi.rs
 1942 src/camdeck-app/src/mcp.rs
 862 src/camdeck-app/src/mcp_http.rs
 2049 src/camdeck-app/src/preset_schedule.rs
@@ -44,7 +44,7 @@
 2818 src/camdeck-app/src/ui/theme.rs
 3077 src/camdeck-app/src/ui/tile.rs
 1312 src/camdeck-app/src/ui/toast.rs
-8564 src/camdeck-app/tests/ui_accesskit.rs
+7840 src/camdeck-app/tests/ui_accesskit.rs
 1896 src/camdeck-bridge-ezviz/src/api/fake.rs
 1774 src/camdeck-bridge-ezviz/src/api/http.rs
 955 src/camdeck-bridge-ezviz/src/api/mod.rs

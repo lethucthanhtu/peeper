@@ -11,7 +11,6 @@ pub mod facing;
 pub mod iso;
 pub mod pan_range;
 pub mod scale;
-pub mod wall;
 
 /// Why an area is suggested: its cameras sit close together on the built map.
 pub fn nearby_reason() -> &'static str {
