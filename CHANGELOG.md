@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Wording: the bell list and the on/off switch are now **Alerts** (VI "Cảnh báo"), a camera alarm is **Alarm** ("Báo động"), and **Notifications** ("Thông báo") means Windows notifications only, including the tray switch, in the desktop and mobile apps.
 - Map: in the camera editor, the **Known distance to** picker now says "Choose a camera" until you pick one, and after you enter a distance a short "Saved: 12 m" line confirms it.
+- The Peeper sign-in form now says, before you sign in, that new accounts start in Easy mode, where the server keeps your recovery code, and that you can switch to Strict later in Settings. `PRIVACY.md` now describes account sync and both modes.
 
 ## [0.5.50] - 2026-12-13
 

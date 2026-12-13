@@ -32,6 +32,14 @@ words!(
     "Chỉ cần đăng nhập trên máy mới. Máy chủ giữ mã khôi phục của bạn, nên máy chủ có thể đọc dữ liệu đồng bộ."
 );
 words!(
+    /// The line on the sign-in form, read before the account is made: a new account starts in
+    /// Easy, and what that costs. Wording approved by the owner (2026-12-13); do not reword.
+    mode_easy_consent,
+    mode_easy_consent_in,
+    "New accounts start in Easy mode. The server keeps your recovery code, so it could read your synced data. You can switch to Strict later in Settings.",
+    "Tài khoản mới bắt đầu ở chế độ Dễ dùng. Máy chủ giữ mã khôi phục của bạn, nên có thể đọc dữ liệu đồng bộ. Bạn có thể chuyển sang Chặt chẽ sau này trong Cài đặt."
+);
+words!(
     /// One line under Strict: what it does and what it costs.
     mode_strict_hint,
     mode_strict_hint_in,
@@ -129,8 +137,12 @@ mod tests {
     /// Every string in both languages: non-empty, and the two differ.
     #[test]
     fn every_string_has_english_and_vietnamese() {
-        let pairs: [(&str, &str); 14] = [
+        let pairs: [(&str, &str); 15] = [
             (mode_title_in(Lang::En), mode_title_in(Lang::Vi)),
+            (
+                mode_easy_consent_in(Lang::En),
+                mode_easy_consent_in(Lang::Vi),
+            ),
             (mode_easy_in(Lang::En), mode_easy_in(Lang::Vi)),
             (mode_strict_in(Lang::En), mode_strict_in(Lang::Vi)),
             (mode_easy_hint_in(Lang::En), mode_easy_hint_in(Lang::Vi)),
@@ -158,6 +170,32 @@ mod tests {
         assert!(mode_ask_easy_in(Lang::Vi).contains("đăng xuất các máy khác"));
     }
 
+    /// The sign-in line names the default mode, its cost and the way out, in both languages.
+    #[test]
+    fn the_consent_line_names_easy_its_cost_and_strict() {
+        let en = mode_easy_consent_in(Lang::En);
+        for part in [
+            "Easy",
+            "keeps your recovery code",
+            "could read",
+            "Strict",
+            "Settings",
+        ] {
+            assert!(en.contains(part), "{en:?} lacks {part:?}");
+        }
+        let vi = mode_easy_consent_in(Lang::Vi);
+        for part in [
+            "Dễ dùng",
+            "giữ mã khôi phục",
+            "có thể đọc",
+            "Chặt chẽ",
+            "Cài đặt",
+        ] {
+            assert!(vi.contains(part), "{vi:?} lacks {part:?}");
+        }
+        assert!(!vi.contains('\u{200d}') && !en.contains('\u{200d}'));
+    }
+
     #[test]
     fn the_new_device_row_names_the_device_in_both_languages() {
         assert_eq!(
@@ -176,6 +214,7 @@ mod tests {
         let all = [
             mode_title_in(Lang::Vi),
             mode_easy_hint_in(Lang::Vi),
+            mode_easy_consent_in(Lang::Vi),
             mode_strict_hint_in(Lang::Vi),
             mode_ask_easy_in(Lang::Vi),
             mode_ask_strict_in(Lang::Vi),

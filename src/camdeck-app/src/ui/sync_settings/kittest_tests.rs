@@ -435,3 +435,26 @@ fn a_folder_picked_after_signing_out_never_gets_the_next_recovery_code() {
     );
     assert_eq!(h.state().form.save.result, SaveResult::Idle);
 }
+
+/// G-onboard-01: before the user signs in, the form says a new account starts in Easy and what that
+/// costs, above the button that makes the account, as text a screen reader reads.
+#[test]
+fn the_sign_in_form_says_new_accounts_start_easy_before_the_button() {
+    let h = open(|_| {});
+    let line = h.get_by_label(crate::i18n::sync_mode::mode_easy_consent());
+    let button = h.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
+    assert!(
+        line.rect().top() < button.rect().top(),
+        "the line is read before the button"
+    );
+    assert!(h.state().sent.is_empty(), "showing it sends nothing");
+}
+
+#[test]
+fn a_signed_in_account_does_not_repeat_the_sign_in_consent_line() {
+    let h = open(|s| keys_state(s, crate::sync_flow::KeyOutcome::Ready));
+    assert!(
+        h.query_by_label(crate::i18n::sync_mode::mode_easy_consent())
+            .is_none()
+    );
+}

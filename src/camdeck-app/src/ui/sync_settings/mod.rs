@@ -193,6 +193,16 @@ fn sign_in_form(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     }
     hint(ui, i18n::t(Key::SyncAccountHint));
     ui.add_space(space::SM);
+    // Signing in may create the account, so its default (Easy) and cost are read before the button.
+    ui.add(
+        egui::Label::new(
+            RichText::new(i18n::sync_mode::mode_easy_consent())
+                .font(theme::font(text::BODY))
+                .color(theme::palette().text),
+        )
+        .wrap(),
+    );
+    ui.add_space(space::SM);
     if google_button::google_button(ui, !state.sync.busy()).clicked() {
         msgs.push(Msg::SyncSignIn);
     }
