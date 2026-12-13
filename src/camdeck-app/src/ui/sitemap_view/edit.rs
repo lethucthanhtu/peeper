@@ -15,6 +15,7 @@ use super::{ViewState, words};
 use crate::i18n::{self, Key};
 use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
+use crate::ui::copy_button::CopyFeedback;
 use crate::ui::story_card::text::fill;
 use crate::ui::theme::{self, space};
 
@@ -22,6 +23,16 @@ use crate::ui::theme::{self, space};
 const SAME: f32 = 1e-3;
 /// Width of a one-number field, pixels.
 const NUMBER_W: f32 = 80.0;
+
+/// A known distance just stored: "Saved: 12 m" shows for
+/// [`crate::ui::copy_button::FEEDBACK_SECS`] while the same two cameras are open and picked. Kept
+/// in egui's temporary memory, one per open camera, not in the site.
+#[derive(Clone)]
+struct DistSaved {
+    at: CopyFeedback,
+    to: CameraKey,
+    metres: f32,
+}
 
 /// A positive number typed by a person ("4.5" or "4,5"), or `None`.
 pub fn parse_positive(text: &str) -> Option<f32> {
@@ -156,8 +167,13 @@ fn known_distance(
         .dist_to
         .as_ref()
         .and_then(|k| others.iter().find(|o| o.0 == *k))
-        .map(|o| o.1.clone())
-        .unwrap_or_default();
+        .map_or_else(
+            || {
+                let hint = i18n::map::distance::pick_camera();
+                RichText::new(hint).color(theme::palette().text_muted)
+            },
+            |o| RichText::new(&o.1),
+        );
     let combo = ui
         .add_enabled_ui(editable, |ui| {
             egui::ComboBox::from_id_salt("camdeck.sitemap.dist_to")
@@ -181,16 +197,39 @@ fn known_distance(
         )
         .labelled_by(field.id);
     let typed = resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let saved_id = ui.make_persistent_id(("camdeck.sitemap.dist_saved", this));
+    let now = ui.input(|i| i.time);
     if typed && let Some(metres) = parse_positive(&mem.dist) {
         send(
             msgs,
             SitemapMsg::SetKnownDistance {
                 a: this.clone(),
-                b: other,
+                b: other.clone(),
                 metres,
             },
         );
         mem.dist.clear();
+        let mut at = CopyFeedback::default();
+        at.click(now);
+        let saved = DistSaved {
+            at,
+            to: other.clone(),
+            metres,
+        };
+        ui.data_mut(|d| d.insert_temp(saved_id, saved));
+    }
+    let saved = ui.data(|d| d.get_temp::<DistSaved>(saved_id));
+    if let Some(saved) = saved.filter(|s| s.to == other)
+        && let Some(left) = saved.at.remaining(now)
+    {
+        let line = i18n::map::distance::saved(&words::num(saved.metres));
+        ui.label(
+            RichText::new(line)
+                .size(theme::text::CAPTION)
+                .color(theme::palette().success),
+        );
+        // egui does not repaint an idle window; this hides the line when its time is up.
+        ui.ctx().request_repaint_after(left);
     }
 }
 
