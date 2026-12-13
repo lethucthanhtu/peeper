@@ -31,7 +31,7 @@ fn every_camera_is_in_the_site_even_without_a_picture() {
     for n in 0..4 {
         assert!(site.cameras.contains_key(&home(n)), "camera {n} is missing");
     }
-    // The cameras that were not measured sit apart on the unlinked row, drawn Rough.
+    // The cameras that were not measured sit apart on the unlinked row, drawn Low.
     for n in [0, 1, 3] {
         assert_eq!(site.cameras[&home(n)].xy.source, Source::Default);
     }

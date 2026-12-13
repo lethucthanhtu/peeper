@@ -275,7 +275,7 @@ fn owner_fact_overrides_auto_fact() {
 }
 
 #[test]
-fn a_given_answer_can_be_cleared() {
+fn a_given_answer_can_be_changed() {
     let mut state = spatial_map();
     update(
         &mut state,
@@ -289,16 +289,16 @@ fn a_given_answer_can_be_cleared() {
         .get_by_label_contains("Yard, 3 m above ground")
         .click();
     rig.harness.run();
+    let row = label_of(&rig, "Inside or outside: Outside");
+    assert_eq!(row, "Inside or outside: Outside · Good · By you");
     rig.harness
-        .get_by_role_and_label(Role::Group, "Yard: you said outside.");
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Clear answer")
+        .get_by_role_and_label(Role::Button, "Change Yard to inside")
         .click();
     rig.harness.run();
-    let cleared = sent(&rig)
+    let changed = sent(&rig)
         .into_iter()
-        .any(|m| m.contains("SetMountFact") && m.contains("Unknown"));
-    assert!(cleared, "{:?}", sent(&rig));
+        .any(|m| m.contains("SetMountFact") && m.contains("Indoor"));
+    assert!(changed, "{:?}", sent(&rig));
 }
 
 #[test]

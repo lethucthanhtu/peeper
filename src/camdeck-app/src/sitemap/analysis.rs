@@ -78,7 +78,7 @@ pub struct CameraAnalysis {
 
 impl CameraAnalysis {
     /// A camera nothing could be measured for: every value is a wide default, so the map shows
-    /// it as Rough until the owner confirms or a better measurement arrives.
+    /// it as Low until the owner confirms or a better measurement arrives.
     pub fn unmeasured(cam: CameraKey) -> Self {
         Self {
             cam,

@@ -9,6 +9,7 @@ use camdeck_geo::grid::PackedGrid;
 use camdeck_sitemap::model::SiteFile;
 use camdeck_sitemap::pose::CameraPose;
 
+use super::badge;
 use crate::sitemap::reach_m;
 use crate::sitemap::zones::position;
 use crate::story::site::Site;
@@ -119,8 +120,9 @@ pub struct Cone {
     pub known: bool,
 }
 
-/// The box (metres) that holds the grid, every camera and the far edge of each cone drawn by
-/// `cone_of`, with a margin.
+/// The box (metres) that holds the grid, every camera on the map and the far edge of each cone
+/// drawn by `cone_of`, with a margin. A camera in the tray ([`badge::linked`] is false) is not
+/// drawn, so its made-up place does not stretch the map.
 pub fn bounds(
     site: &SiteFile,
     cone_of: impl Fn(&camdeck_sitemap::ViewKey, &CameraPose) -> Option<Cone>,
@@ -141,7 +143,11 @@ pub fn bounds(
             g.origin[1] + g.h as i32,
         ));
     }
-    for (view, pose) in &site.cameras {
+    let on_map = site
+        .cameras
+        .iter()
+        .filter(|(view, pose)| badge::linked(site, &view.camera, pose));
+    for (view, pose) in on_map {
         take(pose.xy.value);
         if let Some(c) = cone_of(view, pose) {
             arc(pose, c, reach_m(pose), CONE_STEPS)

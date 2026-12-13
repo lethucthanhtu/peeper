@@ -87,7 +87,7 @@ fn tilt_from_synthetic_lines_within_1deg() {
     assert_eq!(tilt.source, Source::Auto(Method::VanishingPoint));
     assert_eq!(roll.source, Source::Auto(Method::VanishingPoint));
     assert!(tilt.cov.is_finite() && tilt.cov > 0.0);
-    assert_ne!(tilt.label(), ConfidenceLabel::Rough);
+    assert_ne!(tilt.label(), ConfidenceLabel::Low);
 }
 
 #[test]
@@ -183,7 +183,7 @@ fn height_from_20_people_within_10pct() {
     let h = height_from_people(&guess, &seen).expect("height found");
     assert!((h.value - 3.1).abs() / 3.1 < 0.10, "{}", h.value);
     assert_eq!(h.source, Source::Auto(Method::PersonHeight));
-    assert_ne!(h.label(), ConfidenceLabel::Rough);
+    assert_ne!(h.label(), ConfidenceLabel::Low);
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn height_from_1_person_is_rough() {
     )];
     let h = height_from_people(&truth, &one).expect("height found");
     assert!((h.value - 3.1).abs() / 3.1 < 0.10, "{}", h.value);
-    assert_eq!(h.label(), ConfidenceLabel::Rough);
+    assert_eq!(h.label(), ConfidenceLabel::Low);
     assert!(h.relative_sigma() > 0.3);
 
     // More people tighten it.

@@ -8,9 +8,9 @@ use camdeck_sitemap::model::{Placement, SiteFile};
 use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{View, ViewKey};
 
+use super::place::{self, From};
 use super::project::Iso;
 use super::scene::{Out, Sight};
-use super::solid::LOW_CONFIDENCE;
 use crate::i18n::map::iso::{self as say, Word};
 use crate::sitemap::reach_m;
 use crate::ui::sitemap_view::canvas::{CONE_ALPHA, Cone, arc, camera_colour};
@@ -128,26 +128,25 @@ pub fn paint(out: &mut Out, iso: &Iso, site: &SiteFile, sight: &Sight, pose: &Ca
     }
 }
 
-/// "Gate, 3 m above ground, tilted 30° down, outside (set by you)": the source is of the place
-/// only, since the owner answers inside or outside and never the height or the tilt.
+/// "Gate, 3 m above ground, tilted 30° down, outside (set by you)": the place and its source are
+/// the flat map's guess ([`place::guess`]), so both views say the same; the source is of the
+/// place only, since the owner answers inside or outside and never the height or the tilt.
 fn label(site: &SiteFile, view: &ViewKey, pose: &CameraPose, name: &str) -> String {
-    let place = say::t(match site.placement(&view.camera) {
+    let guess = place::guess(site, &view.camera);
+    let place = say::t(match guess.side {
         Placement::Inside => Word::Inside,
         Placement::Outside => Word::Outside,
         Placement::Unknown => Word::PlaceUnknown,
     });
-    // A weak estimate says nothing about the source: the question card asks about it instead.
-    let source = match site.spatial.as_ref() {
-        Some(s) if s.mount_facts.contains_key(&view.camera) => Some(Word::Owner),
-        Some(s) => match s.mounts.get(&view.camera) {
-            Some(m) if m.confidence >= LOW_CONFIDENCE => Some(Word::Estimated),
-            Some(_) => None,
-            None => Some(Word::Detected),
-        },
-        None => Some(Word::Detected),
-    }
-    .map(|word| format!(" ({})", say::t(word)))
-    .unwrap_or_default();
+    let source = guess
+        .from
+        .map(|from| match from {
+            From::Owner => Word::Owner,
+            From::Mount => Word::Estimated,
+            From::Position => Word::Detected,
+        })
+        .map(|word| format!(" ({})", say::t(word)))
+        .unwrap_or_default();
     let height = words::num(pose.height_m.value);
     let tilt = words::num(pose.tilt_deg.value);
     format!(

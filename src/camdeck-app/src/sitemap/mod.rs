@@ -193,7 +193,7 @@ pub enum SitemapEffect {
     Build3d(crate::build3d::Build3dEffect),
 }
 
-/// A default value that is not measured: wide enough to read as Rough.
+/// A default value that is not measured: wide enough to read as Low.
 pub(crate) fn default_estimate(value: f32, sigma: f32) -> Estimate<f32> {
     Estimate {
         value,

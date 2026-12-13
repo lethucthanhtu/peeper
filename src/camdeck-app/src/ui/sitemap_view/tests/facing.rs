@@ -9,7 +9,7 @@ use camdeck_geo::{Method, Source};
 use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{View, ViewKey};
 
-use super::{dev, effects, empty_site, key, rig, solved, state_with};
+use super::{dev, effects, empty_site, key, link, rig, solved, state_with};
 use crate::sitemap::SitemapMsg;
 use crate::state::AppState;
 
@@ -17,6 +17,7 @@ use crate::state::AppState;
 fn built(deg: f32, source: Source) -> AppState {
     let mut state = state_with(2);
     let mut site = solved(&mut state, 2);
+    link(&mut site);
     for (view, pose) in &mut site.cameras {
         if view.camera == key(0) {
             pose.yaw_deg.value = deg;

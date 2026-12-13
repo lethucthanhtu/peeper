@@ -2,8 +2,7 @@
 //! percentage, and the screen-reader labels.
 
 use camdeck_geo::{ConfidenceLabel, Estimate, Source};
-use camdeck_sitemap::CameraKey;
-use camdeck_sitemap::model::{BlindSpotEntry, SiteFile};
+use camdeck_sitemap::model::BlindSpotEntry;
 
 use crate::i18n::{self, Key};
 use crate::ui::story_card::text::fill;
@@ -16,7 +15,7 @@ pub const DEGREES: &str = "°";
 /// The word for a confidence label.
 pub fn word(label: ConfidenceLabel) -> &'static str {
     i18n::t(match label {
-        ConfidenceLabel::Rough => Key::SmRough,
+        ConfidenceLabel::Low => Key::SmLow,
         ConfidenceLabel::Fair => Key::SmFair,
         ConfidenceLabel::Good => Key::SmGood,
     })
@@ -35,7 +34,7 @@ pub fn num(value: f32) -> String {
     }
 }
 
-/// An estimate as a word and a range ("Rough, ~3 m, ±1.5 m"), or as the owner's own value.
+/// An estimate as a word and a range ("Low, ~3 m, ±1.5 m"), or as the owner's own value.
 pub fn range(est: &Estimate<f32>, unit: &str) -> String {
     let value = num(est.value);
     if est.source == Source::OwnerSet {
@@ -53,7 +52,7 @@ pub fn range(est: &Estimate<f32>, unit: &str) -> String {
     )
 }
 
-/// "Height: Rough, ~3 m, ±1.5 m".
+/// "Height: Low, ~3 m, ±1.5 m".
 pub fn height_line(height: &Estimate<f32>) -> String {
     fill(Key::SmHeightLine, &[("range", &range(height, METRES))])
 }
@@ -63,34 +62,14 @@ pub fn heading_line(yaw: &Estimate<f32>) -> String {
     fill(Key::SmHeadingLine, &[("range", &range(yaw, DEGREES))])
 }
 
-/// "Scale: Rough".
+/// "Scale: Low".
 pub fn scale_line(scale: &Estimate<f32>) -> String {
     fill(Key::SmScaleLine, &[("word", word(scale.label()))])
 }
 
-/// "Confidence: Rough" for the whole map.
+/// "Confidence: Low" for the whole map.
 pub fn confidence_line(scale: &Estimate<f32>) -> String {
     fill(Key::SmConfidence, &[("word", word(scale.label()))])
-}
-
-/// The cameras the build could not link to the others: placed in a row, not measured. The
-/// origin camera is a default by design and the owner's own placement counts as measured.
-pub fn unlinked(site: &SiteFile) -> Vec<&CameraKey> {
-    let mut names: Vec<&CameraKey> = site
-        .cameras
-        .iter()
-        .filter(|(view, pose)| {
-            pose.xy.source == Source::Default && view.camera != site.origin.camera
-        })
-        .map(|(view, _)| &view.camera)
-        .collect();
-    names.dedup();
-    names
-}
-
-/// "Gate, Yard not linked to the others yet, so placed in a row. ..." for the cameras `names`.
-pub fn unlinked_line(names: &[String]) -> String {
-    fill(Key::SmUnlinked, &[("n", &names.join(", "))])
 }
 
 /// The label of a camera on the map; a camera whose pose no longer applies says so.

@@ -1,5 +1,5 @@
 //! The scale bar of the flat map (ADR-0078 "Scale text"): a bar of a round length, marked "~"
-//! when the scale is only Fair, and "Scale unknown" with no bar when it is Rough.
+//! when the scale is only Fair, and "Scale unknown" with no bar when it is Low.
 
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -38,10 +38,10 @@ pub struct Bar {
 
 impl Bar {
     /// The bar for a map drawn at `px_per_m` whose scale is `level`; `None` when the scale is
-    /// Rough, so no length is claimed.
+    /// Low, so no length is claimed.
     pub fn new(px_per_m: f32, level: ConfidenceLabel) -> Option<Self> {
         let (approx, percent) = match level {
-            ConfidenceLabel::Rough => return None,
+            ConfidenceLabel::Low => return None,
             ConfidenceLabel::Fair => (true, 30),
             ConfidenceLabel::Good => (false, 10),
         };
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn a_rough_scale_draws_no_bar() {
-        assert_eq!(Bar::new(20.0, ConfidenceLabel::Rough), None);
+        assert_eq!(Bar::new(20.0, ConfidenceLabel::Low), None);
     }
 
     #[test]

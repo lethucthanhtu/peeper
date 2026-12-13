@@ -1755,7 +1755,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmPlacing => "Placing the cameras and drawing the map...",
         Key::SmFailed => "The map could not be built. Try again in a moment.",
         Key::SmConfidence => "Confidence: {word}",
-        Key::SmRough => "Rough",
+        Key::SmLow => "Low",
         Key::SmFair => "Fair",
         Key::SmGood => "Good",
         Key::SmRange => "{word}, ~{value}{unit}, ±{spread}{unit}",
@@ -1772,26 +1772,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmNoBlindSpots => "No blind spots found.",
         Key::SmBlindNameHint => "Name this spot",
         Key::SmBlindNameA11y => "Name for blind spot {n}",
-        Key::SmQuestionHeight => "One question: is {camera} about {guess} m above the ground?",
-        Key::SmQuestionDistance => "One question: are {a} and {b} about {guess} m apart?",
-        Key::SmQuestionHeading => {
-            "One question: which way does {camera} look? Turn the arrow on the map to match its picture."
-        }
-        Key::SmYes => "Yes",
-        Key::SmItsValue => "It's ___ m",
-        Key::SmValueA11y => "Value in metres",
-        Key::SmSetValue => "Set",
         Key::SmEdit => "Edit {camera}",
         Key::SmEditHint => "Drag a camera to move it, or select it and use the arrow keys.",
         Key::SmHeightField => "Height (m)",
         Key::SmHeadingField => "Heading (degrees)",
-        Key::SmLooksRight => "Looks right",
-        Key::SmHeadingStillAlt => "Latest picture from {camera}",
-        Key::SmHeadingNoStill => "No picture from this camera yet.",
-        Key::SmHeadingArrowA11y => "Heading of {camera}: {deg} degrees, {compass}",
-        Key::SmHeadingArrowHint => {
-            "Drag to turn, or use the Left and Right arrow keys. Shift turns faster."
-        }
         Key::SmCompassN => "north",
         Key::SmCompassNE => "north-east",
         Key::SmCompassE => "east",
@@ -1804,9 +1788,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmDistanceField => "Distance (m)",
         Key::SmReadOnly => {
             "This map was made by a newer Peeper. You can look at it, but changes are not saved."
-        }
-        Key::SmUnlinked => {
-            "{n} not linked to the others yet, so placed in a row. Place it by walking from one camera to the next, or set a distance."
         }
         Key::SmUnreadable => {
             "The saved map could not be read, so it is left as it is and no new map is built."

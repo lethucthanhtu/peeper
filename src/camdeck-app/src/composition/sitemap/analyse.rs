@@ -4,7 +4,7 @@
 //! by [`ImageEvidence`]: near-vertical line segments (poles, door frames, see `lines`) for the
 //! tilt and roll, and whole standing people from the shipped YOLOX model (see `people`) for the
 //! camera height. A camera whose stills give too little keeps the wide default values, which the
-//! map shows as Rough.
+//! map shows as Low.
 //!
 //! Every person in a still is also kept as a sighting, with a colour look when the owner left
 //! appearance on (see `looks`). All cameras take still `n` at the same moment, so a person who

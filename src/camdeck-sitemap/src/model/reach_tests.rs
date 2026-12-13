@@ -46,12 +46,9 @@ fn the_label_follows_the_share_of_placed_frames_and_a_cut_scan() {
     );
     assert_eq!(
         reach(-90.0, 90.0, 0.59, false).label(),
-        ConfidenceLabel::Rough
+        ConfidenceLabel::Low
     );
-    assert_eq!(
-        reach(-90.0, 90.0, 0.0, true).label(),
-        ConfidenceLabel::Rough
-    );
+    assert_eq!(reach(-90.0, 90.0, 0.0, true).label(), ConfidenceLabel::Low);
 }
 
 #[test]

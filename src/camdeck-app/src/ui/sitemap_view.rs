@@ -10,6 +10,8 @@
 //! - `words` has the sentences and the confidence words (never a bare number or a percentage);
 //! - `canvas` maps metres to pixels and paints the ground, the cones and the stories;
 //! - `markers` has the cameras and the blind spots you can focus, click and drag;
+//! - `badge` grades where each camera stands (Good, Fair, Low) and `place_label` names it with
+//!   inside or outside; `tray` lists the cameras that are not on the map yet;
 //! - `panels` has the empty, building and failed states and the side panel;
 //! - `sweep` has the progress of a running PTZ sweep and the pan ranges it found;
 //! - `measure` has "Measure turning range", its question, its progress and its result;
@@ -17,7 +19,7 @@
 //! - `facing` has the heading field and its compass words, and `bearing` the maths of a heading;
 //! - `iso` has the Flat / 3D toggle and the 3D view of the walls, buildings and camera heights.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use eframe::egui;
@@ -32,6 +34,7 @@ use crate::state::{AppState, Msg};
 use crate::story::site::Site;
 use crate::ui::theme::space;
 
+mod badge;
 mod bearing;
 mod build3d;
 mod canvas;
@@ -42,8 +45,10 @@ mod mark;
 mod markers;
 mod measure;
 mod panels;
+mod place_label;
 mod result;
 mod sweep;
+mod tray;
 mod words;
 
 #[cfg(test)]
@@ -81,9 +86,11 @@ pub struct ViewState {
     ptz: Vec<camdeck_core::ids::DeviceId>,
     /// The measure question was just opened and its Cancel should take focus.
     measure_focus: bool,
-    /// The build already started by itself this session; it never starts by itself again, even
-    /// after the owner cancels it.
-    auto_started: bool,
+    /// The live cameras when the build last started by itself. It starts by itself again only
+    /// when a camera goes live that is not in this set, never after a Cancel with the same set.
+    auto_seen: Option<BTreeSet<CameraKey>>,
+    /// The camera marker that should take the keyboard focus on the next frame.
+    focus_camera: Option<ViewKey>,
     /// The zone the owner picked on the map, with its rename draft.
     pub(crate) zone: Option<crate::ui::map::zone_bar::ZoneEdit>,
     /// The Flat / 3D toggle and the cached 3D scene.
@@ -97,8 +104,8 @@ pub fn offer_sweep(mem: &mut ViewState, state: &AppState, tiles: &dyn crate::ui:
 }
 
 /// The top of the Map screen before any map is built: the empty-state notes, or the failure
-/// banner and the result of the last try. Starts the build by itself once a session, as soon as
-/// a camera is live (ADR-0078 §3).
+/// banner and the result of the last try. Starts the build by itself as soon as a camera is live,
+/// and again when a new camera goes live (ADR-0078 §3).
 pub fn prebuild(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState) -> Vec<Msg> {
     let mut msgs = Vec::new();
     auto_start(state, mem, &mut msgs);
@@ -115,34 +122,46 @@ pub fn prebuild(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState) -> Vec
     msgs
 }
 
-/// Sends the one automatic [`SitemapMsg::StartBuild`] of the session: only with no map, an idle
-/// build, a writable file and a live camera. It never sends a sweep or a scan, so it never moves
-/// a PTZ camera.
+/// Sends an automatic [`SitemapMsg::StartBuild`]: only with no map, an idle build, a writable
+/// file and a live camera, and only when a camera is live that was not live at the last automatic
+/// start (so a Cancel with the same cameras stays cancelled). It never sends a sweep or a scan,
+/// so it never moves a PTZ camera.
 fn auto_start(state: &AppState, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
     let sm = &state.sitemap;
-    if mem.auto_started
-        || sm.site.is_some()
+    if sm.site.is_some()
         || sm.read_only
         || sm.sweep.is_active()
         || !matches!(sm.build.state(), BuildState::Idle)
-        || !any_camera_live(state)
     {
         return;
     }
-    mem.auto_started = true;
+    let live = live_cameras(state);
+    let new = match &mem.auto_seen {
+        Some(seen) => !live.is_subset(seen),
+        None => !live.is_empty(),
+    };
+    if !new {
+        return;
+    }
+    mem.auto_seen = Some(live);
     msgs.push(Msg::Sitemap(SitemapMsg::StartBuild));
 }
 
-/// At least one configured camera (any twin of a physical camera) streams live. A tile with no
-/// state yet (the app just started) does not count, so the build waits for the streams instead
+/// The configured cameras (by canonical key, so twins count once) that stream live. A tile with
+/// no state yet (the app just started) does not count, so the build waits for the streams instead
 /// of grabbing from none.
-fn any_camera_live(state: &AppState) -> bool {
-    state.cameras.iter().any(|c| {
-        state
-            .tiles
-            .get(&c.id)
-            .is_some_and(|t| t.state == StateKind::Live)
-    })
+fn live_cameras(state: &AppState) -> BTreeSet<CameraKey> {
+    state
+        .cameras
+        .iter()
+        .filter(|c| {
+            state
+                .tiles
+                .get(&c.id)
+                .is_some_and(|t| t.state == StateKind::Live)
+        })
+        .map(|c| crate::sitemap::key_of(state, &c.id))
+        .collect()
 }
 
 /// The built map: the build in progress, or the map with its zones and its side panel (with no
@@ -180,6 +199,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     let names = names(state);
     let (zones, unplaced) = crate::sitemap::zones::zones(state, site);
     let facings = crate::sitemap::facings(&state.sitemap);
+    let places = iso::places(state, site, &mut mem.iso);
     let cx = markers::Ctx {
         state,
         site,
@@ -187,6 +207,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         zones: &zones,
         unplaced: &unplaced,
         facings: &facings,
+        places: &places,
     };
     let avail = ui.available_rect_before_wrap();
     let side_w = (avail.width() * SIDE_SHARE).min(SIDE_MAX_W);
@@ -194,7 +215,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     ui.scope_builder(egui::UiBuilder::new().max_rect(canvas_rect), |ui| {
         iso::toggle(ui, &mut mem.iso);
         if mem.iso.on {
-            msgs.extend(iso::canvas(ui, &cx, mem));
+            iso::canvas(ui, &cx, mem);
         } else {
             msgs.extend(markers::canvas(ui, &cx, mem, stories));
         }
@@ -203,6 +224,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                tray::show(ui, &cx, mem);
                 panels::side(ui, &cx, mem, stories, &mut msgs);
             });
     });

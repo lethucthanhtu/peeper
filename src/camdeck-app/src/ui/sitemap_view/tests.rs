@@ -15,6 +15,7 @@ use camdeck_config::model::{CameraConfig, Config, Layout};
 use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::BlindSpot;
+use camdeck_geo::{Method, Source};
 use camdeck_sitemap::build::Frames;
 use camdeck_sitemap::model::{BlindSpotEntry, OwnerEdit, SiteFile};
 use camdeck_sitemap::{CameraKey, Class, StoryId, StoryState, ViewKey};
@@ -26,6 +27,7 @@ use crate::state::{AppState, Effect, Msg};
 use crate::story::site::Site;
 use crate::ui::theme;
 
+mod badge;
 mod build3d;
 mod edit;
 mod facing;
@@ -35,8 +37,10 @@ pub(super) mod iso;
 mod map_screen;
 mod measure;
 mod mount;
+mod rearm;
 mod result;
 mod sweep;
+mod tray;
 
 const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];
 
@@ -98,18 +102,44 @@ fn solved(state: &mut AppState, n: usize) -> SiteFile {
             },
         );
     }
-    let Some(SitemapEffect::Solve { analyses, .. }) = last.into_iter().next() else {
+    let Some(SitemapEffect::Solve {
+        analyses, previous, ..
+    }) = last.into_iter().next()
+    else {
         panic!("the solver was not asked");
     };
-    build_site(&analyses, None, None, 1, false).expect("a site")
+    // The map as it was goes in, as in the app, so the owner's edits carry over.
+    build_site(&analyses, None, previous.as_deref(), 1, false).expect("a site")
 }
 
-/// A state showing a solved map of `n` cameras (build ready, every pose known).
+/// A state showing a solved map of `n` cameras (build ready, every pose known), each camera
+/// tied to the others so it is drawn on the map.
 fn state_with_map(n: usize) -> AppState {
+    let mut state = state_with_unlinked_map(n);
+    if let Some(site) = state.sitemap.site.as_mut() {
+        link(site);
+    }
+    state
+}
+
+/// Like [`state_with_map`], as the solver leaves it: no evidence ties a camera other than the
+/// first to the others, so those are in the tray.
+fn state_with_unlinked_map(n: usize) -> AppState {
     let mut state = state_with(n);
     let site = solved(&mut state, n);
     effects(&mut state, SitemapMsg::Solved(Box::new(site)));
     state
+}
+
+/// Ties every camera of `site` with no evidence to the others: an automatic position, sure to
+/// within a metre or so (a Fair badge).
+pub(super) fn link(site: &mut SiteFile) {
+    for pose in site.cameras.values_mut() {
+        if pose.xy.source == Source::Default {
+            pose.xy.source = Source::Auto(Method::Transit);
+            pose.xy.cov = [[0.09, 0.0], [0.0, 0.09]];
+        }
+    }
 }
 
 pub(super) fn blind_spot(name: Option<&str>) -> BlindSpotEntry {
@@ -331,9 +361,9 @@ fn failed_build_shows_a_generic_message_not_the_raw_text() {
 #[test]
 fn draft_shows_ranges_not_bare_numbers() {
     let rig = rig(state_with_map(2), empty_site());
-    rig.harness.get_by_label("Confidence: Rough");
-    rig.harness.get_by_label("Height: Rough, ~3 m, ±1.5 m");
-    rig.harness.get_by_label("Scale: Rough");
+    rig.harness.get_by_label("Confidence: Low");
+    rig.harness.get_by_label("Height: Low, ~3 m, ±1.5 m");
+    rig.harness.get_by_label("Scale: Low");
     assert!(
         rig.harness.query_by_label_contains("%").is_none(),
         "no percentages"
@@ -453,24 +483,6 @@ fn live_stories_show_on_the_map_as_cards() {
             .query_all_by_label_contains("Person left Gate")
             .next()
             .is_some()
-    );
-}
-
-#[test]
-fn a_camera_placed_without_evidence_is_named_as_not_linked() {
-    let rig = rig(state_with_map(2), empty_site());
-    // Camera 0 is the origin; camera 1 ("Yard") has no evidence tying it to it.
-    rig.harness
-        .get_by_label_contains("Yard not linked to the others yet");
-}
-
-#[test]
-fn a_single_camera_is_not_called_unlinked() {
-    let rig = rig(state_with_map(1), empty_site());
-    assert!(
-        rig.harness
-            .query_by_label_contains("not linked to the others")
-            .is_none()
     );
 }
 

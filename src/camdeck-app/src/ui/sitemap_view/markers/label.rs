@@ -3,6 +3,7 @@
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Vec2};
 
+use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, radius};
 
 /// How many lines a name may move up or down to find a free place.
@@ -13,6 +14,8 @@ pub const HALO_PX: f32 = 2.0;
 const HALO_ALPHA: f32 = 0.85;
 /// Space between two halos stacked at one place, pixels (touching boxes count as overlapping).
 const GAP_PX: f32 = 1.0;
+/// Space between the icon and the text of a name, pixels.
+const ICON_GAP_PX: f32 = 3.0;
 
 /// The places the names took this frame, so a later name moves off an earlier one.
 #[derive(Default)]
@@ -38,12 +41,35 @@ impl Labels {
     }
 }
 
-/// Paints `text` in `colour` on its halo, its left middle at `at` or nudged off earlier names.
-pub fn paint(painter: &egui::Painter, labels: &mut Labels, at: Pos2, text: &str, colour: Color32) {
+/// Paints `text` in `colour` on its halo, after `icon` when there is one, its left middle at `at`
+/// or nudged off earlier names.
+pub fn paint(
+    painter: &egui::Painter,
+    labels: &mut Labels,
+    at: Pos2,
+    icon: Option<Icon>,
+    text: &str,
+    colour: Color32,
+) {
     let galley = painter.layout_no_wrap(text.to_owned(), theme::font(theme::text::CAPTION), colour);
-    if let Some(halo) = labels.place(at, galley.size()) {
+    let side = galley.size().y;
+    let lead = if icon.is_some() {
+        side + ICON_GAP_PX
+    } else {
+        0.0
+    };
+    if let Some(halo) = labels.place(at, galley.size() + Vec2::new(lead, 0.0)) {
         paint_halo(painter, halo);
-        painter.galley(halo.min + Vec2::splat(HALO_PX), galley, colour);
+        let start = halo.min + Vec2::splat(HALO_PX);
+        if let Some(icon) = icon {
+            icons::paint(
+                painter,
+                Rect::from_min_size(start, Vec2::splat(side)),
+                icon,
+                colour,
+            );
+        }
+        painter.galley(start + Vec2::new(lead, 0.0), galley, colour);
     }
 }
 

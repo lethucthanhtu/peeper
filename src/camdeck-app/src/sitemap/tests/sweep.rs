@@ -235,7 +235,7 @@ fn reaches_land_in_the_solved_site_with_their_words_and_carry_over() {
     // Home sits at yaw 10, so -30..170 becomes -40..160.
     assert_eq!((good.from_deg, good.to_deg), (-40.0, 160.0));
     let rough = site.reach.get(&key(1)).expect("a reach");
-    assert_eq!(rough.label(), ConfidenceLabel::Rough);
+    assert_eq!(rough.label(), ConfidenceLabel::Low);
 
     // A build without a sweep keeps what the last sweep learned.
     let again = solved_site(&mut st, 2);

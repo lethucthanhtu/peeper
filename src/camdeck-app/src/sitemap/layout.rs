@@ -20,7 +20,7 @@ use super::heading::{fixed_headings, yaw_source};
 use super::pairs::pair_evidence;
 
 /// Spacing of cameras that no evidence links to camera 0, metres. They sit on a row beside it
-/// and are drawn Rough until a link is found or the owner sets a distance.
+/// and are drawn Low until a link is found or the owner sets a distance.
 const UNLINKED_SPACING_M: f32 = 6.0;
 /// How far off the position of an unlinked camera may be, metres (one sigma).
 const UNLINKED_SIGMA_M: f32 = 6.0;
@@ -48,7 +48,7 @@ pub fn without_new_offline(
 ///
 /// Cameras are ordered by key so a rebuild keeps the same bit per camera. `solve_fixed` places
 /// camera 0 at the origin and every camera the pictures link to it (see `pairs`). A camera with
-/// no chain of evidence goes on a row beside camera 0, drawn Rough. `appearance` is the owner's
+/// no chain of evidence goes on a row beside camera 0, drawn Low. `appearance` is the owner's
 /// setting: when on, the looks in the analyses pair the people of crowded stills. `previous`
 /// carries the owner's edits and the names of blind spots over; `confirmed` (an answer to the
 /// question card) is recorded as an owner edit. The owner's headings, kept or just answered, are
@@ -111,7 +111,7 @@ pub fn build_site(
 /// A camera with no analysis this time (a night picture, no picture, not enough ground) keeps its
 /// views from `previous`, with the owner's edits, as long as the origin is the same camera (else
 /// the old places are in another frame). One with no place to keep goes on the unlinked row,
-/// drawn Rough, so the owner can drag it; the owner's edits still apply there.
+/// drawn Low, so the owner can drag it; the owner's edits still apply there.
 pub fn build_all(
     cams: &[CameraKey],
     analyses: &[CameraAnalysis],

@@ -5,13 +5,15 @@
 use eframe::egui::{self, RichText};
 
 use camdeck_sitemap::build::wrap_deg;
-use camdeck_sitemap::model::OwnerEdit;
+use camdeck_sitemap::model::{Mount, OwnerEdit, Placement};
 use camdeck_sitemap::{CameraKey, ViewKey};
 
+use super::badge::{self, Badge};
 use super::facing;
 use super::markers::{Ctx, set_a11y};
-use super::panels::heading;
-use super::{ViewState, words};
+use super::panels::{heading, note};
+use super::{ViewState, place_label, words};
+use crate::i18n::map::badge::{self as say, Word};
 use crate::i18n::{self, Key};
 use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
@@ -109,6 +111,10 @@ pub fn camera(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<M
         ui,
         &fill(Key::SmEdit, &[("camera", &cx.name(&view.camera))]),
     );
+    if let Ok(position) = badge::position(cx.site, &view.camera, pose) {
+        position_row(ui, cx, mem, &view, &position, editable, msgs);
+        place_row(ui, cx, &view.camera, editable, msgs);
+    }
     ui.label(words::height_line(&pose.height_m));
     if let Some(text) = number_field(
         ui,
@@ -130,6 +136,114 @@ pub fn camera(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<M
         send(msgs, SitemapMsg::Edit(view.clone(), change));
     }
     known_distance(ui, cx, mem, &view.camera, editable, msgs);
+}
+
+/// A chip whose screen-reader name (`a11y`) says what it acts on.
+fn chip(ui: &mut egui::Ui, text: &str, a11y: &str, editable: bool) -> bool {
+    let resp = theme::add_button(ui, theme::ButtonKind::Secondary, text, editable);
+    set_a11y(ui, &resp, egui::Role::Button, a11y, None);
+    resp.clicked()
+}
+
+/// "Position: Fair · Auto", why, and Confirm (keep it as the owner's) or Change (move the dot).
+fn position_row(
+    ui: &mut egui::Ui,
+    cx: &Ctx,
+    mem: &mut ViewState,
+    view: &ViewKey,
+    position: &Badge,
+    editable: bool,
+    msgs: &mut Vec<Msg>,
+) {
+    let name = cx.name(&view.camera);
+    ui.label(format!("{}: {}", say::t(Word::Position), position.text()));
+    note(ui, &position.why);
+    ui.horizontal_wrapped(|ui| {
+        let owner = position.source == Word::Owner;
+        if !owner
+            && chip(
+                ui,
+                say::t(Word::Confirm),
+                &say::confirm_position(&name),
+                editable,
+            )
+        {
+            let xy = cx.site.cameras[view].xy.value;
+            send(
+                msgs,
+                SitemapMsg::Edit(view.clone(), OwnerEdit::CameraPosition(xy)),
+            );
+        }
+        if chip(
+            ui,
+            say::t(Word::Change),
+            &say::change_position(&name),
+            editable,
+        ) {
+            mem.iso.on = false;
+            mem.focus_camera = Some(view.clone());
+        }
+    });
+}
+
+/// "Inside or outside: Inside · Fair · Auto", why, and the chips: Confirm or Change a guess,
+/// Change the owner's answer, or Inside and Outside when nobody can tell.
+fn place_row(ui: &mut egui::Ui, cx: &Ctx, camera: &CameraKey, editable: bool, msgs: &mut Vec<Msg>) {
+    let place = cx.place(camera);
+    let name = cx.name(camera);
+    let where_ = place_label::word(&place);
+    let set = |msgs: &mut Vec<Msg>, mount| {
+        send(
+            msgs,
+            SitemapMsg::SetMountFact {
+                camera: camera.clone(),
+                mount,
+            },
+        );
+    };
+    let Some(b) = place_label::badge(&place) else {
+        ui.label(format!("{}: {where_}", say::t(Word::Place)));
+        note(ui, say::t(Word::WhyUnsure));
+        ui.horizontal_wrapped(|ui| {
+            for (side, mount) in [
+                (Placement::Inside, Mount::Indoor),
+                (Placement::Outside, Mount::Outdoor),
+            ] {
+                let word = place_label::side_word(side);
+                if chip(ui, word, &say::confirm_place(&name, word), editable) {
+                    set(msgs, mount);
+                }
+            }
+        });
+        return;
+    };
+    ui.label(format!("{}: {where_} · {}", say::t(Word::Place), b.text()));
+    note(ui, &b.why);
+    let (this, other, other_side) = match place.side {
+        Placement::Inside => (Mount::Indoor, Mount::Outdoor, Placement::Outside),
+        _ => (Mount::Outdoor, Mount::Indoor, Placement::Inside),
+    };
+    let other_word = place_label::side_word(other_side);
+    ui.horizontal_wrapped(|ui| {
+        if !place_label::owner_said(&place)
+            && chip(
+                ui,
+                say::t(Word::Confirm),
+                &say::confirm_place(&name, where_),
+                editable,
+            )
+        {
+            set(msgs, this);
+        }
+        if chip(
+            ui,
+            say::t(Word::Change),
+            &say::change_place(&name, other_word),
+            editable,
+        ) {
+            set(msgs, other);
+        }
+    });
 }
 
 /// "Known distance to [camera] [metres]": the other camera moves to that distance.

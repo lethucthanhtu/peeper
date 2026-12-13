@@ -37,7 +37,7 @@ pub fn tilt_roll_from_lines(
 /// tilt, roll, focal length and distortion (its `height_m` is ignored).
 ///
 /// Each person is assumed 1.7 m tall with a standard deviation of 0.1 m; a single person gives a
-/// wide covariance (a `Rough` label) that shrinks as more people agree. `None` when no pair is
+/// wide covariance (a `Low` label) that shrinks as more people agree. `None` when no pair is
 /// usable.
 pub fn height_from_people(
     cam: &PinholeCamera,

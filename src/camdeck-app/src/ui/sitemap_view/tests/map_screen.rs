@@ -307,7 +307,7 @@ fn escape_with_the_area_picker_open_closes_only_the_picker() {
     rig.harness.run();
     rig.harness
         .get_by_role_and_label(Role::ComboBox, i18n::t(i18n::Key::MapCameraArea))
-        .click();
+        .click_accesskit();
     rig.harness.run();
     assert!(egui::Popup::is_any_open(&rig.harness.ctx));
     rig.harness.key_press(egui::Key::Escape);

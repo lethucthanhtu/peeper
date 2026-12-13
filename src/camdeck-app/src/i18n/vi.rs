@@ -1733,7 +1733,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmPlacing => "Đang đặt các camera và vẽ bản đồ...",
         Key::SmFailed => "Không thể dựng bản đồ. Hãy thử lại sau ít phút.",
         Key::SmConfidence => "Độ tin cậy: {word}",
-        Key::SmRough => "Sơ bộ",
+        Key::SmLow => "Thấp",
         Key::SmFair => "Tạm được",
         Key::SmGood => "Tốt",
         Key::SmRange => "{word}, khoảng {value}{unit}, ±{spread}{unit}",
@@ -1750,28 +1750,10 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmNoBlindSpots => "Không tìm thấy điểm mù nào.",
         Key::SmBlindNameHint => "Đặt tên cho điểm này",
         Key::SmBlindNameA11y => "Tên của điểm mù {n}",
-        Key::SmQuestionHeight => {
-            "Một câu hỏi: {camera} có cao khoảng {guess} m so với mặt đất không?"
-        }
-        Key::SmQuestionDistance => "Một câu hỏi: {a} và {b} có cách nhau khoảng {guess} m không?",
-        Key::SmQuestionHeading => {
-            "Một câu hỏi: {camera} nhìn về hướng nào? Xoay mũi tên trên bản đồ cho khớp với hình của camera."
-        }
-        Key::SmYes => "Đúng",
-        Key::SmItsValue => "Là ___ m",
-        Key::SmValueA11y => "Giá trị tính bằng mét",
-        Key::SmSetValue => "Đặt",
         Key::SmEdit => "Sửa {camera}",
         Key::SmEditHint => "Kéo camera để di chuyển, hoặc chọn camera rồi dùng phím mũi tên.",
         Key::SmHeightField => "Độ cao (m)",
         Key::SmHeadingField => "Hướng (độ)",
-        Key::SmLooksRight => "Đúng hướng",
-        Key::SmHeadingStillAlt => "Hình mới nhất từ {camera}",
-        Key::SmHeadingNoStill => "Camera này chưa có hình.",
-        Key::SmHeadingArrowA11y => "Hướng của {camera}: {deg} độ, {compass}",
-        Key::SmHeadingArrowHint => {
-            "Kéo để xoay, hoặc dùng phím mũi tên Trái và Phải. Giữ Shift để xoay nhanh hơn."
-        }
         Key::SmCompassN => "bắc",
         Key::SmCompassNE => "đông bắc",
         Key::SmCompassE => "đông",
@@ -1784,9 +1766,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SmDistanceField => "Khoảng cách (m)",
         Key::SmReadOnly => {
             "Bản đồ này do bản Peeper mới hơn tạo. Bạn có thể xem, nhưng các thay đổi không được lưu."
-        }
-        Key::SmUnlinked => {
-            "{n} chưa liên kết được với các camera khác nên tạm xếp thành hàng. Hãy đi bộ từ camera này sang camera kế tiếp, hoặc đặt khoảng cách để xếp đúng chỗ."
         }
         Key::SmUnreadable => {
             "Không đọc được bản đồ đã lưu nên giữ nguyên tệp đó và không dựng bản đồ mới."

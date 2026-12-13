@@ -7,7 +7,7 @@ use eframe::egui::{Color32, Rect, Shape, pos2, vec2};
 
 use camdeck_geo::Source;
 use camdeck_sitemap::CameraKey;
-use camdeck_sitemap::model::{HeightRange, Mount, SiteFile, StructureKind};
+use camdeck_sitemap::model::{HeightRange, Mount, Placement, SiteFile, StructureKind};
 use camdeck_sitemap::mount::SketchCue;
 
 use super::{BLIND_ALPHA, Cache, HATCH_ALPHA, Look, Out, Sight, blind, ground, points, sync};
@@ -15,7 +15,7 @@ use crate::i18n::Lang;
 use crate::i18n::map::iso::{self as say, Word};
 use crate::ui::sitemap_view::canvas::{Cone, cell_fill};
 use crate::ui::sitemap_view::iso::project::Iso;
-use crate::ui::sitemap_view::iso::{eye, question, solid};
+use crate::ui::sitemap_view::iso::{PlaceFrom, eye, place, solid};
 use crate::ui::sitemap_view::tests::blind_spot;
 use crate::ui::sitemap_view::tests::iso::{YARD_AT, spatial_map, structure, yard};
 use crate::ui::theme::{self, ThemeMode, contrast, palette_for};
@@ -239,14 +239,16 @@ fn a_far_seeing_camera_fan_stops_at_8_m() {
 }
 
 #[test]
-fn an_answered_camera_shows_its_answer_and_can_be_cleared() {
+fn an_owner_fact_is_the_guess_until_it_is_cleared() {
     let mut site = site();
     if let Some(spatial) = site.spatial.as_mut() {
         spatial.set_mount_fact(yard(), Mount::Outdoor);
     }
-    assert_eq!(question::answer(&site, &yard()), Some(Word::Outside));
+    let guess = place::guess(&site, &yard());
+    assert_eq!(guess.side, Placement::Outside);
+    assert_eq!(guess.from, Some(PlaceFrom::Owner));
     if let Some(spatial) = site.spatial.as_mut() {
         spatial.set_mount_fact(yard(), Mount::Unknown);
     }
-    assert_eq!(question::answer(&site, &yard()), None);
+    assert_ne!(place::guess(&site, &yard()).from, Some(PlaceFrom::Owner));
 }

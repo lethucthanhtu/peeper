@@ -70,8 +70,9 @@ pub struct Estimate<T: CovOf> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ConfidenceLabel {
-    /// Relative error above 30 %.
-    Rough,
+    /// Relative error above 30 %. Was `Rough`; the alias reads data written before the rename.
+    #[cfg_attr(feature = "serde", serde(alias = "Rough"))]
+    Low,
     /// Relative error from 10 % to 30 %.
     Fair,
     /// Relative error below 10 %.
@@ -88,7 +89,7 @@ impl Estimate<f32> {
         self.cov.max(0.0).sqrt() / self.value.abs()
     }
 
-    /// Confidence label for the relative sigma (non-finite inputs count as `Rough`).
+    /// Confidence label for the relative sigma (non-finite inputs count as `Low`).
     pub fn label(&self) -> ConfidenceLabel {
         let s = self.relative_sigma();
         if s < 0.10 {
@@ -96,7 +97,7 @@ impl Estimate<f32> {
         } else if s <= 0.30 {
             ConfidenceLabel::Fair
         } else {
-            ConfidenceLabel::Rough
+            ConfidenceLabel::Low
         }
     }
 }
@@ -115,7 +116,7 @@ mod tests {
 
     #[test]
     fn labels() {
-        assert_eq!(with_relative_sigma(0.35).label(), ConfidenceLabel::Rough);
+        assert_eq!(with_relative_sigma(0.35).label(), ConfidenceLabel::Low);
         assert_eq!(with_relative_sigma(0.2).label(), ConfidenceLabel::Fair);
         assert_eq!(with_relative_sigma(0.05).label(), ConfidenceLabel::Good);
     }
@@ -127,7 +128,7 @@ mod tests {
             cov: 1.0,
             source: Source::Default,
         };
-        assert_eq!(e.label(), ConfidenceLabel::Rough);
+        assert_eq!(e.label(), ConfidenceLabel::Low);
     }
 
     #[test]
@@ -140,7 +141,7 @@ mod tests {
                     source: Source::Default,
                 };
                 assert_eq!(e.relative_sigma(), f32::INFINITY, "{value} {cov}");
-                assert_eq!(e.label(), ConfidenceLabel::Rough, "{value} {cov}");
+                assert_eq!(e.label(), ConfidenceLabel::Low, "{value} {cov}");
             }
         }
     }

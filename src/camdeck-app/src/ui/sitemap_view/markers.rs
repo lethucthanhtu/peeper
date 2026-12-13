@@ -8,11 +8,12 @@ use eframe::egui::{self, Key, Rect, Role, Sense, Vec2};
 use camdeck_geo::grid::CELL_M;
 use camdeck_sitemap::facing::Facing;
 use camdeck_sitemap::model::{OwnerEdit, SiteFile};
-use camdeck_sitemap::pose::PoseState;
+use camdeck_sitemap::pose::{CameraPose, PoseState};
 use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::canvas::{self, Frame};
-use super::{ViewState, mark, words};
+use super::iso::Place;
+use super::{ViewState, badge, mark, place_label, words};
 use crate::i18n::{self, Key as Text};
 use crate::sitemap::SitemapMsg;
 use crate::sitemap::zones::Zone;
@@ -48,6 +49,8 @@ pub struct Ctx<'a> {
     pub unplaced: &'a [String],
     /// Which way each camera looks now, by the view carrying its facing mark.
     pub facings: &'a BTreeMap<ViewKey, Facing>,
+    /// Inside or outside, per camera, as both views show it.
+    pub places: &'a BTreeMap<CameraKey, Place>,
 }
 
 impl Ctx<'_> {
@@ -58,6 +61,16 @@ impl Ctx<'_> {
             .poses
             .get(view)
             .is_none_or(PoseState::is_known)
+    }
+
+    /// Whether `view` at `pose` is drawn on the map; a camera that is not is in the tray.
+    pub fn on_map(&self, view: &ViewKey, pose: &CameraPose) -> bool {
+        badge::linked(self.site, &view.camera, pose)
+    }
+
+    /// Inside or outside for camera `key`.
+    pub fn place(&self, key: &CameraKey) -> Place {
+        self.places.get(key).copied().unwrap_or(Place::UNSURE)
     }
 
     /// The name of camera `key`, or the key itself when it has no name.
@@ -73,7 +86,8 @@ impl Ctx<'_> {
 pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    let (min, max) = canvas::bounds(cx.site, |v, p| mark::cone(cx, v, p));
+    let cone = |v: &ViewKey, p: &CameraPose| cx.on_map(v, p).then(|| mark::cone(cx, v, p))?;
+    let (min, max) = canvas::bounds(cx.site, cone);
     let fit = Frame::fit(rect, min, max);
     let site = zoom::site_key(cx.site);
     let frame = zoom::frame(ui, rect, fit, site);
@@ -88,13 +102,7 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             // Zoomed in, the cameras and their names stay inside the canvas.
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             let painter = ui.painter_at(rect);
-            canvas::paint(
-                &painter,
-                &frame,
-                cx.site,
-                |v, p| mark::cone(cx, v, p),
-                stories,
-            );
+            canvas::paint(&painter, &frame, cx.site, cone, stories);
             let to_screen = |p| frame.to_screen(p);
             let selected = mem.zone.as_ref().map(ZoneEdit::area_id);
             let picked = crate::ui::map::zones::draw(ui, cx.zones, to_screen, selected);
@@ -121,8 +129,9 @@ fn group_label(cx: &Ctx) -> String {
     let mut names: Vec<String> = cx
         .site
         .cameras
-        .keys()
-        .map(|view| cx.name(&view.camera))
+        .iter()
+        .filter(|(view, pose)| cx.on_map(view, pose))
+        .map(|(view, _)| cx.name(&view.camera))
         .collect();
     names.sort();
     names.dedup();
@@ -183,7 +192,8 @@ fn cell_box(frame: &Frame, x: i32, y: i32) -> Rect {
     Rect::from_two_pos(a, b)
 }
 
-/// One dot per camera view: focusable, selectable, draggable and movable with the arrow keys.
+/// One dot per camera view on the map: focusable, selectable, draggable and movable with the
+/// arrow keys, named with its badge and inside or outside. A camera in the tray is left out.
 /// `focused` gets the place (metres) of a camera that took the keyboard focus this frame.
 fn cameras(
     ui: &mut egui::Ui,
@@ -197,6 +207,9 @@ fn cameras(
     let editable = !cx.state.sitemap.read_only;
     let mut labels = label::Labels::default();
     for (view, pose) in &cx.site.cameras {
+        let Ok(position) = badge::position(cx.site, &view.camera, pose) else {
+            continue;
+        };
         let known = cx.known(view);
         let facing = mark::of(cx, view);
         let at = match &mem.drag {
@@ -212,10 +225,19 @@ fn cameras(
         };
         let resp = ui.interact(rect, ui.scope_id().with(("sitemap.camera", view)), sense);
         let name = cx.name(&view.camera);
-        let hint = editable.then(|| i18n::t(Text::SmEditHint));
+        let tag = place_label::tag(&name, &position, &cx.place(&view.camera));
+        let hint = if editable {
+            format!("{}\n{}", tag.tip, i18n::t(Text::SmEditHint))
+        } else {
+            tag.tip.clone()
+        };
         let label = mark::label(&name, known, facing);
-        set_a11y(ui, &resp, Role::Button, &label, hint);
-        let resp = resp.on_hover_text(label);
+        set_a11y(ui, &resp, Role::Button, &label, Some(&hint));
+        if mem.focus_camera.as_ref() == Some(view) {
+            mem.focus_camera = None;
+            resp.request_focus();
+        }
+        let resp = resp.on_hover_text(format!("{label}\n{}", tag.tip));
         if resp.clicked() || resp.drag_started() || resp.gained_focus() {
             mem.selected = Some(view.clone());
         }
@@ -239,7 +261,7 @@ fn cameras(
         }
         let ink = if shown { p.text } else { p.text_muted };
         let at = centre + Vec2::new(DOT_PX + 6.0, 0.0);
-        label::paint(painter, &mut labels, at, &name, ink);
+        label::paint(painter, &mut labels, at, tag.icon, &tag.text, ink);
         theme::paint_focus_ring(ui, &resp, radius::MD);
     }
     msgs

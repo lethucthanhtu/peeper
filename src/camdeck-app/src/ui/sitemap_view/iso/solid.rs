@@ -109,7 +109,7 @@ fn source(s: &Structure) -> String {
         Provenance::Owner => say::t(Word::Owner).to_owned(),
         Provenance::Detected => {
             let sure = if low(s) {
-                ConfidenceLabel::Rough
+                ConfidenceLabel::Low
             } else if s.confidence < HIGH_CONFIDENCE {
                 ConfidenceLabel::Fair
             } else {

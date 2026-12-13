@@ -8,21 +8,28 @@
 //! - `project` maps metres to the isometric screen;
 //! - `scene` paints the ground and the blind cells and caches the whole scene;
 //! - `solid` draws the structures, `eye` the cameras;
-//! - `question` shows the selected camera's inside-or-outside card.
+//! - `place` has the inside-or-outside guess that this view and the flat map both show.
+
+use std::collections::BTreeMap;
 
 use eframe::egui::{self, Rect, Role, Sense, Vec2, WidgetInfo};
+
+use camdeck_sitemap::CameraKey;
+use camdeck_sitemap::model::SiteFile;
 
 use super::markers::{Ctx, set_a11y};
 use super::{ViewState, mark, panels};
 use crate::i18n::map::iso::{self as say, Word};
-use crate::state::Msg;
+use crate::state::AppState;
 use crate::ui::theme::{self, radius, space};
 
 mod eye;
+mod place;
 mod project;
-mod question;
 mod scene;
 mod solid;
+
+pub use place::{From as PlaceFrom, Place};
 
 /// Below this free height the legend is left out, so the map keeps its room.
 const LEGEND_MIN_H: f32 = 300.0;
@@ -39,7 +46,7 @@ pub struct IsoState {
     /// The last map seen and its painted scene.
     cache: Option<scene::Cache>,
     /// Where the owner put each camera on the flat map, kept while the layout does not change.
-    sketches: question::Sketches,
+    sketches: place::Sketches,
 }
 
 /// The Flat / 3D toggle, named "Map view" for a screen reader.
@@ -57,18 +64,33 @@ pub fn toggle(ui: &mut egui::Ui, mem: &mut IsoState) {
     ui.add_space(space::XS);
 }
 
-/// The 3D canvas, with the selected camera's inside-or-outside card above it.
-pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
-    let mut msgs = Vec::new();
+/// The map as shown, with where the owner put each camera on the 2D sketch read into its mount
+/// estimates. Kept in the 3D view's cache, so an idle frame works nothing out again.
+fn shown<'a>(state: &AppState, site: &SiteFile, mem: &'a mut IsoState) -> &'a SiteFile {
+    let sketch = mem.sketches.of(state);
+    let cache = scene::sync(mem.cache.take(), site, sketch);
+    mem.cache.insert(cache).shown()
+}
+
+/// The inside-or-outside guess of every camera on `site`, read from the map as shown, so the
+/// flat map's labels and the 3D view's names say the same.
+pub fn places(state: &AppState, site: &SiteFile, mem: &mut IsoState) -> BTreeMap<CameraKey, Place> {
+    let shown = shown(state, site, mem);
+    shown
+        .cameras
+        .keys()
+        .map(|v| (v.camera.clone(), place::guess(shown, &v.camera)))
+        .collect()
+}
+
+/// The 3D canvas.
+pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) {
     if cx.site.spatial.is_none() {
         panels::note(ui, say::t(Word::Empty));
-        return msgs;
+        return;
     }
     let sketch = mem.iso.sketches.of(cx.state);
     let mut cache = scene::sync(mem.iso.cache.take(), cx.site, sketch);
-    if !cx.state.sitemap.read_only {
-        cards(ui, cx, mem, &cache, &mut msgs);
-    }
     let legend = say::t(Word::Legend);
     let roomy = ui.available_height() >= LEGEND_MIN_H;
     if roomy {
@@ -114,24 +136,6 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) -> Vec<Msg> {
         }
     });
     mem.iso.cache = Some(cache);
-    msgs
-}
-
-/// The card above the map: for the selected camera the answer the owner gave, else what the app
-/// estimated, each with a way to change it. The map never asks about a camera (ADR-0078 S1).
-fn cards(ui: &mut egui::Ui, cx: &Ctx, mem: &ViewState, cache: &scene::Cache, msgs: &mut Vec<Msg>) {
-    let selected = mem.selected.as_ref().map(|v| &v.camera);
-    let shown = cache.shown();
-    if let Some((cam, said)) = selected.and_then(|cam| Some((cam, question::answer(shown, cam)?))) {
-        question::answered(ui, cam, &cx.name(cam), said, msgs);
-    } else if let Some((cam, called)) =
-        selected.and_then(|cam| Some((cam, question::estimate(shown, cam)?)))
-    {
-        question::estimated(ui, cam, &cx.name(cam), called, msgs);
-    } else {
-        return;
-    }
-    ui.add_space(space::XS);
 }
 
 /// What the scene is drawn from this frame, besides the map.
