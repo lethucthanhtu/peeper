@@ -115,6 +115,8 @@ struct CountingDir {
     inner: MemoryDirectory,
     requests: AtomicUsize,
     fail_commit: AtomicBool,
+    /// Runs inside every commit, before it lands: a sign-out in the middle of a rotation.
+    on_commit: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     log: Log,
 }
 
@@ -139,6 +141,9 @@ impl KeyDirectory for CountingDir {
             return Err(DirError::Network);
         }
         self.log.lock().unwrap().push("rotate");
+        if let Some(hook) = &*self.on_commit.lock().unwrap() {
+            hook();
+        }
         self.inner.commit(expected, c)
     }
     fn request_approval(&self, d: DeviceInfo, commit: [u8; 32]) -> Result<(), DirError> {
@@ -421,7 +426,7 @@ fn regenerating_the_code_on_an_easy_account_refreshes_the_escrow() {
 fn rotating_a_strict_account_uploads_nothing() {
     let w = World::new();
     let (a, _) = w.started();
-    a.set_mode(EscrowMode::Strict).unwrap();
+    a.set_mode(&account(), EscrowMode::Strict).unwrap();
     let puts = w.escrow.puts();
     new_code(a.act(&account(), &KeyAction::RegenerateRecovery).unwrap());
     assert_eq!(w.escrow.puts(), puts);
@@ -433,7 +438,7 @@ fn strict_deletes_the_row_and_rotates_without_uploading_the_new_code() {
     let w = World::new();
     let (a, old) = w.started();
     let puts = w.escrow.puts();
-    let change = a.set_mode(EscrowMode::Strict).unwrap();
+    let change = a.set_mode(&account(), EscrowMode::Strict).unwrap();
     assert!(!change.escrowed);
     assert!(w.escrow.row().is_none());
     assert_eq!(w.escrow.puts(), puts, "the new code never went up");
@@ -450,7 +455,7 @@ fn strict_changes_nothing_when_the_row_cannot_be_deleted() {
     let (a, code) = w.started();
     FakeEscrow::fail(&w.escrow.fail_delete, true);
     assert_eq!(
-        a.set_mode(EscrowMode::Strict),
+        a.set_mode(&account(), EscrowMode::Strict),
         Err(ModeError::Failed(SyncError::Network))
     );
     assert_eq!(w.generation(), 1, "no rotation");
@@ -461,9 +466,9 @@ fn strict_changes_nothing_when_the_row_cannot_be_deleted() {
 fn easy_stores_a_new_code_and_a_failed_upload_still_returns_it() {
     let w = World::new();
     let (a, _) = w.started();
-    a.set_mode(EscrowMode::Strict).unwrap();
+    a.set_mode(&account(), EscrowMode::Strict).unwrap();
 
-    let change = a.set_mode(EscrowMode::Easy).unwrap();
+    let change = a.set_mode(&account(), EscrowMode::Easy).unwrap();
     assert!(change.escrowed);
     assert!(w.escrow.holds(&change.code, 3));
     assert_eq!(a.mode(), Ok(EscrowMode::Easy));
@@ -473,9 +478,9 @@ fn easy_stores_a_new_code_and_a_failed_upload_still_returns_it() {
     );
 
     // Back to Strict, then Easy with the upload down: the account stays Strict, the code is kept.
-    a.set_mode(EscrowMode::Strict).unwrap();
+    a.set_mode(&account(), EscrowMode::Strict).unwrap();
     FakeEscrow::fail(&w.escrow.fail_put, true);
-    let change = a.set_mode(EscrowMode::Easy).unwrap();
+    let change = a.set_mode(&account(), EscrowMode::Easy).unwrap();
     assert!(!change.escrowed);
     assert_eq!(a.mode(), Ok(EscrowMode::Strict));
     assert!(!change.code.reveal().is_empty());
@@ -491,7 +496,7 @@ fn a_build_without_escrow_is_strict_and_cannot_switch() {
     ));
     assert_eq!(a.mode(), Ok(EscrowMode::Strict));
     assert_eq!(
-        a.set_mode(EscrowMode::Easy),
+        a.set_mode(&account(), EscrowMode::Easy),
         Err(ModeError::Failed(SyncError::Unavailable))
     );
 }
@@ -500,7 +505,7 @@ fn a_build_without_escrow_is_strict_and_cannot_switch() {
 fn a_planted_row_does_not_make_the_account_easy() {
     let w = World::new();
     let (a, old_code) = w.started();
-    a.set_mode(EscrowMode::Strict).unwrap();
+    a.set_mode(&account(), EscrowMode::Strict).unwrap();
     let live = u64::from(w.generation());
     let mut rows = planted();
     rows.push(("old code", old_code.reveal().as_bytes().to_vec()));
@@ -531,7 +536,7 @@ fn strict_with_row(w: &World, data: &[u8]) -> (DirectoryKeys, String, usize) {
     let (a, _) = w.started();
     let b = w.pc("laptop", true);
     assert_eq!(b.prepare(&account()), Ok(KeyOutcome::Ready));
-    a.set_mode(EscrowMode::Strict).unwrap();
+    a.set_mode(&account(), EscrowMode::Strict).unwrap();
     w.escrow.set_row(data, u64::from(w.generation()));
     let id = device_id_of_other(&a);
     (a, id, w.escrow.puts())
@@ -663,13 +668,13 @@ fn the_first_setup_reports_whether_the_code_was_stored() {
 fn switching_to_easy_ends_other_sessions_first_and_stops_if_that_fails() {
     let w = World::new();
     let (a, _) = w.started();
-    a.set_mode(EscrowMode::Strict).unwrap();
+    a.set_mode(&account(), EscrowMode::Strict).unwrap();
     let (generation, puts) = (w.generation(), w.escrow.puts());
 
     FakeEscrow::fail(&w.escrow.fail_revoke, true);
     w.events();
     assert_eq!(
-        a.set_mode(EscrowMode::Easy),
+        a.set_mode(&account(), EscrowMode::Easy),
         Err(ModeError::Failed(SyncError::Network))
     );
     assert_eq!(
@@ -681,7 +686,7 @@ fn switching_to_easy_ends_other_sessions_first_and_stops_if_that_fails() {
     assert_eq!(w.escrow.puts(), puts);
 
     FakeEscrow::fail(&w.escrow.fail_revoke, false);
-    let change = a.set_mode(EscrowMode::Easy).unwrap();
+    let change = a.set_mode(&account(), EscrowMode::Easy).unwrap();
     assert_eq!(w.events(), ["revoke", "rotate", "put"]);
     assert!(change.escrowed);
 }
@@ -691,7 +696,7 @@ fn a_strict_switch_that_stops_after_the_delete_says_so_and_can_be_repeated() {
     let w = World::new();
     let (a, _) = w.started();
     FakeEscrow::fail(&w.dir.fail_commit, true);
-    let result = a.set_mode(EscrowMode::Strict);
+    let result = a.set_mode(&account(), EscrowMode::Strict);
     assert!(
         matches!(result, Err(ModeError::RotationPending(_))),
         "{result:?}"
@@ -701,7 +706,7 @@ fn a_strict_switch_that_stops_after_the_delete_says_so_and_can_be_repeated() {
     assert_eq!(a.mode(), Ok(EscrowMode::Strict));
 
     FakeEscrow::fail(&w.dir.fail_commit, false);
-    let change = a.set_mode(EscrowMode::Strict).unwrap();
+    let change = a.set_mode(&account(), EscrowMode::Strict).unwrap();
     assert!(!change.escrowed);
     assert_eq!(w.generation(), 2);
 }
@@ -727,7 +732,7 @@ fn logged_flow() -> Vec<RecoveryText> {
     let b = w.pc("laptop", true);
     assert_eq!(b.prepare(&account()), Ok(KeyOutcome::Ready));
     let second = new_code(a.act(&account(), &KeyAction::RegenerateRecovery).unwrap());
-    let third = a.set_mode(EscrowMode::Strict).unwrap().code;
+    let third = a.set_mode(&account(), EscrowMode::Strict).unwrap().code;
     FakeEscrow::fail(&w.escrow.fail_read, true);
     assert!(waiting(&w.pc("phone", true)));
     vec![first, second, third]

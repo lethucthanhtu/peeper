@@ -485,7 +485,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             | Effect::SyncCancelSignIn
             | Effect::SyncKeys(_)
             | Effect::SyncKeyView(_)
-            | Effect::SyncMode(_)
+            | Effect::SyncMode(..)
             | Effect::SyncKeyAction(..)
             | Effect::SyncRun(_)
             | Effect::SyncPushRecords => return,
@@ -528,7 +528,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         }
         Effect::SyncCancelSignIn => rt.sync.cancel_sign_in(),
         Effect::SyncKeys(account) => sync_keys::prepare(rt, n, account),
-        Effect::SyncMode(_) => sync_keys::read_mode(rt, n),
+        Effect::SyncMode(_, epoch) => sync_keys::read_mode(rt, n, epoch),
         Effect::SyncKeyView(account) => sync_keys::view(rt, n, account),
         Effect::SyncKeyAction(account, action) => sync_keys::act(rt, n, account, action),
         Effect::SyncRun(account) => records::run(state, rt, account),
@@ -2160,7 +2160,7 @@ mod startup_update_tests {
             Effect::SyncCancelSignIn,
             Effect::SyncKeys(account.clone()),
             Effect::SyncKeyView(account.clone()),
-            Effect::SyncMode(account.clone()),
+            Effect::SyncMode(account.clone(), 0),
             Effect::SyncKeyAction(
                 account.clone(),
                 crate::sync_flow::KeyAction::RegenerateRecovery,

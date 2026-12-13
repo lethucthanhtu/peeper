@@ -36,6 +36,10 @@ pub struct ModeState {
     /// The last switch to Strict stopped half way: the server no longer holds the code, the new
     /// code was not made. Switching to Strict again finishes it.
     pub half_done: bool,
+    /// Tags the read in flight. It changes on sign-out and whenever the answer is thrown away, so
+    /// an answer from before (a read that outlived a sign-out, a quick sign-in as someone else)
+    /// is recognised and dropped.
+    pub epoch: u64,
 }
 
 impl Default for ModeState {
@@ -45,6 +49,7 @@ impl Default for ModeState {
             escrow: EscrowStatus::NotUsed,
             switching: None,
             half_done: false,
+            epoch: 0,
         }
     }
 }
@@ -66,6 +71,23 @@ impl ModeState {
         }
     }
 
+    /// The mode is known without a read, and the epoch carries on: a read still in flight stays
+    /// a stranger to whatever comes next.
+    pub fn set_known(&mut self, mode: EscrowMode, escrow: EscrowStatus) {
+        *self = ModeState {
+            epoch: self.epoch,
+            ..ModeState::known(mode, escrow)
+        };
+    }
+
+    /// Sign-out: back to nothing known, and every answer on its way is now stale.
+    pub fn reset(&mut self) {
+        *self = ModeState {
+            epoch: self.epoch + 1,
+            ..ModeState::default()
+        };
+    }
+
     /// Start the one read of this sign-in. True only the first time: the caller then sends it.
     pub fn begin_read(&mut self) -> bool {
         if self.view != ModeView::Unread {
@@ -84,9 +106,10 @@ impl ModeState {
         true
     }
 
-    /// The read came back. An answer nobody asked for is dropped.
-    pub fn read_done(&mut self, result: Result<ModeRead, SyncError>) {
-        if self.view != ModeView::Reading {
+    /// The read tagged `epoch` came back. An answer nobody asked for, or from before the last
+    /// sign-out or [`Self::invalidate`], is dropped.
+    pub fn read_done(&mut self, epoch: u64, result: Result<ModeRead, SyncError>) {
+        if self.view != ModeView::Reading || epoch != self.epoch {
             return;
         }
         match result {
@@ -98,11 +121,12 @@ impl ModeState {
         }
     }
 
-    /// Forget the answer, so the next [`Self::begin_read`] asks again.
+    /// Forget the answer, so the next [`Self::begin_read`] asks again. A read still on its way
+    /// is forgotten too: it began before the change that made this necessary, so its answer
+    /// could be the old one.
     pub fn invalidate(&mut self) {
-        if !matches!(self.view, ModeView::Reading) {
-            self.view = ModeView::Unread;
-        }
+        self.view = ModeView::Unread;
+        self.epoch += 1;
     }
 
     /// The mode to show, when known.
@@ -129,6 +153,24 @@ pub fn skip_saved_step(
     }
 }
 
+/// Removing a device rotates the key and makes a new recovery code. When the server holds that
+/// code (Easy, stored) the user has nothing to save, so the code is not shown; an explicit "New
+/// recovery code" still shows it, because the user asked for one.
+pub fn skip_saved_step_done(
+    action: &KeyAction,
+    done: Result<KeyDone, SyncError>,
+    escrow: EscrowStatus,
+) -> Result<KeyDone, SyncError> {
+    match done {
+        Ok(KeyDone::NewRecovery(_))
+            if matches!(action, KeyAction::Remove(_)) && escrow == EscrowStatus::Stored =>
+        {
+            Ok(KeyDone::Rotated)
+        }
+        other => other,
+    }
+}
+
 impl SyncFlow {
     /// Send the one mode read when it is due: the keys are usable here and nothing is cached.
     pub fn mode_read_due(&mut self) -> Option<Account> {
@@ -146,10 +188,10 @@ impl SyncFlow {
         self.account.clone()
     }
 
-    /// The mode read came back.
-    pub fn mode_read_done(&mut self, result: Result<ModeRead, SyncError>) {
+    /// The mode read tagged `epoch` came back.
+    pub fn mode_read_done(&mut self, epoch: u64, result: Result<ModeRead, SyncError>) {
         if self.account.is_some() {
-            self.mode.read_done(result);
+            self.mode.read_done(epoch, result);
         }
     }
 
@@ -180,7 +222,7 @@ impl SyncFlow {
                     (EscrowMode::Easy, false) => EscrowStatus::NotStored,
                     (EscrowMode::Strict, _) => EscrowStatus::NotUsed,
                 };
-                self.mode = ModeState::known(mode, escrow);
+                self.mode.set_known(mode, escrow);
                 // The server holds an Easy code: nothing to save. Strict, or a code the server
                 // does not hold yet: the user sees it once.
                 if !(mode == EscrowMode::Easy && escrowed) {
@@ -203,6 +245,11 @@ impl SyncFlow {
                 // A removed device or a regenerated code may leave the escrow different.
                 self.mode.invalidate();
                 Some(result)
+            }
+            Ok(KeyDone::Rotated) => {
+                // Nothing to show, but the escrow is new: read it again.
+                self.mode.invalidate();
+                None
             }
             other => Some(other),
         }

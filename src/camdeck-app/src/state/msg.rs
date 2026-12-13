@@ -146,8 +146,12 @@ pub enum Msg {
     SyncKeyDone(Result<KeyDone, SyncError>),
     /// The device list arrived.
     SyncKeyView(Result<KeyView, SyncError>),
-    /// The account's recovery mode was read (once per sign-in, see [`crate::sync_flow::ModeState`]).
-    SyncModeReady(Result<ModeRead, SyncError>),
+    /// The ids of the devices an earlier session saw, for the account (ADR-0077: a device added
+    /// while this PC was closed still shows in the "devices changed" row).
+    SyncDevicesSeen(Account, Vec<String>),
+    /// The account's recovery mode was read (once per sign-in, see [`crate::sync_flow::ModeState`]);
+    /// the number is the epoch of the read, and an answer from an older one is dropped.
+    SyncModeReady(u64, Result<ModeRead, SyncError>),
     /// "Try again" after the mode could not be read.
     SyncModeRetry,
     /// The user dismissed the "devices changed" notice.

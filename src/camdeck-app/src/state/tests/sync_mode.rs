@@ -24,7 +24,7 @@ fn restored() -> AppState {
 
 fn reads(fx: &[Effect]) -> usize {
     fx.iter()
-        .filter(|e| matches!(e, Effect::SyncMode(_)))
+        .filter(|e| matches!(e, Effect::SyncMode(..)))
         .count()
 }
 
@@ -39,7 +39,10 @@ fn easy_read() -> Result<ModeRead, SyncError> {
 fn known_easy() -> AppState {
     let mut st = restored();
     update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
-    update(&mut st, Msg::SyncModeReady(easy_read()));
+    {
+        let e = st.sync.mode.epoch;
+        update(&mut st, Msg::SyncModeReady(e, easy_read()));
+    }
     st
 }
 
@@ -50,7 +53,10 @@ fn the_mode_is_read_once_after_the_keys_are_ready_and_never_again_by_a_poll() {
     assert_eq!(reads(&fx), 1);
     assert_eq!(st.sync.mode.view, ModeView::Reading);
 
-    update(&mut st, Msg::SyncModeReady(easy_read()));
+    {
+        let e = st.sync.mode.epoch;
+        update(&mut st, Msg::SyncModeReady(e, easy_read()));
+    }
     assert_eq!(st.sync.mode.view, ModeView::Known(EscrowMode::Easy));
 
     // Device refreshes, syncs and finished device actions do not ask again.
@@ -70,7 +76,10 @@ fn the_mode_is_read_once_after_the_keys_are_ready_and_never_again_by_a_poll() {
 fn a_failed_read_shows_unknown_and_retry_reads_once_more() {
     let mut st = restored();
     update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
-    update(&mut st, Msg::SyncModeReady(Err(SyncError::Network)));
+    {
+        let e = st.sync.mode.epoch;
+        update(&mut st, Msg::SyncModeReady(e, Err(SyncError::Network)));
+    }
     assert_eq!(st.sync.mode.view, ModeView::Unknown);
     assert_eq!(
         st.sync.keys,
@@ -181,4 +190,67 @@ fn a_regenerated_code_asks_again_once() {
     assert_eq!(reads(&fx), 0, "the card is up; the read waits for Ready");
     let fx = update(&mut st, Msg::SyncRecoverySaved);
     assert_eq!(reads(&fx), 1);
+}
+
+#[test]
+fn an_answer_from_before_a_sign_out_is_dropped_even_if_it_arrives_first() {
+    let mut st = restored();
+    let old = {
+        let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+        assert_eq!(reads(&fx), 1);
+        st.sync.mode.epoch
+    };
+    // Signed out and straight in again, as someone else, before the first read came back.
+    update(&mut st, Msg::SyncSignOut { forget_data: false });
+    update(
+        &mut st,
+        Msg::SyncRestored {
+            available: true,
+            account: Some(Account {
+                email: "x@y.z".into(),
+            }),
+        },
+    );
+    let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+    assert_eq!(reads(&fx), 1);
+    let new = st.sync.mode.epoch;
+    assert_ne!(old, new);
+
+    update(&mut st, Msg::SyncModeReady(old, easy_read()));
+    assert_eq!(
+        st.sync.mode.view,
+        ModeView::Reading,
+        "the old account's answer is not this account's"
+    );
+    update(&mut st, Msg::SyncModeReady(new, easy_read()));
+    assert_eq!(st.sync.mode.view, ModeView::Known(EscrowMode::Easy));
+}
+
+#[test]
+fn a_change_while_a_read_is_on_its_way_starts_a_new_read_and_drops_the_old_answer() {
+    let mut st = restored();
+    update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
+    let old = st.sync.mode.epoch;
+    assert_eq!(st.sync.mode.view, ModeView::Reading);
+
+    update(&mut st, Msg::SyncKeyAction(KeyAction::RegenerateRecovery));
+    update(
+        &mut st,
+        Msg::SyncKeyDone(Ok(KeyDone::NewRecovery(RecoveryText::new("C".into())))),
+    );
+    let fx = update(&mut st, Msg::SyncRecoverySaved);
+    assert!(
+        matches!(fx.as_slice(), [.., Effect::SyncMode(_, e)] if *e != old),
+        "the new read carries the new epoch"
+    );
+
+    update(&mut st, Msg::SyncModeReady(old, easy_read()));
+    assert_eq!(
+        st.sync.mode.view,
+        ModeView::Reading,
+        "the old answer is dropped"
+    );
+    let new = st.sync.mode.epoch;
+    update(&mut st, Msg::SyncModeReady(new, easy_read()));
+    assert_eq!(st.sync.mode.view, ModeView::Known(EscrowMode::Easy));
 }

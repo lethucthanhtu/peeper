@@ -3,6 +3,8 @@
 //! A new language needs one table module (`i18n/<lang>.rs`), a [`Lang`] / `LanguagePref`
 //! variant and one match arm in [`tr`]. Every key is checked exhaustively at compile time.
 
+#[macro_use]
+mod words;
 mod access;
 mod en;
 mod errors;
@@ -1364,7 +1366,6 @@ define_keys! {
     SyncCodesMatchHint,
     SyncCodesConfirmed,
     SyncDevicesRemoved,
-    SyncDevicesAdded,
     SyncNoticeSeen,
     SyncRecoverTitle,
     SyncRecoverField,
@@ -3070,10 +3071,6 @@ pub fn sync_remove_ask(name: &str) -> String {
 
 pub fn sync_devices_removed(names: &str) -> String {
     fmt1(current(), Key::SyncDevicesRemoved, "{names}", names)
-}
-
-pub fn sync_devices_added(names: &str) -> String {
-    fmt1(current(), Key::SyncDevicesAdded, "{names}", names)
 }
 
 /// Short label displayed directly beneath each round accent swatch in Settings > Appearance.

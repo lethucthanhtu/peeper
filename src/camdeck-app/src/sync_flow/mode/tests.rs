@@ -32,7 +32,7 @@ fn the_mode_is_read_once_and_then_served_from_the_cache() {
     assert_eq!(f.mode_read_due(), Some(account()), "the first read is due");
     assert_eq!(f.mode.view, ModeView::Reading);
     assert_eq!(f.mode_read_due(), None, "not twice while it is on its way");
-    f.mode_read_done(read(EscrowMode::Easy, EscrowStatus::Stored));
+    f.mode_read_done(f.mode.epoch, read(EscrowMode::Easy, EscrowStatus::Stored));
     assert_eq!(f.mode.mode(), Some(EscrowMode::Easy));
     for _ in 0..50 {
         // The UI's per-frame look, a device-list refresh and a sync tick never ask again.
@@ -53,23 +53,26 @@ fn no_read_before_the_keys_are_usable() {
 fn a_failed_read_shows_unknown_and_only_a_retry_asks_again() {
     let mut f = ready();
     f.mode_read_due();
-    f.mode_read_done(Err(SyncError::Network));
+    f.mode_read_done(f.mode.epoch, Err(SyncError::Network));
     assert_eq!(f.mode.view, ModeView::Unknown);
     assert_eq!(f.mode.mode(), None, "nothing is guessed");
     assert_eq!(f.mode_read_due(), None, "no read by itself");
     assert_eq!(f.retry_mode_read(), Some(account()));
     assert_eq!(f.mode.view, ModeView::Reading);
-    f.mode_read_done(read(EscrowMode::Strict, EscrowStatus::NotUsed));
+    f.mode_read_done(
+        f.mode.epoch,
+        read(EscrowMode::Strict, EscrowStatus::NotUsed),
+    );
     assert_eq!(f.mode.mode(), Some(EscrowMode::Strict));
 }
 
 #[test]
 fn an_answer_nobody_asked_for_is_dropped() {
     let mut f = ready();
-    f.mode_read_done(read(EscrowMode::Easy, EscrowStatus::Stored));
+    f.mode_read_done(f.mode.epoch, read(EscrowMode::Easy, EscrowStatus::Stored));
     assert_eq!(f.mode.view, ModeView::Unread);
     f.sign_out();
-    f.mode_read_done(read(EscrowMode::Easy, EscrowStatus::Stored));
+    f.mode_read_done(f.mode.epoch, read(EscrowMode::Easy, EscrowStatus::Stored));
     assert_eq!(f.mode.view, ModeView::Unread);
 }
 
@@ -78,7 +81,7 @@ fn a_removed_device_or_a_new_code_asks_for_one_more_read() {
     for done in [KeyDone::NewRecovery(code("N")), KeyDone::Recovered] {
         let mut f = ready();
         f.mode_read_due();
-        f.mode_read_done(read(EscrowMode::Easy, EscrowStatus::Stored));
+        f.mode_read_done(f.mode.epoch, read(EscrowMode::Easy, EscrowStatus::Stored));
         assert!(f.begin_key_action());
         f.key_done(Ok(done));
         assert_eq!(f.mode.view, ModeView::Unread);
@@ -89,7 +92,10 @@ fn a_removed_device_or_a_new_code_asks_for_one_more_read() {
 fn a_switch_sets_the_cache_from_its_answer_without_a_read() {
     let mut f = ready();
     f.mode_read_due();
-    f.mode_read_done(read(EscrowMode::Strict, EscrowStatus::NotUsed));
+    f.mode_read_done(
+        f.mode.epoch,
+        read(EscrowMode::Strict, EscrowStatus::NotUsed),
+    );
     assert!(f.begin_key_action());
     f.note_key_action(&KeyAction::SetMode(EscrowMode::Easy));
     assert_eq!(f.mode.switching, Some(EscrowMode::Easy));
@@ -144,7 +150,7 @@ fn strict_and_an_unstored_easy_code_are_shown_once() {
 fn a_half_done_switch_to_strict_is_kept_for_a_retry() {
     let mut f = ready();
     f.mode_read_due();
-    f.mode_read_done(read(EscrowMode::Easy, EscrowStatus::Stored));
+    f.mode_read_done(f.mode.epoch, read(EscrowMode::Easy, EscrowStatus::Stored));
     assert!(f.begin_key_action());
     f.note_key_action(&KeyAction::SetMode(EscrowMode::Strict));
     assert_eq!(
@@ -177,7 +183,10 @@ fn a_half_done_switch_to_strict_is_kept_for_a_retry() {
 fn a_failed_switch_changes_nothing_and_says_why() {
     let mut f = ready();
     f.mode_read_due();
-    f.mode_read_done(read(EscrowMode::Strict, EscrowStatus::NotUsed));
+    f.mode_read_done(
+        f.mode.epoch,
+        read(EscrowMode::Strict, EscrowStatus::NotUsed),
+    );
     assert!(f.begin_key_action());
     f.note_key_action(&KeyAction::SetMode(EscrowMode::Easy));
     f.key_done(Err(SyncError::Network));
@@ -224,4 +233,51 @@ fn strict_setup_still_shows_the_recovery_card() {
     assert_eq!(f.keys_ready(shown), None);
     assert!(matches!(f.keys, KeyPhase::ShowRecovery { .. }));
     assert_eq!(f.status, SyncStatus::NeedsKey);
+}
+
+#[test]
+fn removing_a_device_shows_no_code_when_the_server_holds_it_but_a_new_code_still_does() {
+    let remove = KeyAction::Remove("d".into());
+    let stored = skip_saved_step_done(
+        &remove,
+        Ok(KeyDone::NewRecovery(code("C"))),
+        EscrowStatus::Stored,
+    );
+    assert_eq!(stored, Ok(KeyDone::Rotated));
+    for status in [EscrowStatus::NotStored, EscrowStatus::NotUsed] {
+        let shown = skip_saved_step_done(&remove, Ok(KeyDone::NewRecovery(code("C"))), status);
+        assert!(matches!(shown, Ok(KeyDone::NewRecovery(_))), "{status:?}");
+    }
+    let asked = skip_saved_step_done(
+        &KeyAction::RegenerateRecovery,
+        Ok(KeyDone::NewRecovery(code("C"))),
+        EscrowStatus::Stored,
+    );
+    assert!(
+        matches!(asked, Ok(KeyDone::NewRecovery(_))),
+        "asked for: shown"
+    );
+
+    let mut f = ready();
+    f.mode_read_due();
+    f.mode_read_done(f.mode.epoch, read(EscrowMode::Easy, EscrowStatus::Stored));
+    assert!(f.begin_key_action());
+    assert_eq!(f.key_done(Ok(KeyDone::Rotated)), None);
+    assert_eq!(f.keys, KeyPhase::Ready, "no recovery card");
+    assert_eq!(f.mode.view, ModeView::Unread, "the escrow is read again");
+}
+
+#[test]
+fn an_answer_with_an_old_epoch_is_dropped() {
+    let mut f = ready();
+    f.mode_read_due();
+    let old = f.mode.epoch;
+    f.sign_out();
+    f.restored(true, Some(account()));
+    f.keys_ready(Ok(KeyOutcome::Ready));
+    assert_eq!(f.mode_read_due(), Some(account()));
+    f.mode_read_done(old, read(EscrowMode::Strict, EscrowStatus::NotUsed));
+    assert_eq!(f.mode.view, ModeView::Reading);
+    f.mode_read_done(f.mode.epoch, read(EscrowMode::Easy, EscrowStatus::Stored));
+    assert_eq!(f.mode.mode(), Some(EscrowMode::Easy));
 }

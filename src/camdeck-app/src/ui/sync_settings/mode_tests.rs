@@ -97,7 +97,7 @@ fn a_half_done_switch_says_so_and_retries_the_switch_to_strict() {
 }
 
 #[test]
-fn easy_with_an_unstored_code_says_so_and_retries_easy() {
+fn easy_with_an_unstored_code_says_so_and_retries_easy_after_asking() {
     let mut h = open(ready_with(ModeState::known(
         EscrowMode::Easy,
         EscrowStatus::NotStored,
@@ -105,6 +105,14 @@ fn easy_with_an_unstored_code_says_so_and_retries_easy() {
     let _ = h.get_by_label(words::mode_not_stored());
     h.get_by_role_and_label(Role::Button, words::mode_try_again())
         .click();
+    h.run();
+    assert!(
+        h.state().sent.is_empty(),
+        "it signs out other devices, so it asks first"
+    );
+    let _ = h.get_by_label(words::mode_ask_easy());
+    let all = h.get_all_by_role_and_label(Role::Button, words::mode_to_easy());
+    all.last().expect("the question's button").click();
     h.run();
     assert_eq!(h.state().sent.len(), 1);
     assert!(

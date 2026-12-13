@@ -216,6 +216,7 @@ fn signed_in(
     theme::settings_divider(ui);
     theme::settings_row(ui, &i18n::sync_signed_in_as(email), None, |ui| {
         // While the question is open it carries the only "Sign out" button.
+        // It waits while a key action runs: the state refuses it then too.
         if !form.confirm_sign_out
             && theme::icon_text_button(
                 ui,
@@ -223,7 +224,7 @@ fn signed_in(
                 None,
                 i18n::t(Key::SyncSignOut),
                 true,
-                true,
+                !sync.key_busy,
             )
             .clicked()
         {

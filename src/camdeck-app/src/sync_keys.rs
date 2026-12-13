@@ -30,6 +30,8 @@ use crate::sync_flow::{
 };
 use crate::sync_mode;
 
+mod devices;
+
 /// Where this device's id is kept. Not secret, but it lives next to the keys it belongs to.
 pub const DEVICE_ID_NAME: &str = "sync/device-id";
 
@@ -94,6 +96,9 @@ pub struct DirectoryKeys {
     escrow: Option<Escrow>,
     /// How the last change of the recovery code left the escrow, see [`Self::escrow_status`].
     last_escrow: Mutex<EscrowStatus>,
+    /// Counts the times this PC forgot the account (sign-out). A switch that started before one
+    /// must not mark the next account Strict, see [`Self::confirm_strict`].
+    session: Mutex<u64>,
 }
 
 impl DirectoryKeys {
@@ -112,6 +117,7 @@ impl DirectoryKeys {
             kdf,
             escrow: None,
             last_escrow: Mutex::new(EscrowStatus::NotUsed),
+            session: Mutex::new(0),
         }
     }
 
@@ -131,12 +137,18 @@ impl DirectoryKeys {
     /// and an Argon2id run, so the UI must call it once, keep the answer and refresh it only
     /// after a mode change. Anything that gates a local, security-relevant decision on it (the
     /// camera-password gate of decision 2A) must rest on local authenticated state instead: the
-    /// answer comes from the server.
+    /// answer comes from the server. The server may only close that gate: an Easy answer clears
+    /// the local Strict flag (the code is on the server, so this PC no longer vouches for Strict),
+    /// and a Strict answer never sets it.
     pub fn mode(&self) -> Result<EscrowMode, SyncError> {
-        match &self.escrow {
-            Some(escrow) => escrow.mode(&*self.dir).map_err(|e| key_error(e.into())),
-            None => Ok(EscrowMode::Strict),
+        let mode = match &self.escrow {
+            Some(escrow) => escrow.mode(&*self.dir).map_err(|e| key_error(e.into()))?,
+            None => EscrowMode::Strict,
+        };
+        if mode == EscrowMode::Easy {
+            sync_mode::clear_strict(&*self.store);
         }
+        Ok(mode)
     }
 
     /// How the last new recovery code (a new account, a regenerated code, a removed device or
@@ -146,9 +158,31 @@ impl DirectoryKeys {
         *lock(&self.last_escrow)
     }
 
-    /// May camera passwords sync from this PC? Local state only, see [`sync_mode`].
-    pub fn secret_sync_allowed(&self) -> bool {
-        sync_mode::secret_sync_allowed(&*self.store)
+    /// May camera passwords of `account` sync from this PC? Local state only, see [`sync_mode`].
+    pub fn secret_sync_allowed(&self, account: &Account) -> bool {
+        sync_mode::secret_sync_allowed(&*self.store, account)
+    }
+
+    fn current_session(&self) -> u64 {
+        *lock(&self.session)
+    }
+
+    /// Marks `account` Strict, unless this PC forgot the account since `session` began. The check
+    /// and the write happen under one lock, so a sign-out cannot slip between them.
+    fn confirm_strict(&self, session: u64, account: &Account) {
+        let now = lock(&self.session);
+        if *now == session {
+            sync_mode::mark_strict(&*self.store, account);
+        }
+    }
+
+    /// This PC forgets the account: ends the session (a switch still running will not mark
+    /// anything), closes the camera-password gate and forgets how the escrow was left.
+    fn end_session(&self) {
+        let mut session = lock(&self.session);
+        *session += 1;
+        sync_mode::clear_strict(&*self.store);
+        self.record(EscrowStatus::NotUsed);
     }
 
     fn record(&self, status: EscrowStatus) {
@@ -166,11 +200,12 @@ impl DirectoryKeys {
     /// one, and could otherwise read the new code), then rotates, then stores the new code. A
     /// session that cannot be ended stops the switch before anything changes. The code in use
     /// cannot be read back on a Ready device, so Easy cannot just upload "the current code".
-    pub fn set_mode(&self, mode: EscrowMode) -> Result<ModeChange, ModeError> {
+    pub fn set_mode(&self, account: &Account, mode: EscrowMode) -> Result<ModeChange, ModeError> {
         let escrow = self
             .escrow
             .as_ref()
             .ok_or(ModeError::Failed(SyncError::Unavailable))?;
+        let session = self.current_session();
         let (svc, _) = self.service().map_err(ModeError::Failed)?;
         self.record(EscrowStatus::NotUsed);
         if mode == EscrowMode::Easy {
@@ -202,7 +237,7 @@ impl DirectoryKeys {
         };
         self.record(status);
         if mode == EscrowMode::Strict {
-            sync_mode::mark_strict(&*self.store);
+            self.confirm_strict(session, account);
         }
         tracing::info!("sync escrow mode set to {mode:?}");
         Ok(ModeChange {
@@ -341,7 +376,8 @@ impl crate::record_sync::runner::KeyringSource for DirectoryKeys {
 }
 
 impl SyncKeys for DirectoryKeys {
-    fn prepare(&self, _: &Account) -> Result<KeyOutcome, SyncError> {
+    fn prepare(&self, account: &Account) -> Result<KeyOutcome, SyncError> {
+        let session = self.current_session();
         let (svc, _) = self.service()?;
         match svc.state().map_err(key_error)? {
             KeyState::Ready => Ok(KeyOutcome::Ready),
@@ -351,7 +387,7 @@ impl SyncKeys for DirectoryKeys {
                 // A new account starts Easy. Never done for an account that already exists.
                 if self.escrow.is_none() {
                     // No escrow in this build: the account is Strict, made by this device.
-                    sync_mode::mark_strict(&*self.store);
+                    self.confirm_strict(session, account);
                 }
                 self.record(match &self.escrow {
                     Some(escrow) if escrow.publish(&*self.dir, &code) => EscrowStatus::Stored,
@@ -384,7 +420,7 @@ impl SyncKeys for DirectoryKeys {
         }
     }
 
-    fn view(&self, _: &Account) -> Result<KeyView, SyncError> {
+    fn view(&self, account: &Account) -> Result<KeyView, SyncError> {
         let (svc, me) = self.service()?;
         let pending = svc
             .pending()
@@ -408,10 +444,15 @@ impl SyncKeys for DirectoryKeys {
             })
             .collect();
         devices.sort_by(|a, b| b.this_device.cmp(&a.this_device).then(a.name.cmp(&b.name)));
+        devices::save(&*self.store, account, devices.iter().map(|d| d.id.as_str()));
         Ok(KeyView { devices, pending })
     }
 
-    fn act(&self, _: &Account, action: &KeyAction) -> Result<KeyDone, SyncError> {
+    fn devices_seen(&self, account: &Account) -> Option<Vec<String>> {
+        devices::load(&*self.store, account)
+    }
+
+    fn act(&self, account: &Account, action: &KeyAction) -> Result<KeyDone, SyncError> {
         let (svc, _) = self.service()?;
         match action {
             KeyAction::Approve(id) => svc
@@ -434,7 +475,7 @@ impl SyncKeys for DirectoryKeys {
             KeyAction::RegenerateRecovery => {
                 self.rotated(Rotation::Regenerate, || svc.regenerate_recovery(self.kdf))
             }
-            KeyAction::SetMode(mode) => match self.set_mode(*mode) {
+            KeyAction::SetMode(mode) => match self.set_mode(account, *mode) {
                 Ok(change) => Ok(KeyDone::ModeSet {
                     mode: *mode,
                     code: change.code,
@@ -465,7 +506,7 @@ impl SyncKeys for DirectoryKeys {
         if let Ok((svc, _)) = self.service() {
             svc.forget_local();
         }
-        sync_mode::clear_strict(&*self.store);
+        self.end_session();
     }
 
     fn mode(&self) -> Result<EscrowMode, SyncError> {
@@ -478,6 +519,7 @@ impl SyncKeys for DirectoryKeys {
 
     fn forget_all_local(&self) {
         // Not through `service()`: that would make a device id just to delete it.
+        self.end_session();
         for name in [
             DEVICE_ID_NAME,
             keys::KEYRING_NAME,
@@ -487,6 +529,7 @@ impl SyncKeys for DirectoryKeys {
             keys::PAIR_APPROVER_NAME,
             keys::PAIR_CONFIRMED_NAME,
             sync_mode::STRICT_CONFIRMED_NAME,
+            devices::DEVICES_SEEN_NAME,
         ] {
             self.store.delete(name);
         }

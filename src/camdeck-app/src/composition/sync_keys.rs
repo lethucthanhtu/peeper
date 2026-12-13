@@ -16,15 +16,16 @@ pub(super) fn prepare(rt: &Runtime, n: Notifier, account: Account) {
     });
 }
 
-/// The one read of the account's recovery mode.
-pub(super) fn read_mode(rt: &Runtime, n: Notifier) {
+/// The one read of the account's recovery mode. The answer carries `epoch` back, so the state
+/// can tell it from a read that began before a sign-out.
+pub(super) fn read_mode(rt: &Runtime, n: Notifier, epoch: u64) {
     let keys = rt.sync_keys.clone();
     rt.handle.spawn_blocking(move || {
         let read = keys.mode().map(|mode| ModeRead {
             mode,
             escrow: keys.escrow_status(),
         });
-        n.send(Msg::SyncModeReady(read));
+        n.send(Msg::SyncModeReady(epoch, read));
     });
 }
 
@@ -32,6 +33,10 @@ pub(super) fn read_mode(rt: &Runtime, n: Notifier) {
 pub(super) fn view(rt: &Runtime, n: Notifier, account: Account) {
     let keys = rt.sync_keys.clone();
     rt.handle.spawn_blocking(move || {
+        // Before the fetch, which saves the new list over the old one.
+        if let Some(ids) = keys.devices_seen(&account) {
+            n.send(Msg::SyncDevicesSeen(account.clone(), ids));
+        }
         n.send(Msg::SyncKeyView(keys.view(&account)));
     });
 }
@@ -40,6 +45,8 @@ pub(super) fn view(rt: &Runtime, n: Notifier, account: Account) {
 pub(super) fn act(rt: &Runtime, n: Notifier, account: Account, action: KeyAction) {
     let keys = rt.sync_keys.clone();
     rt.handle.spawn_blocking(move || {
-        n.send(Msg::SyncKeyDone(keys.act(&account, &action)));
+        let done = keys.act(&account, &action);
+        let done = crate::sync_flow::skip_saved_step_done(&action, done, keys.escrow_status());
+        n.send(Msg::SyncKeyDone(done));
     });
 }

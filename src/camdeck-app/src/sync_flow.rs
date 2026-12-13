@@ -13,8 +13,10 @@ use secrecy::ExposeSecret as _;
 
 use crate::sync_escrow::{EscrowMode, EscrowStatus};
 
+mod devices;
 mod mode;
-pub use mode::{ModeRead, ModeState, ModeView, skip_saved_step};
+pub use devices::DeviceNotice;
+pub use mode::{ModeRead, ModeState, ModeView, skip_saved_step, skip_saved_step_done};
 
 /// The signed-in account. Only what the UI shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,6 +198,9 @@ pub enum KeyDone {
     /// A new recovery code; the old one no longer works. Removing a device also makes one, so
     /// the removed device cannot use the old code's key (ADR-0051).
     NewRecovery(RecoveryText),
+    /// A device was removed and the key rotated, and the server already holds the new recovery
+    /// code (Easy): there is nothing for the user to save, so nothing is shown (ADR-0077).
+    Rotated,
     /// This PC now trusts the device that showed the same code.
     PairingConfirmed,
     /// The account is now in `mode`. `code` is the new recovery code; `escrowed` says whether the
@@ -210,48 +215,6 @@ pub enum KeyDone {
     ModeHalfDone(SyncError),
 }
 
-/// The device list changed since the last time this PC fetched it: a device was removed (and the
-/// key rotated) or added. Shown until the user has seen it, so a change nobody here made stands
-/// out (ADR-0051, residual fork risk).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DeviceNotice {
-    pub removed: Vec<String>,
-    pub added: Vec<String>,
-}
-
-impl DeviceNotice {
-    /// What changed from `before` to `after`, by device id; `None` when nothing did.
-    pub fn between(before: &KeyView, after: &KeyView) -> Option<DeviceNotice> {
-        let has = |v: &KeyView, id: &str| v.devices.iter().any(|d| d.id == id);
-        let removed: Vec<String> = before
-            .devices
-            .iter()
-            .filter(|d| !has(after, &d.id))
-            .map(|d| d.name.clone())
-            .collect();
-        let added: Vec<String> = after
-            .devices
-            .iter()
-            .filter(|d| !has(before, &d.id))
-            .map(|d| d.name.clone())
-            .collect();
-        (!removed.is_empty() || !added.is_empty()).then_some(DeviceNotice { removed, added })
-    }
-
-    fn merge(self, newer: DeviceNotice) -> DeviceNotice {
-        let mut out = self;
-        for name in newer.removed {
-            if let Some(i) = out.added.iter().position(|n| *n == name) {
-                out.added.remove(i);
-            } else {
-                out.removed.push(name);
-            }
-        }
-        out.added.extend(newer.added);
-        out
-    }
-}
-
 /// The account keys (ADR-0051, decision A). Calls block, so the app runs them off the UI thread.
 /// No secret ever comes back except a fresh recovery code, which is shown once.
 pub trait SyncKeys: Send + Sync {
@@ -260,6 +223,11 @@ pub trait SyncKeys: Send + Sync {
     fn prepare(&self, account: &Account) -> Result<KeyOutcome, SyncError>;
     /// The devices on the account and the approvals waiting for this one.
     fn view(&self, account: &Account) -> Result<KeyView, SyncError>;
+    /// The ids of the devices the last list fetched on this PC held, if one was saved for
+    /// `account`. Read before [`Self::view`], which saves the new list. Local only.
+    fn devices_seen(&self, _: &Account) -> Option<Vec<String>> {
+        None
+    }
     fn act(&self, account: &Account, action: &KeyAction) -> Result<KeyDone, SyncError>;
     /// Forgets this PC's copy of the keys (sign-out). The account itself is untouched.
     fn forget_local(&self);
@@ -398,6 +366,8 @@ pub struct SyncFlow {
     pub key_error: Option<SyncError>,
     /// The device list changed since this PC last saw it.
     pub device_notice: Option<DeviceNotice>,
+    /// The ids of the devices the last session saw, until the first list of this one is compared.
+    pub devices_before: Option<Vec<String>>,
     /// The account's recovery mode, read once and kept.
     pub mode: ModeState,
 }
@@ -414,6 +384,7 @@ impl Default for SyncFlow {
             key_busy: false,
             key_error: None,
             device_notice: None,
+            devices_before: None,
             mode: ModeState::default(),
         }
     }
@@ -513,7 +484,7 @@ impl SyncFlow {
                 // Easy: the server holds the code, so there is nothing to save. We just made
                 // the account that way, so the mode is known without a read.
                 self.keys = KeyPhase::Ready;
-                self.mode = ModeState::known(EscrowMode::Easy, EscrowStatus::Stored);
+                self.mode.set_known(EscrowMode::Easy, EscrowStatus::Stored);
                 self.account.clone()
             }
             Ok(KeyOutcome::AwaitingApproval { code, confirmed }) => {
@@ -560,11 +531,15 @@ impl SyncFlow {
         }
         match result {
             Ok(view) => {
-                // The first list after sign-in is the baseline; later ones are compared to it.
-                let change = self
-                    .key_view
-                    .as_ref()
-                    .and_then(|before| DeviceNotice::between(before, &view));
+                // The first list after sign-in is compared to what an earlier session saw, if
+                // anything was saved; later ones are compared to the one before.
+                let change = match &self.key_view {
+                    Some(before) => DeviceNotice::between(before, &view),
+                    None => self
+                        .devices_before
+                        .take()
+                        .and_then(|ids| DeviceNotice::added_since(&ids, &view)),
+                };
                 if let Some(change) = change {
                     self.device_notice = Some(match self.device_notice.take() {
                         Some(old) => old.merge(change),
@@ -575,6 +550,14 @@ impl SyncFlow {
                 self.key_view = Some(view);
             }
             Err(e) => self.key_error = Some(e),
+        }
+    }
+
+    /// What the last session saw of the device list, for `account`. Only the first list after
+    /// sign-in uses it, and an answer for another account (a quick sign-out and sign-in) is dropped.
+    pub fn devices_seen_before(&mut self, account: &Account, ids: Vec<String>) {
+        if self.account.as_ref() == Some(account) && self.key_view.is_none() {
+            self.devices_before = Some(ids);
         }
     }
 
@@ -621,7 +604,7 @@ impl SyncFlow {
             }
             Ok(KeyDone::Approved | KeyDone::Denied) => None,
             // `settle_mode` took these.
-            Ok(KeyDone::ModeSet { .. } | KeyDone::ModeHalfDone(_)) => None,
+            Ok(KeyDone::ModeSet { .. } | KeyDone::ModeHalfDone(_) | KeyDone::Rotated) => None,
             Err(e) => {
                 self.key_error = Some(e);
                 None
@@ -638,7 +621,8 @@ impl SyncFlow {
         self.key_busy = false;
         self.key_error = None;
         self.device_notice = None;
-        self.mode = ModeState::default();
+        self.devices_before = None;
+        self.mode.reset();
     }
 
     /// The tone and key of the one-line status, for the Settings chip and for a title-bar

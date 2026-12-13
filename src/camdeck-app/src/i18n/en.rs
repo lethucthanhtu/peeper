@@ -1500,7 +1500,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncDevicesRemoved => {
             "Devices changed: {names} removed. If you did not do this, check your other devices."
         }
-        Key::SyncDevicesAdded => "Devices changed: {names} added.",
         Key::SyncNoticeSeen => "Got it",
         Key::SyncRecoverTitle => "No other device? Use your recovery code",
         Key::SyncRecoverField => "Recovery code",

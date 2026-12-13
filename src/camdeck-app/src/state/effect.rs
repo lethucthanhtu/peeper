@@ -32,9 +32,9 @@ pub enum Effect {
     SyncPushRecords,
     /// Fetches the device list; answers with [`Msg::SyncKeyView`].
     SyncKeyView(Account),
-    /// Reads the account's recovery mode; answers with [`Msg::SyncModeReady`]. Costs server reads,
-    /// so the reducer sends it once per sign-in and after a change.
-    SyncMode(Account),
+    /// Reads the account's recovery mode; answers with [`Msg::SyncModeReady`] carrying the same
+    /// epoch. Costs server reads, so the reducer sends it once per sign-in and after a change.
+    SyncMode(Account, u64),
     /// Runs a key action; answers with [`Msg::SyncKeyDone`].
     SyncKeyAction(Account, KeyAction),
     /// Forgets the session and this PC's copy of the keys; with `forget_data` also the device id

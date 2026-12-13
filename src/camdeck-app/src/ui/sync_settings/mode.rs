@@ -82,8 +82,9 @@ pub(super) fn mode_section(
             msgs.push(Msg::SyncKeyAction(KeyAction::SetMode(EscrowMode::Strict)));
         });
     } else if current == Some(EscrowMode::Easy) && state.escrow == EscrowStatus::NotStored {
+        // Same question as the switch: setting Easy again signs the other devices out.
         undone(ui, words::mode_not_stored(), idle, || {
-            msgs.push(Msg::SyncKeyAction(KeyAction::SetMode(EscrowMode::Easy)));
+            form.ask_mode(EscrowMode::Easy);
         });
     }
 }

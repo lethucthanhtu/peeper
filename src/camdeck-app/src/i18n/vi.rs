@@ -1486,7 +1486,6 @@ pub fn lookup(key: Key) -> &'static str {
         Key::SyncDevicesRemoved => {
             "Thiết bị đã thay đổi: đã gỡ {names}. Nếu không phải bạn làm, hãy kiểm tra các thiết bị khác."
         }
-        Key::SyncDevicesAdded => "Thiết bị đã thay đổi: đã thêm {names}.",
         Key::SyncNoticeSeen => "Đã hiểu",
         Key::SyncRecoverTitle => "Không còn thiết bị nào khác? Dùng mã khôi phục",
         Key::SyncRecoverField => "Mã khôi phục",

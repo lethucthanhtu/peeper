@@ -73,11 +73,13 @@ fn forget_all_local_deletes_every_sync_entry_without_touching_the_network() {
         dk.prepare(&account()),
         Ok(KeyOutcome::NewRecovery(_))
     ));
+    dk.view(&account()).unwrap();
     let names = [
         DEVICE_ID_NAME,
         keys::KEYRING_NAME,
         keys::DEVICE_SECRET_NAME,
         keys::ACCOUNT_PIN_NAME,
+        devices::DEVICES_SEEN_NAME,
     ];
     let held = |name: &str| {
         secrets
@@ -96,6 +98,7 @@ fn forget_all_local_deletes_every_sync_entry_without_touching_the_network() {
             keys::PAIR_NONCE_NAME,
             keys::PAIR_APPROVER_NAME,
             keys::PAIR_CONFIRMED_NAME,
+            devices::DEVICES_SEEN_NAME,
         ]
         .iter()
         .any(|n| held(n)),
@@ -393,4 +396,52 @@ fn names_from_the_directory_are_cleaned_before_they_are_shown() {
     let b = device(&dir, "lap\u{202E}top\u{0000}");
     waiting(&b);
     assert_eq!(a.view(&account()).unwrap().pending[0].name, "laptop");
+}
+
+#[test]
+fn a_device_added_while_this_pc_was_closed_is_named_on_the_next_list() {
+    let dir = Arc::new(MemoryDirectory::new());
+    let (a, _) = first(&dir);
+    assert_eq!(
+        a.devices_seen(&account()),
+        None,
+        "the first list ever has nothing to compare to"
+    );
+    a.view(&account()).unwrap();
+    let saved = a.devices_seen(&account()).expect("the list was saved");
+    assert_eq!(saved.len(), 1);
+
+    // The PC is closed; a laptop is paired from another session of the same store.
+    let b = device(&dir, "laptop");
+    let (id, _) = code_on_both(&a, &b);
+    a.act(&account(), &KeyAction::Approve(id)).unwrap();
+
+    assert_eq!(
+        a.devices_seen(&account()),
+        Some(saved.clone()),
+        "reading does not change what was saved"
+    );
+    let view = a.view(&account()).unwrap();
+    let notice = crate::sync_flow::DeviceNotice::added_since(&saved, &view).unwrap();
+    assert_eq!(notice.added, vec!["laptop".to_owned()]);
+    assert!(notice.removed.is_empty());
+    assert_eq!(a.devices_seen(&account()).unwrap().len(), 2);
+}
+
+#[test]
+fn the_saved_device_list_belongs_to_one_account() {
+    let dir = Arc::new(MemoryDirectory::new());
+    let (a, _) = first(&dir);
+    a.view(&account()).unwrap();
+    let other = Account {
+        email: "other@b.c".into(),
+    };
+    assert_eq!(a.devices_seen(&other), None);
+    let same = Account {
+        email: " A@B.C ".into(),
+    };
+    assert!(
+        a.devices_seen(&same).is_some(),
+        "email case and spaces do not matter"
+    );
 }

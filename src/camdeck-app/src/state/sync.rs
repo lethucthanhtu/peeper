@@ -104,18 +104,25 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             fx.extend(read_mode_if_due(&mut state.sync));
             fx
         }
-        Msg::SyncModeReady(result) => {
-            state.sync.mode_read_done(result);
+        Msg::SyncModeReady(epoch, result) => {
+            state.sync.mode_read_done(epoch, result);
             Vec::new()
         }
-        Msg::SyncModeRetry => state
-            .sync
-            .retry_mode_read()
-            .map(Effect::SyncMode)
-            .into_iter()
-            .collect(),
+        Msg::SyncModeRetry => {
+            let epoch = state.sync.mode.epoch;
+            state
+                .sync
+                .retry_mode_read()
+                .map(|a| Effect::SyncMode(a, epoch))
+                .into_iter()
+                .collect()
+        }
         Msg::SyncDeviceNoticeSeen => {
             state.sync.device_notice_seen();
+            Vec::new()
+        }
+        Msg::SyncDevicesSeen(account, ids) => {
+            state.sync.devices_seen_before(&account, ids);
             Vec::new()
         }
         Msg::SyncKeyView(result) => {
@@ -130,6 +137,11 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 } else {
                     Vec::new()
                 };
+            }
+            // A key action (a mode switch, a new recovery code) is still running on the server's
+            // side: signing out now would leave it to finish for the next account.
+            if state.sync.key_busy {
+                return Vec::new();
             }
             state.sync.sign_out();
             state.sync_auto.stop();
@@ -151,7 +163,8 @@ fn sync_next(sync: &SyncFlow, account: Option<Account>) -> Vec<Effect> {
 
 /// The one read of the account's mode, when it is due (see [`crate::sync_flow::ModeState`]).
 fn read_mode_if_due(sync: &mut SyncFlow) -> Option<Effect> {
-    sync.mode_read_due().map(Effect::SyncMode)
+    let account = sync.mode_read_due()?;
+    Some(Effect::SyncMode(account, sync.mode.epoch))
 }
 
 /// Fetches the device list again when the keys are usable here.
