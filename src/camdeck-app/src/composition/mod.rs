@@ -45,6 +45,7 @@ mod runtime;
 mod scan;
 mod sitemap;
 mod snapshot_batch;
+mod sync_keys;
 mod talk;
 mod tile_follow;
 mod tile_route;
@@ -526,37 +527,10 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             });
         }
         Effect::SyncCancelSignIn => rt.sync.cancel_sign_in(),
-        Effect::SyncKeys(account) => {
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || {
-                let outcome = keys.prepare(&account);
-                // Easy: a code the server now holds is not shown (ADR-0077).
-                let outcome = crate::sync_flow::skip_saved_step(outcome, keys.escrow_status());
-                n.send(Msg::SyncKeysReady(outcome));
-            });
-        }
-        Effect::SyncMode(_) => {
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || {
-                let read = keys.mode().map(|mode| crate::sync_flow::ModeRead {
-                    mode,
-                    escrow: keys.escrow_status(),
-                });
-                n.send(Msg::SyncModeReady(read));
-            });
-        }
-        Effect::SyncKeyView(account) => {
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || {
-                n.send(Msg::SyncKeyView(keys.view(&account)));
-            });
-        }
-        Effect::SyncKeyAction(account, action) => {
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || {
-                n.send(Msg::SyncKeyDone(keys.act(&account, &action)));
-            });
-        }
+        Effect::SyncKeys(account) => sync_keys::prepare(rt, n, account),
+        Effect::SyncMode(_) => sync_keys::read_mode(rt, n),
+        Effect::SyncKeyView(account) => sync_keys::view(rt, n, account),
+        Effect::SyncKeyAction(account, action) => sync_keys::act(rt, n, account, action),
         Effect::SyncRun(account) => records::run(state, rt, account),
         Effect::SyncPushRecords => records::push(state, rt),
         Effect::SyncSignOut { forget_data } => {
