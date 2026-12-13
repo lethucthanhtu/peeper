@@ -134,9 +134,8 @@ fn pose_of(lens: &camdeck_geo::PinholeCamera, xy: [f32; 2], heading_rad: f32) ->
 /// A grid of at most [`GRID_MAX_SIDE`] cells a side around the cameras. A cell is free ground
 /// when a camera is within [`SEE_M`] of its centre, and that camera's bit is set.
 fn grid_around(xy: &[[f32; 2]]) -> PackedGrid {
-    let fold = |axis: usize, init: f32, f: fn(f32, f32) -> f32| {
-        xy.iter().map(|p| p[axis]).fold(init, f)
-    };
+    let fold =
+        |axis: usize, init: f32, f: fn(f32, f32) -> f32| xy.iter().map(|p| p[axis]).fold(init, f);
     let (min_x, max_x) = (fold(0, f32::MAX, f32::min), fold(0, f32::MIN, f32::max));
     let (min_y, max_y) = (fold(1, f32::MAX, f32::min), fold(1, f32::MIN, f32::max));
     if xy.is_empty() {

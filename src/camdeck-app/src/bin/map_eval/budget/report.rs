@@ -127,8 +127,7 @@ mod tests {
     #[test]
     fn json_has_the_numbers_and_checks() {
         let report = Report::new("full", 8, 4, run(Ok(()), true));
-        let json: serde_json::Value =
-            serde_json::to_value(&report).expect("serializes");
+        let json: serde_json::Value = serde_json::to_value(&report).expect("serializes");
         assert_eq!(json["cameras"], 8);
         assert_eq!(json["peak_mb"], 120.0);
         assert_eq!(json["checks"].as_array().map(Vec::len), Some(3));

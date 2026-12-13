@@ -642,7 +642,7 @@ impl TileSource for Tiles {
     }
 
     fn take_frame(&self, id: &DeviceId) -> Option<DecodedFrame> {
-        self.slots.get(id)?.take().inspect(|f| crate::perf::on_present(id, f.seq))
+        crate::perf::taken(id, self.slots.get(id)?.take())
     }
 
     fn set_visible(&self, id: &DeviceId, visible: bool) {

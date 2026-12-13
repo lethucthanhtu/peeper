@@ -209,7 +209,9 @@ mod tests {
             })
         );
         assert_eq!(
-            run(&["--budget", "--scale", "ci", "--helper", "h.exe", "--json", "r.json"]),
+            run(&[
+                "--budget", "--scale", "ci", "--helper", "h.exe", "--json", "r.json"
+            ]),
             Ok(Command::Budget {
                 scale: Scale::Ci,
                 helper: Some(PathBuf::from("h.exe")),

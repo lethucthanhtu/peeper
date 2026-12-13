@@ -9,7 +9,7 @@
 pub mod cpu;
 pub mod frames;
 
-pub use frames::on_present;
+pub use frames::taken;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

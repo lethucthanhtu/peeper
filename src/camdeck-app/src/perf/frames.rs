@@ -5,13 +5,14 @@
 //! numbers is a decoded frame that was replaced before it was ever shown. These counts do not
 //! include access units the demuxer dropped before decoding.
 //!
-//! [`on_present`] is called for every taken frame and costs one relaxed atomic load unless
+//! [`on_present`] (through [`taken`]) is called for every taken frame and costs one relaxed atomic load unless
 //! [`enable`] ran (only `--perf-report` calls it).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex};
 
+use camdeck_core::frame::DecodedFrame;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::sync::lock;
 use serde::Serialize;
@@ -30,6 +31,14 @@ pub fn on_present(id: &DeviceId, seq: u64) {
         return;
     }
     lock(&TILES).entry(id.clone()).or_default().present(seq);
+}
+
+/// Counts `frame`, which the UI took from tile `id`'s slot, and hands it back.
+pub fn taken(id: &DeviceId, frame: Option<DecodedFrame>) -> Option<DecodedFrame> {
+    if let Some(f) = &frame {
+        on_present(id, f.seq);
+    }
+    frame
 }
 
 /// Frames shown and skipped by every tile so far.
@@ -101,30 +110,67 @@ mod tests {
     #[test]
     fn gaps_between_shown_numbers_are_skipped_frames() {
         let t = counter(&[1, 2, 5, 6, 9]);
-        assert_eq!(t, Totals { presented: 5, skipped: 4 });
+        assert_eq!(
+            t,
+            Totals {
+                presented: 5,
+                skipped: 4
+            }
+        );
     }
 
     #[test]
     fn a_restarted_pipeline_is_not_a_gap() {
         let t = counter(&[10, 11, 1, 2, 4]);
-        assert_eq!(t, Totals { presented: 5, skipped: 1 });
+        assert_eq!(
+            t,
+            Totals {
+                presented: 5,
+                skipped: 1
+            }
+        );
     }
 
     #[test]
     fn the_first_frame_of_a_tile_counts_no_gap() {
-        assert_eq!(counter(&[7]), Totals { presented: 1, skipped: 0 });
+        assert_eq!(
+            counter(&[7]),
+            Totals {
+                presented: 1,
+                skipped: 0
+            }
+        );
     }
 
     #[test]
     fn drop_pct_is_skipped_over_all_decoded() {
-        assert_eq!(Totals { presented: 3, skipped: 1 }.drop_pct(), 25.0);
+        assert_eq!(
+            Totals {
+                presented: 3,
+                skipped: 1
+            }
+            .drop_pct(),
+            25.0
+        );
         assert_eq!(Totals::default().drop_pct(), 0.0);
     }
 
     #[test]
     fn totals_add_every_tile() {
-        let a = Totals { presented: 2, skipped: 1 };
-        let b = Totals { presented: 5, skipped: 0 };
-        assert_eq!(a.add(b), Totals { presented: 7, skipped: 1 });
+        let a = Totals {
+            presented: 2,
+            skipped: 1,
+        };
+        let b = Totals {
+            presented: 5,
+            skipped: 0,
+        };
+        assert_eq!(
+            a.add(b),
+            Totals {
+                presented: 7,
+                skipped: 1
+            }
+        );
     }
 }
