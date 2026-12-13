@@ -45,9 +45,12 @@ Facts from the code that shape the design:
 Owner decisions (2026-12-13):
 
 1. **Easy is the default for new accounts.** The first setup uploads the escrow right after it
-   makes the account. The recovery code is still shown once, as in ADR-0051. If that one upload
-   fails, the account starts Strict: the code is still shown, and the escrow status is `NotStored`
-   so the UI can offer to try again.
+   makes the account. If that upload worked, the app shows no recovery code and no "I saved it"
+   step: the server holds the code, and the user can still ask for it under **New recovery code**.
+   If that one upload fails, the account starts Strict: the code is shown once, as in ADR-0051,
+   and the escrow status is `NotStored` so the UI can offer to try again. Remove device on an
+   Easy account whose new code was stored shows no code either; an explicit **New recovery code**
+   still shows it.
 2. **Camera passwords sync only in Strict mode.** The ADR-0066 `secret` kind and its **Sync camera
    passwords** switch are to be available only to a Strict account (§6). Neither exists yet, so
    §6 is a requirement for the lane that builds them.
@@ -173,14 +176,36 @@ says there is no `secret` kind). The lane that builds them must follow these rul
 - The gate must rest on local, authenticated state, never on `mode()`. The server controls the
   escrow row, so a server that hides the row would make an Easy account look Strict, and the
   secrets would then sync to a store whose key the server can open.
-- The local state is a fact this device records itself when it creates a Strict account or
-  switches to Strict. Other devices learn it only through the authenticated account keyring,
-  never from the directory's answer. The exact carrier is chosen when the `secret` kind is built.
-  It must be covered by the keyring's authentication, so the server cannot flip it.
+- The local state is a fact this device records itself when it switches to Strict (or sets up a
+  build without escrow, which is Strict). Other devices learn it only through the authenticated
+  account keyring, never from the directory's answer. The exact carrier for other devices is
+  chosen when the `secret` kind is built. It must be covered by the keyring's authentication, so
+  the server cannot flip it.
 - If the local state is missing or cannot be checked, the answer is "not Strict": no secret syncs.
 - Switching to Easy turns the switch off first (§4).
 
-This lane adds no such state and no gate.
+The L3 UI lane (2026-12-13) adds the local part: `sync_mode::secret_sync_allowed(store, account)`.
+It reads only the local store, never `mode()` or a server answer.
+
+- The flag is bound to the account, not to the device. It holds a hash of the signed-in email,
+  not the account key, because the public key rotates on every recovery rotation. A flag made
+  for another account reads as "not Strict".
+- Only this device writes it, and only when a switch to Strict finishes. The write checks that no
+  sign-out happened since the switch began (one session counter, checked and written under one
+  lock), so a sign-out during a switch leaves the gate closed. The Sign out button is also
+  disabled while a key action runs.
+- The server may only clear it: a mode read that says Easy deletes the flag. A server that hides
+  the row can make the gate close, never open.
+- Sign-out, forgetting this PC and the removal of all local data delete it.
+
+Still open for the `secret` lane:
+
+- Existing Strict accounts, newly paired devices and devices that unlocked with the recovery code
+  have no flag, so the gate stays closed for them. The lane needs a one-time "confirm Strict on
+  this PC" path. It must check the mode with the account's own authenticated state, not only
+  `mode()`.
+- A switch to Easy must delete or re-key the secrets already synced. Turning the sync switch off
+  is not enough: the server could still open the old ciphertext once it holds the recovery code.
 
 ### 7. The UI mode and its cost
 
