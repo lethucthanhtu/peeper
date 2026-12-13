@@ -180,8 +180,8 @@ Rules:
 
 ### 4. PTZ scan policy
 
-**Decided (owner decision 1): session approval.**
-- One tap per PTZ camera per scan, in the scan card on the Map ("Turn Gate cam to map the yard"). The approval lasts for that session; there is no standing opt-in. This tap is a consent action, not a calibration answer.
+**Decided (owner decision 1): one tap per camera per scan.**
+- One tap per PTZ camera per scan, in the scan card on the Map ("Turn Gate cam to map the yard"). The approval is one tap per camera per scan; there is no standing opt-in. This tap is a consent action, not a calibration answer.
 - Existing ADR-0046 budgets, aborts, masking, alert quieting and park apply unchanged (`src/camdeck-app/src/state/scan/`). Manual PTZ always takes over.
 - A camera is scanned once. After that, live-frame matching and cached notification pictures keep it current, so there is little reason to move it unattended.
 - A re-scan is only offered, never started, when registration fails repeatedly or the camera is found to have moved.
@@ -391,7 +391,7 @@ Rules (owner decision 2 = A):
 ## Revisit if
 
 - Synthetic p90 placement stays above 3 m after S7: relax the gate or accept unlinked groups.
-- Notification pictures register in fewer than half of the fixture cases: drop S5 or bring owner decision 1 back for a standing opt-in.
+- Notification pictures register in fewer than half of the fixture cases: drop S5 or ask the owner again.
 - The helper cannot meet the RAM or CPU budget for live matching: match only on `scene_jump` and PTZ commands.
 - The owner supplies a mockup of their own: replace the S0 mockup and keep the gates.
 
@@ -442,7 +442,7 @@ Rules (owner decision 2 = A):
 
 The owner answered every question A on 2026-12-13. The numbers are the question numbers used in this ADR.
 
-1. **Unattended PTZ: A.** Session approval. One tap per camera per scan, in the scan card. The tap applies to that session only; there is no standing opt-in. After the scan, live frames and cached notification pictures keep the camera current. Options B (standing opt-in) and C (no movement) are not taken. S4 may start.
+1. **Unattended PTZ: A.** One tap per camera per scan, in the scan card. There is no standing opt-in. After the scan, live frames and cached notification pictures keep the camera current. Options B (standing opt-in) and C (no movement) are not taken. S4 may start.
 2. **Notification pictures: A.** The map uses a picture already cached on this PC for a notification, once, when it is saved. Nothing is fetched from a vendor, nothing is indexed, nothing is deleted by the map, and older cache files are not used. Only per-camera numbers are kept. `PRIVACY.md` must change in the same slice that ships the intake (S5); ADR-0056 and ADR-0046 need their picture-source amendment then.
 3. **Prediction default: A.** `story_tracking` and `story_appearance` default to on, for cameras that are already decoded and running detection. One Map toolbar switch turns the layer off. `PRIVACY.md` must change in the slice that flips the default (S2).
 4. **Prediction numbers: A.** A rounded percentage plus a time range once a pair has 20 transits; "Learning k of 20" before that.
@@ -454,7 +454,7 @@ The owner answered every question A on 2026-12-13. The numbers are the question 
 
 This ADR does not edit other documents. These amendments are still to be made, each in the slice named:
 
-- `PRIVACY.md`: the "Alarm pictures" row (S5, decision 2) and the prediction default and `learned.json` (S1b and S2, decision 3).
+- `PRIVACY.md`: changes in S1b (learned paths and `learned.json`) and S5 (the "Alarm pictures" row), as in sections 3 and 9. The S2 slice that flips the prediction default (decision 3) updates it too.
 - ADR-0056 and ADR-0046: picture-source rules (S5).
 - ADR-0064: phase order, decision 10 (PTZ wording), decision 11 (percent rule) and the story default. ADR-0060: areas become labels.
 - ADR-0070 decision 2, ADR-0075, ADR-0068 decision 4 and ADR-0069's row of unlinked cameras: add a "Superseded by ADR-0078" note.

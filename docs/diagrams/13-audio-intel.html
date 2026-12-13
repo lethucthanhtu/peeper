@@ -5067,15 +5067,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="315" y="153" class="t-messagebus" font-size="7" text-anchor="middle">NEW</text>
         </g>
 
-        <g id="node-cloud" data-node-id="cloud" data-node-label="Cloud STT" tabindex="0" role="button" aria-label="Focus Cloud STT, v2, Q3, own ADR, off, 03 / Detect" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="v2, Q3, own ADR, off" data-node-tag="dashed, v2" data-node-context="03 / Detect">
-          <title>Cloud STT · v2, Q3, own ADR, off · 03 / Detect · dashed, v2</title>
+        <g id="node-cloud" data-node-id="cloud" data-node-label="Cloud STT" tabindex="0" role="button" aria-label="Focus Cloud STT, v2 only, decision 3, 03 / Detect" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="v2 only, decision 3" data-node-tag="dashed, v2" data-node-context="03 / Detect">
+          <title>Cloud STT · v2 only, decision 3 · 03 / Detect · dashed, v2</title>
           <rect x="468" y="106" width="124" height="58" rx="6" class="c-mask"/>
           <rect x="468" y="106" width="124" height="58" rx="6" class="c-cloud" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(474 112) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="530" y="127" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Cloud STT</text>
-          <text data-detail="context" x="530" y="143" class="t-muted" font-size="7" text-anchor="middle">v2, Q3, own ADR, off</text>
+          <text data-detail="context" x="530" y="143" class="t-muted" font-size="7" text-anchor="middle">v2 only, decision 3</text>
         <text data-detail="fine" x="530" y="153" class="t-cloud" font-size="7" text-anchor="middle">dashed, v2</text>
         </g>
 
@@ -5261,8 +5261,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="745" y="495" class="t-database" font-size="7" text-anchor="middle">NEW</text>
         </g>
 
-        <g id="node-ownduck" data-node-id="ownduck" data-node-label="Own duck + dog" tabindex="0" role="button" aria-label="Focus Own duck + dog, owner option Q7 B, 01 / Source" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="owner option Q7 B" data-node-tag="dashed, Q7" data-node-context="01 / Source">
-          <title>Own duck + dog · owner option Q7 B · 01 / Source · dashed, Q7</title>
+        <g id="node-ownduck" data-node-id="ownduck" data-node-label="Own duck + dog" tabindex="0" role="button" aria-label="Focus Own duck + dog, not chosen (decision 7), 01 / Source" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="not chosen (decision 7)" data-node-tag="dashed, not chosen" data-node-context="01 / Source">
+          <title>Own duck + dog · not chosen (decision 7) · 01 / Source · dashed, not chosen</title>
           <rect x="38" y="448" width="124" height="58" rx="6" class="c-mask"/>
           <rect x="38" y="448" width="124" height="58" rx="6" class="c-messagebus" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(44 454) scale(0.6875)">
@@ -5272,8 +5272,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="100" y="469" class="t-primary" font-size="10" font-weight="600" text-anchor="middle">Own duck + dog</text>
-          <text data-detail="context" x="100" y="485" class="t-muted" font-size="7" text-anchor="middle">owner option Q7 B</text>
-        <text data-detail="fine" x="100" y="495" class="t-messagebus" font-size="7" text-anchor="middle">dashed, Q7</text>
+          <text data-detail="context" x="100" y="485" class="t-muted" font-size="7" text-anchor="middle">not chosen (decision 7)</text>
+        <text data-detail="fine" x="100" y="495" class="t-messagebus" font-size="7" text-anchor="middle">dashed, not chosen</text>
         </g>
 
         <g id="node-talk" data-node-id="talk" data-node-label="Talk capture" tabindex="0" role="button" aria-label="Focus Talk capture, eCommunications role, 01 / Source" aria-pressed="false" data-node-kind="backend" data-node-sublabel="eCommunications role" data-node-tag="today" data-node-context="01 / Source">
@@ -5630,7 +5630,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li>Detector (noise floor, 1.5 s of 3 s) is scored apart from the alert layer (cooldown 60 s, 10 s merge, quiet hours)</li>
           <li>EventKind::Speech through Msg::LocalAlarm; the card has no caption text</li>
           <li>Not speech on the card raises threshold_step in [audio] by 3 dB (cap 2); one Undo in the in-app notice</li>
-          <li>No TV or radio classifier in v1; Silero only if the energy VAD misses; Q2 background stream</li>
+          <li>No TV or radio classifier in v1; Silero only if the energy VAD misses; background stream per camera (owner decision 2)</li>
         </ul>
       </div>
 
@@ -5642,7 +5642,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <ul>
           <li>One shared STT scheduler, round-robin; text goes to a RAM-only ring</li>
           <li>Saved to a file only after the user confirms (Save dialog)</li>
-          <li>Cloud STT is v2 (dashed), Q3, own ADR; Q1 model licence, Q6 installer size</li>
+          <li>Local speech-to-text only, no cloud in v1 (decision 3, dashed node is a later ADR); permissive-licence models only (decision 1); model bundled in the installer (decision 6)</li>
         </ul>
       </div>
 
@@ -5653,8 +5653,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </div>
         <ul>
           <li>S1 platform spike: set the eCommunications category, test the 4 Windows policies, and test the listen-sink ducking opt-out (AUD-04)</li>
-          <li>Windows restores after talk; Peeper own duck plus watchdog is owner option Q7 (dashed)</li>
-          <li>Privacy: Q5 counsel review before any release with the opt-in; Q4 EZVIZ talk later</li>
+          <li>Windows restores after talk; Peeper relies on the Windows ducking policy only; an own duck plus watchdog was not chosen (decision 7, dashed)</li>
+          <li>Privacy: counsel approval is required before any release with the opt-in (decision 5); EZVIZ talk is revisited after S6 (decision 4)</li>
         </ul>
       </div>
     </div>

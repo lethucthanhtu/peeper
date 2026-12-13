@@ -16,7 +16,7 @@ Current state and next step for the project. Update this file at the end of each
 
 ADR-0078:
 
-1. PTZ scan: one tap per camera per scan, valid for that session; no standing opt-in.
+1. PTZ scan: one tap per camera per scan; no standing opt-in.
 2. Notification pictures: use pictures already cached on the PC, once; nothing is fetched or indexed. `PRIVACY.md` changes in the slice that ships it.
 3. Prediction is on by default (tracking and appearance).
 4. Numbers: a rounded percent and a time range after 20 transits per pair; "Learning" before that.
@@ -45,6 +45,7 @@ ADR-0079:
 ## Open gates
 
 - Counsel approval of the consent and recording wording before the speech opt-in ships (ADR-0079).
+- Legal pre-check done (ADR-0079, Privacy section). Counsel review is still required before the speech opt-in ships. The speech-to-text model is chosen in the S6 bake-off from permissive candidates only.
 - `PRIVACY.md` changes before the slices that need them:
   - notification pictures (ADR-0078 S5);
   - transit persistence (S1b) and the other stored data (ADR-0078, section 9);

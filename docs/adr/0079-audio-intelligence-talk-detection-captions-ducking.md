@@ -149,9 +149,15 @@ VAD:
 - **C. `ort` or `silero-vad-rust`.** Rejected by ADR-0025.
 
 STT, chosen by a bake-off in S6 on the locked corpus (Decision 8):
-- **A. sherpa-onnx offline zipformer driven by VAD segments.** Best published Vietnamese WER. The vi model's licence is non-commercial and no-derivatives, so it is not used (owner decision 1: permissive licences only).
-- **B. whisper.cpp (MIT) through FFI.** Chunked; small Vietnamese models are weaker.
-- **C. A community streaming zipformer (about 78 M parameters).** Licence and WER unverified.
+- **A. sherpa-onnx offline zipformer driven by VAD segments (the 30M Vietnamese int8 model).** Best published Vietnamese WER, but it derives from hynt Zipformer-30M-RNNT-6000h, which is licensed Creative Commons Attribution-NonCommercial-NoDerivatives 4.0. It stays excluded, including converted or int8 copies (owner decision 1: permissive licences only).
+- **B. whisper.cpp (MIT) through FFI.** Chunked; small Vietnamese models are weaker. The runtime and the OpenAI Whisper weights are MIT.
+- **C. A community streaming zipformer (about 78 M parameters).** Excluded until its licence is verified. It has no verified name or source today.
+
+Permissive candidates added to the S6 bake-off (from the legal pre-check):
+- **PhoWhisper (VinAI).** BSD-3-Clause. A Whisper model fine-tuned for Vietnamese; it runs through whisper.cpp after conversion to the ggml format.
+- **`sherpa-onnx-zipformer-vi-2025-04-20`.** Tagged Apache-2.0, but the model card is empty and the training data is unknown. Its provenance must be checked before it can ship.
+
+Size tension: the Whisper ggml fp16 files are roughly 142 MB (base) and 466 MB (small) (sizes approximate). Only tiny, base or quantised builds fit the 30-80 MB budget, and Vietnamese accuracy at that size is weak. The model choice is a result of the S6 bake-off, and only permissive candidates enter it. Open question, pending: if the chosen model is over 80 MB, the owner decides between the installer and an optional pack.
 
 Scheduler rules for every option (one shared model, one worker):
 - **Unit of work.** A job is one VAD segment: camera id, segment id, start time, PCM. Segments are capped at 30 s (hypothesis).
@@ -234,7 +240,7 @@ The `[audio]` table (the one authoritative list; other sections point here):
 
 Retention: removing a camera removes its record. Nothing in the table is audio or text. The counters below are not in config.
 
-Not in v1 (the mockup must not show them as working): caption display options (font size, position, screen-reader read-out, a preview box; the caption text is drawn at one fixed style), a separate minimum-duration control, a TV/radio filter, a caption retention setting, a push-to-talk/toggle mode selector, dimming of uncertain words, a mic level meter in talk, and per-word confidence unless the S6 engine exposes a score.
+Not in v1: caption display options (font size, position, screen-reader read-out, a preview box; the caption text is drawn at one fixed style), a separate minimum-duration control, a TV/radio filter, a caption retention setting, a push-to-talk/toggle mode selector, dimming of uncertain words, a mic level meter in talk, and per-word confidence unless the S6 engine exposes a score.
 
 Where the controls sit (there is no Audio section in Settings):
 - **Settings > Notifications:** the `Speech` kind row in the Sound group, and under the camera picker the per-camera `speech` and `captions` switches, sensitivity, cooldown, quiet hours, the reset of `threshold_step`, and the background switch.
@@ -532,6 +538,20 @@ Defaults: everything off, local only, no audio and no transcript text kept autom
 | Recording third parties | Consent and disclaimer text; counsel approval (owner decision 5) before a release can enable analysis |
 | Audio-free counters or saved paths identify activity | Counters are integers and histograms only, local, 30 days, exported only on user action; saved paths are listed in the privacy text |
 
+### Legal pre-check (pending counsel review)
+
+A research pre-check was done on 2026-12-13. It is not legal advice, and counsel review (owner decision 5) is still required before the speech opt-in ships. The facts it recorded:
+- **Legal basis.** Law on Personal Data Protection 91/2025/QH15 and Decree 356/2025/ND-CP, both in force from 1 January 2026. They replace Decree 13/2023/ND-CP as the reference.
+- **Model licences.** whisper.cpp, OpenAI Whisper weights and Silero VAD are MIT; sherpa-onnx is Apache-2.0; PhoWhisper is BSD-3-Clause. These permit bundling in the installer.
+- **THIRD_PARTY_NOTICES duty.** The installer and the repo carry the licence text for each MIT, BSD-3-Clause and Apache-2.0 component (with the copyright lines and any NOTICE file), and the source URL and SHA-256 of each model. Model provenance is recorded as in AUD-28.
+- **No non-commercial or no-derivatives models.** Peeper never bundles, converts or test-ships a model under a non-commercial or no-derivatives licence, or anything derived from one. It never ships a model whose licence has not been checked.
+- **Opt-in constraints for speech detection and captions.**
+  - Off by default. It is turned on per camera with an explicit action: no pre-ticked box and no global switch.
+  - The confirmation text says that it listens to everyone near the camera, and that the user must inform those people where the law requires it. The duty to inform stays with the user; Peeper cannot collect consent from passers-by.
+  - A tile indicator shows whenever analysis runs.
+  - Saving a transcript is a separate confirmation.
+- **Open points for counsel.** Whether a household exemption applies, the position of the developer of local-only software, whether never-saved live captions fall under the Penal Code provision on listening to or recording conversations, whether speech-to-text without speaker identification is biometric data, and what applies to EU users. All of these are unresolved.
+
 ## Consequences
 
 Good:
@@ -541,11 +561,12 @@ Good:
 
 Costs:
 - Background watch keeps streams open.
+- A THIRD_PARTY_NOTICES entry for every bundled model and runtime (see the legal pre-check above).
 - Speech-to-text adds installer size (hypothesis 30-80 MB). It may add a second ML runtime. Whether ORT is static, a DLL, or a build-time download is decided by the S6 link audit, and then the ADR-0025 addendum is decided (Decision 3).
 - A per-camera opt-in adds a new `[audio]` config table.
 
 Risks:
-- The best Vietnamese model's licence.
+- The best Vietnamese model's licence: the 30M zipformer is excluded, so accuracy rests on the permissive candidates.
 - 8 kHz G.711 accuracy.
 - Silero loading in tract.
 - The Windows ducking spike (S1): policy, stream category, and the hung-process limit.
@@ -576,7 +597,7 @@ A number marked (provisional) is report-only until the Decision 8 minimum sizes 
 | AUD-15 | Silero VAD | Fewer false alerts than energy VAD at equal recall | On the locked corpus, detector layer, paired against the energy baseline: false alarms per camera-hour lower at the same event recall; loads in tract. Frame accuracy reported as a diagnostic only | S4 |
 | AUD-16 | Noise-floor robustness | Fans, rain and traffic do not alert | Detector layer: at most 0.5 false alarms per camera-hour pooled over those classes, at least 24 camera-hours of negative audio, bootstrap intervals shown (provisional). A class with a small cell is reported as a count | S4 |
 | AUD-17 | TV/radio: measured, not filtered | The false-alarm rate on TV and radio is known and told to the user. No classifier in v1 | Report only: detector false alarms per camera-hour on at least 8 h of media audio (target at most 1, provisional; 2 events in 8 h is the most that still bounds it at 1); event recall reported on the same run; Settings text says TV can trigger alerts. No UI claims a TV/radio filter | S4 |
-| AUD-18 | Sensitivity presets | One control per camera | High: event recall at least 95%. Balanced (`normal`, the default; the mockup calls it Balanced): event recall at least 90% and at most 0.5 false alarms per camera-hour on the same corpus (provisional). Low: at most 0.25 false alarms per camera-hour on the same corpus (provisional); precision reported for each preset. Default-on needs 100 camera-hours with 0 alert-layer false alerts (upper limit 0.037 per hour, 0.9 per camera-day); not required for the v1 opt-in | S4 |
+| AUD-18 | Sensitivity presets | One control per camera | High: event recall at least 95%. Balanced (`normal`, the default): event recall at least 90% and at most 0.5 false alarms per camera-hour on the same corpus (provisional). Low: at most 0.25 false alarms per camera-hour on the same corpus (provisional); precision reported for each preset. Default-on needs 100 camera-hours with 0 alert-layer false alerts (upper limit 0.037 per hour, 0.9 per camera-day); not required for the v1 opt-in | S4 |
 | AUD-19 | Quiet hours | No alert inside the window | 0 toasts inside the window in a 24 h run | S5 |
 | AUD-20 | Outdoor defaults | Outdoor cameras start with a strict preset | Opting in a camera marked outdoor preselects the strict preset and shows the note; nothing is analysed before the opt-in | S5 |
 | AUD-21 | "Not speech" feedback | One tap on the alarm card makes that camera less sensitive, and can be undone | `threshold_step` rises by one (3 dB, hypothesis) per tap up to 2; decays after 7 days (hypothesis); reset in Settings; the in-app Notice has one Undo button and an undone tap changes nothing and is not counted; no OS-toast button in v1 | S5 |
