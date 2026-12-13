@@ -199,8 +199,8 @@ outer radius minus the inset.
   **Preset list**, and **Preset table** (with horizontal scroll in narrow popups and AccessKit grid
   semantics). See [ui-dna.md §3.11](docs/design/ui-dna.md#311-ptz-preset-picker-views-uiptzrs-uipreset_schedulers-adr-0056--adr-0059).
 - **Map screen:** one screen, always reachable from the sidebar **Map** button and **Settings >
-  Areas**: the area sketch (with a calm zero-area empty state) before a build, the built map with
-  areas as named zones after it. Each placed camera carries a facing arrow in the accent colour:
+  Areas**: one canvas with the zone strip, the **Build map from cameras** panel before a build and
+  the built map with areas as named zones after it. Each placed camera carries a facing arrow in the accent colour:
   solid when known, dashed and faded when guessed, a "?" with a grey cone when unknown. See
   [ui-dna.md §3.10](docs/design/ui-dna.md#310-map-screen-uimap-adr-0060-addendum-adr-0070).
 - **Camera moves by itself (panorama scan):** an entry row in the Presets popup (disabled with a

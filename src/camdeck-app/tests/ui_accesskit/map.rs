@@ -17,6 +17,9 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::{Env, WindowHs, apply_msgs, setup_english_dark, state_for_areas, whole_window};
 
+#[path = "map_kept.rs"]
+mod kept;
+
 #[test]
 fn the_map_is_one_entry_and_opens_on_the_sketch_with_no_build_button() {
     let _restore = setup_english_dark();

@@ -578,7 +578,7 @@ Semibold 600 `BODY` label.
     |---|---|---|
     | Appearance | `Sun` | Theme and accent colour |
     | Accounts & bridges | `Link` | One row: Bridges, with a Secondary "Manage" button that opens the bridges dialog |
-    | Areas | `Areas` | Open the 2D area sketch map, create, rename and delete camera areas, assign/reorder cameras, accept or ignore local multi-signal suggestions |
+    | Areas | `Areas` | Open the Map screen, create, rename and delete camera areas, assign/reorder cameras, accept or ignore local multi-signal suggestions |
     | Storage | `Disk` | Snapshot and recording folders |
     | Notifications | `Bell` | Notification kinds and cameras |
     | Gamepad | `Gamepad` | Pad bindings |
@@ -700,59 +700,26 @@ Semibold 600 `BODY` label.
 
 One calm, central-pane **Map** screen always reachable from the **Map** button at the top of the
 camera sidebar (shown even when `state.areas()` is empty) and **Settings > Areas** (**Open
-map**). Live tiles hide while the map is open (same as Playback). Before a build it is the area
-sketch described below, with a **Build map from cameras** banner; after a build it is the site
-canvas with each area drawn as a named zone, a zone bar to rename the picked area (`Esc` closes
-the bar first) and the same header, new-area bar and suggestions strip (ADR-0070).
+map**). Live tiles hide while the map is open (same as Playback). The screen is one canvas
+(ADR-0078): before a build it shows the **Build map from cameras** panel; after a build it shows
+the site canvas with each area drawn as a named zone. Above the canvas sit the header (**New
+area**, **Manage areas**, **Back to grid**), the inline new-area bar, the suggestions strip and a
+zone bar to rename the picked area (`Esc` closes the bar first) (ADR-0070).
 
-- **Empty state (zero areas):** When `state.areas()` is empty, the map renders a centred
-  `settings_group` card inside a vertical scroll area with `Icon::Areas`, a `Role::Heading` title
-  (**No areas yet**), a plain-language explanation of areas, and a **Create area** button that opens
-  and focuses the inline new-area bar (plus **Add camera** as Primary when no cameras exist yet).
-  Any ADR-0060 local suggestions strip still appears above with explicit **Accept** / **Ignore**
-  buttons and is never applied silently. Closing the map with `Esc` or **Back to grid** returns
-  focus to the visible sidebar **Map** button even when zero areas exist.
-
-- **Three-surface elevation (palette tokens only, zero literals):**
-  - Canvas: `bg_panel` fill, 1 px `border` hairline, radius `TILE` 12, with a subtle 50-unit dot
-    grid (`border` minor dots, `border_strong` at 35% alpha every 4 steps).
-  - Unassigned strip (shown only when auto-placed unassigned cameras exist): `bg_app` fill, 1 px
-    `border`, radius `CONTROL` 10, `CAPTION` `text_muted` heading.
-  - Area regions: `bg_card` fill, 1 px `border_strong`, radius `MODAL` 16, top header separated by
-    a 1 px `border` hairline with `BODY` semibold name, `CAPTION` camera count, and a 24 px
-    `Icon::Edit` rename button. Hovered: `bg_hover` + 1.5 px `border_strong`. Active drag, keyboard
-    focus, or camera drop target: `accent_soft` fill + 2 px `accent` stroke. Bottom-right corner
-    holds a 24×24 resize grip (`text_muted`, `accent` on hover/focus).
-  - Camera markers: 34 px tall rounded pills (width 104–176 px, radius `CONTROL` 10), `bg_raised`
-    fill + 1 px `border_strong` (`bg_hover` on hover, `accent_soft` + 2 px `accent` when focused or
-    dragged). Each marker pairs status shape + colour (`success` filled dot for live, `warning`
-    open ring for connecting/waking, `danger` filled dot for failed/alarm, `offline` open ring for
-    offline/paused) with `Icon::Camera` and a truncated `BODY_SM` semibold name plus full tooltip.
 - **Suggestions strip:** Shown above the canvas only when local suggestions exist; `bg_card` fill,
   1 px `border`, radius `CONTROL` 10, naming the local signal (`From camera names`, `From saved
   group`, `Same local network`, `Same account`) alongside **Ignore** (Ghost) and **Accept**
   (Secondary). Never applied silently.
-- **Full keyboard & AccessKit parity:** Every area header (`Role::Button`, `"Area: {name}, {count}"`),
-  resize handle (`Role::Button`, `"Resize area: {name}"`, description `"Arrow keys or drag to
-  resize; Enter or Space expands."`, chosen over 1D `Role::Splitter` for reliable Windows UIA
-  exposure of a 2D corner grip), and camera marker (`Role::Button`, `"{camera}, {state}, in {area}"` /
-  `unassigned`) draws the 2 px `accent` focus ring and locks arrow keys via `set_focus_lock_filter`
-  while focused so unmodified arrows move/resize instead of shifting focus away. Arrows move
-  cameras/areas (stopping at the area edge so arrow moves never silently unassign), `Shift+Arrows`
-  resize areas, `Enter`/`Space`/AccessKit `Click` expand via the resize handle or open inline rename
-  on an area header (`F2` also renames), `Enter`/`Space` open a camera, and `Esc` (cancelling drag →
-  inline rename → new-area draft first) or **Back to grid** closes the map and returns focus to the
-  sidebar **Map** button when visible (or to the rail sidebar toggle when collapsed). Inline-rename
-  validation errors render as a real `Live::Assertive` label strip below the canvas where markers
-  cannot cover them, and an always-mounted polite `Role::Status` live region in the footer
-  re-announces repeated moves and clears after announcement. Zero idle repaints.
+- **Keyboard & AccessKit:** `Esc` (cancelling the new-area draft first) or **Back to grid** closes
+  the map and returns focus to the sidebar **Map** button when visible (or to the rail sidebar
+  toggle when collapsed). Name errors in the new-area bar and the zone bar render as a
+  `Live::Assertive` label. Zero idle repaints.
 
 | Do | Don't |
 |---|---|
-| Layer canvas (`bg_panel`), areas (`bg_card`), and markers (`bg_raised`) with tokens | Hard-code map colours or shadows |
-| Pair marker status colour with shape and accessible state words | Show camera state by dot colour alone |
-| Keep every drag/resize/rename action reachable from the keyboard | Ship pointer-only canvas interactions |
-| Keep idle repaints at zero | Animate drop targets or pulsing camera dots |
+| Use palette tokens for every map colour | Hard-code map colours or shadows |
+| Pair camera status colour with shape and accessible state words | Show camera state by dot colour alone |
+| Keep idle repaints at zero | Animate pulsing camera dots |
 
 ### 3.11 PTZ preset picker views (`ui/ptz.rs`, `ui/preset_schedule.rs`, ADR-0056 / ADR-0059)
 

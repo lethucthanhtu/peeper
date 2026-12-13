@@ -1393,64 +1393,22 @@ read and focus the controls in a popup. See [ADR-0065](adr/0065-popup-window-acc
 **Map** is one screen for where your cameras are. Open it from **Map** at the top of the camera
 sidebar (always there, even before you create any areas), or from **Settings > Areas > Open map**.
 
-The screen has two looks, and Peeper picks the one that fits. Before you build a map it shows your
-**area sketch**. After you build a map it shows the real layout, with your areas drawn on it. There
+The screen is one canvas. Before you build a map it shows the **Build map from cameras** panel.
+After you build a map it shows the real layout, with your areas drawn on it as named zones. There
 is no tab to switch.
 
-#### Before you build a map: the area sketch
+#### Before you build a map
 
-The area sketch is a rough picture of which cameras belong together. It is not a floor plan and it
-does not change what any camera sees. The line under the sketch says how to use it; hover over it
-for the keyboard shortcuts. A **Build map from cameras** button sits above it (see
-[After you build a map](#after-you-build-a-map)).
+The bar above the canvas holds **New area**, **Manage areas** and **Back to grid**.
 
-- **Before you have areas:** When no areas exist yet, the screen explains areas and offers **Create
-  area** (plus **Add camera** when no cameras exist yet). Nothing is applied until you choose.
-- **Areas and cameras:** Each area appears as a labelled rounded region with its cameras placed
-  automatically inside it. Cameras that are in no area sit in a quiet **Unassigned** strip at the
-  bottom.
 - **Suggestions:** When Peeper spots cameras with no area that share a saved group, place words in
   their names, the same local network, or the same cloud account, a strip offers to **Accept** or
   **Ignore** each group. Nothing is applied until you accept, and Peeper never calls the cloud or
   compares camera images to build suggestions.
-- **Open a camera:** Click a camera marker (or focus it and press `Enter` or `Space`) to leave the
-  map and open that camera in focus view.
-- **Arrange with the mouse:** Drag a camera marker to move it, and drop it inside another area to
-  move it there. A camera can sit inside its area, on its wall or outside it (see
-  [Place an outdoor camera](#place-an-outdoor-camera)). Dropping a camera outside every area does
-  not take it out of its area; to do that, use **Manage areas**. Drag an area's
-  title bar to move the area (its cameras move with it), drag the bottom-right corner handle to
-  resize it, and click the pencil icon (or double-click the title) to rename it. Resizing an area
-  keeps the cameras inside it inside, the cameras on its wall on the wall, and the cameras outside
-  where they are.
-- **Arrange with the keyboard:** Focus a camera marker and press the `Arrow` keys (`Shift+Arrow`
-  for small steps, `Ctrl+Arrow` for larger jumps) to move it. Moves stop only at the edge of the
-  map, so a camera can step across the wall of its area. Focus an area and use `Arrow` keys to
-  move it, `Shift+Arrow` to resize it, or `Enter`, `Space` or `F2` to rename it (`Enter` saves,
-  `Esc` cancels without closing the map).
-- **Saved and reset:** Area sizes and camera positions are saved automatically. Click
-  **Auto-arrange** to return all areas and cameras to the automatic layout. Click **Back to grid**
-  (or the **Grid** rail button, or press `Esc`, which returns focus to **Map** in the sidebar) to
-  return to the camera grid.
+- **Back to grid:** Click **Back to grid** (or the **Grid** rail button, or press `Esc`, which
+  returns focus to **Map** in the sidebar) to return to the camera grid.
 - **Manage areas:** **Manage areas** opens **Settings > Areas**, the list editor, where you create,
   rename, delete and reorder areas and assign cameras.
-
-##### Place an outdoor camera
-
-A camera on the outside of the house wall still belongs to an area. You do not have to put it
-inside the frame.
-
-1. Drag the camera marker outside the area's frame, or select it and press the `Arrow` keys until
-   it steps past the wall.
-2. To put it on the wall itself, drop it close to the wall. It snaps onto the wall.
-3. Look for the thin dashed line from the camera to the wall. It shows which area the camera
-   belongs to. The camera's tooltip and its screen reader name say "outside" or "on the wall of"
-   that area.
-4. To take the camera out of the area, open **Manage areas** and change its area there. Dropping
-   it in empty space does not do this.
-
-A camera dropped inside an area, or on its wall, joins that area. A camera that is in no area and
-is dropped in empty space stays in no area.
 
 Building a map never moves a camera unless you tick **Sweep PTZ cameras first**, and nothing
 leaves your computer.

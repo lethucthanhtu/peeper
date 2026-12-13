@@ -11,6 +11,8 @@ use std::net::IpAddr;
 use camdeck_core::ids::DeviceId;
 use serde::{Deserialize, Serialize};
 
+use crate::map_placement::{WallPlacement, classify};
+
 /// Maximum length of an area name in Unicode scalar values.
 pub const MAX_AREA_NAME_CHARS: usize = 64;
 
@@ -280,7 +282,8 @@ pub struct ResolvedMapLayout {
 /// - Areas with a valid `saved_rect` keep their saved position and size.
 /// - Areas without `saved_rect` are placed into a clean, evenly proportioned grid inside the
 ///   canvas, skipping grid slots that overlap already-saved areas when free slots exist.
-/// - Cameras with a valid saved [`MapPoint`] keep their saved position.
+/// - Cameras keep a valid saved [`MapPoint`] unless it lies outside their area and inside another:
+///   nothing prunes markers (ADR-0078 §1a), so that one is stale from an earlier area.
 /// - Cameras without a saved position are deterministically placed in an even sub-grid inside
 ///   their area (below the area title header), or evenly spaced along the bottom unassigned band.
 #[must_use]
@@ -358,17 +361,17 @@ pub fn compute_map_layout(
 
     // Place cameras inside their assigned areas.
     for (area, resolved) in areas.iter().zip(&resolved_areas) {
-        let mut auto_indices = Vec::new();
-        for (i, cam_id) in area.cameras.iter().enumerate() {
-            if saved_cameras
-                .get(cam_id.as_str())
-                .and_then(|p| p.sanitize())
-                .is_none()
-            {
-                auto_indices.push(i);
-            }
-        }
-        let auto_count = auto_indices.len();
+        let stale = |p: &MapPoint| {
+            classify(resolved.rect, *p) == WallPlacement::Outside
+                && area_at_point(&resolved_areas, *p).is_some()
+        };
+        let saved: Vec<Option<MapPoint>> = area
+            .cameras
+            .iter()
+            .map(|c| saved_cameras.get(c.as_str()).and_then(|p| p.sanitize()))
+            .map(|p| p.filter(|p| !stale(p)))
+            .collect();
+        let auto_count = saved.iter().filter(|p| p.is_none()).count();
         let auto_cols = match auto_count {
             0..=1 => 1,
             2..=4 => 2,
@@ -383,11 +386,8 @@ pub fn compute_map_layout(
         let inner_bottom = (r.bottom() - 18.0).max(inner_top);
 
         let mut auto_cursor = 0usize;
-        for cam_id in area.cameras {
-            if let Some(saved) = saved_cameras
-                .get(cam_id.as_str())
-                .and_then(|p| p.sanitize())
-            {
+        for (cam_id, saved) in area.cameras.iter().zip(saved) {
+            if let Some(saved) = saved {
                 resolved_cameras.push(ResolvedCameraPos {
                     id: cam_id.clone(),
                     area_id: Some(area.id.to_owned()),
