@@ -280,7 +280,11 @@ pub struct CameraFinding {
 }
 
 /// Finds walls, buildings and heights in `cues` (see the module docs).
+///
+/// A cue with a non-finite coordinate, angle or sigma, or one from a camera whose position is not
+/// finite, is skipped: it cannot place anything, and a NaN sigma must not read as a precise one.
 pub fn estimate(cues: &CueSet) -> Findings {
+    let cues = &finite_cues(cues);
     let cameras = cameras::resolve(&cues.cameras);
     let anchors = anchor::anchors(cues, &cameras);
     let walls = fit::walls(cues, &anchors);
@@ -289,5 +293,56 @@ pub fn estimate(cues: &CueSet) -> Findings {
         structures,
         cameras,
         coverage: cues.panorama.clone(),
+    }
+}
+
+/// `cues` without the cues that carry a non-finite number. The cameras stay, so every camera
+/// still gets a finding.
+fn finite_cues(cues: &CueSet) -> CueSet {
+    let placed = |id: u32| {
+        !cues.cameras.iter().any(|c| {
+            c.id == id && !(c.xy.iter().all(|v| v.is_finite()) && c.xy_sigma_m.is_finite())
+        })
+    };
+    let ok = |values: &[f32]| values.iter().all(|v| v.is_finite());
+    CueSet {
+        cameras: cues.cameras.clone(),
+        cutoffs: cues
+            .cutoffs
+            .iter()
+            .filter(|c| {
+                placed(c.camera)
+                    && ok(&c.person)
+                    && match c.kind {
+                        CutoffKind::Partial { hidden_below_m } => hidden_below_m.is_finite(),
+                        CutoffKind::Vanished | CutoffKind::FrameEdge => true,
+                    }
+            })
+            .copied()
+            .collect(),
+        ground_edges: cues
+            .ground_edges
+            .iter()
+            .filter(|e| placed(e.camera) && ok(&e.ends[0]) && ok(&e.ends[1]) && ok(&[e.sigma_m]))
+            .copied()
+            .collect(),
+        corners: cues
+            .corners
+            .iter()
+            .filter(|c| placed(c.camera) && ok(&c.at) && ok(&[c.sigma_m]))
+            .copied()
+            .collect(),
+        top_edges: cues
+            .top_edges
+            .iter()
+            .filter(|t| placed(t.camera) && ok(&[t.bearing_rad, t.elevation_rad, t.sigma_rad]))
+            .copied()
+            .collect(),
+        panorama: cues
+            .panorama
+            .iter()
+            .filter(|p| placed(p.camera) && ok(&[p.bearing_rad, p.strength]))
+            .copied()
+            .collect(),
     }
 }

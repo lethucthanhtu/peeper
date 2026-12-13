@@ -24,6 +24,18 @@ const CORNER_SNAP_M: f32 = 1.0;
 const MAX_GAP_M: f32 = 3.0;
 /// Walls shorter than this are dropped: clutter, not structure.
 const MIN_WALL_M: f32 = 1.0;
+/// Anchors kept for the search, the best placed first (smallest sigma).
+///
+/// Every pair of anchors seeds a line and every line scans every cue, so one round costs about
+/// `n^3` and rounds repeat once per wall. Beyond a couple of hundred anchors the extra ones are
+/// almost all clutter, while a real wall needs only a handful of well-placed ones, so the input
+/// is capped here rather than the cost left unbounded: 128 anchors is about 8,000 seeds and
+/// about a million cue checks per round.
+const MAX_ANCHORS: usize = 128;
+/// Ground-mask boundaries kept for the search, smallest sigma first (each seeds one line).
+const MAX_GROUND_EDGES: usize = 128;
+/// Corners kept for the search, smallest sigma first (they only join lines, never seed them).
+const MAX_CORNERS: usize = 128;
 
 /// A wall found by [`walls`].
 #[derive(Clone, Debug, PartialEq)]
@@ -54,9 +66,11 @@ struct Used {
 /// Every wall the cues support, best first.
 pub(super) fn walls(cues: &CueSet, anchors: &[Anchor]) -> Vec<WallFit> {
     let mut used = Used {
-        anchors: vec![false; anchors.len()],
-        edges: vec![false; cues.ground_edges.len()],
-        corners: vec![false; cues.corners.len()],
+        anchors: dropped(anchors.len(), MAX_ANCHORS, |i| anchors[i].sigma_m),
+        edges: dropped(cues.ground_edges.len(), MAX_GROUND_EDGES, |i| {
+            cues.ground_edges[i].sigma_m
+        }),
+        corners: dropped(cues.corners.len(), MAX_CORNERS, |i| cues.corners[i].sigma_m),
     };
     let mut out = Vec::new();
     while let Some(m) = best_candidate(cues, anchors, &used) {
@@ -67,6 +81,16 @@ pub(super) fn walls(cues: &CueSet, anchors: &[Anchor]) -> Vec<WallFit> {
         m.edges.iter().for_each(|&i| used.edges[i] = true);
         m.corners.iter().for_each(|&i| used.corners[i] = true);
     }
+    out
+}
+
+/// For `n` cues, `true` for all but the `cap` with the smallest sigma (a NaN sigma ranks last),
+/// so the search treats the rest as already used.
+fn dropped(n: usize, cap: usize, sigma: impl Fn(usize) -> f32) -> Vec<bool> {
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| sigma(a).total_cmp(&sigma(b)));
+    let mut out = vec![false; n];
+    order.into_iter().skip(cap).for_each(|i| out[i] = true);
     out
 }
 
@@ -281,4 +305,61 @@ fn uncertainty(line: &Line, pts: &[(V2, f32)]) -> f32 {
         .sqrt();
     let floor = (1.0 / w).sqrt();
     rms.hypot(floor).max(0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// SplitMix64 as a uniform value in `[lo, hi)`; the crate takes no `rand`.
+    struct Noise(u64);
+
+    impl Noise {
+        fn range(&mut self, lo: f32, hi: f32) -> f32 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^= z >> 31;
+            lo + (hi - lo) * ((z >> 40) as f32 / (1u64 << 24) as f32)
+        }
+    }
+
+    fn anchor(track: u32, at: V2, sigma_m: f32) -> Anchor {
+        Anchor {
+            camera: track % 3,
+            track,
+            at,
+            sigma_m,
+            by: AnchorBy::Crossing(9),
+            height: None,
+        }
+    }
+
+    #[test]
+    fn thousands_of_noisy_anchors_finish_quickly_and_keep_the_real_wall() {
+        let mut noise = Noise(7);
+        let mut anchors: Vec<Anchor> = (0..4000)
+            .map(|i| {
+                let at = [noise.range(-20.0, 20.0), noise.range(-20.0, 20.0)];
+                anchor(i, at, noise.range(0.3, 0.5))
+            })
+            .collect();
+        // A real wall along y = 5, x in [-2, 7], seen by ten tracks that are placed well.
+        anchors.extend((0..10).map(|k| anchor(90_000 + k, [-2.0 + k as f32, 5.0], 0.05)));
+        let cues = CueSet::default();
+        let start = Instant::now();
+        let found = walls(&cues, &anchors);
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(20), "took {took:?}");
+        let real = found.iter().any(|w| {
+            let (lo, hi) = (
+                w.ends[0][0].min(w.ends[1][0]),
+                w.ends[0][0].max(w.ends[1][0]),
+            );
+            w.ends.iter().all(|p| (p[1] - 5.0).abs() < 0.5) && lo <= -1.0 && hi >= 6.0
+        });
+        assert!(real, "{found:?}");
+    }
 }

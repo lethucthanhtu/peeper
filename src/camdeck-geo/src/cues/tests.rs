@@ -348,3 +348,104 @@ fn conflicting_heights_widen_the_range() {
     assert!(width(h) > width(agree), "{h:?} vs {agree:?}");
     assert!(h.min_m <= Some(WALL_H) && h.max_m >= Some(3.6), "{h:?}");
 }
+
+#[test]
+fn non_finite_cues_are_skipped() {
+    let clean = estimate(&corner_scene());
+    assert_eq!(clean.structures.len(), 1);
+    let mut dirty = corner_scene();
+    let nan = f32::NAN;
+    // A NaN-sigma corner on the wall line would otherwise pull the wall end to it.
+    dirty.corners.push(CornerCue {
+        camera: 1,
+        at: [4.0, WALL_Y],
+        sigma_m: nan,
+    });
+    dirty.corners.push(CornerCue {
+        camera: 1,
+        at: [nan, WALL_Y],
+        sigma_m: 0.05,
+    });
+    dirty.ground_edges.push(GroundEdge {
+        camera: 0,
+        ends: [[2.0, WALL_Y], [6.0, WALL_Y]],
+        sigma_m: nan,
+    });
+    dirty.ground_edges.push(GroundEdge {
+        camera: 0,
+        ends: [[2.0, nan], [6.0, WALL_Y]],
+        sigma_m: 0.05,
+    });
+    dirty.cutoffs.push(Cutoff {
+        camera: 0,
+        track: 5,
+        person: [nan, 8.0],
+        kind: CutoffKind::Vanished,
+    });
+    dirty.cutoffs.push(Cutoff {
+        camera: 0,
+        track: 6,
+        person: [1.0, 8.0],
+        kind: CutoffKind::Partial {
+            hidden_below_m: nan,
+        },
+    });
+    dirty.top_edges.push(TopEdgeCue {
+        camera: 0,
+        bearing_rad: 0.0,
+        elevation_rad: nan,
+        sigma_rad: 0.01,
+    });
+    dirty.panorama.push(PanoramaCue {
+        camera: 0,
+        bearing_rad: nan,
+        strength: 0.5,
+    });
+    assert_eq!(estimate(&dirty), clean);
+}
+
+/// SplitMix64 as a uniform value in `[lo, hi)`; the crate takes no `rand`.
+fn uniform(state: &mut u64, lo: f32, hi: f32) -> f32 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    lo + (hi - lo) * ((z >> 40) as f32 / (1u64 << 24) as f32)
+}
+
+#[test]
+fn thousands_of_random_cutoffs_finish_quickly_and_keep_the_real_wall() {
+    let mut cues = two_view_scene();
+    // A ground-mask boundary places the planted wall, whatever the clutter around it does.
+    cues.ground_edges.push(GroundEdge {
+        camera: 0,
+        ends: [[-2.5, WALL_Y], [4.5, WALL_Y]],
+        sigma_m: 0.05,
+    });
+    let mut state = 11;
+    for k in 0..3000 {
+        let camera = k % 2;
+        let person = [
+            uniform(&mut state, -15.0, 15.0),
+            uniform(&mut state, 8.0, 25.0),
+        ];
+        cues.cutoffs.push(Cutoff {
+            camera,
+            track: 1000 + k,
+            person,
+            kind: CutoffKind::Partial {
+                hidden_below_m: uniform(&mut state, 0.0, 2.0),
+            },
+        });
+    }
+    let start = std::time::Instant::now();
+    let f = estimate(&cues);
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(30), "took {took:?}");
+    let real = walls(&f).into_iter().any(|w| {
+        let (lo, hi) = x_extent(w);
+        max_offset(w) < 0.3 && lo <= -1.5 && hi >= 3.5
+    });
+    assert!(real, "{:?}", f.structures);
+}

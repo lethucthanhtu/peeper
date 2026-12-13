@@ -42,7 +42,7 @@ pub(super) fn fuse(obs: &[HeightObs]) -> HeightBound {
     let mut bound = match fuse_measured(&measured) {
         Some((lo, hi, est)) => HeightBound {
             min_m: Some(lo.max(0.0)),
-            max_m: Some(hi),
+            max_m: Some(hi.max(0.0)),
             estimate: Some(est),
         },
         None => HeightBound::default(),
@@ -93,4 +93,34 @@ fn fuse_measured(m: &[(f32, f32)]) -> Option<(f32, f32, Estimate<f32>)> {
             source: Source::Auto(Method::SharedFeatures),
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn range_never_inverts_for_heights_below_ground() {
+        for value in [-5.0, -1.0, -0.1, 0.0, 0.1, 1.0, 3.0] {
+            for sigma in [0.01, 0.1, 1.0] {
+                let h = fuse(&[HeightObs::Measured { value, sigma }]);
+                let (lo, hi) = (h.min_m.unwrap_or(f32::NAN), h.max_m.unwrap_or(f32::NAN));
+                assert!(lo <= hi, "value {value} sigma {sigma}: {h:?}");
+                assert!(lo >= 0.0, "value {value} sigma {sigma}: {h:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn range_stays_ordered_with_a_floor() {
+        let h = fuse(&[
+            HeightObs::Measured {
+                value: -2.0,
+                sigma: 0.1,
+            },
+            HeightObs::AtLeast(1.5),
+        ]);
+        assert!(h.min_m <= h.max_m, "{h:?}");
+        assert_eq!(h.min_m, Some(1.5));
+    }
 }

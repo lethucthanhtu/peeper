@@ -36,8 +36,8 @@ pub(super) fn assemble(
     walls: Vec<WallFit>,
 ) -> Vec<FoundStructure> {
     let mut drafts = pair_buildings(walls);
+    add_top_edges(&mut drafts, cues, cameras);
     for d in &mut drafts {
-        add_top_edges(d, cues, cameras);
         add_panorama(d, cues);
     }
     drafts.into_iter().map(finish).collect()
@@ -148,9 +148,28 @@ fn segments(d: &Draft) -> Vec<(V2, V2)> {
         .collect()
 }
 
-/// Heights from top edges whose line of sight hits the outline: `h + d tan(e)`.
-fn add_top_edges(d: &mut Draft, cues: &CueSet, cameras: &[CameraFinding]) {
+/// Distance along the ray from `from` to `far` at which it first meets the outline of `d`.
+fn first_hit(d: &Draft, from: V2, far: V2, reach: f32) -> Option<f32> {
+    segments(d)
+        .iter()
+        .filter_map(|&(p, q)| {
+            let (t, u) = crossing(from, far, p, q)?;
+            ((0.0..=1.0).contains(&u) && t > 0.0).then_some(t * reach)
+        })
+        .min_by(f32::total_cmp)
+}
+
+/// Heights from top edges whose line of sight hits an outline: `h + d tan(e)`.
+///
+/// A sighting measures only the nearest structure its line of sight meets: one behind it on the
+/// same bearing is hidden by it, so its top is not what was seen.
+fn add_top_edges(drafts: &mut [Draft], cues: &CueSet, cameras: &[CameraFinding]) {
+    const REACH_M: f32 = 1000.0;
     for te in &cues.top_edges {
+        if !(te.bearing_rad.is_finite() && te.elevation_rad.is_finite() && te.sigma_rad.is_finite())
+        {
+            continue;
+        }
         let (Some(cam), Some(cam_h)) = (
             cues.cameras.iter().find(|c| c.id == te.camera),
             height_of(cameras, te.camera),
@@ -159,18 +178,22 @@ fn add_top_edges(d: &mut Draft, cues: &CueSet, cameras: &[CameraFinding]) {
         };
         let far = add(
             cam.xy,
-            [te.bearing_rad.sin() * 1000.0, te.bearing_rad.cos() * 1000.0],
+            [
+                te.bearing_rad.sin() * REACH_M,
+                te.bearing_rad.cos() * REACH_M,
+            ],
         );
-        let hit = segments(d)
+        let Some((i, range)) = drafts
             .iter()
-            .filter_map(|&(p, q)| {
-                let (t, u) = crossing(cam.xy, far, p, q)?;
-                ((0.0..=1.0).contains(&u) && t > 0.0).then_some(t * 1000.0)
-            })
-            .min_by(f32::total_cmp);
-        let Some(range) = hit else { continue };
+            .enumerate()
+            .filter_map(|(i, d)| first_hit(d, cam.xy, far, REACH_M).map(|range| (i, range)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+        else {
+            continue;
+        };
         let tan = te.elevation_rad.tan();
         let sec2 = 1.0 + tan * tan;
+        let d = &mut drafts[i];
         let sigma = cam_h
             .cov
             .max(0.0)
@@ -219,5 +242,95 @@ fn finish(d: Draft) -> FoundStructure {
         confidence: (1.0 - (-d.score / CONFIDENCE_SCALE).exp()).clamp(0.05, 0.99),
         cameras: d.cameras,
         support: d.support,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::cameras::resolve;
+    use super::super::{CameraCue, TopEdgeCue};
+    use super::*;
+    use crate::estimate::{Estimate, Method, Source};
+
+    const CAM_H: f32 = 4.0;
+
+    fn cues_with(top_edges: Vec<TopEdgeCue>) -> CueSet {
+        CueSet {
+            cameras: vec![CameraCue {
+                id: 0,
+                xy: [0.0, 0.0],
+                xy_sigma_m: 0.1,
+                height: Some(Estimate {
+                    value: CAM_H,
+                    cov: 0.01,
+                    source: Source::Auto(Method::PersonHeight),
+                }),
+                view: None,
+                people: Vec::new(),
+            }],
+            top_edges,
+            ..CueSet::default()
+        }
+    }
+
+    /// A wall across the bearing north at distance `y`.
+    fn wall_at(y: f32) -> WallFit {
+        WallFit {
+            ends: [[-3.0, y], [3.0, y]],
+            uncertainty_m: 0.05,
+            score: 4.0,
+            support: Support::default(),
+            cameras: vec![0],
+            heights: Vec::new(),
+        }
+    }
+
+    /// The camera sees the top of a structure `height` tall at `y` metres north.
+    fn top_edge(y: f32, height: f32) -> TopEdgeCue {
+        TopEdgeCue {
+            camera: 0,
+            bearing_rad: 0.0,
+            elevation_rad: ((height - CAM_H) / y).atan(),
+            sigma_rad: 0.005,
+        }
+    }
+
+    fn run(cues: &CueSet, walls: Vec<WallFit>) -> Vec<FoundStructure> {
+        assemble(cues, &resolve(&cues.cameras), walls)
+    }
+
+    #[test]
+    fn top_edge_measures_only_the_nearest_wall_on_its_bearing() {
+        // A low wall at 5 m hides nothing of a tall wall at 10 m: both lie on bearing 0. The
+        // sighting is the near wall's top edge and must not become the far wall's height.
+        let cues = cues_with(vec![top_edge(5.0, 1.0)]);
+        let found = run(&cues, vec![wall_at(5.0), wall_at(10.0)]);
+        assert_eq!(found.len(), 2);
+        let (near, far) = (&found[0], &found[1]);
+        let est = near.height.estimate.map_or(f32::NAN, |e| e.value);
+        assert!((est - 1.0).abs() < 0.15, "{:?}", near.height);
+        assert_eq!(near.support.top_edges, 1);
+        assert_eq!(far.support.top_edges, 0);
+        assert!(far.height.is_unknown(), "{:?}", far.height);
+    }
+
+    #[test]
+    fn far_wall_keeps_the_height_its_own_cue_measures() {
+        // Far wall alone on the bearing: the same elevation maths gives its true height.
+        let cues = cues_with(vec![top_edge(10.0, 3.0)]);
+        let found = run(&cues, vec![wall_at(10.0)]);
+        let est = found[0].height.estimate.map_or(f32::NAN, |e| e.value);
+        assert!((est - 3.0).abs() < 0.2, "{:?}", found[0].height);
+    }
+
+    #[test]
+    fn nan_elevation_is_not_counted_as_a_top_edge() {
+        let mut bad = top_edge(5.0, 1.0);
+        bad.elevation_rad = f32::NAN;
+        let mut bad_sigma = top_edge(5.0, 1.0);
+        bad_sigma.sigma_rad = f32::NAN;
+        let cues = cues_with(vec![bad, bad_sigma, top_edge(5.0, 1.0)]);
+        let found = run(&cues, vec![wall_at(5.0)]);
+        assert_eq!(found[0].support.top_edges, 1);
     }
 }

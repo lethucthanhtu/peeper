@@ -115,6 +115,9 @@ fn by_ground_edge(ray: &Ray, cues: &CueSet) -> Option<(f32, f32, AnchorBy)> {
         .iter()
         .enumerate()
         .filter_map(|(k, e)| {
+            if !e.sigma_m.is_finite() {
+                return None;
+            }
             let (t, u) = crossing(ray.from(), ray.to(), e.ends[0], e.ends[1])?;
             ((0.0..=1.0).contains(&u) && ray.admits(t)).then_some((t, e.sigma_m.max(0.01), k))
         })
@@ -129,6 +132,9 @@ fn by_corner(ray: &Ray, cues: &CueSet) -> Option<(f32, f32, AnchorBy)> {
         .iter()
         .enumerate()
         .filter_map(|(k, c)| {
+            if !c.sigma_m.is_finite() {
+                return None;
+            }
             let t = dot(sub(c.at, ray.from()), dir) / (ray.len * ray.len);
             let off = dist(ray.point(t), c.at);
             let reach = CORNER_REACH_M.max(2.0 * c.sigma_m);
@@ -200,7 +206,51 @@ fn occluder_height(
 #[cfg(test)]
 mod tests {
     use super::super::vec2::norm;
+    use super::super::{CornerCue, GroundEdge};
     use super::*;
+
+    fn camera() -> CameraCue {
+        CameraCue {
+            id: 0,
+            xy: [0.0, 0.0],
+            xy_sigma_m: 0.1,
+            height: None,
+            view: None,
+            people: Vec::new(),
+        }
+    }
+
+    fn vanished() -> Cutoff {
+        Cutoff {
+            camera: 0,
+            track: 0,
+            person: [0.0, 10.0],
+            kind: CutoffKind::Vanished,
+        }
+    }
+
+    #[test]
+    fn non_finite_sigma_never_becomes_a_precise_anchor() {
+        let cues = CueSet {
+            cameras: vec![camera()],
+            cutoffs: vec![vanished()],
+            ground_edges: vec![GroundEdge {
+                camera: 0,
+                ends: [[-2.0, 5.0], [2.0, 5.0]],
+                sigma_m: f32::NAN,
+            }],
+            corners: vec![CornerCue {
+                camera: 0,
+                at: [0.0, 6.0],
+                sigma_m: f32::NAN,
+            }],
+            ..CueSet::default()
+        };
+        assert!(anchors(&cues, &[]).is_empty());
+        let mut finite = cues.clone();
+        finite.ground_edges[0].sigma_m = 0.1;
+        assert_eq!(anchors(&finite, &[]).len(), 1);
+    }
 
     #[test]
     fn ray_parameter_bounds_keep_occluder_between() {
