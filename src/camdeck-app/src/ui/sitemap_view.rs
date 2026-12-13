@@ -31,10 +31,10 @@ use crate::story::site::Site;
 use crate::ui::theme::space;
 
 mod bearing;
+mod build3d;
 mod canvas;
 mod edit;
 mod facing;
-mod build3d;
 mod iso;
 mod mark;
 mod markers;
