@@ -4,7 +4,7 @@
 
 use camdeck_geo::synth::{CaseKind, CaseLabel, ContainmentCase, containment_cases, decide, p_in};
 
-use super::gate::{Class, Gate, Goal, Measure, Sample, Stat};
+use super::gate::{Class, Gate, Goal, Measure, Sample, Stat, cluster_id};
 use super::{product, seeds};
 
 /// Replicates per held-out camera and kind.
@@ -36,6 +36,13 @@ impl Cases {
             on_wall,
         }
     }
+}
+
+/// The cluster of `case`: its camera of its yard. The replicates, and the hard kinds, of one
+/// camera share its truth, so the bootstrap resamples them together; so does the abstention bound,
+/// as the cue abstains per camera and replicate on the same truth.
+pub fn cluster(case: &ContainmentCase) -> u64 {
+    cluster_id(case.seed, case.camera)
 }
 
 /// One case set and its gate names and targets.
@@ -105,16 +112,12 @@ pub fn gates(cases: &Cases) -> Vec<(Gate, Measure)> {
 /// The on-a-wall row of 5e: right is any answer but inside, an abstention included. The ADR
 /// gives this row no target of its own, so it borrows the hard set's 90%.
 fn on_wall(cases: &[ContainmentCase]) -> (Gate, Measure) {
-    let values = cases
-        .iter()
-        .filter_map(|c| c.right(decide(p_in(c))))
-        .map(|right| f64::from(u8::from(right)))
-        .collect::<Vec<_>>();
-    let sample = Sample {
-        asked: values.len(),
-        values,
-        ..Sample::default()
-    };
+    let mut sample = Sample::default();
+    for case in cases {
+        if let Some(right) = case.right(decide(p_in(case))) {
+            sample.add(cluster(case), f64::from(u8::from(right)), false);
+        }
+    }
     let gate = Gate {
         min_n: MIN_DECIDED,
         baseline: product_baseline(cases),
@@ -135,19 +138,20 @@ fn cue(cases: &[ContainmentCase]) -> (Sample, Sample) {
     let mut rate = Sample::default();
     for case in cases {
         let p = p_in(case);
-        rate.asked += 1;
         match case.right(decide(p)) {
             Some(right) => {
-                rate.values.push(f64::from(u8::from(right)));
+                rate.add(cluster(case), f64::from(u8::from(right)), false);
                 rate.confidence.push(f64::from(p.max(1.0 - p)));
             }
-            None => rate.abstained += 1,
+            None => rate.abstain(cluster(case)),
         }
     }
+    // The calibration rows have no abstention share, so they carry no asks.
     let cal = Sample {
         values: rate.values.clone(),
+        clusters: rate.clusters.clone(),
         confidence: std::mem::take(&mut rate.confidence),
-        ..Sample::default()
+        asks: Vec::new(),
     };
     (rate, cal)
 }

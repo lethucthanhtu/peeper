@@ -91,28 +91,69 @@ pub enum Measure {
     Sample(Sample),
 }
 
-/// Pooled values of a gate and its abstentions.
+/// The id of the cluster of camera or item `index` of yard `seed`. The replicates of one
+/// camera share their truth, so the bootstrap resamples them together.
+pub fn cluster_id(seed: u64, index: usize) -> u64 {
+    (seed << 32) | (index as u64 & 0xFFFF_FFFF)
+}
+
+/// One case the method was asked about, and whether it abstained.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ask {
+    /// Cluster of the case.
+    pub cluster: u64,
+    /// Whether the method gave no value.
+    pub abstained: bool,
+}
+
+/// Pooled values of a gate and its abstentions, each with the cluster it belongs to.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sample {
     /// One value per camera or decided case; 0/1 for a rate.
     pub values: Vec<f64>,
+    /// Cluster of each value (one per camera of a yard); the bootstrap resamples clusters.
+    pub clusters: Vec<u64>,
     /// Confidence of each value, for [`Stat::Ece`] and [`Stat::WorstBand`]; empty otherwise.
     pub confidence: Vec<f64>,
-    /// Cases the method abstained on.
-    pub abstained: usize,
-    /// Cases the abstention share is taken over.
-    pub asked: usize,
+    /// Every case the abstention share is taken over, in the clusters of the values.
+    pub asks: Vec<Ask>,
 }
 
 impl Sample {
-    /// A sample of `values` where the `abstained` other cases gave no value.
+    /// A sample of `values` where the `abstained` other cases gave no value. There is no camera
+    /// grouping here: each value and each abstention is its own cluster. For tests; the
+    /// producers know their cameras.
+    #[cfg(test)]
     pub fn of(values: Vec<f64>, abstained: usize) -> Self {
-        Self {
-            asked: values.len() + abstained,
-            values,
-            confidence: Vec::new(),
-            abstained,
+        let n = values.len();
+        let mut sample = Self::default();
+        for (i, v) in values.into_iter().enumerate() {
+            sample.add(i as u64, v, false);
         }
+        for i in 0..abstained {
+            sample.abstain((n + i) as u64);
+        }
+        sample
+    }
+
+    /// Adds a case of `cluster` with `value`; `abstained` marks it in the abstention share too.
+    pub fn add(&mut self, cluster: u64, value: f64, abstained: bool) {
+        self.values.push(value);
+        self.clusters.push(cluster);
+        self.asks.push(Ask { cluster, abstained });
+    }
+
+    /// Adds a case of `cluster` the method abstained on: no value.
+    pub fn abstain(&mut self, cluster: u64) {
+        self.asks.push(Ask {
+            cluster,
+            abstained: true,
+        });
+    }
+
+    /// Cases the method abstained on.
+    pub fn abstained(&self) -> usize {
+        self.asks.iter().filter(|a| a.abstained).count()
     }
 }
 
@@ -200,12 +241,17 @@ fn passes(gate: &Gate, sample: &Sample, summary: &Summary) -> bool {
     summary.n >= gate.min_n && goal && cap
 }
 
-/// Upper bound of the abstention share.
+/// Upper bound of the abstention share, resampling the clusters of the asked cases.
 fn abstention_bound(sample: &Sample) -> Option<f64> {
-    let flags: Vec<f64> = (0..sample.asked)
-        .map(|i| f64::from(u8::from(i < sample.abstained)))
+    let flags: Vec<f64> = sample
+        .asks
+        .iter()
+        .map(|a| f64::from(u8::from(a.abstained)))
         .collect();
-    bootstrap::bound(flags.len(), Side::Upper, |idx| stats::mean(&flags, idx))
+    let ids: Vec<u64> = sample.asks.iter().map(|a| a.cluster).collect();
+    bootstrap::bound(&bootstrap::groups(&ids), Side::Upper, |idx| {
+        stats::mean(&flags, idx)
+    })
 }
 
 fn summarise(gate: &Gate, sample: &Sample) -> Summary {
@@ -218,9 +264,10 @@ fn summarise(gate: &Gate, sample: &Sample) -> Summary {
         Stat::Ece => stats::ece(v, c, idx),
         Stat::WorstBand => stats::worst_band(v, c, idx),
     };
+    let clusters = bootstrap::groups(&sample.clusters);
     let bound = match gate.goal {
-        Goal::AtLeast(_) => bootstrap::bound(all.len(), Side::Lower, stat),
-        Goal::AtMost(_) => bootstrap::bound(all.len(), Side::Upper, stat),
+        Goal::AtLeast(_) => bootstrap::bound(&clusters, Side::Lower, stat),
+        Goal::AtMost(_) => bootstrap::bound(&clusters, Side::Upper, stat),
     };
     Summary {
         n: all.len(),
@@ -229,6 +276,7 @@ fn summarise(gate: &Gate, sample: &Sample) -> Summary {
         p90: stats::quantile(v, &all, 0.9),
         value: stat(&all),
         bound,
-        abstention: (sample.asked > 0).then(|| sample.abstained as f64 / sample.asked as f64),
+        abstention: (!sample.asks.is_empty())
+            .then(|| sample.abstained() as f64 / sample.asks.len() as f64),
     }
 }

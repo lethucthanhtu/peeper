@@ -1,5 +1,9 @@
-//! One-sided 95% percentile bootstrap bound with a fixed-seed generator, so a gate run gives
-//! the same bound every time (ADR-0078 section 5a).
+//! One-sided 95% percentile cluster bootstrap bound with a fixed-seed generator, so a gate run
+//! gives the same bound every time (ADR-0078 section 5a). The replicates of one camera share its
+//! truth, so the bootstrap resamples whole clusters (one per camera of a yard), not single
+//! values; a value with no camera grouping is its own cluster.
+
+use std::collections::BTreeMap;
 
 /// Resamples per bound.
 pub const RESAMPLES: usize = 2000;
@@ -29,18 +33,36 @@ impl Rng {
     }
 }
 
-/// The one-sided 95% bound of `stat` over `n` items, resampled [`RESAMPLES`] times with
-/// replacement. `stat` reads the items through the resampled indices. `None` for no items.
-pub fn bound(n: usize, side: Side, stat: impl Fn(&[usize]) -> f64) -> Option<f64> {
+/// The indices of `ids` grouped by id, in ascending id order.
+pub fn groups(ids: &[u64]) -> Vec<Vec<usize>> {
+    let mut by_id: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+    for (i, &id) in ids.iter().enumerate() {
+        by_id.entry(id).or_default().push(i);
+    }
+    by_id.into_values().collect()
+}
+
+/// `n` clusters of one index each: plain case resampling.
+#[cfg(test)]
+pub fn singletons(n: usize) -> Vec<Vec<usize>> {
+    (0..n).map(|i| vec![i]).collect()
+}
+
+/// The one-sided 95% bound of `stat` over `clusters` of item indices, resampled [`RESAMPLES`]
+/// times with replacement of whole clusters. `stat` reads the items through the indices of the
+/// resampled clusters. `None` for no clusters.
+pub fn bound(clusters: &[Vec<usize>], side: Side, stat: impl Fn(&[usize]) -> f64) -> Option<f64> {
+    let n = clusters.len();
     if n == 0 {
         return None;
     }
     let mut rng = Rng(SEED);
-    let mut picks = vec![0; n];
+    let mut picks = Vec::new();
     let mut stats: Vec<f64> = (0..RESAMPLES)
         .map(|_| {
-            for p in &mut picks {
-                *p = rng.index(n);
+            picks.clear();
+            for _ in 0..n {
+                picks.extend_from_slice(&clusters[rng.index(n)]);
             }
             stat(&picks)
         })

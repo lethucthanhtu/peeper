@@ -8,7 +8,7 @@ use camdeck_geo::synth::{CaseLabel, ContainmentCase, Decision};
 use camdeck_pano::fixture::{FixtureError, Light, Place, Shot, notification_jpeg};
 
 use super::gate::{Class, Gate, Goal, Measure, Sample, Stat};
-use super::inside_out::{Cases, pct};
+use super::inside_out::{Cases, cluster, pct};
 use super::product;
 
 /// Rendered inside cases with a window showing sky: half of all rendered cases (5c).
@@ -110,11 +110,11 @@ fn not_worse(rendered: &[Rendered]) -> (Gate, Measure) {
     for r in rendered {
         let alone = product::decide(r.case, None);
         let with = product::decide(r.case, r.sky);
-        sample
-            .values
-            .push(score(r.case, with) - score(r.case, alone));
-        sample.asked += 1;
-        sample.abstained += usize::from(with == Decision::Undecided);
+        sample.add(
+            cluster(r.case),
+            score(r.case, with) - score(r.case, alone),
+            with == Decision::Undecided,
+        );
         if r.place == Place::IndoorWindowSky {
             for (k, d) in [alone, with].into_iter().enumerate() {
                 let ok = r.case.right(d);
@@ -124,7 +124,7 @@ fn not_worse(rendered: &[Rendered]) -> (Gate, Measure) {
         }
     }
     let baseline = format!(
-        "window-sky {:.0}% footprint, {:.0}% with sky (earlier 53%)",
+        "window-sky {:.0}% footprint, {:.0}% with sky",
         pct(right[0], window[0]),
         pct(right[1], window[1])
     );
@@ -145,18 +145,15 @@ fn not_worse(rendered: &[Rendered]) -> (Gate, Measure) {
 
 /// The sky cue alone, with no footprint, never decides: 1 for each case left undecided.
 fn sky_alone(rendered: &[Rendered]) -> (Gate, Measure) {
-    let values = rendered
-        .iter()
-        .map(|r| {
-            let bare = ContainmentCase {
-                footprints: Vec::new(),
-                ..r.case.clone()
-            };
-            f64::from(u8::from(
-                product::decide(&bare, r.sky) == Decision::Undecided,
-            ))
-        })
-        .collect();
+    let mut sample = Sample::default();
+    for r in rendered {
+        let bare = ContainmentCase {
+            footprints: Vec::new(),
+            ..r.case.clone()
+        };
+        let undecided = product::decide(&bare, r.sky) == Decision::Undecided;
+        sample.add(cluster(r.case), f64::from(u8::from(undecided)), false);
+    }
     let gate = Gate {
         min_n: WINDOW_SKY + INDOOR + OUTDOOR,
         baseline: "none".into(),
@@ -168,5 +165,5 @@ fn sky_alone(rendered: &[Rendered]) -> (Gate, Measure) {
             "S5",
         )
     };
-    (gate, Measure::Sample(Sample::of(values, 0)))
+    (gate, Measure::Sample(sample))
 }

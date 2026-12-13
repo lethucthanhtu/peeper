@@ -1,7 +1,7 @@
 //! Tests of the gate rule, the bootstrap and the exit code of `map_eval --gates`.
 
-use super::bootstrap::{Side, bound};
-use super::gate::{Class, Gate, Goal, Measure, Sample, Stat, Verdict, judge};
+use super::bootstrap::{Side, bound, groups, singletons};
+use super::gate::{Class, Gate, Goal, Measure, Sample, Stat, Verdict, cluster_id, judge};
 use super::stats::{BAND_MIN, bands, ece, mean, quantile, worst_band};
 use super::{exit, failed, judge_all, pending, table};
 use std::process::ExitCode;
@@ -100,15 +100,16 @@ fn the_bootstrap_bound_is_deterministic_and_brackets_the_mean() {
     let values: Vec<f64> = (0..300).map(|i| f64::from(u8::from(i % 7 != 0))).collect();
     let stat = |idx: &[usize]| mean(&values, idx);
     let all: Vec<usize> = (0..values.len()).collect();
-    let lower = bound(values.len(), Side::Lower, stat);
-    let upper = bound(values.len(), Side::Upper, stat);
-    assert_eq!(lower, bound(values.len(), Side::Lower, stat));
-    assert_eq!(upper, bound(values.len(), Side::Upper, stat));
+    let each = singletons(values.len());
+    let lower = bound(&each, Side::Lower, stat);
+    let upper = bound(&each, Side::Upper, stat);
+    assert_eq!(lower, bound(&each, Side::Lower, stat));
+    assert_eq!(upper, bound(&each, Side::Upper, stat));
     let (Some(lo), Some(hi)) = (lower, upper) else {
         panic!("no bound on 300 values");
     };
     assert!(lo < stat(&all) && stat(&all) < hi, "{lo} {hi}");
-    assert_eq!(bound(0, Side::Lower, stat), None);
+    assert_eq!(bound(&[], Side::Lower, stat), None);
 }
 
 #[test]
@@ -153,4 +154,139 @@ fn on_wall_cases_are_scored_in_their_own_row() {
     let rows = super::inside_out::gates(&cases);
     assert_eq!(rows.len(), 7);
     assert!(!rows[6].0.enforced);
+}
+
+/// 40 cameras with 5 replicates each; a camera's replicates all carry its one value, as the
+/// replicates of a real camera share their truth. Half the cameras are right.
+fn replicated() -> (Vec<f64>, Vec<u64>) {
+    let values = (0..40u64)
+        .flat_map(|c| std::iter::repeat_n(f64::from(u8::from(c % 2 == 0)), 5))
+        .collect();
+    let clusters = (0..40u64).flat_map(|c| std::iter::repeat_n(c, 5)).collect();
+    (values, clusters)
+}
+
+#[test]
+fn groups_collect_indices_by_cluster_id_in_id_order() {
+    let g = groups(&[7, 3, 7, 3, 9]);
+    assert_eq!(g, vec![vec![1, 3], vec![0, 2], vec![4]]);
+    assert_eq!(singletons(3), vec![vec![0], vec![1], vec![2]]);
+}
+
+#[test]
+fn correlated_replicates_give_a_wider_bound_by_camera_than_by_case() {
+    let (values, clusters) = replicated();
+    let stat = |idx: &[usize]| mean(&values, idx);
+    let by_case = bound(&singletons(values.len()), Side::Lower, stat);
+    let by_camera = bound(&groups(&clusters), Side::Lower, stat);
+    let (Some(case), Some(camera)) = (by_case, by_camera) else {
+        panic!("no bound on 200 values");
+    };
+    assert!(camera < case - 0.03, "camera {camera} case {case}");
+    assert_eq!(by_camera, bound(&groups(&clusters), Side::Lower, stat));
+}
+
+#[test]
+fn a_clustered_sample_is_judged_on_its_cluster_bound() {
+    let (values, clusters) = replicated();
+    let gate = Gate {
+        min_n: 200,
+        enforced: true,
+        ..Gate::new(Class::G, "rate", Stat::Mean, Goal::AtLeast(0.41), "S6")
+    };
+    let mut clustered = Sample::default();
+    for (v, c) in values.iter().zip(&clusters) {
+        clustered.add(*c, *v, false);
+    }
+    let by_case = Sample::of(values, 0);
+    // The mean is 0.5 either way; only the cluster bound falls under 0.41.
+    assert_eq!(
+        judge(gate.clone(), &Measure::Sample(by_case)).verdict,
+        Verdict::Pass
+    );
+    assert_eq!(
+        judge(gate, &Measure::Sample(clustered)).verdict,
+        Verdict::Fail
+    );
+}
+
+#[test]
+fn the_abstention_bound_resamples_cameras_too() {
+    let gate = Gate {
+        abstain_cap: Some(0.58),
+        enforced: true,
+        ..Gate::new(Class::G, "rate", Stat::Mean, Goal::AtLeast(0.9), "S6")
+    };
+    let sample = |clustered: bool| {
+        let mut s = Sample::default();
+        for i in 0..200u64 {
+            let camera = if clustered { i / 5 } else { i };
+            // Whole cameras abstain: half of the 40 cameras, every replicate.
+            if (i / 5) % 2 == 0 {
+                s.abstain(camera);
+            } else {
+                s.add(camera, 1.0, false);
+            }
+        }
+        s
+    };
+    let verdict = |s| judge(gate.clone(), &Measure::Sample(s)).verdict;
+    assert_eq!(verdict(sample(false)), Verdict::Pass);
+    assert_eq!(verdict(sample(true)), Verdict::Fail);
+}
+
+#[test]
+fn a_cluster_id_names_one_camera_of_one_seed() {
+    assert_eq!(cluster_id(10_000, 3), cluster_id(10_000, 3));
+    assert_ne!(cluster_id(10_000, 3), cluster_id(10_000, 4));
+    assert_ne!(cluster_id(10_000, 3), cluster_id(10_001, 3));
+}
+
+#[test]
+fn held_out_replicates_share_a_cluster() {
+    let cases = super::inside_out::Cases::held_out();
+    let rows = super::inside_out::gates(&cases);
+    let Measure::Sample(rate) = &rows[0].1 else {
+        panic!("the clean rate row has no sample");
+    };
+    assert_eq!(rate.clusters.len(), rate.values.len());
+    let cameras: std::collections::BTreeSet<_> = rate.clusters.iter().collect();
+    assert!(cameras.len() * 2 < rate.values.len(), "{}", cameras.len());
+}
+
+/// A pooled placement result whose oracle row is `pos` metres, `yaw` degrees and `blind` percent.
+fn pooled(pos: f64, yaw: f64, blind: f64) -> super::placement::Pooled {
+    super::placement::Pooled {
+        oracle: super::placement::OracleRow {
+            pos_m: vec![pos],
+            yaw_deg: vec![yaw],
+            blind_pct: vec![blind],
+        },
+        ..Default::default()
+    }
+}
+
+fn baselines(p: &super::placement::Pooled) -> Vec<String> {
+    super::placement::gates(p)
+        .into_iter()
+        .map(|(g, _)| g.baseline)
+        .collect()
+}
+
+#[test]
+fn the_placement_baselines_are_computed_from_the_run() {
+    let first = baselines(&pooled(2.0, 10.0, 50.0));
+    assert!(first[0].contains("2.00 m"), "{first:?}");
+    assert!(first[2].contains("10.0 deg"), "{first:?}");
+    assert!(first[4].contains("50.0%"), "{first:?}");
+    let second = baselines(&pooled(4.0, 12.0, 20.0));
+    assert!(second[0].contains("4.00 m"), "{second:?}");
+    assert!(second[2].contains("12.0 deg"), "{second:?}");
+    assert!(second[4].contains("20.0%"), "{second:?}");
+    // No seed produced an oracle row: say so instead of printing a stale number.
+    let empty = baselines(&super::placement::Pooled::default());
+    assert!(
+        empty.iter().all(|b| b.contains("no oracle row")),
+        "{empty:?}"
+    );
 }
