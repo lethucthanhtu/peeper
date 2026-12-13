@@ -2,6 +2,11 @@
 
 - Status: Accepted 2026-12-09 by the owner after three security reviews (amends ADR-0051 and ADR-0063)
 - Date: 2026-12-09 (revised the same day after security review 1)
+- Amended by [ADR-0077](0077-easy-mode-server-escrowed-recovery-code.md) (2026-12-13): the
+  `secret` kind below must sync only on a Strict account (§3). On an Easy account the server holds
+  the recovery code, so **Sync camera passwords** must be unavailable. The `secret` kind does not
+  exist yet. The lane that builds it must gate on local, authenticated state, never on the escrow
+  row the server reports, and must turn the switch off when the account switches to Easy.
 - Design: [family share design](../superpowers/specs/2026-12-09-family-share-design.md)
 - Plan: [family share plan](../superpowers/plans/2026-12-09-family-share.md)
 

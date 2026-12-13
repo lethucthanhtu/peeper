@@ -4,7 +4,7 @@
 -- Compatible with `20261209000000_fix_put_records`. Clients reach the table only through the
 -- RPCs below; no role gets a direct grant, and RLS with no policy denies direct access.
 --
--- An account is in Easy mode exactly while it has a row here. The server can read the row, and
+-- An account is in Easy mode while its row here holds a code that derives the live recovery key (the client checks this; a stale or planted row counts as Strict). The server can read the row, and
 -- so can recover the account key: that is the price of one-step sign-in. Strict mode deletes it.
 
 -- The new rate kinds. Put, read and delete each have their own budget: signing in on many

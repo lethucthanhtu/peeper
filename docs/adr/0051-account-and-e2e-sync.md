@@ -3,6 +3,12 @@
 - Status: Accepted. Key model accepted 2026-12-08 (Q-11 = A). Backend decided 2026-12-08: Supabase
   (Free) with Google sign-in, see "Update 2026-12-08: Supabase + Google sign-in decided".
 - Date: 2026-12-07, updated 2026-12-08
+- Amended by [ADR-0077](0077-easy-mode-server-escrowed-recovery-code.md) (2026-12-13): a new
+  account is **Easy** by default, but only if the first-setup upload of the recovery code
+  succeeds. Otherwise it starts Strict. On an Easy account the server holds the recovery code, so
+  "never stored" and "pairing is the only way in" no longer hold for it. Remove device on an Easy
+  account now also signs out the other devices, which removal below never did. Existing accounts
+  and **Strict** accounts keep everything below as written.
 
 ## Context
 
