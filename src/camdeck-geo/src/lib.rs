@@ -6,6 +6,7 @@
 
 pub mod calib;
 pub mod camera;
+pub mod cues;
 pub mod estimate;
 pub mod grid;
 pub mod homography;

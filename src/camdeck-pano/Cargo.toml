@@ -12,7 +12,7 @@ workspace = true
 [features]
 # The stitcher and the peeper-stitch helper (ADR-0046). Off by default so the app, which only
 # needs the manifest, geometry and protocol types, never links the image-processing code.
-stitch = ["dep:camdeck-geo", "dep:fastrand", "dep:image"]
+stitch = ["dep:camdeck-geo", "dep:camdeck-sitemap", "dep:fastrand", "dep:image"]
 # Synthetic panorama, view renderer and FakePtzCamera for tests (no real pictures).
 synth = ["dep:camdeck-core", "dep:fastrand", "dep:image"]
 
@@ -36,6 +36,7 @@ required-features = ["stitch"]
 [dependencies]
 camdeck-core = { workspace = true, optional = true }
 camdeck-geo = { workspace = true, optional = true }
+camdeck-sitemap = { workspace = true, optional = true }
 fastrand = { workspace = true, optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 serde.workspace = true
