@@ -2,7 +2,6 @@
 
 use super::alarms::dnd_covering_now;
 use super::*;
-use crate::state::alarms::{CATCH_UP_START, Wake};
 use camdeck_config::model::StartupNotify;
 
 const MIN: Duration = Duration::from_secs(60);
@@ -17,11 +16,11 @@ fn alarm(dev: &DeviceId, id: &str, at: std::time::SystemTime) -> AlarmEvent {
     }
 }
 
-/// A state whose PC slept for 30 minutes and woke `woke_ago` before now. Returns the start
-/// of the sleep.
+/// A state started 6 hours before its PC slept for 30 minutes and woke `woke_ago` before now.
+/// Returns the start of the sleep.
 fn woken(dev: &DeviceId, woke_ago: Duration) -> (AppState, std::time::SystemTime) {
     let mut st = state_with(dev);
-    st.started_at -= MIN * 60;
+    st.started_at -= woke_ago + MIN * 360;
     let woke_at = wake(&mut st, woke_ago);
     (st, woke_at - MIN * 30)
 }
@@ -100,25 +99,28 @@ fn an_event_stamped_at_the_wake_time_is_live() {
 }
 
 #[test]
-fn a_lagging_camera_clock_after_the_start_bound_still_toasts() {
+fn a_lagging_camera_clock_hours_after_waking_gives_a_summary_not_toasts() {
     let dev = DeviceId::bridge("ezviz", "cam1");
-    // Woke 6 minutes ago; the camera clock runs 10 minutes behind, so a live event looks
-    // stamped before the wake. Its first late event comes after the bound: no batch, a toast.
-    let (mut st, _) = woken(&dev, CATCH_UP_START + MIN);
-    let lagging = std::time::SystemTime::now() - MIN * 10;
+    // Woke 3 hours ago; the camera clock runs 4 hours behind, so a live event looks stamped
+    // before the wake. Its first late event opens the camera's one batch: summarised, not lost.
+    let (mut st, _) = woken(&dev, MIN * 180);
+    let lagging = std::time::SystemTime::now() - MIN * 240;
     for id in ["a", "b"] {
         let fx = update(&mut st, Msg::AlarmReceived(alarm(&dev, id, lagging)));
-        assert!(is_toast(&fx), "{fx:?}");
+        assert!(!is_toast(&fx), "{fx:?}");
     }
-    assert!(update(&mut st, Msg::StartupSummaryDue).is_empty());
+    assert_eq!(
+        summary_label(&mut st),
+        crate::i18n::notify::asleep_summary(2)
+    );
 }
 
 #[test]
 fn slow_reconnect_after_resume_still_gives_one_summary() {
     let dev = DeviceId::bridge("ezviz", "cam1");
-    // Woke longer ago than the window, but the camera only reconnects now (an expired
-    // session): its batch opens on arrival, inside the start bound.
-    let (mut st, asleep_since) = woken(&dev, HISTORY_WINDOW + MIN);
+    // Woke hours ago, but the camera only reconnects now (an expired session, a captcha
+    // solved later) and replays the sleep: its batch opens on arrival, so no flood.
+    let (mut st, asleep_since) = woken(&dev, MIN * 180);
     for id in ["a", "b", "c"] {
         let fx = update(
             &mut st,
@@ -135,17 +137,14 @@ fn slow_reconnect_after_resume_still_gives_one_summary() {
 #[test]
 fn a_second_wake_starts_a_new_catch_up() {
     let dev = DeviceId::bridge("ezviz", "cam1");
-    // The first wake is past the start bound: a late event toasts on its own.
-    let (mut st, asleep_since) = woken(&dev, CATCH_UP_START + MIN);
-    let fx = update(
-        &mut st,
-        Msg::AlarmReceived(alarm(&dev, "a", asleep_since + MIN)),
-    );
+    // After the first wake, an event from 50 minutes ago is live: it toasts on its own.
+    let (mut st, _) = woken(&dev, MIN * 180);
+    let min50_ago = std::time::SystemTime::now() - MIN * 50;
+    let fx = update(&mut st, Msg::AlarmReceived(alarm(&dev, "a", min50_ago)));
     assert!(is_toast(&fx), "{fx:?}");
-    // A second sleep: its catch-up starts empty, so late events are summarised again.
-    let woke_at = wake(&mut st, Duration::ZERO);
-    assert_eq!(st.notifications.wake, Some(Wake::new(woke_at)));
-    let fx = update(&mut st, Msg::AlarmReceived(alarm(&dev, "b", woke_at - MIN)));
+    // A second sleep: the same kind of event is now from that sleep and is summarised.
+    wake(&mut st, Duration::ZERO);
+    let fx = update(&mut st, Msg::AlarmReceived(alarm(&dev, "b", min50_ago)));
     assert!(!is_toast(&fx), "{fx:?}");
     assert_eq!(
         summary_label(&mut st),
