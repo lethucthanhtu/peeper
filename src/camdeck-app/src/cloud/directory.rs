@@ -533,6 +533,11 @@ mod tests {
         )
     }
 
+    /// Like [`keys`], with the Supabase escrow RPCs behind it (Easy mode).
+    fn keys_with_escrow(mock: &Arc<MockSupabase>) -> DirectoryKeys {
+        keys(mock).with_escrow(Arc::new(SupabaseDirectory::new(signed_in(mock))))
+    }
+
     #[test]
     fn key_setup_runs_end_to_end_over_the_backend() {
         let mock = Arc::new(MockSupabase::new());
@@ -552,5 +557,19 @@ mod tests {
             KeyOutcome::AwaitingApproval { code: None, .. }
         ));
         assert_eq!(first.view(&account()).unwrap().pending.len(), 1);
+    }
+
+    #[test]
+    fn a_second_pc_signs_in_in_one_step_through_the_escrow_rpcs() {
+        let mock = Arc::new(MockSupabase::new());
+        let first = keys_with_escrow(&mock);
+        assert!(matches!(
+            first.prepare(&account()).unwrap(),
+            KeyOutcome::NewRecovery(_)
+        ));
+        let second = keys_with_escrow(&mock);
+        assert_eq!(second.prepare(&account()).unwrap(), KeyOutcome::Ready);
+        assert!(first.view(&account()).unwrap().pending.is_empty());
+        assert_eq!(first.view(&account()).unwrap().devices.len(), 2);
     }
 }

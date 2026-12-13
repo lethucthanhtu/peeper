@@ -22,11 +22,11 @@ use camdeck_sync::{CryptoError, KdfParams, RecoveryCode};
 use secrecy::ExposeSecret as _;
 use zeroize::Zeroizing;
 
+use crate::sync_escrow::{Escrow, EscrowDirectory, EscrowMode};
 use crate::sync_flow::{
     Account, DeviceRow, KeyAction, KeyDone, KeyOutcome, KeyView, PendingRow, RecoveryText,
     SyncError, SyncKeys,
 };
-use crate::sync_escrow::{Escrow, EscrowDirectory};
 
 /// Where this device's id is kept. Not secret, but it lives next to the keys it belongs to.
 pub const DEVICE_ID_NAME: &str = "sync/device-id";
@@ -93,6 +93,8 @@ pub struct DirectoryKeys {
 }
 
 impl DirectoryKeys {
+    /// Keys for this PC, shown as `name` in the device list. `kdf` is the recovery code's cost;
+    /// use [`KdfParams::DEFAULT`] outside tests.
     pub fn new(
         dir: Arc<dyn KeyDirectory>,
         store: Arc<dyn LocalKeyStore>,
@@ -108,10 +110,49 @@ impl DirectoryKeys {
         }
     }
 
-    /// Turn escrow on for this PC. Without it the Locked path is pairing only.
+    /// Turn escrow on for this PC. Without it the account is Strict and the Locked path is
+    /// pairing only.
     pub fn with_escrow(mut self, dir: Arc<dyn EscrowDirectory>) -> Self {
         self.escrow = Some(Escrow::new(dir));
         self
+    }
+
+    /// The account's escrow mode: Easy while the server holds an escrow row, else Strict. Builds
+    /// without escrow are always Strict.
+    pub fn mode(&self) -> Result<EscrowMode, SyncError> {
+        match &self.escrow {
+            Some(escrow) => escrow.mode().map_err(|e| key_error(e.into())),
+            None => Ok(EscrowMode::Strict),
+        }
+    }
+
+    /// Switch the account to `mode` by making a new recovery code, see [`ModeChange`].
+    ///
+    /// Strict deletes the escrow row first, so a failed delete changes nothing, then rotates; the
+    /// new code is never uploaded. Easy rotates, then stores the new code. The code in use cannot
+    /// be read back on a Ready device, so Easy cannot just upload "the current code".
+    pub fn set_mode(&self, mode: EscrowMode) -> Result<ModeChange, SyncError> {
+        let escrow = self.escrow.as_ref().ok_or(SyncError::Unavailable)?;
+        let (svc, _) = self.service()?;
+        if mode == EscrowMode::Strict {
+            escrow.remove().map_err(|e| key_error(e.into()))?;
+        }
+        let code = svc.regenerate_recovery(self.kdf).map_err(key_error)?;
+        let escrowed = mode == EscrowMode::Easy && escrow.publish(&*self.dir, &code);
+        tracing::info!("sync escrow mode set to {mode:?}");
+        Ok(ModeChange {
+            code: recovery_text(&code),
+            escrowed,
+        })
+    }
+
+    /// After the recovery code changed: keep an Easy account's escrow row in step with it, then
+    /// hand the new code to the caller to show.
+    fn rotated(&self, code: &RecoveryCode) -> KeyDone {
+        if let Some(escrow) = &self.escrow {
+            escrow.republish_if_easy(&*self.dir, code);
+        }
+        KeyDone::NewRecovery(recovery_text(code))
     }
 
     /// This device's id: a random UUID made on first use and kept in the secret store.
@@ -134,6 +175,16 @@ impl DirectoryKeys {
         let svc = KeyService::new(&*self.dir, &*self.store, me.clone(), self.name.clone());
         Ok((svc, me))
     }
+}
+
+/// What [`DirectoryKeys::set_mode`] made: the new recovery code, to be shown once.
+#[derive(Debug, PartialEq)]
+pub struct ModeChange {
+    /// The account's new recovery code. The old one no longer works.
+    pub code: RecoveryText,
+    /// The server holds `code` as the escrow. Always false for Strict; false for Easy means the
+    /// upload failed, so show the code and offer to try again.
+    pub escrowed: bool,
 }
 
 /// Longest device name shown, in characters.
@@ -206,13 +257,24 @@ impl SyncKeys for DirectoryKeys {
             KeyState::Ready => Ok(KeyOutcome::Ready),
             KeyState::NeedsSetup => {
                 let code = svc.first_setup(self.kdf).map_err(key_error)?;
+                tracing::info!("sync account created, this device holds the keys");
+                // A new account starts Easy. Never done for an account that already exists.
+                if let Some(escrow) = &self.escrow {
+                    escrow.publish(&*self.dir, &code);
+                }
                 Ok(KeyOutcome::NewRecovery(recovery_text(&code)))
             }
             KeyState::AwaitingApproval { code, confirmed } => {
                 Ok(KeyOutcome::AwaitingApproval { code, confirmed })
             }
             KeyState::Locked => {
+                if let Some(escrow) = &self.escrow
+                    && escrow.unlock(&svc, &*self.dir)
+                {
+                    return Ok(KeyOutcome::Ready);
+                }
                 svc.request_approval().map_err(key_error)?;
+                tracing::info!("sync pairing requested from another device");
                 match svc.state().map_err(key_error)? {
                     KeyState::AwaitingApproval { code, confirmed } => {
                         Ok(KeyOutcome::AwaitingApproval { code, confirmed })
@@ -258,15 +320,17 @@ impl SyncKeys for DirectoryKeys {
         match action {
             KeyAction::Approve(id) => svc
                 .approve(&DeviceId(id.clone()))
+                .inspect(|()| tracing::info!("sync pairing approved"))
                 .map(|()| KeyDone::Approved)
                 .map_err(key_error),
             KeyAction::Deny(id) => svc
                 .deny(&DeviceId(id.clone()))
+                .inspect(|()| tracing::info!("sync pairing denied"))
                 .map(|()| KeyDone::Denied)
                 .map_err(key_error),
             KeyAction::Remove(id) => svc
                 .remove_device(&DeviceId(id.clone()), self.kdf)
-                .map(|code| KeyDone::NewRecovery(recovery_text(&code)))
+                .map(|code| self.rotated(&code))
                 .map_err(key_error),
             KeyAction::ConfirmPairing => svc
                 .confirm_pairing()
@@ -274,14 +338,18 @@ impl SyncKeys for DirectoryKeys {
                 .map_err(key_error),
             KeyAction::RegenerateRecovery => svc
                 .regenerate_recovery(self.kdf)
-                .map(|code| KeyDone::NewRecovery(recovery_text(&code)))
+                .map(|code| self.rotated(&code))
                 .map_err(key_error),
             KeyAction::Recover(text) => {
                 let code = RecoveryCode::parse(text.expose_secret())
                     .map_err(|_| SyncError::BadRecoveryCode)?;
                 match svc.recover(&code) {
-                    Ok(()) => Ok(KeyDone::Recovered),
+                    Ok(()) => {
+                        tracing::info!("sync recover with a typed code ok");
+                        Ok(KeyDone::Recovered)
+                    }
                     Err(KeyError::Crypto(CryptoError::BadRecoveryCode)) => {
+                        tracing::warn!("sync recover refused: wrong recovery code");
                         Err(SyncError::BadRecoveryCode)
                     }
                     Err(e) => Err(key_error(e)),

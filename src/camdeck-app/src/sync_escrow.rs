@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use camdeck_sync::RecoveryCode;
-use camdeck_sync::keys::DirError;
+use camdeck_sync::keys::{DirError, KeyDirectory, KeyService};
 use zeroize::Zeroizing;
 
 /// Whether the account keeps an escrow row. Derived from the row, never stored.
@@ -94,6 +94,79 @@ impl Escrow {
         }
         result
     }
+
+    /// Try to unlock a Locked device with the escrowed code. `true` means the device now holds
+    /// the keys; `false` means nothing changed and the caller falls back to pairing.
+    ///
+    /// One attempt, no retry: it makes one escrow read, one read of the recovery row and (only
+    /// when the row is current) one `recover`. Any failure, a missing, stale or unreadable row or
+    /// a code that does not open the wrap, is logged without the code and answered with `false`.
+    pub fn unlock(&self, svc: &KeyService<'_>, dir: &dyn KeyDirectory) -> bool {
+        let (code, generation) = match self.fetch() {
+            Ok(Some(row)) => row,
+            Ok(None) => return false,
+            Err(e) => {
+                tracing::warn!("sync escrow unlock skipped, read failed: {e:?}");
+                return false;
+            }
+        };
+        match current_generation(dir) {
+            Some(live) if live == generation => {}
+            Some(live) => {
+                tracing::warn!("sync escrow is stale (generation {generation}, live {live})");
+                return false;
+            }
+            None => {
+                tracing::warn!("sync escrow unlock skipped, recovery row unreadable");
+                return false;
+            }
+        }
+        match svc.recover(&code) {
+            Ok(()) => {
+                tracing::info!("sync recover from escrow ok");
+                true
+            }
+            Err(e) => {
+                tracing::warn!("sync recover from escrow failed: {e:?}");
+                false
+            }
+        }
+    }
+
+    /// Store `code`, which the directory now holds as its recovery code, as the escrow. One
+    /// attempt: on failure the row stays as it was (or missing) and a new device pairs instead.
+    /// `true` when the row was stored.
+    pub fn publish(&self, dir: &dyn KeyDirectory, code: &RecoveryCode) -> bool {
+        match current_generation(dir) {
+            Some(generation) => self.upload(code, generation).is_ok(),
+            None => {
+                tracing::warn!("sync escrow not stored, recovery row unreadable");
+                false
+            }
+        }
+    }
+
+    /// [`publish`](Self::publish) when the account is Easy, nothing when it is Strict or the
+    /// mode cannot be read. Run after every change of the recovery code, so the row follows it.
+    pub fn republish_if_easy(&self, dir: &dyn KeyDirectory, code: &RecoveryCode) {
+        match self.mode() {
+            Ok(EscrowMode::Easy) => drop(self.publish(dir, code)),
+            Ok(EscrowMode::Strict) => {}
+            Err(e) => tracing::warn!("sync escrow not refreshed, mode unreadable: {e:?}"),
+        }
+    }
+}
+
+/// The id of the live recovery recipient, which is the generation an escrow row must carry.
+fn current_generation(dir: &dyn KeyDirectory) -> Option<u64> {
+    match dir.recovery() {
+        Ok(Some((recipient, _))) => Some(u64::from(recipient.id)),
+        Ok(None) => None,
+        Err(e) => {
+            tracing::warn!("sync recovery row read failed: {e:?}");
+            None
+        }
+    }
 }
 
 impl EscrowDirectory for crate::cloud::directory::SupabaseDirectory {
@@ -109,3 +182,6 @@ impl EscrowDirectory for crate::cloud::directory::SupabaseDirectory {
         crate::cloud::directory::SupabaseDirectory::delete_escrow(self)
     }
 }
+
+#[cfg(test)]
+mod tests;

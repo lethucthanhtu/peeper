@@ -371,9 +371,7 @@ impl MockSupabase {
                 ) else {
                     return bad();
                 };
-                lock(&self.state)
-                    .escrow
-                    .insert(user, (data, generation));
+                lock(&self.state).escrow.insert(user, (data, generation));
                 return answer(200, Value::Null);
             }
             (Method::Post, "/rest/v1/rpc/read_escrow") => {
@@ -565,7 +563,11 @@ mod tests {
         let token2 = signed_in_as_user(&mock, "user2");
 
         // Put escrow for user1 (recovery code bytes [0x01, 0x02, 0x03])
-        let put = ApiRequest::rpc("put_escrow", json!({"escrow_data": "\\x010203", "generation": 1}).to_string()).bearer(&token1);
+        let put = ApiRequest::rpc(
+            "put_escrow",
+            json!({"escrow_data": "\\x010203", "generation": 1}).to_string(),
+        )
+        .bearer(&token1);
         assert_eq!(mock.send(&put).unwrap().status, 200);
 
         // Read for user1 gets it
@@ -579,14 +581,22 @@ mod tests {
         assert_eq!(entry["generation"].as_i64(), Some(1));
         // escrow_data hex should start with 010203 (bytes 0x01, 0x02, 0x03)
         let ed = entry["escrow_data"].as_str().unwrap();
-        assert!(ed.contains("010203"), "escrow_data {:?} should contain 010203", ed);
+        assert!(
+            ed.contains("010203"),
+            "escrow_data {:?} should contain 010203",
+            ed
+        );
 
         // Read for user2 gets empty (different account)
         let read2 = ApiRequest::rpc("read_escrow", "{}".into()).bearer(&token2);
         let res2 = mock.send(&read2).unwrap();
         assert_eq!(res2.status, 200);
         let parsed2: Value = serde_json::from_str(&res2.body).unwrap();
-        assert_eq!(parsed2.as_array().unwrap().len(), 0, "user2 should see no escrow");
+        assert_eq!(
+            parsed2.as_array().unwrap().len(),
+            0,
+            "user2 should see no escrow"
+        );
 
         // Delete for user1
         let delete = ApiRequest::rpc("delete_escrow", "{}".into()).bearer(&token1);
@@ -597,7 +607,11 @@ mod tests {
         let res1_empty = mock.send(&read1_empty).unwrap();
         assert_eq!(res1_empty.status, 200);
         let parsed_empty: Value = serde_json::from_str(&res1_empty.body).unwrap();
-        assert_eq!(parsed_empty.as_array().unwrap().len(), 0, "user1 escrow should be deleted after delete_escrow");
+        assert_eq!(
+            parsed_empty.as_array().unwrap().len(),
+            0,
+            "user1 escrow should be deleted after delete_escrow"
+        );
     }
 
     #[test]
