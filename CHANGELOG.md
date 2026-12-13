@@ -8,9 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Sign-in on a new PC is now one step: sign in with your account and the PC joins your sync. Accounts in **Easy** mode keep an encrypted copy of the recovery code on the sync server, so the new PC does not need a code or an approval from another device.
+- **Settings > Sync** has an **Easy / Strict** switch. New accounts start in Easy. Existing accounts stay in Strict until you switch. Camera passwords sync only in Strict, where the server never holds a copy of the recovery code.
+- When a new device signs in to your account, Peeper shows it in a row in **Settings > Sync**, including devices added while this PC was off.
 - Map: you can now build the first 3D map from the Map screen. It first checks that this PC is up to it (4 processors, 8 GB memory, 3 GB free disk, not on battery), then builds in the background with progress for each step, a Cancel button and results in plain words. Your 2D map is never overwritten.
 - The 3D map now works out by itself whether each camera is inside or outside, from where you drew it, where it stands and what it sees, and asks only when it cannot tell. Your own answer always wins.
 - The 3D site map now finds walls and buildings, and how tall they are, from what the cameras see: where the ground view is cut off and where tops of walls show. Walls you corrected or cameras you placed on a wall keep their link after the map is rebuilt.
+
+### Changed
+- A Strict account, or an Easy account whose server copy is missing, still signs in on a new PC with approval from a device you already use or with the recovery code.
 
 ### Fixed
 - After a PC sleep, a camera that reconnects late, even hours after waking, now gives one summary instead of one notification per missed event.
