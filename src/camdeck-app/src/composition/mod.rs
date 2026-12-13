@@ -45,6 +45,7 @@ mod runtime;
 mod scan;
 mod sitemap;
 mod snapshot_batch;
+mod sync_keys;
 mod talk;
 mod tile_follow;
 mod tile_route;
@@ -484,6 +485,7 @@ pub fn apply(effect: Effect, state: &AppState, rt: &mut Runtime) {
             | Effect::SyncCancelSignIn
             | Effect::SyncKeys(_)
             | Effect::SyncKeyView(_)
+            | Effect::SyncMode(..)
             | Effect::SyncKeyAction(..)
             | Effect::SyncRun(_)
             | Effect::SyncPushRecords => return,
@@ -525,24 +527,11 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             });
         }
         Effect::SyncCancelSignIn => rt.sync.cancel_sign_in(),
-        Effect::SyncKeys(account) => {
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || {
-                n.send(Msg::SyncKeysReady(keys.prepare(&account)));
-            });
-        }
-        Effect::SyncKeyView(account) => {
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || {
-                n.send(Msg::SyncKeyView(keys.view(&account)));
-            });
-        }
-        Effect::SyncKeyAction(account, action) => {
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || {
-                n.send(Msg::SyncKeyDone(keys.act(&account, &action)));
-            });
-        }
+        Effect::SyncKeys(account) => sync_keys::prepare(rt, n, account),
+        Effect::SyncMode(_, epoch) => sync_keys::read_mode(rt, n, epoch),
+        Effect::SyncKeyView(account) => sync_keys::view(rt, n, account),
+        Effect::SyncDevicesSave(account, ids) => sync_keys::save_devices(rt, account, ids),
+        Effect::SyncKeyAction(account, action) => sync_keys::act(rt, n, account, action),
         Effect::SyncRun(account) => records::run(state, rt, account),
         Effect::SyncPushRecords => records::push(state, rt),
         Effect::SyncSignOut { forget_data } => {
@@ -561,8 +550,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::ForgetLanSecret(id) => records::forget_lan_secret(rt, &id),
         Effect::SyncForgetLocal => {
             records::forget(rt);
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || keys.forget_all_local());
+            sync_keys::forget_all(rt);
         }
         Effect::SaveConfig => {
             save_config(state, rt, &n);
@@ -2172,6 +2160,7 @@ mod startup_update_tests {
             Effect::SyncCancelSignIn,
             Effect::SyncKeys(account.clone()),
             Effect::SyncKeyView(account.clone()),
+            Effect::SyncMode(account.clone(), 0),
             Effect::SyncKeyAction(
                 account.clone(),
                 crate::sync_flow::KeyAction::RegenerateRecovery,

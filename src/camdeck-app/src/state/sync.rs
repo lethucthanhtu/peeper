@@ -65,25 +65,34 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.sync_auto.soon();
             Vec::new()
         }
-        Msg::SyncKeysReady(result) => match state.sync.keys_ready(result) {
-            Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
-            None => Vec::new(),
-        },
+        Msg::SyncKeysReady(result) => {
+            let mut fx = match state.sync.keys_ready(result) {
+                Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
+                None => Vec::new(),
+            };
+            fx.extend(read_mode_if_due(&mut state.sync));
+            fx
+        }
         Msg::SyncRecoverySaved => {
             let next = state.sync.recovery_saved();
-            sync_next(&state.sync, next)
+            let mut fx = sync_next(&state.sync, next);
+            fx.extend(read_mode_if_due(&mut state.sync));
+            fx
         }
         Msg::SyncCheckApproval => {
             let next = state.sync.check_approval();
             sync_next(&state.sync, next)
         }
         Msg::SyncKeyAction(action) => match state.sync.account.clone() {
-            Some(a) if state.sync.begin_key_action() => vec![Effect::SyncKeyAction(a, action)],
+            Some(a) if state.sync.begin_key_action() => {
+                state.sync.note_key_action(&action);
+                vec![Effect::SyncKeyAction(a, action)]
+            }
             _ => Vec::new(),
         },
         Msg::SyncKeyDone(result) => {
             let confirmed = matches!(result, Ok(KeyDone::PairingConfirmed));
-            match state.sync.key_done(result) {
+            let mut fx = match state.sync.key_done(result) {
                 Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],
                 // Confirmed: the other device may have approved already, so look at once.
                 None if confirmed => {
@@ -91,15 +100,34 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     sync_next(&state.sync, next)
                 }
                 None => refresh_key_view(&state.sync),
-            }
+            };
+            fx.extend(read_mode_if_due(&mut state.sync));
+            fx
+        }
+        Msg::SyncModeReady(epoch, result) => {
+            state.sync.mode_read_done(epoch, result);
+            Vec::new()
+        }
+        Msg::SyncModeRetry => {
+            let epoch = state.sync.mode.epoch;
+            state
+                .sync
+                .retry_mode_read()
+                .map(|a| Effect::SyncMode(a, epoch))
+                .into_iter()
+                .collect()
         }
         Msg::SyncDeviceNoticeSeen => {
             state.sync.device_notice_seen();
+            save_devices(&state.sync)
+        }
+        Msg::SyncDevicesSeen(account, ids) => {
+            state.sync.devices_seen_before(&account, ids);
             Vec::new()
         }
         Msg::SyncKeyView(result) => {
             state.sync.key_view_ready(result);
-            Vec::new()
+            save_devices(&state.sync)
         }
         Msg::SyncRefreshDevices => refresh_key_view(&state.sync),
         Msg::SyncSignOut { forget_data } => {
@@ -109,6 +137,11 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 } else {
                     Vec::new()
                 };
+            }
+            // A key action (a mode switch, a new recovery code) is still running on the server's
+            // side: signing out now would leave it to finish for the next account.
+            if state.sync.key_busy {
+                return Vec::new();
             }
             state.sync.sign_out();
             state.sync_auto.stop();
@@ -126,6 +159,20 @@ fn sync_next(sync: &SyncFlow, account: Option<Account>) -> Vec<Effect> {
         Some(a) => vec![Effect::SyncRun(a)],
         None => Vec::new(),
     }
+}
+
+/// The one read of the account's mode, when it is due (see [`crate::sync_flow::ModeState`]).
+fn read_mode_if_due(sync: &mut SyncFlow) -> Option<Effect> {
+    let account = sync.mode_read_due()?;
+    Some(Effect::SyncMode(account, sync.mode.epoch))
+}
+
+/// Saves the device list the user has seen, once no notice is waiting (see `devices_to_save`).
+fn save_devices(sync: &SyncFlow) -> Vec<Effect> {
+    let save = sync.devices_to_save();
+    save.map(|(a, ids)| Effect::SyncDevicesSave(a, ids))
+        .into_iter()
+        .collect()
 }
 
 /// Fetches the device list again when the keys are usable here.

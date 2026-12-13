@@ -4,6 +4,7 @@ use secrecy::SecretString;
 
 use super::save_code::SaveCode;
 use crate::state::Msg;
+use crate::sync_escrow::EscrowMode;
 use crate::sync_flow::KeyAction;
 
 /// What the group holds between frames. The typed recovery code is cleared on submit.
@@ -17,6 +18,8 @@ pub struct SyncForm {
     pub(super) confirm_deny: Option<String>,
     /// "Make a new code" waits for an answer.
     pub(super) confirm_regenerate: bool,
+    /// The switch to this recovery mode waits for an answer.
+    pub(super) confirm_mode: Option<EscrowMode>,
     /// "Sign out" waits for an answer.
     pub(super) confirm_sign_out: bool,
     /// "Also forget sync data on this device" is ticked in the sign-out question.
@@ -38,6 +41,7 @@ impl std::fmt::Debug for SyncForm {
             .field("confirm_remove", &self.confirm_remove)
             .field("confirm_deny", &self.confirm_deny)
             .field("confirm_regenerate", &self.confirm_regenerate)
+            .field("confirm_mode", &self.confirm_mode)
             .field("confirm_sign_out", &self.confirm_sign_out)
             .field("confirm_forget", &self.confirm_forget)
             .field("copy_failed", &self.copy_failed)
@@ -75,6 +79,13 @@ impl SyncForm {
         self.focus_cancel = true;
     }
 
+    /// Opens the question before switching to `to`, with Cancel focused.
+    pub(super) fn ask_mode(&mut self, to: EscrowMode) {
+        self.close_questions();
+        self.confirm_mode = Some(to);
+        self.focus_cancel = true;
+    }
+
     pub(super) fn ask_regenerate(&mut self) {
         self.close_questions();
         self.confirm_regenerate = true;
@@ -108,6 +119,7 @@ impl SyncForm {
         self.confirm_remove = None;
         self.confirm_deny = None;
         self.confirm_regenerate = false;
+        self.confirm_mode = None;
         self.confirm_forget = false;
         self.close_sign_out();
     }
@@ -192,5 +204,19 @@ mod tests {
         assert!(!f.confirm_regenerate);
         f.ask_sign_out();
         assert!(!f.confirm_forget, "one question at a time");
+    }
+
+    #[test]
+    fn the_mode_question_is_one_at_a_time_and_closes_with_the_others() {
+        let mut f = SyncForm::default();
+        f.ask_mode(EscrowMode::Easy);
+        assert_eq!(f.confirm_mode, Some(EscrowMode::Easy));
+        assert!(f.focus_cancel, "Cancel gets the focus");
+        f.ask_regenerate();
+        assert_eq!(f.confirm_mode, None, "one question at a time");
+        f.ask_mode(EscrowMode::Strict);
+        assert!(!f.confirm_regenerate);
+        f.close_questions();
+        assert_eq!(f.confirm_mode, None);
     }
 }

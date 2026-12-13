@@ -8,13 +8,15 @@
 //! with one wires `cloud::SupabaseSync` (Google sign-in). Tests use `FakeSyncService` (test builds
 //! only).
 
-#[cfg(test)]
-use std::sync::Mutex;
-
 use camdeck_core::secret::SecretString;
-#[cfg(test)]
-use camdeck_core::sync::lock;
 use secrecy::ExposeSecret as _;
+
+use crate::sync_escrow::{EscrowMode, EscrowStatus};
+
+mod devices;
+mod mode;
+pub use devices::DeviceNotice;
+pub use mode::{ModeRead, ModeState, ModeView, skip_saved_step, skip_saved_step_done};
 
 /// The signed-in account. Only what the UI shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,6 +133,10 @@ pub enum KeyOutcome {
     Ready,
     /// First device on the account: keys were made, and this recovery code must be shown once.
     NewRecovery(RecoveryText),
+    /// First device on the account, and the server keeps the recovery code (Easy mode, ADR-0077):
+    /// keys were made and there is no code for the user to save. Made from `NewRecovery` by
+    /// [`mode::skip_saved_step`].
+    Escrowed,
     /// Another device holds the account key: approve this PC there, matching `code`. The code
     /// is `None` until the other device has answered the request (ADR-0051, pairing).
     /// `confirmed` once the user said here that the other device shows the same code: only then
@@ -178,6 +184,8 @@ pub enum KeyAction {
     Recover(SecretString),
     /// While waiting for approval: the other device shows the same code as this PC.
     ConfirmPairing,
+    /// Switches the account to Easy or Strict. Makes a new recovery code.
+    SetMode(EscrowMode),
 }
 
 /// What a finished [`KeyAction`] did.
@@ -190,50 +198,21 @@ pub enum KeyDone {
     /// A new recovery code; the old one no longer works. Removing a device also makes one, so
     /// the removed device cannot use the old code's key (ADR-0051).
     NewRecovery(RecoveryText),
+    /// A device was removed and the key rotated, and the server already holds the new recovery
+    /// code (Easy): there is nothing for the user to save, so nothing is shown (ADR-0077).
+    Rotated,
     /// This PC now trusts the device that showed the same code.
     PairingConfirmed,
-}
-
-/// The device list changed since the last time this PC fetched it: a device was removed (and the
-/// key rotated) or added. Shown until the user has seen it, so a change nobody here made stands
-/// out (ADR-0051, residual fork risk).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DeviceNotice {
-    pub removed: Vec<String>,
-    pub added: Vec<String>,
-}
-
-impl DeviceNotice {
-    /// What changed from `before` to `after`, by device id; `None` when nothing did.
-    pub fn between(before: &KeyView, after: &KeyView) -> Option<DeviceNotice> {
-        let has = |v: &KeyView, id: &str| v.devices.iter().any(|d| d.id == id);
-        let removed: Vec<String> = before
-            .devices
-            .iter()
-            .filter(|d| !has(after, &d.id))
-            .map(|d| d.name.clone())
-            .collect();
-        let added: Vec<String> = after
-            .devices
-            .iter()
-            .filter(|d| !has(before, &d.id))
-            .map(|d| d.name.clone())
-            .collect();
-        (!removed.is_empty() || !added.is_empty()).then_some(DeviceNotice { removed, added })
-    }
-
-    fn merge(self, newer: DeviceNotice) -> DeviceNotice {
-        let mut out = self;
-        for name in newer.removed {
-            if let Some(i) = out.added.iter().position(|n| *n == name) {
-                out.added.remove(i);
-            } else {
-                out.removed.push(name);
-            }
-        }
-        out.added.extend(newer.added);
-        out
-    }
+    /// The account is now in `mode`. `code` is the new recovery code; `escrowed` says whether the
+    /// server holds it (always false for Strict).
+    ModeSet {
+        mode: EscrowMode,
+        code: RecoveryText,
+        escrowed: bool,
+    },
+    /// The switch to Strict is half done: the server no longer keeps the code, but the new one was
+    /// not made. Trying again finishes it.
+    ModeHalfDone(SyncError),
 }
 
 /// The account keys (ADR-0051, decision A). Calls block, so the app runs them off the UI thread.
@@ -244,9 +223,22 @@ pub trait SyncKeys: Send + Sync {
     fn prepare(&self, account: &Account) -> Result<KeyOutcome, SyncError>;
     /// The devices on the account and the approvals waiting for this one.
     fn view(&self, account: &Account) -> Result<KeyView, SyncError>;
+    /// The ids of the devices the user last saw in the list on this PC, if any were saved for
+    /// `account`. Local only.
+    fn devices_seen(&self, _: &Account) -> Option<Vec<String>> {
+        None
+    }
+    /// Saves the ids of the devices the user has now seen (see [`Self::devices_seen`]).
+    fn save_devices_seen(&self, _: &Account, _: &[String]) {}
     fn act(&self, account: &Account, action: &KeyAction) -> Result<KeyDone, SyncError>;
     /// Forgets this PC's copy of the keys (sign-out). The account itself is untouched.
     fn forget_local(&self);
+    /// The account's recovery mode, read from the server. One call costs server reads and a key
+    /// derivation: the flow calls it once and keeps the answer (see [`ModeState`]).
+    fn mode(&self) -> Result<EscrowMode, SyncError>;
+    /// Whether the server holds the account's recovery code, as the last change left it. Free:
+    /// answers from memory.
+    fn escrow_status(&self) -> EscrowStatus;
     /// Deletes everything this PC keeps for sync: the keyring, the device secret, the account
     /// pin, the pairing state and the device id ("Also forget sync data on this device"). No
     /// network call, and nothing is created on the way.
@@ -268,6 +260,12 @@ impl SyncKeys for NoKeys {
         Err(SyncError::Unavailable)
     }
     fn forget_local(&self) {}
+    fn mode(&self) -> Result<EscrowMode, SyncError> {
+        Err(SyncError::Unavailable)
+    }
+    fn escrow_status(&self) -> EscrowStatus {
+        EscrowStatus::NotUsed
+    }
     fn forget_all_local(&self) {}
 }
 
@@ -294,106 +292,10 @@ impl SyncService for DisabledSyncService {
     }
 }
 
-/// An in-memory service for tests: one account, scripted answers, a log of calls. Test-only, so
-/// a release build cannot be wired to it by mistake.
 #[cfg(test)]
-pub struct FakeSyncService {
-    email: String,
-    pub preview_data: Preview,
-    inner: Mutex<FakeInner>,
-}
-
+mod fake;
 #[cfg(test)]
-#[derive(Default)]
-struct FakeInner {
-    session: Option<Account>,
-    /// The error the next sign-in fails with.
-    sign_in_error: Option<SyncError>,
-    /// Errors the next syncs fail with, oldest first.
-    sync_errors: Vec<SyncError>,
-    calls: Vec<&'static str>,
-}
-
-#[cfg(test)]
-impl FakeSyncService {
-    /// A service whose browser sign-in comes back as `email`.
-    pub fn new(email: &str) -> FakeSyncService {
-        FakeSyncService {
-            email: email.to_owned(),
-            preview_data: Preview {
-                cameras: 2,
-                accounts: 1,
-                preferences: 6,
-            },
-            inner: Mutex::new(FakeInner::default()),
-        }
-    }
-
-    /// Starts signed in, as if the previous run had left a session.
-    pub fn with_session(self) -> FakeSyncService {
-        lock(&self.inner).session = Some(Account {
-            email: self.email.clone(),
-        });
-        self
-    }
-
-    /// The next sign-in fails with `e`, as when the user cancels in the browser.
-    pub fn fail_next_sign_in(&self, e: SyncError) {
-        lock(&self.inner).sign_in_error = Some(e);
-    }
-
-    /// The next sync fails with `e`.
-    pub fn fail_next_sync(&self, e: SyncError) {
-        lock(&self.inner).sync_errors.push(e);
-    }
-
-    /// The calls made so far, in order.
-    pub fn calls(&self) -> Vec<&'static str> {
-        lock(&self.inner).calls.clone()
-    }
-}
-
-#[cfg(test)]
-impl SyncService for FakeSyncService {
-    fn available(&self) -> bool {
-        true
-    }
-    fn session(&self) -> Option<Account> {
-        let mut i = lock(&self.inner);
-        i.calls.push("session");
-        i.session.clone()
-    }
-    fn sign_in(&self) -> Result<Account, SyncError> {
-        let mut i = lock(&self.inner);
-        i.calls.push("sign_in");
-        if let Some(e) = i.sign_in_error.take() {
-            return Err(e);
-        }
-        let account = Account {
-            email: self.email.clone(),
-        };
-        i.session = Some(account.clone());
-        Ok(account)
-    }
-    fn sign_out(&self) {
-        let mut i = lock(&self.inner);
-        i.calls.push("sign_out");
-        i.session = None;
-    }
-    fn preview(&self, _: &Account) -> Result<Preview, SyncError> {
-        lock(&self.inner).calls.push("preview");
-        Ok(self.preview_data)
-    }
-    fn check(&self, _: &Account) -> Result<(), SyncError> {
-        let mut i = lock(&self.inner);
-        i.calls.push("check");
-        if i.sync_errors.is_empty() {
-            Ok(())
-        } else {
-            Err(i.sync_errors.remove(0))
-        }
-    }
-}
+pub use fake::FakeSyncService;
 
 /// The whole sign-in step the runtime runs off the UI thread: sign in, then preview. The keys
 /// come next, as their own step ([`SyncKeys::prepare`]).
@@ -466,6 +368,10 @@ pub struct SyncFlow {
     pub key_error: Option<SyncError>,
     /// The device list changed since this PC last saw it.
     pub device_notice: Option<DeviceNotice>,
+    /// The ids of the devices the last session saw, until the first list of this one is compared.
+    pub devices_before: Option<Vec<String>>,
+    /// The account's recovery mode, read once and kept.
+    pub mode: ModeState,
 }
 
 impl Default for SyncFlow {
@@ -480,6 +386,8 @@ impl Default for SyncFlow {
             key_busy: false,
             key_error: None,
             device_notice: None,
+            devices_before: None,
+            mode: ModeState::default(),
         }
     }
 }
@@ -574,6 +482,13 @@ impl SyncFlow {
                 self.status = SyncStatus::NeedsKey;
                 None
             }
+            Ok(KeyOutcome::Escrowed) => {
+                // Easy: the server holds the code, so there is nothing to save. We just made
+                // the account that way, so the mode is known without a read.
+                self.keys = KeyPhase::Ready;
+                self.mode.set_known(EscrowMode::Easy, EscrowStatus::Stored);
+                self.account.clone()
+            }
             Ok(KeyOutcome::AwaitingApproval { code, confirmed }) => {
                 self.keys = KeyPhase::AwaitingApproval { code, confirmed };
                 self.status = SyncStatus::NeedsKey;
@@ -618,11 +533,15 @@ impl SyncFlow {
         }
         match result {
             Ok(view) => {
-                // The first list after sign-in is the baseline; later ones are compared to it.
-                let change = self
-                    .key_view
-                    .as_ref()
-                    .and_then(|before| DeviceNotice::between(before, &view));
+                // The first list after sign-in is compared to what an earlier session saw, if
+                // anything was saved; later ones are compared to the one before.
+                let change = match &self.key_view {
+                    Some(before) => DeviceNotice::between(before, &view),
+                    None => self
+                        .devices_before
+                        .take()
+                        .and_then(|ids| DeviceNotice::added_since(&ids, &view)),
+                };
                 if let Some(change) = change {
                     self.device_notice = Some(match self.device_notice.take() {
                         Some(old) => old.merge(change),
@@ -657,6 +576,7 @@ impl SyncFlow {
             return None;
         }
         self.key_busy = false;
+        let result = self.settle_mode(result)?;
         match result {
             Ok(KeyDone::Recovered) => {
                 self.keys = KeyPhase::Ready;
@@ -677,6 +597,8 @@ impl SyncFlow {
                 None
             }
             Ok(KeyDone::Approved | KeyDone::Denied) => None,
+            // `settle_mode` took these.
+            Ok(KeyDone::ModeSet { .. } | KeyDone::ModeHalfDone(_) | KeyDone::Rotated) => None,
             Err(e) => {
                 self.key_error = Some(e);
                 None
@@ -693,6 +615,8 @@ impl SyncFlow {
         self.key_busy = false;
         self.key_error = None;
         self.device_notice = None;
+        self.devices_before = None;
+        self.mode.reset();
     }
 
     /// The tone and key of the one-line status, for the Settings chip and for a title-bar

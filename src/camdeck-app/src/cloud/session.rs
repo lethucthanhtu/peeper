@@ -216,6 +216,13 @@ impl Sessions {
         self.delete_stored();
     }
 
+    /// Ends every other session of the account on the server and keeps this one. Unlike
+    /// [`Self::sign_out`] it reports failure: the caller relies on the others being gone.
+    pub fn sign_out_others(&self) -> Result<(), AuthError> {
+        let token = self.access_token()?;
+        auth::logout_others(self.http(), &token)
+    }
+
     /// Ends the session on the server (best effort) and forgets it here.
     pub fn sign_out(&self) {
         if let Ok(token) = self.access_token() {

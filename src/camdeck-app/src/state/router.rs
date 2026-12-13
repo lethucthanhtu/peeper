@@ -131,6 +131,9 @@ fn route(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::SyncKeyDone(..)
         | Msg::SyncDeviceNoticeSeen
         | Msg::SyncKeyView(..)
+        | Msg::SyncDevicesSeen(..)
+        | Msg::SyncModeReady(..)
+        | Msg::SyncModeRetry
         | Msg::SyncRefreshDevices
         | Msg::SyncSignOut { .. }) => sync::reduce(state, m),
         m @ (Msg::CheckForUpdates

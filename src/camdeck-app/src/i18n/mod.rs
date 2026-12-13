@@ -3,6 +3,8 @@
 //! A new language needs one table module (`i18n/<lang>.rs`), a [`Lang`] / `LanguagePref`
 //! variant and one match arm in [`tr`]. Every key is checked exhaustively at compile time.
 
+#[macro_use]
+mod words;
 mod access;
 mod en;
 mod errors;
@@ -11,6 +13,7 @@ pub mod map;
 pub mod notify;
 pub mod offline;
 pub mod scan;
+pub mod sync_mode;
 mod vi;
 
 pub use access::announce_language;
@@ -1363,7 +1366,6 @@ define_keys! {
     SyncCodesMatchHint,
     SyncCodesConfirmed,
     SyncDevicesRemoved,
-    SyncDevicesAdded,
     SyncNoticeSeen,
     SyncRecoverTitle,
     SyncRecoverField,
@@ -3071,10 +3073,6 @@ pub fn sync_devices_removed(names: &str) -> String {
     fmt1(current(), Key::SyncDevicesRemoved, "{names}", names)
 }
 
-pub fn sync_devices_added(names: &str) -> String {
-    fmt1(current(), Key::SyncDevicesAdded, "{names}", names)
-}
-
 /// Short label displayed directly beneath each round accent swatch in Settings > Appearance.
 pub fn accent_short_label(pref: camdeck_config::model::AccentPref) -> &'static str {
     use camdeck_config::model::AccentPref as A;
@@ -3739,7 +3737,6 @@ pub fn tray_status(total: usize, live: usize) -> String {
 
 #[cfg(test)]
 mod plain_words_tests;
-
 #[cfg(test)]
 mod vi_wording_tests;
 

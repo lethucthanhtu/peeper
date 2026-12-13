@@ -11,13 +11,15 @@ use camdeck_sync::keys::{
     ApprovalRequest, Commit, DeviceId, DeviceInfo, DirError, KeyDirectory, PairResponse,
 };
 use camdeck_sync::recovery::RecoveryRecipient;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::http::ApiRequest;
 use super::session::Sessions;
 use super::wire::{bytea, from_bytea, from_bytea_n};
+use crate::sync_escrow::EscrowDirectory;
+use zeroize::{Zeroize, Zeroizing};
 
 /// The account's key directory on the sync backend.
 pub struct SupabaseDirectory {
@@ -71,6 +73,18 @@ struct RequestRow {
     approver_key: Option<String>,
     approver_nonce: Option<String>,
     revealed_nonce: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct EscrowRow {
+    escrow_data: String,
+    generation: i64,
+}
+
+impl Drop for EscrowRow {
+    fn drop(&mut self) {
+        self.escrow_data.zeroize();
+    }
 }
 
 #[derive(Deserialize)]
@@ -136,6 +150,70 @@ impl SupabaseDirectory {
     pub fn record_kinds(&self) -> Result<Vec<String>, DirError> {
         let rows: Vec<KindRow> = self.get("records?select=kind&deleted=eq.false")?;
         Ok(rows.into_iter().map(|r| r.kind).collect())
+    }
+
+    /// Sends `req`, which carries the escrowed code, and wipes our copy of its body afterwards.
+    /// The answer is returned in a wiping buffer too. `Sessions::authed` clones the request
+    /// internally for its retry, and that clone is not covered: the shared `http` types hold
+    /// plain `String`s.
+    fn secret_call(&self, mut req: ApiRequest) -> Result<Zeroizing<String>, DirError> {
+        let sent = self.sessions.authed(&req);
+        req.body.zeroize();
+        let res = sent.map_err(|_| DirError::Network)?;
+        let ok = res.ok();
+        let status = res.status;
+        let body = Zeroizing::new(res.body);
+        if ok {
+            Ok(body)
+        } else {
+            Err(status_error(status))
+        }
+    }
+}
+
+/// The `put_escrow` arguments, serialised straight into a wiping buffer.
+#[derive(Serialize)]
+struct PutEscrowArgs<'a> {
+    escrow_data: &'a str,
+    generation: u64,
+}
+
+impl EscrowDirectory for SupabaseDirectory {
+    /// Stores the escrow row of the account (Easy mode): the recovery code, as sent.
+    fn put_escrow(&self, data: &[u8], generation: u64) -> Result<(), DirError> {
+        let hex = Zeroizing::new(bytea(data));
+        let args = PutEscrowArgs {
+            escrow_data: &hex,
+            generation,
+        };
+        let body = Zeroizing::new(serde_json::to_string(&args).map_err(|_| DirError::Network)?);
+        self.secret_call(ApiRequest::rpc("put_escrow", (*body).clone()))
+            .map(drop)
+    }
+
+    /// The account's escrow row, if one exists.
+    fn read_escrow(&self) -> Result<Option<(Vec<u8>, u64)>, DirError> {
+        let body = self.secret_call(ApiRequest::rpc("read_escrow", "{}".into()))?;
+        let rows: Vec<EscrowRow> = serde_json::from_str(&body).map_err(|_| DirError::Network)?;
+        let Some(r) = rows.first() else {
+            return Ok(None);
+        };
+        // Decode last: nothing can fail between here and the caller, who wipes the bytes.
+        let generation = u64::try_from(r.generation).map_err(|_| DirError::Network)?;
+        let data = from_bytea(&r.escrow_data).ok_or(DirError::Network)?;
+        Ok(Some((data, generation)))
+    }
+
+    /// Removes the escrow row. Missing rows are not an error.
+    fn delete_escrow(&self) -> Result<(), DirError> {
+        self.rpc("delete_escrow", json!({})).map(drop)
+    }
+
+    /// Ends the account's other sessions, so a removed device cannot read the new code.
+    fn sign_out_other_sessions(&self) -> Result<(), DirError> {
+        self.sessions
+            .sign_out_others()
+            .map_err(|_| DirError::Network)
     }
 }
 
@@ -430,6 +508,38 @@ mod tests {
     }
 
     #[test]
+    fn escrow_round_trips_and_generation() {
+        let (_, dir) = setup();
+        assert!(dir.read_escrow().unwrap().is_none());
+        dir.put_escrow(&[1, 2, 3], 7).unwrap();
+        assert_eq!(dir.read_escrow().unwrap(), Some((vec![1, 2, 3], 7)));
+        dir.put_escrow(&[4], 8).unwrap();
+        assert_eq!(dir.read_escrow().unwrap(), Some((vec![4], 8)));
+        dir.delete_escrow().unwrap();
+        assert!(dir.read_escrow().unwrap().is_none());
+    }
+
+    #[test]
+    fn signing_out_other_sessions_keeps_this_one_and_cuts_the_escrow_off_for_the_rest() {
+        let mock = Arc::new(MockSupabase::new());
+        let mine = SupabaseDirectory::new(signed_in(&mock));
+        let removed = SupabaseDirectory::new(signed_in(&mock));
+        mine.put_escrow(&[9], 1).unwrap();
+        assert!(removed.read_escrow().unwrap().is_some());
+
+        mine.sign_out_other_sessions().unwrap();
+        assert_eq!(mock.others_revoked(), 1);
+        assert_eq!(removed.read_escrow().err(), Some(DirError::Network));
+        assert_eq!(mine.read_escrow().unwrap(), Some((vec![9], 1)));
+    }
+
+    #[test]
+    fn escrow_read_returns_none_when_empty() {
+        let (_, dir) = setup();
+        assert!(dir.read_escrow().unwrap().is_none());
+    }
+
+    #[test]
     fn deny_unknown_is_not_found() {
         let (_, dir) = setup();
         assert_eq!(dir.deny(&id()).err(), Some(DirError::NotFound));
@@ -482,6 +592,11 @@ mod tests {
         )
     }
 
+    /// Like [`keys`], with the Supabase escrow RPCs behind it (Easy mode).
+    fn keys_with_escrow(mock: &Arc<MockSupabase>) -> DirectoryKeys {
+        keys(mock).with_escrow(Arc::new(SupabaseDirectory::new(signed_in(mock))))
+    }
+
     #[test]
     fn key_setup_runs_end_to_end_over_the_backend() {
         let mock = Arc::new(MockSupabase::new());
@@ -501,5 +616,19 @@ mod tests {
             KeyOutcome::AwaitingApproval { code: None, .. }
         ));
         assert_eq!(first.view(&account()).unwrap().pending.len(), 1);
+    }
+
+    #[test]
+    fn a_second_pc_signs_in_in_one_step_through_the_escrow_rpcs() {
+        let mock = Arc::new(MockSupabase::new());
+        let first = keys_with_escrow(&mock);
+        assert!(matches!(
+            first.prepare(&account()).unwrap(),
+            KeyOutcome::NewRecovery(_)
+        ));
+        let second = keys_with_escrow(&mock);
+        assert_eq!(second.prepare(&account()).unwrap(), KeyOutcome::Ready);
+        assert!(first.view(&account()).unwrap().pending.is_empty());
+        assert_eq!(first.view(&account()).unwrap().devices.len(), 2);
     }
 }

@@ -30,9 +30,13 @@ struct State {
     access: HashMap<String, String>,
     refreshes: usize,
     logouts: usize,
+    /// Sessions ended by `scope=others` calls.
+    others_revoked: usize,
     fail_next: Option<u16>,
     offline_next: bool,
     records: RecordStore,
+    /// Account → its escrow row: the bytes and the recovery generation they belong to.
+    escrow: HashMap<String, (Vec<u8>, i64)>,
     /// Server clock (ms since the epoch) for the stamp check; the system clock when unset.
     now_ms: Option<u64>,
     log: Vec<String>,
@@ -201,6 +205,11 @@ impl MockSupabase {
         lock(&self.state).logouts
     }
 
+    /// How many other sessions `scope=others` calls have ended.
+    pub fn others_revoked(&self) -> usize {
+        lock(&self.state).others_revoked
+    }
+
     /// Every access token stops working (as if it expired early).
     pub fn expire_access(&self) {
         lock(&self.state).access.clear();
@@ -325,6 +334,28 @@ impl MockSupabase {
                     body: String::new(),
                 }
             }
+            "/auth/v1/logout?scope=others" => {
+                let Some(mine) = Self::bearer(&s, req) else {
+                    return answer(401, json!({}));
+                };
+                let user = s.owners.get(&mine).cloned().unwrap_or_default();
+                let others: Vec<String> = s
+                    .owners
+                    .iter()
+                    .filter(|(r, u)| **u == user && **r != mine)
+                    .map(|(r, _)| r.clone())
+                    .collect();
+                for r in &others {
+                    s.refresh.remove(r);
+                    s.owners.remove(r);
+                    s.access.retain(|_, a| a != r);
+                }
+                s.others_revoked += others.len();
+                ApiResponse {
+                    status: 204,
+                    body: String::new(),
+                }
+            }
             _ => answer(404, json!({})),
         }
     }
@@ -358,6 +389,35 @@ impl MockSupabase {
                 let mut s = lock(&self.state);
                 let now = s.now_ms.unwrap_or_else(system_ms);
                 return s.records.put(&user, &args, now);
+            }
+            (Method::Post, "/rest/v1/rpc/put_escrow") => {
+                let Some(Ok(args)) = req.body.as_deref().map(serde_json::from_str::<Value>) else {
+                    return bad();
+                };
+                let (Some(data), Some(generation)) = (
+                    args["escrow_data"].as_str().and_then(from_bytea),
+                    args["generation"].as_i64(),
+                ) else {
+                    return bad();
+                };
+                lock(&self.state).escrow.insert(user, (data, generation));
+                return answer(200, Value::Null);
+            }
+            (Method::Post, "/rest/v1/rpc/read_escrow") => {
+                let row = lock(&self.state).escrow.get(&user).cloned();
+                return answer(
+                    200,
+                    match row {
+                        Some((data, generation)) => {
+                            json!([{ "escrow_data": bytea(&data), "generation": generation }])
+                        }
+                        None => json!([]),
+                    },
+                );
+            }
+            (Method::Post, "/rest/v1/rpc/delete_escrow") => {
+                lock(&self.state).escrow.remove(&user);
+                return answer(200, Value::Null);
             }
             _ => {}
         }
@@ -511,6 +571,97 @@ mod tests {
         assert_eq!(res.status, 200, "{}", res.body);
         let v: Value = serde_json::from_str(&res.body).unwrap();
         v["access_token"].as_str().unwrap().to_owned()
+    }
+
+    fn signed_in_as_user(mock: &MockSupabase, user: &str) -> String {
+        let code = mock.issue_code_as(&challenge_of("v".repeat(43).as_str()), user);
+        let body = json!({ "auth_code": code, "code_verifier": "v".repeat(43) }).to_string();
+        let res = mock
+            .send(&ApiRequest::post("/auth/v1/token?grant_type=pkce", body))
+            .unwrap();
+        assert_eq!(res.status, 200, "{}", res.body);
+        let v: Value = serde_json::from_str(&res.body).unwrap();
+        v["access_token"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn logout_others_keeps_the_caller_and_ends_the_rest_of_that_account() {
+        let mock = MockSupabase::new();
+        let mine = signed_in_as_user(&mock, "user1");
+        let other = signed_in_as_user(&mock, "user1");
+        let stranger = signed_in_as_user(&mock, "user2");
+        let call = |token: &str, path: &str| {
+            let req = ApiRequest::post(path, "{}".into()).bearer(token);
+            mock.send(&req).unwrap().status
+        };
+        assert_eq!(call(&mine, "/auth/v1/logout?scope=others"), 204);
+        assert_eq!(mock.others_revoked(), 1);
+        let read = |t: &str| {
+            let req = ApiRequest::rpc("read_escrow", "{}".into()).bearer(t);
+            mock.send(&req).unwrap().status
+        };
+        assert_eq!(read(&mine), 200);
+        assert_eq!(read(&other), 401, "the other session is gone");
+        assert_eq!(read(&stranger), 200, "another account is untouched");
+    }
+
+    #[test]
+    fn escrow_rpcs_are_per_account() {
+        let mock = MockSupabase::new();
+        // Use different user IDs to test per-account isolation
+        let token1 = signed_in_as_user(&mock, "user1");
+        let token2 = signed_in_as_user(&mock, "user2");
+
+        // Put escrow for user1 (recovery code bytes [0x01, 0x02, 0x03])
+        let put = ApiRequest::rpc(
+            "put_escrow",
+            json!({"escrow_data": "\\x010203", "generation": 1}).to_string(),
+        )
+        .bearer(&token1);
+        assert_eq!(mock.send(&put).unwrap().status, 200);
+
+        // Read for user1 gets it
+        let read1 = ApiRequest::rpc("read_escrow", "{}".into()).bearer(&token1);
+        let res1 = mock.send(&read1).unwrap();
+        assert_eq!(res1.status, 200);
+        // The body is a JSON array; check it contains the expected entry
+        let parsed: Value = serde_json::from_str(&res1.body).unwrap();
+        assert_eq!(parsed.as_array().unwrap().len(), 1);
+        let entry = &parsed.as_array().unwrap()[0];
+        assert_eq!(entry["generation"].as_i64(), Some(1));
+        // escrow_data hex should start with 010203 (bytes 0x01, 0x02, 0x03)
+        let ed = entry["escrow_data"].as_str().unwrap();
+        assert!(
+            ed.contains("010203"),
+            "escrow_data {:?} should contain 010203",
+            ed
+        );
+
+        // Read for user2 gets empty (different account)
+        let read2 = ApiRequest::rpc("read_escrow", "{}".into()).bearer(&token2);
+        let res2 = mock.send(&read2).unwrap();
+        assert_eq!(res2.status, 200);
+        let parsed2: Value = serde_json::from_str(&res2.body).unwrap();
+        assert_eq!(
+            parsed2.as_array().unwrap().len(),
+            0,
+            "user2 should see no escrow"
+        );
+
+        // Delete for user1
+        let delete = ApiRequest::rpc("delete_escrow", "{}".into()).bearer(&token1);
+        assert_eq!(mock.send(&delete).unwrap().status, 200);
+
+        // Read for user1 now empty
+        let read1_empty = ApiRequest::rpc("read_escrow", "{}".into()).bearer(&token1);
+        let res1_empty = mock.send(&read1_empty).unwrap();
+        assert_eq!(res1_empty.status, 200);
+        let parsed_empty: Value = serde_json::from_str(&res1_empty.body).unwrap();
+        assert_eq!(
+            parsed_empty.as_array().unwrap().len(),
+            0,
+            "user1 escrow should be deleted after delete_escrow"
+        );
     }
 
     #[test]

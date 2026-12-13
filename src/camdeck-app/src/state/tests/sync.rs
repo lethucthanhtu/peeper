@@ -44,7 +44,8 @@ fn the_app_start_asks_the_service_and_a_left_over_account_syncs_at_once() {
     let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
     assert!(matches!(
         fx.as_slice(),
-        [Effect::SyncRun(a), Effect::SyncKeyView(b)] if *a == sync_account() && *b == sync_account()
+        [Effect::SyncRun(a), Effect::SyncKeyView(b), Effect::SyncMode(c, _)]
+            if *a == sync_account() && *b == sync_account() && *c == sync_account()
     ));
 }
 
@@ -144,7 +145,11 @@ fn signing_in_syncs_without_another_click() {
     let fx = update(&mut st, Msg::SyncKeysReady(Ok(KeyOutcome::Ready)));
     assert!(matches!(
         fx.as_slice(),
-        [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+        [
+            Effect::SyncRun(_),
+            Effect::SyncKeyView(_),
+            Effect::SyncMode(..)
+        ]
     ));
     let fx = update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
     assert!(
@@ -223,7 +228,7 @@ fn the_first_sync_waits_until_the_recovery_code_is_saved() {
     assert!(update(&mut st, Msg::SyncNow).is_empty());
     assert!(matches!(
         update(&mut st, Msg::SyncRecoverySaved).as_slice(),
-        [Effect::SyncRun(_)]
+        [Effect::SyncRun(_), Effect::SyncMode(..)]
     ));
     assert_eq!(st.sync.keys, crate::sync_flow::KeyPhase::Ready);
 }
@@ -284,7 +289,11 @@ fn a_recovery_code_unlocks_then_syncs_and_lists_the_devices() {
     let fx = update(&mut st, Msg::SyncKeyDone(Ok(KeyDone::Recovered)));
     assert!(matches!(
         fx.as_slice(),
-        [Effect::SyncRun(_), Effect::SyncKeyView(_)]
+        [
+            Effect::SyncRun(_),
+            Effect::SyncKeyView(_),
+            Effect::SyncMode(..)
+        ]
     ));
 }
 
@@ -316,4 +325,148 @@ fn no_key_action_runs_when_signed_out() {
     assert!(update(&mut st, Msg::SyncKeyAction(KeyAction::RegenerateRecovery)).is_empty());
     assert!(update(&mut st, Msg::SyncRecoverySaved).is_empty());
     assert!(update(&mut st, Msg::SyncCheckApproval).is_empty());
+}
+
+#[test]
+fn signing_out_is_refused_while_a_key_action_runs() {
+    let mut st = signed_in_state();
+    assert!(st.sync.begin_key_action());
+    assert!(
+        update(&mut st, Msg::SyncSignOut { forget_data: false }).is_empty(),
+        "a switch to Strict must not outlive its account"
+    );
+    assert!(st.sync.account.is_some());
+}
+
+fn listing(rows: &[(&str, &str)]) -> crate::sync_flow::KeyView {
+    use crate::sync_flow::{DeviceRow, KeyView};
+    KeyView {
+        devices: rows
+            .iter()
+            .map(|(id, name)| DeviceRow {
+                id: (*id).into(),
+                name: (*name).into(),
+                this_device: *id == "me",
+            })
+            .collect(),
+        pending: Vec::new(),
+    }
+}
+
+#[test]
+fn a_device_added_while_the_pc_was_closed_shows_in_the_first_list_after_sign_in() {
+    let mut st = signed_in_state();
+    update(
+        &mut st,
+        Msg::SyncDevicesSeen(sync_account(), vec!["me".into()]),
+    );
+    update(
+        &mut st,
+        Msg::SyncKeyView(Ok(listing(&[("me", "desk"), ("b", "laptop")]))),
+    );
+    let notice = st.sync.device_notice.clone().expect("a notice");
+    assert_eq!(notice.added, vec!["laptop".to_owned()]);
+    assert!(notice.removed.is_empty());
+}
+
+#[test]
+fn nothing_saved_or_nothing_new_shows_no_notice_on_the_first_list() {
+    // The first list ever: nothing was saved.
+    let mut st = signed_in_state();
+    update(
+        &mut st,
+        Msg::SyncKeyView(Ok(listing(&[("me", "desk"), ("b", "laptop")]))),
+    );
+    assert_eq!(st.sync.device_notice, None);
+    // Nothing changed since the last session.
+    let mut st = signed_in_state();
+    update(
+        &mut st,
+        Msg::SyncDevicesSeen(sync_account(), vec!["me".into(), "b".into()]),
+    );
+    update(
+        &mut st,
+        Msg::SyncKeyView(Ok(listing(&[("me", "desk"), ("b", "laptop")]))),
+    );
+    assert_eq!(st.sync.device_notice, None);
+}
+
+#[test]
+fn a_saved_list_for_another_account_or_after_sign_out_is_ignored() {
+    let mut st = signed_in_state();
+    let other = Account {
+        email: "x@y.z".into(),
+    };
+    update(&mut st, Msg::SyncDevicesSeen(other, vec!["me".into()]));
+    update(
+        &mut st,
+        Msg::SyncKeyView(Ok(listing(&[("me", "desk"), ("b", "laptop")]))),
+    );
+    assert_eq!(st.sync.device_notice, None, "another account's list");
+
+    let mut st = signed_in_state();
+    update(&mut st, Msg::SyncSignOut { forget_data: false });
+    update(
+        &mut st,
+        Msg::SyncDevicesSeen(sync_account(), vec!["me".into()]),
+    );
+    assert_eq!(st.sync.devices_before, None, "nobody is signed in");
+}
+
+fn saves(fx: &[Effect]) -> Vec<Vec<String>> {
+    fx.iter()
+        .filter_map(|e| match e {
+            Effect::SyncDevicesSave(_, ids) => Some(ids.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn overlapping_fetches_at_sign_in_keep_the_first_baseline() {
+    let mut st = signed_in_state();
+    update(
+        &mut st,
+        Msg::SyncDevicesSeen(sync_account(), vec!["me".into()]),
+    );
+    // A second fetch answers before the first list is shown, with a fresher saved list.
+    update(
+        &mut st,
+        Msg::SyncDevicesSeen(sync_account(), vec!["me".into(), "b".into()]),
+    );
+    update(
+        &mut st,
+        Msg::SyncKeyView(Ok(listing(&[("me", "desk"), ("b", "laptop")]))),
+    );
+    let notice = st
+        .sync
+        .device_notice
+        .clone()
+        .expect("the first baseline holds");
+    assert_eq!(notice.added, vec!["laptop".to_owned()]);
+}
+
+#[test]
+fn the_seen_list_is_saved_only_when_no_notice_is_waiting() {
+    // A pending notice: nothing is saved, so a restart shows the notice again.
+    let mut st = signed_in_state();
+    update(
+        &mut st,
+        Msg::SyncDevicesSeen(sync_account(), vec!["me".into()]),
+    );
+    let fx = update(
+        &mut st,
+        Msg::SyncKeyView(Ok(listing(&[("me", "desk"), ("b", "laptop")]))),
+    );
+    assert!(st.sync.device_notice.is_some());
+    assert!(saves(&fx).is_empty(), "a pending notice saves nothing");
+
+    // The user dismisses it: the list on screen is now the seen one.
+    let fx = update(&mut st, Msg::SyncDeviceNoticeSeen);
+    assert_eq!(saves(&fx), vec![vec!["me".to_owned(), "b".to_owned()]]);
+
+    // A list with nothing new is saved at once.
+    let mut st = signed_in_state();
+    let fx = update(&mut st, Msg::SyncKeyView(Ok(listing(&[("me", "desk")]))));
+    assert_eq!(saves(&fx), vec![vec!["me".to_owned()]]);
 }

@@ -20,6 +20,9 @@ mod devices;
 mod form;
 #[cfg(test)]
 mod kittest_tests;
+mod mode;
+#[cfg(test)]
+mod mode_tests;
 mod recovery;
 mod save_code;
 mod status;
@@ -37,6 +40,7 @@ use crate::sync_flow::{KeyPhase, SyncFlow, SyncReport, SyncStatus, SyncStatusTex
 use approval::approval_card;
 use devices::devices;
 pub use form::SyncForm;
+use mode::mode_section;
 use recovery::recovery_card;
 pub use status::{error_text, status_icon, status_text, tone};
 use status::{needs_key_note, status};
@@ -212,6 +216,7 @@ fn signed_in(
     theme::settings_divider(ui);
     theme::settings_row(ui, &i18n::sync_signed_in_as(email), None, |ui| {
         // While the question is open it carries the only "Sign out" button.
+        // It waits while a key action runs: the state refuses it then too.
         if !form.confirm_sign_out
             && theme::icon_text_button(
                 ui,
@@ -219,7 +224,7 @@ fn signed_in(
                 None,
                 i18n::t(Key::SyncSignOut),
                 true,
-                true,
+                !sync.key_busy,
             )
             .clicked()
         {
@@ -324,6 +329,7 @@ fn keys(ui: &mut egui::Ui, sync: &SyncFlow, form: &mut SyncForm, msgs: &mut Vec<
             approval_card(ui, sync, form, code.as_deref(), *confirmed, msgs);
         }
         KeyPhase::Ready => {
+            mode_section(ui, sync, form, msgs);
             if let Some(view) = &sync.key_view {
                 devices(ui, sync, view, form, msgs);
             }

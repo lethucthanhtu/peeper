@@ -214,12 +214,17 @@ fn run(
             base,
             Box::new(service::ShellBrowser),
         ));
-        let keys = Arc::new(camdeck_app::sync_keys::DirectoryKeys::new(
-            Arc::new(directory::SupabaseDirectory::new(sessions.clone())),
-            Arc::new(camdeck_app::sync_keys::SecretStoreKeys::new(sync_secrets)),
-            camdeck_app::sync_keys::this_device_name(),
-            camdeck_sync::recovery::KdfParams::DEFAULT,
-        ));
+        let keys = Arc::new(
+            camdeck_app::sync_keys::DirectoryKeys::new(
+                Arc::new(directory::SupabaseDirectory::new(sessions.clone())),
+                Arc::new(camdeck_app::sync_keys::SecretStoreKeys::new(sync_secrets)),
+                camdeck_app::sync_keys::this_device_name(),
+                camdeck_sync::recovery::KdfParams::DEFAULT,
+            )
+            .with_escrow(Arc::new(directory::SupabaseDirectory::new(
+                sessions.clone(),
+            ))),
+        );
         rt.sync_keys = keys.clone();
         rt.records = Arc::new(camdeck_app::record_sync::runner::Records::new(
             Arc::new(camdeck_app::cloud::records::SupabaseRecords::new(sessions)),
