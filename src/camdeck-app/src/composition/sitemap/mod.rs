@@ -35,7 +35,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 
-pub use analyse::{Evidence, ImageEvidence, analyse};
+pub use analyse::{Evidence, ImageEvidence, analyse, sky_share};
 pub use stills::CameraStills;
 pub use store::{FsSiteStore, FsStillStore, SiteStore, StillStore};
 

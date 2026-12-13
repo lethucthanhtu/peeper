@@ -7,13 +7,16 @@
 //!
 //! - `stitch`: the stitcher, the 3D site map first build ([`build3d`]) and the `peeper-stitch`
 //!   helper that runs them out of process;
-//! - `synth`: a synthetic panorama, a view renderer and a fake open-loop PTZ camera for tests.
+//! - `synth`: a synthetic panorama, a view renderer and a fake open-loop PTZ camera for tests;
+//! - `fixture`: seeded day/night, indoor and window-sky frames and notification JPEGs for evals.
 //!
 //! Nothing here opens a camera or a network connection. The stitcher reads frames only from the
 //! scan folder it is given.
 
 #[cfg(feature = "stitch")]
 pub mod build3d;
+#[cfg(feature = "fixture")]
+pub mod fixture;
 pub mod geom;
 #[cfg(any(feature = "stitch", feature = "synth"))]
 mod jpeg;

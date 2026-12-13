@@ -15,6 +15,8 @@ workspace = true
 stitch = ["dep:camdeck-geo", "dep:camdeck-sitemap", "dep:fastrand", "dep:image"]
 # Synthetic panorama, view renderer and FakePtzCamera for tests (no real pictures).
 synth = ["dep:camdeck-core", "dep:fastrand", "dep:image"]
+# Seeded day/night, indoor and window-sky frames and notification JPEGs for eval tests (ADR-0078). Off by default, so the app never links it.
+fixture = ["synth"]
 
 [[bin]]
 name = "peeper-stitch"

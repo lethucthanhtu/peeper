@@ -1,9 +1,130 @@
 # map_eval: first-build budget and perf under a build
 
 `map_eval` is a developer binary in `camdeck-app` (feature `dev-eval`). Besides the placement
-evaluation (`--synthetic`, clip modes) it measures the 3D site map's first build against the
+evaluation (`--synthetic`, clip modes) it runs the accuracy gates of the 2D map (`--gates`) and
+measures the 3D site map's first build against the
 budgets of [ADR-0073](adr/0073-3d-site-map.md). It uses synthetic sites only: no camera, no
 network, no real capture.
+
+## `--gates`: the accuracy gates (ADR-0078 section 5d)
+
+```text
+cargo run --release -p camdeck-app --features dev-eval --bin map_eval -- --gates
+```
+
+This is the one command for every accuracy gate of
+[ADR-0078](adr/0078-2d-map-automatic-calibration.md) section 5c. CI runs it in release
+(`.github/workflows/map-eval-gates.yml`) on changes to the sitemap, geo, pano or app map code,
+and nightly on main. It is CPU only: no camera, no network, no real clips. R-class gates (real
+clips) never run in CI.
+
+It prints one row per gate: class, name, n, mean, median, p90, the 95% bound, the abstention
+rate, the verdict and the baseline. The rows follow the section 5a pass rule:
+
+- held-out seeds `10000..10120` (120 seeds), disjoint from the tuning seeds `0..10000`
+  (`gates/seeds.rs`; a build-time assert keeps them disjoint and at least 20);
+- a pooled minimum: 100 cameras for an error, 200 decided cases for a rate; to reach it, add
+  held-out seeds, never loosen a tolerance;
+- a one-sided 95% percentile bootstrap bound (2000 resamples, fixed seed, so the bound never
+  changes between runs): the upper bound for an error, the lower bound for a rate;
+- the abstention cap, checked on the upper bound of the abstention share.
+
+Each gate has an owning slice and an enforced flag:
+
+| Verdict | Meaning | Exit |
+|---------|---------|------|
+| `PASS` | the bound, the minimum and the cap pass | 0 |
+| `FAIL` | an enforced gate missed, or an enforced gate is not built | 1 |
+| `BELOW (S<n>)` | an unenforced gate missed; slice S<n> owns it | 0 |
+| `NOT BUILT (S<n>)` | no estimator yet; never a pass | 0 (1 if enforced) |
+
+Only the gates that pass at S0 are enforced (a ratchet). A slice that makes its gate pass sets
+`enforced: true` in the same change, so it can never slip back.
+
+### The gates and their baselines
+
+Measured at S0 on the 120 held-out seeds (bound = one-sided 95%). G runs on geometry-only
+synthetic yards, I on the seeded image fixture.
+
+| Class | Gate | Target | n | Value | Bound | Abstain | Enforced | Slice |
+|-------|------|--------|---|-------|-------|---------|----------|-------|
+| G | Inside/outside clean, right among decided (footprint cue) | >= 95%, undecided <= 20% | 1570 | 99.0% | 98.5% | 10.8% | yes | S6 |
+| G | Inside/outside clean, ECE | <= 0.05 | 1570 | 0.011 | 0.011 | - | yes | S6 |
+| G | Inside/outside clean, worst band shortfall | <= 0.10 | 1570 | 0.011 | 0.011 | - | yes | S6 |
+| G | Inside/outside hard, right among decided | >= 90%, undecided <= 40% | 6701 | 71.0% | 70.1% | 4.8% | no | S6 |
+| G | Inside/outside hard, ECE | <= 0.05 | 6701 | - | 0.285 | - | no | S6 |
+| G | Inside/outside hard, worst band shortfall | <= 0.10 | 6701 | - | 0.335 | - | no | S6 |
+| G | Inside/outside on a wall, not called inside (5e own row; no ADR target, the hard set's 90% used) | >= 90% | 1760 | 89.4% | 88.2% | - | no | S6 |
+| I | Inside/outside with sky, not worse than footprint only (paired score) | >= 0, undecided <= 20% | 200 | -0.005 | -0.015 | 27.0% | no | S5 |
+| I | Sky alone never decides (share undecided) | 100% | 200 | 87.5% | 83.5% | - | no | S5 |
+| G | Camera XY error, median | <= 1.5 m, unlinked <= 20% | 307 | 1.89 m | 2.35 m | 12.8% | no | S7 |
+| G | Camera XY error, p90 | <= 3 m | 307 | 22.99 m | 25.09 m | 12.8% | no | S7 |
+| G | Heading error, median | <= 10 deg, unknown <= 20% | 307 | 22.3 deg | 25.9 deg | 12.8% | no | S7 |
+| G | Heading error, p90 | <= 20 deg | 307 | 55.8 deg | 62.3 deg | 12.8% | no | S7 |
+| G | Blind-spot top-1 | >= 60% | 232 | 28.9% | 24.1% | - | no | S6 |
+
+The inside/outside rows judge the footprint-containment cue of the fixture below (`p_in`,
+decided at T2 = 0.80). Next to them the table prints the product's mount guess
+(`camdeck_sitemap::mount::guess`) re-measured on the same cases: 99.9% right at 88% decided on
+the clean set, 85.2% right at 30% decided on the hard set, 96.7% not called inside on a wall (earlier: 97.8% / 82.3% at 58% / 37%).
+The placement rows use the oracle handoffs of `--synthetic` (earlier oracle row: 7.57 m mean XY,
+29.4 deg mean heading, 36.7% blind-spot top-1). On the window-sky cases the two variants are right
+on 100% and 98% of the cases they decide (earlier: 53%); the gate misses on the abstention cap.
+Findings for S5: the sky cue alone decides 12.5% of the cases, and with sky 27% of the cases stay
+undecided, over the 20% cap. Finding for S6: on the hard set the footprint cue is right on 71.0%
+of the cases it decides.
+
+### Unenforced gates and their owners
+
+| Gate | Verdict at S0 | Slice |
+|------|---------------|-------|
+| Inside/outside hard: rate, ECE, worst band | BELOW | S6 |
+| Inside/outside on a wall, not called inside | BELOW | S6 |
+| Inside/outside with sky, not worse than footprint only | BELOW | S5 |
+| Sky alone never decides | BELOW | S5 |
+| Camera XY error median, p90 | BELOW | S7 |
+| Heading error median, p90 | BELOW | S7 |
+| Blind-spot top-1 | BELOW | S6 |
+| FOV edge error (M2D-28) | NOT BUILT | S3 |
+| Blind spots IoU, recall, false-blind area (M2D-30) | NOT BUILT | S6 |
+| Next camera top-1 (M2D-30) | NOT BUILT | S2 |
+| 2 s ahead ground error (M2D-30) | NOT BUILT | S2 |
+| Live heading, matched (I) | NOT BUILT | S4 |
+| Notification registration (I) | NOT BUILT | S5 |
+| Day/night cue, hard set (M2D-19, I) | NOT BUILT | S5 |
+
+### The footprint-containment fixture (section 5e, class G)
+
+`camdeck_geo::synth::containment_cases(seed, replicates)` builds, from each yard3d seed, one case
+per camera and replicate: the estimated position, its sigma, and the estimated building
+footprints, with a true label (inside, outside or on a wall) that never depends on the perturbed
+inputs. No pixels. Besides the clean cases there are five hard kinds (`CaseKind::HARD`), each
+seeded. The kinds are not equal parts: "on a wall" and "unlinked" use the yard's first building
+and skip a yard with none, and "no wall cue" applies only to cameras whose `wall_cue_visible` is
+false (every yard3d camera today). Cases on a wall are scored in their own row, not in the
+right-among-decided rate. Same seed, same cases; the rendered pictures are the same bytes on one
+platform. The
+cue is `p_in(case)` (a Monte Carlo share of position draws inside a footprint); `decide` maps it
+to inside, outside or undecided at T2. A camera on a wall counts as right unless called inside.
+
+### The image fixture (M2D-32, class I)
+
+`camdeck_pano::fixture` (feature `fixture`, off in the app build) renders seeded frames: outdoor,
+indoor, and indoor with a window showing sky, by day and by night, and encodes the 364 x 180
+notification JPEG. The I runner renders 200 clean held-out cases (100 inside with a window
+showing sky, 50 inside with no window, 50 outside, picked at even steps over the held-out
+seeds; day and night alternate), reads each JPEG
+back and measures the app's own sky share (`composition::sitemap::sky_share`). The I gates take
+about 13 s and the whole run about 55 s after the release build, well under the 10-minute limit,
+so they run in the same job rather than only nightly.
+
+### How to add a gate
+
+1. Write the runner in `src/camdeck-app/src/bin/map_eval/gates/` (one module per estimator). It
+   returns `(Gate, Measure)` pairs: `Gate::new(class, name, stat, goal, slice)` plus `min_n`,
+   `abstain_cap` and `baseline`, and a `Measure::Sample` of pooled values on `seeds::HELD_OUT`.
+2. Remove its `NOT BUILT` row from `gates/pending.rs` and call the runner from `gates::run`.
+3. Run the command above. Set `enforced: true` once it passes; update the tables here.
 
 ## `--budget`: the first build of a synthetic yard
 

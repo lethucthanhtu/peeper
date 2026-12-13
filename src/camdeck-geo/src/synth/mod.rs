@@ -13,6 +13,7 @@
 //! yaw is its heading in radians, 0 along +y and clockwise positive, which is the convention of
 //! [`crate::solve`]: a camera-frame point `p` is `R(yaw) p + position` in the world.
 
+mod containment;
 mod frame;
 mod geom;
 mod mount;
@@ -23,6 +24,9 @@ mod walkers;
 mod yard;
 mod yard3d;
 
+pub use containment::{
+    CaseKind, CaseLabel, ContainmentCase, Decision, P_IN_DRAWS, T2, containment_cases, decide, p_in,
+};
 pub use frame::{SynthFrame, ground_frame};
 pub use geom::Polygon;
 pub use mount::{Mounting, mounted_yard};

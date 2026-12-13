@@ -21,6 +21,7 @@ use super::people::PersonFinder;
 use crate::sitemap::{CameraAnalysis, Look, Sighting, measured};
 
 mod sky;
+pub use sky::share as sky_share;
 #[cfg(test)]
 mod tests;
 

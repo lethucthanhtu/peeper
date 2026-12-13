@@ -20,7 +20,7 @@ const MAX_STEP: i32 = 12;
 
 /// Share, `0..=1`, of the samples in the top band of `img` that look like open sky; `None` for a
 /// picture too small to say.
-pub(crate) fn share(img: &RgbImage) -> Option<f32> {
+pub fn share(img: &RgbImage) -> Option<f32> {
     let (w, h) = img.dimensions();
     let rows = ((h as f32 * TOP_BAND) as u32).max(1);
     let step = (w / SAMPLES_ACROSS).max(1);

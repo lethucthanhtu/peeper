@@ -33,6 +33,8 @@ pub enum Command {
         /// Where to write the JSON report, if anywhere.
         json: Option<PathBuf>,
     },
+    /// Run every accuracy gate of ADR-0078 section 5c on the held-out seeds.
+    Gates,
     /// Keep `threads` threads busy for `secs` seconds: a synthetic helper-like load.
     Burn {
         /// How long, seconds.
@@ -63,7 +65,7 @@ pub enum ArgsError {
     #[error("--scale: '{0}' is not full or ci")]
     BadScale(String),
     /// No mode was given.
-    #[error("give --synthetic <seed>, --budget, --burn <s> or --clips <folder>")]
+    #[error("give --synthetic <seed>, --gates, --budget, --burn <s> or --clips <folder>")]
     NoMode,
 }
 
@@ -73,6 +75,7 @@ map_eval: evaluate the spatial-map estimators against synthetic truth
 
 usage:
   map_eval --synthetic <seed> [--seeds <n>] [--walkers <n>] [--spacing <s>] [--mount]
+  map_eval --gates
   map_eval --budget [--scale full|ci] [--helper <exe>] [--json <file>]
   map_eval --burn <s> [--threads <n>]
   map_eval --clips <folder>        (not implemented in P0b)
@@ -83,6 +86,7 @@ usage:
   --walkers <n>       people walking the route per yard (default 120)
   --spacing <s>       mean seconds between two walkers starting (default 150)
   --mount             yards with one camera on a wall, in a corner or behind a fence
+  --gates             judge every accuracy gate on the held-out seeds (exit 1 on a FAIL)
   --budget            build a synthetic site with the 3D helper and check the first-build
                       budget (exit 1 when a target is missed)
   --scale <s>         full: 8 cameras, 4 PTZ (default); ci: 3 cameras, 1 PTZ
@@ -107,6 +111,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, ArgsErr
             "--spacing" => spacing_s = Some(number::<f32>(&arg, it.next())?),
             "--mount" => mount = true,
             "--clips" => clips = Some(PathBuf::from(value(&arg, it.next())?)),
+            "--gates" => return Ok(Command::Gates),
             "--budget" => budget = true,
             "--scale" => {
                 let name = value(&arg, it.next())?;
@@ -188,6 +193,13 @@ mod tests {
             run(&["--synthetic", "1", "--mount"]),
             Ok(Command::Synthetic { mount: true, .. })
         ));
+    }
+
+    #[test]
+    fn gates_is_its_own_mode() {
+        assert_eq!(run(&["--gates"]), Ok(Command::Gates));
+        assert!(USAGE.contains("--gates"));
+        assert!(ArgsError::NoMode.to_string().contains("--gates"));
     }
 
     #[test]

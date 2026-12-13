@@ -43,7 +43,7 @@ mod quick;
 mod records;
 mod runtime;
 mod scan;
-mod sitemap;
+pub mod sitemap;
 mod snapshot_batch;
 mod sync_keys;
 mod talk;

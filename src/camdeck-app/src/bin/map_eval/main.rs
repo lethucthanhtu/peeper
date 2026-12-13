@@ -7,6 +7,7 @@ mod budget;
 mod calibrate;
 mod cues;
 mod evidence;
+mod gates;
 mod geo_metrics;
 mod mount_eval;
 mod noise;
@@ -86,6 +87,7 @@ fn main() -> ExitCode {
             helper,
             json,
         }) => budget::main(scale, helper, json.as_deref()),
+        Ok(Command::Gates) => gates::run(),
         Ok(Command::Burn { secs, threads }) => budget::main_burn(secs, threads),
         Ok(Command::Clips(_)) => {
             eprintln!("clips mode not implemented in P0b");

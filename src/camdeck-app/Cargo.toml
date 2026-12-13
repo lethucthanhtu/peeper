@@ -34,8 +34,9 @@ path = "src/bin/map_eval/main.rs"
 required-features = ["dev-eval"]
 
 [features]
-# Builds the map_eval binary: camdeck-geo synthetic yards, walkers and truth.
-dev-eval = ["camdeck-geo/synth"]
+# Builds the map_eval binary: camdeck-geo synthetic yards, walkers and truth, and the
+# camdeck-pano image fixture of its I gates.
+dev-eval = ["camdeck-geo/synth", "camdeck-pano/fixture"]
 
 [dependencies]
 camdeck-bridge = { workspace = true, features = ["host"] }
