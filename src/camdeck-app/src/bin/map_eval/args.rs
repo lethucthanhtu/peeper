@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use crate::budget::Scale;
+
 /// What the user asked for.
 #[derive(Debug, PartialEq)]
 pub enum Command {
@@ -22,6 +24,22 @@ pub enum Command {
     },
     /// Evaluate local clips (not implemented in P0b).
     Clips(PathBuf),
+    /// Build a synthetic site with the real helper and check the first-build budget.
+    Budget {
+        /// How big the site is.
+        scale: Scale,
+        /// The helper, when not the one beside `map_eval`.
+        helper: Option<PathBuf>,
+        /// Where to write the JSON report, if anywhere.
+        json: Option<PathBuf>,
+    },
+    /// Keep `threads` threads busy for `secs` seconds: a synthetic helper-like load.
+    Burn {
+        /// How long, seconds.
+        secs: u64,
+        /// How many busy threads, when overridden.
+        threads: Option<u32>,
+    },
 }
 
 /// A command line that cannot be run.
@@ -41,8 +59,11 @@ pub enum ArgsError {
     /// A flag this tool does not know.
     #[error("unknown argument '{0}'")]
     Unknown(String),
-    /// Neither `--synthetic` nor `--clips` was given.
-    #[error("give --synthetic <seed> or --clips <folder>")]
+    /// `--scale` is neither `full` nor `ci`.
+    #[error("--scale: '{0}' is not full or ci")]
+    BadScale(String),
+    /// No mode was given.
+    #[error("give --synthetic <seed>, --budget, --burn <s> or --clips <folder>")]
     NoMode,
 }
 
@@ -52,6 +73,8 @@ map_eval: evaluate the spatial-map estimators against synthetic truth
 
 usage:
   map_eval --synthetic <seed> [--seeds <n>] [--walkers <n>] [--spacing <s>] [--mount]
+  map_eval --budget [--scale full|ci] [--helper <exe>] [--json <file>]
+  map_eval --burn <s> [--threads <n>]
   map_eval --clips <folder>        (not implemented in P0b)
   map_eval --help
 
@@ -59,13 +82,22 @@ usage:
   --seeds <n>         how many seeds to run, seed, seed+1, ... (default 1)
   --walkers <n>       people walking the route per yard (default 120)
   --spacing <s>       mean seconds between two walkers starting (default 150)
-  --mount             yards with one camera on a wall, in a corner or behind a fence";
+  --mount             yards with one camera on a wall, in a corner or behind a fence
+  --budget            build a synthetic site with the 3D helper and check the first-build
+                      budget (exit 1 when a target is missed)
+  --scale <s>         full: 8 cameras, 4 PTZ (default); ci: 3 cameras, 1 PTZ
+  --helper <exe>      the helper to run (default: peeper-stitch.exe beside map_eval)
+  --json <file>       also write the budget report as JSON
+  --burn <s>          synthetic helper-like CPU load for <s> seconds
+  --threads <n>       busy threads of --burn (default: the build's 4)";
 
 /// Parses `args` (without the program name).
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, ArgsError> {
     let mut it = args.into_iter();
     let (mut first, mut count, mut walkers, mut spacing_s, mut clips) = (None, 1, None, None, None);
     let mut mount = false;
+    let (mut budget, mut scale, mut helper, mut json) = (false, Scale::Full, None, None);
+    let (mut burn, mut threads) = (None, None);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--help" | "-h" => return Ok(Command::Help),
@@ -75,8 +107,27 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Command, ArgsErr
             "--spacing" => spacing_s = Some(number::<f32>(&arg, it.next())?),
             "--mount" => mount = true,
             "--clips" => clips = Some(PathBuf::from(value(&arg, it.next())?)),
+            "--budget" => budget = true,
+            "--scale" => {
+                let name = value(&arg, it.next())?;
+                scale = Scale::parse(&name).ok_or(ArgsError::BadScale(name))?;
+            }
+            "--helper" => helper = Some(PathBuf::from(value(&arg, it.next())?)),
+            "--json" => json = Some(PathBuf::from(value(&arg, it.next())?)),
+            "--burn" => burn = Some(number(&arg, it.next())?),
+            "--threads" => threads = Some(number(&arg, it.next())?),
             _ => return Err(ArgsError::Unknown(arg)),
         }
+    }
+    if budget {
+        return Ok(Command::Budget {
+            scale,
+            helper,
+            json,
+        });
+    }
+    if let Some(secs) = burn {
+        return Ok(Command::Burn { secs, threads });
     }
     match (clips, first) {
         (Some(dir), _) => Ok(Command::Clips(dir)),
@@ -144,6 +195,39 @@ mod tests {
         assert_eq!(
             run(&["--clips", "some/folder"]),
             Ok(Command::Clips(PathBuf::from("some/folder")))
+        );
+    }
+
+    #[test]
+    fn budget_and_burn() {
+        assert_eq!(
+            run(&["--budget"]),
+            Ok(Command::Budget {
+                scale: Scale::Full,
+                helper: None,
+                json: None
+            })
+        );
+        assert_eq!(
+            run(&[
+                "--budget", "--scale", "ci", "--helper", "h.exe", "--json", "r.json"
+            ]),
+            Ok(Command::Budget {
+                scale: Scale::Ci,
+                helper: Some(PathBuf::from("h.exe")),
+                json: Some(PathBuf::from("r.json"))
+            })
+        );
+        assert_eq!(
+            run(&["--burn", "70", "--threads", "2"]),
+            Ok(Command::Burn {
+                secs: 70,
+                threads: Some(2)
+            })
+        );
+        assert_eq!(
+            run(&["--budget", "--scale", "huge"]),
+            Err(ArgsError::BadScale("huge".into()))
         );
     }
 

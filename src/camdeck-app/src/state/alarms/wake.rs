@@ -7,25 +7,20 @@
 //! before the wake opens that camera's batch, and late events inside it count into one summary.
 
 use std::collections::HashMap;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use camdeck_core::ids::DeviceId;
 
 use super::HISTORY_WINDOW;
 
-/// How long after waking a camera's first late event may still open its catch-up batch.
-/// Covers the network coming back and a bridge logging in again with retries. It also bounds
-/// the harm of a camera clock running behind, whose live events look late: after this, a
-/// camera with no batch gets none, and its late events toast as before the change.
-pub const CATCH_UP_START: Duration = Duration::from_secs(5 * 60);
-
 /// The last wake-up from sleep, as seen by the composition layer's wall-clock watch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wake {
     /// When the wake-up was noticed; events stamped before it are late.
-    pub woke_at: SystemTime,
-    /// When each camera's catch-up batch opened: on its first late event, so a slow
-    /// reconnect (an expired session) still gets its summary.
+    woke_at: SystemTime,
+    /// When each camera's catch-up batch opened: on its first late event, however long after
+    /// waking it comes, so a slow reconnect (an expired session) still gets its summary. A
+    /// batch opens once per camera per wake and is never reopened.
     batches: HashMap<DeviceId, SystemTime>,
 }
 
@@ -41,25 +36,14 @@ impl Wake {
     /// Admits an event from `device` stamped `at` and arriving at `now` into the catch-up,
     /// opening the camera's batch on its first late event. True when the event happened
     /// before the wake-up and that batch is younger than [`HISTORY_WINDOW`]. An event that
-    /// happens after waking is live and toasts as usual, and so is a camera's first late
-    /// event that arrives more than [`CATCH_UP_START`] after waking.
+    /// happens after waking is live and toasts as usual, and so is a late one after its
+    /// camera's batch has closed: a camera clock running behind gets one summary, then its
+    /// live toasts back.
     pub fn admit_late(&mut self, device: &DeviceId, at: SystemTime, now: SystemTime) -> bool {
         if at >= self.woke_at {
             return false;
         }
-        let since = match self.batches.get(device) {
-            Some(since) => *since,
-            None => {
-                let too_late = now
-                    .duration_since(self.woke_at)
-                    .is_ok_and(|after| after > CATCH_UP_START);
-                if too_late {
-                    return false;
-                }
-                self.batches.insert(device.clone(), now);
-                now
-            }
-        };
+        let since = *self.batches.entry(device.clone()).or_insert(now);
         now.duration_since(since)
             .map_or(true, |age| age < HISTORY_WINDOW)
     }
@@ -67,6 +51,8 @@ impl Wake {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     const MIN: Duration = Duration::from_secs(60);
@@ -107,13 +93,20 @@ mod tests {
     }
 
     #[test]
-    fn a_first_late_event_after_the_start_bound_opens_no_batch() {
+    fn a_camera_reconnecting_hours_after_waking_still_gets_its_batch_once() {
         let cam = DeviceId::bridge("ezviz", "a");
         let woke = at(3600);
         let mut wake = Wake::new(woke);
-        assert!(wake.admit_late(&cam, at(10), woke + CATCH_UP_START));
-        let mut wake = Wake::new(woke);
-        assert!(!wake.admit_late(&cam, at(10), woke + CATCH_UP_START + SEC));
+        let first = woke + MIN * 180;
+        assert!(wake.admit_late(&cam, at(10), first), "opens the batch");
+        assert!(wake.admit_late(&cam, at(20), first + MIN));
+        // A camera clock running behind: after its one batch, late-looking events toast.
+        let closed = first + HISTORY_WINDOW;
+        assert!(!wake.admit_late(&cam, woke - SEC, closed));
+        assert!(
+            !wake.admit_late(&cam, woke - SEC, closed + MIN * 60),
+            "the batch never reopens in the same wake"
+        );
     }
 
     #[test]

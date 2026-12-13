@@ -43,6 +43,10 @@ const USER: &str = "admin";
 const FAKE_CODE: &str = "FAKE-CODE-123";
 const APP_TIMEOUT: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(500);
+/// How long `map_eval --burn` loads the CPU during the frame-drop run: longer than one app run.
+const BURN_SECS: u64 = 150;
+/// Frame drops may rise by at most this many percentage points under a build (ADR-0073).
+const MAX_DROP_RISE_PP: f64 = 1.0;
 
 /// The JSON the app writes for `--perf-report`.
 #[derive(Debug, Deserialize)]
@@ -57,6 +61,9 @@ struct Report {
     peak_private_bytes_mb: f64,
     decode_paths: Vec<String>,
     tiles: u64,
+    frames_presented: u64,
+    frames_skipped: u64,
+    frame_drop_pct: f64,
 }
 
 fn uuid(i: usize) -> String {
@@ -227,6 +234,19 @@ fn run_scenario(n: usize, grid: Grid, scenario: Scenario) -> Option<Report> {
     Some(report)
 }
 
+/// [`run_perf`] while `map_eval --burn` loads the CPU like a map build (synthetic load: the
+/// helper's thread count, not the helper itself).
+fn run_perf_under_build(n: usize, grid: Grid) -> Option<Report> {
+    let mut burn = Command::new(bin_path("map_eval"))
+        .args(["--burn", &BURN_SECS.to_string()])
+        .spawn()
+        .expect("spawn map_eval --burn");
+    let report = run_perf(n, grid);
+    let _ = burn.kill();
+    let _ = burn.wait();
+    report
+}
+
 /// Copies `camdeck.exe` and the FFmpeg DLLs from `%FFMPEG_DIR%\bin` into `dir`, the layout
 /// packaging ships: the app only decodes when the DLLs sit next to it.
 fn stage_app(dir: &Path) -> PathBuf {
@@ -271,7 +291,8 @@ fn print_log_lines(logs: &Path, needles: &[&str]) {
 fn print_report(label: &str, r: &Report) {
     println!(
         "{label} first_present_ms={} ws30={:.0} ws60={:.0} peak_ws={:.0} private_ws60={:.0} \
-         pb30={:.0} pb60={:.0} peak_pb={:.0} tiles={} decode_paths={:?}",
+         pb30={:.0} pb60={:.0} peak_pb={:.0} tiles={} decode_paths={:?} presented={} \
+         skipped={} drop_pct={:.2}",
         r.first_present_ms,
         r.working_set_mb_30s,
         r.working_set_mb_60s,
@@ -281,7 +302,10 @@ fn print_report(label: &str, r: &Report) {
         r.private_bytes_mb_60s,
         r.peak_private_bytes_mb,
         r.tiles,
-        r.decode_paths
+        r.decode_paths,
+        r.frames_presented,
+        r.frames_skipped,
+        r.frame_drop_pct
     );
 }
 
@@ -308,6 +332,25 @@ fn perf_report_two_2k_streams() {
     );
     assert_eq!(r.tiles, 2, "tiles in the report");
     assert!(!r.decode_paths.is_empty(), "no decode path reported");
+    assert!(r.frames_presented > 0, "no frame presented");
+
+    // Frame drops while a synthetic map build loads the CPU (ADR-0073). Drops are decoded
+    // frames the UI never showed (seq gaps), not frames lost before decode.
+    let Some(b) = run_perf_under_build(2, Grid::G4) else {
+        return;
+    };
+    print_report("PERF under synthetic build:", &b);
+    assert!(
+        b.frame_drop_pct <= r.frame_drop_pct + MAX_DROP_RISE_PP,
+        "frame drops {:.2} % under a build, baseline {:.2} % (limit +{MAX_DROP_RISE_PP} pp)",
+        b.frame_drop_pct,
+        r.frame_drop_pct
+    );
+    assert!(
+        b.first_present_ms < 1000.0,
+        "first present under a build took {} ms (limit 1000)",
+        b.first_present_ms
+    );
 }
 
 #[test]

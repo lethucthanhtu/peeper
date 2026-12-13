@@ -3,6 +3,7 @@
 //! stories: the real `Tracker`, `StoryEngine`, `solve_poses`, `calib` and `grid` do the work.
 
 mod args;
+mod budget;
 mod calibrate;
 mod cues;
 mod evidence;
@@ -80,6 +81,12 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
+        Ok(Command::Budget {
+            scale,
+            helper,
+            json,
+        }) => budget::main(scale, helper, json.as_deref()),
+        Ok(Command::Burn { secs, threads }) => budget::main_burn(secs, threads),
         Ok(Command::Clips(_)) => {
             eprintln!("clips mode not implemented in P0b");
             ExitCode::from(2)
