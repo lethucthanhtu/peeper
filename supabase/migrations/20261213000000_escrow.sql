@@ -7,12 +7,13 @@
 -- An account is in Easy mode exactly while it has a row here. The server can read the row, and
 -- so can recover the account key: that is the price of one-step sign-in. Strict mode deletes it.
 
--- The new rate kinds. `put` and `delete` share one write budget; reads have their own so that
--- signing in on many devices does not eat the `recovery` budget of pairing and recovery.
+-- The new rate kinds. Put, read and delete each have their own budget: signing in on many
+-- devices must not eat the `recovery` budget of pairing, and put spam must not block a switch
+-- to Strict (delete).
 alter table peeper_private.rate_events drop constraint rate_events_kind_check;
 alter table peeper_private.rate_events add constraint rate_events_kind_check
     check (kind in ('pair', 'recovery', 'commit', 'records', 'record_bytes',
-                    'escrow_read', 'escrow_write'));
+                    'escrow_read', 'escrow_write', 'escrow_delete'));
 
 create table peeper_private.escrow (
     user_id uuid primary key references auth.users(id) on delete cascade,
@@ -26,7 +27,35 @@ create table peeper_private.escrow (
 alter table peeper_private.escrow enable row level security;
 revoke all on table peeper_private.escrow from public, anon, authenticated;
 
--- Upload escrow data (insert or replace). 20 writes per account per hour, shared with delete.
+-- A call must come from a live session, not just an unexpired access token. Signing out other
+-- devices (Remove device in Easy mode) deletes their `auth.sessions` rows, so a removed device
+-- cannot read the new code with the access token it still holds (up to an hour old). Only the
+-- read and the put are guarded: delete only ever lowers what the server can read.
+create function peeper_private.require_live_session(uid uuid)
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+    sid uuid;
+begin
+    begin
+        sid := (auth.jwt() ->> 'session_id')::uuid;
+    exception when invalid_text_representation then
+        sid := null;
+    end;
+    if sid is null or not exists (
+        select 1 from auth.sessions s where s.id = sid and s.user_id = uid
+    ) then
+        raise exception 'session ended' using errcode = 'PT401';
+    end if;
+end;
+$$;
+revoke all on function peeper_private.require_live_session(uuid) from public, anon, authenticated;
+
+-- Upload escrow data (insert or replace). 20 writes per account per hour.
 create function peeper.put_escrow(escrow_data bytea, generation bigint)
 returns void
 language plpgsql
@@ -43,6 +72,7 @@ begin
         or put_escrow.generation not between 0 and 4294967295 then
         raise exception 'bad request' using errcode = 'PT400';
     end if;
+    perform peeper_private.require_live_session(uid);
     perform peeper_private.take_rate(uid, 'escrow_write', 20);
 
     insert into peeper_private.escrow (user_id, escrow_data, generation)
@@ -54,7 +84,9 @@ end;
 $$;
 
 -- Read the account's escrow: one row, or none in Strict mode. 20 reads per account per hour,
--- like read_recovery, so a stolen session cannot use this as a free guessing oracle.
+-- like read_recovery. The cap bounds abuse and noise; it is not what protects the code (the
+-- server holds it in the clear, that is Easy mode). The live-session check is what cuts off a
+-- removed device.
 create function peeper.read_escrow()
 returns table (escrow_data bytea, generation bigint)
 language plpgsql
@@ -66,13 +98,15 @@ as $$
 declare
     uid uuid := peeper_private.require_uid();
 begin
+    perform peeper_private.require_live_session(uid);
     perform peeper_private.take_rate(uid, 'escrow_read', 20);
     return query
         select e.escrow_data, e.generation from peeper_private.escrow e where e.user_id = uid;
 end;
 $$;
 
--- Delete the account's escrow (Strict mode). Shares the write budget with put_escrow.
+-- Delete the account's escrow (Strict mode). Own budget: idempotent, and it must stay possible
+-- after put spam.
 create function peeper.delete_escrow()
 returns void
 language plpgsql
@@ -82,7 +116,7 @@ as $$
 declare
     uid uuid := peeper_private.require_uid();
 begin
-    perform peeper_private.take_rate(uid, 'escrow_write', 20);
+    perform peeper_private.take_rate(uid, 'escrow_delete', 20);
     delete from peeper_private.escrow where user_id = uid;
 end;
 $$;
