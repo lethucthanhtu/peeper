@@ -72,3 +72,4 @@ Account login first, in this order:
   - counsel approval of the consent and recording wording before the speech opt-in ships (ADR-0079);
   - `PRIVACY.md` changes before the slices that need them: notification pictures (ADR-0078 S5), transit persistence (S1b) and the other stored data (ADR-0078, section 9), audio analysis (ADR-0079);
   - the ADR-0025 addendum on the speech runtime, after the S6 link audit (ADR-0079).
+  - the speech model is picked in the S6 bake-off; the options are in [speech-model-options](design/speech-model-options.md).

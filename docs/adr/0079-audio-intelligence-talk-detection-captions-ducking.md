@@ -159,6 +159,8 @@ Permissive candidates added to the S6 bake-off (from the legal pre-check):
 
 Size tension: the Whisper ggml fp16 files are roughly 142 MB (base) and 466 MB (small) (sizes approximate). Only tiny, base or quantised builds fit the 30-80 MB budget, and Vietnamese accuracy at that size is weak. The model choice is a result of the S6 bake-off, and only permissive candidates enter it. Open question, pending: if the chosen model is over 80 MB, the owner decides between the installer and an optional pack.
 
+The candidate table with sizes, licences and sources is in [speech-model-options](../design/speech-model-options.md).
+
 Scheduler rules for every option (one shared model, one worker):
 - **Unit of work.** A job is one VAD segment: camera id, segment id, start time, PCM. Segments are capped at 30 s (hypothesis).
 - **Camera association.** The camera id and segment id are fixed when the job is queued. A result goes to that camera's caption ring even if the tile moved, hid or was reordered. A result for a camera that no longer has captions on is dropped.
@@ -335,6 +337,8 @@ Cloud:
 - Local captions are never silently replaced by cloud captions. A failed cloud call falls back to local and shows "offline captions".
 
 ## Decision 6: B3 ducking and duplex
+
+Spike result (S1, one Windows 11 PC). A synthetic Communications-category render stream ducked other streams by a fixed -18 dB and restored within about 1 s after a stop or a kill; the Windows setting did not change that. With the capture stream (the real talk trigger) on that PC, no ducking appeared at any Sound > Communications policy, so option A may do nothing there. The result is for one PC and one audio driver. Do not rerun the spike without a new decision.
 
 Options:
 - **A. Windows communications ducking (try first, as an engineering decision).**
