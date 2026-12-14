@@ -52,7 +52,9 @@ fn settings_areas_open_map_opens_the_map() {
 }
 
 #[test]
-fn accepting_a_suggestion_before_any_build_creates_the_area() {
+fn the_map_offers_no_area_suggestions_before_any_build() {
+    // Mockup `noTools`: with no map there is nowhere to place an area; Settings > Areas still
+    // offers the suggestions.
     let _restore = setup_english_dark();
     let env = Env::new();
     let mut state = state_for_areas(&env.data_dir);
@@ -60,19 +62,11 @@ fn accepting_a_suggestion_before_any_build_creates_the_area() {
     let mut harness = whole_window(&env, still(state));
     step(&mut harness);
     assert!(harness.state().state.sitemap.site.is_none(), "no build yet");
-
-    harness
-        .get_by_role_and_label(Role::Button, &i18n::areas_accept_a11y("Garden"))
-        .click();
-    step(&mut harness);
-    let areas = harness.state().state.areas();
-    assert_eq!(areas.len(), 1);
-    assert_eq!(areas[0].name, "Garden");
     assert!(
         harness
             .query_by_label(&i18n::areas_accept_a11y("Garden"))
             .is_none(),
-        "an accepted suggestion is not offered again"
+        "the empty map shows no suggestion strip"
     );
 }
 
@@ -80,14 +74,14 @@ fn accepting_a_suggestion_before_any_build_creates_the_area() {
 fn a_duplicate_name_in_the_new_area_bar_is_announced_assertively() {
     let _restore = setup_english_dark();
     let env = Env::new();
-    let mut state = state_for_areas(&env.data_dir);
+    // New area is a tool of a drawn map (mockup `noTools` before one).
+    let mut state = built(&env.data_dir);
     let _ = update(
         &mut state,
         Msg::CreateArea {
             name: "Garden".into(),
         },
     );
-    state.map_open = true;
     let mut harness = whole_window(&env, still(state));
     step(&mut harness);
 
@@ -161,5 +155,10 @@ fn the_map_with_zero_cameras_renders_in_light_mode() {
             .query_by_role_and_label(Role::Button, i18n::t(Key::SmBuild))
             .is_none()
     );
-    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::MapNewArea));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::MapNewArea))
+            .is_none(),
+        "the empty map has no tools"
+    );
 }

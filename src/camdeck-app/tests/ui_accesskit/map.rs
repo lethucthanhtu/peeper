@@ -42,8 +42,13 @@ fn the_map_is_one_entry_and_opens_on_the_sketch_with_no_build_button() {
     harness.run();
     assert!(harness.state().state.map_open);
 
-    // Before any build the screen has no build button: the map builds itself.
-    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::MapNewArea));
+    // Before any build the screen has no build button (the map builds itself) and no tools.
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, i18n::t(Key::MapNewArea))
+            .is_none(),
+        "the empty map has no tools"
+    );
     assert!(
         harness
             .query_by_role_and_label(Role::Button, i18n::t(Key::SmBuild))
@@ -57,8 +62,8 @@ fn the_map_entry_shows_with_zero_areas_and_opens_on_the_empty_sketch() {
     let _restore = setup_english_dark();
     let env = Env::new();
 
-    // With cameras and zero areas: the sidebar Map button is visible and opens the map with the
-    // ADR-0060 suggestions (never applied silently).
+    // With cameras and zero areas: the sidebar Map button is visible and opens the empty map,
+    // which applies no area suggestion and, per mockup `noTools`, shows none.
     let state = state_for_areas(&env.data_dir);
     assert!(state.areas().is_empty());
     let mut harness = whole_window(&env, state);
@@ -76,8 +81,11 @@ fn the_map_entry_shows_with_zero_areas_and_opens_on_the_empty_sketch() {
         "opening the map must never apply area suggestions silently"
     );
 
-    let _ = harness.get_by_role_and_label(Role::Button, "Accept suggestion: Garden");
-    let _ = harness.get_by_role_and_label(Role::Button, "Ignore suggestion: Garden");
+    assert!(
+        harness
+            .query_by_label("Accept suggestion: Garden")
+            .is_none()
+    );
 
     // Closing the map while zero areas exist still returns focus to the visible sidebar Map button.
     harness.key_press(EguiKey::Escape);
@@ -110,7 +118,7 @@ fn sitemap(state: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
 }
 
 /// Three cameras (Gate, Yard, Shed) on a built map: Gate and Yard close together, Shed far off.
-fn built(data_dir: &DataDir) -> AppState {
+pub(super) fn built(data_dir: &DataDir) -> AppState {
     let mut cfg = Config::default();
     for (i, name) in NAMES.iter().enumerate() {
         cfg.camera.push(CameraConfig::new(

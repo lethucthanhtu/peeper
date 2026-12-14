@@ -52,7 +52,9 @@ pub(crate) fn show(
     }
     let map = router::choose(Facts::read(state));
     header::show(ui, state, map, sketch_mem, &mut msgs);
-    sketch::below(ui, state, found, sketch_mem, &mut msgs);
+    if header::has_tools(map) {
+        sketch::below(ui, state, found, sketch_mem, &mut msgs);
+    }
     if msgs.iter().any(|m| matches!(m, Msg::CloseMap)) {
         return msgs;
     }

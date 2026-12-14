@@ -12,7 +12,7 @@ use crate::sitemap::SitemapMsg;
 use crate::state::{AppState, Msg};
 
 /// A build of two cameras that has looked at one of them.
-fn analysing() -> AppState {
+pub(super) fn analysing() -> AppState {
     let mut state = state_with(2);
     effects(&mut state, SitemapMsg::StartBuild);
     for i in 0..2 {
@@ -37,7 +37,7 @@ fn analysing() -> AppState {
 }
 
 /// A build that failed before any map was made.
-fn failed() -> AppState {
+pub(super) fn failed() -> AppState {
     let mut state = state_with(2);
     crate::state::update(&mut state, Msg::Sitemap(SitemapMsg::Failed("x".into())));
     state
@@ -164,7 +164,7 @@ fn there_are_no_chips_before_a_map_is_built() {
 }
 
 #[test]
-fn a_failed_re_scan_keeps_the_saved_map_its_chips_and_re_scan() {
+fn a_failed_re_scan_keeps_the_saved_map_and_its_chips() {
     let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
     make_area(&mut state, "Yard", &[0, 1]);
     effects(&mut state, SitemapMsg::StartBuild);
@@ -173,7 +173,8 @@ fn a_failed_re_scan_keeps_the_saved_map_its_chips_and_re_scan() {
     let rig = rig(state);
     let h = &rig.harness;
     h.get_by_role_and_label(Role::Button, &map2d::zone_chip("Yard", 2));
-    h.get_by_role_and_label(Role::Button, map2d::rescan());
+    // The banner offers Retry, so the header has no Re-scan of its own (mockup frame e-scan).
+    h.get_by_role_and_label(Role::Button, map2d::err_retry());
 }
 
 #[test]

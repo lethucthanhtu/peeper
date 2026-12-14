@@ -14,12 +14,15 @@ use eframe::egui::{self, Margin, RichText, accesskit::Role};
 
 use crate::i18n::{self, Key};
 use crate::ui::map::a11y::set_a11y;
-use crate::ui::theme::{self, ButtonKind, radius, space, text};
+use crate::ui::theme::{self, ButtonKind, radius, size, space, text};
 
 /// The width of the card column.
 const PANEL_W: f32 = 320.0;
 /// The card column never takes more than this share of a narrow window.
 const PANEL_SHARE: f32 = 0.45;
+/// The inner padding of the card column: 16 px at the sides, 14 px above and below.
+const PANEL_PAD_X: f32 = space::LG;
+const PANEL_PAD_Y: f32 = space::S14;
 /// The rounding of the canvas frame and of every card.
 const ROUND: u8 = radius::MODAL;
 
@@ -36,6 +39,12 @@ pub(crate) fn layout(
     let mut panel_rect = avail;
     panel_rect.min.x = avail.max.x - panel_w;
     let pal = theme::palette();
+    ui.painter().rect_filled(panel_rect, 0, pal.bg_panel);
+    ui.painter().vline(
+        panel_rect.left() + 0.5,
+        panel_rect.y_range(),
+        egui::Stroke::new(1.0, pal.border),
+    );
     ui.painter().rect(
         canvas_rect,
         ROUND,
@@ -47,7 +56,8 @@ pub(crate) fn layout(
         egui::UiBuilder::new().max_rect(canvas_rect.shrink(space::LG)),
         canvas,
     );
-    ui.scope_builder(egui::UiBuilder::new().max_rect(panel_rect), |ui| {
+    let inner = panel_rect.shrink2(egui::vec2(PANEL_PAD_X, PANEL_PAD_Y));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
         egui::ScrollArea::vertical()
             .id_salt(("map2d", "panel", "scroll"))
             .auto_shrink([false, false])
@@ -56,12 +66,12 @@ pub(crate) fn layout(
     ui.allocate_rect(avail, egui::Sense::hover());
 }
 
-/// One card of the column: radius 16, 12 px above and below, 14 px at the sides.
+/// One card of the column, with no border: radius 16, 12 px above and below, 14 px at the
+/// sides.
 pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let pal = theme::palette();
     egui::Frame::new()
         .fill(pal.bg_card)
-        .stroke(egui::Stroke::new(1.0, pal.border))
         .corner_radius(ROUND)
         .inner_margin(Margin::symmetric(space::S14 as i8, space::MD as i8))
         .show(ui, |ui| {
@@ -72,11 +82,11 @@ pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(space::MD);
 }
 
-/// The title of a card, or the big line in the middle of the canvas.
+/// The 14 px title of a card.
 pub(super) fn title(ui: &mut egui::Ui, words: &str) -> egui::Response {
     ui.label(
         RichText::new(words)
-            .font(theme::font_semibold(text::TITLE))
+            .font(theme::font_semibold(text::BODY))
             .color(theme::palette().text),
     )
 }
@@ -104,6 +114,18 @@ pub(super) fn button(
             .accesskit_node_builder(resp.id, |node| node.set_disabled());
     }
     resp
+}
+
+/// A 32 px toolbar button: radius 10, a 1 px border and 14 px at the sides, with the focus ring.
+pub(crate) fn tool_button(ui: &mut egui::Ui, kind: ButtonKind, label: &str) -> egui::Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(space::S14, 0.0);
+        let btn = theme::button(kind, label).min_size(egui::vec2(0.0, size::MIN_HIT));
+        let resp = theme::add_kind(ui, kind, btn, true);
+        theme::paint_focus_ring(ui, &resp, radius::CONTROL);
+        resp
+    })
+    .inner
 }
 
 /// Lines centred in the middle of the canvas.

@@ -6631,17 +6631,11 @@ fn map2d_escape_with_collapsed_sidebar_focuses_toggle_and_does_not_steal_on_reop
 
 #[test]
 fn map2d_back_to_grid_restores_focus_with_open_and_collapsed_sidebar() {
-    use camdeck_config::areas::Area;
-
     let _restore = setup_english_dark();
     let env = Env::new();
-    let mut state = state_for_areas(&env.data_dir);
-    state.settings.areas = vec![Area {
-        id: "area:garden".into(),
-        name: "Garden".into(),
-        cameras: vec![DeviceId::lan("garden-1")],
-        map_rect: None,
-    }];
+    // Back to grid is a tool of a drawn map: the empty frame has no tools (mockup `noTools`).
+    let mut state = map::built(&env.data_dir);
+    state.map_open = false;
     let mut harness = whole_window(&env, state);
     harness.run();
 

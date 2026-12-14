@@ -27,6 +27,9 @@ use crate::ui::theme;
 /// The rebuilt screen (map2d rebuild plan, lane A).
 mod map2d;
 
+/// The header, toolbar and no-map cards against the mockup (map2d rebuild plan, lane A).
+mod map2d_shell;
+
 /// The side cards of the rebuilt screen (map2d rebuild plan, lane C).
 mod cards;
 
@@ -132,11 +135,14 @@ fn make_area(state: &mut AppState, name: &str, cams: &[usize]) {
 }
 
 #[test]
-fn before_a_build_the_sketch_shows_with_no_build_button() {
+fn before_a_build_the_screen_shows_no_build_button() {
     let rig = rig(state_with(2));
-    // The area sketch is the screen: its New area button is there.
-    rig.harness
-        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapNewArea));
+    // The empty frame has no tools: areas are made once a map is drawn.
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::Button, i18n::t(i18n::Key::MapNewArea))
+            .is_none()
+    );
     assert!(
         rig.harness
             .query_by_role_and_label(Role::Button, "Build map from cameras")
