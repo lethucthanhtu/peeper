@@ -2,9 +2,27 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
+Last update: 2026-12-14.
+
 ## Current release
 
-0.5.50.
+- Latest release: tag `v0.5.50`.
+- `main` is at version 0.5.51. It is built and installed locally. It is not released and not tagged.
+
+## Owner priorities (2026-12-14)
+
+1. The Peeper account login (sync, multi-device) is the important feature. It is fixed first.
+2. The 2D map and the audio-intelligence features move to later versions. For now they live only in developer builds. A `preview` cargo feature that keeps them out of release builds is planned.
+
+## Done in W21
+
+- G-onboard-01: Easy or Strict is picked before the first sign-in, each with its cost (en+vi). `PRIVACY.md` has a draft section on who is responsible and the legal basis.
+- J-04: "Alerts" / "Cảnh báo" for alerts; "Notifications" / "Thông báo" only for Windows notifications.
+- [ADR-0078](adr/0078-2d-map-automatic-calibration.md) S0: the accuracy gates in `map_eval --gates`.
+- ADR-0078 S1: the map builds by itself, one canvas, Good/Fair/Low badges, a tray, inside/outside labels, a truthful known-distance line.
+- 2D map rebuild, matched to the mockup: header and area chips, canvas frame with chips, pills and legend, side cards, the inside/outside popover with an Undo toast. The Flat/3D switch and the 3D view are gone.
+- Legal to-do for server-held data is parked in [legal-todo.md](legal-todo.md). It must be done before server data opens to any user other than the owner.
+- [ADR-0079](adr/0079-audio-intelligence-talk-detection-captions-ducking.md) S1, the Windows ducking spike: no ducking at any policy. Do not run it again without a new owner OK.
 
 ## W21 design (accepted 2026-12-13)
 
@@ -37,20 +55,20 @@ ADR-0079:
 
 ## Next step
 
-1. ADR-0078 S0 (the evaluation harness) and S1.
-2. The first ADR-0079 slice, S1 (the Windows ducking spike).
-3. Audit P0 fixes, starting with these two:
-   - G-onboard-01: done in priv-1: Easy or Strict is picked before the first sign-in, each with its cost (en+vi); PRIVACY.md draft awaits the owner.
-   - J-04: use "Cảnh báo" for "alert" and "Thông báo" only for OS notifications.
+Account login first, in this order:
+
+1. Clean-install fix: the app must start on a PC without the Visual C++ runtime (VCRUNTIME).
+2. Sync messages: say when a password is needed; say when synced records cannot be read; add a note when the other device is on another network.
+3. Multi-device account test: sign in, sync and approve a device across two or more devices.
+4. Release gate for the account login, then a release with the owner's OK.
+5. Add the `preview` cargo feature, so the 2D map and audio intelligence stay out of release builds.
 
 ## Open gates
 
-- Counsel approval of the consent and recording wording before the speech opt-in ships (ADR-0079).
-- Legal pre-check done (ADR-0079, Privacy section). Counsel review is still required before the speech opt-in ships. The speech-to-text model is chosen in the S6 bake-off from permissive candidates only.
-- `PRIVACY.md` changes before the slices that need them:
-  - notification pictures (ADR-0078 S5);
-  - transit persistence (S1b) and the other stored data (ADR-0078, section 9);
-  - audio analysis (ADR-0079): crash dumps and page files, saved-path metadata, audio-free counters.
-- Follow-up amendments to other ADRs, listed in the last section of each new ADR:
+- Release: no tag or release without the owner's OK. 0.5.51 is not released.
+- Account login: the clean-install fix, the sync messages and the multi-device test pass before the release gate.
+- Server-held data: the [legal to-do](legal-todo.md) is done before any user other than the owner gets sync.
+- Deferred (2D map, audio intelligence), when they come back:
+  - counsel approval of the consent and recording wording before the speech opt-in ships (ADR-0079);
+  - `PRIVACY.md` changes before the slices that need them: notification pictures (ADR-0078 S5), transit persistence (S1b) and the other stored data (ADR-0078, section 9), audio analysis (ADR-0079);
   - the ADR-0025 addendum on the speech runtime, after the S6 link audit (ADR-0079).
-  - Done 2026-12-13: the ADR-0078 amendments to ADR-0064, ADR-0060, ADR-0056 and ADR-0046, and the "Superseded by ADR-0078" notes on ADR-0070 decision 2, ADR-0075, ADR-0068 decision 4 and ADR-0069.
