@@ -80,6 +80,8 @@ pub(in crate::ui::sitemap_view) fn spatial_map() -> AppState {
         panic!("a built map");
     };
     for (view, pose) in &mut site.cameras {
+        // The fixture pose must match the mount basis below: a moved camera's estimate is stale.
+        pose.yaw_deg.value = 90.0;
         pose.xy.value = if view.camera == key(0) {
             GATE_AT
         } else {

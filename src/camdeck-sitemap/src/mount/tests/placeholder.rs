@@ -95,9 +95,20 @@ fn a_camera_moved_off_its_placeholder_is_read_where_it_stands() {
     let mut site = unlinked(20.0, 4.0);
     fill(&mut site, &cues(&[("b", sky(0.5))]));
     assert_eq!(mounts(&site)[&cam("b")].mount, Mount::Outdoor);
+    if let Some(spatial) = site.spatial.as_mut() {
+        spatial
+            .mounts
+            .entry(cam("b"))
+            .and_modify(|m| m.height_m = est(9.0));
+    }
     move_b(&mut site, 5.0, 4.0, Source::OwnerSet);
     apply_sketch(&mut site, &BTreeMap::new());
-    assert_eq!(mounts(&site)[&cam("b")].mount, Mount::Indoor);
+    let b = &mounts(&site)[&cam("b")];
+    assert_eq!(b.mount, Mount::Indoor);
+    assert_eq!(
+        b.height_m.value, 2.5,
+        "nothing of the stale estimate is kept"
+    );
 }
 
 #[test]

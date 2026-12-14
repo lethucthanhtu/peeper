@@ -60,7 +60,8 @@ pub(super) fn sky(share: Option<f32>) -> f32 {
     })
 }
 
-/// From this inside lean on, a position settles the camera alone (about [`super::ASK_BELOW`]).
+/// From this inside lean on, a position is a clear inside call: a little above the lean where
+/// [`super::ASK_BELOW`] is met (about 1.1), so a position near that line is not capped.
 const STRONG_INSIDE: f32 = 1.2;
 /// Beside a strong inside position, sky leans at most this share of it the other way.
 const SKY_BESIDE_INSIDE: f32 = 0.75;

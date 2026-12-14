@@ -114,6 +114,7 @@ pub fn apply_sketch(site: &mut SiteFile, sketch: &BTreeMap<CameraKey, SketchCue>
         let by_position = |spatial| guess_at(spatial, place(site, camera, pose), Cues::default());
         let settled = if stored.is_none() {
             let found = by_position(&spatial);
+            spatial.mounts.remove(camera);
             put(&mut spatial, camera, pose, found);
             with_sketch(spatial.mounts.get(camera), cue)
         } else if on_wall(stored) && stored.is_some_and(|m| m.confidence < ASK_BELOW) {
