@@ -16,7 +16,7 @@ extend-exclude = [
 
 [default]
 # Lane block markers in i18n ("// --- lane mapp0a ---"), removed when the lane merges.
-extend-ignore-re = ["// --- lane [a-z0-9]+ ---"]
+extend-ignore-re = ["// --- lane [a-z0-9]+ ---", "CC BY-NC-ND"]
 
 [default.extend-words]
 # RTP single-time aggregation packet (RFC 6184).
