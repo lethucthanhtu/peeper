@@ -89,9 +89,7 @@ fn a_corrected_camera_has_no_id_clash() {
     assert_no_clash(Scene::CorrectDone);
 }
 
-// The canvas spots are salted by key now; three clashes remain in the side panel blind-spot list.
 #[test]
-#[ignore = "fixed with the side-panel rebuild"]
 fn the_map_with_blind_spots_has_no_id_clash() {
     assert_no_clash(Scene::Blind);
 }

@@ -224,14 +224,16 @@ fn kitchen_guessed_outside(site: &mut SiteFile) {
         .insert(key(KITCHEN), guess(cam.at, cam.yaw, Mount::Outdoor));
 }
 
+/// Adds the drawn spots after the ones the build found, with keys of their own.
 fn add_blind_spots(site: &mut SiteFile) {
+    let first = site.blind_spots.iter().map(|e| e.key).max().unwrap_or(0);
     for (i, ((x0, y0), w, h)) in SPOTS.into_iter().enumerate() {
         let cells: Vec<(i32, i32)> = (x0..x0 + w)
             .flat_map(|x| (y0..y0 + h).map(move |y| (x, y)))
             .collect();
         let area_m2 = cells.len() as f32 * CELL_M * CELL_M;
         let centre = |lo: i32, n: i32| (lo as f32 + n as f32 / 2.0) * CELL_M;
-        let key = u32::try_from(i + 1).expect("a few spots");
+        let key = first + u32::try_from(i + 1).expect("a few spots");
         site.blind_spots.push(BlindSpotEntry {
             key,
             name: None,

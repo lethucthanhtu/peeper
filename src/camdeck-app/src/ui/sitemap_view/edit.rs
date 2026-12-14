@@ -203,6 +203,7 @@ pub fn blind_spots(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         let resp = ui.add_enabled(
             editable,
             egui::TextEdit::singleline(buf)
+                .id_salt(("map2d", "spot-name", entry.key))
                 .hint_text(i18n::t(Key::SmBlindNameHint))
                 .desired_width(ui.available_width()),
         );
