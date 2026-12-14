@@ -151,6 +151,40 @@ cargo build -p camdeck-app --release --features preview
 
 Never ship such a build as a release.
 
+## Before you tag
+
+A release is tagged only after the release gate passes ([ADR-0080](adr/0080-release-gate-clean-install-and-live-sync.md)).
+Someone other than the author of the change runs it:
+
+```powershell
+scripts\release-check.ps1 -DryRunPlan                    # print the stages, run nothing
+scripts\release-check.ps1 -ManualOk -SignedOffBy <name>  # run the gate
+scripts\release-check.ps1 -Resume -ManualOk -SignedOffBy <name>  # after signing the MSI
+```
+
+| Stage | Runs | Proves |
+| --- | --- | --- |
+| b | `check.ps1` | Format, lint and tests pass, including the in-process sync tests. |
+| c | `installer.ps1` (sync settings required) | The MSI has sync built in, and the PE-import scan finds no DLL a clean Windows lacks. |
+| d | `installer-smoke.ps1` | Install, upgrade and uninstall work. |
+| e | `sandbox-smoke.ps1` | The MSI installs, starts and uninstalls on a clean Windows. `-SandboxMatrix` adds the upgrade, downgrade and install-scope matrix once it exists. |
+| f | `sync-live-test.ps1` | The sync client and the real server API agree. |
+| a | `release.ps1 -DryRun` | The MSI is signed, the version matches, the tree is clean and the tag is free. |
+| g | Sign-off | The [second-device checklist](sync-setup.md#two-pcs) was done by hand. |
+
+The stages run in this order. Stage a needs `<msi>.minisig`, and only the owner can sign, so the
+first run stops after f with exit code 5 and prints the `minisign` command. Sign, then run again
+with `-Resume`: it runs only a and g, and only if HEAD and the MSI are unchanged.
+
+The gate refuses to start on a working tree with changes, or without `-ManualOk -SignedOffBy
+<name>` (unless g is skipped). Any failed stage stops the run. A stage left out with `-Skip <letter>` marks the run
+**NOT RELEASABLE**, so it blocks the tag. When a Windows Sandbox is already open, the run stops
+with exit code 3 and leaves that Sandbox alone. Exit code 0 is the only pass.
+
+The gate writes `summary.md` to `<CARGO_TARGET_DIR>\dist\release-check\<version>\`: the verdict,
+the version, the commit, the MSI's SHA-256 and each stage with its status, duration and reason.
+Put that file in the QC report and add its "Verified" line to the release notes.
+
 ## Publish a release
 
 Peeper's **Check for updates** reads the latest release of `lethucthanhtu/peeper` on GitHub
@@ -395,7 +429,7 @@ signature is what Peeper itself checks.
 
 ### From a developer machine
 
-`scripts\release.ps1` does the same locally:
+`scripts\release.ps1` does the same locally. Run the [release gate](#before-you-tag) first:
 
 ```powershell
 scripts\installer.ps1                 # build the MSI (needs PEEPER_SYNC_URL and PEEPER_SYNC_ANON_KEY set)
