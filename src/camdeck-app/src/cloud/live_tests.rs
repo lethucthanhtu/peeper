@@ -108,10 +108,11 @@ fn live_sync_two_devices_one_account() {
             got.sort_unstable();
             want.sort_unstable();
             ensure(got == want, "B did not get the 3 cameras")?;
-            ensure(
-                opened.rows.iter().all(|r| r.payload.is_some()),
-                "a camera came back empty",
-            )?;
+            let intact = opened.rows.iter().all(|r| {
+                let n = ids.iter().position(|id| *id == r.record_id);
+                n.is_some_and(|n| r.payload == Some(payload(&format!("Cam {n}"))))
+            });
+            ensure(intact, "a camera came back with the wrong content")?;
             Ok((ring, opened.max_hlc))
         })(),
     );
@@ -134,7 +135,13 @@ fn live_sync_two_devices_one_account() {
                 "wrong edit",
             )?;
             let kept = a.put_at(&ring_a, &ids[0], &first_stamp, &payload("Stale"))?;
-            ensure(kept == 0, "an older stamp overwrote the newer edit")
+            ensure(kept == 0, "an older stamp overwrote the newer edit")?;
+            let now = b.pull(&ring_b, None)?;
+            let row = now.rows.iter().find(|r| r.record_id == ids[0]);
+            ensure(
+                row.is_some_and(|r| r.hlc == edit && r.payload == Some(payload("Renamed"))),
+                "the stale write changed the stored edit",
+            )
         })(),
     );
 
@@ -180,16 +187,24 @@ fn live_sync_two_devices_one_account() {
         'f',
         (|| {
             let old = a.sessions.access_token().map_err(|_| "no token")?;
+            let status = |req: ApiRequest| {
+                let res = http.send(&req.bearer(&old));
+                res.map(|r| r.status).map_err(|e| format!("send: {e:?}"))
+            };
+            let me = || ApiRequest::get("/auth/v1/user");
+            let rpc = || ApiRequest::rpc("read_escrow", "{}".into());
+            ensure(status(me())? == 200, "GoTrue refused a live token")?;
+            ensure(status(rpc())? == 200, "read_escrow refused a live token")?;
             a.sessions.sign_out();
-            let me = ApiRequest::get("/auth/v1/user").bearer(&old);
-            let me = http.send(&me).map_err(|e| format!("user: {e:?}"))?;
+            let after = status(me())?;
             ensure(
-                matches!(me.status, 401 | 403),
+                matches!(after, 401 | 403),
                 "GoTrue still accepts the old token",
             )?;
-            let rpc = ApiRequest::rpc("read_escrow", "{}".into()).bearer(&old);
-            let rpc = http.send(&rpc).map_err(|e| format!("rpc: {e:?}"))?;
-            ensure(!rpc.ok(), "a live-session RPC still accepts the old token")?;
+            ensure(
+                status(rpc())? == 401,
+                "read_escrow did not refuse the ended session",
+            )?;
             let again = auth::refresh(&*http, &old_refresh, now_ms() / 1000);
             ensure(
                 matches!(again, Err(AuthError::Refused)),
