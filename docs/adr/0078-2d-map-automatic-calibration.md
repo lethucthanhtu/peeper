@@ -205,7 +205,7 @@ Pass rule for a G or I gate:
 - Seeds: at least 20 held-out seeds. They are listed in S0 and disjoint from the tuning seeds.
 - Pooling: per-camera (or per-case) values are pooled over seeds. Minimum pooled sample: 100 cameras, or 200 decided cases for a rate. If the 20 seeds give fewer, add seeds, not tolerance.
 - Statistic: the one-sided 95% bootstrap bound must meet the gate (upper bound for an error, lower bound for a rate). Median and p90 are reported next to the mean.
-- Resampling unit: the bootstrap resamples whole (seed, camera) clusters, not single cameras, because cameras of one seed share a site (S0 implementation, 2026-12-14).
+- Resampling unit: the bootstrap resamples whole (seed, camera) clusters, not single cameras, because the replicates of one camera in one seed share the same truth and are not independent (S0 implementation, 2026-12-14).
 - A row passes only if its abstention cap also passes.
 - A gate the method cannot reach goes back to the owner. It is never lowered silently.
 

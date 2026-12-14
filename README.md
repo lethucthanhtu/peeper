@@ -36,7 +36,7 @@ crashing bridge never takes the app down.
 - **Snapshots and recording** to local folders you choose.
 - **Playback** of SD card recordings on a 24-hour timeline, with picture capture and clip
   export of up to 10 minutes.
-- **Notifications**: a notification centre with event pictures, filters, and optional
+- **Alerts**: an alert list (the bell) with event pictures, filters, and optional
   Windows notifications with Do Not Disturb hours.
 - **Quick controls and device sheet** on cameras that support them: privacy, tracking,
   alarm light, flip, siren, status LED, detection and night-vision settings, storage,
