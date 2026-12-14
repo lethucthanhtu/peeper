@@ -122,6 +122,16 @@ fn stored(mount: Mount, confidence: f32) -> MountEstimate {
     }
 }
 
+/// Keeps `estimate` for `camera` as made at the camera's home pose now.
+fn keep(site: &mut SiteFile, camera: &str, mut estimate: MountEstimate) {
+    let Some(pose) = site.cameras.iter().find(|(v, _)| v.camera == cam(camera)) else {
+        panic!("no camera {camera}");
+    };
+    estimate.basis = PoseBasis::of(pose.1);
+    let spatial = site.spatial.as_mut().expect("spatial");
+    spatial.mounts.insert(cam(camera), estimate);
+}
+
 fn owner(placement: Sketch) -> Option<SketchCue> {
     Some(SketchCue {
         placement,
@@ -243,6 +253,15 @@ fn disagreeing_signals_lower_the_confidence_below_either() {
 }
 
 #[test]
+fn sky_weakens_a_strong_inside_position_but_never_turns_it_outdoors() {
+    let inside = guess(&house(0.55), &at(5.0, 4.0, 1.0), Cues::default());
+    assert!(inside.confidence >= 0.5, "a strong inside call: {inside:?}");
+    let both = guess(&house(0.55), &at(5.0, 4.0, 1.0), sky(0.5));
+    assert_eq!(both.mount, Mount::Indoor, "a window can show sky: {both:?}");
+    assert!(both.confidence < inside.confidence, "{both:?}");
+}
+
+#[test]
 fn the_sketch_alone_guesses_when_nothing_is_stored() {
     assert_eq!(with_sketch(None, None), None);
     let out = with_sketch(None, owner(Sketch::Outside)).expect("a guess");
@@ -355,8 +374,7 @@ fn fill_keeps_unmeasured_cameras_and_existing_height() {
 #[test]
 fn fill_drops_a_guess_that_says_nothing() {
     let mut site = site(&[("a", 10.1, 4.0)]);
-    let spatial = site.spatial.as_mut().expect("spatial");
-    spatial.mounts.insert(cam("a"), stored(Mount::Outdoor, 0.9));
+    keep(&mut site, "a", stored(Mount::Outdoor, 0.9));
     fill(&mut site, &cues(&[("a", Cues::default())]));
     assert!(mounts(&site).is_empty());
 }

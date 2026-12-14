@@ -108,7 +108,8 @@ pub fn guess(spatial: &Spatial, xy: &Estimate<[f32; 2]>, cues: Cues) -> Guess {
 
 /// As [`guess`], with `xy` `None` when the camera has no place worth reading: only the cues lean.
 fn guess_at(spatial: &Spatial, xy: Option<&Estimate<[f32; 2]>>, cues: Cues) -> Guess {
-    Guess::of(xy.map_or(0.0, |xy| lean::position(spatial, xy)) + lean::sky(cues.sky))
+    let position = xy.map_or(0.0, |xy| lean::position(spatial, xy));
+    Guess::of(position + lean::sky_beside(position, cues.sky))
 }
 
 /// The stored build guess with the sketch added; `None` when neither says anything. A stored

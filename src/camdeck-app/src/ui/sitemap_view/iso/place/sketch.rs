@@ -198,4 +198,39 @@ mod tests {
         sketches.of(&state);
         assert_eq!(sketches.runs, 3);
     }
+
+    #[test]
+    fn a_changed_area_works_the_layout_out_again() {
+        let mut state = spatial_map();
+        let mut sketches = Sketches::default();
+        sketches.of(&state);
+        state.settings.areas.push(Area {
+            id: "yard".into(),
+            name: "Yard".into(),
+            cameras: Vec::new(),
+            map_rect: None,
+        });
+        sketches.of(&state);
+        assert_eq!(sketches.runs, 2, "an area added");
+    }
+
+    #[test]
+    fn a_changed_serial_works_the_layout_out_again() {
+        let mut state = spatial_map();
+        let mut sketches = Sketches::default();
+        sketches.of(&state);
+        let Some(id) = state.cameras.first().map(|c| c.id.clone()) else {
+            panic!("the fixture has cameras");
+        };
+        let serial = |s: &str| crate::names::VendorInfo {
+            serial: Some(s.into()),
+            ..Default::default()
+        };
+        state.names.insert(id.clone(), serial("TESTSERIAL1"));
+        sketches.of(&state);
+        assert_eq!(sketches.runs, 2, "a serial learned");
+        state.names.insert(id, serial("TESTSERIAL2"));
+        sketches.of(&state);
+        assert_eq!(sketches.runs, 3, "a serial changed");
+    }
 }

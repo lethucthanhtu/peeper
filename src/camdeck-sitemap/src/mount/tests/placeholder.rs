@@ -67,11 +67,43 @@ fn apply_does_not_read_the_place_of_an_unlinked_camera() {
     assert!(mounts(&site).contains_key(&cam("a")));
 }
 
+/// Moves camera `b` to `(x, y)`, as an owner edit or a new placeholder does without a build.
+fn move_b(site: &mut SiteFile, x: f32, y: f32, source: Source) {
+    for (view, pose) in &mut site.cameras {
+        if view.camera == cam("b") {
+            pose.xy = at(x, y, 1.0);
+            pose.xy.source = source;
+        }
+    }
+}
+
+#[test]
+fn an_estimate_left_behind_at_a_placeholder_is_dropped() {
+    let mut site = site(&[("a", 20.0, 4.0), ("b", 5.0, 4.0)]);
+    fill(&mut site, &cues(&[("b", Cues::default())]));
+    assert_eq!(mounts(&site)[&cam("b")].mount, Mount::Indoor);
+    move_b(&mut site, 30.0, 4.0, Source::Default);
+    apply_sketch(&mut site, &BTreeMap::new());
+    assert!(
+        !mounts(&site).contains_key(&cam("b")),
+        "made inside the house, the estimate says nothing at the placeholder"
+    );
+}
+
+#[test]
+fn a_camera_moved_off_its_placeholder_is_read_where_it_stands() {
+    let mut site = unlinked(20.0, 4.0);
+    fill(&mut site, &cues(&[("b", sky(0.5))]));
+    assert_eq!(mounts(&site)[&cam("b")].mount, Mount::Outdoor);
+    move_b(&mut site, 5.0, 4.0, Source::OwnerSet);
+    apply_sketch(&mut site, &BTreeMap::new());
+    assert_eq!(mounts(&site)[&cam("b")].mount, Mount::Indoor);
+}
+
 #[test]
 fn fill_keeps_a_stored_wall_unless_the_cues_are_nearly_sure() {
     let mut site = site(&[("a", 20.0, 4.0)]);
-    let spatial = site.spatial.as_mut().expect("spatial");
-    spatial.mounts.insert(cam("a"), stored(wall(), 0.7));
+    keep(&mut site, "a", stored(wall(), 0.7));
     fill(&mut site, &cues(&[("a", Cues::default())]));
     assert_eq!(
         mounts(&site)[&cam("a")].mount,
@@ -85,8 +117,7 @@ fn fill_keeps_a_stored_wall_unless_the_cues_are_nearly_sure() {
 #[test]
 fn fill_keeps_a_stored_wall_when_the_cues_say_nothing() {
     let mut site = site(&[("a", 10.1, 4.0)]);
-    let spatial = site.spatial.as_mut().expect("spatial");
-    spatial.mounts.insert(cam("a"), stored(wall(), 0.7));
+    keep(&mut site, "a", stored(wall(), 0.7));
     fill(&mut site, &cues(&[("a", Cues::default())]));
     assert_eq!(mounts(&site)[&cam("a")].mount, wall());
 }
@@ -94,8 +125,7 @@ fn fill_keeps_a_stored_wall_when_the_cues_say_nothing() {
 #[test]
 fn a_clear_position_settles_a_weak_stored_wall() {
     let mut site = site(&[("a", 20.0, 4.0)]);
-    let spatial = site.spatial.as_mut().expect("spatial");
-    spatial.mounts.insert(cam("a"), stored(wall(), 0.3));
+    keep(&mut site, "a", stored(wall(), 0.3));
     apply_sketch(&mut site, &BTreeMap::new());
     let a = &mounts(&site)[&cam("a")];
     assert_eq!(a.mount, Mount::Outdoor);
@@ -105,8 +135,7 @@ fn a_clear_position_settles_a_weak_stored_wall() {
 #[test]
 fn an_unclear_position_leaves_a_weak_stored_wall() {
     let mut site = site(&[("a", 10.1, 4.0)]);
-    let spatial = site.spatial.as_mut().expect("spatial");
-    spatial.mounts.insert(cam("a"), stored(wall(), 0.3));
+    keep(&mut site, "a", stored(wall(), 0.3));
     apply_sketch(&mut site, &BTreeMap::new());
     assert_eq!(mounts(&site)[&cam("a")].mount, wall());
 }
@@ -114,8 +143,7 @@ fn an_unclear_position_leaves_a_weak_stored_wall() {
 #[test]
 fn a_strong_stored_wall_is_not_overruled_by_the_position() {
     let mut site = site(&[("a", 20.0, 4.0)]);
-    let spatial = site.spatial.as_mut().expect("spatial");
-    spatial.mounts.insert(cam("a"), stored(wall(), 0.8));
+    keep(&mut site, "a", stored(wall(), 0.8));
     apply_sketch(&mut site, &BTreeMap::new());
     assert_eq!(mounts(&site)[&cam("a")].mount, wall());
 }

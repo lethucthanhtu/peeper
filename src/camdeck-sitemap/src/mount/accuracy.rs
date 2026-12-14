@@ -24,7 +24,10 @@ const BAND_MIN_CALLS: usize = 30;
 const CLEAN_SLACK: f32 = 0.10;
 /// The same on the hard set, where every camera breaks the model the weights assume: no weight
 /// can make the weakest calls (a single signal) keep a promise made for the clean world.
-const HARD_SLACK: f32 = 0.20;
+const HARD_SLACK: f32 = 0.16;
+/// Every kind of case with at least [`BAND_MIN_CALLS`] decided calls must be right this often,
+/// so a kind the model breaks cannot hide behind the slack of a band the other kinds fill.
+const KIND_FLOOR: f32 = 0.5;
 
 /// A small seeded xorshift generator, so the test needs no crate and never changes.
 struct Rng(u64);
@@ -278,6 +281,17 @@ impl Score {
             }
         }
     }
+
+    /// Every kind with enough decided calls is right at least [`KIND_FLOOR`] of the time.
+    fn assert_kinds(&self, name: &str) {
+        for (kind, (n, ok)) in &self.kinds {
+            let right = *ok as f32 / *n as f32;
+            assert!(
+                *n < BAND_MIN_CALLS || right >= KIND_FLOOR,
+                "{name} set, {kind}: right {right:.3} on {n} calls"
+            );
+        }
+    }
 }
 
 /// Where band `i` starts.
@@ -320,6 +334,7 @@ fn the_guess_is_right_when_it_does_not_ask() {
     let clean = score(0x9E37_79B9_7F4A_7C15, clean);
     clean.print("clean");
     clean.assert_calibrated("clean", CLEAN_SLACK);
+    clean.assert_kinds("clean");
     assert!(
         clean.share() >= 0.5,
         "decides too rarely: {}",
@@ -337,9 +352,32 @@ fn the_guess_keeps_its_promise_when_the_model_is_broken() {
     let hard = score(0xD1B5_4A32_D192_ED03, hard);
     hard.print("hard");
     hard.assert_calibrated("hard", HARD_SLACK);
+    hard.assert_kinds("hard");
     assert!(
         hard.accuracy() >= 0.78,
         "wrong too often: {}",
         hard.accuracy()
     );
+}
+
+#[test]
+#[should_panic(expected = "weak kind")]
+fn a_weak_kind_fails_even_when_every_band_keeps_its_promise() {
+    let calls = 100;
+    let score = Score {
+        decided: 2 * calls,
+        right: calls + calls * 2 / 5,
+        bands: [
+            (2 * calls, calls + calls * 2 / 5, 2.0 * calls as f32 * 0.85),
+            (0, 0, 0.0),
+            (0, 0, 0.0),
+            (0, 0, 0.0),
+        ],
+        kinds: BTreeMap::from([
+            ("strong kind", (calls, calls)),
+            ("weak kind", (calls, calls * 2 / 5)),
+        ]),
+    };
+    score.assert_calibrated("made up", HARD_SLACK);
+    score.assert_kinds("made up");
 }

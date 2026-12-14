@@ -92,7 +92,8 @@ pub fn fill(site: &mut SiteFile, cues: &BTreeMap<CameraKey, Cues>) {
 /// Add the sketch to the estimates, for showing: a camera with no estimate gets the one its
 /// position gives, then the sketch is added to every camera the owner has not answered for. A
 /// weak estimate on a wall holds no lean from the position, so the position and the sketch are
-/// read afresh and replace it when they settle the camera. It is meant for a copy of the map:
+/// read afresh and replace it when they settle the camera. An estimate made where the camera no
+/// longer stands counts as none. It is meant for a copy of the map:
 /// the sketch changes without a build, so it is never saved.
 pub fn apply_sketch(site: &mut SiteFile, sketch: &BTreeMap<CameraKey, SketchCue>) {
     let Some(mut spatial) = site.spatial.take() else {
@@ -103,13 +104,20 @@ pub fn apply_sketch(site: &mut SiteFile, sketch: &BTreeMap<CameraKey, SketchCue>
             continue;
         }
         let cue = sketch.get(camera).copied();
-        let stored = spatial.mounts.get(camera);
-        let by_position = guess_at(&spatial, place(site, camera, pose), Cues::default());
+        // An estimate made where the camera no longer stands (moved since the build, or now at a
+        // placeholder) is stale: the camera is read afresh as if it had none.
+        let stored = spatial
+            .mounts
+            .get(camera)
+            .filter(|m| !m.basis.drifted(Some(pose)));
+        // Read only where it is used: most cameras keep their stored estimate.
+        let by_position = |spatial| guess_at(spatial, place(site, camera, pose), Cues::default());
         let settled = if stored.is_none() {
-            put(&mut spatial, camera, pose, by_position);
+            let found = by_position(&spatial);
+            put(&mut spatial, camera, pose, found);
             with_sketch(spatial.mounts.get(camera), cue)
         } else if on_wall(stored) && stored.is_some_and(|m| m.confidence < ASK_BELOW) {
-            add_sketch(Some(by_position), cue).filter(|g| g.confidence >= ASK_BELOW)
+            add_sketch(Some(by_position(&spatial)), cue).filter(|g| g.confidence >= ASK_BELOW)
         } else {
             with_sketch(stored, cue)
         };

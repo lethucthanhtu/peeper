@@ -47,8 +47,7 @@ fn a_sketch_on_the_wall_says_nothing() {
 #[test]
 fn a_sketch_that_disagrees_lowers_the_confidence() {
     let mut site = site(&[("a", 10.1, 4.0)]);
-    let spatial = site.spatial.as_mut().expect("spatial");
-    spatial.mounts.insert(cam("a"), stored(Mount::Outdoor, 0.7));
+    keep(&mut site, "a", stored(Mount::Outdoor, 0.7));
     let out = applied(&site, &owner(Sketch::Inside));
     let a = &mounts(&out)[&cam("a")];
     assert_eq!(a.mount, Mount::Outdoor);

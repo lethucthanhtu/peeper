@@ -15,11 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: the 2D map header is a 44 px row with a 16 px title, 32 px buttons and a thin line below it, and an empty, scanning or failed map shows the title only. The side panel has its own background and edge, and its cards have no outline. An empty map shows a map icon above its text, centred a little above the middle. A running scan shows the count and the percent above a thin bar and a **Stop scan** button with a stop icon.
 - Map: on the built 2D map, **Change** in the camera card or the "Auto: outdoor" pill under the selected camera opens a small question at the camera ("Is the Kitchen cam indoors or outdoors?") with Indoors and Outdoors, **Skip, keep as is** and **Confirm**. Esc closes it and puts the focus back. After Confirm, a note ("Kitchen cam set to indoor. Source changed to Owner.") stays at least 10 seconds, waits while you point at it or focus it, and **Undo** or Ctrl+Z puts the old answer back. Screen readers also get the map as a list of its cameras, in the order Tab reaches them.
 - Sync: the Peeper account page says how many cameras on this PC wait for their password ("3 cameras on this PC wait for their password."), since Peeper does not sync camera passwords, and "2 records could not be opened on this PC." with a hint (sign in again, approve this PC from the first PC, or update Peeper) when some records do not open. Items too long to sync get their own notice. The sync setup guide gained "Cameras do not play on a second PC": passwords stay on each PC, camera addresses are LAN addresses, and how to check from the second PC.
+- Map: a camera whose place on the map clearly lies inside the house is no longer called outdoor just because its pictures show sky (a window can); the sky only makes it less sure. A camera you move on the map is read again where it now stands instead of keeping the inside or outside guess from its old place until the next build.
 
 ### Fixed
 - Windows: Peeper starts on a clean Windows 10 or 11 without the Visual C++ Redistributable; it no longer stops with "VCRUNTIME140.dll was not found". Peeper, its helpers and the bridges now carry their own C runtime.
-
-### Fixed
 - Sync: with more than 30 devices on an account, Peeper still tells you when a new device joins. Before, it forgot which devices you had seen. Signing out with "forget data" can no longer be undone by a device list saved just before it.
 
 ## [0.5.51] - 2026-12-14

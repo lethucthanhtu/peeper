@@ -60,6 +60,23 @@ pub(super) fn sky(share: Option<f32>) -> f32 {
     })
 }
 
+/// From this inside lean on, a position settles the camera alone (about [`super::ASK_BELOW`]).
+const STRONG_INSIDE: f32 = 1.2;
+/// Beside a strong inside position, sky leans at most this share of it the other way.
+const SKY_BESIDE_INSIDE: f32 = 0.75;
+
+/// The sky lean beside a position lean. Sky can be a window, so beside a strong inside position
+/// it may weaken that call but never turn it outdoors: it is capped at [`SKY_BESIDE_INSIDE`] of
+/// the position. Beside anything weaker it leans as [`sky`].
+pub(super) fn sky_beside(position: f32, share: Option<f32>) -> f32 {
+    let sky = sky(share);
+    if position <= -STRONG_INSIDE {
+        sky.min(-position * SKY_BESIDE_INSIDE)
+    } else {
+        sky
+    }
+}
+
 /// The lean of the sketch placement. On the frame says nothing (a camera on the house wall can
 /// face in or out), and so does a camera the app placed inside by itself.
 pub(super) fn sketch(cue: SketchCue) -> f32 {

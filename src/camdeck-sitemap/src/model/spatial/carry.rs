@@ -30,7 +30,7 @@ pub(in crate::model) fn carry_spatial(old: &SiteFile, fresh: &mut SiteFile) {
     let stale = |seen_by: &[CameraKey]| {
         seen_by.iter().any(|camera| {
             anchor_pose(&old.cameras, camera)
-                .is_none_or(|was| drifted(PoseBasis::of(was), anchor_pose(now, camera)))
+                .is_none_or(|was| PoseBasis::of(was).drifted(anchor_pose(now, camera)))
         })
     };
     let mut after = fresh.spatial.take().unwrap_or_default();
@@ -43,8 +43,7 @@ pub(in crate::model) fn carry_spatial(old: &SiteFile, fresh: &mut SiteFile) {
     rename_walls(&mut after.mounts, &renamed);
     carry_ground(&before.ground, &mut after.ground, stale);
     for (camera, estimate) in &before.mounts {
-        if !after.mounts.contains_key(camera) && !drifted(estimate.basis, anchor_pose(now, camera))
-        {
+        if !after.mounts.contains_key(camera) && !estimate.basis.drifted(anchor_pose(now, camera)) {
             after.mounts.insert(camera.clone(), estimate.clone());
         }
     }
@@ -66,17 +65,17 @@ impl PoseBasis {
             yaw_deg: pose.yaw_deg.value,
         }
     }
-}
 
-/// Whether a camera whose value came from `basis` is now gone (`None`) or moved too far.
-fn drifted(basis: PoseBasis, now: Option<&CameraPose>) -> bool {
-    let Some(now) = now else {
-        return true;
-    };
-    let [x, y] = now.xy.value;
-    let moved = (x - basis.xy[0]).hypot(y - basis.xy[1]);
-    let turned = (now.yaw_deg.value - basis.yaw_deg + 180.0).rem_euclid(360.0) - 180.0;
-    moved > MOVE_LIMIT_M || turned.abs() > TURN_LIMIT_DEG
+    /// Whether a camera whose value came from this basis is now gone (`None`) or moved too far.
+    pub(crate) fn drifted(self, now: Option<&CameraPose>) -> bool {
+        let Some(now) = now else {
+            return true;
+        };
+        let [x, y] = now.xy.value;
+        let moved = (x - self.xy[0]).hypot(y - self.xy[1]);
+        let turned = (now.yaw_deg.value - self.yaw_deg + 180.0).rem_euclid(360.0) - 180.0;
+        moved > MOVE_LIMIT_M || turned.abs() > TURN_LIMIT_DEG
+    }
 }
 
 /// Key the fresh detections (an old key where found again, else one from `next_id` up), keep the
