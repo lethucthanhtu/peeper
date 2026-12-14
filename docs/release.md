@@ -195,7 +195,7 @@ scripts\release-check.ps1 -Resume -ManualOk -SignedOffBy <name>  # after signing
 | b | `check.ps1` | Format, lint and tests pass, including the in-process sync tests. |
 | c | `installer.ps1` (sync settings required) | The MSI has sync built in, and the PE-import scan finds no DLL a clean Windows lacks. |
 | d | `installer-smoke.ps1` | Install, upgrade and uninstall work. |
-| e | `sandbox-smoke.ps1` | The MSI installs, starts and uninstalls on a clean Windows. `-SandboxMatrix` adds the upgrade, downgrade and install-scope matrix once it exists. |
+| e | `sandbox-smoke.ps1` | The MSI installs, starts and uninstalls on a clean Windows. `sandbox-matrix.ps1` then checks upgrade, downgrade, another drive and a standard user. |
 | f | `sync-live-test.ps1` | The sync client and the real server API agree. |
 | a | `release.ps1 -DryRun` | The MSI is signed, the version matches, the tree is clean and the tag is free. |
 | g | Sign-off | The [second-device checklist](sync-setup.md#two-pcs) was done by hand. |

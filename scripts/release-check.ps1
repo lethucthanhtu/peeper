@@ -3,7 +3,7 @@
 #   b  scripts\check.ps1                        format, lint, tests, in-process sync tests
 #   c  scripts\installer.ps1                    MSI with the sync settings (no -NoSync) + PE-import scan
 #   d  scripts\installer-smoke.ps1              install, upgrade, uninstall on this PC
-#   e  scripts\sandbox-smoke.ps1                clean install in Windows Sandbox (+ -SandboxMatrix)
+#   e  scripts\sandbox-smoke.ps1                clean install + install matrix in Windows Sandbox
 #   f  scripts\sync-live-test.ps1               live sync contract against a local Supabase
 #   a  scripts\release.ps1 -DryRun              every release check on the MSI built in c
 #   g  manual sign-off                          the second-device checklist, recorded with -ManualOk
@@ -16,7 +16,7 @@
 # Writes summary.md and state.json (stage table, version, commit, MSI SHA-256, durations; no URLs,
 # keys or e-mail addresses) to <CARGO_TARGET_DIR>\dist\release-check\<version>\.
 # Usage: scripts\release-check.ps1 [-SignedOffBy <name> -ManualOk] [-Skip <letters>] [-Resume]
-#                                  [-SandboxMatrix] [-DryRunPlan]
+#                                  [-DryRunPlan]
 # Exit codes: 0 releasable, 1 a stage failed or was skipped, 3 a Windows Sandbox is already open
 # (left alone), 5 stopped before stage a because <msi>.minisig is missing.
 param(
@@ -24,7 +24,6 @@ param(
     [string]$SignedOffBy,
     [switch]$ManualOk,
     [switch]$Resume,
-    [switch]$SandboxMatrix,
     [switch]$DryRunPlan
 )
 $ErrorActionPreference = 'Stop'
@@ -64,10 +63,8 @@ if ($DryRunPlan) {
         $note = if ($Skip -contains $s.Id) { '  [SKIP: -Skip, NOT RELEASABLE]' } else { '' }
         Write-Host ("  {0}  {1,-28} {2}{3}" -f $s.Id, $s.Name, $s.Proves, $note)
     }
-    if ($SandboxMatrix) {
-        $m = if (Test-Path -LiteralPath $matrixScript) { 'runs after the clean-install check' } else { 'script missing, no-op' }
-        Write-Host "  e+ sandbox matrix: $m"
-    }
+    $m = if (Test-Path -LiteralPath $matrixScript) { 'runs after the clean-install check' } else { 'script missing, stage fails' }
+    Write-Host "  e+ sandbox matrix: $m"
     Write-Host "  MSI:      $msi"
     Write-Host "  evidence: $outDir\summary.md"
     exit 0
@@ -94,8 +91,7 @@ function Invoke-Sandbox {
         3 { return @('STOP', 'a Windows Sandbox is already open; it was left alone. Close it and run again') }
         default { return @('FAIL', "sandbox-smoke.ps1 exit code $code") }
     }
-    if (-not $SandboxMatrix) { return @('PASS', 'clean install') }
-    if (-not (Test-Path -LiteralPath $matrixScript)) { return @('PASS', 'clean install; sandbox matrix not available (no-op)') }
+    if (-not (Test-Path -LiteralPath $matrixScript)) { return @('FAIL', 'scripts\sandbox-matrix.ps1 is missing') }
     $code = Invoke-Stage 'sandbox-matrix.ps1' @('-Msi', $msi, '-OutDir', (Join-Path $outDir 'sandbox-matrix'))
     if ($code -eq 3) { return @('STOP', 'a Windows Sandbox is already open; it was left alone. Close it and run again') }
     if ($code -ne 0) { return @('FAIL', "sandbox matrix exit code $code") }
