@@ -45,7 +45,7 @@ switch to English under [Settings](#settings).
 - [Settings](#settings)
   - [Search settings](#search-settings)
   - [Screen readers](#screen-readers)
-  - [Map](#map)
+  - [Map (developer builds only)](#map)
 - [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
 - [Troubleshooting](#troubleshooting)
@@ -503,9 +503,7 @@ The main window shows your cameras as tiles.
   (see [Providers in the rail](#providers-in-the-rail)).
 - **List or cards.** Two buttons in the list header, **List view** and **Card view**, switch
   how the list shows each camera. See [List and card view](#list-and-card-view).
-- **Camera areas and the map.** A **Map** button sits at the top of the camera list at
-  all times (even before you create any areas) and opens the [Map](#map). Once you create areas in **Settings > Areas** or
-  on the map, the camera list (in both **List view** and **Card view**) groups cameras by area:
+- **Camera areas.** Once you create areas in **Settings > Areas**, the camera list (in both **List view** and **Card view**) groups cameras by area:
   unassigned cameras appear first, then each area in your chosen order with its camera count after
   the name. Click an area header (or press `Enter` or `Space` on it) to fold or open it; renaming
   an area keeps its folded state, and searching opens every matching area. Right-click a camera row
@@ -1352,7 +1350,7 @@ word **Error**, so you do not have to rely on colour.
 | | **Reduce motion** | Follows the Windows setting **Show animations in Windows** (Accessibility > Visual effects). When Windows turns animations off, or `reduce_motion = true` is set under `[ui]` in `config.toml`, fades and the tile spinner stop and the waiting bar stands still. |
 | **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it syncs your cameras and some settings between your PCs, end to end encrypted. Camera passwords never sync. Turning the **Cloud sync** switch off keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
-| **Areas** | **Open map**, **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard) and open the [Map](#map). Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
+| **Areas** | **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard). Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. A folder on drive C: is allowed, with a warning. |
 | | **Recordings** | Same rules. Empty means `<data folder>\recordings`. |
 | | **Data folder** | Shows where Peeper keeps its data. Read-only, and the last item on the tab. |
@@ -1390,8 +1388,13 @@ read and focus the controls in a popup. See [ADR-0065](adr/0065-popup-window-acc
 
 ### Map
 
-**Map** is one screen for where your cameras are. Open it from **Map** at the top of the camera
-sidebar (always there, even before you create any areas), or from **Settings > Areas > Open map**.
+> **Developer builds only.** The Map is a preview feature. Release builds of Peeper do not show
+> it; it appears only in builds made with the `preview` build feature (see
+> [Preview features](release.md#preview-features-developer-builds)).
+
+**Map** is one screen for where your cameras are. In a developer build, open it from **Map** at
+the top of the camera sidebar (always there, even before you create any areas), or from
+**Settings > Areas > Open map**.
 
 The screen is one canvas. Before you build a map it shows the **Build map from cameras** panel.
 After you build a map it shows the real layout, with your areas drawn on it as named zones. There
