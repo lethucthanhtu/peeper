@@ -27,6 +27,9 @@ use crate::ui::theme;
 /// The rebuilt screen (map2d rebuild plan, lane A).
 mod map2d;
 
+/// The side cards of the rebuilt screen (map2d rebuild plan, lane C).
+mod cards;
+
 /// No live video in these tests.
 struct NoTiles;
 

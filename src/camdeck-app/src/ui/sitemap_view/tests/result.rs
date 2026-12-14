@@ -57,6 +57,10 @@ fn night_pictures_offer_to_try_again_in_daylight() {
     let mut rig = rig(mixed(), empty_site());
     rig.harness
         .get_by_role_and_label(Role::Button, "Try again in daylight")
+        .scroll_to_me();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Try again in daylight")
         .click();
     rig.harness.run();
     let sent = sent(&rig);
@@ -78,6 +82,10 @@ fn a_waiting_map_says_when_and_can_be_called_off() {
             .query_by_role_and_label(Role::Button, "Try again in daylight")
             .is_none()
     );
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Cancel")
+        .scroll_to_me();
+    rig.harness.run();
     rig.harness
         .get_by_role_and_label(Role::Button, "Cancel")
         .click();

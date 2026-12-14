@@ -48,14 +48,14 @@ fn a_map_with_every_camera_linked_has_no_tray() {
 #[test]
 fn the_tray_opens_a_camera_by_keyboard() {
     let mut rig = rig(state_with_unlinked_map(2), empty_site());
-    rig.harness.get_by_label("Edit Gate");
+    rig.harness.get_by_role_and_label(Role::Heading, "Gate");
     rig.harness
         .get_by_role_and_label(Role::Button, YARD)
         .focus();
     rig.harness.run();
     rig.harness.key_press(egui::Key::Enter);
     rig.harness.run();
-    rig.harness.get_by_label("Edit Yard");
+    rig.harness.get_by_role_and_label(Role::Heading, "Yard");
 }
 
 #[test]

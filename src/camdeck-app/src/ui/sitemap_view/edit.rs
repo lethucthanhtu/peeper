@@ -253,7 +253,7 @@ fn place_row(ui: &mut egui::Ui, cx: &Ctx, camera: &CameraKey, editable: bool, ms
 /// "Known distance to [camera] [metres]": the other camera moves to that distance. When the open
 /// camera is in the tray it has no real place, so it is the one that moves and only cameras on
 /// the map are offered: a distance is never measured from a made-up position.
-fn known_distance(
+pub(super) fn known_distance(
     ui: &mut egui::Ui,
     cx: &Ctx,
     mem: &mut ViewState,

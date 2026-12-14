@@ -190,7 +190,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         return prebuild(ui, state, mem);
     };
     if failed {
-        panels::failed(ui, false, &mut msgs);
+        crate::ui::map::view::cards::failed::over_map(ui, state, &mut msgs);
     }
     if !stories.stories.is_empty() {
         ui.ctx().request_repaint_after(STORY_REPAINT);

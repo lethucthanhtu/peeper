@@ -2,13 +2,13 @@
 //! says what is going on, and a column of cards on the right. Built maps are drawn by the site
 //! map view instead.
 
-pub(super) mod camera;
+pub(crate) mod camera;
 pub(super) mod empty;
-pub(super) mod failed;
-pub(super) mod low;
+pub(crate) mod failed;
+pub(crate) mod low;
 pub(super) mod scanning;
-pub(super) mod summary;
-pub(super) mod tray;
+pub(crate) mod summary;
+pub(crate) mod tray;
 
 use eframe::egui::{self, Margin, RichText, accesskit::Role};
 
@@ -57,7 +57,7 @@ pub(crate) fn layout(
 }
 
 /// One card of the column: radius 16, 12 px above and below, 14 px at the sides.
-pub(super) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     let pal = theme::palette();
     egui::Frame::new()
         .fill(pal.bg_card)

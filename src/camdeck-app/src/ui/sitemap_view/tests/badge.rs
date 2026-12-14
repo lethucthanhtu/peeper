@@ -47,7 +47,9 @@ fn a_place_the_app_found_is_fair_never_good() {
     rig.harness
         .get_by_label_contains("Placed by the app from what the cameras saw");
     assert!(
-        rig.harness.query_by_label_contains("Good").is_none(),
+        rig.harness
+            .query_by_label_contains("Position: Good")
+            .is_none(),
         "no Good without evidence"
     );
 }

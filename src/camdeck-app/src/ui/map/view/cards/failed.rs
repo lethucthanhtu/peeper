@@ -35,6 +35,13 @@ pub(in crate::ui::map::view) fn show(ui: &mut egui::Ui, state: &AppState, msgs: 
     }
 }
 
+/// The banner alone, above a map that is still shown after a failed scan: Retry starts a new one.
+pub(crate) fn over_map(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+    if banner(ui, !state.sitemap.read_only) {
+        msgs.push(Msg::Sitemap(SitemapMsg::StartBuild));
+    }
+}
+
 /// The red banner: the kind sentence, announced at once, and Retry. Returns whether Retry was
 /// pressed.
 fn banner(ui: &mut egui::Ui, writable: bool) -> bool {

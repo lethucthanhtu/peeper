@@ -23,6 +23,10 @@ fn the_camera_picker_says_choose_a_camera_until_one_is_chosen() {
     assert_eq!(picked(&rig).as_deref(), Some("Choose a camera"));
     rig.harness
         .get_by_role_and_label(Role::ComboBox, PICKER)
+        .scroll_to_me();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::ComboBox, PICKER)
         .click();
     rig.harness.run();
     rig.harness
@@ -49,6 +53,10 @@ fn a_stored_distance_says_saved_with_the_metres() {
 
 /// Opens the picker and chooses `camera`.
 fn pick(rig: &mut Rig, camera: &str) {
+    rig.harness
+        .get_by_role_and_label(Role::ComboBox, PICKER)
+        .scroll_to_me();
+    rig.harness.run();
     rig.harness
         .get_by_role_and_label(Role::ComboBox, PICKER)
         .click();
@@ -98,14 +106,20 @@ fn a_distance_the_map_did_not_take_shows_no_saved_line() {
 #[test]
 fn a_camera_in_the_tray_is_measured_from_a_camera_on_the_map() {
     let mut rig = applying_rig(state_with_unlinked_map(3), empty_site());
+    let entry = "Yard: Nothing links it to the other cameras yet";
     rig.harness
-        .get_by_role_and_label(
-            Role::Button,
-            "Yard: Nothing links it to the other cameras yet",
-        )
+        .get_by_role_and_label(Role::Button, entry)
+        .scroll_to_me();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, entry)
         .click();
     rig.harness.run();
-    rig.harness.get_by_label("Edit Yard");
+    rig.harness.get_by_role_and_label(Role::Heading, "Yard");
+    rig.harness
+        .get_by_role_and_label(Role::ComboBox, PICKER)
+        .scroll_to_me();
+    rig.harness.run();
     rig.harness
         .get_by_role_and_label(Role::ComboBox, PICKER)
         .click();
