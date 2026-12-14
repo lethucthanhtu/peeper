@@ -139,6 +139,21 @@ Every PowerShell session that runs Cargo must dot-source `scripts\env.ps1` first
 | Web FE Playwright E2E | `$env:PLAYWRIGHT_BROWSERS_PATH='E:\Applications\CargoTarget\camdeck\pw-browsers'; pnpm -C web e2e` |
 | 2D map screenshots for the UI output check ([map2d-output-check](design/map2d-output-check.md)) | `$env:MAP_SHOTS_DIR='<folder>'; cargo test -p camdeck-app --features map-shots --lib render_map_shots -- --ignored` |
 | Licence, ban, advisory & dependency-shape checks | `.\scripts\deny.ps1; cargo audit; .\scripts\check-deps.ps1` |
+| Live sync test against a local Supabase stack | `.\scripts\sync-live-test.ps1` |
+
+### Live sync test
+
+`scripts\sync-live-test.ps1` checks the sync client against a real Supabase stack (GoTrue,
+PostgREST and the repo's migrations) that runs on this PC only. It needs Podman with a running
+machine (it exits with code 4 and starts nothing if the machine is stopped) and `npx`. It copies
+`supabase\` to a scratch folder under `$env:CARGO_TARGET_DIR\sync-live`, starts a reduced local
+stack, and runs the ignored tests in `camdeck-app` `cloud::live_tests`. The test signs up fresh
+throwaway users on every run: two devices of one account push, pull, edit and delete sealed camera
+records, unlock the account key from the Easy escrow, and check that another user reads nothing and
+that a signed-out token is refused. The stack URL and key reach only the test process, as
+`PEEPER_TEST_SYNC_URL` and `PEEPER_TEST_SYNC_KEY`; the test refuses any host that is not loopback.
+The script always stops the stack and writes a PASS/FAIL table to
+`$env:CARGO_TARGET_DIR\sync-live\last-run.md`. It never touches a hosted project.
 
 ## What `scripts/check.ps1` runs
 

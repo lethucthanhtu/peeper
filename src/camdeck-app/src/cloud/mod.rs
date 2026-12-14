@@ -19,6 +19,8 @@ mod winhttp;
 pub mod wire;
 
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 pub(crate) mod mock;
 #[cfg(test)]
 mod mock_records;
