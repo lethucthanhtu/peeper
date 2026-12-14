@@ -19,6 +19,8 @@ use super::{Env, WindowHs, apply_msgs, setup_english_dark, state_for_areas, whol
 
 #[path = "map_kept.rs"]
 mod kept;
+#[path = "map_preview_off.rs"]
+mod preview_off;
 
 #[test]
 fn the_map_is_one_entry_and_opens_on_the_sketch_with_no_build_button() {
@@ -117,6 +119,13 @@ fn sitemap(state: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
         .collect()
 }
 
+/// `s` as a developer-preview build sees it: these tests drive the 2D map, which only such
+/// builds show.
+pub(super) fn preview(mut s: AppState) -> AppState {
+    s.preview = true;
+    s
+}
+
 /// Three cameras (Gate, Yard, Shed) on a built map: Gate and Yard close together, Shed far off.
 pub(super) fn built(data_dir: &DataDir) -> AppState {
     let mut cfg = Config::default();
@@ -129,7 +138,7 @@ pub(super) fn built(data_dir: &DataDir) -> AppState {
             format!("192.0.2.{}", 10 + i),
         ));
     }
-    let mut state = AppState::new(data_dir, &cfg, Layout::default());
+    let mut state = preview(AppState::new(data_dir, &cfg, Layout::default()));
     let key = |i: usize| CameraKey(dev(i).as_str().to_owned());
     sitemap(&mut state, SitemapMsg::StartBuild);
     for i in 0..NAMES.len() {

@@ -19,6 +19,8 @@ use super::{GRIDS, TileSource, page_of, page_steps};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Dialog, Msg};
 
+mod map_row;
+
 /// Height of the content header (title, summary, layout switch).
 pub const HEADER_H: f32 = 40.0;
 /// Height of one camera row in the list: name on top, status word below.
@@ -589,11 +591,9 @@ pub fn list(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::XS;
-            let map_btn = area_map_row(ui, state.map_open);
-            if std::mem::take(&mut ls.focus_area_map) {
-                map_btn.request_focus();
-            }
-            if map_btn.clicked() {
+            // The Map row is a developer-preview entry (see `state::preview`).
+            let focus_map = std::mem::take(&mut ls.focus_area_map);
+            if state.preview && map_row::show(ui, state.map_open, focus_map) {
                 msgs.push(Msg::ToggleMap);
             }
             let ids: Vec<DeviceId> = cams.iter().map(|c| c.id.clone()).collect();
@@ -715,46 +715,6 @@ pub fn list(
         msgs.push(Msg::OpenAddCamera);
     }
     msgs
-}
-
-/// Compact button at the top of the sidebar list that opens/toggles the Map screen
-/// (ADR-0070). Always visible so users can reach the map even before creating areas.
-fn area_map_row(ui: &mut egui::Ui, active: bool) -> egui::Response {
-    let label = i18n::t(Key::MapTitle);
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), GROUP_H), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
-    if ui.is_rect_visible(rect) {
-        let pal = theme::palette();
-        let p = ui.painter();
-        let r = egui::CornerRadius::same(radius::MD);
-        if active {
-            p.rect_filled(rect, r, pal.accent_soft);
-        } else if resp.hovered() {
-            p.rect_filled(rect, r, pal.bg_hover);
-        }
-        let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + space::MD + 6.0, rect.center().y),
-            egui::vec2(14.0, 14.0),
-        );
-        let fg = if active {
-            pal.accent
-        } else if resp.hovered() {
-            pal.text
-        } else {
-            pal.text_muted
-        };
-        icons::paint(p, icon_rect, Icon::Areas, fg);
-        p.text(
-            egui::pos2(icon_rect.right() + space::SM, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            theme::font_semibold(text::BODY_SM),
-            if active { pal.accent } else { pal.text },
-        );
-        theme::paint_focus_ring(ui, &resp, radius::MD);
-    }
-    resp
 }
 
 /// One of the two list/card switches in the list header: an icon button with a 32 px hit area
@@ -1310,7 +1270,10 @@ pub(crate) mod tests {
             pages,
             ..GridLayout::default()
         };
-        AppState::new(&dir, &cfg, layout)
+        // The list shows its Map row, as in a developer-preview build.
+        let mut state = AppState::new(&dir, &cfg, layout);
+        state.preview = true;
+        state
     }
 
     #[test]

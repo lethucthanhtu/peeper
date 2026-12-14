@@ -33,6 +33,7 @@ pub mod pan_measure;
 mod playback;
 mod prefs;
 mod presets;
+pub mod preview;
 mod ptz;
 mod recording;
 mod rename;
@@ -107,6 +108,8 @@ pub struct AppState {
     pub playback: Option<PlaybackState>,
     /// Whether the 2D area sketch map is open in the central pane (ADR-0060 addendum).
     pub map_open: bool,
+    /// Whether developer-preview features (the 2D map) are on: [`preview::PREVIEW`] at start.
+    pub preview: bool,
     /// When each running recording started.
     pub recordings: HashMap<DeviceId, Instant>,
     pub audio: AudioState,
@@ -258,6 +261,7 @@ impl AppState {
             preset_undo: crate::preset_undo::PresetUndo::default(),
             playback: None,
             map_open: false,
+            preview: preview::PREVIEW,
             recordings: HashMap::new(),
             audio: AudioState::default(),
             talk: crate::talk::TalkState::default(),

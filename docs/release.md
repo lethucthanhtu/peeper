@@ -95,6 +95,25 @@ MSI is already installed for the current user. Run it before you hand out an MSI
 every pull request and push to main (`ci.yml`, job `installer`); a failed run uploads the
 msiexec logs of the install, upgrade and uninstall steps.
 
+## Preview features (developer builds)
+
+Some features are still in testing and ship only in developer builds. The `camdeck-app` cargo
+feature `preview` turns them on; it is off by default, and the installer and the release
+workflow never set it. Without it the app hides these features and never runs them:
+
+- the 2D map screen: the **Map** entry in the camera list, **Open map** in Settings > Areas, and
+  the map's scan and build pipeline;
+- the audio-intelligence features (talk detection, captions, ducking, audio enhance), once they
+  land in the app. Two-way talk is a shipped feature and is always on.
+
+Build a developer build with:
+
+```powershell
+cargo build -p camdeck-app --release --features preview
+```
+
+Never ship such a build as a release.
+
 ## Publish a release
 
 Peeper's **Check for updates** reads the latest release of `lethucthanhtu/peeper` on GitHub

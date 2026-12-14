@@ -55,6 +55,9 @@ impl AppState {
 
 /// Opens and closes the map, and opens a camera from it.
 pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
+    if !state.preview && super::preview::needs_preview(&msg) {
+        return Vec::new();
+    }
     match msg {
         Msg::OpenMap => {
             state.map_open = true;

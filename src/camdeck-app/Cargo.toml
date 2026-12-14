@@ -37,6 +37,8 @@ required-features = ["dev-eval"]
 # Builds the map_eval binary: camdeck-geo synthetic yards, walkers and truth, and the
 # camdeck-pano image fixture of its I gates.
 dev-eval = ["camdeck-geo/synth", "camdeck-pano/fixture"]
+# Dev builds only: 2D map screen and audio-intelligence entry points. Off by default.
+preview = []
 # Renders the Map screen states to PNG files in a test (docs/design/map2d-output-check.md).
 # Dev only, off by default: the app and its installer never pull the renderer. An --all-features
 # build compiles it into the tests, where the render test is ignored.

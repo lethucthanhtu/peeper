@@ -5990,7 +5990,7 @@ fn state_for_areas(data_dir: &DataDir) -> AppState {
             "192.0.2.10",
         ));
     }
-    let mut state = AppState::new(data_dir, &cfg, Layout::default());
+    let mut state = map::preview(AppState::new(data_dir, &cfg, Layout::default()));
     // Link Garden 1 LAN + cloud twin via serial so they count as one canonical camera.
     let mut book = camdeck_app::names::NameBook::default();
     book.insert(

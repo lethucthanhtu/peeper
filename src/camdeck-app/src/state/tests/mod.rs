@@ -45,6 +45,7 @@ mod map;
 mod playback;
 mod prefs;
 mod presets;
+mod preview;
 mod reload;
 mod schedule;
 mod sync;

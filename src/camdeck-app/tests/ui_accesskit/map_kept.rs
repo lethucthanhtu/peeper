@@ -14,7 +14,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use super::super::{
     Env, WindowHs, areas_dialog, setup_english_dark, state_for_areas, still, whole_window,
 };
-use super::{built, pick_zone, step};
+use super::{built, pick_zone, preview, step};
 
 /// Types `name` into the focused text field and presses Enter.
 fn submit_name(harness: &mut Harness<'_, WindowHs>, field: &str, name: &str) {
@@ -136,7 +136,11 @@ fn the_map_with_zero_cameras_renders_in_light_mode() {
     theme::set_mode(ThemeMode::Light);
     theme::set_accent(AccentPref::Rose);
     let env = Env::new();
-    let state = AppState::new(&env.data_dir, &Config::default(), Layout::default());
+    let state = preview(AppState::new(
+        &env.data_dir,
+        &Config::default(),
+        Layout::default(),
+    ));
     assert!(state.cameras.is_empty() && state.areas().is_empty());
     let mut harness = whole_window(&env, state);
     harness.run();

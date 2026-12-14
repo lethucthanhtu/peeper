@@ -25,6 +25,8 @@ use crate::state::{AppState, AreaSummary, Msg};
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, ButtonKind, size, space, text};
 
+mod map_entry;
+
 /// Transient UI state for Settings > Areas. Lives on `SettingsState` and clears when leaving the
 /// tab or reopening Settings.
 #[derive(Debug, Default)]
@@ -251,33 +253,10 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut AreaPanel) -> Vec<M
     );
     ui.add_space(space::MD);
 
-    // 0. 2D sketch map entry card (ADR-0060 addendum)
-    theme::settings_group(ui, |ui| {
-        row_with_actions(
-            ui,
-            136.0,
-            |ui| {
-                ui.label(
-                    RichText::new(i18n::t(Key::MapTitle))
-                        .font(theme::font_semibold(text::BODY))
-                        .color(pal.text),
-                );
-                ui.label(
-                    RichText::new(i18n::t(Key::AreasOpenMapHint))
-                        .font(theme::font(text::BODY_SM))
-                        .color(pal.text_muted),
-                );
-            },
-            |ui| {
-                if theme::add_button(ui, ButtonKind::Secondary, i18n::t(Key::AreasOpenMap), true)
-                    .clicked()
-                {
-                    msgs.push(Msg::OpenMap);
-                }
-            },
-        );
-    });
-    ui.add_space(space::MD);
+    // 0. 2D sketch map entry card, developer-preview builds only (ADR-0060 addendum)
+    if state.preview {
+        map_entry::card(ui, &mut msgs);
+    }
 
     // 1. Create area card
     create_area_card(ui, state, panel, &mut msgs);

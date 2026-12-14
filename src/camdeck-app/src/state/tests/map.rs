@@ -52,7 +52,10 @@ fn sketch_state() -> (AppState, [DeviceId; 3]) {
             .collect(),
         ..Config::default()
     };
-    (AppState::new(&dir, &cfg, Layout::default()), ids)
+    // The map opens only in developer-preview builds.
+    let mut state = AppState::new(&dir, &cfg, Layout::default());
+    state.preview = true;
+    (state, ids)
 }
 
 #[test]
@@ -163,6 +166,7 @@ fn opening_the_map_closes_playback_like_the_close_button() {
     for toggle in [false, true] {
         let id = DeviceId::lan("a");
         let mut st = state_with(&id);
+        st.preview = true;
         let seq = export_clip(&mut st, &id);
         let msg = if toggle { Msg::ToggleMap } else { Msg::OpenMap };
         let fx = update(&mut st, msg);
@@ -197,6 +201,7 @@ fn opening_the_map_forgets_a_day_events_fetch_parked_by_eco() {
         assert!(control.day_events.take_deferred(), "the fetch is parked");
 
         let mut st = state_with(&id);
+        st.preview = true;
         park(&mut st);
         update(&mut st, if toggle { Msg::ToggleMap } else { Msg::OpenMap });
         assert!(st.playback.is_none());
