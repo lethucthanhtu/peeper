@@ -123,8 +123,10 @@ fn a_second_pc_on_easy_pulls_every_camera_without_its_password() {
 fn easy_unlocks_a_second_pc_from_the_escrow_with_nothing_typed() {
     let mock = Arc::new(MockSupabase::new());
     let (a, _) = first_pc(&mock, EscrowMode::Easy);
-    let b = pc(&mock);
+    let mut b = pc(&mock);
     assert_eq!(b.keys.prepare(&account()), Ok(KeyOutcome::Ready));
+    b.round().expect("b opens with the escrow key");
+    assert_eq!(ids(&b.cfg), ["lan:aa", "lan:bb"]);
     let view = a.keys.view(&account()).expect("view");
     assert!(view.pending.is_empty(), "no approval was asked for");
     assert_eq!(view.devices.len(), 2);
@@ -181,7 +183,8 @@ fn strict_unlocks_a_second_pc_with_the_recovery_code() {
     assert_eq!(ids(&b.cfg), ["lan:aa", "lan:bb"]);
 }
 
-/// The app's sign-out ([`crate::composition`]): stop the round, end the session, drop the keys.
+/// The app's sign-out, in the order of `composition::records::signed_out` then
+/// `composition::sync_keys::sign_out`: stop the round, end the session, drop the keys.
 fn sign_out(b: &Pc, forget_data: bool) {
     b.records.cancel();
     if forget_data {
@@ -197,7 +200,7 @@ fn sign_out(b: &Pc, forget_data: bool) {
 
 fn signing_in_again_keeps_one_copy_of_each_camera(forget_data: bool) {
     let mock = Arc::new(MockSupabase::new());
-    let (_a, _) = first_pc(&mock, EscrowMode::Easy);
+    let (mut a, _) = first_pc(&mock, EscrowMode::Easy);
     let mut b = pc(&mock);
     assert_eq!(b.keys.prepare(&account()), Ok(KeyOutcome::Ready));
     b.round().expect("b");
@@ -205,7 +208,7 @@ fn signing_in_again_keeps_one_copy_of_each_camera(forget_data: bool) {
     sign_out(&b, forget_data);
     assert_eq!(mock.logouts(), 1);
     assert!(b.sessions.account().is_none());
-    assert!(b.round().is_err(), "no round runs signed out");
+    assert_eq!(b.round().err(), Some(SyncError::Key), "no keys, no round");
     assert_eq!(live_rows(&mock), 3);
 
     sign_in(&mock, &b.sessions);
@@ -213,6 +216,8 @@ fn signing_in_again_keeps_one_copy_of_each_camera(forget_data: bool) {
     b.round().expect("b again");
     assert_eq!(ids(&b.cfg), ["lan:aa", "lan:bb"]);
     assert_eq!(live_rows(&mock), 3, "no camera was pushed twice");
+    a.round().expect("a again");
+    assert_eq!(ids(&a.cfg), ["lan:aa", "lan:bb"], "A got nothing new");
 }
 
 #[test]

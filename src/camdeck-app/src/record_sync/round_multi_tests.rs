@@ -70,6 +70,7 @@ fn a_record_sealed_with_a_key_this_pc_lacks_does_not_stop_the_round() {
     let again = b.sync(&keyring, NOW + 2_000).expect("next round");
     assert_eq!(again.unreadable, 1, "still counted, still not applied");
     assert_eq!(ids(&b.cfg), ["lan:aa", "lan:bb"]);
+    assert_eq!(live_rows(&mock), 4, "B left the row it cannot open alone");
 }
 
 #[test]

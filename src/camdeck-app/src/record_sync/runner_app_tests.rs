@@ -14,6 +14,7 @@ fn has_run(fx: &[Effect]) -> bool {
 }
 
 /// Runs the round that `fx` asked for: phase one, the pulled changes into the app, phase two.
+/// The app's session check before phase one is left out: the session here is known to be live.
 fn run(st: &mut AppState, records: &Records, fx: &[Effect]) -> SyncReport {
     assert!(has_run(fx), "a round was asked for");
     let (changes, base) = records.pull(&st.to_config()).expect("pull");
@@ -55,7 +56,7 @@ fn the_password_notice_counts_the_cameras_a_round_pulled() {
     assert_eq!(st.cameras.len(), 3);
     assert_eq!(need_password(&st), 2, "the two pulled cameras, not B's own");
 
-    // The count is live: a round that pulls nothing leaves it where it was.
+    // Read from the cameras, not from the round: a round that pulls nothing leaves it as it was.
     let fx = update(&mut st, Msg::SyncNow);
     let report = run(&mut st, &b.records, &fx);
     assert_eq!(report.pulled, 0);
