@@ -1,17 +1,14 @@
 //! The screens around the map: the empty state, the build in progress, the failure banner and
-//! the side panel (confidence, the camera editor, blind spots, live stories).
+//! the shared heading, note and button helpers of the side cards.
 
 use eframe::egui::{self, RichText};
 
 use camdeck_sitemap::build::BuildState;
 
-use super::markers::{Ctx, set_a11y};
-use super::{ViewState, edit, measure, sweep, words};
+use super::markers::set_a11y;
 use crate::i18n::{self, Key};
 use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
-use crate::story::site::Site;
-use crate::ui::story_card;
 use crate::ui::story_card::text::fill;
 use crate::ui::theme::{self, ButtonKind, radius, space};
 
@@ -120,55 +117,4 @@ pub fn failed(ui: &mut egui::Ui, offer_build: bool, msgs: &mut Vec<Msg>) {
                 send(msgs, SitemapMsg::StartBuild);
             }
         });
-}
-
-/// The side panel beside the map.
-pub fn side(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site, msgs: &mut Vec<Msg>) {
-    ui.set_width(ui.available_width());
-    confidence(ui, cx, mem, msgs);
-    super::result::show(ui, cx.state, msgs);
-    edit::camera(ui, cx, mem, msgs);
-    let open = mem.selected.as_ref().map(|v| &v.camera);
-    crate::ui::map::side::show(ui, cx.state, cx.unplaced, open, msgs);
-    super::build3d::section(ui, cx, msgs);
-    edit::blind_spots(ui, cx, mem, msgs);
-    live_stories(ui, stories);
-}
-
-/// How sure the map is overall, in words, and the way to build it again.
-fn confidence(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
-    ui.label(
-        RichText::new(words::confidence_line(&cx.site.scale))
-            .font(theme::font_semibold(theme::text::BODY)),
-    );
-    note(ui, &words::scale_line(&cx.site.scale));
-    sweep::reach_lines(ui, cx);
-    measure::lines(ui, cx, mem, msgs);
-    let read_only = cx.state.sitemap.read_only;
-    if read_only {
-        note(ui, i18n::t(Key::SmReadOnly));
-    }
-    ui.add_space(space::SM);
-    if button_if(
-        ui,
-        ButtonKind::Secondary,
-        i18n::t(Key::SmRebuild),
-        !read_only,
-    )
-    .clicked()
-    {
-        send(msgs, SitemapMsg::StartBuild);
-    }
-}
-
-/// The stories that are live now, as the same cards the story window shows.
-fn live_stories(ui: &mut egui::Ui, stories: &Site) {
-    if stories.stories.is_empty() {
-        return;
-    }
-    heading(ui, i18n::t(Key::SmStoriesTitle));
-    for story in &stories.stories {
-        story_card::card(ui, stories, story);
-        ui.add_space(space::XS);
-    }
 }

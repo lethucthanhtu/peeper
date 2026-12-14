@@ -1,19 +1,15 @@
-//! The owner's edit tools in the side panel: the open camera's height and heading, the distance
-//! to another camera, and the names of blind spots. Every change is a message; nothing here moves
+//! The owner's edit tools in the side panel: the distance to another camera and the names of
+//! blind spots. Every change is a message; nothing here moves
 //! a real camera.
 
 use eframe::egui::{self, RichText};
 
-use camdeck_sitemap::build::wrap_deg;
-use camdeck_sitemap::model::{Mount, OwnerEdit, Placement};
-use camdeck_sitemap::{CameraKey, ViewKey};
+use camdeck_sitemap::CameraKey;
 
-use super::badge::{self, Badge};
-use super::facing;
+use super::badge;
 use super::markers::{Ctx, set_a11y};
-use super::panels::{heading, note};
-use super::{ViewState, place_label, words};
-use crate::i18n::map::badge::{self as say, Word};
+use super::panels::heading;
+use super::{ViewState, words};
 use crate::i18n::{self, Key};
 use crate::sitemap::{
     DistanceRefused, MAX_POSITION_M, SitemapMsg, distance_between, distance_edit,
@@ -23,8 +19,6 @@ use crate::ui::copy_button::CopyFeedback;
 use crate::ui::story_card::text::fill;
 use crate::ui::theme::{self, space};
 
-/// Typed values that differ by less than this from the shown one are not a change.
-const SAME: f32 = 1e-3;
 /// A stored distance this close to the typed one (metres) is the typed one.
 const STORED_M: f32 = 0.01;
 /// Width of a one-number field, pixels.
@@ -47,207 +41,8 @@ pub fn parse_positive(text: &str) -> Option<f32> {
     (v.is_finite() && v > 0.0).then_some(v)
 }
 
-/// A heading typed in degrees, folded into 0..360, or `None`.
-pub(super) fn parse_degrees(text: &str) -> Option<f32> {
-    let v = text.trim().replace(',', ".").parse::<f32>().ok()?;
-    v.is_finite().then(|| wrap_deg(v))
-}
-
 fn send(msgs: &mut Vec<Msg>, m: SitemapMsg) {
     msgs.push(Msg::Sitemap(m));
-}
-
-/// The camera view whose editor is open: the selected one, else the first on the map.
-fn open_view(cx: &Ctx, mem: &ViewState) -> Option<ViewKey> {
-    mem.selected
-        .clone()
-        .filter(|v| cx.site.cameras.contains_key(v))
-        .or_else(|| cx.site.cameras.keys().next().cloned())
-}
-
-/// A one-line field of one number, named by the label `name`. The buffer shows `shown` while the
-/// field is not in use. Comes back with the text typed when the field loses focus without Escape,
-/// and whether it has focus now.
-pub(super) fn text_field(
-    ui: &mut egui::Ui,
-    name: egui::Id,
-    buf: &mut String,
-    shown: &str,
-    editable: bool,
-) -> (Option<String>, bool) {
-    let resp = ui
-        .add_enabled(
-            editable,
-            egui::TextEdit::singleline(buf).desired_width(NUMBER_W),
-        )
-        .labelled_by(name);
-    let typed =
-        (resp.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape))).then(|| buf.clone());
-    let focused = resp.has_focus();
-    if !focused && buf != shown {
-        shown.clone_into(buf);
-    }
-    (typed, focused)
-}
-
-/// A labelled field of one positive number that shows `current` until it is used.
-fn number_field(
-    ui: &mut egui::Ui,
-    label: &str,
-    buf: &mut String,
-    current: f32,
-    editable: bool,
-) -> Option<String> {
-    let name = ui.label(label);
-    let (typed, _) = text_field(ui, name.id, buf, &words::num(current), editable);
-    typed.filter(|t| parse_positive(t).is_some())
-}
-
-/// The open camera: how sure its height and heading are, and fields to set them.
-pub fn camera(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
-    let Some(view) = open_view(cx, mem) else {
-        return;
-    };
-    let Some(pose) = cx.site.cameras.get(&view) else {
-        return;
-    };
-    let editable = !cx.state.sitemap.read_only;
-    heading(
-        ui,
-        &fill(Key::SmEdit, &[("camera", &cx.name(&view.camera))]),
-    );
-    if let Ok(position) = badge::position(cx.site, &view.camera, pose) {
-        position_row(ui, cx, mem, &view, &position, editable, msgs);
-        place_row(ui, cx, &view.camera, editable, msgs);
-    }
-    ui.label(words::height_line(&pose.height_m));
-    if let Some(text) = number_field(
-        ui,
-        i18n::t(Key::SmHeightField),
-        &mut mem.height,
-        pose.height_m.value,
-        editable,
-    ) && let Some(v) = parse_positive(&text)
-        && (v - pose.height_m.value).abs() > SAME
-    {
-        send(
-            msgs,
-            SitemapMsg::Edit(view.clone(), OwnerEdit::CameraHeight(v)),
-        );
-    }
-    ui.add_space(space::XS);
-    ui.label(words::heading_line(&pose.yaw_deg));
-    if let Some(change) = facing::field(ui, &mut mem.yaw, pose.yaw_deg.value, editable) {
-        send(msgs, SitemapMsg::Edit(view.clone(), change));
-    }
-    known_distance(ui, cx, mem, &view.camera, editable, msgs);
-}
-
-/// A chip whose screen-reader name (`a11y`) says what it acts on.
-fn chip(ui: &mut egui::Ui, text: &str, a11y: &str, editable: bool) -> bool {
-    let resp = theme::add_button(ui, theme::ButtonKind::Secondary, text, editable);
-    set_a11y(ui, &resp, egui::Role::Button, a11y, None);
-    resp.clicked()
-}
-
-/// "Position: Fair · Auto", why, and Confirm (keep it as the owner's) or Change (move the dot).
-fn position_row(
-    ui: &mut egui::Ui,
-    cx: &Ctx,
-    mem: &mut ViewState,
-    view: &ViewKey,
-    position: &Badge,
-    editable: bool,
-    msgs: &mut Vec<Msg>,
-) {
-    let name = cx.name(&view.camera);
-    ui.label(format!("{}: {}", say::t(Word::Position), position.text()));
-    note(ui, &position.why);
-    ui.horizontal_wrapped(|ui| {
-        let owner = position.source == Word::Owner;
-        if !owner
-            && chip(
-                ui,
-                say::t(Word::Confirm),
-                &say::confirm_position(&name),
-                editable,
-            )
-        {
-            let xy = cx.site.cameras[view].xy.value;
-            send(
-                msgs,
-                SitemapMsg::Edit(view.clone(), OwnerEdit::CameraPosition(xy)),
-            );
-        }
-        if chip(
-            ui,
-            say::t(Word::Change),
-            &say::change_position(&name),
-            editable,
-        ) {
-            mem.focus_camera = Some(view.clone());
-        }
-    });
-}
-
-/// "Inside or outside: Inside · Fair · Auto", why, and the chips: Confirm or Change a guess,
-/// Change the owner's answer, or Inside and Outside when nobody can tell.
-fn place_row(ui: &mut egui::Ui, cx: &Ctx, camera: &CameraKey, editable: bool, msgs: &mut Vec<Msg>) {
-    let place = cx.place(camera);
-    let name = cx.name(camera);
-    let where_ = place_label::word(&place);
-    let set = |msgs: &mut Vec<Msg>, mount| {
-        send(
-            msgs,
-            SitemapMsg::SetMountFact {
-                camera: camera.clone(),
-                mount,
-            },
-        );
-    };
-    let Some(b) = place_label::badge(&place) else {
-        ui.label(format!("{}: {where_}", say::t(Word::Place)));
-        note(ui, say::t(Word::WhyUnsure));
-        ui.horizontal_wrapped(|ui| {
-            for (side, mount) in [
-                (Placement::Inside, Mount::Indoor),
-                (Placement::Outside, Mount::Outdoor),
-            ] {
-                let word = place_label::side_word(side);
-                if chip(ui, word, &say::confirm_place(&name, word), editable) {
-                    set(msgs, mount);
-                }
-            }
-        });
-        return;
-    };
-    ui.label(format!("{}: {where_} · {}", say::t(Word::Place), b.text()));
-    note(ui, &b.why);
-    let (this, other, other_side) = match place.side {
-        Placement::Inside => (Mount::Indoor, Mount::Outdoor, Placement::Outside),
-        _ => (Mount::Outdoor, Mount::Indoor, Placement::Inside),
-    };
-    let other_word = place_label::side_word(other_side);
-    ui.horizontal_wrapped(|ui| {
-        if !place_label::owner_said(&place)
-            && chip(
-                ui,
-                say::t(Word::Confirm),
-                &say::confirm_place(&name, where_),
-                editable,
-            )
-        {
-            set(msgs, this);
-        }
-        if chip(
-            ui,
-            say::t(Word::Change),
-            &say::change_place(&name, other_word),
-            editable,
-        ) {
-            set(msgs, other);
-        }
-    });
 }
 
 /// "Known distance to [camera] [metres]": the other camera moves to that distance. When the open

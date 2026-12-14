@@ -71,10 +71,6 @@ pub struct ViewState {
     drag: Option<(ViewKey, [f32; 2])>,
     /// The blind spot the owner clicked on the map.
     spot: Option<u32>,
-    /// What is typed in the height field of the open camera.
-    height: String,
-    /// What is typed in the heading field of the open camera.
-    yaw: String,
     /// The camera the owner picked in the known-distance editor.
     dist_to: Option<CameraKey>,
     /// What is typed in the distance field.

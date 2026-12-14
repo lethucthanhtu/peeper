@@ -1,16 +1,11 @@
-//! The words of the site map: confidence as a word with a range, never a bare number or a
-//! percentage, and the screen-reader labels.
+//! The words of the site map: confidence as a word, never a bare number or a percentage, and
+//! the screen-reader labels.
 
-use camdeck_geo::{ConfidenceLabel, Estimate, Source};
+use camdeck_geo::ConfidenceLabel;
 use camdeck_sitemap::model::BlindSpotEntry;
 
 use crate::i18n::{self, Key};
 use crate::ui::story_card::text::fill;
-
-/// Unit shown after a distance.
-pub const METRES: &str = " m";
-/// Unit shown after an angle.
-pub const DEGREES: &str = "°";
 
 /// The word for a confidence label.
 pub fn word(label: ConfidenceLabel) -> &'static str {
@@ -32,44 +27,6 @@ pub fn num(value: f32) -> String {
     } else {
         i18n::number(f64::from(tenths / 10.0), 1)
     }
-}
-
-/// An estimate as a word and a range ("Low, ~3 m, ±1.5 m"), or as the owner's own value.
-pub fn range(est: &Estimate<f32>, unit: &str) -> String {
-    let value = num(est.value);
-    if est.source == Source::OwnerSet {
-        return fill(Key::SmSetByYou, &[("value", &value), ("unit", unit)]);
-    }
-    let spread = num(est.cov.max(0.0).sqrt());
-    fill(
-        Key::SmRange,
-        &[
-            ("word", word(est.label())),
-            ("value", &value),
-            ("spread", &spread),
-            ("unit", unit),
-        ],
-    )
-}
-
-/// "Height: Low, ~3 m, ±1.5 m".
-pub fn height_line(height: &Estimate<f32>) -> String {
-    fill(Key::SmHeightLine, &[("range", &range(height, METRES))])
-}
-
-/// "Heading: Fair, ~90°, ±10°".
-pub fn heading_line(yaw: &Estimate<f32>) -> String {
-    fill(Key::SmHeadingLine, &[("range", &range(yaw, DEGREES))])
-}
-
-/// "Scale: Low".
-pub fn scale_line(scale: &Estimate<f32>) -> String {
-    fill(Key::SmScaleLine, &[("word", word(scale.label()))])
-}
-
-/// "Confidence: Low" for the whole map.
-pub fn confidence_line(scale: &Estimate<f32>) -> String {
-    fill(Key::SmConfidence, &[("word", word(scale.label()))])
 }
 
 /// The label of a camera on the map; a camera whose pose no longer applies says so.

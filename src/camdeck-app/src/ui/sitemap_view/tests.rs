@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use eframe::egui;
 use egui::accesskit::Role;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 
 use camdeck_config::model::{CameraConfig, Config, Layout};
 use camdeck_config::paths::DataDir;
@@ -17,7 +17,7 @@ use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::BlindSpot;
 use camdeck_geo::{Method, Source};
 use camdeck_sitemap::build::Frames;
-use camdeck_sitemap::model::{BlindSpotEntry, OwnerEdit, SiteFile};
+use camdeck_sitemap::model::{BlindSpotEntry, SiteFile};
 use camdeck_sitemap::{CameraKey, Class, StoryId, StoryState, ViewKey};
 
 use super::{ViewState, canvas, show};
@@ -395,11 +395,8 @@ fn failed_build_shows_a_generic_message_not_the_raw_text() {
 }
 
 #[test]
-fn draft_shows_ranges_not_bare_numbers() {
+fn draft_shows_no_bare_percentages() {
     let rig = rig(state_with_map(2), empty_site());
-    rig.harness.get_by_label("Confidence: Low");
-    rig.harness.get_by_label("Height: Low, ~3 m, ±1.5 m");
-    rig.harness.get_by_label("Scale: Low");
     assert!(
         rig.harness.query_by_label_contains("%").is_none(),
         "no percentages"
@@ -487,24 +484,6 @@ fn renaming_a_blind_spot_sends_the_key_and_name() {
 }
 
 #[test]
-fn height_field_sends_an_owner_edit() {
-    let mut rig = rig(state_with_map(2), empty_site());
-    rig.harness.get_by_label("Height (m)").focus();
-    rig.harness
-        .key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    rig.harness.get_by_label("Height (m)").type_text("4");
-    rig.harness.key_press(egui::Key::Enter);
-    rig.harness.run();
-    let want = format!("{:?}", OwnerEdit::CameraHeight(4.0));
-    let sent = sent(&rig);
-    assert!(
-        sent.iter()
-            .any(|m| m.contains("Edit(") && m.contains(&want)),
-        "{sent:?}"
-    );
-}
-
-#[test]
 fn live_stories_show_on_the_map_as_cards() {
     let mut site = empty_site();
     site.cameras = vec![crate::story::site::Camera {
@@ -532,21 +511,12 @@ fn read_only_map_says_changes_are_not_saved() {
 }
 
 #[test]
-fn read_only_map_cannot_be_built_again() {
-    let mut state = state_with_map(2);
-    state.sitemap.read_only = true;
-    let mut rig = rig(state, empty_site());
-    rig.harness.get_by_label_contains("made by a newer Peeper");
-    let button = rig
-        .harness
-        .get_by_role_and_label(Role::Button, "Build again");
-    assert!(button.accesskit_node().is_disabled());
-    button.click();
-    rig.harness.run();
+fn a_built_map_offers_no_build_again_button() {
+    let rig = rig(state_with_map(2), empty_site());
     assert!(
-        !sent(&rig).iter().any(|m| m.contains("StartBuild")),
-        "{:?}",
-        sent(&rig)
+        rig.harness
+            .query_by_role_and_label(Role::Button, "Build again")
+            .is_none()
     );
 }
 
