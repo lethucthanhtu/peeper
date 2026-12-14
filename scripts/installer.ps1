@@ -4,6 +4,7 @@
 #        peeper.exe, peeper.mcpb (the Claude Desktop extension, built by scripts\build-mcpb.ps1),
 #        the FFmpeg DLLs from tools\ffmpeg\bin, bridges\<id>\*, models\yolox_nano.onnx,
 #        THIRD_PARTY_NOTICES.md
+#      Then every staged exe/dll is checked for DLL imports a clean Windows lacks (scripts\pe-imports.ps1).
 #   3. WiX Toolset 6 compiles installer\peeper.wxs from that stage dir.
 # WiX is found through -Wix, $env:CAMDECK_WIX, E:\Applications\WiX\6.0.2, or `wix` on PATH.
 # A WiX folder holds wix.dll (run with `dotnet`, any runtime >= 6) and ext\WixToolset.{UI,Util}.wixext.dll.
@@ -21,6 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
 . (Join-Path $PSScriptRoot 'sync-guard.ps1')
+. (Join-Path $PSScriptRoot 'pe-imports.ps1')
 
 $repo = $camdeckRepo
 Set-Location $repo
@@ -118,6 +120,10 @@ Write-Host "installer stage ($stage):"
 Get-ChildItem -LiteralPath $stage -Recurse -File | ForEach-Object {
     Write-Host ("  {0}  ({1:N0} bytes)" -f $_.FullName.Substring($stage.Length + 1), $_.Length)
 }
+
+# A clean Windows has no VC++ Redistributable: every DLL a shipped exe or dll imports must be
+# Windows' own or sit next to it in the stage (.cargo/config.toml links the static CRT).
+Assert-CamDeckShippedImports $stage
 
 $msi = Join-Path $dist "Peeper-$version-x64.msi"
 $extensions = foreach ($name in 'WixToolset.UI.wixext', 'WixToolset.Util.wixext') {

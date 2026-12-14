@@ -22,6 +22,21 @@ Credential Manager and are not touched either.
 The installer requires 64-bit Windows 10 or later. Its UI is English only; WiX has no
 Vietnamese translation of the standard dialogs.
 
+### Clean Windows: no VC++ Redistributable needed
+
+The MSI runs on a fresh Windows 10 or 11 with nothing else installed. Two things guarantee it:
+
+- `.cargo/config.toml` links the C runtime statically (`+crt-static`) for
+  `x86_64-pc-windows-msvc` and `i686-pc-windows-msvc`, so `peeper.exe`, `peeper-stitch.exe`, the
+  bridges and the `ezviz-cas.exe` helper import neither `vcruntime140.dll` nor the Universal CRT.
+  The FFmpeg DLLs import only the Universal CRT (`api-ms-win-crt-*`), which is part of Windows 10
+  and later. A `RUSTFLAGS` environment variable replaces the config file, so do not set one when
+  you build a release.
+- `scripts\installer.ps1` reads the DLL imports of every staged `.exe` and `.dll`
+  (`scripts\pe-imports.ps1`) and stops when one needs a DLL that is neither a Windows system DLL
+  nor shipped next to it. Visual C++ runtime DLLs (`vcruntime*`, `msvcp*`, `concrt*` and the like)
+  never count as system DLLs, even when the build PC has them.
+
 ## Build the MSI
 
 Prerequisites, on top of the normal build setup in [development.md](development.md):

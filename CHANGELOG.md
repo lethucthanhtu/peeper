@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: the 2D map header is a 44 px row with a 16 px title, 32 px buttons and a thin line below it, and an empty, scanning or failed map shows the title only. The side panel has its own background and edge, and its cards have no outline. An empty map shows a map icon above its text, centred a little above the middle. A running scan shows the count and the percent above a thin bar and a **Stop scan** button with a stop icon.
 - Map: on the built 2D map, **Change** in the camera card or the "Auto: outdoor" pill under the selected camera opens a small question at the camera ("Is the Kitchen cam indoors or outdoors?") with Indoors and Outdoors, **Skip, keep as is** and **Confirm**. Esc closes it and puts the focus back. After Confirm, a note ("Kitchen cam set to indoor. Source changed to Owner.") stays at least 10 seconds, waits while you point at it or focus it, and **Undo** or Ctrl+Z puts the old answer back. Screen readers also get the map as a list of its cameras, in the order Tab reaches them.
 
+### Fixed
+- Windows: Peeper starts on a clean Windows 10 or 11 without the Visual C++ Redistributable; it no longer stops with "VCRUNTIME140.dll was not found". Peeper, its helpers and the bridges now carry their own C runtime.
+
 ## [0.5.51] - 2026-12-14
 
 ### Changed

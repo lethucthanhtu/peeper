@@ -106,3 +106,7 @@ path = "helper_decode.rs"
 [[test]]
 name = "check_script"
 path = "check_script.rs"
+
+[[test]]
+name = "pe_imports_script"
+path = "pe_imports_script.rs"

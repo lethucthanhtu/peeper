@@ -1,0 +1,11 @@
+# Link the C runtime statically into every Windows exe we build, so Peeper runs on a clean
+# Windows without the Visual C++ Redistributable (vcruntime140.dll). The Universal CRT
+# (api-ms-win-crt-*) is part of Windows 10 and later. scripts\installer.ps1 refuses to build an
+# MSI when a shipped binary still imports a DLL that is neither Windows' own nor in the MSI.
+# i686 is the target of the ezviz-cas helper. Cargo reads this file when it runs inside the
+# repo (scripts and CI do); a RUSTFLAGS environment variable would replace it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
