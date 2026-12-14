@@ -6,6 +6,9 @@
 - Amends: ADR-0051 (the recovery code is "never stored" and the "Adding a device" pairing is the
   only way in), ADR-0066 (§3, when camera passwords may sync)
 - Builds on: ADR-0051 (account keys, recovery code, pairing), ADR-0066 (synced secrets)
+- Amended by [ADR-0081](0081-account-pull-all.md) (2026-12-14): an Easy account also syncs
+  camera passwords, by default and with a warning line. Owner decision 2 in §1, the password
+  switch rules in §4 and the Strict-only gate of §6 no longer apply.
 
 ## Context
 

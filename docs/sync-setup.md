@@ -188,8 +188,8 @@ Run this after step 5 or 6 on a real PC with a Google test user. Every line shou
 
 This check proves that cameras move between PCs. You need two PCs with the same build.
 
-- [ ] Sign in with the same Google account on PC A and PC B. On PC B, approve the PC from PC A
-      (or use the recovery code), as in
+- [ ] Sign in with the same Google account on PC A and PC B. On a Strict account, approve PC B
+      from PC A (or use the recovery code); an Easy account needs neither. See
       [Keys and devices](user-guide.md#keys-and-devices).
 - [ ] On PC A, add a camera with a password.
 - [ ] On PC A, click **Sync now**, or wait up to 5 minutes. PC A shows **Up to date**.
@@ -203,6 +203,33 @@ This check proves that cameras move between PCs. You need two PCs with the same 
       PC B asks for its password again.
 - [ ] In the Supabase **Table Editor**, the new rows in `records` show no camera name, host or
       user name.
+
+#### A second device, step by step
+
+Run this before a release, on a second PC or in Windows Sandbox as the second device. Write down
+the build, the mode and what failed.
+
+- [ ] **Easy on PC B.** With the account in Easy mode, sign in on PC B. PC B unlocks without
+      the recovery code and without an approval from PC A, and the cameras appear after the
+      first sync.
+- [ ] **Strict on PC B.** Switch the account to Strict on PC A, then sign in on a fresh PC B.
+      PC B shows that it waits for approval and a short code. It syncs nothing until you
+      approve it from PC A, after checking that PC A shows the same code, or type the recovery
+      code.
+- [ ] **Windows Sandbox as device 2.** If you have no second PC, install the same MSI in Windows
+      Sandbox with networking on and sign in there. The Sandbox is a new device each time it
+      starts, so remove it from **Keys and devices** on PC A when you are done. Removing a
+      device makes a new recovery code; save it.
+- [ ] **Password needed once.** Each camera on the new device asks for its password once. After
+      you enter it, the camera opens, and it does not ask again after a restart.
+- [ ] **Sign out.** On the new device, click **Sign out**. Peeper returns to signed out, and the
+      cameras stay in the list.
+- [ ] **Remote view on a phone hotspot.** Connect PC B to a phone hotspot instead of the home
+      network. Cloud cameras (EZVIZ, Imou) play. LAN cameras play only with Tailscale or a VPN;
+      without one they show no picture, as described in
+      [Cameras do not play on a second PC](#cameras-do-not-play-on-a-second-pc).
+- [ ] **Wi-Fi isolation.** If PC B is on the same router but LAN cameras do not play, check for
+      client isolation or a guest SSID before you report a bug (cause 3 in the same section).
 
 ## Cameras do not play on a second PC
 
