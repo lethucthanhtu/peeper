@@ -16,13 +16,15 @@ extend-exclude = [
 
 [default]
 # Lane block markers in i18n ("// --- lane mapp0a ---"), removed when the lane merges.
-extend-ignore-re = ["// --- lane [a-z0-9]+ ---", "CC BY-NC-ND"]
+extend-ignore-re = ["// --- lane [a-z0-9]+ ---"]
 
 [default.extend-words]
 # RTP single-time aggregation packet (RFC 6184).
 stap = "stap"
 # EZVIZ product-number prefix.
 pn = "pn"
+# Licence names in docs (CC BY-NC-ND, "NC, ND").
+nd = "nd"
 # tasklist /FO (output format).
 fo = "fo"
 # Apple device identifier (the simctl JSON key used in ios.yml).
