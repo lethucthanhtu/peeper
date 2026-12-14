@@ -128,10 +128,11 @@ password. Without an account, Peeper stays in local mode and sends nothing to th
 This section says who runs the sync service and why your data is processed. It applies to the
 optional Peeper account. This page aims to meet Vietnam's Law 91/2025/QH15 (Personal Data
 Protection Law), Decree 356/2025/ND-CP, and, for people in the EU, the GDPR.
-<!-- OWNER: laws to cite/verify on vbpl.vn: Vietnam Law 91/2025/QH15 (Personal Data Protection Law, in force 2026-01-01) and Decree 356/2025/ND-CP (replaces Decree 13/2023, do not cite 13/2023). GDPR Arts 13, 27 (EU representative?) and 28 (DPA with Supabase) to confirm. Law 91 in force 2026-01-01, consent Art 9; Decree 356 cross-border Art 18 (Form 09 within 60 days of the first transfer) still to be checked on vbpl.vn. Hosting region confirmed by the hub: Supabase ap-northeast-1 (Tokyo). Fill the remaining placeholders (OPERATOR, RETENTION) before release. -->
+<!-- OWNER: laws to cite/verify on vbpl.vn: Vietnam Law 91/2025/QH15 (Personal Data Protection Law, in force 2026-01-01) and Decree 356/2025/ND-CP (replaces Decree 13/2023, do not cite 13/2023). GDPR Arts 13, 27 (EU representative?) and 28 (DPA with Supabase) to confirm. Law 91 in force 2026-01-01, consent Art 9; Decree 356 cross-border Art 18 (Form 09 within 60 days of the first transfer) still to be checked on vbpl.vn. Hosting region confirmed by the hub: Supabase ap-northeast-1 (Tokyo). Operator decided by the owner. Fill the RETENTION placeholder before release. -->
 
-- **Who runs it:** the Peeper sync service is run by [OPERATOR: name and contact of the server
-  operator]. This operator decides why and how the account data is processed. Without an
+- **Who runs it:** the Peeper sync service is run by Le Thuc Thanh Tu, who can be reached
+  through the private channel in [SECURITY.md](SECURITY.md#reporting-a-security-problem). This
+  operator decides why and how the account data is processed. Without an
   account, the project receives nothing from your copy of Peeper.
 - **Who processes data for the operator:** Supabase hosts the sync service (database and
   sign-in). Google provides the sign-in. Cameras and their vendors are covered in the table

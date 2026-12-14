@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - The Easy or Strict choice and the time you made it (UTC) are saved in `config.toml` (`[sync] first_mode`) on this PC and sent nowhere. Older settings files load as "no choice recorded".
-- `PRIVACY.md` gained a draft "Who is responsible, and the legal basis" section (Vietnam Law 91/2025/QH15 and Decree 356/2025/ND-CP, GDPR): hosting in Tokyo, Japan, consent through the Easy or Strict choice, and the private privacy contact. The operator and the retention period are still placeholders.
+- `PRIVACY.md` gained a draft "Who is responsible, and the legal basis" section (Vietnam Law 91/2025/QH15 and Decree 356/2025/ND-CP, GDPR): the operator, hosting in Tokyo, Japan, consent through the Easy or Strict choice, and the private privacy contact. The retention period is still a placeholder.
 - Developers: `map_eval --gates` judges every 2D map accuracy gate of ADR-0078 on 120 held-out synthetic seeds, with a footprint-containment fixture and a rendered window-sky image fixture; a new CI workflow runs it on map code changes and nightly. No change to the app.
 
 ## [0.5.50] - 2026-12-13
