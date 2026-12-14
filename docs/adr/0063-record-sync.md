@@ -4,6 +4,7 @@
 - Date: 2026-12-09
 - Builds on: [ADR-0051](0051-account-and-e2e-sync.md) ("Next lane: record push/pull"),
   [ADR-0061](0061-sign-in-sync-flow.md)
+- Amended by [ADR-0081](0081-account-pull-all.md) (2026-12-14): more record kinds sync (a `Secret` kind, camera preferences, a second address).
 - Spec: [2026-12-09-record-sync](../superpowers/specs/2026-12-09-record-sync.md)
 
 ## Context

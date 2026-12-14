@@ -7,6 +7,7 @@
   the recovery code, so **Sync camera passwords** must be unavailable. The `secret` kind does not
   exist yet. The lane that builds it must gate on local, authenticated state, never on the escrow
   row the server reports, and must turn the switch off when the account switches to Easy.
+- Amended by [ADR-0081](0081-account-pull-all.md) (2026-12-14): the `Secret` kind also syncs on an Easy account, default on, with one warning line.
 - Design: [family share design](../superpowers/specs/2026-12-09-family-share-design.md)
 - Plan: [family share plan](../superpowers/plans/2026-12-09-family-share.md)
 
