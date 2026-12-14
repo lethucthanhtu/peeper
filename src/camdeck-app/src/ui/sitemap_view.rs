@@ -17,7 +17,7 @@
 //! - `measure` has "Measure turning range", its question, its progress and its result;
 //! - `edit` has the text fields that change a camera or name a blind spot;
 //! - `facing` has the heading field and its compass words, and `bearing` the maths of a heading;
-//! - `iso` has the Flat / 3D toggle and the 3D view of the walls, buildings and camera heights.
+//! - `iso` has the inside-or-outside guess of each camera, read from the map as shown.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
@@ -97,7 +97,7 @@ pub struct ViewState {
     focus_camera: Option<ViewKey>,
     /// The zone the owner picked on the map, with its rename draft.
     pub(crate) zone: Option<crate::ui::map::zone_bar::ZoneEdit>,
-    /// The Flat / 3D toggle and the cached 3D scene.
+    /// The cached map the inside-or-outside guess reads.
     iso: iso::IsoState,
 }
 

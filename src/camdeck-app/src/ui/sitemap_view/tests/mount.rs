@@ -1,6 +1,6 @@
-//! Inside or outside in the 3D view: the map never asks (ADR-0078 S1), a sure estimate shows as
-//! "estimated", the owner's word beats it, the sketch can settle a camera its position cannot,
-//! and the flat map says the same (M2D-07).
+//! Inside or outside on the map: the map never asks (ADR-0078 S1), a sure estimate shows as the
+//! app's own, the owner's word beats it, and the sketch can settle a camera its position cannot
+//! (M2D-07).
 
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -8,10 +8,19 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use camdeck_config::areas::{Area, MapPoint, MapRect};
 use camdeck_sitemap::model::Mount;
 
-use super::iso::{in_3d, label_of, mount, spatial_map, yard};
+use super::iso::{label_of, mount, spatial_map, yard};
 use super::{camera_name, dev, empty_site, key, rig, sent};
 use crate::sitemap::{SitemapMsg, update as sitemap_update};
 use crate::state::AppState;
+
+/// The description (tooltip) of the camera named `name` on the map.
+fn tip(rig: &super::Rig, name: &str) -> String {
+    rig.harness
+        .get_by_role_and_label(Role::Button, name)
+        .accesskit_node()
+        .description()
+        .unwrap_or_default()
+}
 
 /// The fixture with Yard's stored estimate set to a sure `mount`.
 fn yard_sure_of(mount_found: Mount) -> AppState {
@@ -26,18 +35,23 @@ fn yard_sure_of(mount_found: Mount) -> AppState {
 
 #[test]
 fn a_clear_outdoor_camera_is_not_asked_and_says_it_is_estimated() {
-    let mut rig = in_3d(yard_sure_of(Mount::Outdoor));
+    let state = yard_sure_of(Mount::Outdoor);
+    let name = camera_name(&state, 1);
+    let mut rig = rig(state, empty_site());
     assert!(
         rig.harness
             .query_by_label_contains("inside or outside?")
             .is_none(),
         "a sure camera gets no question"
     );
-    let label = label_of(&rig, "Yard, 3 m above ground");
-    assert!(label.ends_with("outside (estimated by the app)"), "{label}");
+    let label = tip(&rig, &name);
+    assert!(
+        label.contains("Inside or outside: Outside · Fair · Auto"),
+        "{label}"
+    );
 
     rig.harness
-        .get_by_label_contains("Yard, 3 m above ground")
+        .get_by_role_and_label(Role::Button, &name)
         .click();
     rig.harness.run();
     let row = label_of(&rig, "Inside or outside: Outside");
@@ -60,7 +74,7 @@ fn a_clear_outdoor_camera_is_not_asked_and_says_it_is_estimated() {
 #[test]
 fn an_ambiguous_camera_is_not_asked() {
     // Yard stands by the east wall with an uncertain pose and a weak estimate.
-    let rig = in_3d(spatial_map());
+    let rig = rig(spatial_map(), empty_site());
     assert!(
         rig.harness
             .query_by_label("Is Yard inside or outside?")
@@ -78,11 +92,15 @@ fn the_owner_s_word_beats_a_sure_estimate() {
             mount: Mount::Indoor,
         },
     );
-    let mut rig = in_3d(state);
-    let label = label_of(&rig, "Yard, 3 m above ground");
-    assert!(label.ends_with("inside (set by you)"), "{label}");
+    let name = camera_name(&state, 1);
+    let mut rig = rig(state, empty_site());
+    let label = tip(&rig, &name);
+    assert!(
+        label.contains("Inside or outside: Inside · Good · By you"),
+        "{label}"
+    );
     rig.harness
-        .get_by_label_contains("Yard, 3 m above ground")
+        .get_by_role_and_label(Role::Button, &name)
         .click();
     rig.harness.run();
     let row = label_of(&rig, "Inside or outside: Inside");
@@ -122,34 +140,22 @@ fn sketched_yard() -> AppState {
 
 #[test]
 fn the_sketch_settles_a_camera_its_position_cannot() {
-    let rig = in_3d(sketched_yard());
+    let state = sketched_yard();
+    let name = camera_name(&state, 1);
+    let mut rig = rig(state, empty_site());
     assert!(
         rig.harness
             .query_by_label_contains("inside or outside?")
             .is_none(),
         "the sketch is a sure signal"
     );
-    let label = label_of(&rig, "Yard, ");
-    assert!(label.ends_with("outside (estimated by the app)"), "{label}");
-}
-
-#[test]
-fn the_flat_map_and_the_3d_view_agree_on_a_sketched_camera() {
-    let state = sketched_yard();
-    let name = camera_name(&state, 1);
-    let mut flat = rig(state, empty_site());
-    let tip = flat
-        .harness
-        .get_by_role_and_label(Role::Button, &name)
-        .accesskit_node()
-        .description()
-        .unwrap_or_default();
-    assert!(tip.contains("Inside or outside: Outside · "), "{tip}");
-    flat.harness
+    let label = tip(&rig, &name);
+    assert!(label.contains("Inside or outside: Outside · "), "{label}");
+    rig.harness
         .get_by_role_and_label(Role::Button, &name)
         .click();
-    flat.harness.run();
-    flat.harness
+    rig.harness.run();
+    rig.harness
         .get_by_label_contains("Inside or outside: Outside · ");
 }
 
@@ -159,13 +165,6 @@ fn the_flat_map_shows_inside_outside_and_unsure() {
     let gate = camera_name(&state, 0);
     let yard_name = camera_name(&state, 1);
     let mut rig = rig(state, empty_site());
-    let tip = |rig: &super::Rig, name: &str| {
-        rig.harness
-            .get_by_role_and_label(Role::Button, name)
-            .accesskit_node()
-            .description()
-            .unwrap_or_default()
-    };
     // Gate: indoors by a sure estimate, still only Fair: S1 has no calibration evidence, so the
     // app's own guess is never Good. Yard: by the wall, not known.
     let sure = tip(&rig, &gate);

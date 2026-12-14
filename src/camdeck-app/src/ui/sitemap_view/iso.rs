@@ -1,81 +1,63 @@
-//! The 3D (isometric) view of the built map (ADR-0073): the same map seen from above at an
-//! angle, with the walls and buildings drawn up to their heights and each camera at its height.
+//! The inside-or-outside guess of each camera on the built map, read from the map as shown: the
+//! saved map with where the owner put each camera on the 2D sketch read into its mount estimates.
 //!
-//! A Flat / 3D toggle sits on top of the canvas. The flat map keeps all its state while the 3D
-//! view shows, so going back to it rebuilds nothing. A map built before walls and heights were
-//! found has no spatial section and shows a calm note in 3D instead.
-//!
-//! - `project` maps metres to the isometric screen;
-//! - `scene` paints the ground and the blind cells and caches the whole scene;
-//! - `solid` draws the structures, `eye` the cameras;
-//! - `place` has the inside-or-outside guess that this view and the flat map both show.
+//! - `place` has the guess and the sketch placements it reads.
 
 use std::collections::BTreeMap;
 
-use eframe::egui::{self, Rect, Role, Sense, Vec2, WidgetInfo};
-
 use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::SiteFile;
+use camdeck_sitemap::mount::{self, SketchCue};
 
-use super::markers::{Ctx, set_a11y};
-use super::{ViewState, mark, panels};
-use crate::i18n::map::iso::{self as say, Word};
 use crate::state::AppState;
-use crate::ui::theme::{self, radius, space};
 
-mod eye;
 mod place;
-mod project;
-mod scene;
-mod solid;
 
 pub use place::{From as PlaceFrom, Place};
 
-/// Below this free height the legend is left out, so the map keeps its room.
-const LEGEND_MIN_H: f32 = 300.0;
-/// The side of the area a camera can be hit in, pixels.
-const HIT_PX: f32 = 26.0;
-/// How far the selection ring sits outside a camera's lens, pixels.
-const RING_PX: f32 = 10.0;
-
-/// What the 3D view remembers between frames.
+/// What the guess remembers between frames.
 #[derive(Debug, Default)]
 pub struct IsoState {
-    /// The 3D view is showing; off (the flat map) at start.
-    pub(super) on: bool,
-    /// The last map seen and its painted scene.
-    cache: Option<scene::Cache>,
+    /// The last map seen and the map as shown.
+    cache: Option<Cache>,
     /// Where the owner put each camera on the flat map, kept while the layout does not change.
     sketches: place::Sketches,
 }
 
-/// The Flat / 3D toggle, named "Map view" for a screen reader.
-pub fn toggle(ui: &mut egui::Ui, mem: &mut IsoState) {
-    let items = [
-        (false, None, say::t(Word::Flat)),
-        (true, None, say::t(Word::Iso)),
-    ];
-    let name = say::t(Word::Toggle);
-    if let Some(on) =
-        theme::segmented_control_named(ui, "sitemap.iso.toggle", name, Some(mem.on), &items)
-    {
-        mem.on = on;
+/// The map last seen and the map as shown, worked out from it.
+#[derive(Debug)]
+struct Cache {
+    site: SiteFile,
+    /// The sketch placements `shown` was worked out with.
+    sketch: BTreeMap<CameraKey, SketchCue>,
+    /// The map with the sketch added to its mount estimates: what the guess reads, never saved.
+    shown: SiteFile,
+}
+
+/// The cache for `site` seen with the owner's `sketch`: `cache` when neither changed, else a new
+/// one. The key is the map itself, not a revision number: the map is changed in several places
+/// across the app, and a missed bump would show a stale guess. Comparing is a walk over plain
+/// data with no allocation, once a frame.
+fn sync(cache: Option<Cache>, site: &SiteFile, sketch: &BTreeMap<CameraKey, SketchCue>) -> Cache {
+    match cache {
+        Some(cache) if cache.site == *site && cache.sketch == *sketch => cache,
+        _ => {
+            let mut shown = site.clone();
+            mount::apply_sketch(&mut shown, sketch);
+            Cache {
+                site: site.clone(),
+                sketch: sketch.clone(),
+                shown,
+            }
+        }
     }
-    ui.add_space(space::XS);
 }
 
-/// The map as shown, with where the owner put each camera on the 2D sketch read into its mount
-/// estimates. Kept in the 3D view's cache, so an idle frame works nothing out again.
-fn shown<'a>(state: &AppState, site: &SiteFile, mem: &'a mut IsoState) -> &'a SiteFile {
-    let sketch = mem.sketches.of(state);
-    let cache = scene::sync(mem.cache.take(), site, sketch);
-    mem.cache.insert(cache).shown()
-}
-
-/// The inside-or-outside guess of every camera on `site`, read from the map as shown, so the
-/// flat map's labels and the 3D view's names say the same.
+/// The inside-or-outside guess of every camera on `site`, read from the map as shown.
 pub fn places(state: &AppState, site: &SiteFile, mem: &mut IsoState) -> BTreeMap<CameraKey, Place> {
-    let shown = shown(state, site, mem);
+    let sketch = mem.sketches.of(state);
+    let cache = sync(mem.cache.take(), site, sketch);
+    let shown = &mem.cache.insert(cache).shown;
     shown
         .cameras
         .keys()
@@ -83,86 +65,52 @@ pub fn places(state: &AppState, site: &SiteFile, mem: &mut IsoState) -> BTreeMap
         .collect()
 }
 
-/// The 3D canvas.
-pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState) {
-    if cx.site.spatial.is_none() {
-        panels::note(ui, say::t(Word::Empty));
-        return;
-    }
-    let sketch = mem.iso.sketches.of(cx.state);
-    let mut cache = scene::sync(mem.iso.cache.take(), cx.site, sketch);
-    let legend = say::t(Word::Legend);
-    let roomy = ui.available_height() >= LEGEND_MIN_H;
-    if roomy {
-        panels::note(ui, legend);
-        ui.add_space(space::XS);
-    }
-    let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    if !roomy {
-        // Too short for the legend above the map: it shows on hover instead, and a screen
-        // reader still hears it in the group's name.
-        resp.on_hover_text(legend);
-    }
-    let scene = cache.scene(look(cx, rect));
-    let builder = egui::UiBuilder::new()
-        .max_rect(rect)
-        .accessibility_role(Role::Group)
-        .accessibility_label(format!("{} {legend}", scene.label));
-    ui.scope_builder(builder, |ui| {
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, radius::MD, theme::palette().bg_panel);
-        scene.paint(&painter);
-        for item in &scene.items {
-            let id = ui.scope_id().with(("sitemap.iso.structure", item.id));
-            let resp = ui.interact(item.rect, id, Sense::focusable_noninteractive());
-            resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &item.label));
-            theme::paint_focus_ring(ui, &resp, radius::MD);
-        }
-        for eye in &scene.eyes {
-            let rect = Rect::from_center_size(eye.at, Vec2::splat(HIT_PX));
-            let id = ui.scope_id().with(("sitemap.iso.camera", &eye.view));
-            let resp = ui.interact(rect, id, Sense::click());
-            set_a11y(ui, &resp, Role::Button, &eye.label, None);
-            let resp = resp.on_hover_text(&eye.label);
-            // Only a click or Enter selects; moving focus with Tab does not.
-            if resp.clicked() {
-                mem.selected = Some(eye.view.clone());
-            }
-            if mem.selected.as_ref() == Some(&eye.view) {
-                let ring = egui::Stroke::new(2.0, theme::palette().accent);
-                painter.circle_stroke(eye.at, RING_PX, ring);
-            }
-            theme::paint_focus_ring(ui, &resp, radius::MD);
-        }
-    });
-    mem.iso.cache = Some(cache);
-}
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
 
-/// What the scene is drawn from this frame, besides the map.
-fn look(cx: &Ctx, rect: Rect) -> scene::Look {
-    let sights = cx
-        .site
-        .cameras
-        .iter()
-        // A camera in the tray is not on the map, so not in 3D either (same rule as the flat map).
-        .filter(|(view, pose)| cx.on_map(view, pose))
-        .filter_map(|(view, pose)| {
-            Some(scene::Sight {
-                view: view.clone(),
-                cone: mark::cone(cx, view, pose)?,
-                name: cx.name(&view.camera),
-            })
-        })
-        .collect::<Vec<_>>();
-    // Only the cameras drawn (and so reachable by Tab) are named in the group.
-    let mut cameras: Vec<String> = sights.iter().map(|s| s.name.clone()).collect();
-    cameras.sort();
-    cameras.dedup();
-    scene::Look {
-        rect,
-        palette: *theme::palette(),
-        lang: crate::i18n::current(),
-        sights,
-        cameras,
+    use camdeck_sitemap::model::{Mount, Placement, SiteFile};
+
+    use super::{Cache, PlaceFrom, place, sync};
+    use crate::ui::sitemap_view::tests::iso::{spatial_map, yard};
+
+    fn site() -> SiteFile {
+        let Some(site) = spatial_map().sitemap.site else {
+            panic!("a built map");
+        };
+        site
+    }
+
+    #[test]
+    fn the_shown_map_is_kept_until_the_map_changes() {
+        let mut site = site();
+        let mut cache: Cache = sync(None, &site, &BTreeMap::new());
+        cache.shown.cameras.clear();
+        let mut cache = sync(Some(cache), &site, &BTreeMap::new());
+        assert!(cache.shown.cameras.is_empty(), "an unchanged map is kept");
+        cache.shown.cameras.clear();
+        if let Some(pose) = site.cameras.values_mut().next() {
+            pose.xy.value[0] += 1.0;
+        }
+        let cache = sync(Some(cache), &site, &BTreeMap::new());
+        assert!(
+            !cache.shown.cameras.is_empty(),
+            "a moved camera works it out again"
+        );
+    }
+
+    #[test]
+    fn an_owner_fact_is_the_guess_until_it_is_cleared() {
+        let mut site = site();
+        if let Some(spatial) = site.spatial.as_mut() {
+            spatial.set_mount_fact(yard(), Mount::Outdoor);
+        }
+        let guess = place::guess(&site, &yard());
+        assert_eq!(guess.side, Placement::Outside);
+        assert_eq!(guess.from, Some(PlaceFrom::Owner));
+        if let Some(spatial) = site.spatial.as_mut() {
+            spatial.set_mount_fact(yard(), Mount::Unknown);
+        }
+        assert_ne!(place::guess(&site, &yard()).from, Some(PlaceFrom::Owner));
     }
 }

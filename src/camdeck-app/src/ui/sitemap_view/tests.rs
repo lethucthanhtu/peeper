@@ -32,7 +32,7 @@ mod build3d;
 mod edit;
 mod facing;
 mod heading;
-/// Also the fixture of the 3D view's own unit tests.
+/// Also the fixture of the inside-or-outside guess's own unit tests.
 pub(super) mod iso;
 mod map_screen;
 mod measure;

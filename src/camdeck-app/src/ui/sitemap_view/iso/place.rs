@@ -1,5 +1,5 @@
-//! Inside or outside: one guess per camera, read by both the flat map's label and the 3D view's
-//! camera name, so the two never disagree (ADR-0078 S1, M2D-07). The map never asks: the guess
+//! Inside or outside: one guess per camera, read by the map's label and the side panel, so the
+//! two never disagree (ADR-0078 S1, M2D-07). The map never asks: the guess
 //! comes from the owner's fact, else the build's mount estimate (position, pictures and the 2D
 //! sketch, `camdeck_sitemap::mount`), else the position against the building footprints.
 //!

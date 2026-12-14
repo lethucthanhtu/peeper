@@ -1,11 +1,9 @@
-//! The 3D view of the map: the toggle, the structures and cameras a screen reader hears, no
-//! inside-or-outside question (ADR-0078 S1) and the repaint budget. Synthetic fixture only: one
-//! house with a camera inside, one camera on the outside of its east wall and one free-standing
-//! wall.
+//! A map with walls and heights: no inside-or-outside question (ADR-0078 S1), the owner's answer
+//! and the repaint budget. Synthetic fixture only: one house with a camera inside, one camera on
+//! the outside of its east wall and one free-standing wall.
 
 use std::time::Duration;
 
-use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::Map;
@@ -18,11 +16,9 @@ use camdeck_sitemap::model::{
 };
 
 use super::{Rig, camera_name, empty_site, key, rig, sent, state_with_map};
-use crate::i18n;
 use crate::sitemap::{SitemapMsg, update};
 use crate::state::AppState;
-use crate::ui::sitemap_view::{ViewState, show};
-use crate::ui::theme;
+use crate::ui::sitemap_view::ViewState;
 
 /// The house footprint, counter-clockwise, so its inside is on the left of each edge.
 const HOUSE: [[f32; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]];
@@ -124,16 +120,6 @@ pub(in crate::ui::sitemap_view) fn yard() -> CameraKey {
     key(1)
 }
 
-/// The rig with the 3D view picked.
-pub(super) fn in_3d(state: AppState) -> Rig {
-    let mut rig = rig(state, empty_site());
-    rig.harness
-        .get_by_role_and_label(Role::RadioButton, "3D")
-        .click();
-    rig.harness.run();
-    rig
-}
-
 pub(super) fn label_of(rig: &Rig, part: &str) -> String {
     let node = rig.harness.get_by_label_contains(part);
     let node = node.accesskit_node();
@@ -147,90 +133,13 @@ pub(super) fn label_of(rig: &Rig, part: &str) -> String {
 }
 
 #[test]
-fn the_toggle_and_the_scene_have_names() {
-    let rig = in_3d(spatial_map());
-    rig.harness.get_by_role_and_label(Role::RadioButton, "Flat");
-    let legend = i18n::map::iso::t(i18n::map::iso::Word::Legend);
-    rig.harness.get_by_role_and_label(
-        Role::Group,
-        &format!("3D map. Buildings: 1. Walls: 1. Cameras: Gate, Yard. {legend}"),
-    );
-    let house = label_of(&rig, "Building 1");
-    assert_eq!(
-        house,
-        "Building 1, 2.5 to 4 m high, found by the cameras, good"
-    );
-    let gate = rig
-        .harness
-        .get_by_label_contains("Gate, 2.4 m above ground");
-    assert_eq!(gate.accesskit_node().role(), Role::Button);
-    let gate = label_of(&rig, "Gate, 2.4 m above ground");
-    assert_eq!(
-        gate,
-        "Gate, 2.4 m above ground, tilted 30° down, inside (estimated by the app)"
-    );
-    let yard = label_of(&rig, "Yard, 3 m above ground");
-    assert!(yard.contains("outside"), "{yard}");
-    // Yard is the unsure one, so its label does not call the place estimated.
-    assert!(!yard.contains("estimated by the app"), "{yard}");
-}
-
-#[test]
-fn auto_detected_wall_has_source_label() {
-    let rig = in_3d(spatial_map());
-    let wall = label_of(&rig, "Wall 1");
-    assert!(wall.contains("found by the cameras"), "{wall}");
-    assert!(wall.contains("1.5 to 2 m high"), "{wall}");
-}
-
-#[test]
-fn unknown_height_is_said() {
-    let mut state = spatial_map();
-    if let Some(spatial) = state.sitemap.site.as_mut().and_then(|s| s.spatial.as_mut()) {
-        spatial.structures[1].height = HeightRange::default();
-    }
-    let rig = in_3d(state);
-    let wall = label_of(&rig, "Wall 1");
-    assert!(wall.contains("height unknown"), "{wall}");
-}
-
-#[test]
-fn isometric_toggle_keeps_camera_selection() {
-    let state = spatial_map();
-    let yard = camera_name(&state, 1);
-    let mut rig = rig(state, empty_site());
-    rig.harness
-        .get_by_role_and_label(Role::Button, &yard)
-        .click();
-    rig.harness.run();
-    rig.harness.get_by_label("Edit Yard");
-    rig.harness
-        .get_by_role_and_label(Role::RadioButton, "3D")
-        .click();
-    rig.harness.run();
-    rig.harness.get_by_label("Edit Yard");
-    rig.harness
-        .get_by_label_contains("Gate, 2.4 m above ground")
-        .click();
-    rig.harness.run();
-    rig.harness.get_by_label("Edit Gate");
-    rig.harness
-        .get_by_role_and_label(Role::RadioButton, "Flat")
-        .click();
-    rig.harness.run();
-    rig.harness.get_by_label("Edit Gate");
-    rig.harness
-        .get_by_role_and_label(Role::Button, &camera_name(&spatial_map(), 0));
-}
-
-#[test]
-fn the_3d_view_asks_nothing() {
+fn the_map_asks_nothing() {
     // Yard is unsure (a weak estimate by the east wall) and Gate has no mount found.
     let mut state = spatial_map();
     if let Some(spatial) = state.sitemap.site.as_mut().and_then(|s| s.spatial.as_mut()) {
         spatial.mounts.remove(&key(0));
     }
-    let rig = in_3d(state);
+    let rig = rig(state, empty_site());
     for name in ["Yard", "Gate"] {
         assert!(
             rig.harness
@@ -264,14 +173,12 @@ fn owner_fact_overrides_auto_fact() {
         site.placement(&key(1)),
         camdeck_sitemap::model::Placement::Inside
     );
-    let rig = in_3d(state);
+    let rig = rig(state, empty_site());
     assert!(
         rig.harness
             .query_by_label_contains("inside or outside?")
             .is_none()
     );
-    let yard = label_of(&rig, "Yard, 3 m above ground");
-    assert!(yard.ends_with("inside (set by you)"), "{yard}");
 }
 
 #[test]
@@ -284,9 +191,10 @@ fn a_given_answer_can_be_changed() {
             mount: Mount::Outdoor,
         },
     );
-    let mut rig = in_3d(state);
+    let name = camera_name(&state, 1);
+    let mut rig = rig(state, empty_site());
     rig.harness
-        .get_by_label_contains("Yard, 3 m above ground")
+        .get_by_role_and_label(Role::Button, &name)
         .click();
     rig.harness.run();
     let row = label_of(&rig, "Inside or outside: Outside");
@@ -319,7 +227,7 @@ fn a_repeated_or_stray_answer_does_not_save() {
 }
 
 #[test]
-fn legacy_map_stays_2d() {
+fn a_map_without_walls_still_draws_its_cameras() {
     let state = state_with_map(2);
     assert!(
         state
@@ -331,52 +239,15 @@ fn legacy_map_stays_2d() {
     let gate = camera_name(&state, 0);
     let rig = rig(state, empty_site());
     rig.harness.get_by_role_and_label(Role::Button, &gate);
-    let rig = in_3d(state_with_map(2));
-    rig.harness.get_by_label_contains("no walls or heights yet");
-    assert!(rig.harness.query_by_label_contains("3D map.").is_none());
 }
 
-/// How long the frame that draws the 3D view asks to wait before the next one.
+/// How long the frame that draws the map asks to wait before the next one.
 fn repaint_delay(state: &AppState) -> Duration {
-    let mut mem = ViewState::default();
-    mem.iso.on = true;
-    super::repaint_delay_from(state, &empty_site(), mem)
+    super::repaint_delay_from(state, &empty_site(), ViewState::default())
 }
 
 #[test]
-fn the_3d_view_is_idle_when_nothing_changes() {
+fn the_map_is_idle_when_nothing_changes() {
     assert_eq!(repaint_delay(&spatial_map()), Duration::MAX);
     assert_eq!(repaint_delay(&state_with_map(2)), Duration::MAX);
-}
-
-#[test]
-fn nothing_overlaps_at_the_smallest_window() {
-    let state = spatial_map();
-    let mut mem = ViewState::default();
-    mem.iso.on = true;
-    let site = empty_site();
-    let mut harness = egui_kittest::Harness::builder()
-        .with_size(egui::vec2(640.0, 400.0))
-        .with_context_setup(|ctx| {
-            i18n::install_fonts(ctx);
-            theme::install(ctx);
-        })
-        .build_ui(move |ui| {
-            show(ui, &state, &mut mem, &site);
-        });
-    harness.run();
-    let toggle = harness
-        .get_by_role_and_label(Role::RadioButton, "3D")
-        .rect();
-    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 400.0));
-    for part in [
-        "Building 1",
-        "Wall 1",
-        "Gate, 2.4 m above ground",
-        "Yard, 3 m above ground",
-    ] {
-        let rect = harness.get_by_label_contains(part).rect();
-        assert!(toggle.bottom() <= rect.top(), "{part}: {toggle:?} {rect:?}");
-        assert!(window.contains_rect(rect), "{part}: {rect:?}");
-    }
 }

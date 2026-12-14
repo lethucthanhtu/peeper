@@ -185,7 +185,6 @@ fn position_row(
             &say::change_position(&name),
             editable,
         ) {
-            mem.iso.on = false;
             mem.focus_camera = Some(view.clone());
         }
     });

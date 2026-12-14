@@ -8,7 +8,7 @@ pub mod badge;
 pub mod build3d;
 pub mod distance;
 pub mod facing;
-// The 3D view of the site map.
+// Inside or outside, for the site map.
 pub mod iso;
 // The rebuilt 2D Map screen.
 pub mod map2d;

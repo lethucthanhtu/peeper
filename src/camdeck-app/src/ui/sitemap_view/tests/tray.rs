@@ -4,13 +4,11 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use camdeck_geo::Source;
 use eframe::egui;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::super::{ViewState, canvas, mark, show};
-use super::iso::{in_3d, spatial_map, yard};
 use super::{camera_name, empty_site, rig, state_with_map, state_with_unlinked_map, story};
 use crate::i18n;
 use crate::ui::theme;
@@ -96,33 +94,6 @@ fn the_tray_fits_a_narrow_window() {
     let entry = harness.get_by_role_and_label(Role::Button, YARD);
     let rect = entry.rect();
     assert!(rect.right() <= WIDTH, "{rect:?}");
-}
-
-#[test]
-fn a_camera_in_the_tray_is_not_drawn_in_3d_either() {
-    let mut state = spatial_map();
-    let Some(site) = state.sitemap.site.as_mut() else {
-        panic!("a built map");
-    };
-    for (view, pose) in &mut site.cameras {
-        if view.camera == yard() {
-            pose.xy.source = Source::Default;
-        }
-    }
-    let rig = in_3d(state);
-    rig.harness.get_by_label("Not on the map yet");
-    let gate = rig
-        .harness
-        .get_by_label_contains("Gate, 2.4 m above ground");
-    assert_eq!(gate.accesskit_node().role(), Role::Button);
-    assert!(
-        rig.harness
-            .query_by_label_contains("Yard, 3 m above ground")
-            .is_none(),
-        "a tray camera has no 3D marker"
-    );
-    rig.harness
-        .get_by_label_contains("3D map. Buildings: 1. Walls: 1. Cameras: Gate. ");
 }
 
 #[test]

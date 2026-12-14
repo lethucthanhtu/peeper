@@ -9,14 +9,18 @@ use super::{empty_site, rig, sent, state_with_map};
 use crate::state::AppState;
 
 #[test]
-fn a_built_map_has_no_heading_arrow_and_shows_the_3d_toggle() {
+fn a_built_map_has_no_heading_arrow_and_no_3d_toggle() {
     let rig = rig(state_with_map(2), empty_site());
     assert!(!rig.harness.query_all_by_role(Role::Slider).any(|n| {
         n.accesskit_node()
             .label()
             .is_some_and(|l| l.starts_with("Heading of"))
     }));
-    rig.harness.get_by_role_and_label(Role::RadioButton, "3D");
+    assert!(
+        rig.harness
+            .query_by_role_and_label(Role::RadioButton, "3D")
+            .is_none()
+    );
 }
 
 /// A map whose cameras all face `yaw` degrees (as the app stores it, in [-180, 180)).
