@@ -95,6 +95,43 @@ MSI is already installed for the current user. Run it before you hand out an MSI
 every pull request and push to main (`ci.yml`, job `installer`); a failed run uploads the
 msiexec logs of the install, upgrade and uninstall steps.
 
+### Clean-install check in Windows Sandbox
+
+Run this before you tag a release. It proves the MSI works on a fresh Windows that has no
+VC++ Redistributable, which the smoke test above cannot, because a build PC always has one.
+
+```powershell
+scripts\sandbox-smoke.ps1 -Msi <CARGO_TARGET_DIR>\dist\Peeper-<version>-x64.msi
+scripts\sandbox-smoke.ps1 -Msi <path> -OutDir <folder> -TimeoutMin 15
+```
+
+It needs the Windows feature **Windows Sandbox**. The script starts a Sandbox with no network
+and no GPU, with the MSI folder mapped read-only and the output folder (default
+`<CARGO_TARGET_DIR>\dist\release-check\sandbox`) mapped read-write. Inside, `scripts\sandbox\guest.ps1`
+runs the checks and writes `result.json`, `result.md`, the msiexec logs and two screenshots of
+Peeper (after 8 and 15 seconds) to the output folder. The Sandbox closes itself at the end.
+
+PASS (exit code 0) means all of these held:
+
+- the MSI's SHA-256 inside the Sandbox matches the host's,
+- before the install there is no VC++ Redistributable and no `vcruntime140*` or `msvcp140*` in
+  `System32` or `SysWOW64`,
+- `msiexec /i /qn` exits 0,
+- `peeper.exe` runs for 15 seconds and shows a window titled **Peeper**,
+- both screenshots were taken,
+- every other exe in the install folder runs with `--version` and `--help` and exits within
+  5 seconds without a loader or crash status (for example `0xC0000135`, a missing DLL), and Windows logs no Application Error, SideBySide or
+  Windows Error Reporting event,
+- `msiexec /x /qn` exits 0, `HKCU\Software\Peeper` is gone and only `data\` is left in the
+  install folder.
+
+Exit code 1 is a FAIL; the table and `result.md` name the failed check. Exit code 2 means no
+result: Windows Sandbox is not installed or did not start, or the guest did not finish within
+`-TimeoutMin` (default 10 minutes). Windows Sandbox runs one instance at a time: when one is
+already open (a session in `wsb list` or an open Sandbox window), the script stops with exit
+code 3 and leaves it alone. It only ever closes the Sandbox it started. An idle
+`WindowsSandboxServer` process without a session does not count as a running Sandbox.
+
 ## Preview features (developer builds)
 
 Some features are still in testing and ship only in developer builds. The `camdeck-app` cargo
