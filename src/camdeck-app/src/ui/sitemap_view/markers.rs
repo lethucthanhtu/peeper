@@ -23,7 +23,7 @@ use crate::sitemap::zones::Zone;
 use crate::state::{AppState, Msg};
 use crate::story::site::Site;
 pub(super) use crate::ui::map::a11y::set_a11y;
-use crate::ui::map::view::{frame as framed, pill};
+use crate::ui::map::view::{frame as framed, pill, popover, summary_list};
 use crate::ui::map::zone_bar::ZoneEdit;
 use crate::ui::story_card::text::fill;
 use crate::ui::theme::{self, radius};
@@ -134,7 +134,13 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             for chip in &named {
                 let mut pills = vec![label::Pill::name(&chip.name, chip.ink)];
                 pills.extend(label::confidence(chip.level));
-                label::paint(ui.painter(), &mut labels, chip.rect, &pills);
+                pills.extend(chip.guess.map(label::Pill::guess));
+                let last = label::paint(ui.painter(), &mut labels, chip.rect, &pills);
+                let below = last.map_or(chip.rect, |at| chip.rect.union(at));
+                mem.correct.note_anchor(&chip.camera, below);
+                if let (Some(out), Some(at)) = (chip.guess, last) {
+                    popover::guess(ui, at, &chip.camera, &chip.name, out, &mut mem.correct);
+                }
             }
             let p = theme::palette();
             for (rect, words) in spot_pills {
@@ -145,6 +151,8 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
                 };
                 label::paint(ui.painter(), &mut labels, rect, &[pill]);
             }
+            let said: Vec<_> = named.into_iter().map(|c| (c.name, c.spoken)).collect();
+            summary_list::show(ui, rect, &said);
         },
     );
     // Stored on the outer ui: the view's id is not the same inside the scope.
@@ -238,13 +246,17 @@ fn cell_box(frame: &Frame, x: i32, y: i32) -> Rect {
     Rect::from_two_pos(a, b)
 }
 
-/// A camera chip drawn on the canvas, with what its pills say: its name and how sure its
-/// position is.
+/// A camera chip drawn on the canvas, with what its pills say: its name, how sure its position
+/// is and, on the selected camera, the side the app guessed. `spoken` is its screen-reader name;
+/// the chip and its pills are the anchor of the correction popover.
 struct Named {
     rect: Rect,
     name: String,
     ink: egui::Color32,
     level: ConfidenceLabel,
+    spoken: String,
+    camera: CameraKey,
+    guess: Option<bool>,
 }
 
 /// One chip per camera view on the map: focusable, selectable, draggable and movable with the
@@ -289,14 +301,9 @@ fn cameras(
             tag.tip.clone()
         };
         let label = mark::label(&name, known, facing);
-        set_a11y(
-            ui,
-            &resp,
-            Role::Button,
-            &a11y_name(&label, position.level),
-            Some(&hint),
-        );
-        if mem.focus_camera.as_ref() == Some(view) {
+        let spoken = a11y_name(&label, position.level);
+        set_a11y(ui, &resp, Role::Button, &spoken, Some(&hint));
+        if mem.focus_camera.as_ref() == Some(view) || mem.correct.take_focus(&view.camera) {
             mem.focus_camera = None;
             resp.request_focus();
         }
@@ -327,6 +334,10 @@ fn cameras(
             name,
             ink: if shown { p.text } else { p.text_muted },
             level: position.level,
+            spoken,
+            camera: view.camera.clone(),
+            guess: label::guessed(&place)
+                .filter(|_| editable && mem.selected.as_ref() == Some(view)),
         });
     }
     msgs

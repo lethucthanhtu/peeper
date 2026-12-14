@@ -18,6 +18,8 @@ enum Effect {
     Send(SitemapMsg),
     /// Put the camera's dot under the pointer so the next click moves it.
     Move(ViewKey),
+    /// Open the correction popover at the camera with this side picked.
+    Correct(CameraKey, Mount),
 }
 
 /// One fact and what each of its taps does, in the same order.
@@ -52,6 +54,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
     match effect {
         Some(Effect::Send(m)) => msgs.push(Msg::Sitemap(m)),
         Some(Effect::Move(v)) => mem.focus_camera = Some(v),
+        Some(Effect::Correct(c, m)) => mem.correct.open(c, m, ui.memory(|m| m.focused())),
         None => {}
     }
 }
@@ -135,7 +138,7 @@ fn place(cx: &Ctx, camera: &CameraKey) -> Row {
     }
     let other_word = place_label::side_word(other_side);
     actions.push(action(Word::Change, say::change_place(&name, other_word)));
-    effects.push(set(other));
+    effects.push(Effect::Correct(camera.clone(), other));
     let fact = Fact {
         label: label.to_owned(),
         value: Some(where_.to_owned()),

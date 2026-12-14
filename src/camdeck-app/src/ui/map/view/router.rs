@@ -73,6 +73,15 @@ impl Facts {
             corrected: false,
         }
     }
+
+    /// Adds what the screen knows: the popover is open, or its Undo toast is up.
+    pub(crate) fn with_correct(self, correct: &super::popover::Correct) -> Self {
+        Self {
+            editing: correct.is_editing(),
+            corrected: correct.is_corrected(),
+            ..self
+        }
+    }
 }
 
 /// Picks the state, in the same order the site map view always checked it: a running scan first,
@@ -183,6 +192,20 @@ mod tests {
         };
         assert_eq!(choose(editing), MapState::Correcting);
         assert_eq!(choose(corrected), MapState::Corrected);
+    }
+
+    #[test]
+    fn the_popover_is_correcting_and_its_toast_is_corrected() {
+        use super::super::popover::Correct;
+        use camdeck_sitemap::CameraKey;
+        use camdeck_sitemap::model::Mount;
+        let camera = CameraKey("kitchen".into());
+        let mut correct = Correct::default();
+        assert_eq!(choose(site().with_correct(&correct)), MapState::Placed);
+        correct.arm(camera.clone(), Mount::Indoor, Mount::Unknown);
+        assert_eq!(choose(site().with_correct(&correct)), MapState::Corrected);
+        correct.open(camera, Mount::Outdoor, None);
+        assert_eq!(choose(site().with_correct(&correct)), MapState::Correcting);
     }
 
     #[test]

@@ -13,5 +13,8 @@ pub(super) fn show(
     mem: &mut ViewState,
     stories: &Site,
 ) -> Vec<Msg> {
-    markers::canvas(ui, cx, mem, stories)
+    let area = ui.available_rect_before_wrap();
+    let mut msgs = markers::canvas(ui, cx, mem, stories);
+    msgs.extend(mem.correct.show(ui, area, cx.site, &|k| cx.name(k)));
+    msgs
 }

@@ -58,9 +58,13 @@ fn a_clear_outdoor_camera_is_not_asked_and_says_it_is_estimated() {
     assert!(row.ends_with("· Auto"), "{row}");
     rig.harness
         .get_by_role_and_label(Role::Button, "Confirm Yard is outside");
-    // The estimate can be corrected in one click.
+    // The estimate can be corrected: Change opens the question with the other side picked.
     rig.harness
         .get_by_role_and_label(Role::Button, "Change Yard to inside")
+        .click();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Confirm")
         .click();
     rig.harness.run();
     let msgs = sent(&rig);

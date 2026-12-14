@@ -203,6 +203,10 @@ fn a_given_answer_can_be_changed() {
         .get_by_role_and_label(Role::Button, "Change Yard to inside")
         .click();
     rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Confirm")
+        .click();
+    rig.harness.run();
     let changed = sent(&rig)
         .into_iter()
         .any(|m| m.contains("SetMountFact") && m.contains("Indoor"));

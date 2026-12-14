@@ -9,10 +9,10 @@ pub(crate) mod cards;
 pub(crate) mod frame;
 mod header;
 pub(crate) mod pill;
-mod popover;
+pub(crate) mod popover;
 pub(crate) mod router;
-mod summary_list;
-mod toast;
+pub(crate) mod summary_list;
+pub(crate) mod toast;
 mod toolbar;
 mod zone_strip;
 
@@ -50,7 +50,7 @@ pub(crate) fn show(
         // Escape closed the map: draw nothing under it that could still react this frame.
         return msgs;
     }
-    let map = router::choose(Facts::read(state));
+    let map = router::choose(Facts::read(state).with_correct(&site_mem.correct));
     header::show(ui, state, map, sketch_mem, &mut msgs);
     if header::has_tools(map) {
         sketch::below(ui, state, found, sketch_mem, &mut msgs);

@@ -28,6 +28,7 @@ use crate::story::site::Site;
 use crate::ui::theme;
 
 mod badge;
+mod correct;
 mod edit;
 mod facing;
 mod heading;
@@ -40,6 +41,7 @@ mod rearm;
 mod result;
 mod sweep;
 mod tray;
+mod undo;
 
 const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];
 

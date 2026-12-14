@@ -5,8 +5,11 @@
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Vec2};
 
 use camdeck_geo::ConfidenceLabel;
+use camdeck_sitemap::model::Placement;
 
+use crate::i18n::map::map2d_edit as say;
 use crate::ui::map::view::pill;
+use crate::ui::sitemap_view::iso::{Place, PlaceFrom};
 use crate::ui::sitemap_view::words;
 use crate::ui::theme;
 
@@ -65,6 +68,26 @@ impl<'a> Pill<'a> {
             edge: theme::palette().border_strong,
         }
     }
+
+    /// The pill of a side the app guessed, in the warning colour: "Auto: outdoor".
+    pub fn guess(outdoor: bool) -> Pill<'static> {
+        let ink = theme::palette().warning;
+        Pill {
+            words: say::guess(outdoor),
+            ink,
+            edge: ink.gamma_multiply(EDGE_ALPHA),
+        }
+    }
+}
+
+/// Whether the app guessed `place` (not the owner), and then whether it guessed outdoor.
+pub fn guessed(place: &Place) -> Option<bool> {
+    let auto = matches!(place.from, Some(PlaceFrom::Mount | PlaceFrom::Position));
+    match place.side {
+        Placement::Inside if auto => Some(false),
+        Placement::Outside if auto => Some(true),
+        _ => None,
+    }
 }
 
 /// The pill saying how sure a position at `level` is: none when Good, the warning colour when
@@ -84,7 +107,13 @@ pub fn confidence(level: ConfidenceLabel) -> Option<Pill<'static>> {
 }
 
 /// Paints `pills` stacked, centred on each other, in the first free place next to `marker`.
-pub fn paint(painter: &egui::Painter, labels: &mut Labels, marker: Rect, pills: &[Pill]) {
+/// Gives back the box of the last pill, `None` when there was no free place.
+pub fn paint(
+    painter: &egui::Painter,
+    labels: &mut Labels,
+    marker: Rect,
+    pills: &[Pill],
+) -> Option<Rect> {
     let laid: Vec<_> = pills
         .iter()
         .map(|p| (pill::galley(painter, p.words, p.ink), p.edge))
@@ -95,16 +124,17 @@ pub fn paint(painter: &egui::Painter, labels: &mut Labels, marker: Rect, pills: 
         .fold(0.0, f32::max);
     let n = laid.len() as f32;
     let height = n * pill::H + (n - 1.0).max(0.0) * STACK_PX;
-    let Some(block) = labels.around(marker, Vec2::new(width, height)) else {
-        return;
-    };
+    let block = labels.around(marker, Vec2::new(width, height))?;
     let mut top = block.top();
+    let mut last = None;
     for (galley, edge) in laid {
         let centre = Pos2::new(block.center().x, top + pill::H * 0.5);
         let rect = Rect::from_center_size(centre, pill::size(&galley));
         pill::paint(painter, rect, galley, edge);
         top += pill::H + STACK_PX;
+        last = Some(rect);
     }
+    last
 }
 
 #[cfg(test)]

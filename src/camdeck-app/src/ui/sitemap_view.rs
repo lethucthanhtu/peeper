@@ -89,6 +89,8 @@ pub struct ViewState {
     pub(crate) zone: Option<crate::ui::map::zone_bar::ZoneEdit>,
     /// The cached map the inside-or-outside guess reads.
     iso: iso::IsoState,
+    /// The inside-or-outside correction: its popover and its Undo toast.
+    pub(crate) correct: crate::ui::map::view::popover::Correct,
 }
 
 /// Tells the view which PTZ cameras "Measure turning range" could measure; call once a frame

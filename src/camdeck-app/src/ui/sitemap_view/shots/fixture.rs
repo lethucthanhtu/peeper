@@ -57,12 +57,15 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
         Scene::Correct => {
             built(&mut state, lang, kitchen_guessed_outside);
             view.selected = Some(view_of(&state, KITCHEN));
+            view.correct.open(key(KITCHEN), Mount::Indoor, None);
         }
         Scene::CorrectDone => {
             built(&mut state, lang, kitchen_guessed_outside);
             let (camera, mount) = (key(KITCHEN), Mount::Indoor);
             sitemap(&mut state, SitemapMsg::SetMountFact { camera, mount });
             view.selected = Some(view_of(&state, KITCHEN));
+            view.correct
+                .arm(key(KITCHEN), Mount::Indoor, Mount::Unknown);
         }
         Scene::ScanFailed => {
             built(&mut state, lang, |_| {});
