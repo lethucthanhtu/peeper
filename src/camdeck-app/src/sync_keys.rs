@@ -210,11 +210,21 @@ impl DirectoryKeys {
     /// session that cannot be ended stops the switch before anything changes. The code in use
     /// cannot be read back on a Ready device, so Easy cannot just upload "the current code".
     pub fn set_mode(&self, account: &Account, mode: EscrowMode) -> Result<ModeChange, ModeError> {
+        self.set_mode_in(self.current_session(), account, mode)
+    }
+
+    /// [`Self::set_mode`] for a caller that read the session already: the outcome is recorded
+    /// only while `session` is still the current one.
+    fn set_mode_in(
+        &self,
+        session: u64,
+        account: &Account,
+        mode: EscrowMode,
+    ) -> Result<ModeChange, ModeError> {
         let escrow = self
             .escrow
             .as_ref()
             .ok_or(ModeError::Failed(SyncError::Unavailable))?;
-        let session = self.current_session();
         let (svc, _) = self.service().map_err(ModeError::Failed)?;
         self.record(EscrowStatus::NotUsed);
         if mode == EscrowMode::Easy {
@@ -264,10 +274,10 @@ impl DirectoryKeys {
     /// [`Self::escrow_status`].
     fn rotated(
         &self,
+        session: u64,
         rotation: Rotation,
         rotate: impl FnOnce() -> Result<RecoveryCode, KeyError>,
     ) -> Result<KeyDone, SyncError> {
-        let session = self.current_session();
         self.record(EscrowStatus::NotUsed);
         let prep = match &self.escrow {
             Some(escrow) => escrow.prepare_rotation(&*self.dir, rotation),
@@ -491,6 +501,9 @@ impl SyncKeys for DirectoryKeys {
     }
 
     fn act(&self, account: &Account, action: &KeyAction) -> Result<KeyDone, SyncError> {
+        // Read once, before anything runs: a session ended while the action runs must not get
+        // its outcome, even if a later step would read the session again.
+        let session = self.current_session();
         let (svc, _) = self.service()?;
         match action {
             KeyAction::Approve(id) => svc
@@ -503,17 +516,17 @@ impl SyncKeys for DirectoryKeys {
                 .inspect(|()| tracing::info!("sync pairing denied"))
                 .map(|()| KeyDone::Denied)
                 .map_err(key_error),
-            KeyAction::Remove(id) => self.rotated(Rotation::Remove, || {
+            KeyAction::Remove(id) => self.rotated(session, Rotation::Remove, || {
                 svc.remove_device(&DeviceId(id.clone()), self.kdf)
             }),
             KeyAction::ConfirmPairing => svc
                 .confirm_pairing()
                 .map(|()| KeyDone::PairingConfirmed)
                 .map_err(key_error),
-            KeyAction::RegenerateRecovery => {
-                self.rotated(Rotation::Regenerate, || svc.regenerate_recovery(self.kdf))
-            }
-            KeyAction::SetMode(mode) => match self.set_mode(account, *mode) {
+            KeyAction::RegenerateRecovery => self.rotated(session, Rotation::Regenerate, || {
+                svc.regenerate_recovery(self.kdf)
+            }),
+            KeyAction::SetMode(mode) => match self.set_mode_in(session, account, *mode) {
                 Ok(change) => Ok(KeyDone::ModeSet {
                     mode: *mode,
                     code: change.code,

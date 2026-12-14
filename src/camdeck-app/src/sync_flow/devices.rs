@@ -15,6 +15,11 @@ impl DeviceNotice {
     /// The devices in `after` that are not among `ids` (the ones this PC saw last time, maybe in
     /// an earlier session), other than this PC itself. Only the added ones can be named: what
     /// was removed in between is gone from the list.
+    ///
+    /// A cut list ends with a [`cut_marker`]: up to that many unknown devices may be the cut ones,
+    /// so the notice shows only when more are unknown, and then names every unknown device.
+    /// A cut device that left the account, or this PC among the cut ones, takes one of those
+    /// places, so a list over the cap can then hide one new device.
     pub fn added_since(ids: &[String], after: &KeyView) -> Option<DeviceNotice> {
         let added: Vec<String> = after
             .devices
@@ -22,7 +27,7 @@ impl DeviceNotice {
             .filter(|d| !d.this_device && !ids.contains(&d.id))
             .map(|d| d.name.clone())
             .collect();
-        (!added.is_empty()).then_some(DeviceNotice {
+        (added.len() > cut_count(ids)).then_some(DeviceNotice {
             removed: Vec::new(),
             added,
         })
@@ -58,6 +63,22 @@ impl DeviceNotice {
         out.added.extend(newer.added);
         out
     }
+}
+
+/// Starts the last line of a saved device list that was cut; device ids never hold it.
+const CUT_PREFIX: char = '+';
+
+/// The line that ends a saved device list with `cut` more ids than it holds.
+pub fn cut_marker(cut: usize) -> String {
+    format!("{CUT_PREFIX}{cut}")
+}
+
+/// How many ids the saved list `ids` left out, from its [`cut_marker`]; 0 for a whole list.
+fn cut_count(ids: &[String]) -> usize {
+    ids.last()
+        .and_then(|l| l.strip_prefix(CUT_PREFIX))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
 }
 
 impl SyncFlow {

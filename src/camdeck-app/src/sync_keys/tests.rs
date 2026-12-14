@@ -444,17 +444,6 @@ fn ids_of(view: &crate::sync_flow::KeyView) -> Vec<String> {
 }
 
 #[test]
-fn a_list_over_the_cap_saves_nothing_so_no_id_is_reported_as_added_every_session() {
-    let dir = Arc::new(MemoryDirectory::new());
-    let (a, _) = first(&dir);
-    a.save_devices_seen(&account(), &["x".to_owned()]);
-    assert!(a.devices_seen(&account()).is_some());
-    let many: Vec<String> = (0..31).map(|i| format!("id{i}")).collect();
-    a.save_devices_seen(&account(), &many);
-    assert_eq!(a.devices_seen(&account()), None);
-}
-
-#[test]
 fn the_saved_device_list_belongs_to_one_account() {
     let dir = Arc::new(MemoryDirectory::new());
     let (a, _) = first(&dir);
@@ -472,3 +461,6 @@ fn the_saved_device_list_belongs_to_one_account() {
         "email case and spaces do not matter"
     );
 }
+
+mod devices_seen;
+mod session;

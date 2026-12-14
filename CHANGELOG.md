@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Windows: Peeper starts on a clean Windows 10 or 11 without the Visual C++ Redistributable; it no longer stops with "VCRUNTIME140.dll was not found". Peeper, its helpers and the bridges now carry their own C runtime.
 
+### Fixed
+- Sync: with more than 30 devices on an account, Peeper still tells you when a new device joins. Before, it forgot which devices you had seen. Signing out with "forget data" can no longer be undone by a device list saved just before it.
+
 ## [0.5.51] - 2026-12-14
 
 ### Changed

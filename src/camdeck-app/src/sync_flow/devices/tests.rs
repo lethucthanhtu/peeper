@@ -73,3 +73,21 @@ fn a_device_added_then_removed_before_it_was_seen_is_only_shown_once() {
     f.key_view_ready(Ok(listing(&[("me", "desk")])));
     assert_eq!(f.device_notice, None, "added then removed cancels out");
 }
+
+#[test]
+fn a_cut_baseline_counts_the_marker_as_unknown_devices_already_seen() {
+    let ids: Vec<String> = ["me", "a", "+1"].map(str::to_owned).to_vec();
+    let same = listing(&[("me", "desk"), ("a", "laptop"), ("b", "phone")]);
+    assert_eq!(DeviceNotice::added_since(&ids, &same), None);
+    let more = listing(&[
+        ("me", "desk"),
+        ("a", "laptop"),
+        ("b", "phone"),
+        ("c", "tab"),
+    ]);
+    assert_eq!(
+        DeviceNotice::added_since(&ids, &more).map(|n| n.added),
+        Some(vec!["phone".to_owned(), "tab".to_owned()]),
+        "more unknown devices than the cut: name every unknown one"
+    );
+}

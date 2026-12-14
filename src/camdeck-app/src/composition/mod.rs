@@ -536,16 +536,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::SyncPushRecords => records::push(state, rt),
         Effect::SyncSignOut { forget_data } => {
             records::signed_out(rt, forget_data);
-            let service = rt.sync.clone();
-            let keys = rt.sync_keys.clone();
-            rt.handle.spawn_blocking(move || {
-                service.sign_out();
-                if forget_data {
-                    keys.forget_all_local();
-                } else {
-                    keys.forget_local();
-                }
-            });
+            sync_keys::sign_out(rt, forget_data);
         }
         Effect::ForgetLanSecret(id) => records::forget_lan_secret(rt, &id),
         Effect::SyncForgetLocal => {

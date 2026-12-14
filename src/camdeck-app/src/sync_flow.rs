@@ -16,7 +16,7 @@ use crate::sync_escrow::{EscrowMode, EscrowStatus};
 mod devices;
 mod mode;
 mod report;
-pub use devices::DeviceNotice;
+pub use devices::{DeviceNotice, cut_marker};
 pub use mode::{
     ModeRead, ModeState, ModeView, first_mode, mode_choice, skip_saved_step, skip_saved_step_done,
 };

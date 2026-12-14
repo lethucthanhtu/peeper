@@ -6,7 +6,7 @@
 
 use camdeck_sync::keys::LocalKeyStore;
 
-use crate::sync_flow::Account;
+use crate::sync_flow::{Account, cut_marker};
 use crate::sync_mode::account_tag;
 
 /// Where the last list is kept.
@@ -31,20 +31,29 @@ pub fn load(store: &dyn LocalKeyStore, account: &Account) -> Option<Vec<String>>
 
 /// Save the ids the user has seen. A store that cannot save leaves the old list, which at worst
 /// shows a device once more.
+///
+/// The ids are joined by newlines, so an id that is not plain letters, digits and dashes is
+/// skipped: it could split into two ids or pass for the cut marker. Over the cap, the first
+/// [`MAX_IDS`] ids are kept with a marker that counts the rest, so the baseline is never lost.
 pub fn save(store: &dyn LocalKeyStore, account: &Account, ids: &[String]) {
-    // A list over the cap cannot be kept whole, and a cut one would report the cut ids as added
-    // in every session: keep nothing, so no list is compared.
-    if ids.len() > MAX_IDS {
-        store.delete(DEVICES_SEEN_NAME);
-        return;
+    let mut kept: Vec<String> = ids.iter().filter(|id| is_plain(id)).cloned().collect();
+    if kept.len() > MAX_IDS {
+        let cut = kept.len() - MAX_IDS;
+        kept.truncate(MAX_IDS);
+        kept.push(cut_marker(cut));
     }
-    if load(store, account).as_deref() == Some(ids) {
+    if load(store, account).as_deref() == Some(kept.as_slice()) {
         return; // unchanged: every refresh of the list would otherwise rewrite the store
     }
     let mut bytes = account_tag(account).to_vec();
-    for id in ids {
+    for id in &kept {
         bytes.extend_from_slice(id.as_bytes());
         bytes.push(b'\n');
     }
     let _ = store.save(DEVICES_SEEN_NAME, &bytes);
+}
+
+/// A device id that can be stored in the list as is.
+fn is_plain(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }

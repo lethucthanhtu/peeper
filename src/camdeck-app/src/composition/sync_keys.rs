@@ -1,6 +1,8 @@
 //! The end-to-end key effects (ADR-0051, ADR-0077): each runs off the UI thread and answers with
 //! one message. Nothing here reads or logs a key or a recovery code.
 
+use std::sync::{OnceLock, mpsc};
+
 use super::Runtime;
 use super::runtime::Notifier;
 use crate::state::{AppState, Msg};
@@ -53,17 +55,65 @@ pub(super) fn act(rt: &Runtime, n: Notifier, account: Account, action: KeyAction
     });
 }
 
+/// Signs out, then deletes what this PC keeps for the account: everything with `forget_data`,
+/// else the session only. In line with the other local writes, see [`in_order`].
+pub(super) fn sign_out(rt: &Runtime, forget_data: bool) {
+    let service = rt.sync.clone();
+    let keys = rt.sync_keys.clone();
+    in_order(rt, move || {
+        service.sign_out();
+        if forget_data {
+            keys.forget_all_local();
+        } else {
+            keys.forget_local();
+        }
+    });
+}
+
 /// Deletes everything this PC keeps for sync (local only).
 pub(super) fn forget_all(rt: &Runtime) {
     let keys = rt.sync_keys.clone();
-    rt.handle.spawn_blocking(move || keys.forget_all_local());
+    in_order(rt, move || keys.forget_all_local());
 }
 
 /// Saves the device ids the user has seen (local only).
 pub(super) fn save_devices(rt: &Runtime, account: Account, ids: Vec<String>) {
     let keys = rt.sync_keys.clone();
-    rt.handle
-        .spawn_blocking(move || keys.save_devices_seen(&account, &ids));
+    in_order(rt, move || keys.save_devices_seen(&account, &ids));
+}
+
+/// A local write waiting for [`in_order`].
+type Write = Box<dyn FnOnce() + Send>;
+
+/// Runs the local writes one at a time, in the order they were asked for, on one thread of their
+/// own: a save asked before a forget-all can then never run after it and bring the list back.
+/// A write that panics is caught, so the ones behind it still run. Should that thread not start,
+/// each write runs on the blocking pool as before, unordered.
+fn in_order(rt: &Runtime, write: impl FnOnce() + Send + 'static) {
+    static WRITER: OnceLock<Option<mpsc::Sender<Write>>> = OnceLock::new();
+    let writer = WRITER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Write>();
+        std::thread::Builder::new()
+            .name("sync-local-writes".into())
+            .spawn(move || {
+                for write in rx {
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(write)).is_err() {
+                        tracing::error!("a local sync write panicked");
+                    }
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    });
+    let write: Write = Box::new(write);
+    let write = match writer {
+        Some(tx) => match tx.send(write) {
+            Ok(()) => return,
+            Err(mpsc::SendError(write)) => write,
+        },
+        None => write,
+    };
+    rt.handle.spawn_blocking(write);
 }
 
 #[cfg(test)]
@@ -87,6 +137,8 @@ mod tests {
     struct SpyKeys {
         saved: Mutex<Vec<Vec<String>>>,
         first: Mutex<Vec<EscrowMode>>,
+        /// The local writes, in the order they ran.
+        writes: Mutex<Vec<&'static str>>,
     }
 
     impl SyncKeys for SpyKeys {
@@ -104,7 +156,10 @@ mod tests {
             Some(vec!["old".into()])
         }
         fn save_devices_seen(&self, _: &Account, ids: &[String]) {
+            // Slow on purpose: a forget-all queued after it must still run after it.
+            std::thread::sleep(Duration::from_millis(100));
             self.saved.lock().unwrap().push(ids.to_vec());
+            self.writes.lock().unwrap().push("save");
         }
         fn act(&self, _: &Account, _: &KeyAction) -> Result<KeyDone, SyncError> {
             Ok(KeyDone::NewRecovery(RecoveryText::new("code".into())))
@@ -116,7 +171,9 @@ mod tests {
         fn escrow_status(&self) -> EscrowStatus {
             EscrowStatus::Stored
         }
-        fn forget_all_local(&self) {}
+        fn forget_all_local(&self) {
+            self.writes.lock().unwrap().push("forget all");
+        }
     }
 
     fn account() -> Account {
@@ -157,6 +214,7 @@ mod tests {
         let keys = Arc::new(SpyKeys {
             saved: Mutex::new(Vec::new()),
             first: Mutex::new(Vec::new()),
+            writes: Mutex::new(Vec::new()),
         });
         rt.sync_keys = keys.clone();
         Fixture {
@@ -239,5 +297,20 @@ mod tests {
             vec![EscrowMode::Strict, EscrowMode::Easy],
             "no record: Strict; then the picked mode"
         );
+    }
+
+    #[test]
+    fn a_save_queued_before_forget_all_never_runs_after_it() {
+        let mut f = fixture();
+        let save = Effect::SyncDevicesSave(account(), vec!["me".to_owned()]);
+        super::super::apply(save, &f.state, &mut f.rt);
+        super::super::apply(Effect::SyncForgetLocal, &f.state, &mut f.rt);
+        camdeck_core::test_support::wait_until(
+            "the writes did not run",
+            Duration::from_secs(10),
+            Duration::from_millis(5),
+            || f.keys.writes.lock().unwrap().len() == 2,
+        );
+        assert_eq!(*f.keys.writes.lock().unwrap(), vec!["save", "forget all"]);
     }
 }
