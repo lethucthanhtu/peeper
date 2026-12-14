@@ -15,12 +15,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use camdeck_config::model::Config;
+use camdeck_core::secret::SecretStore;
 use camdeck_sync::Keyring;
 use camdeck_sync::records::merge::Change;
 
 use super::guard::Base;
 use super::mapper::items;
 use super::round::{Pending, RoundError, finish, start};
+use super::secret_round::Local;
+use super::secret_store::Secrets;
 use super::state_file::StateFile;
 use crate::cloud::records::{RecordTransport, TransportError};
 use crate::sync_flow::{SyncError, SyncReport};
@@ -93,6 +96,8 @@ pub struct Records {
     pushed: Mutex<Option<u64>>,
     /// Bumped by every cancel; a phase that saw an older value is dropped.
     epoch: AtomicU64,
+    /// Camera passwords, when this build syncs them (ADR-0081).
+    secrets: Option<Secrets>,
 }
 
 impl Records {
@@ -121,6 +126,21 @@ impl Records {
             first: AtomicBool::new(true),
             pushed: Mutex::new(None),
             epoch: AtomicU64::new(0),
+            secrets: None,
+        }
+    }
+
+    /// Also sync the camera passwords of `store` while the user lets them (ADR-0081).
+    pub fn with_secrets(mut self, store: Arc<dyn SecretStore>) -> Records {
+        self.secrets = Some(Secrets::new(store));
+        self
+    }
+
+    /// What a round syncs from `cfg`; see [`Secrets::local`].
+    fn local<'a>(&self, cfg: &'a Config, fresh: &[String]) -> Local<'a> {
+        match &self.secrets {
+            Some(s) => s.local(cfg, fresh),
+            None => Local::from(cfg),
         }
     }
 
@@ -183,7 +203,7 @@ impl RecordSync for Records {
             &*self.transport,
             &keyring,
             &self.file,
-            cfg,
+            self.local(cfg, &[]),
             (self.now_ms)(),
             first,
             &|| self.epoch() == seen,
@@ -199,7 +219,13 @@ impl RecordSync for Records {
     }
 
     fn push(&self, cfg: &Config) -> Result<SyncReport, SyncError> {
-        let (seen, InFlight { pending, keyring }) = {
+        let (
+            seen,
+            InFlight {
+                mut pending,
+                keyring,
+            },
+        ) = {
             let mut round = self.round();
             let Some(taken) = round.take() else {
                 return Err(SyncError::Cancelled);
@@ -209,12 +235,17 @@ impl RecordSync for Records {
         let now = (self.now_ms)();
         self.still(seen)?;
         let live = || self.epoch() == seen;
+        let (held, base) = pending.take_secrets();
+        let passwords =
+            (self.secrets.as_ref()).map_or_else(Vec::new, |s| s.apply(cfg, &held, base));
+        pending.guard_secrets(&held, &passwords);
+        let src = self.local(cfg, &passwords);
         let mut report = finish(
             &*self.transport,
             &keyring,
             &self.file,
             pending,
-            cfg,
+            src,
             now,
             &live,
         )
@@ -223,6 +254,7 @@ impl RecordSync for Records {
         self.first.store(false, Ordering::Release);
         *self.pushed() = Some(digest(cfg));
         report.at = i64::try_from(now / 1000).unwrap_or(0);
+        report.passwords = (self.secrets.as_ref()).map_or_else(Vec::new, Secrets::take_stored);
         Ok(report)
     }
 

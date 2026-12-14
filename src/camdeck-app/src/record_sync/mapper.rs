@@ -16,13 +16,14 @@ use serde::{Deserialize, Serialize};
 /// Payload schema this build writes and reads.
 pub const SCHEMA: u32 = 1;
 
-/// Whether camera addresses (host, ports, user name, stream paths) sync. Passwords never do.
+/// Whether camera addresses (host, ports, user name, stream paths) sync. Passwords sync apart,
+/// as [`RecordKind::Secret`] (see [`secret`](super::secret)).
 pub const SYNC_CAMERA_ADDRESSES: bool = true;
 
 /// Local id of the one `prefs` item.
 pub const PREFS_ID: &str = "prefs";
 
-/// The kinds this build syncs.
+/// The config kinds this build syncs. Camera passwords add [`RecordKind::Secret`] when they sync.
 pub const KINDS: &[RecordKind] = &[RecordKind::Camera, RecordKind::Prefs];
 
 /// Longest text field a payload may carry; longer values are refused as unusable.
@@ -109,7 +110,7 @@ fn opt_ok(s: &Option<String>) -> bool {
 /// Whether `id` has the shape `provider` gives its cameras: `lan:<uuid>` for LAN (letters,
 /// digits, `-` and `_` only, as it names a stored password) and `bridge:<bridge>:<vendor id>`
 /// for that bridge. A record cannot claim one provider with the id of another.
-fn id_fits(id: &DeviceId, provider: &ProviderId) -> bool {
+pub(super) fn id_fits(id: &DeviceId, provider: &ProviderId) -> bool {
     let Some(kind) = provider.kind() else {
         return false;
     };

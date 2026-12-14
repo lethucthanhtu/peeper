@@ -349,9 +349,11 @@ Peeper syncs two kinds of data between the PCs that are signed in to your accoun
 
 This is the first version, so some things stay on each PC:
 
-- **Camera passwords never sync.** Enter the password again on each PC. A camera that arrives on a
-  new PC shows up without a password and asks for it there. The per-PC switch for storing a
-  password does not sync either. If another PC changes a camera's host, ports or user name, this
+- **Camera passwords sync only with Sync camera passwords on** (Settings > Accounts & bridges,
+  on by default, per PC). A password reaches a camera only if its host, ports and user name match.
+  On an Easy account the sync operator could read synced passwords; Strict keeps them end to end
+  encrypted. With the switch off, a camera that arrives on a new PC asks for its password there.
+  If another PC changes a camera's host, ports or user name, this
   PC deletes the password it stored for that camera and asks for it again, so the old password is
   never sent to the new address.
 - **Cloud accounts.** Bridge accounts and their credentials, app keys and secrets, tokens,
@@ -1356,7 +1358,7 @@ word **Error**, so you do not have to rely on colour.
 | | **Use system title bar** | Use the standard Windows title bar for the main window and popups. |
 | | **Keep popups on top of other windows** | Off by default. On: popups stay above other apps even after you switch away. Off: popups move with Peeper and go behind other apps on Alt+Tab. Alt+Tab still lists Peeper once. |
 | | **Reduce motion** | Follows the Windows setting **Show animations in Windows** (Accessibility > Visual effects). When Windows turns animations off, or `reduce_motion = true` is set under `[ui]` in `config.toml`, fades and the tile spinner stop and the waiting bar stands still. |
-| **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it syncs your cameras and some settings between your PCs, end to end encrypted. Camera passwords never sync. Turning the **Cloud sync** switch off keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
+| **Accounts & bridges** | **Peeper account** | Shows **Local mode** (the default, no account). **Sign in with Google** is optional and works only in a build with a sync service; it syncs your cameras and some settings between your PCs, end to end encrypted. Camera passwords sync while **Sync camera passwords** is on. Turning the **Cloud sync** switch off keeps Peeper in Local mode and hides sign-in. **Sign out** asks you to confirm and can also forget the sync data on this PC. See [Peeper account and sync](#peeper-account-and-sync). |
 | | **Bridges** | **Manage** opens the accounts and bridges dialog, where you sign in to EZVIZ or Imou and manage bridges. See [Sign in to a cloud account](#sign-in-to-a-cloud-account). |
 | **Areas** | **New area**, **Suggested areas**, **Your areas** | Group cameras by place (such as Garden or Front yard). Create, rename or delete areas, assign and reorder cameras, or accept/ignore local suggestions built from saved groups, camera names, local network, or cloud account (never applied automatically). Each camera belongs to at most one area, and linked LAN and cloud cameras count as one. |
 | **Storage** | **Snapshots** | Type a full path and click **Apply**, or click **Browse…** to pick a folder. **Reset** goes back to the default. A folder on drive C: is allowed, with a warning. |

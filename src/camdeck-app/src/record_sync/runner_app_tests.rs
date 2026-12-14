@@ -21,7 +21,7 @@ fn run(st: &mut AppState, records: &Records, fx: &[Effect]) -> SyncReport {
     let fx = update(st, Msg::SyncPulled(Ok(Pulled(changes, base))));
     assert!(matches!(fx.last(), Some(Effect::SyncPushRecords)));
     let report = records.push(&st.to_config()).expect("push");
-    update(st, Msg::SyncFinished(Ok(report)));
+    update(st, Msg::SyncFinished(Ok(report.clone())));
     report
 }
 

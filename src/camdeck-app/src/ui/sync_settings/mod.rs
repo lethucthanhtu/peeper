@@ -26,6 +26,9 @@ mod kittest_tests;
 mod mode;
 #[cfg(test)]
 mod mode_tests;
+mod passwords;
+#[cfg(test)]
+mod passwords_tests;
 mod recovery;
 mod round;
 #[cfg(test)]
@@ -47,6 +50,7 @@ use approval::approval_card;
 use devices::devices;
 pub use form::SyncForm;
 use mode::mode_section;
+use passwords::passwords_row;
 use recovery::recovery_card;
 use round::{cameras_need_password, last_round};
 pub use status::{error_text, status_icon, status_text, tone};
@@ -286,6 +290,7 @@ fn signed_in(
         // Nothing syncs until the keys are usable here; the card above says what to do.
         return;
     }
+    passwords_row(ui, state, msgs);
     theme::settings_divider(ui);
     ui.add_space(space::SM);
     // The status line above already announces "Sync failed"; the details stay a plain notice so

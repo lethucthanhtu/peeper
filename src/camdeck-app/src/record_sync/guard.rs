@@ -62,7 +62,7 @@ impl Base {
     }
 
     /// Whether `live` holds the item otherwise than it was when the pull began.
-    fn edited(&self, live: &[LocalItem], kind: RecordKind, local_id: &str) -> bool {
+    pub(super) fn edited(&self, live: &[LocalItem], kind: RecordKind, local_id: &str) -> bool {
         self.0.is_some()
             && live_digest(live, kind, local_id).as_deref() != self.digest_of(kind, local_id)
     }

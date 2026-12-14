@@ -52,7 +52,7 @@ passwords, per-camera preferences, areas and the map, and the layout.
   no migration: it only checks the length of the kind name.
 - A pulled password is applied only when its login fingerprint (a hash of host, port and user)
   matches the camera, so a password never lands on a camera whose host or user changed.
-- A local, per-account consent flag replaces the Strict-only gate of ADR-0077 §6. It is on by
+- A device-local consent flag replaces the Strict-only gate of ADR-0077 §6. It is on by
   default on this device, both for Easy and Strict; the user can turn it off in Settings. The
   server may clear it, never set it. Switching between Easy and Strict no longer turns it off.
 - After **Remove device** or **New recovery code**, the `secret` rows are sealed again under the

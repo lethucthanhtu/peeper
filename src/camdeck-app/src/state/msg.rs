@@ -168,6 +168,9 @@ pub enum Msg {
     },
     /// The "Turn off cloud sync completely" switch (local mode). Refused while signed in.
     SetCloudOff(bool),
+    /// The "Sync camera passwords" switch (ADR-0081): whether LAN camera passwords travel through
+    /// the record sync. Saved on this device only; it starts no sync run.
+    SetSyncPasswords(bool),
     /// The user pressed "Check for updates".
     CheckForUpdates,
     /// The update ticker (at start and every 30 minutes) with the current unix time: runs the

@@ -68,6 +68,9 @@ pub struct SettingsView {
     /// "Turn off cloud sync completely": the client never calls the sync backend and the account
     /// UI is hidden (local mode). Offered only while signed out.
     pub cloud_off: bool,
+    /// "Sync camera passwords" (ADR-0081): LAN camera passwords travel through the record sync.
+    /// Device-local and on by default; never set from the server or from the synced preferences.
+    pub sync_passwords: bool,
     /// The Easy or Strict choice made on the sign-in form, and when. Used only if that sign-in
     /// creates the account; `None` means no record (Strict).
     pub sync_choice: Option<camdeck_config::model::ModeChoice>,
@@ -321,6 +324,16 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         other => unrouted(other),
     }
+}
+
+/// The saved map positions, each one clamped to the map; a position that cannot be used is dropped.
+pub(super) fn sanitized_map_cameras(
+    saved: &BTreeMap<String, MapPoint>,
+) -> BTreeMap<String, MapPoint> {
+    saved
+        .iter()
+        .filter_map(|(k, v)| v.sanitize().map(|p| (k.clone(), p)))
+        .collect()
 }
 
 /// Agent access as loaded. Before ADR-0047's addendum, access meant a same-user pipe and HTTP was a

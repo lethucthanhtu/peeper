@@ -226,11 +226,14 @@ fn run(
             ))),
         );
         rt.sync_keys = keys.clone();
-        rt.records = Arc::new(camdeck_app::record_sync::runner::Records::new(
-            Arc::new(camdeck_app::cloud::records::SupabaseRecords::new(sessions)),
-            keys,
-            camdeck_app::record_sync::state_file::StateFile::in_home(dir.root()),
-        ));
+        rt.records = Arc::new(
+            camdeck_app::record_sync::runner::Records::new(
+                Arc::new(camdeck_app::cloud::records::SupabaseRecords::new(sessions)),
+                keys,
+                camdeck_app::record_sync::state_file::StateFile::in_home(dir.root()),
+            )
+            .with_secrets(secrets.clone()),
+        );
     }
     if let Ok(exe) = std::env::current_exe() {
         rt.exe_path = exe;

@@ -195,12 +195,13 @@ This check proves that cameras move between PCs. You need two PCs with the same 
 - [ ] On PC A, click **Sync now**, or wait up to 5 minutes. PC A shows **Up to date**.
 - [ ] On PC B, click **Sync now**, or wait up to 5 minutes. The camera appears in the list and
       grid with the same name.
-- [ ] The camera on PC B asks for its password. Passwords do not sync. Enter it and the picture
+- [ ] With **Sync camera passwords** on (the default), the camera on PC B opens without asking
+      for its password. With the switch off on PC A, PC B asks for it; enter it and the picture
       opens.
 - [ ] Rename the camera on PC B. Within about 10 seconds PC B starts a round, and the new name
       reaches PC A on its next round.
 - [ ] On PC A, change the camera's host or user name. After both PCs have synced, the camera on
-      PC B asks for its password again.
+      PC B uses the new address. With the switch off, PC B asks for its password again.
 - [ ] In the Supabase **Table Editor**, the new rows in `records` show no camera name, host or
       user name.
 
@@ -220,7 +221,8 @@ the build, the mode and what failed.
       Sandbox with networking on and sign in there. The Sandbox is a new device each time it
       starts, so remove it from **Keys and devices** on PC A when you are done. Removing a
       device makes a new recovery code; save it.
-- [ ] **Password needed once.** Each camera on the new device asks for its password once. After
+- [ ] **Password needed once.** With **Sync camera passwords** off, each camera on the new device
+      asks for its password once. After
       you enter it, the camera opens, and it does not ask again after a restart.
 - [ ] **Sign out.** On the new device, click **Sign out**. Peeper returns to signed out, and the
       cameras stay in the list.
@@ -242,8 +244,10 @@ records came from a newer Peeper (update Peeper on this PC).
 
 The usual causes, in order:
 
-1. **Peeper does not sync camera passwords**, so each PC asks for each camera's password once. Open the camera on PC B
-   and enter its password.
+1. **The camera password did not arrive.** A password syncs only while **Sync camera passwords**
+   is on, and only to a camera with the same host, ports and user name. If you just turned the
+   switch on, passwords synced earlier arrive at the next full sync: when Peeper starts, or within
+   6 hours. Otherwise open the camera on PC B and enter its password once.
 2. **Camera hosts are LAN addresses.** A synced camera keeps the address PC A uses, such as
    `192.168.1.20`. That address only works inside the network the camera is on. A PC on another
    network (an office, a phone hotspot, another home) cannot reach it without a VPN, Tailscale or a

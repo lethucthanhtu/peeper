@@ -46,16 +46,29 @@ pub fn pulled(state: &mut AppState, result: Result<Pulled, SyncError>) -> Vec<Ef
     }
 }
 
-/// A round ended: show the result and plan the next automatic round.
+/// A round ended: show the result and plan the next automatic round. Cameras whose password
+/// came from another device stop asking for one, and reopen with it (ADR-0081).
 pub fn round_finished(state: &mut AppState, result: Result<SyncReport, SyncError>) -> Vec<Effect> {
     if stale(&result) {
         return Vec::new();
     }
+    let mut fx = Vec::new();
     if live(state) {
         state.sync_auto.finished(&result);
+        let ids = result.as_ref().map_or(&[][..], |r| &r.passwords);
+        let waiting = (!ids.is_empty()).then(|| state.to_config().camera);
+        for cam in waiting.into_iter().flatten() {
+            if cam.needs_secret && ids.iter().any(|i| i == cam.id.as_str()) {
+                let cam = CameraConfig {
+                    needs_secret: false,
+                    ..cam
+                };
+                fx.extend(update(state, Msg::EditCamera(cam)));
+            }
+        }
     }
     state.sync.finished(result);
-    Vec::new()
+    fx
 }
 
 /// A phase that a sign-out cut short: it belongs to a round that is gone, so it must not end

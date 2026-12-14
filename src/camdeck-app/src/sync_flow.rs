@@ -300,7 +300,7 @@ pub fn run_sign_in(service: &dyn SyncService) -> Result<(Account, Preview), Sync
 }
 
 /// Where the flow is, for the Settings page and the status indicator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncStatus {
     SignedOut,
     SigningIn,
@@ -720,7 +720,7 @@ mod tests {
             pulled: 9,
             ..SyncReport::default()
         };
-        f.finished(Ok(report));
+        f.finished(Ok(report.clone()));
         assert_eq!(f.status, SyncStatus::UpToDate(report));
         assert_eq!(f.indicator(), (Tone::Good, SyncStatusText::UpToDate));
         assert!(f.begin_sync().is_some(), "Sync now still works");

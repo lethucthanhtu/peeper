@@ -5,7 +5,9 @@
 //! [`RecordTransport`](crate::cloud::records::RecordTransport). [`runner`] holds a round between
 //! its two phases for the app, [`apply`] applies pulled changes on the UI thread, [`applying`]
 //! covers a stop between applying and saving, [`guard`] keeps an edit made while the pull ran, and
-//! [`schedule`] decides when the next round runs by itself.
+//! [`schedule`] decides when the next round runs by itself. Camera passwords sync as their own
+//! kind (ADR-0081): [`secret`] is the payload, [`secret_round`] how a round carries it and
+//! [`secret_store`] the credential store side.
 
 pub mod apply;
 pub mod applying;
@@ -14,4 +16,7 @@ pub mod mapper;
 pub mod round;
 pub mod runner;
 pub mod schedule;
+pub mod secret;
+pub mod secret_round;
+pub mod secret_store;
 pub mod state_file;

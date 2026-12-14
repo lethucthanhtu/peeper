@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Sync: camera passwords now sync between your devices (switch **Sync camera passwords** in Settings > Accounts & bridges; on by default). On an Easy account the sync operator could read them; Strict keeps them end-to-end encrypted.
+
 ### Changed
 - The 2D map is a developer preview for now: release builds hide the Map entry and **Open map**, and never run the map scan. Developer builds turn it on with the `preview` build feature. Audio features will use the same flag once they land.
 - Map: the 2D map screen has a new header ("2D map", "Relative coordinates") with **Re-scan**, a strip of area chips ("Yard · 2 cameras") over a built map, and new cards for the empty map, a running scan (count, progress bar, **Stop scan**) and a scan that stopped before any map was made (**Retry**). Screen readers hear the progress and the failure at once.

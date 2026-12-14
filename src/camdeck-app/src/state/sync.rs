@@ -31,6 +31,11 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 vec![Effect::SaveConfig, Effect::SyncRestore]
             }
         }
+        Msg::SetSyncPasswords(on) if state.settings.sync_passwords == on => Vec::new(),
+        Msg::SetSyncPasswords(on) => {
+            state.settings.sync_passwords = on;
+            vec![Effect::SaveConfig]
+        }
         Msg::SyncSignIn(_) if state.settings.cloud_off => Vec::new(),
         Msg::SyncSignIn(mode) => {
             if state.sync.begin_sign_in() {
@@ -59,8 +64,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             sync_next(&state.sync, next)
         }
         Msg::SyncFinished(result) => {
-            crate::record_sync::apply::round_finished(state, result);
-            refresh_key_view(&state.sync)
+            let mut fx = crate::record_sync::apply::round_finished(state, result);
+            fx.extend(refresh_key_view(&state.sync));
+            fx
         }
         Msg::SyncPulled(result) => crate::record_sync::apply::pulled(state, result),
         Msg::SyncTick => crate::record_sync::apply::tick(state).into_iter().collect(),

@@ -172,6 +172,9 @@ all accounts. This ADR does not build that.
 
 ### 6. The camera-password gate (requirement for a later lane)
 
+Superseded by [ADR-0081](0081-account-pull-all.md): the gate is the device-local **Sync camera
+passwords** flag, on by default for Easy and Strict. The rules below are kept as history.
+
 The ADR-0066 `secret` kind and its **Sync camera passwords** switch do not exist yet (ADR-0066
 says there is no `secret` kind). The lane that builds them must follow these rules:
 

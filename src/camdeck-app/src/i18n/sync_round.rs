@@ -19,8 +19,8 @@ pub fn need_password(n: usize) -> String {
 
 /// Same as [`need_password`], in a chosen language.
 pub fn need_password_in(lang: Lang, n: usize) -> String {
-    const EN: &str = "Peeper does not sync camera passwords, so each PC asks once.";
-    const VI: &str = "Peeper không đồng bộ mật khẩu camera, nên mỗi máy hỏi một lần.";
+    const EN: &str = "Type it once here, or turn on \"Sync camera passwords\" on a PC that has it.";
+    const VI: &str = "Hãy nhập một lần ở đây, hoặc bật \"Đồng bộ mật khẩu camera\" trên máy đã có.";
     match (lang, n) {
         (Lang::En, 1) => format!("1 camera on this PC waits for its password. {EN}"),
         (Lang::En, _) => format!("{n} cameras on this PC wait for their password. {EN}"),

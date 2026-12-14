@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 /// `[sync]`: the cloud-sync switch and the recovery mode picked at first sign-in.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SyncConfig {
     /// "Turn off cloud sync completely": the sign-in is hidden and the sync client never contacts
@@ -22,6 +22,26 @@ pub struct SyncConfig {
         deserialize_with = "lenient_choice"
     )]
     pub first_mode: Option<ModeChoice>,
+    /// "Sync camera passwords" (ADR-0081): whether LAN camera passwords travel through the
+    /// encrypted record sync. A device-local choice, on unless the user turns it off; it is never
+    /// set from a server value or from the synced preferences.
+    #[serde(skip_serializing_if = "is_on")]
+    pub sync_passwords: bool,
+}
+
+impl Default for SyncConfig {
+    fn default() -> SyncConfig {
+        SyncConfig {
+            cloud_off: false,
+            first_mode: None,
+            sync_passwords: true,
+        }
+    }
+}
+
+/// Serde: a switch that is on is the default and is not written.
+fn is_on(on: &bool) -> bool {
+    *on
 }
 
 impl SyncConfig {
@@ -101,6 +121,30 @@ mod tests {
             crate::migrate::CURRENT,
             "the schema version is untouched"
         );
+    }
+
+    #[test]
+    fn camera_passwords_sync_by_default_and_only_the_off_choice_is_written() {
+        // No key, and no `[sync]` table at all: on.
+        let c: Config = toml::from_str("version = 2\n[sync]\ncloud_off = true\n").unwrap();
+        assert!(c.sync.sync_passwords, "a missing key means on");
+        let c: Config = toml::from_str("version = 2\n").unwrap();
+        assert!(c.sync.sync_passwords);
+        // On is the default, so the file stays as it was.
+        let text = toml::to_string(&Config::default()).unwrap();
+        assert!(!text.contains("sync_passwords"), "{text}");
+        assert!(SyncConfig::default().is_default());
+
+        let mut c = Config::default();
+        c.sync.sync_passwords = false;
+        assert!(!c.sync.is_default());
+        let text = toml::to_string(&c).unwrap();
+        assert!(
+            text.contains("[sync]") && text.contains("sync_passwords = false"),
+            "{text}"
+        );
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(!back.sync.sync_passwords);
     }
 
     #[test]

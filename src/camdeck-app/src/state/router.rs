@@ -116,6 +116,7 @@ fn route(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         m @ (Msg::SyncStart
         | Msg::SyncRestored { .. }
         | Msg::SetCloudOff(..)
+        | Msg::SetSyncPasswords(..)
         | Msg::SyncSignIn(..)
         | Msg::SyncCancelSignIn
         | Msg::SyncSignedIn(..)

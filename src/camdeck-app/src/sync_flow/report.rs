@@ -1,7 +1,7 @@
 //! What a finished sync round came to (ADR-0063).
 
-/// What one finished sync round came to, in counts only (ADR-0063).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What one finished sync round came to, in counts and camera ids only (ADR-0063).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncReport {
     /// Remote versions taken in.
     pub pulled: usize,
@@ -15,4 +15,7 @@ pub struct SyncReport {
     pub too_large: usize,
     /// When the round finished, in Unix seconds; 0 when unknown.
     pub at: i64,
+    /// Ids of the cameras whose password came from another device this round (ADR-0081). Never
+    /// the passwords.
+    pub passwords: Vec<String>,
 }

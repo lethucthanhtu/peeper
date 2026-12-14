@@ -15,6 +15,8 @@ struct Pc {
     sessions: Arc<Sessions>,
     keys: Arc<DirectoryKeys>,
     records: Records,
+    /// The PC's credential store, where its camera passwords live.
+    passwords: Arc<InMemorySecretStore>,
     cfg: Config,
     _dir: tempfile::TempDir,
 }
@@ -49,16 +51,19 @@ fn pc(mock: &Arc<MockSupabase>) -> Pc {
         .with_escrow(directory),
     );
     let dir = tempfile::tempdir().expect("dir");
+    let passwords = Arc::new(InMemorySecretStore::new());
     let records = Records::with_clock(
         Arc::new(SupabaseRecords::new(sessions.clone())),
         keys.clone(),
         StateFile::in_home(dir.path()),
         Box::new(|| NOW),
-    );
+    )
+    .with_secrets(passwords.clone());
     Pc {
         sessions,
         keys,
         records,
+        passwords,
         cfg: Config::default(),
         _dir: dir,
     }
@@ -114,7 +119,7 @@ fn a_second_pc_on_easy_pulls_every_camera_without_its_password() {
     assert_eq!(b.keys.prepare(&account()), Ok(KeyOutcome::Ready));
     let report = b.round().expect("b");
     assert_eq!(ids(&b.cfg), ["lan:aa", "lan:bb"]);
-    assert_eq!(b.need_password(), 2, "passwords never travel");
+    assert_eq!(b.need_password(), 2, "A holds no password to send");
     assert_eq!(a.need_password(), 0);
     assert_eq!(report.unreadable, 0);
 }
@@ -232,3 +237,6 @@ fn signing_in_again_after_removing_sync_data_does_not_duplicate_cameras() {
 
 #[path = "runner_app_tests.rs"]
 mod app;
+
+#[path = "runner_secret_tests.rs"]
+mod secrets;

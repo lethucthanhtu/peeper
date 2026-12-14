@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use camdeck_config::model::{CameraConfig, LanguagePref};
+use camdeck_config::model::{CameraConfig, Config, LanguagePref};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_core::secret::InMemorySecretStore;
 

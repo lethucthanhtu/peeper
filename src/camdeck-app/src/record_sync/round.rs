@@ -12,10 +12,9 @@
 //! such items, and [`finish`] rewinds their state (see [`guard`](super::guard)) so the edit is
 //! stamped newer than the pulled version and pushed.
 
-use camdeck_config::model::Config;
 use camdeck_sync::Keyring;
 use camdeck_sync::records::batch::{batches, mark_pushed, outgoing};
-use camdeck_sync::records::merge::{Change, LocalItem, detect, merge, settle};
+use camdeck_sync::records::merge::{Change, LocalItem, merge, settle};
 use camdeck_sync::records::open::{open_rows, wanted};
 use camdeck_sync::records::pace::{needs_full, pull_floor};
 use camdeck_sync::records::{HlcClock, HlcError, RecordError, SyncState};
@@ -23,7 +22,8 @@ use thiserror::Error;
 
 use super::applying::{ApplyMarker, Expect, expected};
 use super::guard::{Base, rewind};
-use super::mapper::{ConfigCodec, KINDS, items};
+use super::secret::RoundCodec;
+use super::secret_round::{Local, detect_keeping, marker_expects, split};
 use super::state_file::{Loaded, StateFile};
 use crate::cloud::records::{RecordTransport, TransportError};
 use crate::sync_flow::SyncReport;
@@ -51,7 +51,8 @@ pub enum RoundError {
     Cancelled,
 }
 
-/// A round between its two phases. Holds counts and stamps, no payloads.
+/// A round between its two phases. Holds counts and stamps, and no payload but the pulled
+/// passwords until [`Pending::take_secrets`].
 pub struct Pending {
     user_id: String,
     state: SyncState,
@@ -64,6 +65,23 @@ pub struct Pending {
     /// (see [`guard`](super::guard)).
     expect: Vec<Expect>,
     base: Base,
+    /// Pulled passwords, applied by the caller once the config changes are in.
+    secrets: Vec<Change>,
+}
+
+impl Pending {
+    /// The pulled passwords, to store before [`finish`], and the [`Base`] to store them with.
+    pub fn take_secrets(&mut self) -> (Vec<Change>, &Base) {
+        (std::mem::take(&mut self.secrets), &self.base)
+    }
+
+    /// Guards the `held` passwords that were not `stored`: one the user changed while the pull
+    /// ran then goes out as an edit, not adopted as the pulled version.
+    pub fn guard_secrets(&mut self, held: &[Change], stored: &[String]) {
+        let kept = marker_expects(held).into_iter();
+        self.expect
+            .extend(kept.filter(|e| !stored.contains(&e.local_id)));
+    }
 }
 
 /// The result of [`start`]: changes for the app to apply, then pass `pending` to [`finish`].
@@ -105,49 +123,54 @@ fn load(
     }
 }
 
-/// Phase one: stamp what changed in `cfg` since the last round, pull and merge. `first_round` is
-/// true for the first round of this app run, which always pulls everything.
+/// Phase one: stamp what changed in `src` (the config, and the passwords when they sync) since
+/// the last round, pull and merge. `first_round` is true for the first round of this app run,
+/// which always pulls everything.
 ///
 /// When the merge plans changes, a marker is saved before they are returned, so a stop before
 /// [`finish`] is not mistaken for a local edit next time. `live` is checked as in [`finish`].
-pub fn start(
+pub fn start<'a>(
     t: &dyn RecordTransport,
     keyring: &Keyring,
     file: &StateFile,
-    cfg: &Config,
+    src: impl Into<Local<'a>>,
     now_ms: u64,
     first_round: bool,
     live: &dyn Fn() -> bool,
 ) -> Result<Started, RoundError> {
     let user_id = user_of(t)?;
     let mine = || live() && t.user_id().as_deref() == Some(user_id.as_str());
-    let local = items(cfg);
+    let src = src.into();
+    let (local, kinds) = (src.items(), src.kinds());
     let mut state = load(file, &user_id, &local, &mine)?;
     let committed = state.clone();
     let mut clock = state.clock()?;
-    detect(&mut state, &local, &mut clock, now_ms);
+    detect_keeping(&mut state, &local, &mut clock, now_ms);
     let full = needs_full(&state, first_round, now_ms);
     // A listing carries no envelopes: list (everything, or only what is newer than the floor),
     // then fetch the rows this device does not have yet.
     let floor = pull_floor(&state).filter(|_| !full);
     let listing = t.list(floor.as_deref())?;
-    let want = wanted(&state, &listing, KINDS);
+    let want = wanted(&state, &listing, &kinds);
     let rows = if want.is_empty() {
         Vec::new()
     } else {
         t.fetch(&want)?
     };
-    let opened = open_rows(keyring, &user_id, &rows, KINDS);
-    let plan = merge(&mut state, &local, opened, &ConfigCodec, &mut clock, now_ms);
+    let opened = open_rows(keyring, &user_id, &rows, &kinds);
+    let codec = RoundCodec { cfg: src.cfg };
+    let plan = merge(&mut state, &local, opened, &codec, &mut clock, now_ms);
     let outcome = SyncReport {
         pulled: plan.applied,
         conflicts: plan.conflicts,
         unreadable: plan.unreadable,
         ..SyncReport::default()
     };
-    let expect = expected(cfg, &plan.changes);
-    if !plan.changes.is_empty() {
-        let marker = ApplyMarker::new(&state, &expect);
+    let (changes, secrets) = split(plan.changes);
+    let expect = expected(src.cfg, &changes);
+    if !changes.is_empty() || !secrets.is_empty() {
+        let marked = [expect.clone(), marker_expects(&secrets)].concat();
+        let marker = ApplyMarker::new(&state, &marked);
         match file.save_applying_if(&user_id, &committed, &marker, mine) {
             Ok(true) => {}
             Ok(false) => return Err(RoundError::Cancelled),
@@ -156,7 +179,7 @@ pub fn start(
     }
     let base = Base::of(&local);
     Ok(Started {
-        changes: plan.changes,
+        changes,
         base: base.clone(),
         pending: Pending {
             user_id,
@@ -167,22 +190,23 @@ pub fn start(
             outcome,
             expect,
             base,
+            secrets,
         },
     })
 }
 
-/// Phase two: `cfg` is the config after the changes of [`start`] were applied. Settle, save,
-/// push in batches and save again.
+/// Phase two: `src` is the config, and the passwords, after the changes of [`start`] were
+/// applied. Settle, save, push in batches and save again.
 ///
 /// `live` says whether the round is still wanted (no cancel or forget since it began). It and the
 /// signed-in account are checked before every save and every push, so a round cut by a sign-out
 /// neither brings the state file back nor sends the old account's rows to the next session.
-pub fn finish(
+pub fn finish<'a>(
     t: &dyn RecordTransport,
     keyring: &Keyring,
     file: &StateFile,
     pending: Pending,
-    cfg: &Config,
+    src: impl Into<Local<'a>>,
     now_ms: u64,
     live: &dyn Fn() -> bool,
 ) -> Result<SyncReport, RoundError> {
@@ -195,6 +219,7 @@ pub fn finish(
         mut outcome,
         expect,
         base,
+        secrets: _,
     } = pending;
     let mine = || live() && t.user_id().as_deref() == Some(user_id.as_str());
     let check = || mine().then_some(()).ok_or(RoundError::Cancelled);
@@ -204,11 +229,11 @@ pub fn finish(
         Err(e) => Err(RoundError::Save(e)),
     };
     check()?;
-    let local = items(cfg);
+    let local = src.into().items();
     // An item the user changed while the pull ran was left alone by the app; it must go out as
     // an edit, not be adopted as the version the pull brought.
     if rewind(&mut state, &committed, &local, &expect, &base) > 0 {
-        detect(&mut state, &local, &mut clock, now_ms);
+        detect_keeping(&mut state, &local, &mut clock, now_ms);
     }
     settle(&mut state, &local, &mut clock, now_ms, || {
         uuid::Uuid::new_v4().to_string()

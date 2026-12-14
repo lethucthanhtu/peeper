@@ -85,6 +85,28 @@ fn cloud_off_is_saved_and_turning_it_back_on_asks_the_service() {
 }
 
 #[test]
+fn camera_passwords_sync_by_default_and_the_switch_is_only_saved() {
+    let mut st = signed_in_state();
+    assert!(st.settings.sync_passwords, "on by default");
+    assert!(st.to_config().sync.sync_passwords);
+    assert!(
+        update(&mut st, Msg::SetSyncPasswords(true)).is_empty(),
+        "no change, no effects"
+    );
+    let fx = update(&mut st, Msg::SetSyncPasswords(false));
+    assert!(
+        matches!(fx.as_slice(), [Effect::SaveConfig]),
+        "saved, and no sync run"
+    );
+    assert!(!st.settings.sync_passwords);
+    assert!(!st.to_config().sync.sync_passwords);
+    assert!(update(&mut st, Msg::SetSyncPasswords(false)).is_empty());
+    let fx = update(&mut st, Msg::SetSyncPasswords(true));
+    assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
+    assert!(st.settings.sync_passwords);
+}
+
+#[test]
 fn cloud_off_is_refused_while_signed_in() {
     let mut st = signed_in_state();
     assert!(update(&mut st, Msg::SetCloudOff(true)).is_empty());

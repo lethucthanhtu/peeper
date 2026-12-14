@@ -70,7 +70,7 @@ use cameras::load_groups;
 use controls::quick_effects;
 use detection::{area_sync_schedule, set_preset_area};
 use playback::day_events_request;
-use prefs::mcp_allow_after_migration;
+use prefs::{mcp_allow_after_migration, sanitized_map_cameras};
 
 /// Everything the UI draws from. [`update`] changes it; the app also sets a few live
 /// fields (such as `mcp_agents`) each frame.
@@ -227,6 +227,7 @@ impl AppState {
                 mcp_confirmation: config.mcp.confirmation,
                 mcp_http_port: config.mcp.http_port,
                 cloud_off: config.sync.cloud_off,
+                sync_passwords: config.sync.sync_passwords,
                 sync_choice: config.sync.first_mode.clone(),
                 run_on_startup: false,
                 detection: config.detection.clone(),
@@ -237,11 +238,7 @@ impl AppState {
                 live_quality: config.live_quality.clone(),
                 preset_schedules: config.preset_schedules.clone(),
                 areas: sanitize_areas(config.areas.clone()),
-                map_cameras: config
-                    .map_cameras
-                    .iter()
-                    .filter_map(|(k, v)| v.sanitize().map(|p| (k.clone(), p)))
-                    .collect(),
+                map_cameras: sanitized_map_cameras(&config.map_cameras),
                 snapshots_default: dir.snapshots_default(),
                 recordings_default: dir.recordings_default(),
                 detect_gpu_marker: dir.detect_gpu_marker(),
