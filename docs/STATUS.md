@@ -11,6 +11,7 @@ Current state and next step for the project. Update this file at the end of each
 - [ADR-0078](adr/0078-2d-map-automatic-calibration.md): the 2D map calibrates itself. Build order is slices S0 to S8, with S1b for transit persistence. Diagram: [12-map2d-autocal](diagrams/12-map2d-autocal.html).
 - [ADR-0079](adr/0079-audio-intelligence-talk-detection-captions-ducking.md): audio intelligence in three parts. B1 speech alert, B2 local captions, B3 talk with system ducking. Slices S1 to S9. Diagram: [13-audio-intel](diagrams/13-audio-intel.html).
 - UI/UX audit: 236 issues, 7 of them P0. The fix plan runs in waves.
+- UI output check: built screens are compared with the approved mockup frame by frame ([process](design/ui-output-check.md)); the 2D map has a screenshot harness ([map2d-output-check](design/map2d-output-check.md)).
 
 ### Owner decisions
 

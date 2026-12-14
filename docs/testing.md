@@ -137,6 +137,7 @@ Every PowerShell session that runs Cargo must dot-source `scripts\env.ps1` first
 | 32-bit bridge helper tests | `cargo test --manifest-path helpers\ezviz-cas\Cargo.toml --target i686-pc-windows-msvc` |
 | Web FE unit/component tests & build | `pnpm -C web install --frozen-lockfile; pnpm -C web test; pnpm -C web build` |
 | Web FE Playwright E2E | `$env:PLAYWRIGHT_BROWSERS_PATH='E:\Applications\CargoTarget\camdeck\pw-browsers'; pnpm -C web e2e` |
+| 2D map screenshots for the UI output check ([map2d-output-check](design/map2d-output-check.md)) | `$env:MAP_SHOTS_DIR='<folder>'; cargo test -p camdeck-app --features map-shots --lib render_map_shots -- --ignored` |
 | Licence, ban, advisory & dependency-shape checks | `.\scripts\deny.ps1; cargo audit; .\scripts\check-deps.ps1` |
 
 ## What `scripts/check.ps1` runs

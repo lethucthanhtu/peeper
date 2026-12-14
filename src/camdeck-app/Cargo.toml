@@ -37,6 +37,10 @@ required-features = ["dev-eval"]
 # Builds the map_eval binary: camdeck-geo synthetic yards, walkers and truth, and the
 # camdeck-pano image fixture of its I gates.
 dev-eval = ["camdeck-geo/synth", "camdeck-pano/fixture"]
+# Renders the Map screen states to PNG files in a test (docs/design/map2d-output-check.md).
+# Dev only, off by default: the app and its installer never pull the renderer. An --all-features
+# build compiles it into the tests, where the render test is ignored.
+map-shots = ["dep:dream-soft-render"]
 
 [dependencies]
 camdeck-bridge = { workspace = true, features = ["host"] }
@@ -63,6 +67,8 @@ getrandom.workspace = true
 gilrs.workspace = true
 hex.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# CPU renderer of egui frames, for the map-shots feature only.
+dream-soft-render = { version = "=2.0.0", optional = true, features = ["egui"] }
 minisign-verify.workspace = true
 raw-window-handle = "0.6"
 secrecy.workspace = true

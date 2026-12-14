@@ -1,0 +1,225 @@
+//! The frames of the approved 2D map mockup and what the harness draws for each. The same table
+//! is in `docs/design/map2d-output-check.md`; a test keeps the two in step.
+
+/// A Map screen state the fixture can build from the code as it is today.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "map-shots"), allow(dead_code))]
+pub(super) enum Scene {
+    /// Cameras added, no map built, no camera live.
+    Empty,
+    /// A build running, three of five cameras analysed.
+    Scanning,
+    /// A built map: five cameras placed, four areas.
+    Placed,
+    /// The built map with three blind spots.
+    Blind,
+    /// The built map with the Gate camera selected, its editor open.
+    Correct,
+    /// The built map after the owner set where the Gate camera stands.
+    CorrectDone,
+    /// The built map with the last rebuild failed.
+    ScanFailed,
+    /// A built map the build is unsure of: a rough scale, two cameras still in the tray.
+    LowConfidence,
+}
+
+/// What the harness does with a frame.
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(feature = "map-shots"), allow(dead_code))]
+pub(super) enum Status {
+    /// Drawn from the real Map screen code with the fixture `Scene`.
+    Rendered(Scene),
+    /// The code has no such state yet; `evidence` says where to look.
+    NotBuilt { evidence: &'static str },
+}
+
+/// One frame of the mockup.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Frame {
+    /// The frame id, also the PNG name (`<id>.png`).
+    pub id: &'static str,
+    /// The mockup PNG it is compared with.
+    pub mockup: &'static str,
+    /// The build slice that owns the state.
+    pub slice: &'static str,
+    /// The state the harness draws, or the state the mockup shows when it is not built.
+    pub state: &'static str,
+    pub status: Status,
+}
+
+impl Frame {
+    /// `rendered` or `not-built`, as in the manifest and the doc table.
+    pub fn status_word(&self) -> &'static str {
+        match self.status {
+            Status::Rendered(_) => "rendered",
+            Status::NotBuilt { .. } => "not-built",
+        }
+    }
+}
+
+const NO_PREDICTION: &str = "no prediction view: no `predict` in `ui/sitemap_view*` or `ui/map*`";
+
+/// Every frame of the mockup, in its order.
+pub(super) const FRAMES: &[Frame] = &[
+    Frame {
+        id: "index",
+        mockup: "map2d-index.png",
+        slice: "S1",
+        state: "contents and legend of the mockup",
+        status: Status::NotBuilt {
+            evidence: "a page of the mockup itself, not a screen of the app",
+        },
+    },
+    Frame {
+        id: "empty",
+        mockup: "map2d-empty.png",
+        slice: "S1, S4",
+        state: "five cameras, no map, none live",
+        status: Status::Rendered(Scene::Empty),
+    },
+    Frame {
+        id: "scanning",
+        mockup: "map2d-scanning.png",
+        slice: "S4",
+        state: "build running, 3 of 5 analysed",
+        status: Status::Rendered(Scene::Scanning),
+    },
+    Frame {
+        id: "placed",
+        mockup: "map2d-placed.png",
+        slice: "S1, S3",
+        state: "five cameras placed, four areas",
+        status: Status::Rendered(Scene::Placed),
+    },
+    Frame {
+        id: "blind",
+        mockup: "map2d-blind.png",
+        slice: "S6",
+        state: "placed, three blind spots",
+        status: Status::Rendered(Scene::Blind),
+    },
+    Frame {
+        id: "predict",
+        mockup: "map2d-predict.png",
+        slice: "S2",
+        state: "prediction for the Gate camera",
+        status: Status::NotBuilt {
+            evidence: NO_PREDICTION,
+        },
+    },
+    Frame {
+        id: "predict-en",
+        mockup: "map2d-predict-en.png",
+        slice: "S2",
+        state: "prediction, English",
+        status: Status::NotBuilt {
+            evidence: NO_PREDICTION,
+        },
+    },
+    Frame {
+        id: "correct",
+        mockup: "map2d-correct.png",
+        slice: "S1",
+        state: "placed, Gate camera selected",
+        status: Status::Rendered(Scene::Correct),
+    },
+    Frame {
+        id: "correct-done",
+        mockup: "map2d-correct-done.png",
+        slice: "S1",
+        state: "placed, Gate camera set by the owner",
+        status: Status::Rendered(Scene::CorrectDone),
+    },
+    Frame {
+        id: "p-off",
+        mockup: "map2d-p-off.png",
+        slice: "S2",
+        state: "prediction off",
+        status: Status::NotBuilt {
+            evidence: NO_PREDICTION,
+        },
+    },
+    Frame {
+        id: "e-scan",
+        mockup: "map2d-e-scan.png",
+        slice: "S4",
+        state: "placed, last rebuild failed",
+        status: Status::Rendered(Scene::ScanFailed),
+    },
+    Frame {
+        id: "e-low",
+        mockup: "map2d-e-low.png",
+        slice: "S1",
+        state: "rough scale, two cameras in the tray",
+        status: Status::Rendered(Scene::LowConfidence),
+    },
+    Frame {
+        id: "e-off",
+        mockup: "map2d-e-off.png",
+        slice: "S1, S3",
+        state: "cameras offline",
+        status: Status::NotBuilt {
+            evidence: "no offline state: `sitemap_view/result.rs` only counts cameras skipped offline",
+        },
+    },
+    Frame {
+        id: "e-stale",
+        mockup: "map2d-e-stale.png",
+        slice: "S3",
+        state: "map out of date",
+        status: Status::NotBuilt {
+            evidence: "no stale-map state: no `stale` in `ui/sitemap_view*` outside the 3D cache",
+        },
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::{FRAMES, Status};
+
+    const DOC: &str = include_str!("../../../../../../docs/design/map2d-output-check.md");
+
+    /// The rows of the frame table in the doc: every line that starts with "| `".
+    fn doc_rows() -> Vec<Vec<String>> {
+        DOC.lines()
+            .filter(|l| l.starts_with("| `"))
+            .map(|l| {
+                l.trim_matches('|')
+                    .split(" | ")
+                    .map(|c| c.trim().trim_matches('`').to_owned())
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_doc_table_lists_the_same_frames() {
+        let rows = doc_rows();
+        let want: Vec<Vec<String>> = FRAMES
+            .iter()
+            .map(|f| {
+                vec![
+                    f.id.to_owned(),
+                    f.mockup.to_owned(),
+                    f.slice.to_owned(),
+                    f.state.to_owned(),
+                    f.status_word().to_owned(),
+                ]
+            })
+            .collect();
+        assert_eq!(rows, want, "docs/design/map2d-output-check.md frame table");
+    }
+
+    #[test]
+    fn ids_are_unique_and_every_unbuilt_frame_says_why() {
+        let mut ids: Vec<_> = FRAMES.iter().map(|f| f.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), FRAMES.len());
+        for f in FRAMES {
+            if let Status::NotBuilt { evidence } = f.status {
+                assert!(!evidence.is_empty(), "{}", f.id);
+            }
+        }
+    }
+}

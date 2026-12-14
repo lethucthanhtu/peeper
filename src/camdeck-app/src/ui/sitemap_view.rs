@@ -52,6 +52,8 @@ mod tray;
 mod words;
 
 #[cfg(test)]
+mod shots;
+#[cfg(test)]
 mod tests;
 
 /// How often the "building" view redraws, so its progress line follows the build.

@@ -856,6 +856,7 @@ dependencies = [
  "camdeck-sitemap",
  "camdeck-sync",
  "clap",
+ "dream-soft-render",
  "eframe",
  "egui_kittest",
  "embed-resource",
@@ -1758,6 +1759,15 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "dream-soft-render"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "507ae1c3fc02ffbdbe66f865448ff40c8d6a52658d8c77582f5cde017d36b791"
+dependencies = [
+ "egui",
+]
 
 [[package]]
 name = "dyn-clone"
