@@ -1,82 +1,110 @@
-//! Camera names on the flat map: each on a halo of the panel colour, so it reads over cones and
-//! cells, and moved a line up or down when an earlier name already sits there (audit D-map-01).
+//! The pills beside a marker on the flat map: a camera's name and, when its position is not
+//! sure, how sure it is; the words of a drawn blind spot. A block of pills goes under its marker,
+//! or to its right, left or top when an earlier block already sits there (audit D-map-01).
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Vec2};
 
-use crate::ui::icons::{self, Icon};
-use crate::ui::theme::{self, radius};
+use camdeck_geo::ConfidenceLabel;
 
-/// How many lines a name may move up or down to find a free place.
-const NUDGES: i8 = 3;
-/// Padding of the halo round the text, pixels.
-pub const HALO_PX: f32 = 2.0;
-/// Opacity of the halo.
-const HALO_ALPHA: f32 = 0.85;
-/// Space between two halos stacked at one place, pixels (touching boxes count as overlapping).
-const GAP_PX: f32 = 1.0;
-/// Space between the icon and the text of a name, pixels.
-const ICON_GAP_PX: f32 = 3.0;
+use crate::ui::map::view::pill;
+use crate::ui::sitemap_view::words;
+use crate::ui::theme;
 
-/// The places the names took this frame, so a later name moves off an earlier one.
+/// Space between a marker and its block of pills, pixels.
+const GAP_PX: f32 = 7.0;
+/// Space between two pills of one block, pixels.
+const STACK_PX: f32 = 2.0;
+/// Space kept between two blocks, pixels (touching boxes count as overlapping).
+const APART_PX: f32 = 1.0;
+/// Opacity of a confidence pill's edge.
+const EDGE_ALPHA: f32 = 0.6;
+
+/// The places the blocks took this frame, so a later block moves off an earlier one.
 #[derive(Default)]
 pub struct Labels {
     taken: Vec<Rect>,
 }
 
 impl Labels {
-    /// The halo box of a name of `size` whose left middle is at `at`: the first free place of
-    /// `at` and `NUDGES` lines above and below it. `None` when every place is taken; the name
-    /// then stays in the camera's screen-reader name and tooltip only.
-    pub fn place(&mut self, at: Pos2, size: Vec2) -> Option<Rect> {
-        let line = size.y + 2.0 * HALO_PX + GAP_PX;
-        let free = (0..=2 * NUDGES)
-            .map(|k| if k % 2 == 1 { -(k + 1) / 2 } else { k / 2 })
-            .map(|n| {
-                let at = at + Vec2::new(0.0, f32::from(n) * line);
-                Align2::LEFT_CENTER.anchor_size(at, size).expand(HALO_PX)
-            })
-            .find(|r| !self.taken.iter().any(|t| t.intersects(*r)))?;
+    /// Keeps blocks off `rect`, such as another marker's chip.
+    pub fn reserve(&mut self, rect: Rect) {
+        self.taken.push(rect);
+    }
+
+    /// The box of a block of `size` next to a marker filling `marker`: under it, else at its
+    /// right, left or top. `None` when every place is taken; the words then stay in the marker's
+    /// screen-reader name and tooltip only.
+    pub fn around(&mut self, marker: Rect, size: Vec2) -> Option<Rect> {
+        let places = [
+            Align2::CENTER_TOP.anchor_size(marker.center_bottom() + Vec2::Y * GAP_PX, size),
+            Align2::LEFT_CENTER.anchor_size(marker.right_center() + Vec2::X * GAP_PX, size),
+            Align2::RIGHT_CENTER.anchor_size(marker.left_center() - Vec2::X * GAP_PX, size),
+            Align2::CENTER_BOTTOM.anchor_size(marker.center_top() - Vec2::Y * GAP_PX, size),
+        ];
+        let free = places
+            .into_iter()
+            .find(|r| !self.taken.iter().any(|t| t.expand(APART_PX).intersects(*r)))?;
         self.taken.push(free);
         Some(free)
     }
 }
 
-/// Paints `text` in `colour` on its halo, after `icon` when there is one, its left middle at `at`
-/// or nudged off earlier names.
-pub fn paint(
-    painter: &egui::Painter,
-    labels: &mut Labels,
-    at: Pos2,
-    icon: Option<Icon>,
-    text: &str,
-    colour: Color32,
-) {
-    let galley = painter.layout_no_wrap(text.to_owned(), theme::font(theme::text::CAPTION), colour);
-    let side = galley.size().y;
-    let lead = if icon.is_some() {
-        side + ICON_GAP_PX
-    } else {
-        0.0
-    };
-    if let Some(halo) = labels.place(at, galley.size() + Vec2::new(lead, 0.0)) {
-        paint_halo(painter, halo);
-        let start = halo.min + Vec2::splat(HALO_PX);
-        if let Some(icon) = icon {
-            icons::paint(
-                painter,
-                Rect::from_min_size(start, Vec2::splat(side)),
-                icon,
-                colour,
-            );
+/// One pill of a block: its words, their colour and the colour of its edge.
+pub struct Pill<'a> {
+    pub words: &'a str,
+    pub ink: Color32,
+    pub edge: Color32,
+}
+
+impl<'a> Pill<'a> {
+    /// A pill with a name in it, `ink` dimmed for a camera that moved.
+    pub fn name(words: &'a str, ink: Color32) -> Self {
+        Pill {
+            words,
+            ink,
+            edge: theme::palette().border_strong,
         }
-        painter.galley(start + Vec2::new(lead, 0.0), galley, colour);
     }
 }
 
-/// The halo behind a caption on the map: a rounded box of the panel colour.
-pub fn paint_halo(painter: &egui::Painter, halo: Rect) {
-    let bg = theme::palette().bg_panel.gamma_multiply(HALO_ALPHA);
-    painter.rect_filled(halo, radius::MD, bg);
+/// The pill saying how sure a position at `level` is: none when Good, the warning colour when
+/// Fair, the offline colour when Low.
+pub fn confidence(level: ConfidenceLabel) -> Option<Pill<'static>> {
+    let p = theme::palette();
+    let ink = match level {
+        ConfidenceLabel::Good => return None,
+        ConfidenceLabel::Fair => p.warning,
+        ConfidenceLabel::Low => p.offline,
+    };
+    Some(Pill {
+        words: words::word(level),
+        ink,
+        edge: ink.gamma_multiply(EDGE_ALPHA),
+    })
+}
+
+/// Paints `pills` stacked, centred on each other, in the first free place next to `marker`.
+pub fn paint(painter: &egui::Painter, labels: &mut Labels, marker: Rect, pills: &[Pill]) {
+    let laid: Vec<_> = pills
+        .iter()
+        .map(|p| (pill::galley(painter, p.words, p.ink), p.edge))
+        .collect();
+    let width = laid
+        .iter()
+        .map(|(g, _)| pill::size(g).x)
+        .fold(0.0, f32::max);
+    let n = laid.len() as f32;
+    let height = n * pill::H + (n - 1.0).max(0.0) * STACK_PX;
+    let Some(block) = labels.around(marker, Vec2::new(width, height)) else {
+        return;
+    };
+    let mut top = block.top();
+    for (galley, edge) in laid {
+        let centre = Pos2::new(block.center().x, top + pill::H * 0.5);
+        let rect = Rect::from_center_size(centre, pill::size(&galley));
+        pill::paint(painter, rect, galley, edge);
+        top += pill::H + STACK_PX;
+    }
 }
 
 #[cfg(test)]
@@ -85,37 +113,53 @@ mod tests {
 
     use super::*;
 
+    fn marker() -> Rect {
+        Rect::from_center_size(pos2(100.0, 100.0), vec2(24.0, 24.0))
+    }
+
     #[test]
-    fn names_at_one_place_get_halos_that_do_not_overlap() {
+    fn blocks_at_one_marker_do_not_overlap_and_the_first_sits_under_it() {
         let mut labels = Labels::default();
-        let size = vec2(40.0, 12.0);
-        let at = pos2(100.0, 100.0);
-        let placed: Vec<Rect> = (0..3).filter_map(|_| labels.place(at, size)).collect();
-        assert_eq!(placed.len(), 3);
+        let size = vec2(20.0, 20.0);
+        let placed: Vec<Rect> = (0..4)
+            .filter_map(|_| labels.around(marker(), size))
+            .collect();
+        assert_eq!(placed.len(), 4);
         for (i, a) in placed.iter().enumerate() {
-            let text = Rect::from_min_size(a.min + Vec2::splat(HALO_PX), size);
-            assert!(a.contains_rect(text), "halo {a:?} holds its text {text:?}");
-            assert!(a.width() > size.x && a.height() > size.y);
+            assert!(!a.intersects(marker()), "{a:?} covers the marker");
             for b in &placed[i + 1..] {
                 assert!(!a.intersects(*b), "{a:?} overlaps {b:?}");
             }
         }
-        assert_eq!(
-            placed[0].center().y,
-            at.y,
-            "the first name stays beside its dot"
-        );
+        assert!(placed[0].top() > marker().bottom());
+        assert_eq!(placed[0].center().x, marker().center().x);
     }
 
     #[test]
-    fn a_name_with_no_free_place_is_left_out() {
+    fn a_block_with_no_free_place_is_left_out() {
         let mut labels = Labels::default();
-        let size = vec2(40.0, 12.0);
-        let at = pos2(100.0, 100.0);
-        let room = 2 * usize::try_from(NUDGES).unwrap_or(0) + 1;
-        let placed = (0..room + 2)
-            .filter(|_| labels.place(at, size).is_some())
+        let size = vec2(20.0, 20.0);
+        let placed = (0..6)
+            .filter(|_| labels.around(marker(), size).is_some())
             .count();
-        assert_eq!(placed, room);
+        assert_eq!(placed, 4);
+    }
+
+    #[test]
+    fn a_block_moves_off_another_marker() {
+        let mut labels = Labels::default();
+        let below = Rect::from_center_size(pos2(100.0, 131.0), vec2(24.0, 24.0));
+        labels.reserve(below);
+        let placed = labels.around(marker(), vec2(20.0, 20.0));
+        let placed = placed.expect("a free place");
+        assert!(!placed.intersects(below), "{placed:?} covers {below:?}");
+    }
+
+    #[test]
+    fn only_a_position_that_is_not_sure_gets_a_confidence_pill() {
+        assert!(confidence(ConfidenceLabel::Good).is_none());
+        let fair = confidence(ConfidenceLabel::Fair).map(|p| p.words);
+        assert_eq!(fair, Some(words::word(ConfidenceLabel::Fair)));
+        assert!(confidence(ConfidenceLabel::Low).is_some());
     }
 }

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Map: the 2D map screen has a new header ("2D map", "Relative coordinates") with **Re-scan**, a strip of area chips ("Yard · 2 cameras") over a built map, and new cards for the empty map, a running scan (count, progress bar, **Stop scan**) and a scan that stopped before any map was made (**Retry**). Screen readers hear the progress and the failure at once.
+- Map: the built 2D map sits in a rounded frame with the Zoom in, Zoom out and Fit buttons stacked at its top right, a legend of what is drawn, and the scale at the bottom right ("5 m · ±20%"). Each camera is a chip with its name and, when its position is not sure, a Fair or Low pill; screen readers hear that confidence in the camera's name. A view cone stops at the edge of the map, its far part is dashed when the scale or the camera's height is rough, and blind spots you drew carry a "Drawn blind spot" pill. The Flat/3D switch is gone.
 
 ## [0.5.51] - 2026-12-14
 

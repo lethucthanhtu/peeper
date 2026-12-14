@@ -40,8 +40,10 @@ fn home(n: usize) -> ViewKey {
 #[test]
 fn a_placed_camera_is_named_with_the_way_it_looks() {
     let rig = rig(built(40.0, Source::OwnerSet), empty_site());
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Camera Gate, facing north-east, 40 degrees");
+    let mark = rig
+        .harness
+        .get_by_label_contains("Camera Gate, facing north-east, 40 degrees.");
+    assert_eq!(mark.accesskit_node().role(), Role::Button);
 }
 
 #[test]
@@ -49,7 +51,7 @@ fn a_guessed_heading_is_named_a_guess() {
     let rig = rig(built(40.0, Source::OwnerSet), empty_site());
     let yard = rig.harness.get_by_label_contains("Camera Yard, facing ");
     let label = yard.accesskit_node().label().unwrap_or_default();
-    assert!(label.ends_with(", guessed"), "{label}");
+    assert!(label.contains(", guessed. "), "{label}");
 }
 
 #[test]
@@ -63,8 +65,10 @@ fn a_camera_moved_with_no_report_has_an_unknown_direction() {
         },
     );
     let rig = rig(state, empty_site());
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Gate moved, direction unknown");
+    let mark = rig
+        .harness
+        .get_by_label_contains("Gate moved, direction unknown.");
+    assert_eq!(mark.accesskit_node().role(), Role::Button);
 }
 
 #[test]
@@ -73,6 +77,8 @@ fn a_pan_the_camera_reported_turns_the_mark_live() {
     effects(&mut state, SitemapMsg::Panned(dev(0), 0.0));
     effects(&mut state, SitemapMsg::Panned(dev(0), 0.25)); // 45 degrees clockwise
     let rig = rig(state, empty_site());
-    rig.harness
-        .get_by_role_and_label(Role::Button, "Camera Gate, facing east, 85 degrees");
+    let mark = rig
+        .harness
+        .get_by_label_contains("Camera Gate, facing east, 85 degrees.");
+    assert_eq!(mark.accesskit_node().role(), Role::Button);
 }

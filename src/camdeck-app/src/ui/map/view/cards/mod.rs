@@ -24,7 +24,7 @@ const PANEL_SHARE: f32 = 0.45;
 const ROUND: u8 = radius::MODAL;
 
 /// Splits the space left into the framed canvas and the card column, and fills both.
-pub(super) fn layout(
+pub(crate) fn layout(
     ui: &mut egui::Ui,
     canvas: impl FnOnce(&mut egui::Ui),
     panel: impl FnOnce(&mut egui::Ui),

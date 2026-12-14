@@ -5,10 +5,10 @@
 //! Absent by design until the data exists: the PTZ scan consent, coverage predictions and blind
 //! spots are not drawn, so nothing on this screen claims what the app does not know.
 
-mod cards;
-mod frame;
+pub(crate) mod cards;
+pub(crate) mod frame;
 mod header;
-mod pill;
+pub(crate) mod pill;
 mod popover;
 pub(crate) mod router;
 mod summary_list;

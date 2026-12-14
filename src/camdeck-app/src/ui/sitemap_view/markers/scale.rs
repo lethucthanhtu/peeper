@@ -1,11 +1,11 @@
-//! The scale bar of the flat map (ADR-0078 "Scale text"): a bar of a round length, marked "~"
-//! when the scale is only Fair, and "Scale unknown" with no bar when it is Low.
+//! The scale bar of the flat map (ADR-0078 "Scale text"): a bar of a round length and its error,
+//! "5 m · ±10%", marked "~" when the scale is only Fair, and no bar when it is Low.
 
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, Vec2};
 
 use camdeck_geo::{ConfidenceLabel, Estimate};
 
-use super::label::{HALO_PX, paint_halo};
+use crate::i18n::map::map2d_canvas;
 use crate::i18n::map::scale as say;
 use crate::ui::sitemap_view::canvas::Frame;
 use crate::ui::sitemap_view::words::num;
@@ -20,7 +20,9 @@ const MAX_BAR_PX: f32 = 120.0;
 /// Height of the end ticks, pixels.
 const TICK_PX: f32 = 5.0;
 /// Gap between the bar and its text, pixels.
-const TEXT_GAP_PX: f32 = 3.0;
+const TEXT_GAP_PX: f32 = 8.0;
+/// The height of the line the bar sits on, pixels.
+const LINE_PX: f32 = 18.0;
 
 /// A scale bar to draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,42 +68,39 @@ impl Bar {
     }
 }
 
-/// Draws the scale bar of `frame` at the bottom left of `rect` for a map whose scale is
-/// `scale`, with its name and error for a screen reader and in a tooltip.
+/// Draws the scale bar of `frame` on the top line of the footer `rect`, at its right, with its
+/// name and error for a screen reader and in a tooltip. A rough scale draws no bar and says so.
 pub fn paint(ui: &mut egui::Ui, rect: Rect, frame: &Frame, scale: &Estimate<f32>) {
     let p = theme::palette();
     let font = theme::font(theme::text::CAPTION);
-    let pad = theme::space::SM;
-    let foot = Pos2::new(rect.left() + pad, rect.bottom() - pad);
+    let mid = Pos2::new(rect.right(), rect.top() + LINE_PX * 0.5);
     let painter = ui.painter_at(rect);
     let bar = Bar::new(frame.px(1.0), scale.label());
-    let (text, name) = match &bar {
-        Some(bar) => (bar.text(), say::bar(&bar.text(), bar.percent)),
-        None => (say::unknown().to_owned(), say::unknown().to_owned()),
+    let (text, name, ink) = match &bar {
+        Some(bar) => (
+            map2d_canvas::scale_foot(&bar.text(), bar.percent),
+            say::bar(&bar.text(), bar.percent),
+            p.text_muted,
+        ),
+        None => (
+            map2d_canvas::scale_hidden().to_owned(),
+            say::unknown().to_owned(),
+            p.warning,
+        ),
     };
-    let galley = painter.layout_no_wrap(text, font, p.text_muted);
-    let bar_px = bar.map_or(0.0, |b| b.px);
-    let width = bar_px.max(galley.size().x);
-    let text_at = foot
-        - Vec2::new(
-            0.0,
-            if bar.is_some() {
-                TICK_PX + TEXT_GAP_PX
-            } else {
-                0.0
-            },
-        );
-    let text_rect = Align2::LEFT_BOTTOM.anchor_size(text_at, galley.size());
-    let whole = Rect::from_min_max(text_rect.min, foot + Vec2::new(width, 0.0)).expand(HALO_PX);
-    paint_halo(&painter, whole);
-    painter.galley(text_rect.min, galley, p.text_muted);
-    if bar.is_some() {
-        let stroke = Stroke::new(1.0, p.text_muted);
-        let end = foot + Vec2::new(bar_px, 0.0);
-        painter.line_segment([foot, end], stroke);
-        for x in [foot, end] {
+    let galley = painter.layout_no_wrap(text, font, ink);
+    let text_rect = Align2::RIGHT_CENTER.anchor_size(mid, galley.size());
+    let mut whole = text_rect;
+    painter.galley(text_rect.min, galley, ink);
+    if let Some(bar) = bar {
+        let stroke = Stroke::new(1.5, p.text_muted);
+        let end = Pos2::new(text_rect.left() - TEXT_GAP_PX, mid.y + TICK_PX * 0.5);
+        let start = end - Vec2::new(bar.px, 0.0);
+        painter.line_segment([start, end], stroke);
+        for x in [start, end] {
             painter.line_segment([x, x - Vec2::new(0.0, TICK_PX)], stroke);
         }
+        whole = whole.union(Rect::from_two_pos(start - Vec2::new(0.0, TICK_PX), end));
     }
     let resp = ui.interact(whole, ui.scope_id().with("sitemap.scale"), Sense::hover());
     // Read like a plain label: AccessKit keeps a label's text in its value.

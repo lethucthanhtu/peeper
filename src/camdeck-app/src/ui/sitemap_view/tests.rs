@@ -165,14 +165,24 @@ fn empty_site() -> Site {
     }
 }
 
-/// The name a screen reader gives camera `n` on the map of `state`, facing included.
+/// The name a screen reader gives camera `n` on the map of `state`, facing and confidence
+/// included.
 fn camera_name(state: &AppState, n: usize) -> String {
     let facings = crate::sitemap::facings(&state.sitemap);
     let facing = facings
         .iter()
         .find(|(v, _)| v.camera == key(n))
         .map(|(_, f)| *f);
-    super::mark::label(NAMES[n], true, facing)
+    let label = super::mark::label(NAMES[n], true, facing);
+    let site = state.sitemap.site.as_ref().expect("a built map");
+    let (view, pose) = site
+        .cameras
+        .iter()
+        .find(|(v, _)| v.camera == key(n))
+        .expect("camera on the map");
+    let level = super::badge::position(site, &view.camera, pose)
+        .map_or(camdeck_geo::ConfidenceLabel::Low, |b| b.level);
+    super::markers::a11y_name(&label, level)
 }
 
 struct Rig {
@@ -411,7 +421,8 @@ fn unknown_pose_camera_drawn_greyed() {
     );
     let gate = camera_name(&state, 0);
     let rig = rig(state, empty_site());
-    rig.harness.get_by_label("Yard moved, direction unknown");
+    rig.harness
+        .get_by_label_contains("Yard moved, direction unknown");
     rig.harness.get_by_label(&gate);
     let p = theme::palette();
     assert_eq!(canvas::camera_colour(false), p.text_faint);

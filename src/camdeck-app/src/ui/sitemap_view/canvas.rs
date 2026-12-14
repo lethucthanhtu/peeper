@@ -4,6 +4,7 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 
+use camdeck_geo::ConfidenceLabel;
 use camdeck_geo::grid::CELL_M;
 use camdeck_geo::grid::PackedGrid;
 use camdeck_sitemap::model::SiteFile;
@@ -12,8 +13,9 @@ use camdeck_sitemap::pose::CameraPose;
 use super::badge;
 use crate::sitemap::reach_m;
 use crate::story::site::Site;
+use crate::ui::map::view::frame as framed;
 use crate::ui::story_card::text;
-use crate::ui::theme::{self, radius};
+use crate::ui::theme;
 
 /// Cells smaller than this many pixels are not outlined.
 const MIN_OUTLINE_PX: f32 = 8.0;
@@ -27,6 +29,11 @@ pub const CONE_STEPS: usize = 12;
 const MAX_CONE_DEG: f32 = 170.0;
 /// Opacity of the cones and of the blind-spot tint.
 pub const CONE_ALPHA: f32 = 0.18;
+/// Opacity of a cone's outline, and of the far part of a cone whose reach is not sure.
+const EDGE_ALPHA: f32 = 0.8;
+const FAR_ALPHA: f32 = 0.07;
+/// Dash and gap of the outline of a cone whose reach is not sure, pixels.
+const DASH_PX: f32 = 4.0;
 const BLIND_ALPHA: f32 = 0.35;
 /// Radius of the ring that marks a live story, pixels.
 const STORY_RING_PX: f32 = 14.0;
@@ -176,16 +183,18 @@ fn cell_rect(frame: &Frame, x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
     )
 }
 
-/// Paints the whole ground plane: background, cells, blind spots, cones and stories.
+/// Paints the whole ground plane: the site box, cells, blind spots, cones and stories. The cones
+/// are clipped to `site_box`, the screen box of the fitted [`bounds`].
 pub fn paint(
     painter: &egui::Painter,
     frame: &Frame,
     site: &SiteFile,
     cone_of: impl Fn(&camdeck_sitemap::ViewKey, &CameraPose) -> Option<Cone>,
     stories: &Site,
+    site_box: Rect,
 ) {
     let p = theme::palette();
-    painter.rect_filled(painter.clip_rect(), radius::MD, p.bg_panel);
+    framed::site_box(painter, site_box);
     paint_cells(painter, frame, &site.grid);
     let tint = p.warning.gamma_multiply(BLIND_ALPHA);
     for spot in &site.blind_spots {
@@ -193,12 +202,19 @@ pub fn paint(
             painter.rect_filled(cell_rect(frame, cx, cy, cx + 1, cy + 1), 0.0, tint);
         }
     }
+    let inside = painter.with_clip_rect(site_box.intersect(painter.clip_rect()));
     for (view, pose) in &site.cameras {
         if let Some(c) = cone_of(view, pose) {
-            painter.add(cone(frame, pose, c));
+            cone(&inside, frame, pose, c, unsure(site, pose));
         }
     }
     paint_stories(painter, frame, site, stories);
+}
+
+/// Whether the reach of the cone of a camera at `pose` is not sure: the map's scale or the
+/// camera's height is rough. Its far part is then dashed.
+pub fn unsure(site: &SiteFile, pose: &CameraPose) -> bool {
+    site.scale.label() == ConfidenceLabel::Low || pose.height_m.label() == ConfidenceLabel::Low
 }
 
 fn paint_cells(painter: &egui::Painter, frame: &Frame, g: &PackedGrid) {
@@ -237,20 +253,34 @@ fn paint_cells(painter: &egui::Painter, frame: &Frame, g: &PackedGrid) {
     }
 }
 
-/// The wedge a camera sees: its apex, an arc at `reach_m` along `c`, translucent.
-fn cone(frame: &Frame, pose: &CameraPose, c: Cone) -> Shape {
+/// The wedge a camera sees: its apex and an arc at its reach along `c`, translucent. When the
+/// reach is `unsure` the whole wedge is faint with a dashed edge, and only the near half is
+/// filled.
+fn cone(painter: &egui::Painter, frame: &Frame, pose: &CameraPose, c: Cone, unsure: bool) {
     let colour = camera_colour(c.known);
-    let mut pts = vec![frame.to_screen(pose.xy.value)];
-    pts.extend(
-        arc(pose, c, reach_m(pose), CONE_STEPS)
-            .into_iter()
-            .map(|m| frame.to_screen(m)),
-    );
-    Shape::convex_polygon(
-        pts,
-        colour.gamma_multiply(CONE_ALPHA),
-        Stroke::new(1.0, colour.gamma_multiply(CONE_ALPHA * 2.0)),
-    )
+    let edge = Stroke::new(1.5, colour.gamma_multiply(EDGE_ALPHA));
+    let wedge = |reach: f32| {
+        let mut pts = vec![frame.to_screen(pose.xy.value)];
+        pts.extend(
+            arc(pose, c, reach, CONE_STEPS)
+                .into_iter()
+                .map(|m| frame.to_screen(m)),
+        );
+        pts
+    };
+    let reach = reach_m(pose);
+    if !unsure {
+        let fill = colour.gamma_multiply(CONE_ALPHA);
+        painter.add(Shape::convex_polygon(wedge(reach), fill, edge));
+        return;
+    }
+    let mut far = wedge(reach);
+    let fill = colour.gamma_multiply(FAR_ALPHA);
+    painter.add(Shape::convex_polygon(far.clone(), fill, Stroke::NONE));
+    far.push(far[0]);
+    painter.extend(Shape::dashed_line(&far, edge, DASH_PX, DASH_PX));
+    let fill = colour.gamma_multiply(CONE_ALPHA);
+    painter.add(Shape::convex_polygon(wedge(reach * 0.5), fill, edge));
 }
 
 /// The far edge of what a camera sees along `c`: `steps + 1` points, metres, on an arc of

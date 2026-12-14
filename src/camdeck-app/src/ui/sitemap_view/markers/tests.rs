@@ -226,3 +226,26 @@ fn moving_a_camera_keeps_the_view_and_a_new_site_fits_again() {
     let fresh = rig(state.borrow().clone());
     assert!((spread(&h) - spread(&fresh)).abs() < 0.5);
 }
+
+#[test]
+fn a_camera_mark_is_named_with_its_camera_and_how_sure_its_place_is() {
+    let h = rig(spatial_map());
+    let gate = h
+        .query_all_by_label_contains("Gate")
+        .find(|n| n.accesskit_node().role() == Role::Button)
+        .expect("a camera button for Gate");
+    let name = gate.accesskit_node().label().unwrap_or_default();
+    assert!(name.ends_with(". Position: Fair"), "{name}");
+}
+
+#[test]
+fn the_zoom_stack_sits_inside_the_frame_at_its_top_right() {
+    let h = rig(spatial_map());
+    let map = h.get_by_label_contains("Map view.").rect();
+    for name in ["Zoom in", "Zoom out", "Fit"] {
+        let button = h.get_by_role_and_label(Role::Button, name).rect();
+        assert!(map.contains_rect(button), "{name}: {button:?} in {map:?}");
+        assert!(button.min.x > map.center().x, "{name} is right of centre");
+        assert!(button.max.y < map.center().y, "{name} is above centre");
+    }
+}

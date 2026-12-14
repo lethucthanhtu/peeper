@@ -3,12 +3,14 @@
 //! surface focused, the `+`, `-`, `0` and arrow keys move it. The view lives in egui's temp
 //! memory, so it is not saved, and starts fitted again on a rebuilt or another map.
 
-use eframe::egui::{self, Align, Key, Layout, Pos2, Rect, Role, Sense, UiBuilder, Vec2};
+use eframe::egui::{self, Key, Pos2, Rect, Role, Sense, Stroke, StrokeKind, UiBuilder, Vec2};
 
 use camdeck_sitemap::model::SiteFile;
 
 use super::set_a11y;
+use crate::i18n::map::map2d_canvas;
 use crate::i18n::map::scale as say;
+use crate::ui::icons::{self, Icon};
 use crate::ui::sitemap_view::canvas::Frame;
 use crate::ui::theme;
 
@@ -22,7 +24,9 @@ const PAN_SHARE: f32 = 0.1;
 /// Zoom factor per pixel of wheel scroll, as a power of e.
 const WHEEL_PER_PX: f32 = 0.002;
 /// The side of the zoom buttons, pixels.
-const BUTTON_PX: f32 = 24.0;
+const BUTTON_PX: f32 = 32.0;
+/// The side of the glyph on a zoom button, pixels.
+const GLYPH_PX: f32 = 16.0;
 
 /// What the canvas shows: the whole map, or a fixed place and scale the owner zoomed or panned
 /// to. A fixed view stays put when a camera moves and the fitted box changes with it.
@@ -172,33 +176,49 @@ fn keys(ui: &egui::Ui, resp: &egui::Response, fit: Frame, rect: Rect, view: View
     view.dragged(fit, Vec2::new(-dx * step.x, dy * step.y))
 }
 
-/// The Zoom in, Zoom out and Fit buttons at the bottom right of `rect`.
+/// The margin kept free at each side of the fitted site, so the zoom stack never covers it.
+pub const CLEAR_X: f32 = BUTTON_PX + 2.0 * theme::space::SM;
+
+/// The Zoom in, Zoom out and Fit buttons, stacked in that order at the top right of `rect`.
 pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) {
     let pad = theme::space::SM;
-    let size = Vec2::splat(BUTTON_PX);
-    // Laid out left to right in visual order (−, +, Fit) so Tab and a screen
-    // reader meet the buttons in the order the eye does.
-    let fit_w = egui::WidgetText::from(say::fit())
-        .into_galley(ui, None, f32::INFINITY, egui::TextStyle::Button)
-        .size()
-        .x
-        + 2.0 * ui.spacing().button_padding.x;
-    let width = 2.0 * BUTTON_PX + fit_w.max(BUTTON_PX) + 2.0 * ui.spacing().item_spacing.x;
-    let strip = Rect::from_min_max(
-        Pos2::new(rect.right() - pad - width, rect.bottom() - pad - BUTTON_PX),
-        Pos2::new(rect.right() - pad, rect.bottom() - pad),
+    let stack = Rect::from_min_size(
+        Pos2::new(rect.right() - pad - BUTTON_PX, rect.top() + pad),
+        Vec2::new(BUTTON_PX, 3.0 * BUTTON_PX),
     );
+    let p = theme::palette();
+    ui.painter().rect(
+        stack,
+        theme::radius::LG,
+        p.bg_card,
+        Stroke::new(1.0, p.border),
+        StrokeKind::Outside,
+    );
+    for k in 1..3 {
+        let y = stack.top() + k as f32 * BUTTON_PX;
+        let line = [Pos2::new(stack.left(), y), Pos2::new(stack.right(), y)];
+        ui.painter().line_segment(line, Stroke::new(1.0, p.border));
+    }
     let mut view = load(ui, site);
     let before = view;
-    let layout = Layout::left_to_right(Align::Center);
-    ui.scope_builder(UiBuilder::new().max_rect(strip).layout(layout), |ui| {
-        if button(ui, "\u{2212}", say::zoom_out(), size) {
-            view = view.zoom_at(fit, 1.0 / STEP, rect.center());
-        }
-        if button(ui, "+", say::zoom_in(), size) {
+    let group = UiBuilder::new()
+        .max_rect(stack)
+        .accessibility_role(Role::Group)
+        .accessibility_label(map2d_canvas::zoom_group());
+    ui.scope_builder(group, |ui| {
+        let slot = |k: f32| {
+            Rect::from_min_size(
+                stack.min + Vec2::new(0.0, k * BUTTON_PX),
+                Vec2::splat(BUTTON_PX),
+            )
+        };
+        if button(ui, slot(0.0), "in", Icon::Plus, say::zoom_in()) {
             view = view.zoom_at(fit, STEP, rect.center());
         }
-        if button(ui, say::fit(), say::fit(), size) {
+        if button(ui, slot(1.0), "out", Icon::Minus, say::zoom_out()) {
+            view = view.zoom_at(fit, 1.0 / STEP, rect.center());
+        }
+        if button(ui, slot(2.0), "fit", Icon::Fullscreen, say::fit()) {
             view = View::default();
         }
     });
@@ -208,10 +228,20 @@ pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) {
     }
 }
 
-/// A small button showing `text`, named `name` for a screen reader; whether it was clicked.
-fn button(ui: &mut egui::Ui, text: &str, name: &str, size: Vec2) -> bool {
-    let resp = ui.add(egui::Button::new(text).min_size(size));
+/// One zoom button in `rect` showing `icon`, named `name` for a screen reader and told apart
+/// by `key`; whether it was clicked.
+fn button(ui: &mut egui::Ui, rect: Rect, key: &str, icon: Icon, name: &str) -> bool {
+    let resp = ui.interact(
+        rect,
+        ui.scope_id().with(("map2d", "zoom", key)),
+        Sense::click(),
+    );
     set_a11y(ui, &resp, Role::Button, name, None);
+    let p = theme::palette();
+    let ink = if resp.hovered() { p.text } else { p.text_muted };
+    let glyph = Rect::from_center_size(rect.center(), Vec2::splat(GLYPH_PX));
+    icons::paint(ui.painter(), glyph, icon, ink);
+    theme::paint_focus_ring(ui, &resp, theme::radius::MD);
     resp.on_hover_text(name).clicked()
 }
 

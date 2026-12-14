@@ -32,7 +32,6 @@ use camdeck_media::session::StateKind;
 use crate::sitemap::SitemapMsg;
 use crate::state::{AppState, Msg};
 use crate::story::site::Site;
-use crate::ui::theme::space;
 
 mod badge;
 mod bearing;
@@ -62,10 +61,6 @@ mod tests;
 const BUILD_REPAINT: Duration = Duration::from_millis(500);
 /// How often a map with live stories redraws, so "expected" and "overdue" follow the clock.
 const STORY_REPAINT: Duration = Duration::from_secs(1);
-/// The widest the side panel gets, pixels.
-const SIDE_MAX_W: f32 = 300.0;
-/// The side panel never takes more than this share of the width.
-const SIDE_SHARE: f32 = 0.4;
 
 /// What the site map view remembers between frames.
 #[derive(Debug, Default)]
@@ -213,26 +208,18 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         facings: &facings,
         places: &places,
     };
-    let avail = ui.available_rect_before_wrap();
-    let side_w = (avail.width() * SIDE_SHARE).min(SIDE_MAX_W);
-    let (canvas_rect, side_rect) = split(avail, side_w);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(canvas_rect), |ui| {
-        msgs.extend(pane_canvas::show(ui, &cx, mem, stories));
-    });
-    ui.scope_builder(egui::UiBuilder::new().max_rect(side_rect), |ui| {
-        pane_side::show(ui, &cx, mem, stories, &mut msgs);
-    });
+    // Both halves change `mem`, one after the other, inside one layout call.
+    let mem = std::cell::RefCell::new(mem);
+    let mut canvas_msgs = Vec::new();
+    let mut side_msgs = Vec::new();
+    crate::ui::map::view::cards::layout(
+        ui,
+        |ui| canvas_msgs = pane_canvas::show(ui, &cx, &mut mem.borrow_mut(), stories),
+        |ui| pane_side::show(ui, &cx, &mut mem.borrow_mut(), stories, &mut side_msgs),
+    );
+    msgs.extend(canvas_msgs);
+    msgs.extend(side_msgs);
     msgs
-}
-
-/// Cuts `rect` into the canvas on the left and a side panel `side_w` wide on the right.
-fn split(rect: egui::Rect, side_w: f32) -> (egui::Rect, egui::Rect) {
-    let gap = space::MD;
-    let mut canvas = rect;
-    canvas.max.x = (rect.max.x - side_w - gap).max(rect.min.x);
-    let mut side = rect;
-    side.min.x = rect.max.x - side_w;
-    (canvas, side)
 }
 
 /// The display name of every camera on the map, by canonical key.
