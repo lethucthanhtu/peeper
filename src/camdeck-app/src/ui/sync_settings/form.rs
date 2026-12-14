@@ -32,6 +32,8 @@ pub struct SyncForm {
     pub(super) copy_failed: bool,
     /// "Save to file" for the recovery code: the folder dialog and the file it writes.
     pub(super) save: SaveCode,
+    /// The mode picked on the sign-in form for a new account. None until the user picks.
+    pub(super) first_mode: Option<EscrowMode>,
 }
 
 impl std::fmt::Debug for SyncForm {
@@ -45,6 +47,7 @@ impl std::fmt::Debug for SyncForm {
             .field("confirm_sign_out", &self.confirm_sign_out)
             .field("confirm_forget", &self.confirm_forget)
             .field("copy_failed", &self.copy_failed)
+            .field("first_mode", &self.first_mode)
             .finish()
     }
 }

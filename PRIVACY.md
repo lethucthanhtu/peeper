@@ -10,8 +10,9 @@ disagree, the code wins, and the page is a bug: please report it.
   sign in to the optional Peeper account, the project receives nothing from your copy of Peeper.
 - Your cameras, settings, snapshots, recordings and logs stay on your device. If you sign in to
   account sync, your camera list and some settings are also uploaded, encrypted (see below).
-- Passwords, codes and tokens are kept in the system secret store, never in a file. In Easy mode
-  of account sync, the sync server also keeps your recovery code.
+- Passwords, codes and tokens are kept in the system secret store, never in a file. If you
+  choose Easy mode for account sync, the sync server also keeps your recovery code, and the
+  server operator can read your synced data. You choose Easy or Strict yourself at first sign-in.
 - Peeper talks to the network only to reach your cameras, the vendor clouds of accounts you
   added yourself, GitHub to check for updates, and the Peeper sync service if you sign in.
 
@@ -25,7 +26,7 @@ the `CAMDECK_HOME` environment variable if you set it. With the installer, `peep
 
 | What | Where | Content |
 |------|-------|---------|
-| Settings | `config.toml` | Camera names and addresses, rooms, layout choices, schedules, detection areas, shortcuts, and settings. No passwords. |
+| Settings | `config.toml` | Camera names and addresses, rooms, layout choices, schedules, detection areas, shortcuts, and settings. No passwords. If you sign in to a Peeper account, the `[sync]` table also holds your Easy or Strict choice and the time you made it (UTC). |
 | Layout | `layout.toml`, `import-done.toml` | The grid and whether an import already ran. |
 | Logs | `logs\` | One app log per day; the last 7 days are kept. Each bridge has its own log, capped at 10 MB per day. Logs can contain camera names, host names and IP addresses. Peeper tries to keep passwords, tokens and the secret parts of URLs out of the logs. Do not share logs in public without reading them first. |
 | Bridge data | `bridges\<bridge>\` | Working data of a cloud bridge. The bridge protocol forbids passwords and tokens here; those go to the secret store. |
@@ -100,17 +101,57 @@ password. Without an account, Peeper stays in local mode and sends nothing to th
 - **Keys:** each device keeps its key in the system secret store. A recovery code is made when
   you set up the account. What happens to it depends on the account's mode
   ([ADR-0077](docs/adr/0077-easy-mode-server-escrowed-recovery-code.md)):
-  - **Easy:** new accounts start in Easy mode. The server keeps your recovery code, so it could
-    read your synced data. A new device needs only your sign-in.
-  - **Strict:** the server does not keep your recovery code. Data synced from then on can be read
-    only by your devices. A new device is approved from one you already use by comparing a short
-    code, or with the recovery code. Peeper shows the code once; it does not keep it.
+  - **Easy:** the server keeps your recovery code. The Peeper server operator can read your
+    synced data, and so can anyone who gets into your Google account. A new device needs only
+    your sign-in.
+  - **Strict:** the server does not keep your recovery code. Data you sync from now on can be
+    read only by your devices. A new device is approved from one you already use by comparing a
+    short code, or with the recovery code. Peeper shows the code once; it does not keep it. The
+    service still sees the metadata described above.
+
+  **You choose.** At first sign-in, the Peeper account form shows Easy and Strict. Neither is
+  pre-selected, and the **Sign in with Google** button stays disabled until you pick one. The
+  choice applies only when this sign-in creates a new account. If you already have an account,
+  its stored mode stays. Peeper records your choice and its time (UTC) in `config.toml` on this
+  PC (`[sync]` table). Peeper sends this record nowhere; the mode you chose does what it does
+  (see above), and nothing more. If no choice was recorded (older settings) and a new account
+  must be set up, Peeper sets it up as Strict.
 
   Accounts made before Easy mode existed stay Strict. You can switch to Strict (or back to Easy)
   later in Settings; each switch makes a new recovery code, and a switch to Easy signs out your
   other devices. Switching to Strict protects data synced after the switch. Data synced while
   the account was in Easy may stay readable to anyone who kept the old recovery code, because
   old keys are kept and old records are not encrypted again.
+
+## Who is responsible, and the legal basis
+
+This section says who runs the sync service and why your data is processed. It applies to the
+optional Peeper account. This page aims to meet Vietnam's Law 91/2025/QH15 (Personal Data
+Protection Law), Decree 356/2025/ND-CP, and, for people in the EU, the GDPR.
+<!-- OWNER: laws to cite/verify on vbpl.vn: Vietnam Law 91/2025/QH15 (Personal Data Protection Law, in force 2026-01-01) and Decree 356/2025/ND-CP (replaces Decree 13/2023, do not cite 13/2023). GDPR Arts 13, 27 (EU representative?) and 28 (DPA with Supabase) to confirm. Law 91 in force 2026-01-01, consent Art 9; Decree 356 cross-border Art 18 (Form 09 within 60 days of the first transfer) still to be checked on vbpl.vn. Hosting region confirmed by the hub: Supabase ap-northeast-1 (Tokyo). Fill the remaining placeholders (OPERATOR, RETENTION) before release. -->
+
+- **Who runs it:** the Peeper sync service is run by [OPERATOR: name and contact of the server
+  operator]. This operator decides why and how the account data is processed. Without an
+  account, the project receives nothing from your copy of Peeper.
+- **Who processes data for the operator:** Supabase hosts the sync service (database and
+  sign-in). Google provides the sign-in. Cameras and their vendors are covered in the table
+  above.
+- **Where:** the sync service is hosted by Supabase in Tokyo, Japan. For people in Vietnam and
+  elsewhere, this means your account data is processed outside your country. The safeguards for
+  such a transfer are to be confirmed.
+- **Why, and the legal basis:** to sync your camera list and settings between your PCs. The
+  basis is your consent. You give it by choosing Easy or Strict at first sign-in. Peeper records
+  your choice and its time on your device (see "Keys").
+- **Withdraw your consent:** at any time. Sign out to stop syncing from this PC, and ask for
+  your account to be deleted (see "How to delete your data"). Withdrawing does not undo what
+  was done before.
+- **How long we keep it:** [RETENTION: to be decided] for the account, the escrow row (Easy
+  mode) and backups.
+- **Privacy contact:** for privacy questions and requests, use the private channel in
+  [SECURITY.md](SECURITY.md#reporting-a-security-problem) (a private GitHub security
+  advisory). The app has no delete-account button yet; ask for deletion there.
+- **Your rights:** you can ask to see your data, correct it, delete it, or withdraw your
+  consent. You can also complain to your data protection authority.
 
 ## Your choices
 

@@ -3,14 +3,16 @@
 
 use super::Runtime;
 use super::runtime::Notifier;
-use crate::state::Msg;
+use crate::state::{AppState, Msg};
 use crate::sync_flow::{Account, KeyAction, ModeRead};
 
-/// Opens or makes the keys. Easy: a code the server now holds is not shown (ADR-0077).
-pub(super) fn prepare(rt: &Runtime, n: Notifier, account: Account) {
+/// Opens or makes the keys. A new account starts in the mode picked on the sign-in form, Strict
+/// when none was recorded. Easy: a code the server now holds is not shown (ADR-0077).
+pub(super) fn prepare(rt: &Runtime, n: Notifier, account: Account, state: &AppState) {
+    let first = crate::sync_flow::first_mode(state.settings.sync_choice.as_ref());
     let keys = rt.sync_keys.clone();
     rt.handle.spawn_blocking(move || {
-        let outcome = keys.prepare(&account);
+        let outcome = keys.prepare_first(&account, first);
         let outcome = crate::sync_flow::skip_saved_step(outcome, keys.escrow_status());
         n.send(Msg::SyncKeysReady(outcome));
     });
@@ -77,17 +79,22 @@ mod tests {
     use camdeck_lan::provider::LanProvider;
 
     use super::*;
-    use crate::state::{AppState, Effect};
+    use crate::state::Effect;
     use crate::sync_escrow::{EscrowMode, EscrowStatus};
     use crate::sync_flow::{KeyDone, KeyOutcome, KeyView, RecoveryText, SyncError, SyncKeys};
 
     /// Keys that answer fixed values and record what the effects ask of them.
     struct SpyKeys {
         saved: Mutex<Vec<Vec<String>>>,
+        first: Mutex<Vec<EscrowMode>>,
     }
 
     impl SyncKeys for SpyKeys {
         fn prepare(&self, _: &Account) -> Result<KeyOutcome, SyncError> {
+            Ok(KeyOutcome::Ready)
+        }
+        fn prepare_first(&self, _: &Account, first: EscrowMode) -> Result<KeyOutcome, SyncError> {
+            self.first.lock().unwrap().push(first);
             Ok(KeyOutcome::Ready)
         }
         fn view(&self, _: &Account) -> Result<KeyView, SyncError> {
@@ -149,6 +156,7 @@ mod tests {
         );
         let keys = Arc::new(SpyKeys {
             saved: Mutex::new(Vec::new()),
+            first: Mutex::new(Vec::new()),
         });
         rt.sync_keys = keys.clone();
         Fixture {
@@ -215,5 +223,21 @@ mod tests {
             || !f.keys.saved.lock().unwrap().is_empty(),
         );
         assert_eq!(*f.keys.saved.lock().unwrap(), vec![ids]);
+    }
+
+    #[test]
+    fn the_key_step_passes_the_recorded_choice_and_strict_without_one() {
+        let mut f = fixture();
+        super::super::apply(Effect::SyncKeys(account()), &f.state, &mut f.rt);
+        assert!(matches!(&msgs(&f, 1)[0], Msg::SyncKeysReady(Ok(_))));
+        let at = time::OffsetDateTime::now_utc();
+        f.state.settings.sync_choice = Some(crate::sync_flow::mode_choice(EscrowMode::Easy, at));
+        super::super::apply(Effect::SyncKeys(account()), &f.state, &mut f.rt);
+        msgs(&f, 1);
+        assert_eq!(
+            *f.keys.first.lock().unwrap(),
+            vec![EscrowMode::Strict, EscrowMode::Easy],
+            "no record: Strict; then the picked mode"
+        );
     }
 }

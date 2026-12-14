@@ -50,6 +50,7 @@ impl AppState {
         c.mcp.http = self.settings.mcp_allow;
         c.mcp.http_port = self.settings.mcp_http_port;
         c.sync.cloud_off = self.settings.cloud_off;
+        c.sync.first_mode = self.settings.sync_choice.clone();
         c.detection = self.settings.detection.clone();
         c.preset_names = self.settings.preset_names.clone();
         c.preset_areas = self.settings.preset_areas.clone();

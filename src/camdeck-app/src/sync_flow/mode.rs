@@ -9,6 +9,8 @@
 //! This is display state. A local, security-relevant decision (the camera-password gate) must not
 //! read it: see [`crate::sync_mode`].
 
+use camdeck_config::model::{ModeChoice, RecoveryMode};
+
 use crate::sync_escrow::{EscrowMode, EscrowStatus};
 
 use super::{Account, KeyAction, KeyDone, KeyOutcome, KeyPhase, SyncError, SyncFlow};
@@ -254,6 +256,24 @@ impl SyncFlow {
             other => Some(other),
         }
     }
+}
+
+/// The mode a sign-in that creates the account starts in: the one the user picked on the form.
+/// No recorded choice means Strict (privacy by default).
+pub fn first_mode(choice: Option<&ModeChoice>) -> EscrowMode {
+    match choice.map(|c| c.mode) {
+        Some(RecoveryMode::Easy) => EscrowMode::Easy,
+        Some(RecoveryMode::Strict) | None => EscrowMode::Strict,
+    }
+}
+
+/// The form's choice as the config stores it, stamped with the time it was made.
+pub fn mode_choice(mode: EscrowMode, at: time::OffsetDateTime) -> ModeChoice {
+    let mode = match mode {
+        EscrowMode::Easy => RecoveryMode::Easy,
+        EscrowMode::Strict => RecoveryMode::Strict,
+    };
+    ModeChoice::new(mode, at)
 }
 
 #[cfg(test)]

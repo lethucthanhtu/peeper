@@ -68,6 +68,9 @@ pub struct SettingsView {
     /// "Turn off cloud sync completely": the client never calls the sync backend and the account
     /// UI is hidden (local mode). Offered only while signed out.
     pub cloud_off: bool,
+    /// The Easy or Strict choice made on the sign-in form, and when. Used only if that sign-in
+    /// creates the account; `None` means no record (Strict).
+    pub sync_choice: Option<camdeck_config::model::ModeChoice>,
     /// Whether the Windows Run key starts Peeper at sign-in. Read from the registry, not saved
     /// to config.toml.
     pub run_on_startup: bool,

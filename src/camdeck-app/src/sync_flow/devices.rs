@@ -85,3 +85,6 @@ impl SyncFlow {
         Some((account, view.devices.iter().map(|d| d.id.clone()).collect()))
     }
 }
+
+#[cfg(test)]
+mod tests;

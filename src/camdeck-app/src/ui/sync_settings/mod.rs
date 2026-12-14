@@ -17,6 +17,9 @@
 
 mod approval;
 mod devices;
+mod first_mode;
+#[cfg(test)]
+mod first_mode_tests;
 mod form;
 #[cfg(test)]
 mod kittest_tests;
@@ -100,7 +103,7 @@ fn local_mode(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm, msgs: &m
         return;
     }
     if !cloud_off {
-        sign_in_form(ui, state, msgs);
+        sign_in_form(ui, state, form, msgs);
     }
     theme::settings_divider(ui);
     // The switch waits while a sign-in is running; the state refuses it then too.
@@ -160,7 +163,7 @@ fn forget_local(ui: &mut egui::Ui, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
     }
 }
 
-fn sign_in_form(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+fn sign_in_form(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm, msgs: &mut Vec<Msg>) {
     theme::settings_divider(ui);
     ui.add_space(space::SM);
     if state.sync.status == SyncStatus::SigningIn {
@@ -193,18 +196,14 @@ fn sign_in_form(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     }
     hint(ui, i18n::t(Key::SyncAccountHint));
     ui.add_space(space::SM);
-    // Signing in may create the account, so its default (Easy) and cost are read before the button.
-    ui.add(
-        egui::Label::new(
-            RichText::new(i18n::sync_mode::mode_easy_consent())
-                .font(theme::font(text::BODY))
-                .color(theme::palette().text),
-        )
-        .wrap(),
-    );
+    // Signing in may create the account, so the user picks its mode before the button works.
+    let picked = first_mode::first_mode_choice(ui, form);
     ui.add_space(space::SM);
-    if google_button::google_button(ui, !state.sync.busy()).clicked() {
-        msgs.push(Msg::SyncSignIn);
+    let ready = picked.filter(|_| !state.sync.busy());
+    if google_button::google_button(ui, ready.is_some()).clicked()
+        && let Some(mode) = ready
+    {
+        msgs.push(Msg::SyncSignIn(mode));
     }
     ui.add_space(space::XS);
     ui.label(

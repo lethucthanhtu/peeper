@@ -14,6 +14,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::areas::{Area, MapPoint, sanitize_areas};
 use crate::migrate::CURRENT;
 
+mod sync;
+pub use sync::{ModeChoice, RecoveryMode, SyncConfig};
+
 fn current_version() -> u32 {
     CURRENT
 }
@@ -200,24 +203,6 @@ fn lenient_confirmation<'de, D: Deserializer<'de>>(d: D) -> Result<McpConfirmati
         tracing::warn!(error = %e.message(), "[mcp] confirmation ignored: unknown value");
         McpConfirmation::Control
     }))
-}
-
-/// `[sync]`: how Peeper treats the optional account (ADR-0051). Local mode, with no account and no
-/// traffic to the sync backend, is what a new install already is; this only holds the one switch
-/// that makes it permanent. Written only when it is on, so a config that never used it is unchanged
-/// and an older Peeper simply ignores the table.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SyncConfig {
-    /// "Turn off cloud sync completely": the sign-in is hidden and the sync client never contacts
-    /// the backend, not even to restore a stored session at start.
-    pub cloud_off: bool,
-}
-
-impl SyncConfig {
-    fn is_default(&self) -> bool {
-        *self == SyncConfig::default()
-    }
 }
 
 /// `[gamepad]`: game controller input (ADR-0022).
@@ -1601,48 +1586,6 @@ pinned = [5, \"camera.mute\"]
         assert!(text.contains("[performance]"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
         assert!(back.performance.eco);
-    }
-
-    #[test]
-    fn cloud_sync_is_not_turned_off_by_default_and_the_switch_round_trips() {
-        // A config written before `[sync]` existed loads with cloud sync available.
-        let c: Config = toml::from_str(
-            "version = 1
-",
-        )
-        .unwrap();
-        assert_eq!(c.sync, SyncConfig::default());
-        assert!(!c.sync.cloud_off);
-        // The default writes nothing, so the file stays as it was.
-        let text = toml::to_string(&Config::default()).unwrap();
-        assert!(
-            !text.contains("[sync]") && !text.contains("cloud_off"),
-            "{text}"
-        );
-
-        let mut c = Config::default();
-        c.sync.cloud_off = true;
-        let text = toml::to_string(&c).unwrap();
-        assert!(
-            text.contains("[sync]") && text.contains("cloud_off = true"),
-            "{text}"
-        );
-        let back: Config = toml::from_str(&text).unwrap();
-        assert!(back.sync.cloud_off);
-        assert_eq!(back.version, CURRENT, "the schema version is untouched");
-    }
-
-    #[test]
-    fn a_sync_table_with_unknown_keys_still_loads() {
-        let c: Config = toml::from_str(
-            "version = 2
-[sync]
-cloud_off = true
-future = 1
-",
-        )
-        .unwrap();
-        assert!(c.sync.cloud_off);
     }
 
     #[test]

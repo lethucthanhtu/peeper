@@ -3292,17 +3292,16 @@ fn google_sign_in_is_a_keyboard_button_and_signing_in_can_be_cancelled() {
         let mut harness = sync_harness(sync_state(home.path(), true), home.path(), &rt);
         harness.check_accessibility();
 
-        // Keyboard only: focus the Google button and press Enter.
+        // Pick a mode, then keyboard only: focus the Google button and press Enter.
+        harness
+            .get_by_role_and_label(Role::RadioButton, "Strict")
+            .click();
         let button = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncSignInGoogle));
         button.focus();
         harness.run();
         harness.key_press(EguiKey::Enter);
         harness.run();
-        assert!(
-            harness.state().sent.iter().any(|m| m == "SyncSignIn"),
-            "Enter on the Google button starts the sign-in: {:?}",
-            harness.state().sent
-        );
+        assert_eq!(harness.state().sent, ["SyncSignIn(Strict)"]);
         assert_eq!(harness.state().state.sync.status, SyncStatus::SigningIn);
 
         // While the browser is open the page says so and offers a way out.

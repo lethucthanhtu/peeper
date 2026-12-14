@@ -224,6 +224,7 @@ impl AppState {
                 mcp_confirmation: config.mcp.confirmation,
                 mcp_http_port: config.mcp.http_port,
                 cloud_off: config.sync.cloud_off,
+                sync_choice: config.sync.first_mode.clone(),
                 run_on_startup: false,
                 detection: config.detection.clone(),
                 bridges: config.bridges.clone(),

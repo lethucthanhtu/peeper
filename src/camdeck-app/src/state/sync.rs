@@ -31,10 +31,13 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 vec![Effect::SaveConfig, Effect::SyncRestore]
             }
         }
-        Msg::SyncSignIn if state.settings.cloud_off => Vec::new(),
-        Msg::SyncSignIn => {
+        Msg::SyncSignIn(_) if state.settings.cloud_off => Vec::new(),
+        Msg::SyncSignIn(mode) => {
             if state.sync.begin_sign_in() {
-                vec![Effect::SyncSignIn]
+                // Recorded once per sign-in, with its time; kept across restarts.
+                let now = time::OffsetDateTime::now_utc();
+                state.settings.sync_choice = Some(crate::sync_flow::mode_choice(mode, now));
+                vec![Effect::SaveConfig, Effect::SyncSignIn]
             } else {
                 Vec::new()
             }

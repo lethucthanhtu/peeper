@@ -527,7 +527,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             });
         }
         Effect::SyncCancelSignIn => rt.sync.cancel_sign_in(),
-        Effect::SyncKeys(account) => sync_keys::prepare(rt, n, account),
+        Effect::SyncKeys(account) => sync_keys::prepare(rt, n, account, state),
         Effect::SyncMode(_, epoch) => sync_keys::read_mode(rt, n, epoch),
         Effect::SyncKeyView(account) => sync_keys::view(rt, n, account),
         Effect::SyncDevicesSave(account, ids) => sync_keys::save_devices(rt, account, ids),
@@ -1994,6 +1994,7 @@ mod startup_update_tests {
     use super::*;
     use crate::autostart::{self, MemoryRunKey, RunKey};
     use crate::update::{Http, HttpError};
+    use crate::{sync_escrow::EscrowMode, sync_flow::KeyAction};
 
     struct Fixture {
         _home: tempfile::TempDir,
@@ -2147,7 +2148,7 @@ mod startup_update_tests {
 
         // Start-up, a stray sign-in and every sync step: none reaches the backend.
         dispatch(&mut f, Msg::SyncStart);
-        dispatch(&mut f, Msg::SyncSignIn);
+        dispatch(&mut f, Msg::SyncSignIn(EscrowMode::Easy));
         dispatch(&mut f, Msg::SyncNow);
         dispatch(&mut f, Msg::SyncRefreshDevices);
         let account = crate::sync_flow::Account {
@@ -2161,10 +2162,7 @@ mod startup_update_tests {
             Effect::SyncKeys(account.clone()),
             Effect::SyncKeyView(account.clone()),
             Effect::SyncMode(account.clone(), 0),
-            Effect::SyncKeyAction(
-                account.clone(),
-                crate::sync_flow::KeyAction::RegenerateRecovery,
-            ),
+            Effect::SyncKeyAction(account.clone(), KeyAction::RegenerateRecovery),
             Effect::SyncRun(account),
             Effect::SyncSignOut { forget_data: false },
         ] {

@@ -281,3 +281,14 @@ fn an_answer_with_an_old_epoch_is_dropped() {
     f.mode_read_done(f.mode.epoch, read(EscrowMode::Easy, EscrowStatus::Stored));
     assert_eq!(f.mode.mode(), Some(EscrowMode::Easy));
 }
+
+#[test]
+fn no_recorded_choice_starts_a_new_account_strict() {
+    let at = time::macros::datetime!(2026-12-14 02:30 UTC);
+    assert_eq!(first_mode(None), EscrowMode::Strict);
+    let easy = mode_choice(EscrowMode::Easy, at);
+    assert_eq!(first_mode(Some(&easy)), EscrowMode::Easy);
+    let strict = mode_choice(EscrowMode::Strict, at);
+    assert_eq!(first_mode(Some(&strict)), EscrowMode::Strict);
+    assert_eq!(strict.chosen_at, "2026-12-14T02:30:00Z");
+}

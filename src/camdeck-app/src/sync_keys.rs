@@ -403,6 +403,10 @@ impl crate::record_sync::runner::KeyringSource for DirectoryKeys {
 
 impl SyncKeys for DirectoryKeys {
     fn prepare(&self, account: &Account) -> Result<KeyOutcome, SyncError> {
+        self.prepare_first(account, EscrowMode::Easy)
+    }
+
+    fn prepare_first(&self, account: &Account, first: EscrowMode) -> Result<KeyOutcome, SyncError> {
         let session = self.current_session();
         let (svc, _) = self.service()?;
         match svc.state().map_err(key_error)? {
@@ -410,14 +414,15 @@ impl SyncKeys for DirectoryKeys {
             KeyState::NeedsSetup => {
                 let code = svc.first_setup(self.kdf).map_err(key_error)?;
                 tracing::info!("sync account created, this device holds the keys");
-                // A new account starts Easy. Never done for an account that already exists.
-                if self.escrow.is_none() {
-                    // No escrow in this build: the account is Strict, made by this device.
+                // A new account starts in the mode the user picked. Never done for an account
+                // that already exists. Strict, or no escrow in this build: nothing is published.
+                let escrow = self.escrow.as_ref().filter(|_| first == EscrowMode::Easy);
+                if escrow.is_none() {
                     self.confirm_strict(session, account);
                 }
                 self.record_in(
                     session,
-                    match &self.escrow {
+                    match escrow {
                         Some(escrow) if escrow.publish(&*self.dir, &code) => EscrowStatus::Stored,
                         Some(_) => EscrowStatus::NotStored,
                         None => EscrowStatus::NotUsed,

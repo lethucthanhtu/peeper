@@ -1,6 +1,7 @@
 //! Reducer tests: Cloud sync: sign-in, keys, device list and cloud-off.
 
 use super::*;
+use crate::sync_escrow::EscrowMode::{Easy, Strict};
 
 fn sync_account() -> Account {
     Account {
@@ -98,7 +99,11 @@ fn with_cloud_off_nothing_asks_the_service() {
         update(&mut st, Msg::SyncStart).is_empty(),
         "no session restore"
     );
-    assert!(update(&mut st, Msg::SyncSignIn).is_empty(), "no sign-in");
+    assert!(
+        update(&mut st, Msg::SyncSignIn(Easy)).is_empty(),
+        "no sign-in"
+    );
+    assert_eq!(st.settings.sync_choice, None, "nothing recorded");
     // Even a service that answers with an account does not sign anyone in.
     let fx = update(
         &mut st,
@@ -122,8 +127,11 @@ fn signing_in_syncs_without_another_click() {
             account: None,
         },
     );
-    let fx = update(&mut st, Msg::SyncSignIn);
-    assert!(matches!(fx.as_slice(), [Effect::SyncSignIn]));
+    let fx = update(&mut st, Msg::SyncSignIn(Strict));
+    assert!(matches!(
+        fx.as_slice(),
+        [Effect::SaveConfig, Effect::SyncSignIn]
+    ));
     assert_eq!(st.sync.status, crate::sync_flow::SyncStatus::SigningIn);
     assert!(matches!(
         update(&mut st, Msg::SyncCancelSignIn).as_slice(),
@@ -165,7 +173,11 @@ fn signing_in_syncs_without_another_click() {
 #[test]
 fn a_second_sign_in_while_busy_or_signed_in_is_ignored() {
     let mut st = signed_in_state();
-    assert!(update(&mut st, Msg::SyncSignIn).is_empty());
+    assert!(update(&mut st, Msg::SyncSignIn(Easy)).is_empty());
+    assert_eq!(
+        st.settings.sync_choice, None,
+        "an ignored click records nothing"
+    );
     assert!(
         update(&mut st, Msg::SyncCancelSignIn).is_empty(),
         "nothing to cancel once signed in"
@@ -469,4 +481,51 @@ fn the_seen_list_is_saved_only_when_no_notice_is_waiting() {
     let mut st = signed_in_state();
     let fx = update(&mut st, Msg::SyncKeyView(Ok(listing(&[("me", "desk")]))));
     assert_eq!(saves(&fx), vec![vec!["me".to_owned()]]);
+}
+
+#[test]
+fn the_sign_in_choice_is_recorded_once_with_its_time_and_saved() {
+    let mut st = plain_state();
+    update(
+        &mut st,
+        Msg::SyncRestored {
+            available: true,
+            account: None,
+        },
+    );
+    let before = time::OffsetDateTime::now_utc();
+    update(&mut st, Msg::SyncSignIn(Easy));
+    let choice = st.settings.sync_choice.clone().expect("recorded");
+    assert_eq!(choice.mode, camdeck_config::model::RecoveryMode::Easy);
+    let at = time::OffsetDateTime::parse(
+        &choice.chosen_at,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap();
+    assert_eq!(at.offset(), time::UtcOffset::UTC);
+    assert!(at >= before - time::Duration::seconds(1));
+    // It reaches config.toml and comes back unchanged on the next start.
+    let config = st.to_config();
+    assert_eq!(config.sync.first_mode, Some(choice.clone()));
+    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let again = AppState::new(&dir, &config, Layout::default());
+    assert_eq!(again.settings.sync_choice, Some(choice.clone()));
+    // A start-up restore does not stamp it again.
+    let mut again = again;
+    update(&mut again, Msg::SyncStart);
+    update(
+        &mut again,
+        Msg::SyncRestored {
+            available: true,
+            account: Some(sync_account()),
+        },
+    );
+    assert_eq!(again.settings.sync_choice, Some(choice));
+}
+
+#[test]
+fn an_old_config_has_no_recorded_choice() {
+    let st = plain_state();
+    assert_eq!(st.settings.sync_choice, None);
+    assert_eq!(st.to_config().sync.first_mode, None);
 }

@@ -115,8 +115,9 @@ pub enum Msg {
         available: bool,
         account: Option<Account>,
     },
-    /// "Sign in with Google": opens the browser and waits for the user there.
-    SyncSignIn,
+    /// "Sign in with Google" with the Easy or Strict choice from the form: opens the browser and
+    /// waits for the user there. The choice is recorded and applies only to a new account.
+    SyncSignIn(crate::sync_escrow::EscrowMode),
     /// "Cancel" while the browser sign-in runs.
     SyncCancelSignIn,
     /// Sign-in finished: the account and what the first sync will bring down.
