@@ -11,7 +11,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::super::{ViewState, canvas, mark, show};
 use super::iso::{in_3d, spatial_map, yard};
-use super::{camera_name, empty_site, rig, state_with_map, state_with_unlinked_map};
+use super::{camera_name, empty_site, rig, state_with_map, state_with_unlinked_map, story};
 use crate::i18n;
 use crate::ui::theme;
 
@@ -123,4 +123,20 @@ fn a_camera_in_the_tray_is_not_drawn_in_3d_either() {
     );
     rig.harness
         .get_by_label_contains("3D map. Buildings: 1. Walls: 1. Cameras: Gate. ");
+}
+
+#[test]
+fn a_story_never_draws_at_a_camera_in_the_tray() {
+    let unlinked = state_with_unlinked_map(2);
+    let site = unlinked.sitemap.site.as_ref().expect("a map");
+    let mut from_tray = story();
+    from_tray.from = from_tray.toward.take().expect("toward");
+    assert_eq!(canvas::story_ends(site, &from_tray), None);
+    // Left through Gate (on the map) toward Yard (in the tray): the ring, but no line.
+    let (_, toward) = canvas::story_ends(site, &story()).expect("Gate is on the map");
+    assert_eq!(toward, None);
+    let linked = state_with_map(2);
+    let site = linked.sitemap.site.as_ref().expect("a map");
+    let (_, toward) = canvas::story_ends(site, &story()).expect("Gate is on the map");
+    assert!(toward.is_some());
 }

@@ -25,6 +25,26 @@ pub fn saved_in(lang: Lang, metres: &str) -> String {
     }
 }
 
+/// Shown instead of "Saved" when a typed distance is refused. `reach` (metres, already
+/// formatted) is how far from its centre the map holds cameras, when that is the reason.
+pub fn not_saved(reach: Option<&str>) -> String {
+    not_saved_in(current(), reach)
+}
+
+/// Same as [`not_saved`], in a chosen language.
+pub fn not_saved_in(lang: Lang, reach: Option<&str>) -> String {
+    match (lang, reach) {
+        (Lang::En, Some(m)) => {
+            format!("Not saved: the map holds cameras within {m} m of its centre.")
+        }
+        (Lang::En, None) => "Not saved.".to_owned(),
+        (Lang::Vi, Some(m)) => {
+            format!("Chưa lưu: bản đồ chỉ giữ camera trong vòng {m} m tính từ tâm.")
+        }
+        (Lang::Vi, None) => "Chưa lưu.".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -34,6 +54,14 @@ mod tests {
         let pairs = [
             (pick_camera_in(Lang::En), pick_camera_in(Lang::Vi)),
             (&*saved_in(Lang::En, "12"), &*saved_in(Lang::Vi, "12")),
+            (
+                &*not_saved_in(Lang::En, None),
+                &*not_saved_in(Lang::Vi, None),
+            ),
+            (
+                &*not_saved_in(Lang::En, Some("100")),
+                &*not_saved_in(Lang::Vi, Some("100")),
+            ),
         ];
         for (en, vi) in pairs {
             assert!(!en.is_empty() && !vi.is_empty());
@@ -47,5 +75,19 @@ mod tests {
         assert_eq!(pick_camera_in(Lang::Vi), "Chọn camera");
         assert_eq!(saved_in(Lang::En, "12"), "Saved: 12 m");
         assert_eq!(saved_in(Lang::Vi, "12,5"), "Đã lưu: 12,5 m");
+    }
+
+    #[test]
+    fn a_refused_distance_says_not_saved_and_why() {
+        assert_eq!(not_saved_in(Lang::En, None), "Not saved.");
+        assert_eq!(not_saved_in(Lang::Vi, None), "Chưa lưu.");
+        assert_eq!(
+            not_saved_in(Lang::En, Some("100")),
+            "Not saved: the map holds cameras within 100 m of its centre."
+        );
+        assert_eq!(
+            not_saved_in(Lang::Vi, Some("100")),
+            "Chưa lưu: bản đồ chỉ giữ camera trong vòng 100 m tính từ tâm."
+        );
     }
 }

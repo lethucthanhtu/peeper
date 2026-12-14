@@ -40,7 +40,7 @@ mod tests;
 
 pub use analysis::{CameraAnalysis, Look, Sighting};
 pub use daylight::{DAYLIGHT_HOUR, Retry, next_daylight};
-pub use edit::{clean_edit, distance_edit};
+pub use edit::{DistanceRefused, MAX_POSITION_M, clean_edit, distance_between, distance_edit};
 pub use facing::facings;
 pub(crate) use facing::{forget, observed};
 pub use grid::{reach_m, regrid};

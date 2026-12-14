@@ -17,6 +17,7 @@ use super::*;
 use crate::state::{AppState, Effect, Msg, PtzCmd};
 
 mod daylight;
+mod distance;
 mod facing;
 mod measure;
 mod offline;

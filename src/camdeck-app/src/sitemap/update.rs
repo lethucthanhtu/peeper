@@ -156,7 +156,7 @@ fn step(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
                 .sitemap
                 .site
                 .as_ref()
-                .and_then(|site| distance_edit(site, &a, &b, metres));
+                .and_then(|site| distance_edit(site, &a, &b, metres).ok());
             match edit {
                 Some((view, edit)) => edit_camera(&mut state.sitemap, view, edit),
                 None => Vec::new(),

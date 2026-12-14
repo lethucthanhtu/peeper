@@ -15,7 +15,9 @@ use super::panels::{heading, note};
 use super::{ViewState, place_label, words};
 use crate::i18n::map::badge::{self as say, Word};
 use crate::i18n::{self, Key};
-use crate::sitemap::SitemapMsg;
+use crate::sitemap::{
+    DistanceRefused, MAX_POSITION_M, SitemapMsg, distance_between, distance_edit,
+};
 use crate::state::Msg;
 use crate::ui::copy_button::CopyFeedback;
 use crate::ui::story_card::text::fill;
@@ -23,17 +25,20 @@ use crate::ui::theme::{self, space};
 
 /// Typed values that differ by less than this from the shown one are not a change.
 const SAME: f32 = 1e-3;
+/// A stored distance this close to the typed one (metres) is the typed one.
+const STORED_M: f32 = 0.01;
 /// Width of a one-number field, pixels.
 const NUMBER_W: f32 = 80.0;
 
-/// A known distance just stored: "Saved: 12 m" shows for
-/// [`crate::ui::copy_button::FEEDBACK_SECS`] while the same two cameras are open and picked. Kept
-/// in egui's temporary memory, one per open camera, not in the site.
+/// A known distance just typed: for [`crate::ui::copy_button::FEEDBACK_SECS`], while the same
+/// two cameras are open and picked, "Saved: 12 m" once the map holds it, or why it was refused.
+/// Kept in egui's temporary memory, one per open camera, not in the site.
 #[derive(Clone)]
 struct DistSaved {
     at: CopyFeedback,
     to: CameraKey,
-    metres: f32,
+    /// The metres sent, or why nothing was sent.
+    outcome: Result<f32, DistanceRefused>,
 }
 
 /// A positive number typed by a person ("4.5" or "4,5"), or `None`.
@@ -246,7 +251,9 @@ fn place_row(ui: &mut egui::Ui, cx: &Ctx, camera: &CameraKey, editable: bool, ms
     });
 }
 
-/// "Known distance to [camera] [metres]": the other camera moves to that distance.
+/// "Known distance to [camera] [metres]": the other camera moves to that distance. When the open
+/// camera is in the tray it has no real place, so it is the one that moves and only cameras on
+/// the map are offered: a distance is never measured from a made-up position.
 fn known_distance(
     ui: &mut egui::Ui,
     cx: &Ctx,
@@ -255,12 +262,13 @@ fn known_distance(
     editable: bool,
     msgs: &mut Vec<Msg>,
 ) {
+    let on_map = badge::drawn_at(cx.site, this).is_some();
     let mut others: Vec<(CameraKey, String)> = cx
         .site
         .cameras
         .keys()
         .map(|v| &v.camera)
-        .filter(|k| *k != this)
+        .filter(|k| *k != this && (on_map || badge::drawn_at(cx.site, k).is_some()))
         .map(|k| (k.clone(), cx.name(k)))
         .collect();
     others.sort_by(|a, b| a.1.cmp(&b.1));
@@ -314,21 +322,25 @@ fn known_distance(
     let saved_id = ui.make_persistent_id(("camdeck.sitemap.dist_saved", this));
     let now = ui.input(|i| i.time);
     if typed && let Some(metres) = parse_positive(&mem.dist) {
-        send(
-            msgs,
-            SitemapMsg::SetKnownDistance {
-                a: this.clone(),
-                b: other.clone(),
-                metres,
-            },
-        );
-        mem.dist.clear();
+        let (a, b) = if on_map {
+            (this, &other)
+        } else {
+            (&other, this)
+        };
+        let outcome = distance_edit(cx.site, a, b, metres).map(|_| metres);
+        if outcome.is_ok() {
+            let (a, b) = (a.clone(), b.clone());
+            send(msgs, SitemapMsg::SetKnownDistance { a, b, metres });
+            mem.dist.clear();
+            // The next frame reads the distance back from the map.
+            ui.ctx().request_repaint();
+        }
         let mut at = CopyFeedback::default();
         at.click(now);
         let saved = DistSaved {
             at,
             to: other.clone(),
-            metres,
+            outcome,
         };
         ui.data_mut(|d| d.insert_temp(saved_id, saved));
     }
@@ -336,15 +348,37 @@ fn known_distance(
     if let Some(saved) = saved.filter(|s| s.to == other)
         && let Some(left) = saved.at.remaining(now)
     {
-        let line = i18n::map::distance::saved(&words::num(saved.metres));
-        ui.label(
-            RichText::new(line)
-                .size(theme::text::CAPTION)
-                .color(theme::palette().success),
-        );
         // egui does not repaint an idle window; this hides the line when its time is up.
         ui.ctx().request_repaint_after(left);
+        distance_line(ui, cx, this, &other, saved.outcome);
     }
+}
+
+/// A sent distance shows as "Saved" with the distance read back from the map, once the map holds
+/// it; a refused one says why.
+fn distance_line(
+    ui: &mut egui::Ui,
+    cx: &Ctx,
+    this: &CameraKey,
+    other: &CameraKey,
+    outcome: Result<f32, DistanceRefused>,
+) {
+    let p = theme::palette();
+    let (line, colour) = match outcome {
+        Ok(metres) => {
+            let stored =
+                distance_between(cx.site, this, other).filter(|d| (d - metres).abs() <= STORED_M);
+            // Not in the map (read-only, or the change was dropped): never claim it was saved.
+            let Some(d) = stored else { return };
+            (i18n::map::distance::saved(&words::num(d)), p.success)
+        }
+        Err(DistanceRefused::TooFar) => {
+            let reach = words::num(MAX_POSITION_M);
+            (i18n::map::distance::not_saved(Some(&reach)), p.warning)
+        }
+        Err(_) => (i18n::map::distance::not_saved(None), p.warning),
+    };
+    ui.label(RichText::new(line).size(theme::text::CAPTION).color(colour));
 }
 
 /// The blind spots: a name field for each, so "the gap behind the shed" can be said out loud.

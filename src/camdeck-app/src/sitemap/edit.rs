@@ -34,20 +34,31 @@ fn view_of<'a>(site: &'a SiteFile, camera: &CameraKey) -> Option<&'a ViewKey> {
     site.cameras.keys().find(|k| k.camera == *camera)
 }
 
+/// Why a known distance is not stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DistanceRefused {
+    /// Not a positive number, or both ends are the same camera.
+    NotUsable,
+    /// One of the two cameras is not on the map.
+    NotOnMap,
+    /// The moved camera would land past [`MAX_POSITION_M`] on an axis. Refused rather than
+    /// shortened, so the map never holds a distance other than the one typed.
+    TooFar,
+}
+
 /// The edit that puts camera `b` exactly `metres` from camera `a`, along the line between them
-/// as drawn now. `None` when either camera is not on the map or `metres` is not usable.
+/// as drawn now, or why that cannot be stored.
 pub fn distance_edit(
     site: &SiteFile,
     a: &CameraKey,
     b: &CameraKey,
     metres: f32,
-) -> Option<(ViewKey, OwnerEdit)> {
+) -> Result<(ViewKey, OwnerEdit), DistanceRefused> {
     if !metres.is_finite() || metres <= 0.0 || a == b {
-        return None;
+        return Err(DistanceRefused::NotUsable);
     }
-    let pa = site.cameras.get(view_of(site, a)?)?.xy.value;
-    let view_b = view_of(site, b)?;
-    let pb = site.cameras.get(view_b)?.xy.value;
+    let at = |k| view_of(site, k).and_then(|v| Some((v, site.cameras.get(v)?.xy.value)));
+    let ((_, pa), (view_b, pb)) = at(a).zip(at(b)).ok_or(DistanceRefused::NotOnMap)?;
     let d = [pb[0] - pa[0], pb[1] - pa[1]];
     let len = d[0].hypot(d[1]);
     let u = if len > 1e-3 {
@@ -56,6 +67,16 @@ pub fn distance_edit(
         [1.0, 0.0]
     };
     let to = [pa[0] + u[0] * metres, pa[1] + u[1] * metres];
-    let edit = clean_edit(OwnerEdit::CameraPosition(to))?;
-    Some((view_b.clone(), edit))
+    if to.iter().any(|v| v.abs() > MAX_POSITION_M) {
+        return Err(DistanceRefused::TooFar);
+    }
+    let edit = clean_edit(OwnerEdit::CameraPosition(to)).ok_or(DistanceRefused::NotUsable)?;
+    Ok((view_b.clone(), edit))
+}
+
+/// How far apart cameras `a` and `b` are on the map as stored (their first views), metres.
+pub fn distance_between(site: &SiteFile, a: &CameraKey, b: &CameraKey) -> Option<f32> {
+    let at = |k| Some(site.cameras.get(view_of(site, k)?)?.xy.value);
+    let (pa, pb) = at(a).zip(at(b))?;
+    Some((pb[0] - pa[0]).hypot(pb[1] - pa[1]))
 }

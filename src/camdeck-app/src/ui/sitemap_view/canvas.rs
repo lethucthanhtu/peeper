@@ -11,7 +11,6 @@ use camdeck_sitemap::pose::CameraPose;
 
 use super::badge;
 use crate::sitemap::reach_m;
-use crate::sitemap::zones::position;
 use crate::story::site::Site;
 use crate::ui::story_card::text;
 use crate::ui::theme::{self, radius};
@@ -322,9 +321,10 @@ pub fn cell_fill(kind: u8, p: &theme::Palette) -> Color32 {
 fn paint_stories(painter: &egui::Painter, frame: &Frame, site: &SiteFile, stories: &Site) {
     let p = theme::palette();
     for story in &stories.stories {
-        let Some(from) = position(site, &story.from).map(|m| frame.to_screen(m)) else {
+        let Some((from, toward)) = story_ends(site, story) else {
             continue;
         };
+        let from = frame.to_screen(from);
         let colour = if text::card(story, stories).overdue {
             p.warning
         } else {
@@ -332,13 +332,20 @@ fn paint_stories(painter: &egui::Painter, frame: &Frame, site: &SiteFile, storie
         };
         let stroke = Stroke::new(2.0, colour);
         painter.circle_stroke(from, STORY_RING_PX, stroke);
-        let toward = story
-            .toward
-            .as_ref()
-            .and_then(|k| position(site, k))
-            .map(|m| frame.to_screen(m));
         if let Some(to) = toward {
-            painter.line_segment([from, to], stroke);
+            painter.line_segment([from, frame.to_screen(to)], stroke);
         }
     }
+}
+
+/// Where a story's ring and line go, in site metres: the camera the person left through and the
+/// one they are expected at. Only cameras drawn on the map count: a camera in the tray has no real
+/// place, so nothing is drawn for it.
+pub(super) fn story_ends(
+    site: &SiteFile,
+    story: &camdeck_sitemap::Story,
+) -> Option<([f32; 2], Option<[f32; 2]>)> {
+    let from = badge::drawn_at(site, &story.from)?;
+    let toward = story.toward.as_ref().and_then(|k| badge::drawn_at(site, k));
+    Some((from, toward))
 }

@@ -99,6 +99,13 @@ pub fn linked(site: &SiteFile, camera: &CameraKey, pose: &CameraPose) -> bool {
     position(site, camera, pose).is_ok()
 }
 
+/// Where `camera` is drawn on the map (its first view), or `None` when it is in the tray or not
+/// on the map at all.
+pub fn drawn_at(site: &SiteFile, camera: &CameraKey) -> Option<[f32; 2]> {
+    let (view, pose) = site.cameras.iter().find(|(v, _)| v.camera == *camera)?;
+    linked(site, &view.camera, pose).then_some(pose.xy.value)
+}
+
 /// The 90 % radius of a position, metres; `None` when its covariance is not a number.
 fn r90_m(xy: &Estimate<[f32; 2]>) -> Option<f32> {
     let [[a, b], [_, d]] = xy.cov;

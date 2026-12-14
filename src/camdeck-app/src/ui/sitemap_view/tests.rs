@@ -198,6 +198,32 @@ fn rig(state: AppState, site: Site) -> Rig {
     Rig { harness, msgs }
 }
 
+/// Like [`rig`], but each site map message the view sends is applied to the state at once, as
+/// the app does, so the next frame shows its result.
+fn applying_rig(state: AppState, site: Site) -> Rig {
+    let msgs = Rc::new(RefCell::new(Vec::new()));
+    let out = Rc::clone(&msgs);
+    let mut state = state;
+    let mut mem = ViewState::default();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(900.0, 640.0))
+        .with_context_setup(|ctx| {
+            i18n::install_fonts(ctx);
+            theme::install(ctx);
+        })
+        .build_ui(move |ui| {
+            let sent = show(ui, &state, &mut mem, &site);
+            for m in &sent {
+                if let Msg::Sitemap(m) = m {
+                    update(&mut state, m.clone());
+                }
+            }
+            out.borrow_mut().extend(sent);
+        });
+    harness.run();
+    Rig { harness, msgs }
+}
+
 fn sent(rig: &Rig) -> Vec<String> {
     rig.msgs.borrow().iter().map(|m| format!("{m:?}")).collect()
 }
