@@ -1423,7 +1423,7 @@ pub fn lookup(key: Key) -> &'static str {
             "{n} thay đổi được sửa cùng lúc trên hai thiết bị; Peeper giữ bản mới nhất."
         }
         Key::SyncSkippedNotice => {
-            "{n} mục đồng bộ không dùng được trên máy này. Hãy cập nhật Peeper trên mọi thiết bị."
+            "{n} mục trên máy này có đoạn chữ quá dài để đồng bộ. Hãy rút ngắn; Peeper vẫn đồng bộ phần còn lại."
         }
         Key::SyncRecoveryTitle => "Mã khôi phục của bạn",
         Key::SyncRecoveryHint => {

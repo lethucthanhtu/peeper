@@ -413,18 +413,17 @@ These notices can appear under the status:
 
 - A plain hint: "{n} edits were made on two devices at once; Peeper kept the newest." Nothing to
   do. It tells you that some edits were replaced by newer ones from another PC.
-- A plain hint after a round that pulled cameras: "Pulled {n} cameras. Enter each camera's
-  password to watch." Passwords never sync, so each PC asks for each camera's password once. The
-  hint goes away when no pulled camera waits for its password.
-- A red notice: "{n} records pulled, {m} could not be opened on this PC." with the hint "This PC may
-  be missing an older key: sign in again, or approve this PC from the first PC. Records from a
-  newer Peeper open after an update."
-- A red notice: "{n} synced items could not be used on this PC. Update Peeper on all your
-  devices." These items hold a text that is too long.
+- A plain hint: "{n} cameras on this PC wait for their password. Peeper does not sync camera
+  passwords, so each PC asks once." The count is the cameras on this PC that have no password yet.
+  It goes down as you type each password, and the hint goes away at zero.
+- A red notice: "{n} records could not be opened on this PC." with the hint "This PC may be
+  missing an older key: sign in again, or approve this PC from the first PC. Records from a newer
+  Peeper open after an update."
+- A red notice: "{n} items on this PC hold a text too long to sync. Shorten it; Peeper syncs the
+  rest." Peeper skips these items and syncs the rest.
 
 If synced cameras still show no picture on this PC, see
 [Cameras do not play on a second PC](sync-setup.md#cameras-do-not-play-on-a-second-pc).
-  Update Peeper on every PC. Peeper skips these items and syncs the rest.
 
 ### If a sync fails
 

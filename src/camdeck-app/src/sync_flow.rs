@@ -366,8 +366,6 @@ pub struct SyncFlow {
     pub devices_before: Option<Vec<String>>,
     /// The account's recovery mode, read once and kept.
     pub mode: ModeState,
-    /// Pulled cameras waiting for their password, from the latest round that pulled any.
-    pub need_password: usize,
 }
 
 impl Default for SyncFlow {
@@ -384,7 +382,6 @@ impl Default for SyncFlow {
             device_notice: None,
             devices_before: None,
             mode: ModeState::default(),
-            need_password: 0,
         }
     }
 }
@@ -456,12 +453,7 @@ impl SyncFlow {
             return;
         }
         self.status = match result {
-            Ok(report) => {
-                if report.need_password > 0 {
-                    self.need_password = report.need_password;
-                }
-                SyncStatus::UpToDate(report)
-            }
+            Ok(report) => SyncStatus::UpToDate(report),
             Err(e) => SyncStatus::Failed(e),
         };
     }
@@ -619,7 +611,6 @@ impl SyncFlow {
         self.device_notice = None;
         self.devices_before = None;
         self.mode.reset();
-        self.need_password = 0;
     }
 
     /// The tone and key of the one-line status, for the Settings chip and for a title-bar

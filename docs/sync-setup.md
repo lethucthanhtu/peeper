@@ -207,15 +207,15 @@ This check proves that cameras move between PCs. You need two PCs with the same 
 ## Cameras do not play on a second PC
 
 After the first sync, PC B lists the same cameras as PC A, but a camera can still show no picture
-there. Peeper says what the round did on **Settings > Accounts & bridges > Peeper account**:
-"Pulled 3 cameras. Enter each camera's password to watch." stays until every pulled camera has its
-password, and "12 records pulled, 2 could not be opened on this PC." means this PC may be missing an
-older key (sign in again, or approve this PC from the first PC), or the records came from a newer
-Peeper (update Peeper on this PC).
+there. **Settings > Accounts & bridges > Peeper account** says what is left to do on this PC:
+"3 cameras on this PC wait for their password." counts the cameras that still have no password
+here and goes down as you type each one, and "2 records could not be opened on this PC." means
+this PC may be missing an older key (sign in again, or approve this PC from the first PC), or the
+records came from a newer Peeper (update Peeper on this PC).
 
 The usual causes, in order:
 
-1. **Passwords never sync.** Each PC asks for each camera's password once. Open the camera on PC B
+1. **Peeper does not sync camera passwords**, so each PC asks for each camera's password once. Open the camera on PC B
    and enter its password.
 2. **Camera hosts are LAN addresses.** A synced camera keeps the address PC A uses, such as
    `192.168.1.20`. That address only works inside the network the camera is on. A PC on another

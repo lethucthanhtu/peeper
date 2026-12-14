@@ -1,4 +1,5 @@
-//! The account page after a round: the "pulled cameras" line and the "could not be opened" note.
+//! The account page after a round: the "wait for their password" line and the "could not be
+//! opened" note.
 
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use egui_kittest::kittest::Queryable;
@@ -32,35 +33,43 @@ fn after_round(state: &mut AppState, report: SyncReport) {
     state.sync.finished(Ok(report));
 }
 
+/// Three cameras wait; a later round pulls only a rename. The line still says three.
 #[test]
-fn pulled_cameras_that_wait_for_a_password_are_named() {
+fn the_password_line_shows_the_live_count_after_a_rename_round() {
     let h = open(|s| {
-        s.cameras = vec![cam("aa", true), cam("bb", true)];
-        let report = SyncReport {
-            pulled: 2,
-            need_password: 2,
+        s.cameras = vec![cam("aa", true), cam("bb", true), cam("cc", true)];
+        let first = SyncReport {
+            pulled: 3,
             ..SyncReport::default()
         };
-        after_round(s, report);
+        after_round(s, first);
+        let rename = SyncReport {
+            pulled: 1,
+            ..SyncReport::default()
+        };
+        after_round(s, rename);
     });
-    let _ = h.get_by_label(&sync_round::pulled_need_password(2));
+    let _ = h.get_by_label(&sync_round::need_password(3));
+    assert!(h.query_by_label(&sync_round::need_password(1)).is_none());
 }
 
 #[test]
-fn the_pulled_line_goes_once_every_password_is_typed() {
+fn the_count_falls_as_passwords_are_typed() {
+    let h = open(|s| {
+        s.cameras = vec![cam("aa", false), cam("bb", true), cam("cc", true)];
+        after_round(s, SyncReport::default());
+    });
+    let _ = h.get_by_label(&sync_round::need_password(2));
+    assert!(h.query_by_label(&sync_round::need_password(3)).is_none());
+}
+
+#[test]
+fn the_password_line_goes_once_every_password_is_typed() {
     let h = open(|s| {
         s.cameras = vec![cam("aa", false), cam("bb", false)];
-        let report = SyncReport {
-            pulled: 2,
-            need_password: 2,
-            ..SyncReport::default()
-        };
-        after_round(s, report);
+        after_round(s, SyncReport::default());
     });
-    assert!(
-        h.query_by_label(&sync_round::pulled_need_password(2))
-            .is_none()
-    );
+    assert!(h.query_by_label_contains("wait").is_none());
 }
 
 #[test]
@@ -73,8 +82,22 @@ fn records_this_pc_cannot_open_are_counted_with_a_hint() {
         };
         after_round(s, report);
     });
-    let _ = h.get_by_label(&sync_round::unreadable_notice(5, 2));
+    let _ = h.get_by_label(&sync_round::unreadable_notice(2));
     let _ = h.get_by_label(sync_round::unreadable_hint());
+}
+
+/// A round that pulled nothing names only what did not open, never "0 records pulled".
+#[test]
+fn a_quiet_round_names_only_what_did_not_open() {
+    let h = open(|s| {
+        let report = SyncReport {
+            unreadable: 1,
+            ..SyncReport::default()
+        };
+        after_round(s, report);
+    });
+    let _ = h.get_by_label(&sync_round::unreadable_notice(1));
+    assert!(h.query_by_label_contains("pulled").is_none());
 }
 
 #[test]

@@ -474,24 +474,3 @@ fn after_a_crash_only_the_item_edited_since_is_a_local_edit() {
     assert_eq!(c.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
     assert_eq!(c.camera("lan:bb").map(|c| c.name.as_str()), Some("Gate"));
 }
-
-/// Passwords never sync, so a camera pulled to a new PC is counted until its password is typed.
-#[test]
-fn a_round_counts_the_pulled_cameras_that_need_a_password() {
-    let (_mock, keyring, mut a, mut b) = setup();
-    a.cfg.camera.push(cam("lan:aa", "Front door"));
-    let mut yard = cam("lan:bb", "Yard");
-    yard.host = "192.0.2.11".to_owned();
-    a.cfg.camera.push(yard);
-    a.sync(&keyring, NOW).expect("a");
-
-    let out = b.sync(&keyring, NOW + 1_000).expect("b");
-    assert_eq!(out.need_password, 2, "both cameras ask for their password");
-
-    // A rename keeps A's own password switch: nothing new to unlock there.
-    b.cfg.camera[0].name = "Gate".to_owned();
-    b.sync(&keyring, NOW + 2_000).expect("b edit");
-    let out = a.sync(&keyring, NOW + 3_000).expect("a pull");
-    assert_eq!(out.pulled, 1);
-    assert_eq!(out.need_password, 0);
-}

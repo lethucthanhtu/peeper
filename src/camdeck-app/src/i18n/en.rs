@@ -1441,7 +1441,7 @@ pub fn lookup(key: Key) -> &'static str {
             "{n} edits were made on two devices at once; Peeper kept the newest."
         }
         Key::SyncSkippedNotice => {
-            "{n} synced items could not be used on this PC. Update Peeper on all your devices."
+            "{n} items on this PC hold a text too long to sync. Shorten it; Peeper syncs the rest."
         }
         Key::SyncRecoveryTitle => "Your recovery code",
         Key::SyncRecoveryHint => {

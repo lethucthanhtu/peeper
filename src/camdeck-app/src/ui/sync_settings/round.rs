@@ -1,5 +1,5 @@
-//! What the last sync rounds brought to this PC: when the last one ran, edits settled by
-//! themselves, records this PC could not open, and pulled cameras that wait for their password.
+//! What sync left to do on this PC: when the last round ran, edits settled by themselves,
+//! records this PC could not open, and cameras that wait for their password.
 
 use eframe::egui;
 
@@ -24,10 +24,7 @@ pub(super) fn last_round(ui: &mut egui::Ui, report: &SyncReport) {
         ui.add_space(space::SM);
     }
     if report.unreadable > 0 {
-        theme::error_notice(
-            ui,
-            &sync_round::unreadable_notice(report.pulled, report.unreadable),
-        );
+        theme::error_notice(ui, &sync_round::unreadable_notice(report.unreadable));
         ui.add_space(space::XS);
         hint(ui, sync_round::unreadable_hint());
         ui.add_space(space::SM);
@@ -38,12 +35,13 @@ pub(super) fn last_round(ui: &mut egui::Ui, report: &SyncReport) {
     }
 }
 
-/// "Pulled N cameras": shown while a camera on this PC still waits for its password, so a tile
-/// that does not play has a reason next to the account.
-pub(super) fn pulled_cameras(ui: &mut egui::Ui, state: &AppState) {
-    let n = state.sync.need_password;
-    if n > 0 && state.cameras.iter().any(|c| c.needs_secret) {
-        hint(ui, &sync_round::pulled_need_password(n));
+/// The live count of cameras on this PC that wait for their password: Peeper does not sync
+/// camera passwords, so a pulled camera asks once on each PC. Read at render time, so it falls as
+/// passwords are typed and does not depend on what one round pulled.
+pub(super) fn cameras_need_password(ui: &mut egui::Ui, state: &AppState) {
+    let n = state.cameras.iter().filter(|c| c.needs_secret).count();
+    if n > 0 {
+        hint(ui, &sync_round::need_password(n));
         ui.add_space(space::SM);
     }
 }

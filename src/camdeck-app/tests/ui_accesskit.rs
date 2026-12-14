@@ -3387,7 +3387,7 @@ fn a_good_round_shows_when_it_ran_and_its_notices() {
         let when = i18n::format_relative_time(UNIX_EPOCH + Duration::from_secs(secs));
         let _ = harness.get_by_label(&i18n::sync_last_synced(&when));
         let _ = harness.get_by_label(&i18n::sync_conflict_notice(1));
-        let _ = harness.get_by_label(&i18n::sync_round::unreadable_notice(1, 1));
+        let _ = harness.get_by_label(&i18n::sync_round::unreadable_notice(1));
         let _ = harness.get_by_label(&i18n::sync_skipped_notice(1));
         let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncNow));
     }

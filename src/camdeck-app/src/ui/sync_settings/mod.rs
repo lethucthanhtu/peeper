@@ -48,7 +48,7 @@ use devices::devices;
 pub use form::SyncForm;
 use mode::mode_section;
 use recovery::recovery_card;
-use round::{last_round, pulled_cameras};
+use round::{cameras_need_password, last_round};
 pub use status::{error_text, status_icon, status_text, tone};
 use status::{needs_key_note, status};
 use widgets::{confirm, describe, forget_box, hint};
@@ -297,7 +297,7 @@ fn signed_in(
     if let SyncStatus::UpToDate(report) = &sync.status {
         last_round(ui, report);
     }
-    pulled_cameras(ui, state);
+    cameras_need_password(ui, state);
     let failed = matches!(sync.status, SyncStatus::Failed(_));
     let label = if failed {
         i18n::t(Key::SyncRetry)
