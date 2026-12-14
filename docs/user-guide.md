@@ -409,12 +409,21 @@ A small icon next to the app name in the title bar shows the same while you are 
 different shape for each state. **Offline** shows in a warning colour. Hover the icon to read the
 state.
 
-Two notices can appear under the status:
+These notices can appear under the status:
 
 - A plain hint: "{n} edits were made on two devices at once; Peeper kept the newest." Nothing to
   do. It tells you that some edits were replaced by newer ones from another PC.
+- A plain hint after a round that pulled cameras: "Pulled {n} cameras. Enter each camera's
+  password to watch." Passwords never sync, so each PC asks for each camera's password once. The
+  hint goes away when no pulled camera waits for its password.
+- A red notice: "{n} records pulled, {m} could not be opened on this PC." with the hint "This PC may
+  be missing an older key: sign in again, or approve this PC from the first PC. Records from a
+  newer Peeper open after an update."
 - A red notice: "{n} synced items could not be used on this PC. Update Peeper on all your
-  devices." These items came from a newer version of Peeper, or hold a text that is too long.
+  devices." These items hold a text that is too long.
+
+If synced cameras still show no picture on this PC, see
+[Cameras do not play on a second PC](sync-setup.md#cameras-do-not-play-on-a-second-pc).
   Update Peeper on every PC. Peeper skips these items and syncs the rest.
 
 ### If a sync fails

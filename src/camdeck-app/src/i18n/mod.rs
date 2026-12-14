@@ -14,6 +14,7 @@ pub mod notify;
 pub mod offline;
 pub mod scan;
 pub mod sync_mode;
+pub mod sync_round;
 mod vi;
 
 pub use access::announce_language;

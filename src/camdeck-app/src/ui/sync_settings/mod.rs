@@ -27,6 +27,9 @@ mod mode;
 #[cfg(test)]
 mod mode_tests;
 mod recovery;
+mod round;
+#[cfg(test)]
+mod round_tests;
 mod save_code;
 mod status;
 mod widgets;
@@ -38,13 +41,14 @@ use super::icons::Icon;
 use super::theme::{self, space, text};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
-use crate::sync_flow::{KeyPhase, SyncFlow, SyncReport, SyncStatus, SyncStatusText};
+use crate::sync_flow::{KeyPhase, SyncFlow, SyncStatus, SyncStatusText};
 
 use approval::approval_card;
 use devices::devices;
 pub use form::SyncForm;
 use mode::mode_section;
 use recovery::recovery_card;
+use round::{last_round, pulled_cameras};
 pub use status::{error_text, status_icon, status_text, tone};
 use status::{needs_key_note, status};
 use widgets::{confirm, describe, forget_box, hint};
@@ -293,6 +297,7 @@ fn signed_in(
     if let SyncStatus::UpToDate(report) = &sync.status {
         last_round(ui, report);
     }
+    pulled_cameras(ui, state);
     let failed = matches!(sync.status, SyncStatus::Failed(_));
     let label = if failed {
         i18n::t(Key::SyncRetry)
@@ -309,27 +314,6 @@ fn signed_in(
         msgs.push(Msg::SyncNow);
     }
     ui.add_space(space::SM);
-}
-
-/// When the last good round ran, and what it could not settle quietly.
-fn last_round(ui: &mut egui::Ui, report: &SyncReport) {
-    if let Ok(secs) = u64::try_from(report.at)
-        && secs > 0
-    {
-        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
-        hint(ui, &i18n::sync_last_synced(&i18n::format_relative_time(at)));
-        ui.add_space(space::SM);
-    }
-    // Settled by itself, so a plain line, not a red box.
-    if report.conflicts > 0 {
-        hint(ui, &i18n::sync_conflict_notice(report.conflicts));
-        ui.add_space(space::SM);
-    }
-    let skipped = report.unreadable + report.too_large;
-    if skipped > 0 {
-        theme::error_notice(ui, &i18n::sync_skipped_notice(skipped));
-        ui.add_space(space::SM);
-    }
 }
 
 /// The key part of the group: whatever the keys need from the user right now.

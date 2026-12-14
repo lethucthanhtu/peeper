@@ -3374,11 +3374,11 @@ fn a_good_round_shows_when_it_ran_and_its_notices() {
         let secs = at.duration_since(UNIX_EPOCH).expect("after 1970").as_secs();
         state.sync.finished(Ok(SyncReport {
             pulled: 1,
-            pushed: 2,
             conflicts: 1,
             unreadable: 1,
             too_large: 1,
             at: i64::try_from(secs).expect("secs"),
+            ..SyncReport::default()
         }));
         let harness = sync_harness(state, home.path(), &rt);
         harness.check_accessibility();
@@ -3387,7 +3387,8 @@ fn a_good_round_shows_when_it_ran_and_its_notices() {
         let when = i18n::format_relative_time(UNIX_EPOCH + Duration::from_secs(secs));
         let _ = harness.get_by_label(&i18n::sync_last_synced(&when));
         let _ = harness.get_by_label(&i18n::sync_conflict_notice(1));
-        let _ = harness.get_by_label(&i18n::sync_skipped_notice(2));
+        let _ = harness.get_by_label(&i18n::sync_round::unreadable_notice(1, 1));
+        let _ = harness.get_by_label(&i18n::sync_skipped_notice(1));
         let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::SyncNow));
     }
 }

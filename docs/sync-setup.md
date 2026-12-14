@@ -204,6 +204,41 @@ This check proves that cameras move between PCs. You need two PCs with the same 
 - [ ] In the Supabase **Table Editor**, the new rows in `records` show no camera name, host or
       user name.
 
+## Cameras do not play on a second PC
+
+After the first sync, PC B lists the same cameras as PC A, but a camera can still show no picture
+there. Peeper says what the round did on **Settings > Accounts & bridges > Peeper account**:
+"Pulled 3 cameras. Enter each camera's password to watch." stays until every pulled camera has its
+password, and "12 records pulled, 2 could not be opened on this PC." means this PC may be missing an
+older key (sign in again, or approve this PC from the first PC), or the records came from a newer
+Peeper (update Peeper on this PC).
+
+The usual causes, in order:
+
+1. **Passwords never sync.** Each PC asks for each camera's password once. Open the camera on PC B
+   and enter its password.
+2. **Camera hosts are LAN addresses.** A synced camera keeps the address PC A uses, such as
+   `192.168.1.20`. That address only works inside the network the camera is on. A PC on another
+   network (an office, a phone hotspot, another home) cannot reach it without a VPN, Tailscale or a
+   relay that brings the two networks together.
+3. **Same router, different network.** A PC on Wi-Fi can fail to reach cameras that are wired to
+   the same router. Common reasons: the router isolates Wi-Fi clients (AP or client isolation), the
+   PC is on a guest SSID, or the router puts Wi-Fi and wired devices in separate subnets or VLANs.
+   Join the main Wi-Fi network, or turn off isolation for it in the router settings.
+
+To check from PC B, in PowerShell, with the camera address and ports shown in the camera's
+settings in Peeper:
+
+```powershell
+ping <camera-ip>
+Test-NetConnection <camera-ip> -Port 554          # RTSP, the video stream
+Test-NetConnection <camera-ip> -Port <onvif-port> # ONVIF, often 80, 8000 or 8899
+```
+
+`TcpTestSucceeded : True` for both ports means PC B can reach the camera, and a password is the
+only thing left. If the ping or a port fails, the network is the problem, not Peeper. Some cameras
+do not answer ping, so the port checks are the ones that count.
+
 ## Sharing a Supabase project with another app
 
 Use this only if you cannot create a project of your own. Peeper keeps all of its database objects

@@ -15,10 +15,12 @@ use crate::sync_escrow::{EscrowMode, EscrowStatus};
 
 mod devices;
 mod mode;
+mod report;
 pub use devices::DeviceNotice;
 pub use mode::{
     ModeRead, ModeState, ModeView, first_mode, mode_choice, skip_saved_step, skip_saved_step_done,
 };
+pub use report::SyncReport;
 
 /// The signed-in account. Only what the UI shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,23 +34,6 @@ pub struct Preview {
     pub cameras: usize,
     pub accounts: usize,
     pub preferences: usize,
-}
-
-/// What one finished sync round came to, in counts only (ADR-0063).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SyncReport {
-    /// Remote versions taken in.
-    pub pulled: usize,
-    /// Rows the server stored.
-    pub pushed: usize,
-    /// Local edits replaced by a newer edit from another device before they were pushed.
-    pub conflicts: usize,
-    /// Records this device cannot open (a newer app, or a key it does not have).
-    pub unreadable: usize,
-    /// Items too large to sync.
-    pub too_large: usize,
-    /// When the round finished, in Unix seconds; 0 when unknown.
-    pub at: i64,
 }
 
 /// Why a sign-in or a sync failed. The UI maps each to a sentence.
@@ -381,6 +366,8 @@ pub struct SyncFlow {
     pub devices_before: Option<Vec<String>>,
     /// The account's recovery mode, read once and kept.
     pub mode: ModeState,
+    /// Pulled cameras waiting for their password, from the latest round that pulled any.
+    pub need_password: usize,
 }
 
 impl Default for SyncFlow {
@@ -397,6 +384,7 @@ impl Default for SyncFlow {
             device_notice: None,
             devices_before: None,
             mode: ModeState::default(),
+            need_password: 0,
         }
     }
 }
@@ -468,7 +456,12 @@ impl SyncFlow {
             return;
         }
         self.status = match result {
-            Ok(report) => SyncStatus::UpToDate(report),
+            Ok(report) => {
+                if report.need_password > 0 {
+                    self.need_password = report.need_password;
+                }
+                SyncStatus::UpToDate(report)
+            }
             Err(e) => SyncStatus::Failed(e),
         };
     }
@@ -626,6 +619,7 @@ impl SyncFlow {
         self.device_notice = None;
         self.devices_before = None;
         self.mode.reset();
+        self.need_password = 0;
     }
 
     /// The tone and key of the one-line status, for the Settings chip and for a title-bar

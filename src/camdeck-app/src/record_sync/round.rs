@@ -21,7 +21,7 @@ use camdeck_sync::records::pace::{needs_full, pull_floor};
 use camdeck_sync::records::{HlcClock, HlcError, RecordError, SyncState};
 use thiserror::Error;
 
-use super::applying::{ApplyMarker, Expect, expected};
+use super::applying::{ApplyMarker, Expect, expected, need_password};
 use super::guard::{Base, rewind};
 use super::mapper::{ConfigCodec, KINDS, items};
 use super::state_file::{Loaded, StateFile};
@@ -143,6 +143,7 @@ pub fn start(
         pulled: plan.applied,
         conflicts: plan.conflicts,
         unreadable: plan.unreadable,
+        need_password: need_password(cfg, &plan.changes),
         ..SyncReport::default()
     };
     let expect = expected(cfg, &plan.changes);

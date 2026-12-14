@@ -32,9 +32,7 @@ pub struct Expect {
 /// What each of `changes` leaves in `cfg` once applied, found by applying them to a copy. The
 /// config can normalize what it takes, so this is read off the result and not off the payloads.
 pub fn expected(cfg: &Config, changes: &[Change]) -> Vec<Expect> {
-    let mut applied = cfg.clone();
-    apply(&mut applied, changes);
-    let after = items(&applied);
+    let after = items(&applied(cfg, changes));
     changes
         .iter()
         .map(|c| {
@@ -54,6 +52,28 @@ pub fn expected(cfg: &Config, changes: &[Change]) -> Vec<Expect> {
             }
         })
         .collect()
+}
+
+/// How many cameras `changes` add or change that wait for their password once applied: a new
+/// camera, or one that now reaches another login. Passwords never sync.
+pub fn need_password(cfg: &Config, changes: &[Change]) -> usize {
+    let after = applied(cfg, changes);
+    let changed = |id: &str| {
+        changes.iter().any(|c| {
+            matches!(c, Change::Upsert { kind: RecordKind::Camera, local_id, .. } if local_id == id)
+        })
+    };
+    after
+        .camera
+        .iter()
+        .filter(|c| c.needs_secret && changed(c.id.as_str()))
+        .count()
+}
+
+fn applied(cfg: &Config, changes: &[Change]) -> Config {
+    let mut copy = cfg.clone();
+    apply(&mut copy, changes);
+    copy
 }
 
 /// The state a round reached by merging, and the changes it handed to the app.
