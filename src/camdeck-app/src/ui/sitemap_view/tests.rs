@@ -28,7 +28,6 @@ use crate::story::site::Site;
 use crate::ui::theme;
 
 mod badge;
-mod build3d;
 mod edit;
 mod facing;
 mod heading;

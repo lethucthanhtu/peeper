@@ -5,7 +5,6 @@
 use super::{Lang, current};
 
 pub mod badge;
-pub mod build3d;
 pub mod distance;
 pub mod facing;
 // Inside or outside, for the site map.

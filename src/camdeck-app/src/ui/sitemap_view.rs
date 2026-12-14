@@ -35,7 +35,6 @@ use crate::story::site::Site;
 
 mod badge;
 mod bearing;
-mod build3d;
 mod canvas;
 mod edit;
 mod facing;
