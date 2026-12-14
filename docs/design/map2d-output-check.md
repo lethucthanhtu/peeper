@@ -72,6 +72,7 @@ the scan counts of S2 and S6) are not drawn.
 | `correct-done` | `map2d-correct-done.png` | `S1` | `Kitchen camera set inside by the owner` | `rendered` |
 | `p-off` | `map2d-p-off.png` | `S2` | `prediction off` | `not-built` |
 | `e-scan` | `map2d-e-scan.png` | `S4` | `placed, last rebuild failed` | `rendered` |
+| `e-scan-nomap` | `map2d-e-scan.png` | `S4` | `first build failed, no map` | `rendered` |
 | `e-low` | `map2d-e-low.png` | `S1` | `rough scale, Side and Garden cameras in the tray` | `rendered` |
 | `e-off` | `map2d-e-off.png` | `S1, S3` | `cameras offline` | `not-built` |
 | `e-stale` | `map2d-e-stale.png` | `S3` | `map out of date` | `not-built` |
@@ -99,7 +100,8 @@ view as they land.
 | predict, predict-en, p-off | none | No prediction view (S2) |
 | correct | `sitemap_view/pane_side.rs` today; `ui/map/view/popover.rs` | The popover anchored to the camera, until it lands |
 | correct-done | `sitemap_view/pane_side.rs` today; `ui/map/view/toast.rs` | The toast with Undo, until it lands |
-| e-scan | `ui/map/view/cards/failed.rs` with no map; the site map view over a kept map | Frame count and cause of the failure, PTZ consent card (S4) |
+| e-scan | the site map view over the kept map | Frame count and cause of the failure, PTZ consent card (S4) |
+| e-scan-nomap | `ui/map/view/cards/failed.rs` | The mockup has no frame without a map; compare the banner and the retry against `map2d-e-scan.png` |
 | e-low | `sitemap_view/pane_canvas.rs`, `pane_side.rs` today; `ui/map/view/cards/low.rs` | The low-confidence card, until it lands |
 | e-off | none | No offline state; the result only counts cameras skipped offline (S1, S3) |
 | e-stale | none | No stale-map state: the Map screen never reads the age of the map (S3) |

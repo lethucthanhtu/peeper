@@ -19,6 +19,8 @@ pub(super) enum Scene {
     CorrectDone,
     /// The built map with the last rebuild failed.
     ScanFailed,
+    /// The first build failed: no map to keep.
+    ScanFailedNoMap,
     /// A built map the build is unsure of: a rough scale, the Side and Garden cameras still in
     /// the tray, the Garden camera selected.
     LowConfidence,
@@ -146,6 +148,13 @@ pub(super) const FRAMES: &[Frame] = &[
         slice: "S4",
         state: "placed, last rebuild failed",
         status: Status::Rendered(Scene::ScanFailed),
+    },
+    Frame {
+        id: "e-scan-nomap",
+        mockup: "map2d-e-scan.png",
+        slice: "S4",
+        state: "first build failed, no map",
+        status: Status::Rendered(Scene::ScanFailedNoMap),
     },
     Frame {
         id: "e-low",

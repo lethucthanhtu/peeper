@@ -69,6 +69,10 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
             sitemap(&mut state, SitemapMsg::StartBuild);
             sitemap(&mut state, SitemapMsg::Failed("demo".into()));
         }
+        Scene::ScanFailedNoMap => {
+            start_build(&mut state);
+            sitemap(&mut state, SitemapMsg::Failed("demo".into()));
+        }
         Scene::LowConfidence => {
             built(&mut state, lang, |site| {
                 site.scale.cov = 0.25;

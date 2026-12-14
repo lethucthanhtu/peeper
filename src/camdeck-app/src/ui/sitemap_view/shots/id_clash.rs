@@ -65,6 +65,11 @@ fn a_failed_scan_has_no_id_clash() {
 }
 
 #[test]
+fn a_failed_first_scan_has_no_id_clash() {
+    assert_no_clash(Scene::ScanFailedNoMap);
+}
+
+#[test]
 fn the_placed_map_has_no_id_clash() {
     assert_no_clash(Scene::Placed);
 }
