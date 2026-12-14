@@ -10,6 +10,8 @@ pub mod distance;
 pub mod facing;
 // The 3D view of the site map.
 pub mod iso;
+// The rebuilt 2D Map screen.
+pub mod map2d;
 pub mod pan_range;
 pub mod scale;
 

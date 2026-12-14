@@ -16,6 +16,7 @@ use camdeck_core::traits::Preset;
 use camdeck_media::path::TileView;
 
 use super::{dev, live, state_with};
+use crate::i18n::map::map2d;
 use crate::i18n::{self, scan as words};
 use crate::state::scan::{ConfigMode, ScanConfig, ScanEvent, ScanPlan, plan};
 use crate::state::{AppState, Msg};
@@ -178,8 +179,9 @@ fn after_a_failed_build_the_retry_is_a_plain_build() {
             .query_by_role_and_label(Role::CheckBox, OPTION)
             .is_none()
     );
+    // The failure banner's Retry (map2d rebuild plan, lane A: frame e-scan).
     rig.harness
-        .get_by_role_and_label(Role::Button, BUILD)
+        .get_by_role_and_label(Role::Button, map2d::err_retry())
         .click();
     rig.harness.run();
     let sent = rig.sent();
@@ -204,7 +206,7 @@ fn while_the_sweep_runs_the_screen_says_which_camera_and_cancel_stops_it() {
     rig.harness.get_by_label(words::sweep_title());
     rig.harness.get_by_label("Sweeping camera 1 of 1...");
     rig.harness
-        .get_by_role_and_label(Role::Button, i18n::t(i18n::Key::Cancel))
+        .get_by_role_and_label(Role::Button, map2d::scan_stop())
         .click();
     rig.harness.run();
     let sent = rig.sent();

@@ -1,0 +1,195 @@
+//! The rebuilt 2D Map screen (map2d rebuild plan, lane A): the header and its Re-scan, the area
+//! chips, and the empty, scanning and failed cards, in both languages. Synthetic cameras only.
+
+use eframe::egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+use super::super::{effects, key, state_with};
+use super::{built_at, make_area, rig};
+use crate::i18n::map::map2d;
+use crate::i18n::{self, Key, Lang};
+use crate::sitemap::SitemapMsg;
+use crate::state::{AppState, Msg};
+
+/// A build of two cameras that has looked at one of them.
+fn analysing() -> AppState {
+    let mut state = state_with(2);
+    effects(&mut state, SitemapMsg::StartBuild);
+    for i in 0..2 {
+        let frames = camdeck_sitemap::build::Frames::Day;
+        effects(
+            &mut state,
+            SitemapMsg::Grabbed {
+                cam: key(i),
+                frames,
+            },
+        );
+    }
+    let analysis = Some(Box::new(crate::sitemap::CameraAnalysis::unmeasured(key(0))));
+    effects(
+        &mut state,
+        SitemapMsg::Analysed {
+            cam: key(0),
+            analysis,
+        },
+    );
+    state
+}
+
+/// A build that failed before any map was made.
+fn failed() -> AppState {
+    let mut state = state_with(2);
+    crate::state::update(&mut state, Msg::Sitemap(SitemapMsg::Failed("x".into())));
+    state
+}
+
+#[test]
+fn the_empty_map_says_how_it_is_built_with_no_scan_button_in_both_languages() {
+    for lang in [Lang::En, Lang::Vi] {
+        let state = state_with(2);
+        i18n::set_lang(lang);
+        let rig = rig(state);
+        let h = &rig.harness;
+        h.get_by_label(map2d::title_in(lang));
+        h.get_by_label(map2d::subtitle_in(lang));
+        h.get_by_label(map2d::empty_title_in(lang));
+        h.get_by_label(map2d::how_title_in(lang));
+        h.get_by_label(map2d::how_auto_in(lang));
+        h.get_by_label(i18n::t(Key::SmEmptyHint));
+        // No map yet: nothing to scan again, and no button that starts a scan by hand.
+        assert!(
+            h.query_by_role_and_label(Role::Button, map2d::rescan_in(lang))
+                .is_none()
+        );
+        assert!(h.query_by_label(map2d::err_retry_in(lang)).is_none());
+        assert!(rig.sent().iter().all(|m| !m.contains("StartBuild")));
+    }
+    assert_ne!(map2d::how_title_in(Lang::En), map2d::how_title_in(Lang::Vi));
+}
+
+#[test]
+fn a_running_scan_names_its_progress_and_stop_cancels_it() {
+    for lang in [Lang::En, Lang::Vi] {
+        let state = analysing();
+        i18n::set_lang(lang);
+        let mut rig = rig(state);
+        let h = &rig.harness;
+        h.get_by_label(map2d::scan_title_in(lang));
+        h.get_by_label(map2d::scan_canvas_in(lang));
+        h.get_by_label(&map2d::scan_count_in(lang, 1, 2));
+        let bar = h.get_by_role(Role::ProgressIndicator);
+        assert_eq!(
+            bar.accesskit_node().label(),
+            Some(map2d::scan_bar_a11y(1, 2))
+        );
+        // Re-scan is not offered while a scan runs.
+        assert!(
+            h.query_by_role_and_label(Role::Button, map2d::rescan_in(lang))
+                .is_none()
+        );
+        let stop = h.get_by_role_and_label(Role::Button, map2d::scan_stop_in(lang));
+        assert!(stop.rect().height() >= 32.0 - 0.5, "{:?}", stop.rect());
+        stop.click();
+        rig.harness.run();
+        let sent = rig.sent();
+        assert!(sent.iter().any(|m| m.contains("CancelBuild")), "{sent:?}");
+    }
+}
+
+#[test]
+fn a_failed_scan_with_no_map_says_so_at_once_and_retry_builds_again() {
+    for lang in [Lang::En, Lang::Vi] {
+        let state = failed();
+        i18n::set_lang(lang);
+        let mut rig = rig(state);
+        let h = &rig.harness;
+        let alert = h.get_by_role(Role::Alert);
+        assert_eq!(
+            alert.accesskit_node().label(),
+            Some(map2d::err_scan_stopped_in(lang).into())
+        );
+        h.get_by_label(map2d::failed_title_in(lang));
+        h.get_by_label(map2d::failed_body_in(lang));
+        h.get_by_label(map2d::what_happened_in(lang));
+        h.get_by_role_and_label(Role::Button, map2d::err_retry_in(lang))
+            .click();
+        rig.harness.run();
+        let sent = rig.sent();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].contains("Sitemap(StartBuild)"), "{sent:?}");
+    }
+}
+
+#[test]
+fn a_built_map_offers_re_scan_and_one_chip_per_area_with_its_count() {
+    let far = 40.0;
+    for lang in [Lang::En, Lang::Vi] {
+        let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [far, far]]);
+        make_area(&mut state, "Yard", &[0, 1]);
+        i18n::set_lang(lang);
+        let mut rig = rig(state);
+        let h = &rig.harness;
+        let name = map2d::zone_chip("Yard", 2);
+        let chip = h.get_by_role_and_label(Role::Button, &name);
+        assert!(chip.rect().height() >= 24.0, "{:?}", chip.rect());
+        let rescan = h.get_by_role_and_label(Role::Button, map2d::rescan_in(lang));
+        assert!(rescan.rect().height() >= 32.0 - 0.5, "{:?}", rescan.rect());
+        rescan.click();
+        rig.harness.run();
+        let sent = rig.sent();
+        assert!(
+            sent.iter().any(|m| m.contains("Sitemap(StartBuild)")),
+            "{sent:?}"
+        );
+    }
+}
+
+#[test]
+fn a_chip_opens_the_same_rename_bar_as_the_zone() {
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
+    make_area(&mut state, "Yard", &[0, 1]);
+    let mut rig = rig(state);
+    rig.harness
+        .get_by_role_and_label(Role::Button, &map2d::zone_chip("Yard", 2))
+        .click();
+    rig.harness.run();
+    rig.harness.get_by_label(&i18n::areas_rename_a11y("Yard"));
+}
+
+#[test]
+fn there_are_no_chips_before_a_map_is_built() {
+    let rig = rig(state_with(2));
+    let chip = map2d::zone_chip("Yard", 2);
+    assert!(rig.harness.query_by_label(&chip).is_none());
+}
+
+#[test]
+fn a_failed_re_scan_keeps_the_saved_map_its_chips_and_re_scan() {
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
+    make_area(&mut state, "Yard", &[0, 1]);
+    effects(&mut state, SitemapMsg::StartBuild);
+    effects(&mut state, SitemapMsg::Failed("x".into()));
+    assert!(state.sitemap.site.is_some());
+    let rig = rig(state);
+    let h = &rig.harness;
+    h.get_by_role_and_label(Role::Button, &map2d::zone_chip("Yard", 2));
+    h.get_by_role_and_label(Role::Button, map2d::rescan());
+}
+
+#[test]
+fn the_picked_chip_says_it_is_selected() {
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
+    make_area(&mut state, "Yard", &[0, 1]);
+    let mut rig = rig(state);
+    let name = map2d::zone_chip("Yard", 2);
+    let selected = |rig: &super::Rig| {
+        let chip = rig.harness.get_by_role_and_label(Role::Button, &name);
+        chip.accesskit_node().is_selected()
+    };
+    assert_ne!(selected(&rig), Some(true));
+    rig.harness
+        .get_by_role_and_label(Role::Button, &name)
+        .click();
+    rig.harness.run();
+    assert_eq!(selected(&rig), Some(true));
+}

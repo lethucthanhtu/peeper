@@ -24,6 +24,9 @@ use crate::ui::map::sketch::Map2dState;
 use crate::ui::sitemap_view::ViewState;
 use crate::ui::theme;
 
+/// The rebuilt screen (map2d rebuild plan, lane A).
+mod map2d;
+
 /// No live video in these tests.
 struct NoTiles;
 

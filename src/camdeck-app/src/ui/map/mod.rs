@@ -6,6 +6,7 @@ mod escape;
 mod screen;
 pub(crate) mod side;
 pub mod sketch;
+mod view;
 pub(crate) mod zone_bar;
 pub(crate) mod zones;
 

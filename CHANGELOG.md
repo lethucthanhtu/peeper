@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Map: the 2D map screen has a new header ("2D map", "Relative coordinates") with **Re-scan**, a strip of area chips ("Yard · 2 cameras") over a built map, and new cards for the empty map, a running scan (count, progress bar, **Stop scan**) and a scan that stopped before any map was made (**Retry**). Screen readers hear the progress and the failure at once.
+
 ## [0.5.51] - 2026-12-14
 
 ### Changed

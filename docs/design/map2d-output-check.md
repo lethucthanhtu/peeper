@@ -69,11 +69,21 @@ Parts of a rendered frame's mockup are not built yet. Mark them `not-built` in t
 not as deviations:
 
 - `empty`: the consent card, "Start scan" and "Place by hand" (S4).
-- `scanning`: the per-camera counts, Stop and the PTZ consent (S4). The harness draws the build
-  progress the code has.
+- `scanning`: the per-camera counts, the time left and the PTZ consent (S4). The harness draws
+  the build progress the code has and Stop.
 - `blind`: the coverage bar with its three figures, the area tabs and "maybe hidden" (S6).
 - `correct`: the popover anchored to the camera with the indoor or outdoor choice. The harness
   draws the camera editor in the side panel.
 - `correct-done`: the toast with Undo.
 - `e-scan`: Retry and the frame count of the failed scan (S4). The harness draws the failure
   banner above the kept map.
+
+## Rebuild check
+
+One row per frame a rebuild lane owns: what its pair shows next to the mockup. Write the frame id without backticks here: the frames test reads every row that starts with "| `".
+
+| Frame | Lane | Matches the mockup | Left out by design |
+| --- | --- | --- | --- |
+| empty | A | Header (title, "Relative coordinates", the area actions), framed canvas with the empty title, 320 px "How the map is built" card | Consent card, "Before you scan", "Start scan", "Place by hand" (S4); legend and scale (lane B) |
+| scanning | A | Framed canvas with a note, 320 px "Scanning" card with the count, the bar and "Stop scan" | Per-camera counts, time left, PTZ consent (S4); the predicted map (S2) |
+| e-scan | A | With a kept map the old failure banner still shows (seam to lanes B and C). With no map: the red banner with Retry over the canvas, "Scan interrupted" and "What happened" cards | Frame count and cause of the failure, the PTZ consent card (S4) |

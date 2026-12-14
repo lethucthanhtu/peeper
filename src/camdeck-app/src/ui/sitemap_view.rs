@@ -46,7 +46,7 @@ mod markers;
 mod measure;
 mod panels;
 mod place_label;
-mod result;
+pub(crate) mod result;
 mod sweep;
 mod tray;
 mod words;
@@ -128,7 +128,7 @@ pub fn prebuild(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState) -> Vec
 /// file and a live camera, and only when a camera is live that was not live at the last automatic
 /// start (so a Cancel with the same cameras stays cancelled). It never sends a sweep or a scan,
 /// so it never moves a PTZ camera.
-fn auto_start(state: &AppState, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
+pub(crate) fn auto_start(state: &AppState, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
     let sm = &state.sitemap;
     if sm.site.is_some()
         || sm.read_only

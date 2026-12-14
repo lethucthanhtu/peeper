@@ -26,6 +26,15 @@ pub(crate) fn focus_later(ctx: &egui::Context, id: egui::Id) {
     ctx.data_mut(|d| d.insert_temp(refocus_key(), id));
 }
 
+/// Gives `resp` the focus when it is the widget [`focus_later`] asked for, once. The zones and
+/// the area chips above the map both open the rename bar, so either takes the focus back.
+pub(crate) fn take_refocus(ui: &egui::Ui, resp: &egui::Response) {
+    if ui.data(|d| d.get_temp::<egui::Id>(refocus_key())) == Some(resp.id) {
+        ui.data_mut(|d| d.remove::<egui::Id>(refocus_key()));
+        resp.request_focus();
+    }
+}
+
 /// Paints `zones` with `to_screen` (site metres to screen pixels). `selected` is the area whose
 /// zone is outlined; returns the zone the owner clicked or activated, with its widget id.
 pub(crate) fn draw<'z>(
@@ -40,11 +49,7 @@ pub(crate) fn draw<'z>(
         let rect = Rect::from_two_pos(to_screen(zone.min), to_screen(zone.max));
         let id = ui.make_persistent_id(("map.zone", &zone.area_id));
         let resp = ui.interact(rect, id, Sense::click());
-        let refocus = ui.data(|d| d.get_temp::<egui::Id>(refocus_key())) == Some(id);
-        if refocus {
-            ui.data_mut(|d| d.remove::<egui::Id>(refocus_key()));
-            resp.request_focus();
-        }
+        take_refocus(ui, &resp);
         set_a11y(
             ui,
             &resp,

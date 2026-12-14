@@ -1,6 +1,6 @@
-//! The top of the Map screen (ADR-0070, ADR-0078 S1): the header, the new-area bar and the area
-//! suggestions above the site map. The area sketch that used to live here is retired; the module
-//! keeps its path so `UiState` and the tests still find `Map2dState`.
+//! The top of the Map screen (ADR-0070, ADR-0078 S1): the header actions, the new-area bar and
+//! the area suggestions above the site map. The area sketch that used to live here is retired;
+//! the module keeps its path so `UiState` and the tests still find `Map2dState`.
 //!
 //! Design and accessibility rules (`docs/design/ui-dna.md`, `DESIGN.md`):
 //! - Every colour, spacing, radius and font comes from `theme` tokens (zero literals).
@@ -17,7 +17,6 @@ use eframe::egui;
 use crate::state::{AppState, Msg};
 use crate::ui::theme::space;
 
-use header::show_header;
 use new_area::{NewAreaDraft, show_new_area_bar};
 use suggestions::show_suggestions_strip;
 
@@ -71,27 +70,9 @@ impl Map2dState {
     }
 }
 
-/// Draws the top of the Map screen: the header, the new-area bar and the suggestions, where
-/// `extra` (areas suggested from where cameras sit on the map) joins the usual ones. The map
-/// itself is drawn by the caller.
-pub fn show(
-    ui: &mut egui::Ui,
-    state: &AppState,
-    mem: &mut Map2dState,
-    extra: Vec<AreaSuggestion>,
-) -> Vec<Msg> {
-    let mut msgs = Vec::new();
-    if begin_frame(ui, state, mem, &mut msgs) {
-        show_top(ui, state, extra, mem, &mut msgs);
-    }
-    // Clear any unconsumed one-shot focus target so it never leaks to later frames.
-    mem.focus_target = None;
-    msgs
-}
-
-/// The per-frame bookkeeping: takes the next focus target and handles Escape. Returns `false`
-/// when Escape closed the map.
-fn begin_frame(
+/// The per-frame bookkeeping, called first: takes the next focus target and handles Escape.
+/// Returns `false` when Escape closed the map (it pushed [`Msg::CloseMap`]); draw nothing more.
+pub(crate) fn begin(
     ui: &mut egui::Ui,
     state: &AppState,
     mem: &mut Map2dState,
@@ -110,6 +91,7 @@ fn begin_frame(
             mem.focus_target = Some(MapFocus::NewAreaButton);
         } else {
             mem.return_focus_on_close = true;
+            mem.focus_target = None;
             msgs.push(Msg::CloseMap);
             return false;
         }
@@ -117,17 +99,31 @@ fn begin_frame(
     true
 }
 
-/// The header, the optional new-area bar and the suggestions strip (never applied silently).
-fn show_top(
+/// The New area / Manage areas / Back buttons, drawn in the header after [`begin`].
+pub(crate) use header::actions;
+
+/// Below the header: the optional new-area bar and the suggestions strip (never applied
+/// silently), where `extra` (areas suggested from where cameras sit on the map) joins the usual
+/// ones. Called last each frame: it clears any unconsumed one-shot focus target.
+pub(crate) fn below(
     ui: &mut egui::Ui,
     state: &AppState,
     extra: Vec<AreaSuggestion>,
     mem: &mut Map2dState,
     msgs: &mut Vec<Msg>,
 ) {
-    show_header(ui, state, state.canonical_cameras().len(), mem, msgs);
-    ui.add_space(space::SM);
+    show_below(ui, state, extra, mem, msgs);
+    // Clear any unconsumed one-shot focus target so it never leaks to later frames.
+    mem.focus_target = None;
+}
 
+fn show_below(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    extra: Vec<AreaSuggestion>,
+    mem: &mut Map2dState,
+    msgs: &mut Vec<Msg>,
+) {
     if mem.creating_area.is_some() {
         show_new_area_bar(ui, state, mem, msgs);
         ui.add_space(space::SM);
