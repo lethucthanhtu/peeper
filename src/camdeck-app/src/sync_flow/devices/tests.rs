@@ -91,3 +91,15 @@ fn a_cut_baseline_counts_the_marker_as_unknown_devices_already_seen() {
         "more unknown devices than the cut: name every unknown one"
     );
 }
+
+#[test]
+fn this_pc_is_left_out_of_the_seen_list() {
+    let mut f = preparing();
+    f.keys_ready(Ok(KeyOutcome::Ready));
+    f.key_view_ready(Ok(listing(&[("me", "desk"), ("b", "laptop")])));
+    assert_eq!(
+        f.devices_to_save().map(|(_, ids)| ids),
+        Some(vec!["b".to_owned()]),
+        "this PC would take one of the places a cut list leaves for unknown devices"
+    );
+}

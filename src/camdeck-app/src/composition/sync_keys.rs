@@ -1,7 +1,7 @@
 //! The end-to-end key effects (ADR-0051, ADR-0077): each runs off the UI thread and answers with
 //! one message. Nothing here reads or logs a key or a recovery code.
 
-use std::sync::{OnceLock, mpsc};
+use std::sync::{Mutex, PoisonError, mpsc};
 
 use super::Runtime;
 use super::runtime::Notifier;
@@ -82,38 +82,24 @@ pub(super) fn save_devices(rt: &Runtime, account: Account, ids: Vec<String>) {
     in_order(rt, move || keys.save_devices_seen(&account, &ids));
 }
 
-/// A local write waiting for [`in_order`].
-type Write = Box<dyn FnOnce() + Send>;
-
-/// Runs the local writes one at a time, in the order they were asked for, on one thread of their
-/// own: a save asked before a forget-all can then never run after it and bring the list back.
-/// A write that panics is caught, so the ones behind it still run. Should that thread not start,
-/// each write runs on the blocking pool as before, unordered.
+/// Runs the local writes one at a time, in the order they were asked for: a save asked before a
+/// forget-all can then never run after it and bring the list back. Each write is an ordinary
+/// blocking task that first waits for the one asked before it (which ended, panicked or was
+/// dropped), so closing the runtime still waits for the writes like any other blocking task.
 fn in_order(rt: &Runtime, write: impl FnOnce() + Send + 'static) {
-    static WRITER: OnceLock<Option<mpsc::Sender<Write>>> = OnceLock::new();
-    let writer = WRITER.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Write>();
-        std::thread::Builder::new()
-            .name("sync-local-writes".into())
-            .spawn(move || {
-                for write in rx {
-                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(write)).is_err() {
-                        tracing::error!("a local sync write panicked");
-                    }
-                }
-            })
-            .ok()
-            .map(|_| tx)
+    static LAST: Mutex<Option<mpsc::Receiver<()>>> = Mutex::new(None);
+    let (done, next) = mpsc::channel::<()>();
+    let before = LAST
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(next);
+    rt.handle.spawn_blocking(move || {
+        let _done = done; // dropped when this write ends, however it ends
+        if let Some(before) = before {
+            let _ = before.recv(); // an error is the answer: the write before has ended
+        }
+        write();
     });
-    let write: Write = Box::new(write);
-    let write = match writer {
-        Some(tx) => match tx.send(write) {
-            Ok(()) => return,
-            Err(mpsc::SendError(write)) => write,
-        },
-        None => write,
-    };
-    rt.handle.spawn_blocking(write);
 }
 
 #[cfg(test)]
@@ -312,5 +298,16 @@ mod tests {
             || f.keys.writes.lock().unwrap().len() == 2,
         );
         assert_eq!(*f.keys.writes.lock().unwrap(), vec!["save", "forget all"]);
+    }
+
+    #[test]
+    fn writes_still_queued_at_quit_run_before_the_runtime_is_gone() {
+        let mut f = fixture();
+        let save = Effect::SyncDevicesSave(account(), vec!["me".to_owned()]);
+        super::super::apply(save, &f.state, &mut f.rt);
+        super::super::apply(Effect::SyncForgetLocal, &f.state, &mut f.rt);
+        let keys = f.keys.clone();
+        drop(f);
+        assert_eq!(*keys.writes.lock().unwrap(), vec!["save", "forget all"]);
     }
 }

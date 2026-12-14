@@ -18,16 +18,17 @@ impl DeviceNotice {
     ///
     /// A cut list ends with a [`cut_marker`]: up to that many unknown devices may be the cut ones,
     /// so the notice shows only when more are unknown, and then names every unknown device.
-    /// A cut device that left the account, or this PC among the cut ones, takes one of those
-    /// places, so a list over the cap can then hide one new device.
+    /// A cut device that left the account takes one of those places, so a list over the cap can
+    /// then hide one new device.
     pub fn added_since(ids: &[String], after: &KeyView) -> Option<DeviceNotice> {
+        let (ids, cut) = split_cut(ids);
         let added: Vec<String> = after
             .devices
             .iter()
             .filter(|d| !d.this_device && !ids.contains(&d.id))
             .map(|d| d.name.clone())
             .collect();
-        (added.len() > cut_count(ids)).then_some(DeviceNotice {
+        (added.len() > cut).then_some(DeviceNotice {
             removed: Vec::new(),
             added,
         })
@@ -73,12 +74,16 @@ pub fn cut_marker(cut: usize) -> String {
     format!("{CUT_PREFIX}{cut}")
 }
 
-/// How many ids the saved list `ids` left out, from its [`cut_marker`]; 0 for a whole list.
-fn cut_count(ids: &[String]) -> usize {
-    ids.last()
-        .and_then(|l| l.strip_prefix(CUT_PREFIX))
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0)
+/// The ids of the saved list `ids` without its [`cut_marker`], and how many it left out (0 for a
+/// whole list).
+fn split_cut(ids: &[String]) -> (&[String], usize) {
+    match ids.split_last() {
+        Some((last, kept)) => match last.strip_prefix(CUT_PREFIX).map(str::parse) {
+            Some(Ok(cut)) => (kept, cut),
+            _ => (ids, 0),
+        },
+        None => (ids, 0),
+    }
 }
 
 impl SyncFlow {
@@ -96,14 +101,16 @@ impl SyncFlow {
 
     /// The list to save as "seen": the one on screen, once no notice is waiting for the user.
     /// While a notice is pending the saved list stays as it was, so a restart before the user
-    /// has seen it shows the same notice.
+    /// has seen it shows the same notice. This PC is left out: it is never reported as added,
+    /// and in a list over the cap it would take a place kept for a cut device.
     pub fn devices_to_save(&self) -> Option<(Account, Vec<String>)> {
         let account = self.account.clone()?;
         let view = self
             .key_view
             .as_ref()
             .filter(|_| self.device_notice.is_none())?;
-        Some((account, view.devices.iter().map(|d| d.id.clone()).collect()))
+        let others = view.devices.iter().filter(|d| !d.this_device);
+        Some((account, others.map(|d| d.id.clone()).collect()))
     }
 }
 

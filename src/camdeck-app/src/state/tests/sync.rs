@@ -475,12 +475,16 @@ fn the_seen_list_is_saved_only_when_no_notice_is_waiting() {
 
     // The user dismisses it: the list on screen is now the seen one.
     let fx = update(&mut st, Msg::SyncDeviceNoticeSeen);
-    assert_eq!(saves(&fx), vec![vec!["me".to_owned(), "b".to_owned()]]);
+    assert_eq!(
+        saves(&fx),
+        vec![vec!["b".to_owned()]],
+        "this PC is left out"
+    );
 
     // A list with nothing new is saved at once.
     let mut st = signed_in_state();
     let fx = update(&mut st, Msg::SyncKeyView(Ok(listing(&[("me", "desk")]))));
-    assert_eq!(saves(&fx), vec![vec!["me".to_owned()]]);
+    assert_eq!(saves(&fx), vec![Vec::<String>::new()]);
 }
 
 #[test]
