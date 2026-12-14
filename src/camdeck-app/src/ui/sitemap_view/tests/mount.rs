@@ -166,8 +166,13 @@ fn the_flat_map_shows_inside_outside_and_unsure() {
             .description()
             .unwrap_or_default()
     };
-    // Gate: indoors by a sure estimate. Yard: by the wall, not known.
-    assert!(tip(&rig, &gate).contains("Inside or outside: Inside · Good · Auto"));
+    // Gate: indoors by a sure estimate, still only Fair: S1 has no calibration evidence, so the
+    // app's own guess is never Good. Yard: by the wall, not known.
+    let sure = tip(&rig, &gate);
+    assert!(
+        sure.contains("Inside or outside: Inside · Fair · Auto"),
+        "{sure}"
+    );
     let unsure = tip(&rig, &yard_name);
     assert!(
         unsure.contains("Inside or outside: Unsure. The app cannot tell yet."),

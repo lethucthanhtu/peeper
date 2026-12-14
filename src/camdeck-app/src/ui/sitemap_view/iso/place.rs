@@ -4,7 +4,8 @@
 //! sketch, `camdeck_sitemap::mount`), else the position against the building footprints.
 //!
 //! - The owner said: that side, Good.
-//! - The mount estimate leans at [`FAIR_AT`] or more: that side, its level by the T1 cutoffs.
+//! - The mount estimate leans at [`FAIR_AT`] or more: that side, Fair. It is capped at Fair like
+//!   an auto position: S1 has no calibration evidence, so only the owner's word is Good.
 //! - No mount estimate, and a placed camera stands clearly inside or outside a building: that
 //!   side, Fair.
 //! - Anything else is unsure. Unsure is shown as such, never as a weak guess.
@@ -14,7 +15,7 @@ use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::{Placement, SiteFile};
 use camdeck_sitemap::mount;
 
-use crate::ui::sitemap_view::badge::{FAIR_AT, level};
+use crate::ui::sitemap_view::badge::FAIR_AT;
 
 mod sketch;
 
@@ -70,7 +71,7 @@ pub fn guess(shown: &SiteFile, camera: &CameraKey) -> Place {
     match spatial.mounts.get(camera) {
         Some(m) if m.confidence >= FAIR_AT => Place {
             side,
-            level: level(m.confidence),
+            level: ConfidenceLabel::Fair,
             from: Some(From::Mount),
         },
         Some(_) => Place::UNSURE,

@@ -4,6 +4,7 @@
 //! The rule, in one place:
 //!
 //! - **Levels from a confidence `c`** (T1): Good when `c >= 0.85`, Fair from `0.60`, Low below.
+//!   In S1 only the owner's word is Good, so the app uses the Fair cutoff alone.
 //! - **Position**, from its source and its 90 % radius `r90 = 2.146 · σ`, where `σ` is the square
 //!   root of the largest eigenvalue of the position covariance (site metres):
 //!   - set by the owner: Good, by you. The owner's word is the evidence.
@@ -13,6 +14,8 @@
 //!     calibration evidence, and a badge never says Good without evidence.
 //!   - worked out with `r90 > 4 m`, or placed by default (no anchor links it to the others):
 //!     not on the map; the camera goes to the tray with the reason.
+//! - **Inside or outside** (`iso::place`): the same cap. The owner's word is Good; the app's own
+//!   guess (mount estimate or position) is at most Fair.
 
 use camdeck_geo::{ConfidenceLabel, Estimate, Source};
 use camdeck_sitemap::CameraKey;
@@ -22,25 +25,12 @@ use camdeck_sitemap::pose::CameraPose;
 use super::words;
 use crate::i18n::map::badge::{self as say, Word};
 
-/// From this confidence a value is Good.
-pub const GOOD_AT: f32 = 0.85;
 /// From this confidence a value is Fair; below it is Low.
 pub const FAIR_AT: f32 = 0.60;
 /// A position whose 90 % radius is above this many metres is too unsure to draw.
 pub const FAIR_R90_M: f32 = 4.0;
 /// The 90 % radius of a round 2D normal, in standard deviations: `sqrt(-2 ln 0.1)`.
 const R90_PER_SIGMA: f32 = 2.146;
-
-/// The level of a confidence in `0..=1` (T1 cutoffs).
-pub fn level(confidence: f32) -> ConfidenceLabel {
-    if confidence >= GOOD_AT {
-        ConfidenceLabel::Good
-    } else if confidence >= FAIR_AT {
-        ConfidenceLabel::Fair
-    } else {
-        ConfidenceLabel::Low
-    }
-}
 
 /// A badge: how sure, from where, and why.
 #[derive(Clone, Debug, PartialEq)]
@@ -124,14 +114,6 @@ fn r90_m(xy: &Estimate<[f32; 2]>) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn levels_follow_the_t1_cutoffs() {
-        assert_eq!(level(0.85), ConfidenceLabel::Good);
-        assert_eq!(level(0.849), ConfidenceLabel::Fair);
-        assert_eq!(level(0.60), ConfidenceLabel::Fair);
-        assert_eq!(level(0.599), ConfidenceLabel::Low);
-    }
 
     #[test]
     fn the_radius_uses_the_widest_axis() {

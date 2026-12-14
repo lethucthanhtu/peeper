@@ -144,6 +144,8 @@ fn look(cx: &Ctx, rect: Rect) -> scene::Look {
         .site
         .cameras
         .iter()
+        // A camera in the tray is not on the map, so not in 3D either (same rule as the flat map).
+        .filter(|(view, pose)| cx.on_map(view, pose))
         .filter_map(|(view, pose)| {
             Some(scene::Sight {
                 view: view.clone(),

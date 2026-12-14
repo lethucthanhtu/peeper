@@ -76,3 +76,37 @@ pub fn tag(name: &str, position: &Badge, place: &Place) -> Tag {
     );
     Tag { icon, text, tip }
 }
+
+#[cfg(test)]
+mod tests {
+    use camdeck_geo::ConfidenceLabel;
+
+    use super::*;
+
+    fn fair() -> Badge {
+        Badge {
+            level: ConfidenceLabel::Fair,
+            source: Word::Auto,
+            why: String::new(),
+        }
+    }
+
+    #[test]
+    fn unsure_has_no_icon_and_no_place_colour() {
+        let unsure = tag("Yard", &fair(), &Place::UNSURE);
+        assert_eq!(unsure.icon, None);
+        // The tag carries no colour of its own: the label is drawn in the camera's ink, so
+        // Unsure looks like any other camera's name, never like a side.
+        let inside = Place {
+            side: Placement::Inside,
+            level: ConfidenceLabel::Fair,
+            from: Some(PlaceFrom::Position),
+        };
+        assert_eq!(tag("Yard", &fair(), &inside).icon, Some(Icon::Door));
+        let outside = Place {
+            side: Placement::Outside,
+            ..inside
+        };
+        assert_eq!(tag("Yard", &fair(), &outside).icon, Some(Icon::Sun));
+    }
+}

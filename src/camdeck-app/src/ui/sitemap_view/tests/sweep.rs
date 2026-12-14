@@ -58,7 +58,7 @@ fn preset(id: &str) -> Preset {
 }
 
 /// Two cameras; only the first has saved positions, so only it can be swept.
-fn state() -> AppState {
+pub(super) fn state() -> AppState {
     let mut st = state_with(2);
     st.presets.insert(dev(0), vec![preset("1"), preset("2")]);
     st
@@ -118,7 +118,7 @@ fn moves_a_camera(sent: &[String]) -> bool {
 }
 
 /// A sweep plan over the two saved positions of camera 0.
-fn a_plan() -> ScanPlan {
+pub(super) fn a_plan() -> ScanPlan {
     let caps = PtzCaps {
         continuous: true,
         presets: true,
