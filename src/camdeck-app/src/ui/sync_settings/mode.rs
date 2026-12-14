@@ -26,13 +26,19 @@ pub(super) fn mode_section(
     let idle = !sync.key_busy && state.switching.is_none();
     theme::settings_divider(ui);
     let current = state.mode();
+    // Like the Easy line, the Strict line says what it does and what it costs.
+    let strict_line = format!(
+        "{} {}",
+        words::mode_strict_hint(),
+        words::mode_strict_cost()
+    );
     let (value, line) = match (state.view, state.switching) {
         (_, Some(_)) => (words::mode_switching(), None),
         (ModeView::Known(EscrowMode::Easy), _) => {
             (words::mode_easy(), Some(words::mode_easy_hint()))
         }
         (ModeView::Known(EscrowMode::Strict), _) => {
-            (words::mode_strict(), Some(words::mode_strict_hint()))
+            (words::mode_strict(), Some(strict_line.as_str()))
         }
         (ModeView::Unknown, _) => (words::mode_read_failed(), None),
         (ModeView::Unread | ModeView::Reading, _) => (words::mode_reading(), None),

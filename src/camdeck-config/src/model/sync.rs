@@ -140,6 +140,8 @@ mod tests {
             "[sync.first_mode]\nmode = \"loose\"\nchosen_at = \"2026-12-14T02:30:00Z\"\n",
             "[sync.first_mode]\nmode = \"easy\"\nchosen_at = \"yesterday\"\n",
             "[sync]\nfirst_mode = 3\n",
+            "[sync.first_mode]\nmode = \"easy\"\n",
+            "[sync.first_mode]\nchosen_at = \"2026-12-14T02:30:00Z\"\n",
         ] {
             let c: Config = toml::from_str(&format!("version = 2\n{bad}")).unwrap();
             assert_eq!(c.sync.first_mode, None, "{bad}");

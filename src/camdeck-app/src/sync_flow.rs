@@ -221,10 +221,11 @@ pub enum KeyDone {
 /// No secret ever comes back except a fresh recovery code, which is shown once.
 pub trait SyncKeys: Send + Sync {
     /// Makes the account key usable here: loads it, creates it on the first device, or asks to
-    /// be approved from another device. Runs by itself after sign-in and at start-up.
+    /// be approved from another device. A new account made here is Strict (fails closed).
     fn prepare(&self, account: &Account) -> Result<KeyOutcome, SyncError>;
-    /// [`Self::prepare`] with the mode the user picked on the sign-in form. `first` applies only
-    /// when this call creates the account; an existing account keeps the mode it has.
+    /// [`Self::prepare`] with the recorded sign-in pick; the app runs this after sign-in and at
+    /// start-up. `first` applies only when this call creates the account; an existing account
+    /// keeps its mode. Keys without escrow ignore `first`: their new accounts are Strict anyway.
     fn prepare_first(&self, account: &Account, first: EscrowMode) -> Result<KeyOutcome, SyncError> {
         let _ = first;
         self.prepare(account)

@@ -402,8 +402,9 @@ impl crate::record_sync::runner::KeyringSource for DirectoryKeys {
 }
 
 impl SyncKeys for DirectoryKeys {
+    /// Without a pick, a new account is Strict: nothing is published unless Easy is asked for.
     fn prepare(&self, account: &Account) -> Result<KeyOutcome, SyncError> {
-        self.prepare_first(account, EscrowMode::Easy)
+        self.prepare_first(account, EscrowMode::Strict)
     }
 
     fn prepare_first(&self, account: &Account, first: EscrowMode) -> Result<KeyOutcome, SyncError> {

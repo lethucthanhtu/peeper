@@ -345,6 +345,7 @@ mod tests {
     use super::*;
     use crate::cloud::auth;
     use crate::cloud::mock::MockSupabase;
+    use crate::sync_escrow::EscrowMode;
     use crate::sync_flow::{Account, KeyOutcome, SyncKeys as _};
     use crate::sync_keys::{DirectoryKeys, SecretStoreKeys};
     use camdeck_core::secret::InMemorySecretStore;
@@ -623,7 +624,7 @@ mod tests {
         let mock = Arc::new(MockSupabase::new());
         let first = keys_with_escrow(&mock);
         assert!(matches!(
-            first.prepare(&account()).unwrap(),
+            first.prepare_first(&account(), EscrowMode::Easy).unwrap(),
             KeyOutcome::NewRecovery(_)
         ));
         let second = keys_with_escrow(&mock);

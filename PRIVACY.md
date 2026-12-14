@@ -26,7 +26,7 @@ the `CAMDECK_HOME` environment variable if you set it. With the installer, `peep
 
 | What | Where | Content |
 |------|-------|---------|
-| Settings | `config.toml` | Camera names and addresses, rooms, layout choices, schedules, detection areas, shortcuts, and settings. No passwords. If you sign in to a Peeper account, the `[sync]` table also holds your Easy or Strict choice and the time you made it (UTC). |
+| Settings | `config.toml` | Camera names and addresses, rooms, layout choices, schedules, detection areas, shortcuts, and settings. No passwords. When you press **Sign in with Google**, the `[sync]` table also stores your Easy or Strict choice and the time you made it (UTC). It stays on this PC until you delete it. |
 | Layout | `layout.toml`, `import-done.toml` | The grid and whether an import already ran. |
 | Logs | `logs\` | One app log per day; the last 7 days are kept. Each bridge has its own log, capped at 10 MB per day. Logs can contain camera names, host names and IP addresses. Peeper tries to keep passwords, tokens and the secret parts of URLs out of the logs. Do not share logs in public without reading them first. |
 | Bridge data | `bridges\<bridge>\` | Working data of a cloud bridge. The bridge protocol forbids passwords and tokens here; those go to the secret store. |
@@ -112,10 +112,11 @@ password. Without an account, Peeper stays in local mode and sends nothing to th
   **You choose.** At first sign-in, the Peeper account form shows Easy and Strict. Neither is
   pre-selected, and the **Sign in with Google** button stays disabled until you pick one. The
   choice applies only when this sign-in creates a new account. If you already have an account,
-  its stored mode stays. Peeper records your choice and its time (UTC) in `config.toml` on this
-  PC (`[sync]` table). Peeper sends this record nowhere; the mode you chose does what it does
-  (see above), and nothing more. If no choice was recorded (older settings) and a new account
-  must be set up, Peeper sets it up as Strict.
+  its stored mode stays. When you press **Sign in with Google**, Peeper stores your choice and
+  its time (UTC) in `config.toml` on this PC (`[sync]` table). The record stays on this PC until
+  you delete it; signing out does not remove it. Peeper sends this record nowhere; the mode you
+  chose does what it does (see above), and nothing more. If no choice was recorded (older
+  settings) and a new account must be set up, Peeper sets it up as Strict.
 
   Accounts made before Easy mode existed stay Strict. You can switch to Strict (or back to Easy)
   later in Settings; each switch makes a new recovery code, and a switch to Easy signs out your
@@ -128,7 +129,6 @@ password. Without an account, Peeper stays in local mode and sends nothing to th
 This section says who runs the sync service and why your data is processed. It applies to the
 optional Peeper account. This page aims to meet Vietnam's Law 91/2025/QH15 (Personal Data
 Protection Law), Decree 356/2025/ND-CP, and, for people in the EU, the GDPR.
-<!-- OWNER: laws to cite/verify on vbpl.vn: Vietnam Law 91/2025/QH15 (Personal Data Protection Law, in force 2026-01-01) and Decree 356/2025/ND-CP (replaces Decree 13/2023, do not cite 13/2023). GDPR Arts 13, 27 (EU representative?) and 28 (DPA with Supabase) to confirm. Law 91 in force 2026-01-01, consent Art 9; Decree 356 cross-border Art 18 (Form 09 within 60 days of the first transfer) still to be checked on vbpl.vn. Hosting region confirmed by the hub: Supabase ap-northeast-1 (Tokyo). Operator decided by the owner. Fill the RETENTION placeholder before release. -->
 
 - **Who runs it:** the Peeper sync service is run by Le Thuc Thanh Tu, who can be reached
   through the private channel in [SECURITY.md](SECURITY.md#reporting-a-security-problem). This
@@ -141,8 +141,8 @@ Protection Law), Decree 356/2025/ND-CP, and, for people in the EU, the GDPR.
   elsewhere, this means your account data is processed outside your country. The safeguards for
   such a transfer are to be confirmed.
 - **Why, and the legal basis:** to sync your camera list and settings between your PCs. The
-  basis is your consent. You give it by choosing Easy or Strict at first sign-in. Peeper records
-  your choice and its time on your device (see "Keys").
+  basis is your consent. You give it by choosing Easy or Strict at first sign-in. Peeper stores
+  your choice and its time on this PC when you press Sign in (see "Keys").
 - **Withdraw your consent:** at any time. Sign out to stop syncing from this PC, and ask for
   your account to be deleted (see "How to delete your data"). Withdrawing does not undo what
   was done before.

@@ -53,6 +53,20 @@ words!(
     "Dữ liệu bạn đồng bộ từ nay chỉ các máy của bạn đọc được."
 );
 words!(
+    /// The second line under Strict: what it costs on a new device.
+    mode_strict_cost,
+    mode_strict_cost_in,
+    "A new device needs approval from a device you already use, or your recovery code.",
+    "Máy mới cần được duyệt từ một máy bạn đang dùng, hoặc cần mã khôi phục của bạn."
+);
+words!(
+    /// Read on the disabled Google button while neither mode is picked.
+    mode_pick_first,
+    mode_pick_first_in,
+    "Choose Easy or Strict first.",
+    "Hãy chọn Dễ dùng hoặc Chặt chẽ trước."
+);
+words!(
     /// Button that starts the switch to Easy.
     mode_to_easy,
     mode_to_easy_in,
@@ -143,7 +157,7 @@ mod tests {
     /// Every string in both languages: non-empty, and the two differ.
     #[test]
     fn every_string_has_english_and_vietnamese() {
-        let pairs: [(&str, &str); 16] = [
+        let pairs: [(&str, &str); 18] = [
             (mode_title_in(Lang::En), mode_title_in(Lang::Vi)),
             (mode_choose_in(Lang::En), mode_choose_in(Lang::Vi)),
             (
@@ -154,6 +168,8 @@ mod tests {
             (mode_strict_in(Lang::En), mode_strict_in(Lang::Vi)),
             (mode_easy_hint_in(Lang::En), mode_easy_hint_in(Lang::Vi)),
             (mode_strict_hint_in(Lang::En), mode_strict_hint_in(Lang::Vi)),
+            (mode_strict_cost_in(Lang::En), mode_strict_cost_in(Lang::Vi)),
+            (mode_pick_first_in(Lang::En), mode_pick_first_in(Lang::Vi)),
             (mode_to_easy_in(Lang::En), mode_to_easy_in(Lang::Vi)),
             (mode_to_strict_in(Lang::En), mode_to_strict_in(Lang::Vi)),
             (mode_ask_easy_in(Lang::En), mode_ask_easy_in(Lang::Vi)),
@@ -193,6 +209,8 @@ mod tests {
                 mode_existing_keeps_in(lang),
                 mode_easy_hint_in(lang),
                 mode_strict_hint_in(lang),
+                mode_strict_cost_in(lang),
+                mode_pick_first_in(lang),
             ] {
                 assert!(!s.contains('\u{200d}'), "{s:?}");
             }

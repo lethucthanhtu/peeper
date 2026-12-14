@@ -64,3 +64,15 @@ fn an_existing_easy_account_stays_easy_when_strict_was_picked() {
     assert_eq!(w.escrow.puts(), 1, "only the first PC published");
     assert_eq!(b.mode(), Ok(EscrowMode::Easy));
 }
+
+#[test]
+fn a_new_account_without_a_pick_is_strict() {
+    let w = World::new();
+    let a = w.pc("desk", true);
+    assert!(matches!(
+        a.prepare(&account()).unwrap(),
+        KeyOutcome::NewRecovery(_)
+    ));
+    assert_eq!(w.escrow.puts(), 0, "fails closed: no escrow upload");
+    assert_eq!(a.mode(), Ok(EscrowMode::Strict));
+}

@@ -200,7 +200,11 @@ fn sign_in_form(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm, msgs: 
     let picked = first_mode::first_mode_choice(ui, form);
     ui.add_space(space::SM);
     let ready = picked.filter(|_| !state.sync.busy());
-    if google_button::google_button(ui, ready.is_some()).clicked()
+    let google = google_button::google_button(ui, ready.is_some());
+    if picked.is_none() {
+        describe(ui, &google, i18n::sync_mode::mode_pick_first());
+    }
+    if google.clicked()
         && let Some(mode) = ready
     {
         msgs.push(Msg::SyncSignIn(mode));

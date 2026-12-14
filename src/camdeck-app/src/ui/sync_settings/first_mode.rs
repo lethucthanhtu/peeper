@@ -6,11 +6,12 @@ use eframe::egui;
 
 use super::super::theme::{self, space};
 use super::form::SyncForm;
-use super::widgets::hint;
+use super::widgets::{describe, hint};
 use crate::i18n::sync_mode as words;
 use crate::sync_escrow::EscrowMode;
 
-/// The two radios, each with its cost, and the line about an existing account. Returns the pick.
+/// The two radios in a labelled group, each with its cost (shown, and read as the radio's
+/// description), and the line about an existing account. Returns the pick.
 pub(super) fn first_mode_choice(ui: &mut egui::Ui, form: &mut SyncForm) -> Option<EscrowMode> {
     ui.add(
         egui::Label::new(
@@ -21,25 +22,36 @@ pub(super) fn first_mode_choice(ui: &mut egui::Ui, form: &mut SyncForm) -> Optio
         .wrap(),
     );
     ui.add_space(space::XS);
-    for (mode, name, cost) in [
-        (
-            EscrowMode::Easy,
-            words::mode_easy(),
-            words::mode_easy_hint(),
-        ),
-        (
-            EscrowMode::Strict,
-            words::mode_strict(),
-            words::mode_strict_hint(),
-        ),
-    ] {
-        let picked = form.first_mode == Some(mode);
-        if ui.radio(picked, name).clicked() {
-            form.first_mode = Some(mode);
+    let group = egui::UiBuilder::new()
+        .accessibility_role(egui::Role::RadioGroup)
+        .accessibility_label(words::mode_choose());
+    ui.scope_builder(group, |ui| {
+        for (mode, name, lines) in [
+            (
+                EscrowMode::Easy,
+                words::mode_easy(),
+                &[words::mode_easy_hint()][..],
+            ),
+            (
+                EscrowMode::Strict,
+                words::mode_strict(),
+                &[words::mode_strict_hint(), words::mode_strict_cost()][..],
+            ),
+        ] {
+            let picked = form.first_mode == Some(mode);
+            let radio = ui.radio(picked, name);
+            describe(ui, &radio, &lines.join(" "));
+            if radio.clicked() {
+                form.first_mode = Some(mode);
+            }
+            ui.indent(name, |ui| {
+                for line in lines {
+                    hint(ui, line);
+                }
+            });
+            ui.add_space(space::XS);
         }
-        ui.indent(name, |ui| hint(ui, cost));
-        ui.add_space(space::XS);
-    }
+    });
     hint(ui, words::mode_existing_keeps());
     form.first_mode
 }

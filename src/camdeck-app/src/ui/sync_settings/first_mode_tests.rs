@@ -43,10 +43,59 @@ fn nothing_is_picked_and_the_google_button_waits_for_a_pick() {
         words::mode_choose_in(Lang::En),
         words::mode_easy_hint_in(Lang::En),
         words::mode_strict_hint_in(Lang::En),
+        words::mode_strict_cost_in(Lang::En),
         words::mode_existing_keeps_in(Lang::En),
     ] {
-        assert!(h.get_by_label(line).rect().top() < button.top(), "{line:?}");
+        // The group carries the same words as the visible label, so pick the text node.
+        let text = h.get_by_role_and_label(Role::Label, line);
+        assert!(text.rect().top() < button.top(), "{line:?}");
     }
+}
+
+fn description(
+    h: &egui_kittest::Harness<'static, super::kittest_tests::Hs>,
+    role: Role,
+    name: &str,
+) -> Option<String> {
+    h.get_by_role_and_label(role, name)
+        .accesskit_node()
+        .description()
+}
+
+#[test]
+fn a_screen_reader_hears_each_cost_and_why_the_button_waits() {
+    let mut h = open(|_| {});
+    assert!(
+        h.query_by(|n| n.role() == Role::RadioGroup
+            && n.label().as_deref() == Some(words::mode_choose_in(Lang::En)))
+            .is_some(),
+        "the two radios sit in one labelled group"
+    );
+    let easy = description(&h, Role::RadioButton, words::mode_easy_in(Lang::En)).unwrap();
+    assert!(
+        easy.contains(words::mode_easy_hint_in(Lang::En)),
+        "{easy:?}"
+    );
+    let strict = description(&h, Role::RadioButton, words::mode_strict_in(Lang::En)).unwrap();
+    for line in [
+        words::mode_strict_hint_in(Lang::En),
+        words::mode_strict_cost_in(Lang::En),
+    ] {
+        assert!(strict.contains(line), "{strict:?}");
+    }
+    let google = i18n::t(Key::SyncSignInGoogle);
+    assert_eq!(
+        description(&h, Role::Button, google).as_deref(),
+        Some(words::mode_pick_first_in(Lang::En))
+    );
+    h.get_by_role_and_label(Role::RadioButton, words::mode_easy_in(Lang::En))
+        .click();
+    h.run();
+    assert_eq!(
+        description(&h, Role::Button, google),
+        None,
+        "no reason once a mode is picked"
+    );
 }
 
 #[test]

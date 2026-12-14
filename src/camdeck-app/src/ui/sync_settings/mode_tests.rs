@@ -43,7 +43,13 @@ fn strict_to_easy_asks_and_says_the_other_devices_are_signed_out() {
         EscrowMode::Strict,
         EscrowStatus::NotUsed,
     )));
-    let _ = h.get_by_label(words::mode_strict_hint());
+    // The row says what Strict does and what it costs.
+    let line = format!(
+        "{} {}",
+        words::mode_strict_hint(),
+        words::mode_strict_cost()
+    );
+    let _ = h.get_by_label(&line);
     h.get_by_role_and_label(Role::Button, words::mode_to_easy())
         .click();
     h.run();

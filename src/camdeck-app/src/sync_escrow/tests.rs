@@ -211,7 +211,7 @@ impl World {
     /// A new account whose first PC set it up, with the code it showed.
     fn started(&self) -> (DirectoryKeys, RecoveryText) {
         let a = self.pc("desk", true);
-        match a.prepare(&account()).unwrap() {
+        match a.prepare_first(&account(), EscrowMode::Easy).unwrap() {
             KeyOutcome::NewRecovery(code) => (a, code),
             other => panic!("expected a recovery code, got {other:?}"),
         }
@@ -657,7 +657,7 @@ fn the_first_setup_reports_whether_the_code_was_stored() {
     FakeEscrow::fail(&w.escrow.fail_put, true);
     let a = w.pc("desk", true);
     assert!(matches!(
-        a.prepare(&account()).unwrap(),
+        a.prepare_first(&account(), EscrowMode::Easy).unwrap(),
         KeyOutcome::NewRecovery(_)
     ));
     assert_eq!(a.escrow_status(), EscrowStatus::NotStored);

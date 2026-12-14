@@ -39,7 +39,7 @@ ADR-0079:
 1. ADR-0078 S0 (the evaluation harness) and S1.
 2. The first ADR-0079 slice, S1 (the Windows ducking spike).
 3. Audit P0 fixes, starting with these two:
-   - G-onboard-01: draft the Easy-mode consent line in Vietnamese and English, for owner approval.
+   - G-onboard-01: done in priv-1: Easy or Strict is picked before the first sign-in, each with its cost (en+vi); PRIVACY.md draft awaits the owner.
    - J-04: use "Cảnh báo" for "alert" and "Thông báo" only for OS notifications.
 
 ## Open gates
