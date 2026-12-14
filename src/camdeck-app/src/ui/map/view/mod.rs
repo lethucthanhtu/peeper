@@ -6,8 +6,13 @@
 //! spots are not drawn, so nothing on this screen claims what the app does not know.
 
 mod cards;
+mod frame;
 mod header;
+mod pill;
+mod popover;
 pub(crate) mod router;
+mod summary_list;
+mod toast;
 mod toolbar;
 mod zone_strip;
 

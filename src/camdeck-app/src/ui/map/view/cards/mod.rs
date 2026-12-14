@@ -2,9 +2,13 @@
 //! says what is going on, and a column of cards on the right. Built maps are drawn by the site
 //! map view instead.
 
+pub(super) mod camera;
 pub(super) mod empty;
 pub(super) mod failed;
+pub(super) mod low;
 pub(super) mod scanning;
+pub(super) mod summary;
+pub(super) mod tray;
 
 use eframe::egui::{self, Margin, RichText, accesskit::Role};
 

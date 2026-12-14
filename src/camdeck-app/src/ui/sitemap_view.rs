@@ -44,6 +44,8 @@ mod iso;
 mod mark;
 mod markers;
 mod measure;
+mod pane_canvas;
+mod pane_side;
 mod panels;
 mod place_label;
 pub(crate) mod result;
@@ -215,20 +217,10 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     let side_w = (avail.width() * SIDE_SHARE).min(SIDE_MAX_W);
     let (canvas_rect, side_rect) = split(avail, side_w);
     ui.scope_builder(egui::UiBuilder::new().max_rect(canvas_rect), |ui| {
-        iso::toggle(ui, &mut mem.iso);
-        if mem.iso.on {
-            iso::canvas(ui, &cx, mem);
-        } else {
-            msgs.extend(markers::canvas(ui, &cx, mem, stories));
-        }
+        msgs.extend(pane_canvas::show(ui, &cx, mem, stories));
     });
     ui.scope_builder(egui::UiBuilder::new().max_rect(side_rect), |ui| {
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                tray::show(ui, &cx, mem);
-                panels::side(ui, &cx, mem, stories, &mut msgs);
-            });
+        pane_side::show(ui, &cx, mem, stories, &mut msgs);
     });
     msgs
 }

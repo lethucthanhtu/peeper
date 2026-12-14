@@ -12,6 +12,9 @@ pub mod facing;
 pub mod iso;
 // The rebuilt 2D Map screen.
 pub mod map2d;
+pub mod map2d_canvas;
+pub mod map2d_cards;
+pub mod map2d_edit;
 pub mod pan_range;
 pub mod scale;
 
