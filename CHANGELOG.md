@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.51] - 2026-12-14
+
 ### Changed
 - Wording: the bell list and the on/off switch are now **Alerts** (VI "Cảnh báo"), a camera alarm is **Alarm** ("Báo động"), and **Notifications** ("Thông báo") means Windows notifications only, including the tray switch, in the desktop and mobile apps.
 - Map: in the camera editor, the **Known distance to** picker now says "Choose a camera" until you pick one, and after you enter a distance a short "Saved: 12 m" line confirms it once the map holds that distance. A distance beyond 100 m is refused with "Not saved: the map holds cameras within 100 m of its centre." Stories and the distance picker skip cameras that wait in the tray.
