@@ -1,6 +1,6 @@
 # ADR-0078: 2D map: automatic calibration and the target 2D view
 
-- Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A)
+- Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A); amended 2026-12-14 (the 2D map rebuild, see the amendment at the end)
 - Date: 2026-12-13
 - Supersedes: ADR-0070 decision 2 (area sketch before a build) and ADR-0075 (sketch walls) for the Map screen; ADR-0068 decision 4 (asking the heading); ADR-0069's "row of unlinked cameras" drawing
 - Amends: ADR-0064 (phase order, decision 10 PTZ wording, decision 11 percent rule, story default), ADR-0060 (areas become labels), ADR-0056 and ADR-0046 picture-source rules (owner decision 2 is yes)
@@ -328,7 +328,7 @@ Each claim below is limited to what the slice's prerequisites support.
 | Slice | Ships (visible) | Depends on | Visible claim, limited to | Mockup frames |
 |---|---|---|---|---|
 | S0 | Design approval (the 13-frame mockup, kept outside the repo, this ADR and the feature list). Tool-only work that delivers the executable harness (section 5d): `map_eval --gates` (G thresholds, exit code), the image-fixture runner (I), the seed list and bootstrap, and the CI job. No product UI change | none | Nothing in the app changes. Before S0's harness runs in CI, no later slice may cite an accuracy gate | all 13 |
-| S1 | One canvas, scale bar, zoom/pan/fit, label halos, badges, tray, no calibration prompts, inside/outside label from the existing guess | S0 | Positions are drawn as the current build gives them, with badges. No claim of metre accuracy. Inside/outside is "Unsure" unless the existing guess has data | index, empty, placed, low confidence, correct, corrected |
+| S1 | One canvas, scale bar, zoom/pan/fit, label halos, badges, tray, no calibration prompts, inside/outside label from the existing guess, the anchored popover and the Undo toast. The Map screen has no Flat/3D toggle and no Build again button | S0 | Positions are drawn as the current build gives them, with badges. No claim of metre accuracy. Inside/outside is "Unsure" unless the existing guess has data. S1 is done only when its frames (index, empty, placed, e-low, correct, correct-done) pass the output check against the mockup | index, empty, placed, low confidence, correct, corrected |
 | S1b | Transit persistence and learning (section 6a). No visible change except a "Forget learned paths" action | S0 | Learned paths survive a restart; nothing identifying is stored | none |
 | S2 | Predicted path on the map, sinks, within-view ground prediction. On by default, both story switches on (owner decision 3); one toolbar switch turns it off | S1, S1b | Corridors only between placed cameras; chips elsewhere. Within-view metres only when the pose is Fair or better (few cameras before S7) | prediction, prediction off |
 | S3 | Lens FOV, live facing for fixed and ONVIF cameras, "moved" state | S1 | FOV from the lens or panorama; open-loop facing waits for S4 | placed, offline, stale |
@@ -345,9 +345,9 @@ S0 delivers the executable harness (section 5d) before any later slice relies on
 - **S0 is design approval only.** The mockup has 13 frames: 7 main states (empty, scanning, placed with badges, blind spots, prediction, correct, corrected), 5 edge states (prediction off, scan failed, low confidence, offline, stale) and an index page. It is the approval artifact and is kept outside the repo. No implementation slice starts before the S0 harness exists.
 - The mockup uses a seeded, messy demo site, not three tidy cameras. A frame title says "(proposed: ...)" for anything the code does not have yet.
 - A slice is done only when QC has compared build screenshots with the mockup frames, using the same demo site, sizes, theme and language. Required elements, positions, legend and badge states must match, and the slice's gates must pass.
-- The screenshot harness lives outside the repo (public-repo rule). The demo site is a test fixture.
+- The screenshot harness lives in the repo as test-only code behind the `map-shots` feature (`ui/sitemap_view/shots/`). It ships in no build. The demo site is a test fixture. The steps are in `docs/design/map2d-output-check.md`.
 - **New toast actions.** The mockup adds three `ToastAction` variants to the existing set in `src/camdeck-app/src/ui/toast_action.rs`: "Retry from here", "Reconnect" and "Re-scan Gate cam".
-- **Frame to slice.** index S1; empty S1 (consent card S4); scanning S4; placed S1 and S3; blind spots S6; prediction S2 (after S1b); prediction off S2; scan failed S4; low confidence S1; offline S1 and S3; stale S3; correct S1; corrected S1.
+- **Frame to slice.** index S1; empty = S1 layout; its consent card is S4 and is not drawn before S4; scanning S4; placed S1 and S3; blind spots S6; prediction S2 (after S1b); prediction off S2; scan failed S4; low confidence S1; offline S1 and S3; stale S3; correct S1; corrected S1.
 - Reports to the owner go through the story items one by one: position, FOV, facing, blind spots, path, automatic inside/outside, automatic PTZ, no calibration prompts. Never a component list.
 
 ### 9. Notification pictures
@@ -459,3 +459,11 @@ This ADR does not edit other documents. These amendments are still to be made, e
 - ADR-0056 and ADR-0046: picture-source rules (S5).
 - ADR-0064: phase order, decision 10 (PTZ wording), decision 11 (percent rule) and the story default. ADR-0060: areas become labels.
 - ADR-0070 decision 2, ADR-0075, ADR-0068 decision 4 and ADR-0069's row of unlinked cameras: add a "Superseded by ADR-0078" note.
+
+## Amendment 2026-12-14: the 2D map rebuild
+
+The owner allowed a rebuild of the 2D Map screen on 2026-12-14. This amendment changes three parts of the decision above:
+
+- **S1 scope and done.** S1 includes the anchored popover and the Undo toast. The Map screen has no Flat/3D toggle and no Build again button. S1 is done only when its frames (index, empty, placed, e-low, correct, correct-done) pass the output check against the mockup.
+- **Harness.** The screenshot harness lives in the repo as test-only code behind the `map-shots` feature (`ui/sitemap_view/shots/`). It ships in no build. The mockup itself stays outside the repo.
+- **Empty frame.** The empty frame is the S1 layout. Its consent card is S4 and is not drawn before S4.

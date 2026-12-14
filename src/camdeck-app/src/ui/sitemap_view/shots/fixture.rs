@@ -1,6 +1,7 @@
-//! The demo site the shots draw: five invented cameras on documentation addresses, never a real
-//! camera, a real config or the owner's data. Every state goes through the app's own messages,
-//! as in the view tests, and only the solved poses are then set by hand.
+//! The states the shots draw, built on the demo site (`demo.rs`): invented cameras on
+//! documentation addresses, never a real camera, a real config or the owner's data. Every state
+//! goes through the app's own messages, as in the view tests; only the solved poses and the
+//! build's inside-or-outside guesses are set by hand.
 
 use std::path::Path;
 
@@ -8,73 +9,18 @@ use camdeck_config::model::{CameraConfig, Config, Layout};
 use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::{BlindSpot, CELL_M};
-use camdeck_geo::{Method, Source};
+use camdeck_geo::{Estimate, Method, Source};
 use camdeck_sitemap::build::Frames;
-use camdeck_sitemap::model::{BlindSpotEntry, SiteFile};
+use camdeck_sitemap::model::{BlindSpotEntry, Mount, MountEstimate, PoseBasis, SiteFile, Spatial};
 use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
+use super::demo::{AREAS, CAMS, GARDEN, GATE, KITCHEN, SIDE, SPOTS};
 use super::frames::Scene;
 use crate::i18n::{self, Lang};
 use crate::sitemap::{CameraAnalysis, SitemapEffect, SitemapMsg, build_site, update};
 use crate::state::{AppState, Effect, Msg};
 use crate::ui::sitemap_view::ViewState;
-
-/// One demo camera: its names and where it stands, metres from the Gate camera.
-struct Cam {
-    vi: &'static str,
-    en: &'static str,
-    at: [f32; 2],
-    yaw: f32,
-}
-
-const GATE: usize = 0;
-
-const CAMS: [Cam; 5] = [
-    Cam {
-        vi: "Cam Cổng",
-        en: "Gate cam",
-        at: [0.0, 0.0],
-        yaw: 0.0,
-    },
-    Cam {
-        vi: "Cam Sân",
-        en: "Yard cam",
-        at: [10.0, 8.0],
-        yaw: 300.0,
-    },
-    Cam {
-        vi: "Cam Vườn",
-        en: "Garden cam",
-        at: [-8.0, 14.0],
-        yaw: 120.0,
-    },
-    Cam {
-        vi: "Cam Hông",
-        en: "Side cam",
-        at: [12.0, -4.0],
-        yaw: 270.0,
-    },
-    Cam {
-        vi: "Cam Hiên",
-        en: "Porch",
-        at: [2.0, 18.0],
-        yaw: 180.0,
-    },
-];
-
-/// The areas: Vietnamese name, English name, cameras.
-const AREAS: [(&str, &str, &[usize]); 4] = [
-    ("Lối vào", "Entrance", &[0]),
-    ("Sân trước", "Front yard", &[1, 3]),
-    ("Hiên", "Porch", &[4]),
-    ("Vườn", "Garden", &[2]),
-];
-
-/// The blind spots, unnamed so the app names them: first cell, width and depth in cells.
-/// 224 m², 19 m² and 4 m².
-const SPOTS: [((i32, i32), i32, i32); 3] =
-    [((52, 40), 64, 56), ((-60, 72), 16, 19), ((20, 84), 8, 8)];
 
 /// What the harness hands to the Map screen for one frame.
 pub(super) struct Shot {
@@ -103,35 +49,42 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
                 analysed(&mut state, n);
             }
         }
-        Scene::Placed => built(&mut state, lang, |_| {}),
+        Scene::Placed => {
+            built(&mut state, lang, |_| {});
+            view.selected = Some(view_of(&state, GATE));
+        }
         Scene::Blind => built(&mut state, lang, add_blind_spots),
         Scene::Correct => {
-            built(&mut state, lang, |_| {});
-            view.selected = Some(gate_view(&state));
+            built(&mut state, lang, kitchen_guessed_outside);
+            view.selected = Some(view_of(&state, KITCHEN));
         }
-        Scene::CorrectDone => built(&mut state, lang, |site| {
-            for (_, pose) in views_of(site, GATE) {
-                pose.xy.source = Source::OwnerSet;
-            }
-        }),
+        Scene::CorrectDone => {
+            built(&mut state, lang, kitchen_guessed_outside);
+            let (camera, mount) = (key(KITCHEN), Mount::Indoor);
+            sitemap(&mut state, SitemapMsg::SetMountFact { camera, mount });
+            view.selected = Some(view_of(&state, KITCHEN));
+        }
         Scene::ScanFailed => {
             built(&mut state, lang, |_| {});
             sitemap(&mut state, SitemapMsg::StartBuild);
             sitemap(&mut state, SitemapMsg::Failed("demo".into()));
         }
-        Scene::LowConfidence => built(&mut state, lang, |site| {
-            site.scale.cov = 0.25;
-            for n in [2, 4] {
-                for (_, pose) in views_of(site, n) {
-                    pose.xy.source = Source::Default;
+        Scene::LowConfidence => {
+            built(&mut state, lang, |site| {
+                site.scale.cov = 0.25;
+                for n in [SIDE, GARDEN] {
+                    for (_, pose) in views_of(site, n) {
+                        pose.xy.source = Source::Default;
+                    }
                 }
-            }
-        }),
+            });
+            view.selected = Some(view_of(&state, GARDEN));
+        }
     }
     Shot { state, view }
 }
 
-/// A state with the five demo cameras and no map.
+/// A state with the demo cameras and no map.
 fn cameras(lang: Lang) -> AppState {
     let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
     let mut cfg = Config::default();
@@ -168,30 +121,19 @@ fn sitemap(state: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
 fn start_build(state: &mut AppState) {
     sitemap(state, SitemapMsg::StartBuild);
     for n in 0..CAMS.len() {
-        let frames = Frames::Day;
-        sitemap(
-            state,
-            SitemapMsg::Grabbed {
-                cam: key(n),
-                frames,
-            },
-        );
+        let (cam, frames) = (key(n), Frames::Day);
+        sitemap(state, SitemapMsg::Grabbed { cam, frames });
     }
 }
 
 fn analysed(state: &mut AppState, n: usize) -> Vec<SitemapEffect> {
-    let analysis = Some(Box::new(CameraAnalysis::unmeasured(key(n))));
-    sitemap(
-        state,
-        SitemapMsg::Analysed {
-            cam: key(n),
-            analysis,
-        },
-    )
+    let (cam, analysis) = (key(n), Some(Box::new(CameraAnalysis::unmeasured(key(n)))));
+    sitemap(state, SitemapMsg::Analysed { cam, analysis })
 }
 
-/// Runs a whole build, places the cameras as the demo site has them, lets `adjust` change the
-/// site, hands it to the app as the solver would, and adds the areas.
+/// Runs a whole build, places the cameras as the demo site has them with the build sure of
+/// which side of the house each is on, lets `adjust` change the site, hands it to the app as the
+/// solver would, and adds the areas.
 fn built(state: &mut AppState, lang: Lang, adjust: impl FnOnce(&mut SiteFile)) {
     start_build(state);
     let mut last = Vec::new();
@@ -217,6 +159,15 @@ fn built(state: &mut AppState, lang: Lang, adjust: impl FnOnce(&mut SiteFile)) {
             }
         }
     }
+    let spatial = site.spatial.get_or_insert_with(Spatial::default);
+    for (n, cam) in CAMS.iter().enumerate() {
+        let mount = if cam.indoor {
+            Mount::Indoor
+        } else {
+            Mount::Outdoor
+        };
+        spatial.mounts.insert(key(n), guess(cam.at, cam.yaw, mount));
+    }
     adjust(&mut site);
     sitemap(state, SitemapMsg::Solved(Box::new(site)));
     for (vi, en, cams) in AREAS {
@@ -233,13 +184,40 @@ fn views_of(site: &mut SiteFile, n: usize) -> impl Iterator<Item = (&ViewKey, &m
         .filter(move |(v, _)| v.camera == cam)
 }
 
-fn gate_view(state: &AppState) -> ViewKey {
+fn view_of(state: &AppState, n: usize) -> ViewKey {
     let site = state.sitemap.site.as_ref().expect("a built map");
     site.cameras
         .keys()
-        .find(|v| v.camera == key(GATE))
+        .find(|v| v.camera == key(n))
         .cloned()
-        .expect("the Gate camera on the map")
+        .expect("the camera on the map")
+}
+
+/// The build's guess that a camera at `at` facing `yaw_deg` is mounted `mount`, sure enough for a
+/// Fair label.
+fn guess(at: [f32; 2], yaw_deg: f32, mount: Mount) -> MountEstimate {
+    let est = |value| Estimate {
+        value,
+        cov: 0.04,
+        source: Source::Default,
+    };
+    MountEstimate {
+        height_m: est(2.6),
+        tilt_deg: est(30.0),
+        mount,
+        confidence: 0.8,
+        basis: PoseBasis { xy: at, yaw_deg },
+        extra: serde_json::Map::new(),
+    }
+}
+
+/// The build got the Kitchen camera wrong: it guesses outside, for the owner to correct.
+fn kitchen_guessed_outside(site: &mut SiteFile) {
+    let spatial = site.spatial.as_mut().expect("the guesses set");
+    let cam = &CAMS[KITCHEN];
+    spatial
+        .mounts
+        .insert(key(KITCHEN), guess(cam.at, cam.yaw, Mount::Outdoor));
 }
 
 fn add_blind_spots(site: &mut SiteFile) {

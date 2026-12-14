@@ -1280,9 +1280,6 @@ define_keys! {
     AreasOpenMap,
     AreasOpenMapHint,
     MapTitle,
-    MapSummary,
-    MapAreaCountOne,
-    MapAreaCountMany,
     MapBackToGrid,
     MapManageAreas,
     MapNewArea,
@@ -1724,25 +1721,6 @@ pub fn areas_suggestion_reason(reason: camdeck_config::areas::SuggestionReason) 
         SuggestionReason::SharedAccount => Key::AreasSuggestReasonAccount,
         SuggestionReason::NearOnMap => return map::nearby_reason(),
     })
-}
-
-pub fn map_area_count(n: usize) -> String {
-    if n == 1 {
-        t(Key::MapAreaCountOne).to_owned()
-    } else {
-        fmt1(current(), Key::MapAreaCountMany, "{n}", &n.to_string())
-    }
-}
-
-pub fn map_summary(areas: usize, cameras: usize) -> String {
-    fmt2(
-        current(),
-        Key::MapSummary,
-        "{areas}",
-        &map_area_count(areas),
-        "{cameras}",
-        &areas_camera_count(cameras),
-    )
 }
 
 pub fn map_area_a11y(name: &str, count: usize) -> String {

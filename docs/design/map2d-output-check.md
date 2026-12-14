@@ -8,12 +8,18 @@ repo. The mockup's own index page maps each frame to a slice; this table follows
 
 ## Render the frames
 
-Run it in a shell that has the repo's build environment (`. .\scripts\env.ps1` in PowerShell),
-as every other Cargo command here:
+Run it in PowerShell with the repo's build environment, as every other Cargo command here. Once
+in Vietnamese (the language of the mockup) and once in English, each into its own folder:
 
-```sh
-CARGO_BUILD_JOBS=4 MAP_SHOTS_DIR=<folder> \
-  cargo test -p camdeck-app --features map-shots --lib render_map_shots -- --ignored --nocapture
+```powershell
+. .\scripts\env.ps1
+$env:CARGO_BUILD_JOBS = 4
+$env:MAP_SHOTS_MOCKUPS = '<the approved mockup folder>'
+$env:MAP_SHOTS_DIR = '<folder>/vi'
+cargo test -p camdeck-app --features map-shots --lib render_map_shots -- --ignored --nocapture
+$env:MAP_SHOTS_LANG = 'en'
+$env:MAP_SHOTS_DIR = '<folder>/en'
+cargo test -p camdeck-app --features map-shots --lib render_map_shots -- --ignored --nocapture
 ```
 
 - The ignored test `render_map_shots` (`src/camdeck-app/src/ui/sitemap_view/shots/`) draws each
@@ -22,68 +28,94 @@ CARGO_BUILD_JOBS=4 MAP_SHOTS_DIR=<folder> \
   state, status and size of every frame, and the evidence of each `not-built` frame.
 - `MAP_SHOTS_DIR` defaults to `<target dir>/map-shots`. Keep the PNGs out of the repo.
 - `MAP_SHOTS_LANG=en` draws the English copy; the default is Vietnamese, as the mockup.
-- `MAP_SHOTS_MOCKUPS=<mockup shots folder>` also writes `<id>-pair.png`: the mockup on the left,
-  the build on the right.
+- `MAP_SHOTS_MOCKUPS=<the approved mockup folder>` also writes `<id>-pair.png`: the mockup on the
+  left, the build on the right. Without it the harness writes the build shots only.
 - The `map-shots` feature is off by default. It adds a CPU renderer for egui
   (`dream-soft-render`) to the test build only; the app and its installer never include it.
   The renderer holds at most 1280 x 720 pixels, so egui lays the screen out once at 1440 x 900
   and the harness draws it in two strips. A line at y = 450 is a harness bug, not a deviation.
   The shots hide egui's debug marks for widget id clashes, so a shot does not show whether the
-  screen has one.
+  screen has one. The id-clash test below does.
 
-The harness never starts the app, opens a camera or reads the owner's config. The demo site is
-five invented cameras on documentation addresses (Gate cam, Yard cam, Garden cam, Side cam,
-Porch), four areas and three blind spots, all built through the app's own messages. Egui's clock
+The harness never starts the app, opens a camera or reads the owner's config. The demo site
+(`shots/demo.rs`) is seven invented cameras on documentation addresses: Gate, Yard, Porch, Side
+and Garden outside, Living room and Kitchen inside. It has four areas and three blind spots, all
+built through the app's own messages. The build's poses and its inside or outside guesses are set
+by hand, so the demo map has no walls and no counts of a scan the code does not run. Egui's clock
 moves one frame per pass, never the wall clock, and each frame is drawn until it stops
 changing, so two runs give the same bytes.
+
+## Id clashes
+
+`shots/id_clash.rs` draws every state the fixture can build (empty, scanning, failed scan,
+placed, low confidence, correcting, corrected, blind spots) with egui's `warn_on_id_clash` on and
+fails when egui reports a widget id used twice. It runs in the default test build, without the
+`map-shots` feature. Salt every widget id of the Map screen with `("map2d", kind, key)`.
 
 ## Frames
 
 A `not-built` frame is a state the code does not have yet. The harness does not fake it; the
 manifest gives where to look. The numbers in the mockup that belong to a state that is not built
-(the coverage split of fixed cameras, PTZ and never seen; the prediction counts) are not drawn.
+(the coverage split of fixed cameras, PTZ and never seen; the prediction counts; the walls and
+the scan counts of S2 and S6) are not drawn.
 
 | Frame | Mockup | Slice | Harness state | Status |
 | --- | --- | --- | --- | --- |
 | `index` | `map2d-index.png` | `S1` | `contents and legend of the mockup` | `not-built` |
-| `empty` | `map2d-empty.png` | `S1, S4` | `five cameras, no map, none live` | `rendered` |
-| `scanning` | `map2d-scanning.png` | `S4` | `build running, 3 of 5 analysed` | `rendered` |
-| `placed` | `map2d-placed.png` | `S1, S3` | `five cameras placed, four areas` | `rendered` |
-| `blind` | `map2d-blind.png` | `S6` | `placed, three blind spots` | `rendered` |
+| `empty` | `map2d-empty.png` | `S1, S4` | `seven cameras, no map, none live` | `rendered` |
+| `scanning` | `map2d-scanning.png` | `S4` | `build running, 3 of 7 analysed` | `rendered` |
+| `placed` | `map2d-placed.png` | `S1, S3` | `seven cameras placed, two indoors, Gate camera selected` | `rendered` |
+| `blind` | `map2d-blind.png` | `S6` | `placed, three owner-drawn blind spots` | `rendered` |
 | `predict` | `map2d-predict.png` | `S2` | `prediction for the Gate camera` | `not-built` |
 | `predict-en` | `map2d-predict-en.png` | `S2` | `prediction, English` | `not-built` |
-| `correct` | `map2d-correct.png` | `S1` | `placed, Gate camera selected` | `rendered` |
-| `correct-done` | `map2d-correct-done.png` | `S1` | `placed, Gate camera set by the owner` | `rendered` |
+| `correct` | `map2d-correct.png` | `S1` | `Kitchen camera selected, guessed outside` | `rendered` |
+| `correct-done` | `map2d-correct-done.png` | `S1` | `Kitchen camera set inside by the owner` | `rendered` |
 | `p-off` | `map2d-p-off.png` | `S2` | `prediction off` | `not-built` |
 | `e-scan` | `map2d-e-scan.png` | `S4` | `placed, last rebuild failed` | `rendered` |
-| `e-low` | `map2d-e-low.png` | `S1` | `rough scale, two cameras in the tray` | `rendered` |
+| `e-low` | `map2d-e-low.png` | `S1` | `rough scale, Side and Garden cameras in the tray` | `rendered` |
 | `e-off` | `map2d-e-off.png` | `S1, S3` | `cameras offline` | `not-built` |
 | `e-stale` | `map2d-e-stale.png` | `S3` | `map out of date` | `not-built` |
 
 A test (`the_doc_table_lists_the_same_frames`) fails when this table and the harness's frame list
-differ, so change both together.
+differ, so change both together. The other tables here write the frame id without backticks: the
+test reads every line that starts with "| `".
 
-## What a rendered frame shows today
+## Where each frame is drawn
 
-Parts of a rendered frame's mockup are not built yet. Mark them `not-built` in the check table,
-not as deviations:
+`ui/map/view/` draws the header and the area chips of every frame and picks the state
+(`router.rs`). A state with no map gets its own canvas and cards (`ui/map/view/cards/`). A built
+map is drawn by the site map view: the canvas by `sitemap_view/pane_canvas.rs`, the side column
+by `sitemap_view/pane_side.rs`. The camera, summary, low-confidence and tray cards, the anchored
+popover and the Undo toast have their seams in `ui/map/view/` and replace parts of the site map
+view as they land.
 
-- `empty`: the consent card, "Start scan" and "Place by hand" (S4).
-- `scanning`: the per-camera counts, the time left and the PTZ consent (S4). The harness draws
-  the build progress the code has and Stop.
-- `blind`: the coverage bar with its three figures, the area tabs and "maybe hidden" (S6).
-- `correct`: the popover anchored to the camera with the indoor or outdoor choice. The harness
-  draws the camera editor in the side panel.
-- `correct-done`: the toast with Undo.
-- `e-scan`: Retry and the frame count of the failed scan (S4). The harness draws the failure
-  banner above the kept map.
+| Frame | Drawn by | Not built, and why |
+| --- | --- | --- |
+| index | none | A page of the mockup itself, not a screen of the app |
+| empty | `ui/map/view/cards/empty.rs` | Consent card, "Before you scan", "Start scan", "Place by hand" (S4) |
+| scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts, time left, PTZ consent (S4); the predicted map (S2) |
+| placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs` | Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
+| blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the owner-drawn spots show |
+| predict, predict-en, p-off | none | No prediction view (S2) |
+| correct | `sitemap_view/pane_side.rs` today; `ui/map/view/popover.rs` | The popover anchored to the camera, until it lands |
+| correct-done | `sitemap_view/pane_side.rs` today; `ui/map/view/toast.rs` | The toast with Undo, until it lands |
+| e-scan | `ui/map/view/cards/failed.rs` with no map; the site map view over a kept map | Frame count and cause of the failure, PTZ consent card (S4) |
+| e-low | `sitemap_view/pane_canvas.rs`, `pane_side.rs` today; `ui/map/view/cards/low.rs` | The low-confidence card, until it lands |
+| e-off | none | No offline state; the result only counts cameras skipped offline (S1, S3) |
+| e-stale | none | No stale-map state: the Map screen never reads the age of the map (S3) |
 
-## Rebuild check
+## Quality check
 
-One row per frame a rebuild lane owns: what its pair shows next to the mockup. Write the frame id without backticks here: the frames test reads every row that starts with "| `".
+A different agent from the one that wrote the code runs the check, as the
+[UI output check](ui-output-check.md) says. It renders both languages, opens each `<id>-pair.png`
+and fills one row per frame:
 
-| Frame | Lane | Matches the mockup | Left out by design |
+| Frame | Pass or deviation | What differs from the mockup | Slice that fixes it |
 | --- | --- | --- | --- |
-| empty | A | Header (title, "Relative coordinates", the area actions), framed canvas with the empty title, 320 px "How the map is built" card | Consent card, "Before you scan", "Start scan", "Place by hand" (S4); legend and scale (lane B) |
-| scanning | A | Framed canvas with a note, 320 px "Scanning" card with the count, the bar and "Stop scan" | Per-camera counts, time left, PTZ consent (S4); the predicted map (S2) |
-| e-scan | A | With a kept map the old failure banner still shows (seam to lanes B and C). With no map: the red banner with Retry over the canvas, "Scan interrupted" and "What happened" cards | Frame count and cause of the failure, the PTZ consent card (S4) |
+| placed | deviation | Example: the camera labels sit below the icons, the mockup puts them to the right | S1 |
+
+- Pass: the build matches the mockup, apart from parts listed as not built above.
+- Deviation: a part that is built but looks or reads different. Name it, the slice that owns it,
+  and whether it blocks the slice.
+- A `not-built` frame or part is never a deviation and never a pass. List it as not built.
+- A slice is done only when every frame it owns passes in Vietnamese and in English.

@@ -3,23 +3,24 @@
 
 /// A Map screen state the fixture can build from the code as it is today.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "map-shots"), allow(dead_code))]
 pub(super) enum Scene {
     /// Cameras added, no map built, no camera live.
     Empty,
-    /// A build running, three of five cameras analysed.
+    /// A build running, three of seven cameras analysed.
     Scanning,
-    /// A built map: five cameras placed, four areas.
+    /// A built map: seven cameras placed, two of them indoors, four areas, the Gate camera
+    /// selected.
     Placed,
-    /// The built map with three blind spots.
+    /// The built map with three blind spots the owner drew.
     Blind,
-    /// The built map with the Gate camera selected, its editor open.
+    /// The built map with the Kitchen camera selected, the build guessing it is outside.
     Correct,
-    /// The built map after the owner set where the Gate camera stands.
+    /// The built map after the owner said the Kitchen camera is inside.
     CorrectDone,
     /// The built map with the last rebuild failed.
     ScanFailed,
-    /// A built map the build is unsure of: a rough scale, two cameras still in the tray.
+    /// A built map the build is unsure of: a rough scale, the Side and Garden cameras still in
+    /// the tray, the Garden camera selected.
     LowConfidence,
 }
 
@@ -74,28 +75,28 @@ pub(super) const FRAMES: &[Frame] = &[
         id: "empty",
         mockup: "map2d-empty.png",
         slice: "S1, S4",
-        state: "five cameras, no map, none live",
+        state: "seven cameras, no map, none live",
         status: Status::Rendered(Scene::Empty),
     },
     Frame {
         id: "scanning",
         mockup: "map2d-scanning.png",
         slice: "S4",
-        state: "build running, 3 of 5 analysed",
+        state: "build running, 3 of 7 analysed",
         status: Status::Rendered(Scene::Scanning),
     },
     Frame {
         id: "placed",
         mockup: "map2d-placed.png",
         slice: "S1, S3",
-        state: "five cameras placed, four areas",
+        state: "seven cameras placed, two indoors, Gate camera selected",
         status: Status::Rendered(Scene::Placed),
     },
     Frame {
         id: "blind",
         mockup: "map2d-blind.png",
         slice: "S6",
-        state: "placed, three blind spots",
+        state: "placed, three owner-drawn blind spots",
         status: Status::Rendered(Scene::Blind),
     },
     Frame {
@@ -120,14 +121,14 @@ pub(super) const FRAMES: &[Frame] = &[
         id: "correct",
         mockup: "map2d-correct.png",
         slice: "S1",
-        state: "placed, Gate camera selected",
+        state: "Kitchen camera selected, guessed outside",
         status: Status::Rendered(Scene::Correct),
     },
     Frame {
         id: "correct-done",
         mockup: "map2d-correct-done.png",
         slice: "S1",
-        state: "placed, Gate camera set by the owner",
+        state: "Kitchen camera set inside by the owner",
         status: Status::Rendered(Scene::CorrectDone),
     },
     Frame {
@@ -150,7 +151,7 @@ pub(super) const FRAMES: &[Frame] = &[
         id: "e-low",
         mockup: "map2d-e-low.png",
         slice: "S1",
-        state: "rough scale, two cameras in the tray",
+        state: "rough scale, Side and Garden cameras in the tray",
         status: Status::Rendered(Scene::LowConfidence),
     },
     Frame {
@@ -168,7 +169,7 @@ pub(super) const FRAMES: &[Frame] = &[
         slice: "S3",
         state: "map out of date",
         status: Status::NotBuilt {
-            evidence: "no stale-map state: no `stale` in `ui/sitemap_view*` outside the 3D cache",
+            evidence: "no stale-map state: the Map screen never reads the age of the map; no `stale` in `ui/sitemap_view*` or `ui/map*` outside the 3D cache",
         },
     },
 ];

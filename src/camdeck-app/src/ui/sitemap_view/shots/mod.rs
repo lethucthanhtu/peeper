@@ -4,18 +4,18 @@
 //! 2D map mockup that the code can show, from the real Map screen code and a fixed demo site,
 //! into PNG files of 1440 x 900 at one pixel per point in the dark theme, and writes
 //! `manifest.json` next to them. A frame the code cannot show yet is listed as `not-built` with
-//! where to look; it is never faked. Without the feature only the frame table and its doc check
-//! are built.
+//! where to look; it is never faked. Without the feature the frame table and its doc check, the
+//! demo site and the id-clash test of every state are still built and run.
 //!
 //! - `MAP_SHOTS_DIR`: the output folder (default `<target dir>/map-shots`);
 //! - `MAP_SHOTS_LANG`: `vi` (default) or `en`;
 //! - `MAP_SHOTS_MOCKUPS`: a folder with the mockup PNGs; when set, a `<id>-pair.png` puts the
 //!   mockup left of each shot.
 
-mod frames;
-
-#[cfg(feature = "map-shots")]
+mod demo;
 mod fixture;
+mod frames;
+mod id_clash;
 #[cfg(feature = "map-shots")]
 mod pair;
 #[cfg(feature = "map-shots")]
