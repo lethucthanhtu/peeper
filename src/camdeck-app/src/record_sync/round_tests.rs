@@ -474,3 +474,6 @@ fn after_a_crash_only_the_item_edited_since_is_a_local_edit() {
     assert_eq!(c.camera("lan:aa").map(|c| c.name.as_str()), Some("Mine"));
     assert_eq!(c.camera("lan:bb").map(|c| c.name.as_str()), Some("Gate"));
 }
+
+#[path = "round_multi_tests.rs"]
+mod multi;

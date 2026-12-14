@@ -347,3 +347,6 @@ fn cancel_drops_the_round_but_keeps_the_state_file() {
             .exists()
     );
 }
+
+#[path = "runner_signin_tests.rs"]
+mod signin;
