@@ -132,6 +132,34 @@ already open (a session in `wsb list` or an open Sandbox window), the script sto
 code 3 and leaves it alone. It only ever closes the Sandbox it started. An idle
 `WindowsSandboxServer` process without a session does not count as a running Sandbox.
 
+#### Install matrix in Windows Sandbox
+
+Run this too before you tag. It checks the install rules a clean install cannot show:
+
+```powershell
+scripts\sandbox-matrix.ps1 -Msi <CARGO_TARGET_DIR>\dist\Peeper-<version>-x64.msi
+scripts\sandbox-matrix.ps1 -Msi <path> -PreviousVersion 0.5.50 -OutDir <folder> -TimeoutMin 40
+```
+
+The host downloads the previous release (default: the latest published one) with its `.sha256`
+and `.minisig` and checks it as the updater does: the SHA-256, a prehashed signature whose
+trusted comment contains `file:<the file name>`, and `minisign -Vm` with the key in
+`release_key.rs`. `minisign` must be on `PATH` (or pass `-Minisign`), and the host needs network
+access; the Sandbox has none. Inside, `scripts\sandbox\matrix-guest.ps1` runs four cases:
+
+| Case | PASS means |
+| --- | --- |
+| upgrade | The previous release installs and starts; the candidate installs over it; there is one Peeper entry with the candidate's version in the same folder, and `data\` keeps every file. |
+| downgrade refused | The previous release over the candidate exits with 1603, the log has "A newer version of Peeper is already installed." and the candidate stays installed. |
+| other drive | With a VHD attached as a second drive, the candidate installs with `INSTALLFOLDER` on it, starts from there and uninstalls, leaving only `data\`. |
+| standard user | A new non-admin user installs and uninstalls the candidate with `/qn` (a package that needs elevation fails there instead of prompting), per-user; the msiexec log shows no HKLM registry op from the package, and no key is added under `HKLM\SOFTWARE`, its uninstall list, `Classes\Installer\Products` or the `Run` keys, except the `Uninstall\<ProductCode>` entry that Windows Installer writes for every product. Uninstall leaves only `data\`. |
+
+`result.md` and `result.json` in the output folder (default
+`<CARGO_TARGET_DIR>\dist\release-check\sandbox-matrix`) hold the case table, next to the msiexec
+logs. Only exit code 0 passes: a FAIL or a SKIP (for example when the Sandbox cannot attach a
+VHD) is exit code 1, unless the owner accepts the skip. Exit codes 2 and 3 mean the same as for
+the clean-install check, and the script never closes a Sandbox it did not start.
+
 ## Preview features (developer builds)
 
 Some features are still in testing and ship only in developer builds. The `camdeck-app` cargo
