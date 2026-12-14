@@ -27,7 +27,7 @@ pub trait Codec {
 }
 
 /// One local item of a synced kind, as the app sees it now.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LocalItem {
     /// Record kind.
     pub kind: RecordKind,
@@ -38,7 +38,7 @@ pub struct LocalItem {
 }
 
 /// A change the app applies to its local config.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Change {
     /// Create or replace the item `local_id` with `payload`.
     Upsert {

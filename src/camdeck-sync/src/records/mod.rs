@@ -20,6 +20,7 @@ pub mod hlc;
 pub mod merge;
 pub mod open;
 pub mod pace;
+mod redact;
 pub mod state;
 
 #[cfg(test)]

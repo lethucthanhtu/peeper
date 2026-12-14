@@ -56,8 +56,8 @@ pub use recovery::{KdfParams, RecoveryCode, RecoveryRecipient, recovery_secret, 
 
 /// What kind of item a synced record holds.
 ///
-/// There is deliberately no secret kind: camera passwords, verification codes and vendor tokens
-/// are never synced and are re-entered on each device (ADR-0051, owner decision Q-11).
+/// [`RecordKind::Secret`] carries only a LAN camera's password, and only while the user lets it
+/// (ADR-0081). Verification codes and vendor tokens are never synced (ADR-0051).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -75,6 +75,9 @@ pub enum RecordKind {
     Layout,
     /// Recording or alarm schedules.
     Schedule,
+    /// A LAN camera's password, tied to the login it was typed for (ADR-0081). A build that
+    /// does not know this kind skips its rows.
+    Secret,
 }
 
 impl RecordKind {
@@ -87,6 +90,7 @@ impl RecordKind {
             RecordKind::Prefs => "prefs",
             RecordKind::Layout => "layout",
             RecordKind::Schedule => "schedule",
+            RecordKind::Secret => "secret",
         }
     }
 
@@ -96,13 +100,14 @@ impl RecordKind {
     }
 
     /// Every kind.
-    pub const ALL: [RecordKind; 6] = [
+    pub const ALL: [RecordKind; 7] = [
         RecordKind::Camera,
         RecordKind::CameraPrefs,
         RecordKind::BridgeAccount,
         RecordKind::Prefs,
         RecordKind::Layout,
         RecordKind::Schedule,
+        RecordKind::Secret,
     ];
 }
 
@@ -167,7 +172,7 @@ mod tests {
         for kind in kinds {
             assert_eq!(RecordKind::parse(kind.as_str()), Some(kind));
         }
-        assert_eq!(RecordKind::parse("secret"), None);
+        assert_eq!(RecordKind::parse("bridge_secret"), None);
         let mut names: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
         names.sort_unstable();
         names.dedup();

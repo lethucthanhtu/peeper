@@ -9,7 +9,7 @@ use super::hlc::Hlc;
 use super::state::SyncState;
 
 /// One pulled version that opened.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Pulled {
     /// Record id.
     pub record_id: String,
