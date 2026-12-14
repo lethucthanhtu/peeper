@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.5.50] - 2026-12-13
 
 ### Added
-- Sign-in on a new PC is now one step: sign in with your account and the PC joins your sync. Accounts in **Easy** mode keep an encrypted copy of the recovery code on the sync server, so the new PC does not need a code or an approval from another device.
+- Sign-in on a new PC is now one step: sign in with your account and the PC joins your sync. Accounts in **Easy** mode keep a copy of the recovery code on the sync server, and the server can read it, so the new PC does not need a code or an approval from another device.
 - **Settings > Sync** has an **Easy / Strict** switch. New accounts start in Easy. Existing accounts stay in Strict until you switch. Camera passwords sync only in Strict, where the server never holds a copy of the recovery code.
 - When a new device signs in to your account, Peeper shows it in a row in **Settings > Sync**, including devices added while this PC was off.
 - Map: you can now build the first 3D map from the Map screen. It first checks that this PC is up to it (4 processors, 8 GB memory, 3 GB free disk, not on battery), then builds in the background with progress for each step, a Cancel button and results in plain words. Your 2D map is never overwritten.
