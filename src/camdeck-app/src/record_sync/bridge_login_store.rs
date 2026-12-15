@@ -174,7 +174,7 @@ fn backfill_one(store: &dyn SecretStore, account: &str) -> bool {
         if SecretValue::new(s.expose_secret()).is_none() {
             return false;
         }
-        writes.push((login_ref(IMOU, account, f), s));
+        writes.push((login_ref(IMOU, account, f), Some(s)));
     }
     match write_all(store, &writes) {
         Ok(()) => true,
@@ -199,11 +199,12 @@ pub enum LoginWriteError {
     Rollback,
 }
 
-/// Stores every `(ref, value)` of `writes` or, on a failed write, puts each field written
-/// before it back as it was (its old value, or deleted when it had none).
-fn write_all(
+/// Stores every `(ref, value)` of `writes`, deleting a ref whose value is `None`, or, on a failed
+/// write, puts each field written before it back as it was (its old value, or deleted when it
+/// had none).
+pub(crate) fn write_all(
     store: &dyn SecretStore,
-    writes: &[(CredentialRef, SecretString)],
+    writes: &[(CredentialRef, Option<SecretString>)],
 ) -> Result<(), LoginWriteError> {
     let mut before = Vec::with_capacity(writes.len());
     for (at, _) in writes {
@@ -214,7 +215,11 @@ fn write_all(
         }
     }
     for (i, (at, value)) in writes.iter().enumerate() {
-        if store.set(at, value).is_err() {
+        let done = match value {
+            Some(v) => store.set(at, v),
+            None => delete(store, at),
+        };
+        if done.is_err() {
             return Err(if restore(store, &writes[..i], &before) {
                 LoginWriteError::Write
             } else {
@@ -228,21 +233,26 @@ fn write_all(
 /// Puts each ref of `written` back to its value in `before`; whether all of them were.
 fn restore(
     store: &dyn SecretStore,
-    written: &[(CredentialRef, SecretString)],
+    written: &[(CredentialRef, Option<SecretString>)],
     before: &[Option<SecretString>],
 ) -> bool {
     let mut all = true;
     for ((at, _), old) in written.iter().zip(before).rev() {
         let undone = match old {
             Some(s) => store.set(at, s),
-            None => match store.delete(at) {
-                Err(SecretError::NotFound) => Ok(()),
-                r => r,
-            },
+            None => delete(store, at),
         };
         all &= undone.is_ok();
     }
     all
+}
+
+/// Deletes `at`; one that was never stored is deleted too.
+fn delete(store: &dyn SecretStore, at: &CredentialRef) -> Result<(), SecretError> {
+    match store.delete(at) {
+        Err(SecretError::NotFound) => Ok(()),
+        r => r,
+    }
 }
 
 /// The sign-ins pulled during this app run (memory only; empty again after a restart).
@@ -269,7 +279,7 @@ impl Logins {
         let writes: Vec<_> = (p.fields.iter())
             .map(|(field, value)| {
                 let at = login_ref(&p.bridge, &p.account, field);
-                (at, SecretString::from(value.expose()))
+                (at, Some(SecretString::from(value.expose())))
             })
             .collect();
         if let Err(e) = write_all(store, &writes) {

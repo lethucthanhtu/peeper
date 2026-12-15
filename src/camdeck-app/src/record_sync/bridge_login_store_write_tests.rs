@@ -156,11 +156,11 @@ fn a_failed_put_back_is_reported_without_a_value() {
     let writes = [
         (
             login_ref("ezviz", "acc-1", "account"),
-            SecretString::from("FAKE-USER"),
+            Some(SecretString::from("FAKE-USER")),
         ),
         (
             login_ref("ezviz", "acc-1", "password"),
-            SecretString::from("FAKE-PASS"),
+            Some(SecretString::from("FAKE-PASS")),
         ),
     ];
     let err = write_all(&store, &writes).expect_err("fails");
@@ -217,11 +217,11 @@ fn a_failed_put_back_of_an_old_value_is_a_rollback_error() {
     let writes = [
         (
             login_ref("imou", "acc-1", "appId"),
-            SecretString::from("FAKE-ID"),
+            Some(SecretString::from("FAKE-ID")),
         ),
         (
             login_ref("imou", "acc-1", "appSecret"),
-            SecretString::from("FAKE-SECRET"),
+            Some(SecretString::from("FAKE-SECRET")),
         ),
     ];
     let err = write_all(&store, &writes).expect_err("fails");
@@ -234,7 +234,7 @@ fn an_unreadable_field_stops_the_write_before_it_starts() {
     store.set_unavailable(true);
     let writes = [(
         login_ref("imou", "acc-1", "appId"),
-        SecretString::from("FAKE-ID"),
+        Some(SecretString::from("FAKE-ID")),
     )];
     assert!(matches!(
         write_all(&store, &writes),

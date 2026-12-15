@@ -27,6 +27,7 @@ use super::Runtime;
 use super::runtime::{LoginMaps, Notifier, PendingLogin, on_login_step};
 use crate::i18n;
 use crate::record_sync::bridge_login::{allowed_fields, login_ref};
+use crate::record_sync::bridge_login_store::{LoginWriteError, write_all};
 use crate::state::{AccountOp, AppState, BannerKind, Msg};
 
 /// The allowed fields typed during one sign-in, kept until it completes or ends.
@@ -123,35 +124,36 @@ pub(super) fn finish_submit(
 
 impl Capture {
     /// Stores the kept fields of `account`, and deletes an allowed field this sign-in left
-    /// empty so the stored set matches the last sign-in.
-    /// Tries every field; the error is the first refusal.
-    fn store_for(&self, bridge: &str, account: &str) -> Result<(), SecretError> {
-        let mut out = Ok(());
-        for name in allowed_fields(bridge) {
-            let r = login_ref(bridge, account, name);
-            let done = match self.fields.get(*name) {
-                Some(v) if !v.expose_secret().is_empty() => self.store.set(&r, v),
-                _ => gone(self.store.delete(&r)),
-            };
-            out = out.and(done);
-        }
-        out
+    /// empty so the stored set matches the last sign-in. All of it or, on a refusal, none:
+    /// the fields changed before it are put back.
+    fn store_for(&self, bridge: &str, account: &str) -> Result<(), LoginWriteError> {
+        let writes: Vec<_> = (allowed_fields(bridge).iter())
+            .map(|name| {
+                let value = self.fields.get(*name);
+                let value = value.filter(|v| !v.expose_secret().is_empty()).cloned();
+                (login_ref(bridge, account, name), value)
+            })
+            .collect();
+        write_all(&*self.store, &writes)
     }
 }
 
 /// Stores the kept sign-in of `account`, trying once more when the store refuses, and asks for
-/// a round soon. When it still refuses, the user sees why; signing in again tries anew.
+/// a round soon. When it still refuses, the user sees why; signing in again tries anew. A
+/// sign-in whose old fields could not be put back is forgotten, so a mix never syncs.
 fn keep(c: &Capture, bridge: &str, account: &str, n: &Notifier) {
-    match c
-        .store_for(bridge, account)
-        .or_else(|_| c.store_for(bridge, account))
-    {
+    let first = c.store_for(bridge, account);
+    let torn = matches!(first, Err(LoginWriteError::Rollback));
+    match first.or_else(|_| c.store_for(bridge, account)) {
         Ok(()) => {
             n.send(Msg::BridgeSignInSettled(bridge.into(), account.into()));
             n.send(Msg::SyncSoon);
         }
-        Err(_) => {
-            tracing::warn!("keeping a cloud sign-in for sync failed");
+        Err(e) => {
+            if torn || matches!(e, LoginWriteError::Rollback) {
+                forget(&*c.store, bridge, account);
+            }
+            tracing::warn!("keeping a cloud sign-in for sync failed: {e}");
             n.banner(BannerKind::Warning, i18n::sync_passwords::keep_failed());
         }
     }
