@@ -179,6 +179,7 @@ fn a_store_fault_neither_pushes_nor_lists_a_sign_in() {
 fn a_sign_in_changed_here_during_the_pull_is_kept() {
     let store = Arc::new(InMemorySecretStore::new());
     let secrets = Secrets::new(store.clone());
+    set(&store, "account", USER);
     set(&store, "password", "FAKE-LOCAL");
     let cfg = cfg_with(true, &["acc-1"]);
     let base = Base::of(&secrets.local(&cfg, &[]).items());

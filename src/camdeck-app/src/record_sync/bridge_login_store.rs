@@ -45,15 +45,33 @@ fn stored_fields(
     Some(out)
 }
 
-/// One item per account of `cfg` that has synced sign-in fields stored here, salted with `salt`.
+/// One item per account of `cfg` whose needed sign-in fields are all stored here, salted with
+/// `salt`. An account with only some of them is left out, so a partial sign-in never replaces a
+/// whole one on another device; how many were left out is logged, never which.
 pub fn local_items(store: &dyn SecretStore, cfg: &Config, salt: &str) -> Vec<LocalItem> {
-    let mut items = Vec::new();
+    let (items, partial) = login_items(store, cfg, salt);
+    if partial > 0 {
+        tracing::warn!(
+            partial,
+            "cloud sign-ins missing a needed field were not synced"
+        );
+    }
+    items
+}
+
+/// [`local_items`] and the number of accounts left out because a needed field is missing.
+fn login_items(store: &dyn SecretStore, cfg: &Config, salt: &str) -> (Vec<LocalItem>, usize) {
+    let (mut items, mut partial) = (Vec::new(), 0);
     for (bridge, b) in &cfg.bridges {
         for a in b.accounts.iter().filter(|a| name_ok(&a.account_id)) {
             let Some(fields) = stored_fields(store, bridge, &a.account_id) else {
                 continue;
             };
             if fields.is_empty() {
+                continue;
+            }
+            if !needed_fields(bridge).all(|f| fields.contains_key(f)) {
+                partial += 1;
                 continue;
             }
             let label = a.display_name.as_deref().unwrap_or(&a.account_id);
@@ -65,7 +83,7 @@ pub fn local_items(store: &dyn SecretStore, cfg: &Config, salt: &str) -> Vec<Loc
             });
         }
     }
-    items
+    (items, partial)
 }
 
 /// The fields an account needs synced before another device can sign in to it by itself:
@@ -148,32 +166,83 @@ fn backfill_one(store: &dyn SecretStore, account: &str) -> bool {
     if !untouched {
         return false;
     }
-    let mut values = Vec::new();
+    let mut writes = Vec::new();
     for f in fields {
         let Ok(s) = store.get(&CredentialRef::bridge(IMOU, account, f)) else {
             return false;
         };
-        let Some(v) = SecretValue::new(s.expose_secret()) else {
-            return false;
-        };
-        values.push((*f, v));
-    }
-    for (i, (f, v)) in values.iter().enumerate() {
-        if store
-            .set(
-                &login_ref(IMOU, account, f),
-                &SecretString::from(v.expose()),
-            )
-            .is_err()
-        {
-            tracing::warn!("a cloud sign-in could not be kept for sync");
-            for (done, _) in &values[..i] {
-                let _ = store.delete(&login_ref(IMOU, account, done));
-            }
+        if SecretValue::new(s.expose_secret()).is_none() {
             return false;
         }
+        writes.push((login_ref(IMOU, account, f), s));
     }
-    true
+    match write_all(store, &writes) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("a cloud sign-in could not be kept for sync: {e}");
+            false
+        }
+    }
+}
+
+/// Why [`write_all`] stored none of its fields. Names no field, ref or value.
+#[derive(Debug, thiserror::Error)]
+pub enum LoginWriteError {
+    /// A field could not be read first, so nothing was written.
+    #[error("a stored sign-in field could not be read")]
+    Read,
+    /// A field could not be stored; the fields written before it were put back.
+    #[error("a sign-in field could not be stored")]
+    Write,
+    /// A field could not be stored, and putting back the fields written before it failed too.
+    #[error("a sign-in field could not be stored, nor the earlier fields put back")]
+    Rollback,
+}
+
+/// Stores every `(ref, value)` of `writes` or, on a failed write, puts each field written
+/// before it back as it was (its old value, or deleted when it had none).
+fn write_all(
+    store: &dyn SecretStore,
+    writes: &[(CredentialRef, SecretString)],
+) -> Result<(), LoginWriteError> {
+    let mut before = Vec::with_capacity(writes.len());
+    for (at, _) in writes {
+        match store.get(at) {
+            Ok(s) => before.push(Some(s)),
+            Err(SecretError::NotFound) => before.push(None),
+            Err(_) => return Err(LoginWriteError::Read),
+        }
+    }
+    for (i, (at, value)) in writes.iter().enumerate() {
+        if store.set(at, value).is_err() {
+            return Err(if restore(store, &writes[..i], &before) {
+                LoginWriteError::Write
+            } else {
+                LoginWriteError::Rollback
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Puts each ref of `written` back to its value in `before`; whether all of them were.
+fn restore(
+    store: &dyn SecretStore,
+    written: &[(CredentialRef, SecretString)],
+    before: &[Option<SecretString>],
+) -> bool {
+    let mut all = true;
+    for ((at, _), old) in written.iter().zip(before).rev() {
+        let undone = match old {
+            Some(s) => store.set(at, s),
+            None => match store.delete(at) {
+                Err(SecretError::NotFound) => Ok(()),
+                r => r,
+            },
+        };
+        all &= undone.is_ok();
+    }
+    all
 }
 
 /// The sign-ins pulled during this app run (memory only; empty again after a restart).
@@ -187,31 +256,32 @@ impl Logins {
         self.pulled.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Store the pulled sign-in `payload` held under `local_id`. Skipped when unreadable or
-    /// under another id. Returns whether every field was stored.
+    /// Store the pulled sign-in `payload` held under `local_id`, all its fields or none of them.
+    /// Skipped when unreadable or under another id. Returns whether it was stored; only a stored
+    /// sign-in is listed for replay.
     pub fn apply(&self, store: &dyn SecretStore, local_id: &str, payload: &[u8]) -> bool {
         let Some(p) = BridgeLoginPayload::decode(payload).filter(|p| p.local_id() == local_id)
         else {
             return false;
         };
-        let mut all = true;
-        for (field, value) in &p.fields {
-            let at = login_ref(&p.bridge, &p.account, field);
-            if store.set(&at, &SecretString::from(value.expose())).is_err() {
-                tracing::warn!("a synced cloud sign-in could not be stored");
-                all = false;
-            }
+        let writes: Vec<_> = (p.fields.iter())
+            .map(|(field, value)| {
+                let at = login_ref(&p.bridge, &p.account, field);
+                (at, SecretString::from(value.expose()))
+            })
+            .collect();
+        if let Err(e) = write_all(store, &writes) {
+            tracing::warn!("a synced cloud sign-in was not stored: {e}");
+            return false;
         }
-        if all {
-            let mut pulled = self.pulled();
-            pulled.retain(|o| o.bridge != p.bridge || o.account != p.account);
-            pulled.push(PulledLogin {
-                bridge: p.bridge,
-                account: p.account,
-                label: p.label,
-            });
-        }
-        all
+        let mut pulled = self.pulled();
+        pulled.retain(|o| o.bridge != p.bridge || o.account != p.account);
+        pulled.push(PulledLogin {
+            bridge: p.bridge,
+            account: p.account,
+            label: p.label,
+        });
+        true
     }
 
     /// The pulled sign-ins whose account `cfg` does not have yet; see [`pending_replays`].
@@ -223,3 +293,7 @@ impl Logins {
 #[cfg(test)]
 #[path = "bridge_login_store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "bridge_login_store_write_tests.rs"]
+mod write_tests;
