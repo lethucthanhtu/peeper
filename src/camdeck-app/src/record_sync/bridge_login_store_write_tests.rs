@@ -192,3 +192,52 @@ fn a_sign_in_missing_a_needed_field_is_not_pushed_but_counted() {
     assert!(items.is_empty());
     assert_eq!(partial, 1);
 }
+
+#[test]
+fn a_pulled_sign_in_missing_a_needed_field_is_not_stored() {
+    let store = InMemorySecretStore::new();
+    seed(&store, "imou", &[("appSecret", "OLD-SECRET")]);
+    let before = snapshot(&store, "imou");
+    let logins = Logins::default();
+    let pulled = payload("imou", &[("appId", "FAKE-ID")]);
+    assert!(!logins.apply(&store, "bridge-login:imou:acc-1", &pulled));
+    assert_eq!(snapshot(&store, "imou"), before);
+    assert!(logins.pending(&cfg("imou", &[])).is_empty());
+}
+
+#[test]
+fn a_failed_put_back_of_an_old_value_is_a_rollback_error() {
+    let store = FailingStore::new(usize::MAX, false);
+    seed(&store, "imou", &[("appId", "OLD-ID")]);
+    let store = FailingStore {
+        fail_at: 3,
+        stuck: true,
+        ..store
+    };
+    let writes = [
+        (
+            login_ref("imou", "acc-1", "appId"),
+            SecretString::from("FAKE-ID"),
+        ),
+        (
+            login_ref("imou", "acc-1", "appSecret"),
+            SecretString::from("FAKE-SECRET"),
+        ),
+    ];
+    let err = write_all(&store, &writes).expect_err("fails");
+    assert!(matches!(err, LoginWriteError::Rollback));
+}
+
+#[test]
+fn an_unreadable_field_stops_the_write_before_it_starts() {
+    let store = InMemorySecretStore::new();
+    store.set_unavailable(true);
+    let writes = [(
+        login_ref("imou", "acc-1", "appId"),
+        SecretString::from("FAKE-ID"),
+    )];
+    assert!(matches!(
+        write_all(&store, &writes),
+        Err(LoginWriteError::Read)
+    ));
+}

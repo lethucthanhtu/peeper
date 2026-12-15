@@ -257,10 +257,12 @@ impl Logins {
     }
 
     /// Store the pulled sign-in `payload` held under `local_id`, all its fields or none of them.
-    /// Skipped when unreadable or under another id. Returns whether it was stored; only a stored
-    /// sign-in is listed for replay.
+    /// Skipped when unreadable, under another id or missing a needed field. Returns whether it
+    /// was stored; only a stored sign-in is listed for replay.
     pub fn apply(&self, store: &dyn SecretStore, local_id: &str, payload: &[u8]) -> bool {
-        let Some(p) = BridgeLoginPayload::decode(payload).filter(|p| p.local_id() == local_id)
+        let Some(p) = BridgeLoginPayload::decode(payload)
+            .filter(|p| p.local_id() == local_id)
+            .filter(|p| needed_fields(&p.bridge).all(|f| p.fields.contains_key(f)))
         else {
             return false;
         };
