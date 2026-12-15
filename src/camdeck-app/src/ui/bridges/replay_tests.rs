@@ -76,22 +76,19 @@ fn merge_keeps_at_most_four_sign_ins_per_bridge() {
 }
 
 #[test]
-fn finished_sign_ins_do_not_count_toward_the_cap() {
+fn only_accounts_that_are_on_the_device_leave_room_under_the_cap() {
     let mut ledger = Ledger::default();
     let first: Vec<_> = (0..4).map(|i| pulled(&format!("ezv-{i}"))).collect();
     ledger.merge(&first);
     ledger.set("ezviz", "ezv-0", Stage::Tried);
     ledger.set("ezviz", "ezv-1", Stage::Done);
-    ledger.merge(&[pulled("ezv-new")]);
+    // A spent try keeps its slot; a Done account frees one.
+    ledger.merge(&[pulled("ezv-new"), pulled("ezv-more")]);
+    assert!(ledger.has("ezviz", "ezv-new"), "the Done entry left room");
     assert!(
-        ledger.has("ezviz", "ezv-new"),
-        "room is left by the finished ones"
+        !ledger.has("ezviz", "ezv-more"),
+        "a Tried entry must not leave room for a forged one"
     );
-    // Two Waiting and the new one; the fourth waiting slot is still free, the fifth is not.
-    ledger.merge(&[pulled("ezv-x"), pulled("ezv-y")]);
-    let waiting = ledger.entries.iter().filter(|e| e.stage == Stage::Waiting);
-    assert_eq!(waiting.count(), 4);
-    assert!(!ledger.has("ezviz", "ezv-y"));
 }
 
 #[test]

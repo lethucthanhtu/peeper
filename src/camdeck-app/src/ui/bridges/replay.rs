@@ -75,12 +75,14 @@ impl Ledger {
     }
 
     /// Adds the `pulled` sign-ins it does not have yet, as [`Stage::Waiting`], up to
-    /// [`MAX_PER_BRIDGE`] per bridge that are still waiting; finished ones do not count.
+    /// [`MAX_PER_BRIDGE`] per bridge. Only [`Stage::Done`] entries (accounts that are on this
+    /// device) leave room: an automatic try that was spent keeps its slot, so a forged feed
+    /// cannot trigger more than the cap of sign-ins.
     pub fn merge(&mut self, pulled: &[PulledLogin]) {
         for p in pulled {
             let full = (self.entries.iter())
                 .filter(|e| e.bridge == p.bridge)
-                .filter(|e| matches!(e.stage, Stage::Waiting | Stage::Enabling))
+                .filter(|e| e.stage != Stage::Done)
                 .count()
                 >= MAX_PER_BRIDGE;
             if !full && !self.has(&p.bridge, &p.account) {
