@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use camdeck_config::model::CameraConfig;
+use camdeck_config::model::{AccountMeta, BridgeConfig, CameraConfig};
 use camdeck_core::ids::{CredentialRef, PresetKey, ProviderId};
 use camdeck_core::secret::InMemorySecretStore;
 use camdeck_sync::records::merge::{Change, Codec};
@@ -31,6 +31,16 @@ fn setup() -> (Arc<InMemorySecretStore>, Secrets, Config) {
     let store = Arc::new(InMemorySecretStore::new());
     let mut cfg = Config::default();
     cfg.camera.push(cloud_cam(CAM));
+    let accounts = vec![AccountMeta {
+        account_id: "ezv-0123456789ab".into(),
+        display_name: None,
+        credential_refs: Vec::new(),
+    }];
+    let bridge = BridgeConfig {
+        enabled: true,
+        accounts,
+    };
+    cfg.bridges.insert("ezviz".into(), bridge);
     (store.clone(), Secrets::new(store), cfg)
 }
 
@@ -218,15 +228,12 @@ fn a_code_typed_here_during_the_pull_is_kept() {
 
 #[test]
 fn a_malformed_pulled_code_is_skipped() {
-    let store = InMemorySecretStore::new();
+    let (store, _, cfg) = setup();
     let id = format!("{ID_PREFIX}{CAM}");
-    assert!(!apply(
-        &store,
-        "device-key:bridge:ezviz:OTHER",
-        &payload(CAM, CODE)
-    ));
-    assert!(!apply(&store, &id, b"not json"));
-    assert!(!apply(&store, &id, &payload("lan:aa", CODE)));
+    let other = "device-key:bridge:ezviz:OTHER";
+    assert!(!apply(&*store, &cfg, other, &payload(CAM, CODE)));
+    assert!(!apply(&*store, &cfg, &id, b"not json"));
+    assert!(!apply(&*store, &cfg, &id, &payload("lan:aa", CODE)));
     assert_eq!(key_of(&store, CAM), None);
 }
 
@@ -242,4 +249,77 @@ fn with_password_sync_off_no_code_moves() {
             .is_empty()
     );
     assert_eq!(key_of(&store, CAM).as_deref(), Some("FAKE-LOCAL"));
+}
+
+#[test]
+fn a_code_for_a_camera_no_listed_account_owns_is_not_stored() {
+    let (store, secrets, mut cfg) = setup();
+    let other = "bridge:ezviz:FAKESER2";
+    let held = [pulled(other, CODE)];
+    assert!(
+        secrets.apply(&cfg, &held, &Base::unguarded()).is_empty(),
+        "camera not listed"
+    );
+    assert_eq!(key_of(&store, other), None);
+    cfg.bridges.clear();
+    let held = [pulled(CAM, CODE)];
+    assert!(
+        secrets.apply(&cfg, &held, &Base::unguarded()).is_empty(),
+        "no account"
+    );
+    assert_eq!(key_of(&store, CAM), None);
+}
+
+#[test]
+fn forgetting_pulled_codes_removes_them_and_keeps_codes_typed_here() {
+    let (store, secrets, mut cfg) = setup();
+    let typed = "bridge:ezviz:FAKESER3";
+    cfg.camera.push(cloud_cam(typed));
+    set(&store, &device_key_ref(&DeviceId::new(typed)), "FAKE-TYPED");
+    assert_eq!(
+        secrets
+            .apply(&cfg, &[pulled(CAM, CODE)], &Base::unguarded())
+            .len(),
+        1
+    );
+    forget_pulled(&*store);
+    assert_eq!(key_of(&store, CAM), None);
+    assert_eq!(key_of(&store, typed).as_deref(), Some("FAKE-TYPED"));
+    forget_pulled(&*store);
+    assert_eq!(
+        key_of(&store, typed).as_deref(),
+        Some("FAKE-TYPED"),
+        "the list was emptied"
+    );
+}
+
+/// Refuses to save the list of pulled codes and keeps everything else.
+struct NoList(InMemorySecretStore);
+
+impl SecretStore for NoList {
+    fn get(&self, r: &CredentialRef) -> Result<SecretString, SecretError> {
+        self.0.get(r)
+    }
+    fn set(&self, r: &CredentialRef, s: &SecretString) -> Result<(), SecretError> {
+        if *r == pulled_ref() {
+            return Err(SecretError::Unavailable("fake".into()));
+        }
+        self.0.set(r, s)
+    }
+    fn delete(&self, r: &CredentialRef) -> Result<(), SecretError> {
+        self.0.delete(r)
+    }
+}
+
+#[test]
+fn a_code_is_not_stored_when_its_forget_list_cannot_be_saved() {
+    let (_, _, cfg) = setup();
+    let store = NoList(InMemorySecretStore::new());
+    assert!(!apply(
+        &store,
+        &cfg,
+        &format!("device-key:{CAM}"),
+        &payload(CAM, CODE)
+    ));
+    assert!(store.0.get(&device_key_ref(&DeviceId::new(CAM))).is_err());
 }

@@ -101,3 +101,54 @@ fn a_round_takes_the_camera_links_of_the_file_for_cameras_it_has() {
         ["bridge:ezviz:kept"]
     );
 }
+
+#[test]
+fn deleting_synced_data_removes_pulled_camera_codes() {
+    use camdeck_bridge::host::provider::device_key_ref;
+    use camdeck_config::model::CameraConfig;
+    use camdeck_core::ids::{PresetKey, ProviderId};
+
+    use crate::record_sync::device_key::{self, DeviceKeyPayload};
+    use crate::record_sync::secret::SecretValue;
+
+    let home = tempfile::tempdir().expect("home");
+    let dir = DataDir::resolve(Some(home.path().into()), Path::new("E:\\unused"));
+    let tokio = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("tokio");
+    let store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
+    let rt = Runtime::new(
+        tokio.handle().clone(),
+        Arc::new(ConfigStore::new(dir)),
+        store.clone(),
+        Arc::new(LanProvider::new(store.clone(), None)),
+        home.path().join("bridges"),
+    );
+    let cam = DeviceId::new("bridge:ezviz:FAKESER1");
+    let mut cfg = Config::default();
+    let (provider, preset) = (ProviderId::new("bridge:ezviz"), PresetKey::new("generic"));
+    cfg.camera
+        .push(CameraConfig::new(cam.clone(), "Gate", provider, preset, ""));
+    let account = AccountMeta {
+        account_id: "ezv-0123456789ab".into(),
+        display_name: None,
+        credential_refs: Vec::new(),
+    };
+    let accounts = vec![account];
+    cfg.bridges.insert(
+        "ezviz".into(),
+        BridgeConfig {
+            enabled: true,
+            accounts,
+        },
+    );
+    let value = SecretValue::new("FAKE-CODE-1").expect("value");
+    let p = DeviceKeyPayload::of(&cam, "00ff", value);
+    assert!(device_key::apply(&*store, &cfg, &p.local_id(), &p.encode()));
+    assert!(store.get(&device_key_ref(&cam)).is_ok());
+    forget(&rt);
+    assert!(
+        store.get(&device_key_ref(&cam)).is_err(),
+        "the pulled code is gone"
+    );
+}

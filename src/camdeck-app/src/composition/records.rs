@@ -131,11 +131,13 @@ pub(super) fn signed_out(rt: &Runtime, forget_data: bool) {
     }
 }
 
-/// Drops the round in flight and this data folder's record sync state, and the cloud sign-ins
-/// kept for sync (ADR-0083), also when the account is signed in.
+/// Drops the round in flight and this data folder's record sync state, the cloud sign-ins kept
+/// for sync (ADR-0083) and the pulled camera verification codes (ADR-0084), also when the
+/// account is signed in.
 pub(super) fn forget(rt: &Runtime) {
     super::bridge_replay::forget(rt);
     super::bridge_login::forget_all(rt);
+    crate::record_sync::device_key::forget_pulled(&*rt.store);
     let records = rt.records.clone();
     rt.handle.spawn_blocking(move || records.forget());
 }

@@ -178,3 +178,26 @@ fn the_state_drops_an_account_whose_sign_in_settled() {
     );
     assert!(state.unsynced_sign_ins.is_empty());
 }
+
+#[test]
+fn only_a_sign_in_the_vendor_asked_a_code_for_waits_for_a_code() {
+    use crate::ui::bridges::replay::{Entry, Ledger, Stage};
+    let tmp = tempfile::tempdir().expect("tmp");
+    let dir = DataDir::resolve(Some(tmp.path().into()), Path::new("E:\\unused"));
+    let stages = [
+        Stage::NeedsCode,
+        Stage::Failed,
+        Stage::GaveUp,
+        Stage::InProgress,
+    ];
+    let mut ledger = Ledger::default();
+    for (i, stage) in stages.into_iter().enumerate() {
+        ledger.entries.push(Entry {
+            stage,
+            ..Entry::new("ezviz", &format!("ezv-{i}"))
+        });
+    }
+    assert!(ledger.save(&dir));
+    let want: std::collections::BTreeSet<_> = [("ezviz".to_owned(), "ezv-0".to_owned())].into();
+    assert_eq!(super::asking_code(&dir), want);
+}

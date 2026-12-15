@@ -38,6 +38,10 @@ struct Fake {
     submits: AtomicUsize,
     cancels: AtomicUsize,
     sent: Mutex<Vec<(String, String, bool)>>,
+    /// Values handed to the log redactor, in order.
+    redacted: Mutex<Vec<String>>,
+    /// How many values were redacted when the submit went out.
+    redacted_at_submit: AtomicUsize,
 }
 
 impl Fake {
@@ -48,6 +52,8 @@ impl Fake {
             submits: AtomicUsize::new(0),
             cancels: AtomicUsize::new(0),
             sent: Mutex::new(Vec::new()),
+            redacted: Mutex::new(Vec::new()),
+            redacted_at_submit: AtomicUsize::new(0),
         }
     }
 }
@@ -65,6 +71,8 @@ impl SignIn for Fake {
         secret_fields: &'a HashSet<String>,
     ) -> BoxFuture<'a, Result<LoginStep, Error>> {
         self.submits.fetch_add(1, Ordering::SeqCst);
+        let redacted = lock(&self.redacted).len();
+        self.redacted_at_submit.store(redacted, Ordering::SeqCst);
         let mut sent = lock(&self.sent);
         for (k, v) in values {
             let secret = secret_fields.contains(&k);
@@ -76,6 +84,10 @@ impl SignIn for Fake {
     fn cancel<'a>(&'a self, _login_id: &'a str) -> BoxFuture<'a, ()> {
         self.cancels.fetch_add(1, Ordering::SeqCst);
         Box::pin(async {})
+    }
+
+    fn redact(&self, value: &SecretString) {
+        lock(&self.redacted).push(value.expose_secret().to_owned());
     }
 }
 
@@ -141,9 +153,46 @@ fn an_sms_code_or_a_captcha_goes_to_the_dialog_without_a_second_submit() {
 #[test]
 fn refused_values_fail_after_one_submit_and_end_the_sign_in() {
     let fake = Fake::new(ask(ezviz_fields(), Some("wrong password")));
-    assert!(matches!(run(&fake, fake_values("")), Outcome::Failed));
+    let outcome = run(&fake, fake_values(""));
+    assert!(
+        matches!(outcome, Outcome::Failed { retry: false }),
+        "{outcome:?}"
+    );
     assert_eq!(fake.submits.load(Ordering::SeqCst), 1);
     assert_eq!(fake.cancels.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_account_and_password_are_masked_in_the_log_before_they_are_sent() {
+    for answer in [done(), ask(ezviz_fields(), Some("wrong password"))] {
+        let fake = Fake::new(answer);
+        run(&fake, fake_values("apiieu.ezvizlife.com"));
+        let mut redacted = lock(&fake.redacted).clone();
+        redacted.sort();
+        assert_eq!(
+            redacted,
+            ["FAKE-PASSWORD", "fake-user"],
+            "the region is no secret"
+        );
+        assert_eq!(fake.redacted_at_submit.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[test]
+fn only_a_passing_fault_is_tried_again() {
+    for passing in ["offline", "timeout", "rate_limited", "not_ready"] {
+        assert!(retryable(passing), "{passing}");
+    }
+    for lasting in [
+        "refused",
+        "auth",
+        "field_missing",
+        "unexpected_step",
+        "1013",
+        "other",
+    ] {
+        assert!(!retryable(lasting), "{lasting}");
+    }
 }
 
 #[test]
@@ -151,7 +200,10 @@ fn a_missing_value_sends_nothing() {
     let fake = Fake::new(done());
     let mut values = fake_values("");
     values.remove("password");
-    assert!(matches!(run(&fake, values), Outcome::Failed));
+    assert!(matches!(
+        run(&fake, values),
+        Outcome::Failed { retry: false }
+    ));
     assert_eq!(fake.submits.load(Ordering::SeqCst), 0);
     assert_eq!(fake.cancels.load(Ordering::SeqCst), 1);
 }

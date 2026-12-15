@@ -33,23 +33,23 @@ fn a_restart_reads_back_the_pulled_sign_ins_and_their_stage() {
     let tmp = tempfile::tempdir().expect("tmp");
     let mut ledger = Ledger::default();
     ledger.merge(&[pulled("ezv-12b2ace6cd5e"), pulled("ezv-12b2ace6cd5e")]);
-    ledger.set("ezviz", "ezv-12b2ace6cd5e", Stage::Tried);
+    ledger.set("ezviz", "ezv-12b2ace6cd5e", Stage::GaveUp);
     assert!(ledger.save(&dir(&tmp)));
 
     let read = Ledger::load(&dir(&tmp)).expect("readable");
     assert_eq!(read, ledger);
     assert_eq!(read.entries.len(), 1);
-    assert_eq!(read.entries[0].stage, Stage::Tried);
+    assert_eq!(read.entries[0].stage, Stage::GaveUp);
 }
 
 #[test]
 fn merge_keeps_the_stage_of_a_known_sign_in() {
     let mut ledger = Ledger::default();
     ledger.merge(&[pulled("ezv-1")]);
-    ledger.set("ezviz", "ezv-1", Stage::Tried);
+    ledger.set("ezviz", "ezv-1", Stage::GaveUp);
     ledger.merge(&[pulled("ezv-1"), pulled("ezv-2")]);
     let stages: Vec<_> = ledger.entries.iter().map(|e| e.stage).collect();
-    assert_eq!(stages, [Stage::Tried, Stage::Waiting]);
+    assert_eq!(stages, [Stage::GaveUp, Stage::Waiting]);
 }
 
 #[test]
@@ -68,27 +68,55 @@ fn a_failed_save_says_so() {
 }
 
 #[test]
-fn merge_keeps_at_most_four_sign_ins_per_bridge() {
+fn merge_keeps_every_pulled_sign_in() {
     let mut ledger = Ledger::default();
-    let many: Vec<_> = (0..10).map(|i| pulled(&format!("ezv-{i}"))).collect();
-    ledger.merge(&many);
-    assert_eq!(ledger.entries.len(), 4);
+    let six: Vec<_> = (0..6).map(|i| pulled(&format!("ezv-{i}"))).collect();
+    ledger.merge(&six);
+    assert_eq!(ledger.entries.len(), 6, "no account is dropped");
+    assert!(ledger.entries.iter().all(|e| e.stage == Stage::Waiting));
 }
 
 #[test]
-fn only_accounts_that_are_on_the_device_leave_room_under_the_cap() {
-    let mut ledger = Ledger::default();
-    let first: Vec<_> = (0..4).map(|i| pulled(&format!("ezv-{i}"))).collect();
-    ledger.merge(&first);
-    ledger.set("ezviz", "ezv-0", Stage::Tried);
-    ledger.set("ezviz", "ezv-1", Stage::Done);
-    // A spent try keeps its slot; a Done account frees one.
-    ledger.merge(&[pulled("ezv-new"), pulled("ezv-more")]);
-    assert!(ledger.has("ezviz", "ezv-new"), "the Done entry left room");
-    assert!(
-        !ledger.has("ezviz", "ezv-more"),
-        "a Tried entry must not leave room for a forged one"
-    );
+fn a_tried_entry_of_an_older_version_loads_as_given_up_and_saves_the_same() {
+    let old = br#"{"entries":[{"bridge":"ezviz","account":"ezv-1","stage":"tried"}],"shells_checked":true}"#;
+    let ledger: Ledger = serde_json::from_slice(old).expect("old file");
+    let e = &ledger.entries[0];
+    assert_eq!((e.stage, e.attempts, e.at), (Stage::GaveUp, 0, 0));
+    assert!(!e.open(u64::MAX), "an older version spent its try");
+    let text = String::from_utf8(serde_json::to_vec(&ledger).expect("json")).expect("utf8");
+    assert!(text.contains(r#""stage":"tried""#), "{text}");
+    assert!(!text.contains("attempts"), "{text}");
+}
+
+#[test]
+fn a_failed_try_waits_longer_each_time_then_gives_up() {
+    let mut e = Entry::new("ezviz", "ezv-1");
+    e.start(1_000);
+    assert_eq!(e.stage, Stage::InProgress);
+    assert!(!e.open(1_000), "a running sign-in is not started again");
+    e.fail(1_000, true);
+    assert_eq!((e.stage, e.attempts), (Stage::Failed, 1));
+    assert!(!e.open(1_000 + BACKOFF_SECS - 1));
+    assert!(e.open(1_000 + BACKOFF_SECS));
+    e.fail(2_000, true);
+    assert_eq!(e.at, 2_000 + 2 * BACKOFF_SECS, "the wait doubles");
+    for _ in 2..MAX_ATTEMPTS {
+        e.fail(3_000, true);
+    }
+    assert_eq!(e.stage, Stage::GaveUp, "no try is left");
+    assert!(!e.open(u64::MAX));
+}
+
+#[test]
+fn an_interrupted_try_is_due_at_once_and_a_lease_goes_stale() {
+    let mut e = Entry::new("ezviz", "ezv-1");
+    e.start(1_000);
+    assert!(!e.stale(1_000, true), "a running job holds its lease");
+    assert!(e.stale(1_000, false), "no job runs it in this process");
+    assert!(e.stale(1_000 + LEASE_SECS, true), "the lease ran out");
+    e.fail(1_000, false);
+    assert_eq!((e.stage, e.attempts), (Stage::Failed, 1));
+    assert!(e.open(1_000));
 }
 
 #[test]
@@ -136,13 +164,13 @@ fn stored_values_skip_missing_fields_and_report_store_faults() {
 }
 
 #[test]
-fn prefill_fills_empty_buffers_of_a_tried_sign_in() {
+fn prefill_fills_empty_buffers_of_a_sign_in_that_did_not_finish() {
     let tmp = tempfile::tempdir().expect("tmp");
     let store = InMemorySecretStore::new();
     store_login(&store, "ezv-1", "apiieu.ezvizlife.com");
     let mut ledger = Ledger::default();
     ledger.merge(&[pulled("ezv-1")]);
-    ledger.set("ezviz", "ezv-1", Stage::Tried);
+    ledger.set("ezviz", "ezv-1", Stage::GaveUp);
     ledger.save(&dir(&tmp));
 
     let mut buffers = HashMap::from([(
@@ -169,7 +197,7 @@ fn prefill_skips_an_unknown_region_and_untried_sign_ins() {
     prefill(&dir(&tmp), &store, &mut buffers, "ezviz", true);
     assert!(buffers.is_empty(), "a waiting sign-in is not filled in");
 
-    ledger.set("ezviz", "ezv-1", Stage::Tried);
+    ledger.set("ezviz", "ezv-1", Stage::GaveUp);
     ledger.save(&dir(&tmp));
     prefill(&dir(&tmp), &store, &mut buffers, "ezviz", true);
     assert!(!buffers["ezviz"].contains_key("region"));
@@ -183,7 +211,7 @@ fn prefill_fills_nothing_with_the_passwords_switch_off() {
     store_login(&store, "ezv-1", "apiieu.ezvizlife.com");
     let mut ledger = Ledger::default();
     ledger.merge(&[pulled("ezv-1")]);
-    ledger.set("ezviz", "ezv-1", Stage::Tried);
+    ledger.set("ezviz", "ezv-1", Stage::GaveUp);
     ledger.save(&dir(&tmp));
 
     let mut buffers = HashMap::new();
@@ -209,29 +237,14 @@ fn a_done_shell_from_an_older_version_is_offered_once_more_and_only_once() {
 }
 
 #[test]
-fn reopening_shells_keeps_tried_entries_and_the_cap() {
+fn reopening_shells_reopens_every_done_shell_and_keeps_given_up_ones() {
     let mut ledger = Ledger::default();
-    ledger.merge(&[pulled("ezv-1"), pulled("ezv-2")]);
-    ledger.set("ezviz", "ezv-1", Stage::Done);
-    ledger.set("ezviz", "ezv-2", Stage::Tried);
-    assert_eq!(ledger.clone().reopen_shells(|e| e.account == "ezv-2"), 0);
-
-    let ids = ["ezv-3", "ezv-4", "ezv-5"];
+    let ids = ["ezv-1", "ezv-2", "ezv-3", "ezv-4", "ezv-5", "ezv-6"];
     ledger.merge(&ids.map(pulled));
-    assert_eq!(ledger.reopen_shells(|_| true), 0);
-    assert_eq!(ledger.entries[0].stage, Stage::Done);
-}
-
-#[test]
-fn reopening_shells_fills_the_cap_and_stops() {
-    let mut ledger = Ledger::default();
-    ledger.merge(&["ezv-1", "ezv-2", "ezv-3", "ezv-4"].map(pulled));
-    for id in ["ezv-1", "ezv-2", "ezv-3"] {
+    for id in ids {
         ledger.set("ezviz", id, Stage::Done);
     }
-    // Two open (ezv-4, ezv-5) leave room for two of the three done shells.
-    ledger.merge(&[pulled("ezv-5")]);
-    assert_eq!(ledger.reopen_shells(|_| true), 2);
-    let done = (ledger.entries.iter()).filter(|e| e.stage == Stage::Done);
-    assert_eq!(done.count(), 1);
+    ledger.set("ezviz", "ezv-6", Stage::GaveUp);
+    assert_eq!(ledger.reopen_shells(|_| true), 5);
+    assert_eq!(ledger.entries[5].stage, Stage::GaveUp);
 }

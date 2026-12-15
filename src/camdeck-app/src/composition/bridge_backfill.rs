@@ -42,13 +42,13 @@ pub(super) fn refresh(state: &AppState, rt: &Runtime) {
     });
 }
 
-/// `(bridge, account)` of pulled sign-ins that ran here once and did not finish: they wait for a
-/// code.
+/// `(bridge, account)` of pulled sign-ins for which the vendor asked a code: they wait for it.
+/// A failed or interrupted try is not listed; it is tried again or shows as not signed in.
 fn asking_code(dir: &DataDir) -> BTreeSet<(String, String)> {
     let entries = Ledger::load(dir).map(|l| l.entries).unwrap_or_default();
     entries
         .into_iter()
-        .filter(|e| e.stage == Stage::Tried)
+        .filter(|e| e.stage == Stage::NeedsCode)
         .map(|e| (e.bridge, e.account))
         .collect()
 }

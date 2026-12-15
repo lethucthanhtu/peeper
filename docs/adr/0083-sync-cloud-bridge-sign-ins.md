@@ -162,3 +162,40 @@ own sign-in, so what syncs is what the user typed to sign in.
   settled ok, settled error (with the bridge's error code only). One warning per bridge and run
   says that a pulled sign-in is stored but no replay is planned. The lines hold names, bridge ids
   and counts only, never values.
+
+## Amendment 2026-12-16 (2): a replay survives a restart, no cap, honest states
+
+This changes owner decision 2 for passing faults only: a sign-in that never reached the vendor
+(offline, timeout, rate limit, bridge not ready, or the app closed during it) is tried again.
+Refused values and every other failure still stop after one submit, so a vendor never sees the
+same wrong password twice.
+
+- **Found again after a restart.** A pull is acknowledged before its sign-in runs, and the list of
+  pulled sign-ins is kept in memory only. Each round therefore also lists every shell account (no
+  `credential_refs`, in the state or in `config.toml`) whose pulled values are in the credential
+  store, and adds it to `bridge-replay.json` as `waiting`. A local sign-out removes those values,
+  so it is not undone.
+- **No cap.** The cap of four sign-ins per bridge is gone: no pulled account is left out. One
+  sign-in per bridge runs at a time, and a pulled sign-in only runs for an account listed on the
+  device, with values in the store.
+- **Stages.** `waiting`, `enabling`, `in_progress` (with its start time), `failed` (with the time
+  the next try is due), `needs_code`, `tried` (gave up) and `done`. `tried` keeps its old name, so
+  a ledger written by 0.5.56 or older loads as "gave up". An entry also counts its failed tries.
+- **Tries.** At most three. After a passing fault the next try waits 5 minutes, then 10. A
+  sign-in left `in_progress` that no job of this run holds, or that ran past 10 minutes, counts as
+  one failed try that is due at once. After the last try the bridges dialog opens with the values
+  filled in.
+- **Only a code request waits for a code.** Settings shows "enter the code" only for
+  `needs_code`. A failed try shows the account as not signed in.
+- **Log redaction.** Each pulled value except the region goes to the bridge's log redactor before
+  it is sent.
+- **Delete synced data** also removes the camera verification codes pulled from other devices
+  (ADR-0084). The credential store lists their camera ids under `sync/pulled-device-keys`; codes
+  typed on this device stay. A pulled code is stored only for a camera listed on this device whose
+  account (the linked one, or else any account of its bridge) is listed too.
+  The list is saved before the code, so no pulled code is stored without it.
+- **Limits.** A pulled sign-in for an account not listed here waits until the account arrives;
+  its values are then found in the store. Codes pulled by 0.5.56 or older are not in the list,
+  so Delete synced data leaves them. A code typed here for a camera whose code was also pulled is
+  removed with the pulled ones. A 0.5.56 `tried` entry that was waiting for a code now shows the
+  account as not signed in. A downgrade to 0.5.56 cannot read the new stages and stops replay.

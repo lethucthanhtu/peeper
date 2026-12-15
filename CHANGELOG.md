@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Docs: the user guide no longer says camera passwords never sync, and it says that EZVIZ may ask a new device for one code and that LAN cameras on another network need Tailscale or a VPN.
+- Sync: a cloud account pulled from another device now signs in even when the app was closed before it could, and every account does, not only the first four per bridge. A sign-in that failed because the network or the bridge was not ready is tried again later (up to three times); "enter the code" shows only when the vendor asked for one. "Delete synced data" now also removes camera verification codes pulled from other devices.
 - Sync: cloud accounts synced from another device now sign in automatically, also on devices already updated to 0.5.55, so their cloud cameras open.
 - Sync: a cloud account you add on this PC now syncs in the next round even before Peeper restarts, and signing in to it or out of it starts a round soon. When Peeper cannot keep a cloud sign-in for sync, it tries once more and then shows a warning.
 - Windows: Peeper starts on a clean Windows 10 or 11 without the Visual C++ Redistributable; it no longer stops with "VCRUNTIME140.dll was not found". Peeper, its helpers and the bridges now carry their own C runtime.

@@ -161,7 +161,7 @@ impl Secrets {
                     if local_id.starts_with(ID_PREFIX) {
                         self.logins.apply(store, local_id, payload)
                     } else {
-                        device_key::apply(store, local_id, payload)
+                        device_key::apply(store, cfg, local_id, payload)
                     }
                 };
                 if !base.edited(&live, RecordKind::Secret, local_id) && apply() {

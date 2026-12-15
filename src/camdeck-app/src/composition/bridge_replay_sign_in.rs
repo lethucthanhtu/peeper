@@ -1,4 +1,4 @@
-//! The calls of the one automatic sign-in: the [`SignIn`] seam and the single attempt.
+//! The calls of an automatic sign-in: the [`SignIn`] seam and one attempt.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -19,6 +19,8 @@ pub(in crate::composition) trait SignIn: Send + Sync {
     ) -> BoxFuture<'a, Result<LoginStep, Error>>;
     /// Ends a started sign-in that will not go on.
     fn cancel<'a>(&'a self, login_id: &'a str) -> BoxFuture<'a, ()>;
+    /// Keeps `value` out of the bridge's log before it is sent.
+    fn redact(&self, value: &SecretString);
 }
 
 impl SignIn for BridgeProvider {
@@ -42,20 +44,26 @@ impl SignIn for BridgeProvider {
             }
         })
     }
+
+    fn redact(&self, value: &SecretString) {
+        self.add_redacted_secret(value);
+    }
 }
 
-/// How the one sign-in ended.
+/// How one sign-in attempt ended.
 #[derive(Debug)]
 pub(in crate::composition) enum Outcome {
     /// The account is signed in.
     Done,
     /// The vendor asks for more (SMS code, CAPTCHA): this step goes to the dialog.
     Verify(LoginStep),
-    /// Anything else. Nothing is retried.
-    Failed,
+    /// Anything else. `retry` when the fault may pass (offline, timeout): only then is the
+    /// sign-in tried again, so refused values never lock the vendor account.
+    Failed { retry: bool },
 }
 
-/// Starts one sign-in and submits `values` once.
+/// Starts one sign-in and submits `values` once. Each value but the region is handed to the
+/// bridge's log redactor first.
 pub(in crate::composition) async fn sign_in_once(
     s: &dyn SignIn,
     mut values: HashMap<String, SecretString>,
@@ -74,6 +82,9 @@ pub(in crate::composition) async fn sign_in_once(
             s.cancel(&login_id).await;
             return settled_error("field_missing");
         };
+        if f.name != "region" {
+            s.redact(&v);
+        }
         sent.insert(f.name.clone(), v);
     }
     let secret: HashSet<String> = (fields.iter())
@@ -100,7 +111,14 @@ pub(in crate::composition) async fn sign_in_once(
 /// Logs how a sign-in failed, by the bridge's error code only, and answers [`Outcome::Failed`].
 fn settled_error(code: &str) -> Outcome {
     tracing::info!(code, "synced cloud sign-in: settled error");
-    Outcome::Failed
+    Outcome::Failed {
+        retry: retryable(code),
+    }
+}
+
+/// Whether a failure with `code` may pass by itself, so a later try can succeed.
+fn retryable(code: &str) -> bool {
+    matches!(code, "offline" | "timeout" | "rate_limited" | "not_ready")
 }
 
 /// A short, value-free name for `e`: the vendor's own code, or the kind of error.
