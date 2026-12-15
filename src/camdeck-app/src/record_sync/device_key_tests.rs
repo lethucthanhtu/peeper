@@ -393,3 +393,38 @@ fn an_unreadable_list_is_not_taken_for_an_empty_one() {
     assert!(!apply_cam(&store, &cfg), "the list would be overwritten");
     assert_eq!(key_of(&store.inner, CAM).as_deref(), Some("FAKE-PULLED"));
 }
+
+#[test]
+fn a_code_typed_after_a_pull_survives_forgetting_pulled_codes() {
+    let (store, secrets, mut cfg) = setup();
+    let other = "bridge:ezviz:FAKESER4";
+    cfg.camera.push(cloud_cam(other));
+    let held = [pulled(CAM, CODE), pulled(other, "FAKE-CODE-4")];
+    assert_eq!(secrets.apply(&cfg, &held, &Base::unguarded()).len(), 2);
+    let typed = SecretString::from("FAKE-TYPED");
+    set_typed(&*store, &DeviceId::new(CAM), &typed).expect("typed");
+    forget_pulled(&*store);
+    assert_eq!(key_of(&store, CAM).as_deref(), Some("FAKE-TYPED"));
+    assert_eq!(key_of(&store, other), None, "still pulled only");
+}
+
+#[test]
+fn typing_a_code_stores_it_even_when_the_list_cannot_be_read() {
+    let store = Refusing::new(None, Some(pulled_ref()));
+    let typed = SecretString::from("FAKE-TYPED");
+    set_typed(&store, &DeviceId::new(CAM), &typed).expect("typed");
+    assert_eq!(key_of(&store.inner, CAM).as_deref(), Some("FAKE-TYPED"));
+}
+
+#[test]
+fn typing_the_last_pulled_code_removes_the_list() {
+    let (store, secrets, cfg) = setup();
+    let held = [pulled(CAM, CODE)];
+    assert_eq!(secrets.apply(&cfg, &held, &Base::unguarded()).len(), 1);
+    let typed = SecretString::from("FAKE-TYPED");
+    set_typed(&*store, &DeviceId::new(CAM), &typed).expect("typed");
+    assert!(matches!(
+        store.get(&pulled_ref()),
+        Err(SecretError::NotFound)
+    ));
+}

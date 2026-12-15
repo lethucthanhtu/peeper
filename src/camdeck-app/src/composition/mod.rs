@@ -26,6 +26,7 @@ use camdeck_media::runner::{TileHandle, TileRunner};
 use tokio::sync::{broadcast, watch};
 
 use crate::i18n;
+use crate::record_sync::device_key;
 use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, RecordEvent};
 use crate::ui::TileSource;
 mod alarms;
@@ -1194,7 +1195,6 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             for b in rt.bridges.values() {
                 b.provider.add_redacted_secret(&secret);
             }
-            let mut refs = vec![device_key_ref(&id)];
             let mut device_ids = vec![id.clone()];
             if let Some(serial) = rt.tiles.serial(&id) {
                 for (_, dev) in rt.tiles.cloud.all() {
@@ -1205,7 +1205,6 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                             .as_deref()
                             .is_some_and(|s| serials_match(s, &serial))
                     {
-                        refs.push(device_key_ref(dev.id()));
                         device_ids.push(dev.id().clone());
                     }
                 }
@@ -1233,8 +1232,8 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                             })?;
                         }
                     }
-                    for r in &refs {
-                        store.set(r, &secret).map_err(|_| ())?;
+                    for id in &device_ids {
+                        device_key::set_typed(&*store, id, &secret).map_err(|_| ())?;
                     }
                     Ok::<(), ()>(())
                 })

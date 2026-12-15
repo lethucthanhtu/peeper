@@ -8,6 +8,8 @@
 //! it is wiped when dropped. Older builds cannot read this payload and skip it. Nothing here logs
 //! or formats a value; errors are logged by a fixed message only.
 
+use std::sync::{Mutex, MutexGuard};
+
 use camdeck_bridge::host::provider::device_key_ref;
 use camdeck_config::model::Config;
 use camdeck_core::ids::{CredentialRef, DeviceId};
@@ -26,6 +28,10 @@ pub const ID_PREFIX: &str = "device-key:";
 /// Where the camera ids of pulled keys are listed, one per line, so "Delete synced data" can
 /// remove them and keep the keys typed on this device.
 const PULLED_REF: &str = "sync/pulled-device-keys";
+
+/// Held while the list of pulled keys is read and written back, so [`apply`], [`set_typed`] and
+/// [`forget_pulled`] do not undo each other's change.
+static LIST: Mutex<()> = Mutex::new(());
 
 /// `id` when it names a cloud camera whose key may sync: `bridge:<bridge>:<vendor id>`, each
 /// part non-empty, at most 256 bytes, without `/`, `:` or a control character, so the ref it
@@ -122,6 +128,7 @@ pub fn apply(store: &dyn SecretStore, cfg: &Config, local_id: &str, payload: &[u
     let Some(id) = camera_id(&p.camera).filter(|id| owned(cfg, id)) else {
         return false;
     };
+    let _list = list_lock();
     let Ok(mut pulled) = pulled_ids(store) else {
         tracing::warn!("the list of synced camera verification codes could not be read");
         return false;
@@ -179,9 +186,40 @@ fn owned(cfg: &Config, id: &DeviceId) -> bool {
     listed && owner
 }
 
+/// Stores `value`, typed on this device, as camera `id`'s key, and takes `id` off the list of
+/// pulled keys, so "Delete synced data" keeps it. When the list cannot be read or saved, the
+/// code stays listed and that would still remove it; the fault is logged by a fixed message.
+pub fn set_typed(
+    store: &dyn SecretStore,
+    id: &DeviceId,
+    value: &SecretString,
+) -> Result<(), SecretError> {
+    let _list = list_lock();
+    store.set(&device_key_ref(id), value)?;
+    let Ok(mut ids) = pulled_ids(store) else {
+        tracing::warn!("the list of synced camera verification codes could not be read");
+        return Ok(());
+    };
+    let listed = ids.len();
+    ids.retain(|c| c != id.as_str());
+    if ids.len() == listed {
+        return Ok(());
+    }
+    let saved = if ids.is_empty() {
+        store.delete(&pulled_ref())
+    } else {
+        store.set(&pulled_ref(), &SecretString::from(ids.join("\n")))
+    };
+    if matches!(saved, Err(e) if e != SecretError::NotFound) {
+        tracing::warn!("the list of synced camera verification codes could not be saved");
+    }
+    Ok(())
+}
+
 /// "Delete synced data": removes every pulled key and the list of them. Keys typed on this
 /// device stay, also when a pull replaced them. A store fault is logged by a fixed message.
 pub fn forget_pulled(store: &dyn SecretStore) {
+    let _list = list_lock();
     // An unreadable list is kept for a later try, not taken for an empty one.
     let Ok(ids) = pulled_ids(store) else {
         tracing::warn!("the list of synced camera verification codes could not be read");
@@ -196,6 +234,10 @@ pub fn forget_pulled(store: &dyn SecretStore) {
     if matches!(store.delete(&pulled_ref()), Err(e) if e != SecretError::NotFound) {
         tracing::warn!("forgetting the list of synced camera verification codes failed");
     }
+}
+
+fn list_lock() -> MutexGuard<'static, ()> {
+    LIST.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn pulled_ref() -> CredentialRef {
