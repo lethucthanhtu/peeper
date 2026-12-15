@@ -55,6 +55,30 @@ impl SecretStore for FailingStore {
     }
 }
 
+/// A store whose `set`s fail from the `from`th on, counted from 1; `delete` always works.
+struct SetsFailFrom {
+    inner: InMemorySecretStore,
+    from: usize,
+    sets: AtomicUsize,
+}
+
+impl SecretStore for SetsFailFrom {
+    fn get(&self, r: &CredentialRef) -> Result<SecretString, SecretError> {
+        self.inner.get(r)
+    }
+
+    fn set(&self, r: &CredentialRef, s: &SecretString) -> Result<(), SecretError> {
+        if self.sets.fetch_add(1, Ordering::SeqCst) + 1 >= self.from {
+            return Err(SecretError::Unavailable("fault injected".into()));
+        }
+        self.inner.set(r, s)
+    }
+
+    fn delete(&self, r: &CredentialRef) -> Result<(), SecretError> {
+        self.inner.delete(r)
+    }
+}
+
 fn payload(bridge: &str, fields: &[(&str, &str)]) -> Vec<u8> {
     let fields: Vec<String> = fields
         .iter()
@@ -240,4 +264,25 @@ fn an_unreadable_field_stops_the_write_before_it_starts() {
         write_all(&store, &writes),
         Err(LoginWriteError::Read)
     ));
+}
+
+#[test]
+fn a_pull_whose_put_back_fails_leaves_none_of_its_fields() {
+    let store = SetsFailFrom {
+        inner: InMemorySecretStore::new(),
+        from: 3,
+        sets: AtomicUsize::new(0),
+    };
+    seed(&store, "imou", &[("appId", "OLD-ID")]);
+    let new = payload(
+        "imou",
+        &[("appId", "FAKE-ID"), ("appSecret", "FAKE-SECRET")],
+    );
+    let logins = Logins::default();
+    assert!(!logins.apply(&store, "bridge-login:imou:acc-1", &new));
+    assert!(
+        snapshot(&store, "imou").iter().all(|(_, v)| v.is_none()),
+        "no partial sign-in stays"
+    );
+    assert!(logins.pending(&cfg("imou", &[])).is_empty());
 }

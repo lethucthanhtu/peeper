@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: a camera whose place on the map clearly lies inside the house is no longer called outdoor just because its pictures show sky (a window can); the sky only makes it less sure. A camera you move on the map is read again where it now stands instead of keeping the inside or outside guess from its old place until the next build.
 
 ### Fixed
+- Sync: "Delete synced data" keeps a camera verification code you typed after one was pulled, and removes a pulled sign-in that failed to save and could not be undone.
 - Sync: a cloud sign-in or camera verification code that fails to save no longer leaves a mix of old and new fields, and "Delete synced data" no longer removes a code typed on this device.
 - Docs: the user guide no longer says camera passwords never sync, and it says that EZVIZ may ask a new device for one code and that LAN cameras on another network need Tailscale or a VPN.
 - Sync: a cloud sign-in pulled from another device is stored whole or not at all, so a failed save can no longer send an incomplete sign-in back to your other devices.

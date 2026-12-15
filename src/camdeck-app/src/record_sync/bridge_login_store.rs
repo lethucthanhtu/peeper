@@ -284,6 +284,14 @@ impl Logins {
             .collect();
         if let Err(e) = write_all(store, &writes) {
             tracing::warn!("a synced cloud sign-in was not stored: {e}");
+            if matches!(e, LoginWriteError::Rollback) {
+                // Not listed anywhere, "Delete synced data" could not find a partial sign-in.
+                for field in allowed_fields(&p.bridge) {
+                    if delete(store, &login_ref(&p.bridge, &p.account, field)).is_err() {
+                        tracing::warn!("a field of a synced cloud sign-in stayed");
+                    }
+                }
+            }
             return false;
         }
         let mut pulled = self.pulled();
