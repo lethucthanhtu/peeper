@@ -7,6 +7,8 @@
   `secret` kind is no longer off by default and not only for Strict),
   [ADR-0077](0077-easy-mode-server-escrowed-recovery-code.md) (owner decision 2 in §1, the switch
   rules in §4 and the Strict-only gate in §6)
+- Amended by [ADR-0083](0083-sync-cloud-bridge-sign-ins.md) (2026-12-15): the slice "Bridge" is
+  specified there.
 - Builds on: [ADR-0051](0051-account-and-e2e-sync.md) (account keys), ADR-0063 (record sync),
   ADR-0066 (`secret` kind), ADR-0077 (Easy and Strict)
 
@@ -66,7 +68,7 @@ passwords, per-camera preferences, areas and the map, and the layout.
 | S2 | Re-seal after Remove device and New recovery code; **Delete synced data**; account switch. |
 | S3 | New kinds: per-camera preferences, `site` (areas and the map) and `layout`. |
 | S4 | Second address per camera, last-working address first. |
-| Bridge | Bridge account credentials as `secret` records, so a new device signs in to EZVIZ and Imou without asking. |
+| Bridge | Bridge account credentials as `secret` records, so a new device signs in to EZVIZ and Imou without asking. Specified in [ADR-0083](0083-sync-cloud-bridge-sign-ins.md). |
 
 ## Consequences
 
@@ -83,6 +85,8 @@ passwords, per-camera preferences, areas and the map, and the layout.
 - A vendor cloud may ask for a CAPTCHA or a verification code when a bridge account signs in from
   a new device. Whether synced bridge credentials sign in without that step is not verified. The
   bridge slice must test it before it ships.
+- *Added by ADR-0083:* it is also not verified whether an Imou token issued to a second device
+  cancels the first device's token.
 
 ## Alternatives rejected
 

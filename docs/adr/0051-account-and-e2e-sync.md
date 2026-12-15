@@ -374,7 +374,10 @@ record kind of "What syncs" above. The backend choice (A, B or C) is still open.
   display data. `RecordKind` is `camera`, `camera_prefs`, `bridge_account`, `prefs`, `layout`,
   `schedule`.
 - **Not synced, by default:** camera passwords, device verification codes, vendor tokens and
-  sessions, app keys and secrets. The user enters them again on each device. Reasons: these
+  sessions, app keys and secrets. The user enters them again on each device. *Amended by ADR-0081
+  and ADR-0083:* camera passwords, device verification codes and vendor sign-in fields (account
+  password, Imou appId and appSecret) now sync behind **Sync camera passwords**; vendor tokens,
+  SMS codes and CAPTCHA answers still do not. Reasons: these
   secrets already sit in the per-device secret store (ADR-0007) and give direct control of
   cameras and vendor accounts; keeping them local means a lost account key or a compromised
   device exposes no other device's camera credentials; and the vendor tokens are tied to one

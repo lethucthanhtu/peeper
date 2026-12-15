@@ -8,6 +8,7 @@
   exist yet. The lane that builds it must gate on local, authenticated state, never on the escrow
   row the server reports, and must turn the switch off when the account switches to Easy.
 - Amended by [ADR-0081](0081-account-pull-all.md) (2026-12-14): the `Secret` kind also syncs on an Easy account, default on, with one warning line.
+- Amended by [ADR-0083](0083-sync-cloud-bridge-sign-ins.md) (2026-12-15): vendor account passwords and the Imou appId/appSecret sync as `bridge-login` secret records to the user's own devices (§3, §5). Family share still never shares them.
 - Design: [family share design](../superpowers/specs/2026-12-09-family-share-design.md)
 - Plan: [family share plan](../superpowers/plans/2026-12-09-family-share.md)
 
@@ -289,17 +290,22 @@ cameras that have one) carry a `verification_code`.
 **What it never holds:** vendor cloud tokens, refresh tokens or session cookies; vendor account
 passwords; the appKey and appSecret of a vendor developer account; the MCP token; CAPTCHA answers;
 the Peeper session; device keys, the keyring and the recovery code; anything for a camera the user
-did not choose. The mapper is an exact allow-list. It never takes a reference string from a
-payload. It builds the reference itself from the camera's own id, and accepts only two shapes:
+did not choose. *Amended by ADR-0083:* in account scope only, the vendor sign-in fields (EZVIZ
+account, password and region; Imou appId and appSecret) sync as `bridge-login` records; vendor
+tokens, codes and CAPTCHA answers still never do, and a shared scope never holds them.
+The mapper is an exact allow-list. It never takes a reference string from a
+payload. It builds the reference itself from the camera's own id, and accepts only these shapes:
 
 - `lan/<uuid>` (`CredentialRef::lan`), the password of a LAN camera;
 - `device-key/<device id with ':' replaced by '/'>` (`device_key_ref` in
   `src/camdeck-bridge/src/host/provider.rs`), the verification code of that device.
+- *Amended by ADR-0083:* `bridge-login/<bridge>/<account>/<field>`, the allow-listed sign-in
+  fields of a vendor account, account scope only.
 
 Every other prefix is refused, including `bridge/…` (vendor tokens and account passwords),
 `camdeck-sync/<profile>/sync/…` (device key and keyring), `camdeck-sync/auth/session` and
 `mcp/http-token`. A test feeds one reference of every known shape and expects exactly these two to
-pass.
+pass (three after ADR-0083).
 
 **Where plaintext lives.** On disk it lives only in the OS credential store (Windows Credential
 Manager with DPAPI, ADR-0007). A secret pulled from a share is stored under its own target,
@@ -357,6 +363,8 @@ Per-user data stays in each person's own account records, or on the device only:
 - Decoder, GPU, Eco mode and live-quality choices; recording and snapshot folders and their files;
   local paths.
 - MCP settings and tokens; bridge and vendor account details; the Peeper session.
+  *Amended by ADR-0083:* vendor sign-in fields sync to the user's own devices, never to a family
+  member.
 - Which shared cameras a member has hidden.
 - A camera's address and credentials, except to the members its sharer picked.
 

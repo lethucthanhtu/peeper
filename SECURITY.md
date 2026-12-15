@@ -62,8 +62,10 @@ Rules the code enforces:
 
 - `config.toml`, `layout.toml` and every other file in the data folder contain no secrets.
   They hold camera names, addresses, layout and settings only.
-- Peeper never stores your EZVIZ password. The EZVIZ bridge signs in with it once and keeps
-  only the resulting session.
+- The EZVIZ bridge signs in with your EZVIZ password and keeps only the resulting session.
+  Peeper itself keeps the password (and the Imou app ID and app secret) in Windows Credential
+  Manager only while **Sync camera passwords** is on, so it can sync them end to end encrypted to
+  your other devices (ADR-0083).
 - Verification codes and captcha answers typed during sign-in are used once and not stored.
 
 ## How bridges are kept away from secrets

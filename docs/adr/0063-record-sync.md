@@ -5,6 +5,7 @@
 - Builds on: [ADR-0051](0051-account-and-e2e-sync.md) ("Next lane: record push/pull"),
   [ADR-0061](0061-sign-in-sync-flow.md)
 - Amended by [ADR-0081](0081-account-pull-all.md) (2026-12-14): more record kinds sync (a `Secret` kind, camera preferences, a second address).
+- Amended by [ADR-0083](0083-sync-cloud-bridge-sign-ins.md) (2026-12-15): bridge sign-in fields (vendor account passwords, Imou appId/appSecret) sync as `secret` records when **Sync camera passwords** is on; vendor tokens still never sync.
 - Spec: [2026-12-09-record-sync](../superpowers/specs/2026-12-09-record-sync.md)
 
 ## Context
@@ -25,7 +26,9 @@ and records what changed from it.
 3. **Addresses inside the envelope, behind one flag (Q-24, confirmed by the owner).** Host, RTSP
    and ONVIF ports, username and stream paths sync only inside the E2EE envelope. They are behind
    the single constant `SYNC_CAMERA_ADDRESSES` in the record mapper, so turning them off is a flag
-   flip. Passwords, appKey/appSecret, tokens and verification codes never sync.
+   flip. Passwords, appKey/appSecret, tokens and verification codes never sync. *Amended by
+   ADR-0081 and ADR-0083:* passwords, verification codes and vendor sign-in fields (including the
+   Imou appSecret) now sync as `secret` records; tokens still never do.
 4. **Client-side natural-key merge (Q-24, confirmed by the owner).** On first sync, local items
    and decrypted remote records match by `DeviceId` or `provider + host + rtsp_port`, after
    decrypt, on the device. No host, IP or serial, and no unkeyed hash of them, is ever a
@@ -84,6 +87,10 @@ credentials, appKey/appSecret, tokens, verification codes, CAPTCHA), sign-in tok
 the keyring and recovery code, the `[sync]` and `mcp` sections, local paths, window state and
 layout, decoder and GPU choices, detection hardware settings, per-device switches, and for now
 per-camera extras and bridge accounts.
+
+*Amended by ADR-0081 and ADR-0083:* camera passwords and bridge sign-in fields (vendor account
+passwords, Imou appId/appSecret) now sync as `secret` records when **Sync camera passwords** is on.
+Vendor tokens, SMS codes and CAPTCHA answers still never sync.
 
 ## Threat notes
 

@@ -156,6 +156,30 @@ not loopback.
 The script always stops the stack and writes a PASS/FAIL table to
 `$env:CARGO_TARGET_DIR\sync-live\last-run.md`. It never touches a hosted project.
 
+### Bridge sign-in sync on two devices
+
+A manual check of [ADR-0083](adr/0083-sync-cloud-bridge-sign-ins.md) before a release that
+touches it. Use two clean Windows installs (two PCs or two Windows Sandbox runs) signed in to one
+throwaway Peeper account. In notes, issues and screenshots use fake values only
+(`user@example.com`, `FAKE-PASSWORD`, `fake-app-id`, `fake-app-secret`); type a real test account
+only into the app.
+
+1. **New device signs in.** On device A, with **Sync camera passwords** on, sign in to EZVIZ and
+   Imou in **Settings > Accounts & bridges**. On device B, sign in to the Peeper account. Within
+   one sync round, B lists both cloud accounts and their cameras play, with no password typed on B.
+2. **EZVIZ code path.** When EZVIZ asks B for an SMS code or a CAPTCHA, the bridges dialog opens
+   with a banner, once. Enter the code; the account signs in. If the automatic sign-in fails, B
+   shows **Sign in** with the fields filled in and does not retry by itself.
+3. **Imou token collision.** After B signs in to Imou, check that A's Imou cameras still play
+   (wait at least one token refresh). Note the result; if A goes Offline, record it in the ADR's
+   open risks.
+4. **Easy and Strict.** Run steps 1 to 3 on an Easy account and on a Strict account. With **Sync
+   camera passwords** off on A, B gets no cloud account and asks for a sign-in.
+5. **Delete synced data.** On B, press **Delete synced data**. The synced sign-ins are gone from
+   B's credential store, B's vendor sessions that are already signed in keep working, and A is
+   unchanged. Signing out of EZVIZ on B does not sign A out.
+6. Check that the app log on both devices holds no password, appSecret or code.
+
 ## What `scripts/check.ps1` runs
 
 `scripts\check.ps1` is the single local and CI gate (compatible with Windows PowerShell 5.1 and

@@ -1084,7 +1084,8 @@ ADR-0011). What it reads ([studio §4]):
 ### 6.4 Record sync (cameras and preferences)
 
 Signed-in PCs sync cameras and a set of preferences, end to end encrypted (ADR-0051, ADR-0063).
-Passwords and bridge credentials never leave the device, and `needs_secret` stays per PC.
+Passwords and bridge sign-in fields leave the device only sealed, as `secret` records behind
+`sync_passwords` (ADR-0081, ADR-0083); vendor tokens never do, and `needs_secret` stays per PC.
 
 - **Engine.** `src/camdeck-sync/src/records/` is pure: hybrid logical clock, envelope, merge,
   state, batching and backoff. It does no I/O.

@@ -170,15 +170,17 @@ labels are Vietnamese, because the bridges ship fixed text.
    (`Mã xác minh (SMS/email)`).
 4. A toast says **Signed in to ezviz.**
 
-Peeper never stores your EZVIZ password. It stores only the session tokens in Windows
-Credential Manager. If the session expires you see **Sign-in session expired. Please start
+Peeper stores the session tokens in Windows Credential Manager. With **Sync camera passwords**
+on, it also keeps the EZVIZ account, password and region there, so your other devices sign in
+by themselves (ADR-0083). If the session expires you see **Sign-in session expired. Please start
 again.** Sign in again.
 
 ### Imou, Dahua and Lechange
 
 The Imou bridge signs in with the **App ID** and **App Secret** of an app you created in the
 Imou open platform. Enter both and submit. The App Secret is held in Windows Credential
-Manager.
+Manager. With **Sync camera passwords** on, the App ID and App Secret also sync to your other
+devices.
 
 ### Cloud camera list
 
@@ -356,9 +358,11 @@ This is the first version, so some things stay on each PC:
   If another PC changes a camera's host, ports or user name, this
   PC deletes the password it stored for that camera and asks for it again, so the old password is
   never sent to the new address.
-- **Cloud accounts.** Bridge accounts and their credentials, app keys and secrets, tokens,
-  verification codes and CAPTCHA answers do not sync. They give direct access to your cameras, so
-  they stay on the device where you typed them. The **Devices that sync** list says so too.
+- **Cloud accounts sync only with Sync camera passwords on.** The EZVIZ account, password and
+  region and the Imou App ID and App Secret sync end to end encrypted, and a new device signs in
+  to each cloud account once by itself. If the vendor asks for a code there, the bridges dialog
+  opens. Session tokens, SMS codes and CAPTCHA answers never sync: each device keeps
+  its own session. On an Easy account the sync operator could read these passwords too.
 - **Account keys.** The sign-in session, device keys, the keyring and the recovery code stay on
   the PC.
 - **This PC's own setup.** Local paths, window state and layout, the decoder and GPU choices,

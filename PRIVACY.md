@@ -39,7 +39,9 @@ the `CAMDECK_HOME` environment variable if you set it. With the installer, `peep
 Secrets are stored in Windows Credential Manager, protected by your Windows sign-in. Their
 names start with `camdeck/`. They are: LAN camera passwords, values a cloud sign-in returns
 (such as session tokens), camera encryption keys or verification codes, and the token of the
-local MCP server. Peeper never stores your EZVIZ password; it uses it once to sign in. Codes you
+local MCP server. Peeper keeps your EZVIZ password (with the account and region) and the Imou
+app ID and app secret only while **Sync camera passwords** is on, so your other devices can sign
+in; with the switch off it uses the EZVIZ password once to sign in. Codes you
 type during sign-in (SMS, email, captcha) are used once and not stored. See
 [SECURITY.md](SECURITY.md) for details.
 
@@ -95,9 +97,11 @@ password. Without an account, Peeper stays in local mode and sends nothing to th
   random id that Peeper makes up (not a serial number or hardware id). Even in Strict mode, the
   service can see how many records you have, their kind, size and time, and your devices' public
   keys.
-- **What never syncs:** camera passwords, verification codes, cloud sign-in tokens and app
-  secrets. You enter them again on each device. Also never synced: file paths, window positions,
-  per-PC hardware choices, the MCP section and logs.
+- **What never syncs:** cloud sign-in tokens, and the SMS codes and CAPTCHA answers a vendor asks
+  for at sign-in. Camera passwords, device verification codes and cloud account sign-ins (EZVIZ
+  account, password and region; Imou app ID and app secret) sync only while **Sync camera
+  passwords** is on; otherwise you enter them again on each device. Also never synced: file
+  paths, window positions, per-PC hardware choices, the MCP section and logs.
 - **Keys:** each device keeps its key in the system secret store. A recovery code is made when
   you set up the account. What happens to it depends on the account's mode
   ([ADR-0077](docs/adr/0077-easy-mode-server-escrowed-recovery-code.md)):
