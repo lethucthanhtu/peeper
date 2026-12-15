@@ -423,13 +423,14 @@ fn delete_synced_data_reads_the_accounts_saved_on_disk() {
 fn a_sign_out_forgets_that_account_only() {
     let mut f = fixture(true);
     configured(&mut f);
-    on_account_op(&f.rt, "ezviz", "acc-1", AccountOp::Connect);
-    on_account_op(&f.rt, "ezviz", "acc-1", AccountOp::Disconnect);
+    let (n, _rx) = notifier();
+    on_account_op(&f.rt, &n, "ezviz", "acc-1", AccountOp::Connect);
+    on_account_op(&f.rt, &n, "ezviz", "acc-1", AccountOp::Disconnect);
     assert_eq!(
         get(&f, "ezviz", "acc-1", "password").as_deref(),
         Some(PASSWORD)
     );
-    on_account_op(&f.rt, "ezviz", "acc-1", AccountOp::Logout);
+    on_account_op(&f.rt, &n, "ezviz", "acc-1", AccountOp::Logout);
     assert_eq!(get(&f, "ezviz", "acc-1", "password"), None);
     assert_eq!(get(&f, "ezviz", "acc-1", "account"), None);
     assert!(
@@ -510,3 +511,6 @@ fn unreachable_cloud_keeps_the_submitted_step_open() {
     assert!(lock(&maps.steps).is_empty());
     assert!(lock(&maps.pending).is_empty());
 }
+
+#[path = "bridge_login_sync_tests.rs"]
+mod sync;

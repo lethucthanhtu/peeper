@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: a camera whose place on the map clearly lies inside the house is no longer called outdoor just because its pictures show sky (a window can); the sky only makes it less sure. A camera you move on the map is read again where it now stands instead of keeping the inside or outside guess from its old place until the next build.
 
 ### Fixed
+- Sync: a cloud account you add on this PC now syncs in the next round even before Peeper restarts, and signing in to it or out of it starts a round soon. When Peeper cannot keep a cloud sign-in for sync, it tries once more and then shows a warning.
 - Windows: Peeper starts on a clean Windows 10 or 11 without the Visual C++ Redistributable; it no longer stops with "VCRUNTIME140.dll was not found". Peeper, its helpers and the bridges now carry their own C runtime.
 - Sync: with more than 30 devices on an account, Peeper still tells you when a new device joins. Before, it forgot which devices you had seen. Signing out with "forget data" can no longer be undone by a device list saved just before it.
 

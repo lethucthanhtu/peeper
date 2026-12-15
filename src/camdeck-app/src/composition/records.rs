@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use camdeck_config::model::Config;
+use camdeck_config::store::ConfigStore;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::secret::SecretStore;
 use camdeck_lan::provider::LanProvider;
@@ -23,12 +25,12 @@ use crate::sync_flow::Account;
 pub(super) fn run(state: &AppState, rt: &Runtime, account: Account) {
     let service = rt.sync.clone();
     let records = rt.records.clone();
-    let cfg = state.to_config();
+    let (cfg, file) = (state.to_config(), rt.config.clone());
     let n = rt.notifier();
     rt.handle.spawn_blocking(move || {
         let result = service
             .check(&account)
-            .and_then(|()| records.pull(&cfg))
+            .and_then(|()| records.pull(&synced(cfg, &file)))
             .map(|(changes, base)| Pulled(changes, base));
         n.send(Msg::SyncPulled(result));
     });
@@ -39,10 +41,10 @@ pub(super) fn run(state: &AppState, rt: &Runtime, account: Account) {
 pub(super) fn push(state: &AppState, rt: &Runtime) {
     super::bridge_replay::after_round(state, rt);
     let records = rt.records.clone();
-    let cfg = state.to_config();
+    let (cfg, file) = (state.to_config(), rt.config.clone());
     let n = rt.notifier();
     rt.handle.spawn_blocking(move || {
-        n.send(Msg::SyncFinished(records.push(&cfg)));
+        n.send(Msg::SyncFinished(records.push(&synced(cfg, &file))));
     });
 }
 
@@ -51,9 +53,37 @@ pub(super) fn saved(state: &AppState, rt: &Runtime) {
     if state.settings.cloud_off || state.sync.account.is_none() {
         return;
     }
-    if rt.records.dirty(&state.to_config()) {
-        rt.notifier().send(Msg::SyncSoon);
+    let records = rt.records.clone();
+    let (cfg, file) = (state.to_config(), rt.config.clone());
+    let n = rt.notifier();
+    rt.handle.spawn_blocking(move || {
+        if records.dirty(&synced(cfg, &file)) {
+            n.send(Msg::SyncSoon);
+        }
+    });
+}
+
+/// `cfg` with the bridge accounts of `disk`, the config file: bridges save accounts there
+/// directly through [`ConfigStore`]'s
+/// [`BridgeAccountStore`](camdeck_bridge::host::provider::BridgeAccountStore) impl, so the copy
+/// in the state may be stale.
+pub(super) fn with_disk_accounts(mut cfg: Config, disk: &Config) -> Config {
+    for (id, b) in &mut cfg.bridges {
+        b.accounts = disk
+            .bridges
+            .get(id)
+            .map(|d| d.accounts.clone())
+            .unwrap_or_default();
     }
+    for (id, d) in &disk.bridges {
+        cfg.bridges.entry(id.clone()).or_insert_with(|| d.clone());
+    }
+    cfg
+}
+
+/// `cfg` as a round syncs it: with the bridge accounts of the config file.
+fn synced(cfg: Config, file: &ConfigStore) -> Config {
+    with_disk_accounts(cfg, &file.load_config().value)
 }
 
 /// The account signed out: drop the round in flight now, so a phase still running cannot
@@ -130,6 +160,10 @@ impl Runtime {
         self.sync_planned.store(planned, Ordering::Release);
     }
 }
+
+#[cfg(test)]
+#[path = "records_tests.rs"]
+mod disk_tests;
 
 #[cfg(test)]
 mod tests {

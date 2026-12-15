@@ -240,3 +240,6 @@ mod app;
 
 #[path = "runner_secret_tests.rs"]
 mod secrets;
+
+#[path = "runner_login_tests.rs"]
+mod logins;

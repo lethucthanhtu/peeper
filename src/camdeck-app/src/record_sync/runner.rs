@@ -22,7 +22,6 @@ use camdeck_sync::records::merge::Change;
 
 use super::bridge_login::PulledLogin;
 use super::guard::Base;
-use super::mapper::items;
 use super::round::{Pending, RoundError, finish, start};
 use super::secret_round::Local;
 use super::secret_store::Secrets;
@@ -45,7 +44,8 @@ pub trait RecordSync: Send + Sync {
     /// Phase two: `cfg` is the config after the pulled changes were applied. Pushes and saves.
     /// Without a pull before it, answers [`SyncError::Cancelled`].
     fn push(&self, cfg: &Config) -> Result<SyncReport, SyncError>;
-    /// Whether `cfg` holds synced fields that changed since the last push.
+    /// Whether what `cfg` syncs, stored passwords and cloud sign-ins included, changed since the
+    /// last push. May read the credential store, so call it off the UI thread.
     fn dirty(&self, cfg: &Config) -> bool;
     /// Drops the round in flight. A phase still running answers [`SyncError::Cancelled`].
     fn cancel(&self);
@@ -173,10 +173,11 @@ impl Records {
     }
 }
 
-/// A digest of what would sync from `cfg`. Payloads only; never stored or sent.
-fn digest(cfg: &Config) -> u64 {
+/// A digest of what `local` syncs. Payloads only; never stored or sent.
+fn digest(local: &Local) -> u64 {
     let mut h = DefaultHasher::new();
-    for item in items(cfg) {
+    for item in local.items() {
+        item.kind.hash(&mut h);
         item.local_id.hash(&mut h);
         item.payload.hash(&mut h);
     }
@@ -269,6 +270,7 @@ impl RecordSync for Records {
             (self.secrets.as_ref()).map_or_else(Vec::new, |s| s.apply(cfg, &held, base));
         pending.guard_secrets(&held, &passwords);
         let src = self.local(cfg, &passwords);
+        let sent = digest(&src);
         let mut report = finish(
             &*self.transport,
             &keyring,
@@ -281,7 +283,7 @@ impl RecordSync for Records {
         .map_err(sync_error)?;
         self.still(seen)?;
         self.first.store(false, Ordering::Release);
-        *self.pushed() = Some(digest(cfg));
+        *self.pushed() = Some(sent);
         report.at = i64::try_from(now / 1000).unwrap_or(0);
         report.passwords = (self.secrets.as_ref()).map_or_else(Vec::new, Secrets::take_stored);
         let r = &report;
@@ -291,7 +293,7 @@ impl RecordSync for Records {
     }
 
     fn dirty(&self, cfg: &Config) -> bool {
-        *self.pushed() != Some(digest(cfg))
+        *self.pushed() != Some(digest(&self.local(cfg, &[])))
     }
 
     fn cancel(&self) {

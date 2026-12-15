@@ -25,8 +25,9 @@ use secrecy::ExposeSecret;
 
 use super::Runtime;
 use super::runtime::{LoginMaps, Notifier, PendingLogin, on_login_step};
+use crate::i18n;
 use crate::record_sync::bridge_login::{allowed_fields, login_ref};
-use crate::state::{AccountOp, AppState};
+use crate::state::{AccountOp, AppState, BannerKind, Msg};
 
 /// The allowed fields typed during one sign-in, kept until it completes or ends.
 pub(super) struct Capture {
@@ -111,7 +112,7 @@ pub(super) fn finish_submit(
 ) {
     let carry = match (&step, capture) {
         (Ok(LoginStep::Complete { account_id, .. }), Some(c)) => {
-            c.store_for(bridge, account_id);
+            keep(&c, bridge, account_id, n);
             None
         }
         (Ok(LoginStep::UserInput { .. }), c) => c,
@@ -123,16 +124,33 @@ pub(super) fn finish_submit(
 impl Capture {
     /// Stores the kept fields of `account`, and deletes an allowed field this sign-in left
     /// empty so the stored set matches the last sign-in.
-    fn store_for(self, bridge: &str, account: &str) {
+    /// Tries every field; the error is the first refusal.
+    fn store_for(&self, bridge: &str, account: &str) -> Result<(), SecretError> {
+        let mut out = Ok(());
         for name in allowed_fields(bridge) {
             let r = login_ref(bridge, account, name);
             let done = match self.fields.get(*name) {
                 Some(v) if !v.expose_secret().is_empty() => self.store.set(&r, v),
                 _ => gone(self.store.delete(&r)),
             };
-            if done.is_err() {
-                tracing::warn!("keeping a cloud sign-in for sync failed");
-            }
+            out = out.and(done);
+        }
+        out
+    }
+}
+
+/// Stores the kept sign-in of `account`, trying once more when the store refuses, and asks for
+/// a round soon. When it still refuses, the user sees why; signing in again tries anew.
+fn keep(c: &Capture, bridge: &str, account: &str, n: &Notifier) {
+    match c
+        .store_for(bridge, account)
+        .or_else(|_| c.store_for(bridge, account))
+    {
+        Ok(()) => n.send(Msg::SyncSoon),
+        Err(e) => {
+            tracing::warn!("keeping a cloud sign-in for sync failed");
+            let e = Error::SecretStoreUnavailable(e.to_string());
+            n.banner(BannerKind::Warning, i18n::account_action_failed(&e));
         }
     }
 }
@@ -148,10 +166,18 @@ pub(super) fn forget_all(rt: &Runtime) {
     }
 }
 
-/// A sign-out of `account` forgets its kept sign-in on this device only (ADR-0083 decision 4).
-pub(super) fn on_account_op(rt: &Runtime, bridge: &str, account: &str, op: AccountOp) {
+/// A sign-out of `account` forgets its kept sign-in on this device only (ADR-0083 decision 4),
+/// and asks for a round soon.
+pub(super) fn on_account_op(
+    rt: &Runtime,
+    n: &Notifier,
+    bridge: &str,
+    account: &str,
+    op: AccountOp,
+) {
     if op == AccountOp::Logout {
         forget(&*rt.store, bridge, account);
+        n.send(Msg::SyncSoon);
     }
 }
 

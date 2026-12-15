@@ -205,25 +205,12 @@ fn spawn_tile(state: &AppState, rt: &mut Runtime, id: DeviceId) -> bool {
     true
 }
 
-/// `config.toml` from `state`, keeping the bridge accounts already on disk: bridges save
-/// them directly through [`ConfigStore`](camdeck_config::store::ConfigStore)'s
-/// [`BridgeAccountStore`](camdeck_bridge::host::provider::BridgeAccountStore) impl, so the copy in
-/// `state` may be stale.
+/// `config.toml` from `state`, keeping the bridge accounts already on disk
+/// ([`records::with_disk_accounts`]).
 fn save_config(state: &AppState, rt: &Runtime, n: &Notifier) {
-    let result = rt.config.modify_config(|disk| {
-        let mut config = state.to_config();
-        for (id, b) in &mut config.bridges {
-            b.accounts = disk
-                .bridges
-                .get(id)
-                .map(|d| d.accounts.clone())
-                .unwrap_or_default();
-        }
-        for (id, d) in disk.bridges.clone() {
-            config.bridges.entry(id).or_insert(d);
-        }
-        *disk = config;
-    });
+    let result = rt
+        .config
+        .modify_config(|disk| *disk = records::with_disk_accounts(state.to_config(), disk));
     if let Err(e) = result {
         tracing::warn!(error = %e, "saving config.toml failed");
         n.banner(BannerKind::Warning, i18n::settings_save_failed());
@@ -1038,7 +1025,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             let Some(p) = bridge(rt, &id, &n) else {
                 return;
             };
-            bridge_login::on_account_op(rt, &id, &account, op);
+            bridge_login::on_account_op(rt, &n, &id, &account, op);
             rt.handle.spawn(async move {
                 let r = match op {
                     AccountOp::Connect => p.account_connect(&account).await,
