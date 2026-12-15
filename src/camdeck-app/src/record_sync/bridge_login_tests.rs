@@ -1,67 +1,22 @@
-//! The bridge sign-in payload, its allow-list and its store side. Every value here is fake.
+//! The bridge sign-in payload and its allow-list. Every value here is fake.
 
-use std::sync::Arc;
-
-use camdeck_config::model::{AccountMeta, BridgeConfig, Config};
-use camdeck_core::secret::{InMemorySecretStore, SecretStore, SecretString};
+use camdeck_config::model::Config;
 use camdeck_sync::RecordKind;
-use camdeck_sync::records::merge::Change;
-use secrecy::ExposeSecret;
-
-use super::*;
-use crate::record_sync::guard::Base;
-use crate::record_sync::secret::{RoundCodec, SecretPayload};
-use crate::record_sync::secret_store::Secrets;
 use camdeck_sync::records::merge::Codec;
 
-const USER: &str = "fake-user";
-const PASSWORD: &str = "FAKE-PASSWORD";
+use super::*;
+use crate::record_sync::secret::{RoundCodec, SecretPayload};
 
-fn ezviz_json(extra: &str) -> Vec<u8> {
+pub(crate) const USER: &str = "fake-user";
+pub(crate) const PASSWORD: &str = "FAKE-PASSWORD";
+
+/// An EZVIZ sign-in payload of `acc-1` with `extra` JSON appended to its fields.
+pub(crate) fn ezviz_json(extra: &str) -> Vec<u8> {
     format!(
         r#"{{"schema":1,"kind":"bridge_login","bridge":"ezviz","account":"acc-1","label":"Home",
         "salt":"00ff","fields":{{"account":"{USER}","password":"{PASSWORD}"{extra}}}}}"#
     )
     .into_bytes()
-}
-
-fn cfg_with(sync: bool, accounts: &[&str]) -> Config {
-    let mut cfg = Config::default();
-    cfg.sync.sync_passwords = sync;
-    let accounts = accounts
-        .iter()
-        .map(|a| AccountMeta {
-            account_id: (*a).to_owned(),
-            display_name: Some("Home".into()),
-            credential_refs: Vec::new(),
-        })
-        .collect();
-    cfg.bridges.insert(
-        "ezviz".into(),
-        BridgeConfig {
-            enabled: true,
-            accounts,
-        },
-    );
-    cfg
-}
-
-fn get(store: &InMemorySecretStore, field: &str) -> Option<String> {
-    let s = store.get(&login_ref("ezviz", "acc-1", field)).ok()?;
-    Some(s.expose_secret().to_owned())
-}
-
-fn set(store: &InMemorySecretStore, field: &str, value: &str) {
-    let at = login_ref("ezviz", "acc-1", field);
-    store.set(&at, &SecretString::from(value)).expect("set");
-}
-
-fn pulled(payload: Vec<u8>) -> Change {
-    Change::Upsert {
-        kind: RecordKind::Secret,
-        local_id: "bridge-login:ezviz:acc-1".into(),
-        payload,
-    }
 }
 
 #[test]
@@ -130,7 +85,13 @@ fn a_payload_with_no_allowed_field_or_a_bad_name_is_unreadable() {
 #[test]
 fn builds_that_only_know_camera_passwords_skip_the_record() {
     let bytes = ezviz_json("");
+    // An older build fails on the unknown kind, as this build's camera decode does on the
+    // missing camera.
     assert!(SecretPayload::decode(&bytes).is_none());
+    // A camera payload that carries the sign-in kind is not read as a camera password.
+    let lan_as_login = br#"{"schema":1,"camera":"lan:aa","kind":"bridge_login","login":"x",
+        "salt":"00","value":"p"}"#;
+    assert!(SecretPayload::decode(lan_as_login).is_none());
     // A camera password is not read as a sign-in either.
     let lan = br#"{"schema":1,"camera":"lan:aa","kind":"lan_password","login":"x","salt":"00",
         "value":"p"}"#;
@@ -153,106 +114,6 @@ fn debug_never_shows_a_value() {
 }
 
 #[test]
-fn push_reads_allowed_refs_only_while_passwords_sync() {
-    let store = Arc::new(InMemorySecretStore::new());
-    let secrets = Secrets::new(store.clone());
-    set(&store, "account", USER);
-    set(&store, "password", PASSWORD);
-    set(&store, "sessionId", "fake-session");
-    let off = cfg_with(false, &["acc-1"]);
-    assert!(
-        secrets
-            .local(&off, &[])
-            .items()
-            .iter()
-            .all(|i| i.kind != RecordKind::Secret)
-    );
-    let on = cfg_with(true, &["acc-1"]);
-    let items = secrets.local(&on, &[]).items();
-    let item = items
-        .iter()
-        .find(|i| i.local_id == "bridge-login:ezviz:acc-1")
-        .expect("item");
-    let p = BridgeLoginPayload::decode(&item.payload).expect("decode");
-    let names: Vec<&str> = p.fields.keys().map(String::as_str).collect();
-    assert_eq!(names, ["account", "password"]);
-    assert!(!String::from_utf8_lossy(&item.payload).contains("fake-session"));
-    // An account without stored sign-in fields has no item.
-    let other = cfg_with(true, &["acc-9"]);
-    assert!(
-        secrets
-            .local(&other, &[])
-            .items()
-            .iter()
-            .all(|i| i.kind != RecordKind::Secret)
-    );
-}
-
-#[test]
-fn pull_writes_allowed_refs_and_lists_the_pending_sign_in() {
-    let store = Arc::new(InMemorySecretStore::new());
-    let secrets = Secrets::new(store.clone());
-    let cfg = cfg_with(true, &[]);
-    let held = [pulled(ezviz_json(r#","sessionId":"fake-session""#))];
-    secrets.apply(&cfg, &held, &Base::default());
-    assert_eq!(get(&store, "account").as_deref(), Some(USER));
-    assert_eq!(get(&store, "password").as_deref(), Some(PASSWORD));
-    assert_eq!(get(&store, "sessionId"), None);
-    let pending = secrets.pending_replays(&cfg);
-    assert_eq!(
-        pending,
-        [PulledLogin {
-            bridge: "ezviz".into(),
-            account: "acc-1".into(),
-            label: "Home".into(),
-        }]
-    );
-    // Not reported as a camera password.
-    assert!(secrets.take_stored().is_empty());
-    // Once the account exists here it is no longer pending.
-    assert!(
-        secrets
-            .pending_replays(&cfg_with(true, &["acc-1"]))
-            .is_empty()
-    );
-}
-
-#[test]
-fn pull_is_blocked_while_passwords_do_not_sync() {
-    let store = Arc::new(InMemorySecretStore::new());
-    let secrets = Secrets::new(store.clone());
-    let cfg = cfg_with(false, &[]);
-    secrets.apply(&cfg, &[pulled(ezviz_json(""))], &Base::default());
-    assert_eq!(get(&store, "password"), None);
-    assert!(secrets.pending_replays(&cfg).is_empty());
-}
-
-#[test]
-fn a_record_under_another_id_is_not_applied() {
-    let store = Arc::new(InMemorySecretStore::new());
-    let secrets = Secrets::new(store.clone());
-    let change = Change::Upsert {
-        kind: RecordKind::Secret,
-        local_id: "bridge-login:ezviz:acc-2".into(),
-        payload: ezviz_json(""),
-    };
-    secrets.apply(&cfg_with(true, &[]), &[change], &Base::default());
-    assert_eq!(get(&store, "password"), None);
-}
-
-#[test]
-fn pending_excludes_accounts_that_exist_here() {
-    let pulled = |account: &str| PulledLogin {
-        bridge: "ezviz".into(),
-        account: account.into(),
-        label: String::new(),
-    };
-    let cfg = cfg_with(true, &["acc-1"]);
-    let list = [pulled("acc-1"), pulled("acc-2"), pulled("acc-2")];
-    assert_eq!(pending_replays(&cfg, &list), [pulled("acc-2")]);
-}
-
-#[test]
 fn the_round_codec_maps_and_compares_sign_ins() {
     let cfg = Config::default();
     let codec = RoundCodec { cfg: &cfg };
@@ -269,4 +130,45 @@ fn the_round_codec_maps_and_compares_sign_ins() {
         .expect("utf8")
         .replace(PASSWORD, "FAKE-2");
     assert!(!codec.same(RecordKind::Secret, &a, other_value.as_bytes()));
+}
+
+#[test]
+fn imou_keeps_its_own_fields_only() {
+    let json = br#"{"schema":1,"kind":"bridge_login","bridge":"imou","account":"acc-1",
+        "label":"Office","salt":"00","fields":{"appId":"fake-id","appSecret":"FAKE-SECRET",
+        "password":"FAKE-PASSWORD","accessToken":"fake-token"}}"#;
+    let p = BridgeLoginPayload::decode(json).expect("decode");
+    let names: Vec<&str> = p.fields.keys().map(String::as_str).collect();
+    assert_eq!(names, ["appId", "appSecret"]);
+    assert_eq!(p.local_id(), "bridge-login:imou:acc-1");
+}
+
+#[test]
+fn every_allowed_field_belongs_to_a_bridge() {
+    for bridge in ["ezviz", "imou"] {
+        assert!(allowed_fields(bridge).iter().all(|f| any_allowed(f)));
+    }
+    for never in [
+        "smsCode",
+        "sessionId",
+        "refreshSessionId",
+        "accessToken",
+        "featureCode",
+    ] {
+        assert!(!any_allowed(never), "{never}");
+    }
+    assert!(allowed_fields("unknown").is_empty());
+}
+
+#[test]
+fn a_label_that_could_fake_another_account_is_unreadable() {
+    for label in ["Home\u{202e}", "Ho\nme", "\u{2066}Home"] {
+        let json = String::from_utf8(ezviz_json(""))
+            .expect("utf8")
+            .replace("\"Home\"", &serde_json::to_string(label).expect("json"));
+        assert!(
+            BridgeLoginPayload::decode(json.as_bytes()).is_none(),
+            "{label:?}"
+        );
+    }
 }

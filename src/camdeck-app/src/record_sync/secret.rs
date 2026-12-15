@@ -165,9 +165,10 @@ impl Codec for RoundCodec<'_> {
         }
     }
 
-    /// A secret goes to the camera it names, or else to the one camera here with its login, or
-    /// else (a camera this round brings) to the id it names. Whether it is used is decided when
-    /// it is applied, against the camera as it is by then.
+    /// A cloud sign-in goes to its own `bridge-login:` id. A camera password goes to the camera
+    /// it names, or else to the one camera here with its login, or else (a camera this round
+    /// brings) to the id it names. Whether it is used is decided when it is applied, against the
+    /// camera as it is by then.
     fn local_id(&self, kind: RecordKind, payload: &[u8]) -> Option<String> {
         if kind != RecordKind::Secret {
             return ConfigCodec.local_id(kind, payload);

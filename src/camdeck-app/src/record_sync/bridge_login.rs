@@ -23,16 +23,23 @@ pub const ID_PREFIX: &str = "bridge-login:";
 /// Longest bridge id, account id or label a payload may carry, in bytes.
 const MAX_NAME: usize = 256;
 
-/// Every field name any bridge may sync. A field outside it is never even read into memory.
-const ANY_ALLOWED: &[&str] = &["account", "password", "region", "appId", "appSecret"];
+/// The sign-in fields each bridge may sync. A field on no list is skipped unread, never kept.
+const ALLOWED: &[(&str, &[&str])] = &[
+    ("ezviz", &["account", "password", "region"]),
+    ("imou", &["appId", "appSecret"]),
+];
 
 /// The sign-in fields `bridge` may sync; empty for a bridge without synced sign-ins.
 pub fn allowed_fields(bridge: &str) -> &'static [&'static str] {
-    match bridge {
-        "ezviz" => &["account", "password", "region"],
-        "imou" => &["appId", "appSecret"],
-        _ => &[],
-    }
+    ALLOWED
+        .iter()
+        .find(|(b, _)| *b == bridge)
+        .map_or(&[], |(_, fields)| fields)
+}
+
+/// Whether some bridge may sync a field called `name`.
+fn any_allowed(name: &str) -> bool {
+    ALLOWED.iter().any(|(_, fields)| fields.contains(&name))
 }
 
 /// The local id of the sign-in of `account` on `bridge`.
@@ -48,6 +55,15 @@ pub fn login_ref(bridge: &str, account: &str, field: &str) -> CredentialRef {
 /// Whether `s` can name a bridge, account or field inside a credential ref.
 pub(super) fn name_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= MAX_NAME && !s.contains('/') && !s.chars().any(char::is_control)
+}
+
+/// Whether `s` can be shown as an account label: short, with no control or bidi-override
+/// character that could make it look like another account.
+fn label_ok(s: &str) -> bool {
+    s.len() <= MAX_NAME
+        && !s.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
 }
 
 /// A sign-in as it syncs.
@@ -105,7 +121,7 @@ impl BridgeLoginPayload {
             && p.kind == SecretKind::BridgeLogin
             && name_ok(&p.bridge)
             && name_ok(&p.account)
-            && p.label.len() <= MAX_NAME
+            && label_ok(&p.label)
             && !p.fields.is_empty();
         ok.then_some(p)
     }
@@ -124,7 +140,7 @@ impl BridgeLoginPayload {
     }
 }
 
-/// Reads the `fields` map, skipping the value of every name not in [`ANY_ALLOWED`] unread.
+/// Reads the `fields` map, skipping the value of every name no bridge may sync unread.
 fn allowed_only<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<BTreeMap<String, SecretValue>, D::Error> {
@@ -137,7 +153,7 @@ fn allowed_only<'de, D: Deserializer<'de>>(
         fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
             let mut out = BTreeMap::new();
             while let Some(name) = map.next_key::<String>()? {
-                if ANY_ALLOWED.contains(&name.as_str()) {
+                if any_allowed(&name) {
                     out.insert(name, map.next_value::<SecretValue>()?);
                 } else {
                     map.next_value::<IgnoredAny>()?;
@@ -150,6 +166,8 @@ fn allowed_only<'de, D: Deserializer<'de>>(
 }
 
 /// A sign-in pulled from another device. Names only; the values stay in the credential store.
+/// Held in memory for the app run only: after a restart the list starts empty, because a
+/// record already pulled is not pulled again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PulledLogin {
     pub bridge: String,
@@ -177,4 +195,4 @@ pub fn pending_replays(cfg: &Config, pulled: &[PulledLogin]) -> Vec<PulledLogin>
 
 #[cfg(test)]
 #[path = "bridge_login_tests.rs"]
-mod tests;
+pub(super) mod tests;

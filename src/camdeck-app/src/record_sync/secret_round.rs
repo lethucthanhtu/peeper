@@ -17,11 +17,12 @@ use camdeck_sync::records::{HlcClock, SyncState};
 use super::applying::Expect;
 use super::mapper::{KINDS, items};
 
-/// What a round syncs from this device: the config, and the camera passwords when the user lets
-/// them sync.
+/// What a round syncs from this device: the config, and the camera passwords and cloud sign-ins
+/// when the user lets passwords sync.
 pub struct Local<'a> {
     pub cfg: &'a Config,
-    /// One item per camera password to sync, or `None` while passwords do not sync.
+    /// One item per camera password or cloud sign-in to sync, or `None` while passwords do not
+    /// sync.
     pub secrets: Option<Vec<LocalItem>>,
 }
 

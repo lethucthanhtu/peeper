@@ -2,7 +2,8 @@
 //!
 //! [`Secrets::local`] reads the LAN passwords this device holds into synced items, and
 //! [`Secrets::apply`] writes pulled ones into the store, each only for a camera whose login has
-//! the fingerprint the password was typed for. Nothing here logs or formats a password; errors
+//! the fingerprint the password was typed for. Cloud sign-ins (ADR-0083) ride along through
+//! [`super::bridge_login_store`]. Nothing here logs or formats a password; errors
 //! are logged by a fixed message only.
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -101,8 +102,9 @@ impl Secrets {
     }
 
     /// What a round syncs from `cfg`. With "Sync camera passwords" on, one item per LAN camera
-    /// whose password is stored here. A camera that waits for a new password is left out, unless
-    /// it is in `fresh` (its password just came from another device).
+    /// whose password is stored here, and one per cloud account with sign-in fields stored here.
+    /// A camera that waits for a new password is left out, unless it is in `fresh` (its password
+    /// just came from another device).
     pub fn local<'a>(&self, cfg: &'a Config, fresh: &[String]) -> Local<'a> {
         if !cfg.sync.sync_passwords {
             return Local::from(cfg);
@@ -137,7 +139,7 @@ impl Secrets {
             return Vec::new();
         }
         let live = self.local(cfg, &[]).secrets.unwrap_or_default();
-        let mut stored = Vec::new();
+        let (mut stored, mut logins) = (Vec::new(), Vec::new());
         for change in held {
             let Change::Upsert {
                 kind: RecordKind::Secret,
@@ -151,7 +153,7 @@ impl Secrets {
                 if !base.edited(&live, RecordKind::Secret, local_id)
                     && self.logins.apply(&*self.store, local_id, payload)
                 {
-                    stored.push(local_id.clone());
+                    logins.push(local_id.clone());
                 }
                 continue;
             }
@@ -177,11 +179,12 @@ impl Secrets {
             }
         }
         let mut unreported = self.unreported();
-        for id in stored.iter().filter(|id| !id.starts_with(ID_PREFIX)) {
+        for id in &stored {
             if !unreported.contains(id) {
                 unreported.push(id.clone());
             }
         }
+        stored.append(&mut logins);
         stored
     }
 

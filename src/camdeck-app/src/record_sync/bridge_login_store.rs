@@ -19,12 +19,13 @@ use super::bridge_login::{
 };
 use super::secret::SecretValue;
 
-/// The stored synced fields of `account` on `bridge`, by name.
+/// The stored synced fields of `account` on `bridge`, by name. `None` when a field could not be
+/// read, so a store fault never syncs a partial sign-in over a whole one.
 fn stored_fields(
     store: &dyn SecretStore,
     bridge: &str,
     account: &str,
-) -> BTreeMap<String, SecretValue> {
+) -> Option<BTreeMap<String, SecretValue>> {
     let mut out = BTreeMap::new();
     for field in allowed_fields(bridge) {
         match store.get(&login_ref(bridge, account, field)) {
@@ -34,10 +35,13 @@ fn stored_fields(
                 }
             }
             Err(SecretError::NotFound) => {}
-            Err(_) => tracing::warn!("a cloud sign-in could not be read for sync"),
+            Err(_) => {
+                tracing::warn!("a cloud sign-in could not be read for sync");
+                return None;
+            }
         }
     }
-    out
+    Some(out)
 }
 
 /// One item per account of `cfg` that has synced sign-in fields stored here, salted with `salt`.
@@ -45,7 +49,9 @@ pub fn local_items(store: &dyn SecretStore, cfg: &Config, salt: &str) -> Vec<Loc
     let mut items = Vec::new();
     for (bridge, b) in &cfg.bridges {
         for a in b.accounts.iter().filter(|a| name_ok(&a.account_id)) {
-            let fields = stored_fields(store, bridge, &a.account_id);
+            let Some(fields) = stored_fields(store, bridge, &a.account_id) else {
+                continue;
+            };
             if fields.is_empty() {
                 continue;
             }
@@ -61,7 +67,7 @@ pub fn local_items(store: &dyn SecretStore, cfg: &Config, salt: &str) -> Vec<Loc
     items
 }
 
-/// The sign-ins pulled during this app run.
+/// The sign-ins pulled during this app run (memory only; empty again after a restart).
 #[derive(Default)]
 pub struct Logins {
     pulled: Mutex<Vec<PulledLogin>>,
@@ -104,3 +110,7 @@ impl Logins {
         pending_replays(cfg, &self.pulled())
     }
 }
+
+#[cfg(test)]
+#[path = "bridge_login_store_tests.rs"]
+mod tests;
