@@ -9,6 +9,8 @@
 - Amended by [ADR-0081](0081-account-pull-all.md) (2026-12-14): an Easy account also syncs
   camera passwords, by default and with a warning line. Owner decision 2 in §1, the password
   switch rules in §4 and the Strict-only gate of §6 no longer apply.
+- Amended by [ADR-0085](0085-peeper-account-is-the-only-sign-in.md) (Proposed 2026-12-16): Easy
+  never syncs a vendor session, because the operator could then skip the vendor's SMS check.
 
 ## Context
 

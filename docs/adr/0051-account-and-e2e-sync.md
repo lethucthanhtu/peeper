@@ -13,6 +13,9 @@
   device verification codes (`device-key/…`) sync as `secret` records under **Sync camera
   passwords**, and the `bridge_account` kind gets a producer. Vendor tokens, SMS codes and CAPTCHA
   answers still never sync.
+- Amended by [ADR-0085](0085-peeper-account-is-the-only-sign-in.md) (Proposed 2026-12-16): if the
+  vendor proof passes, a Strict account may sync the EZVIZ session (not the Imou token) under a
+  `session_sync` switch. Until then vendor tokens never sync.
 
 ## Context
 

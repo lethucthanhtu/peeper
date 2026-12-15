@@ -8,6 +8,9 @@
   [ADR-0063](0063-record-sync.md) (`bridge_account` gets a producer),
   [ADR-0051](0051-account-and-e2e-sync.md) (device verification codes sync again, under the
   `sync_passwords` switch)
+- Amended by [ADR-0085](0085-peeper-account-is-the-only-sign-in.md) (Proposed 2026-12-16): on a
+  Strict account with session sync on, the decision (e) EZVIZ banner is not needed and the test-plan
+  allow-list gains the session fields. Until it is Accepted, both hold as written.
 - Builds on: ADR-0063 (record sync), ADR-0066 (`secret` kind), ADR-0077 (Easy and Strict),
   ADR-0081, ADR-0083
 - Acceptance: [CRITICAL.md](../CRITICAL.md), "Signing in with the Peeper account on another

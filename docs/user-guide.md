@@ -172,8 +172,8 @@ labels are Vietnamese, because the bridges ship fixed text.
 
 Peeper stores the session tokens in Windows Credential Manager. With **Sync camera passwords**
 on, it also keeps the EZVIZ account, password and region there, so your other devices sign in
-by themselves (ADR-0083). If the session expires you see **Sign-in session expired. Please start
-again.** Sign in again.
+by themselves (ADR-0083); EZVIZ may ask that device for one code. If the session expires you see
+**Sign-in session expired. Please start again.** Sign in again.
 
 ### Imou, Dahua and Lechange
 
@@ -259,8 +259,8 @@ The camera list no longer shows bridge rows under the cameras.
 > runs in **Local mode**: every feature works, and everything stays on this PC. Sign-in works only
 > in a build that was set up with a sync service; in other builds, **Settings > Accounts &
 > bridges > Peeper account** shows "Local mode" and no sign-in button. When you do sign in, your
-> cameras and some settings sync between your PCs, end to end encrypted. Camera passwords never
-> sync (see [What syncs](#what-syncs)).
+> cameras and some settings sync between your PCs, end to end encrypted. Camera passwords and
+> cloud sign-ins sync only with **Sync camera passwords** on (see [What syncs](#what-syncs)).
 
 An account is optional. If you want one, signing in is the only step you must take. There is no
 password to make and no passphrase: you sign in with Google, and Peeper makes the encryption keys
@@ -363,6 +363,8 @@ This is the first version, so some things stay on each PC:
   to each cloud account once by itself. If the vendor asks for a code there, the bridges dialog
   opens. Session tokens, SMS codes and CAPTCHA answers never sync: each device keeps
   its own session. On an Easy account the sync operator could read these passwords too.
+- **LAN cameras on another network** need Tailscale or a VPN to that network. Peeper has no
+  relay.
 - **Account keys.** The sign-in session, device keys, the keyring and the recovery code stay on
   the PC.
 - **This PC's own setup.** Local paths, window state and layout, the decoder and GPU choices,

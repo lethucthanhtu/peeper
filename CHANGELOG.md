@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: a camera whose place on the map clearly lies inside the house is no longer called outdoor just because its pictures show sky (a window can); the sky only makes it less sure. A camera you move on the map is read again where it now stands instead of keeping the inside or outside guess from its old place until the next build.
 
 ### Fixed
+- Docs: the user guide no longer says camera passwords never sync, and it says that EZVIZ may ask a new device for one code and that LAN cameras on another network need Tailscale or a VPN.
 - Sync: cloud accounts synced from another device now sign in automatically, also on devices already updated to 0.5.55, so their cloud cameras open.
 - Sync: a cloud account you add on this PC now syncs in the next round even before Peeper restarts, and signing in to it or out of it starts a round soon. When Peeper cannot keep a cloud sign-in for sync, it tries once more and then shows a warning.
 - Windows: Peeper starts on a clean Windows 10 or 11 without the Visual C++ Redistributable; it no longer stops with "VCRUNTIME140.dll was not found". Peeper, its helpers and the bridges now carry their own C runtime.

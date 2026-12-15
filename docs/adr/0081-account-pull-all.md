@@ -12,6 +12,8 @@
 - Amended by [ADR-0084](0084-reconcile-sync-state-per-account-and-camera.md) (2026-12-15): the
   Easy-mode secret gate is `sync_passwords` alone (the unused Strict-only helper goes), and
   `needs_secret` applies to LAN cameras only.
+- Amended by [ADR-0085](0085-peeper-account-is-the-only-sign-in.md) (Proposed 2026-12-16): with
+  session sync, Remove device must also sign out at the vendor; a server relay stays rejected.
 - Builds on: [ADR-0051](0051-account-and-e2e-sync.md) (account keys), ADR-0063 (record sync),
   ADR-0066 (`secret` kind), ADR-0077 (Easy and Strict)
 

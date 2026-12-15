@@ -6,6 +6,9 @@
   [ADR-0061](0061-sign-in-sync-flow.md)
 - Amended by [ADR-0081](0081-account-pull-all.md) (2026-12-14): more record kinds sync (a `Secret` kind, camera preferences, a second address).
 - Amended by [ADR-0083](0083-sync-cloud-bridge-sign-ins.md) (2026-12-15): bridge sign-in fields (vendor account passwords, Imou appId/appSecret) sync as `secret` records when **Sync camera passwords** is on; vendor tokens still never sync.
+- Amended by [ADR-0085](0085-peeper-account-is-the-only-sign-in.md) (Proposed 2026-12-16):
+  a synced vendor session would need an expiry, because `secret` rows are never
+  tombstoned and a sign-out cannot reach the other devices.
 - Spec: [2026-12-09-record-sync](../superpowers/specs/2026-12-09-record-sync.md)
 
 ## Context

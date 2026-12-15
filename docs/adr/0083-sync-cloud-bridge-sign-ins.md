@@ -9,6 +9,10 @@
 - Amended by [ADR-0084](0084-reconcile-sync-state-per-account-and-camera.md) (2026-12-15): sign-ins
   are reconciled from the full local state, not only captured at sign-in; `device-key/…` entries
   now sync under the same switch; a `bridge_account` record and per-item status are added.
+- Amended by [ADR-0085](0085-peeper-account-is-the-only-sign-in.md) (Proposed 2026-12-16): the
+  rejection of vendor session sync is reopened for Strict accounts, after a vendor proof and
+  behind a `session_sync` switch, and a vendor sign-out would reach the other devices (decision
+  4). Until it is Accepted, "Never synced" holds as written.
 - Builds on: ADR-0063 (record sync), ADR-0066 (`secret` kind), ADR-0077 (Easy and Strict),
   ADR-0081 (account pull-all, `sync_passwords`)
 
