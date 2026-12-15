@@ -465,10 +465,12 @@ impl SyncFlow {
         }
         match result {
             Ok(KeyOutcome::Ready) => {
+                tracing::info!(target: "sync", unlock = "ready");
                 self.keys = KeyPhase::Ready;
                 self.account.clone()
             }
             Ok(KeyOutcome::NewRecovery(code)) => {
+                tracing::info!(target: "sync", unlock = "recovery");
                 self.keys = KeyPhase::ShowRecovery {
                     code,
                     replaced: false,
@@ -479,11 +481,14 @@ impl SyncFlow {
             Ok(KeyOutcome::Escrowed) => {
                 // Easy: the server holds the code, so there is nothing to save. We just made
                 // the account that way, so the mode is known without a read.
+                tracing::info!(target: "sync", unlock = "easy");
                 self.keys = KeyPhase::Ready;
                 self.mode.set_known(EscrowMode::Easy, EscrowStatus::Stored);
                 self.account.clone()
             }
             Ok(KeyOutcome::AwaitingApproval { code, confirmed }) => {
+                let reason = crate::cloud::diag::Reason::AwaitingApproval;
+                tracing::info!(target: "sync", unlock = "strict", %reason);
                 self.keys = KeyPhase::AwaitingApproval { code, confirmed };
                 self.status = SyncStatus::NeedsKey;
                 None

@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use camdeck_config::model::Config;
 use camdeck_core::secret::SecretStore;
 use camdeck_sync::Keyring;
+use camdeck_sync::records::HlcError;
 use camdeck_sync::records::merge::Change;
 
 use super::guard::Base;
@@ -25,6 +26,7 @@ use super::round::{Pending, RoundError, finish, start};
 use super::secret_round::Local;
 use super::secret_store::Secrets;
 use super::state_file::StateFile;
+use crate::cloud::diag::{self, Reason};
 use crate::cloud::records::{RecordTransport, TransportError};
 use crate::sync_flow::{SyncError, SyncReport};
 
@@ -176,9 +178,22 @@ fn digest(cfg: &Config) -> u64 {
     h.finish()
 }
 
-/// The sentence the UI shows for why a round stopped.
-fn sync_error(e: RoundError) -> SyncError {
+/// The reason code of a round failure the user can act on (connection or clock).
+fn round_reason(e: &RoundError) -> Option<Reason> {
     match e {
+        RoundError::Transport(TransportError::Offline) => Some(Reason::Offline),
+        RoundError::Transport(TransportError::Limited | TransportError::Server) => {
+            Some(Reason::Network)
+        }
+        RoundError::Clock(HlcError::TooFarAhead) => Some(Reason::ClockSkew),
+        _ => None,
+    }
+}
+
+/// The sentence the UI shows for why a round stopped; logged with a reason code when it has one.
+fn sync_error(e: RoundError) -> SyncError {
+    let reason = round_reason(&e);
+    let error = match e {
         RoundError::Transport(t) => match t {
             TransportError::Offline | TransportError::Limited | TransportError::Server => {
                 SyncError::Network
@@ -191,6 +206,13 @@ fn sync_error(e: RoundError) -> SyncError {
         RoundError::Record(_) => SyncError::Refused,
         RoundError::Load(_) | RoundError::Save(_) => SyncError::Disk,
         RoundError::Cancelled => SyncError::Cancelled,
+    };
+    match reason {
+        Some(reason) => diag::fail("round", error, reason),
+        None => {
+            tracing::warn!(target: "sync", ?error, "round failed");
+            error
+        }
     }
 }
 
@@ -199,6 +221,8 @@ impl RecordSync for Records {
         let seen = self.epoch();
         let keyring = self.keys.keyring()?;
         let first = self.first.load(Ordering::Acquire);
+        diag::LAST.clear();
+        tracing::info!(target: "sync", first, "round start");
         let started = start(
             &*self.transport,
             &keyring,
@@ -255,6 +279,9 @@ impl RecordSync for Records {
         *self.pushed() = Some(digest(cfg));
         report.at = i64::try_from(now / 1000).unwrap_or(0);
         report.passwords = (self.secrets.as_ref()).map_or_else(Vec::new, Secrets::take_stored);
+        let r = &report;
+        tracing::info!(target: "sync", pulled = r.pulled, pushed = r.pushed, conflicts = r.conflicts,
+            unreadable = r.unreadable, too_large = r.too_large, "round ok");
         Ok(report)
     }
 

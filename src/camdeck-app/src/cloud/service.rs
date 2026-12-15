@@ -12,6 +12,7 @@ use std::time::Duration;
 use camdeck_sync::keys::KeyDirectory as _;
 
 use super::auth::{self, AuthError};
+use super::diag::{self, Reason};
 use super::directory::SupabaseDirectory;
 use super::loopback::{CallbackError, Loopback};
 use super::pkce::{Pkce, random_state};
@@ -62,7 +63,8 @@ impl Browser for ShellBrowser {
         if code > 32 {
             Ok(())
         } else {
-            Err(io::Error::other(format!("ShellExecute failed ({code})")))
+            // The code is kept as the OS error, so the log can show it without the address.
+            Err(io::Error::from_raw_os_error(code as i32))
         }
     }
 }
@@ -78,12 +80,17 @@ pub struct SupabaseSync {
     cancel: AtomicBool,
 }
 
-fn callback_error(e: CallbackError) -> SyncError {
-    match e {
-        CallbackError::Timeout | CallbackError::Cancelled => SyncError::Cancelled,
-        CallbackError::Denied => SyncError::BadCredentials,
-        CallbackError::Io => SyncError::Network,
-    }
+/// A failed sign-in step: its name for the log, the error shown and why it failed.
+type Failure = (&'static str, SyncError, Reason);
+
+fn callback_error(e: CallbackError) -> Failure {
+    let (error, reason) = match e {
+        CallbackError::Timeout => (SyncError::Cancelled, Reason::Timeout),
+        CallbackError::Cancelled => (SyncError::Cancelled, Reason::Cancelled),
+        CallbackError::Denied => (SyncError::BadCredentials, Reason::Denied),
+        CallbackError::Io => (SyncError::Network, Reason::CallbackIo),
+    };
+    ("callback", error, reason)
 }
 
 impl SupabaseSync {
@@ -102,6 +109,49 @@ impl SupabaseSync {
     pub fn with_timeout(mut self, timeout: Duration) -> SupabaseSync {
         self.timeout = timeout;
         self
+    }
+
+    /// The sign-in steps. Logs carry step names, the port and codes only: never the address,
+    /// `state`, `code` or tokens.
+    fn attempt(&self) -> Result<Account, Failure> {
+        use SyncError::Network;
+        let random = ("random", Network, Reason::RandomSource);
+        let pkce = Pkce::generate().ok_or(random)?;
+        let state = random_state().ok_or(random)?;
+        let loopback =
+            Loopback::bind(state).map_err(|_| ("listener", Network, Reason::ListenerBind))?;
+        tracing::info!(target: "sync", port = loopback.port(), "sign-in listener bound");
+        let url = format!(
+            "{}{}",
+            self.base,
+            auth::authorize_path(&loopback.redirect_uri(), pkce.challenge())
+        );
+        self.browser.open(&url).map_err(|e| {
+            tracing::warn!(target: "sync", os_error = ?e.raw_os_error(), "browser launch failed");
+            ("browser", Network, Reason::BrowserLaunch)
+        })?;
+        tracing::info!(target: "sync", "browser launched");
+        let code = loopback
+            .wait(self.timeout, &self.cancel)
+            .map_err(callback_error)?;
+        tracing::info!(target: "sync", "sign-in callback received");
+        let tokens = auth::exchange(
+            self.sessions.http(),
+            &code,
+            pkce.verifier(),
+            self.sessions.now(),
+        )
+        .map_err(|f| match f.kind {
+            AuthError::Refused => ("exchange", SyncError::BadCredentials, f.reason),
+            AuthError::Network => ("exchange", Network, f.reason),
+        })?;
+        tracing::info!(target: "sync", "token exchange ok");
+        let account = self
+            .sessions
+            .begin(tokens)
+            .map_err(|_| ("store", Network, Reason::StoreWrite))?;
+        tracing::info!(target: "sync", "session stored");
+        Ok(account)
     }
 
     /// A failed call either because the session ended (sign in again) or for any other reason.
@@ -125,29 +175,10 @@ impl SyncService for SupabaseSync {
 
     fn sign_in(&self) -> Result<Account, SyncError> {
         self.cancel.store(false, Ordering::SeqCst);
-        let pkce = Pkce::generate().ok_or(SyncError::Network)?;
-        let state = random_state().ok_or(SyncError::Network)?;
-        let loopback = Loopback::bind(state).map_err(|_| SyncError::Network)?;
-        let url = format!(
-            "{}{}",
-            self.base,
-            auth::authorize_path(&loopback.redirect_uri(), pkce.challenge())
-        );
-        self.browser.open(&url).map_err(|_| SyncError::Network)?;
-        let code = loopback
-            .wait(self.timeout, &self.cancel)
-            .map_err(callback_error)?;
-        let tokens = auth::exchange(
-            self.sessions.http(),
-            &code,
-            pkce.verifier(),
-            self.sessions.now(),
-        )
-        .map_err(|e| match e {
-            AuthError::Refused => SyncError::BadCredentials,
-            AuthError::Network => SyncError::Network,
-        })?;
-        self.sessions.begin(tokens).map_err(|_| SyncError::Network)
+        diag::LAST.clear();
+        tracing::info!(target: "sync", "sign-in start");
+        self.attempt()
+            .map_err(|(step, error, reason)| diag::fail(step, error, reason))
     }
 
     fn cancel_sign_in(&self) {
@@ -205,6 +236,8 @@ mod tests {
         WrongCode,
         /// Never come back.
         Nothing,
+        /// Come back with an error from the provider.
+        Deny,
     }
 
     struct FakeBrowser {
@@ -232,7 +265,9 @@ mod tests {
             assert_eq!(single(&q, "provider"), Some("google"));
             assert_eq!(single(&q, "code_challenge_method"), Some("s256"));
             let code = match self.act {
-                Act::Approve | Act::WrongState => self.mock.issue_code_for_challenge(&challenge),
+                Act::Approve | Act::WrongState | Act::Deny => {
+                    self.mock.issue_code_for_challenge(&challenge)
+                }
                 Act::WrongCode => self.mock.issue_code_for_challenge("other"),
                 Act::Nothing => return Ok(()),
             };
@@ -241,12 +276,16 @@ mod tests {
                     let base = redirect.split_once("?state=").unwrap().0;
                     format!("{base}?state=forged&code={code}")
                 }
+                Act::Deny => format!("{redirect}&error=access_denied"),
                 _ => format!("{redirect}&code={code}"),
             };
             std::thread::spawn(move || get(&target));
             Ok(())
         }
     }
+
+    #[path = "../../service_diag_tests.rs"]
+    mod diag_tests;
 
     struct Setup {
         mock: Arc<MockSupabase>,

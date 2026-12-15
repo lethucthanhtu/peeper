@@ -5,6 +5,7 @@ use eframe::egui::{self, RichText};
 use super::super::icons::Icon;
 use super::super::theme::{self, StatusTone, space, text};
 use super::widgets::hint;
+use crate::cloud::diag::{self, Reason};
 use crate::i18n::{self, Key};
 use crate::state::{AppState, Msg};
 use crate::sync_flow::{KeyPhase, SyncError, SyncFlow, SyncStatusText, Tone};
@@ -38,6 +39,23 @@ pub fn error_text(e: SyncError) -> &'static str {
         SyncError::Clock => Key::SyncErrorClock,
         SyncError::Disk => Key::SyncErrorDisk,
     })
+}
+
+/// The failure sentence, with the reason code of the last failure when it explains this one.
+pub fn error_line(e: SyncError) -> String {
+    with_code(
+        error_text(e),
+        diag::LAST.reason_for(e),
+        i18n::sync_diag::code_label(),
+    )
+}
+
+/// `sentence`, then "(label: code)" when there is a reason.
+fn with_code(sentence: &str, reason: Option<Reason>, label: &str) -> String {
+    match reason {
+        Some(reason) => format!("{sentence} ({label}: {reason})"),
+        None => sentence.to_owned(),
+    }
 }
 
 /// The status-dot colour of a tone.
@@ -111,6 +129,10 @@ pub(super) fn needs_key_note(ui: &mut egui::Ui, sync: &SyncFlow, msgs: &mut Vec<
     }
     ui.add_space(space::XS);
 }
+
+#[cfg(test)]
+#[path = "status_code_tests.rs"]
+mod code_tests;
 
 #[cfg(test)]
 mod tests {

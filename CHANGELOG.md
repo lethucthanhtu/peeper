@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Sync: a failed sign-in or sync now ends with a short code, such as "(code: browser_launch)", and each sign-in step writes a line to the log. The guides list the codes under "If sign-in fails". The log never holds web addresses, codes, tokens, e-mail addresses or account ids.
 - Sync: camera passwords now sync between your devices (switch **Sync camera passwords** in Settings > Accounts & bridges; on by default). On an Easy account the sync operator could read them; Strict keeps them end-to-end encrypted.
 
 ### Changed

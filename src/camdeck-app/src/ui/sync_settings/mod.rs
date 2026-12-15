@@ -53,7 +53,7 @@ use mode::mode_section;
 use passwords::passwords_row;
 use recovery::recovery_card;
 use round::{cameras_need_password, last_round};
-pub use status::{error_text, status_icon, status_text, tone};
+pub use status::{error_line, error_text, status_icon, status_text, tone};
 use status::{needs_key_note, status};
 use widgets::{confirm, describe, forget_box, hint};
 
@@ -199,7 +199,7 @@ fn sign_in_form(ui: &mut egui::Ui, state: &AppState, form: &mut SyncForm, msgs: 
         return;
     }
     if let SyncStatus::Failed(e) = state.sync.status {
-        theme::error_alert(ui, error_text(e));
+        theme::error_alert(ui, &error_line(e));
         ui.add_space(space::SM);
     }
     hint(ui, i18n::t(Key::SyncAccountHint));
@@ -296,7 +296,7 @@ fn signed_in(
     // The status line above already announces "Sync failed"; the details stay a plain notice so
     // the screen reader does not say the failure twice.
     if let SyncStatus::Failed(e) = sync.status {
-        theme::error_notice(ui, error_text(e));
+        theme::error_notice(ui, &error_line(e));
         ui.add_space(space::SM);
     }
     if let SyncStatus::UpToDate(report) = &sync.status {

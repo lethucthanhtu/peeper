@@ -348,5 +348,33 @@ fn cancel_drops_the_round_but_keeps_the_state_file() {
     );
 }
 
+#[test]
+fn connection_and_clock_failures_carry_a_reason_code() {
+    use crate::cloud::diag::Reason;
+    let cases = [
+        (
+            RoundError::Transport(TransportError::Offline),
+            Some(Reason::Offline),
+        ),
+        (
+            RoundError::Transport(TransportError::Server),
+            Some(Reason::Network),
+        ),
+        (
+            RoundError::Transport(TransportError::Limited),
+            Some(Reason::Network),
+        ),
+        (
+            RoundError::Clock(HlcError::TooFarAhead),
+            Some(Reason::ClockSkew),
+        ),
+        (RoundError::Clock(HlcError::Malformed), None),
+        (RoundError::Cancelled, None),
+    ];
+    for (e, reason) in cases {
+        assert_eq!(round_reason(&e), reason);
+    }
+}
+
 #[path = "runner_signin_tests.rs"]
 mod signin;

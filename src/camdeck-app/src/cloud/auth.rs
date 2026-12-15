@@ -5,7 +5,8 @@ use std::fmt;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
-use super::http::{ApiHttp, ApiRequest};
+use super::diag::{self, Reason};
+use super::http::{ApiHttp, ApiRequest, NetError};
 use super::wire::pct_encode;
 
 /// A session. `Debug` shows neither token.
@@ -38,6 +39,32 @@ pub enum AuthError {
     Network,
 }
 
+/// A failed token call: what it means for the session, and the reason code for diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub kind: AuthError,
+    pub reason: Reason,
+}
+
+impl Failed {
+    fn network(reason: Reason) -> Failed {
+        Failed {
+            kind: AuthError::Network,
+            reason,
+        }
+    }
+}
+
+/// The reason code of a request that got no HTTP answer.
+pub fn net_reason(e: &NetError) -> Reason {
+    match e {
+        NetError::Offline => Reason::Offline,
+        NetError::Tls => Reason::Tls,
+        NetError::TooLarge => Reason::ExchangeAnswer,
+        NetError::Other(_) => Reason::Network,
+    }
+}
+
 /// The browser address that starts a Google sign-in.
 pub fn authorize_path(redirect_to: &str, challenge: &str) -> String {
     format!(
@@ -68,16 +95,27 @@ struct UserAnswer {
 /// Default lifetime when the answer gives none (Supabase's default is one hour).
 const DEFAULT_LIFETIME: u64 = 3600;
 
-fn token_call(http: &dyn ApiHttp, req: ApiRequest, now: u64) -> Result<Tokens, AuthError> {
-    let res = http.send(&req).map_err(|_| AuthError::Network)?;
-    match res.status {
-        200..=299 => {}
-        400 | 401 | 403 | 404 | 422 => return Err(AuthError::Refused),
-        _ => return Err(AuthError::Network),
+fn token_call(http: &dyn ApiHttp, req: ApiRequest, now: u64) -> Result<Tokens, Failed> {
+    let res = http
+        .send(&req)
+        .map_err(|e| Failed::network(net_reason(&e)))?;
+    tracing::info!(target: "sync", status = %diag::status_class(res.status), "token call answered");
+    let kind = match res.status {
+        200..=299 => None,
+        400 | 401 | 403 | 404 | 422 => Some(AuthError::Refused),
+        _ => Some(AuthError::Network),
+    };
+    if let Some(kind) = kind {
+        let reason = Reason::ExchangeHttp(res.status);
+        return Err(Failed { kind, reason });
     }
-    let answer: TokenAnswer = serde_json::from_str(&res.body).map_err(|_| AuthError::Network)?;
+    let answer: TokenAnswer =
+        serde_json::from_str(&res.body).map_err(|_| Failed::network(Reason::ExchangeAnswer))?;
     if answer.access_token.is_empty() || answer.refresh_token.is_empty() {
-        return Err(AuthError::Network);
+        return Err(Failed::network(Reason::ExchangeAnswer));
+    }
+    if let (Some(at), Some(lifetime)) = (answer.expires_at, answer.expires_in) {
+        diag::clock_check(at.saturating_sub(lifetime), now);
     }
     let expires_at = answer
         .expires_at
@@ -106,7 +144,7 @@ pub fn exchange(
     auth_code: &str,
     verifier: &str,
     now: u64,
-) -> Result<Tokens, AuthError> {
+) -> Result<Tokens, Failed> {
     let body = Zeroizing::new(json_body(&[
         ("auth_code", auth_code),
         ("code_verifier", verifier),
@@ -119,7 +157,7 @@ pub fn exchange(
 pub fn refresh(http: &dyn ApiHttp, refresh_token: &str, now: u64) -> Result<Tokens, AuthError> {
     let body = Zeroizing::new(json_body(&[("refresh_token", refresh_token)]));
     let req = ApiRequest::post("/auth/v1/token?grant_type=refresh_token", (*body).clone());
-    token_call(http, req, now)
+    token_call(http, req, now).map_err(|f| f.kind)
 }
 
 /// Ends this session on the server (this device only).

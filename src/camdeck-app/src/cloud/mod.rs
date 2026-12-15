@@ -6,6 +6,7 @@
 pub mod auth;
 mod callback_page;
 pub mod config;
+pub mod diag;
 pub mod directory;
 pub mod http;
 pub mod loopback;

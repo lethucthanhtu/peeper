@@ -440,6 +440,40 @@ Click **Try again** after you have done what the notice says.
 | Peeper could not reach the sync service. Check your connection and try again. | Check your connection. Peeper also retries by itself. |
 | The synced data could not be unlocked on this PC. | Finish the key step in [Keys and devices](#keys-and-devices). |
 
+### If sign-in fails
+
+When sign-in fails, or a sync round cannot reach the service, the error under
+**Settings > Accounts & bridges** ends with a short code, for example "Peeper could not reach
+the sync service. Check your connection and try again. (code: browser_launch)". The same code
+is in the log.
+
+The log is in `<install dir>\data\logs\`. For a default install that is
+`%LOCALAPPDATA%\Programs\Peeper\data\logs\`. There is one file per day, named
+`camdeck.YYYY-MM-DD.log`, and Peeper keeps the last 7 days. Each sign-in step writes one line
+with the target `sync`. Peeper never writes web addresses, sign-in codes, tokens, e-mail
+addresses, account ids, recovery codes or camera data to these lines.
+
+| Code | Meaning |
+|------|---------|
+| `random_source` | Windows could not give Peeper random bytes for the sign-in. Restart the PC. |
+| `listener_bind` | Peeper could not open a local port for the browser to answer on. A firewall or security tool may block it. |
+| `browser_launch` | Windows could not open the default browser. Set a default browser and try again. The log line has the number Windows returned (for example 31: no browser is set for web links). |
+| `timeout` | The browser did not come back within the time limit. Sign in again and finish in the browser. |
+| `cancelled` | You clicked **Cancel** while Peeper waited for the browser. |
+| `denied` | The sign-in page refused or you declined access. |
+| `callback_io` | The browser answer could not be read. Try again. |
+| `exchange_http_<status>` | The sync service answered the sign-in with this HTTP status, for example `exchange_http_400` (the sign-in code was refused) or `exchange_http_503` (the service is busy or down). |
+| `exchange_answer` | The sync service answered, but the answer could not be used. Update Peeper. |
+| `tls` | The secure connection failed. Check the PC's date and time, and any proxy or antivirus that inspects HTTPS. |
+| `offline` | Peeper could not reach the sync service. A name that cannot be looked up (DNS) also shows as `offline`. Check your connection. |
+| `network` | Another network error. Try again later. |
+| `clock_skew` | This PC's clock is far from the service's clock. Set the date, time and time zone. |
+| `store_write` | Windows Credential Manager would not save the sign-in. Sign in to Windows with your own account and try again. |
+| `awaiting_approval` | Written to the log only: the account is Strict and this PC waits for approval from another device. |
+
+For more detail, set the `CAMDECK_LOG` environment variable before you start Peeper:
+`CAMDECK_LOG=debug` for everything, or `CAMDECK_LOG=sync=debug` for sync only.
+
 ### Keys and devices
 
 Everything that syncs is encrypted on your device. Only your own devices hold the key.
