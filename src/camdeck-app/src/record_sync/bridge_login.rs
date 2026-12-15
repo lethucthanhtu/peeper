@@ -59,7 +59,7 @@ pub(super) fn name_ok(s: &str) -> bool {
 
 /// Whether `s` can be shown as an account label: short, with no control or bidi-override
 /// character that could make it look like another account.
-fn label_ok(s: &str) -> bool {
+pub(super) fn label_ok(s: &str) -> bool {
     s.len() <= MAX_NAME
         && !s.chars().any(|c| {
             c.is_control() || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')

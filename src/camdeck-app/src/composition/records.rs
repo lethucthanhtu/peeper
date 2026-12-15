@@ -14,9 +14,13 @@ use camdeck_config::store::ConfigStore;
 use camdeck_core::ids::DeviceId;
 use camdeck_core::secret::SecretStore;
 use camdeck_lan::provider::LanProvider;
+use camdeck_sync::records::merge::Change;
 
 use super::Runtime;
 use crate::record_sync::apply::Pulled;
+use crate::record_sync::bridge_account;
+use crate::record_sync::guard::Base;
+use crate::record_sync::mapper;
 use crate::record_sync::schedule::TICK_SECS;
 use crate::state::{AppState, Msg};
 use crate::sync_flow::Account;
@@ -26,12 +30,20 @@ pub(super) fn run(state: &AppState, rt: &Runtime, account: Account) {
     let service = rt.sync.clone();
     let records = rt.records.clone();
     let (cfg, file) = (state.to_config(), rt.config.clone());
+    let cloud_off = state.settings.cloud_off;
     let n = rt.notifier();
     rt.handle.spawn_blocking(move || {
+        // The app guards its own edits against the items as the app state holds them.
+        let edits = Base::of(&mapper::edit_items(&cfg));
         let result = service
             .check(&account)
             .and_then(|()| records.pull(&synced(cfg, &file)))
-            .map(|(changes, base)| Pulled(changes, base));
+            .inspect(|(changes, _)| {
+                if !cloud_off {
+                    keep_accounts(&file, changes);
+                }
+            })
+            .map(|(changes, _)| Pulled(changes, edits));
         n.send(Msg::SyncPulled(result));
     });
 }
@@ -63,11 +75,35 @@ pub(super) fn saved(state: &AppState, rt: &Runtime) {
     });
 }
 
-/// `cfg` with the bridge accounts of `disk`, the config file: bridges save accounts there
-/// directly through [`ConfigStore`]'s
+/// Writes the pulled cloud accounts (as shells, never credentials) and camera links to the
+/// config file, where bridges keep their accounts (ADR-0084), after keeping the links this device
+/// inferred before them. Saves only when something changed.
+fn keep_accounts(file: &ConfigStore, changes: &[Change]) {
+    let keep =
+        |disk: &mut Config| bridge_account::keep_links(disk) + bridge_account::apply(disk, changes);
+    if keep(&mut file.load_config().value) == 0 {
+        return;
+    }
+    if file
+        .modify_config(|disk| {
+            keep(disk);
+        })
+        .is_err()
+    {
+        tracing::warn!("could not save the pulled cloud accounts");
+    }
+}
+
+/// `cfg` with the bridge accounts and camera links of `disk`, the config file: bridges save
+/// accounts there directly through [`ConfigStore`]'s
 /// [`BridgeAccountStore`](camdeck_bridge::host::provider::BridgeAccountStore) impl, so the copy
 /// in the state may be stale.
 pub(super) fn with_disk_accounts(mut cfg: Config, disk: &Config) -> Config {
+    cfg.camera_accounts = disk.camera_accounts.clone();
+    // A link outlives its camera only until the next save.
+    let cameras = &cfg.camera;
+    cfg.camera_accounts
+        .retain(|id, _| cameras.iter().any(|c| c.id.as_str() == id));
     for (id, b) in &mut cfg.bridges {
         b.accounts = disk
             .bridges

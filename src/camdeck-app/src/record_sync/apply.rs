@@ -37,7 +37,7 @@ pub fn pulled(state: &mut AppState, result: Result<Pulled, SyncError>) -> Vec<Ef
     match result {
         Ok(Pulled(changes, base)) => {
             // The user may have edited while the pull ran; their version stays and goes out next.
-            let changes = base.keep_edits(&mapper::items(&state.to_config()), changes);
+            let changes = base.keep_edits(&mapper::edit_items(&state.to_config()), changes);
             let mut fx = apply_changes(state, &changes);
             fx.push(Effect::SyncPushRecords);
             fx

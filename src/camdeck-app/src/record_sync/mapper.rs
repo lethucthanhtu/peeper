@@ -1,17 +1,20 @@
 //! The allowlist between the local config and record payloads (ADR-0063, "Never synced").
 //!
-//! Only the fields named in [`CameraPayload`] and [`PrefsPayload`] ever leave the device; a new
-//! config field is not synced until someone adds it here on purpose. Payloads are JSON with a
-//! `schema` number; a payload this build cannot use (newer schema, bad values) is left alone.
+//! Only the fields named in [`CameraPayload`], [`PrefsPayload`] and [`BridgeAccountPayload`]
+//! ever leave the device; a new config field is not synced until someone adds it here on purpose.
+//! Payloads are JSON with a `schema` number; a payload this build cannot use (newer schema, bad
+//! values) is left alone.
 
 use camdeck_config::model::{
-    AccentPref, CameraConfig, Config, DetectionConfig, DndSchedule, LanguagePref, ListMode,
-    PresetViewMode, ThemePref,
+    AccentPref, CameraAccount, CameraConfig, Config, DetectionConfig, DndSchedule, LanguagePref,
+    ListMode, PresetViewMode, ThemePref,
 };
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId, ProviderKind};
 use camdeck_sync::RecordKind;
 use camdeck_sync::records::merge::{Change, Codec, LocalItem};
 use serde::{Deserialize, Serialize};
+
+use super::bridge_account::{self, BridgeAccountPayload};
 
 /// Payload schema this build writes and reads.
 pub const SCHEMA: u32 = 1;
@@ -24,7 +27,11 @@ pub const SYNC_CAMERA_ADDRESSES: bool = true;
 pub const PREFS_ID: &str = "prefs";
 
 /// The config kinds this build syncs. Camera passwords add [`RecordKind::Secret`] when they sync.
-pub const KINDS: &[RecordKind] = &[RecordKind::Camera, RecordKind::Prefs];
+pub const KINDS: &[RecordKind] = &[
+    RecordKind::Camera,
+    RecordKind::Prefs,
+    RecordKind::BridgeAccount,
+];
 
 /// Longest text field a payload may carry; longer values are refused as unusable.
 const MAX_TEXT: usize = 512;
@@ -46,6 +53,9 @@ pub struct CameraPayload {
     /// Present while [`SYNC_CAMERA_ADDRESSES`] is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<Address>,
+    /// The cloud account of a bridge camera (ADR-0084). Older builds ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<CameraAccount>,
 }
 
 /// Where a camera is reached. Never holds a password.
@@ -147,6 +157,7 @@ impl CameraPayload {
                 main_path: c.main_path.clone(),
                 sub_path: c.sub_path.clone(),
             }),
+            account: None,
         }
     }
 
@@ -304,6 +315,7 @@ impl PrefsPayload {
 pub enum Decoded {
     Camera(CameraPayload),
     Prefs(PrefsPayload),
+    BridgeAccount(BridgeAccountPayload),
 }
 
 /// Read a payload of `kind`. `None` when it is malformed, of another schema or out of range.
@@ -317,6 +329,7 @@ pub fn decode(kind: RecordKind, payload: &[u8]) -> Option<Decoded> {
             .ok()
             .filter(PrefsPayload::usable)
             .map(Decoded::Prefs),
+        RecordKind::BridgeAccount => bridge_account::decode(payload).map(Decoded::BridgeAccount),
         _ => None,
     }
 }
@@ -326,12 +339,31 @@ fn encode(value: &impl Serialize) -> Vec<u8> {
     serde_json::to_vec(value).unwrap_or_default()
 }
 
-/// The synced items of `cfg`: one per camera and one `prefs`.
+/// The synced items of `cfg`: one per camera, one `prefs` and one per cloud account.
 pub fn items(cfg: &Config) -> Vec<LocalItem> {
+    let mut items = user_items(cfg, |c| bridge_account::account_of(cfg, c));
+    items.extend(bridge_account::items(cfg));
+    items
+}
+
+/// The items the user edits in the app: cameras without their account link, and `prefs`. Links
+/// and accounts live in the config file, not in the app state, so the guard against edits made
+/// during a pull compares these.
+pub fn edit_items(cfg: &Config) -> Vec<LocalItem> {
+    user_items(cfg, |_| None)
+}
+
+fn user_items(
+    cfg: &Config,
+    account: impl Fn(&CameraConfig) -> Option<CameraAccount>,
+) -> Vec<LocalItem> {
     let cameras = cfg.camera.iter().map(|c| LocalItem {
         kind: RecordKind::Camera,
         local_id: c.id.as_str().to_owned(),
-        payload: encode(&CameraPayload::of(c)),
+        payload: encode(&CameraPayload {
+            account: account(c),
+            ..CameraPayload::of(c)
+        }),
     });
     let prefs = LocalItem {
         kind: RecordKind::Prefs,
@@ -342,7 +374,7 @@ pub fn items(cfg: &Config) -> Vec<LocalItem> {
 }
 
 /// Apply merged changes to `cfg`. A change this build cannot read is skipped. Returns how many
-/// were applied.
+/// were applied, with the account list and camera links [`bridge_account::apply`] changed.
 pub fn apply(cfg: &mut Config, changes: &[Change]) -> usize {
     let mut done = 0;
     for change in changes {
@@ -371,7 +403,7 @@ pub fn apply(cfg: &mut Config, changes: &[Change]) -> usize {
                     p.apply_to(cfg);
                     done += 1;
                 }
-                None => {}
+                Some(Decoded::BridgeAccount(_)) | None => {}
             },
             Change::Delete {
                 kind: RecordKind::Camera,
@@ -385,7 +417,7 @@ pub fn apply(cfg: &mut Config, changes: &[Change]) -> usize {
             Change::Delete { .. } => {}
         }
     }
-    done
+    done + bridge_account::apply(cfg, changes)
 }
 
 /// The [`Codec`] of the synced config kinds.
@@ -402,6 +434,7 @@ impl Codec for ConfigCodec {
                 keys
             }
             Some(Decoded::Prefs(_)) => vec![PREFS_ID.to_owned()],
+            Some(Decoded::BridgeAccount(p)) => vec![p.local_id()],
             None => Vec::new(),
         }
     }
@@ -410,6 +443,7 @@ impl Codec for ConfigCodec {
         match decode(kind, payload)? {
             Decoded::Camera(p) => Some(p.device_id),
             Decoded::Prefs(_) => Some(PREFS_ID.to_owned()),
+            Decoded::BridgeAccount(p) => Some(p.local_id()),
         }
     }
 }

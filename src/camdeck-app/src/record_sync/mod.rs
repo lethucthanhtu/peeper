@@ -12,6 +12,7 @@
 
 pub mod apply;
 pub mod applying;
+pub mod bridge_account;
 pub mod bridge_login;
 pub mod bridge_login_store;
 pub mod guard;

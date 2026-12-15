@@ -192,3 +192,12 @@ mod tests {
         }
     }
 }
+
+/// The cloud account a bridge camera belongs to: an account id of `bridge`. Never a credential.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CameraAccount {
+    /// The bridge id, such as `ezviz`.
+    pub bridge: String,
+    /// The account id the bridge gave the account.
+    pub account_id: String,
+}

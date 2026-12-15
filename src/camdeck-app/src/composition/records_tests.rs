@@ -74,3 +74,30 @@ fn an_account_saved_to_the_file_after_start_is_in_the_next_push() {
     let accounts = cfg.bridges.get("ezviz").map(|b| b.accounts.len());
     assert_eq!(accounts, Some(1), "the account on disk is pushed");
 }
+
+#[test]
+fn a_round_takes_the_camera_links_of_the_file_for_cameras_it_has() {
+    use camdeck_config::model::CameraAccount;
+    let link = |id: &str| CameraAccount {
+        bridge: "ezviz".to_owned(),
+        account_id: id.to_owned(),
+    };
+    let mut disk = Config::default();
+    disk.camera_accounts
+        .insert("bridge:ezviz:kept".to_owned(), link("acc-1"));
+    disk.camera_accounts
+        .insert("bridge:ezviz:gone".to_owned(), link("acc-2"));
+    let mut cfg = Config::default();
+    cfg.camera.push(camdeck_config::model::CameraConfig::new(
+        DeviceId::new("bridge:ezviz:kept"),
+        "Gate",
+        camdeck_core::ids::ProviderId::new("bridge:ezviz"),
+        camdeck_core::ids::PresetKey::new("generic"),
+        "",
+    ));
+    let synced = with_disk_accounts(cfg, &disk);
+    assert_eq!(
+        synced.camera_accounts.keys().collect::<Vec<_>>(),
+        ["bridge:ezviz:kept"]
+    );
+}

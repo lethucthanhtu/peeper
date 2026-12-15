@@ -15,7 +15,7 @@ use crate::areas::{Area, MapPoint, sanitize_areas};
 use crate::migrate::CURRENT;
 
 mod sync;
-pub use sync::{ModeChoice, RecoveryMode, SyncConfig};
+pub use sync::{CameraAccount, ModeChoice, RecoveryMode, SyncConfig};
 
 fn current_version() -> u32 {
     CURRENT
@@ -48,6 +48,10 @@ pub struct Config {
     pub sync: SyncConfig,
     pub detection: DetectionConfig,
     pub bridges: BTreeMap<String, BridgeConfig>,
+    /// The cloud account of each bridge camera: `device_id -> account`. Kept with the bridge
+    /// accounts, from the file, never from the app state (ADR-0084).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub camera_accounts: BTreeMap<String, CameraAccount>,
     /// User-assigned PTZ preset names: `device_id -> (preset_id -> name)`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub preset_names: BTreeMap<String, BTreeMap<String, String>>,
@@ -109,6 +113,7 @@ impl Default for Config {
             sync: SyncConfig::default(),
             detection: DetectionConfig::default(),
             bridges: BTreeMap::new(),
+            camera_accounts: BTreeMap::new(),
             preset_names: BTreeMap::new(),
             live_quality: BTreeMap::new(),
             preset_schedules: BTreeMap::new(),
