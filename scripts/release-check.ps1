@@ -11,19 +11,25 @@
 # stops after f; sign the MSI, then run again with -Resume. -Resume runs only a and g, and only when
 # HEAD and the MSI's SHA-256 are the ones the stopped run recorded. This script never reads,
 # asks for or handles the signing key or its password.
+# With -GateSign the run does not stop for a signature: scripts\gate-sign.ps1 signs the MSI with the
+# untrusted gate key and stage a verifies with that key. Such a run is gate-signed: stage a proved the
+# signature format, not an owner signature, and CI signs the release (docs/release.md, Gate signing).
+# An owner signature already next to the MSI is used as before.
 # Any FAIL, or any stage skipped with -Skip, makes the run NOT RELEASABLE. A stage that fails stops
 # the run; later stages are recorded as SKIP. Nothing prompts, so it runs unattended.
 # Writes summary.md and state.json (stage table, version, commit, MSI SHA-256, durations; no URLs,
 # keys or e-mail addresses) to <CARGO_TARGET_DIR>\dist\release-check\<version>\.
 # Usage: scripts\release-check.ps1 [-SignedOffBy <name> -ManualOk] [-Skip <letters>] [-Resume]
-#                                  [-DryRunPlan]
+#                                  [-GateSign] [-DryRunPlan]
 # Exit codes: 0 releasable, 1 a stage failed or was skipped, 3 a Windows Sandbox is already open
-# (left alone), 5 stopped before stage a because <msi>.minisig is missing.
+# (left alone), 5 stopped before stage a because <msi>.minisig is missing, 6 -GateSign could not
+# sign (the run then waits for a signature as with 5; gate-sign.ps1 prints why).
 param(
     [ValidateSet('a', 'b', 'c', 'd', 'e', 'f', 'g')][string[]]$Skip = @(),
     [string]$SignedOffBy,
     [switch]$ManualOk,
     [switch]$Resume,
+    [switch]$GateSign,
     [switch]$DryRunPlan
 )
 $ErrorActionPreference = 'Stop'
@@ -49,6 +55,9 @@ $checklist = @(
 )
 $exitSandboxOpen = 3
 $exitNeedsSignature = 5
+$exitGateSign = 6
+$signature = 'none'
+$gateSignedNote = 'Gate-signed; CI signs the release; stage a proved the signature format, not an owner signature.'
 
 $version = (Select-String -LiteralPath (Join-Path $camdeckRepo 'Cargo.toml') -Pattern '^version\s*=\s*"([^"]+)"' |
     Select-Object -First 1).Matches[0].Groups[1].Value
@@ -117,7 +126,32 @@ function Invoke-SignOff {
     return @('PASS', "signed off by $SignedOffBy")
 }
 
-# Returns @(status, reason); status is PASS, FAIL, STOP (Sandbox open) or WAIT (no signature).
+# True when <msi>.minisig is missing or was made with the gate key (its trusted comment says gate-key).
+function Test-NeedsGateSignature {
+    $sig = "$msi.minisig"
+    if (-not (Test-Path -LiteralPath $sig -PathType Leaf)) { return $true }
+    $trusted = @(Get-Content -LiteralPath $sig | Where-Object { $_ -like 'trusted comment:*' })
+    return $trusted.Count -eq 1 -and (($trusted[0] -replace '^trusted comment:\s*', '') -split '\s+') -ccontains 'gate-key'
+}
+
+# Records the run as waiting for a signature (gate-sign.ps1 checks that record), signs with the gate
+# key, then runs stage a against the gate public key.
+function Invoke-GateSignedStage {
+    $script:msiHash = Get-MsiHash
+    Write-Summary $rows 'WAITING FOR SIGNATURE' $true
+    $code = Invoke-Stage 'gate-sign.ps1' @('-Msi', $msi, '-StatePath', $statePath)
+    if ($code -ne 0) { return @('GATEFAIL', "gate signing failed (gate-sign.ps1 exit code $code)") }
+    $pubPath = Join-Path $env:LOCALAPPDATA 'PeeperGate\gate.pub'
+    $pub = @(Get-Content -LiteralPath $pubPath | Where-Object { $_ -cmatch '^RW[A-Za-z0-9+/]{54}$' } | Select-Object -First 1)
+    if ($pub.Count -ne 1) { return @('GATEFAIL', 'gate.pub holds no minisign public key') }
+    $script:signature = 'gate key'
+    $code = Invoke-Stage 'release.ps1' @('-Msi', $msi, '-DryRun', '-PublicKey', $pub[0])
+    if ($code -eq 0) { return @('PASS', 'exit code 0; signature: gate key') }
+    return @('FAIL', "exit code $code; signature: gate key")
+}
+
+# Returns @(status, reason); status is PASS, FAIL, STOP (Sandbox open), WAIT (no signature) or
+# GATEFAIL (-GateSign could not sign).
 function Invoke-GateStage([string]$Id) {
     switch ($Id) {
         'b' { $code = Invoke-Stage 'check.ps1' @() }
@@ -129,9 +163,11 @@ function Invoke-GateStage([string]$Id) {
             if ($code -eq 4) { return @('FAIL', 'the podman machine is not running') }
         }
         'a' {
+            if ($GateSign -and (Test-NeedsGateSignature)) { return Invoke-GateSignedStage }
             if (-not (Test-Path -LiteralPath "$msi.minisig" -PathType Leaf)) {
                 return @('WAIT', 'the MSI is not signed yet')
             }
+            $script:signature = 'release key'
             $code = Invoke-Stage 'release.ps1' @('-Msi', $msi, '-DryRun')
         }
         'g' { return Invoke-SignOff }
@@ -148,6 +184,7 @@ function Write-Summary($Rows, [string]$Verdict, [bool]$SaveState) {
     $lines = @(
         "# Release check: Peeper $version", '',
         "- Verdict: **$Verdict**",
+        "- Signature: $signature",
         "- Commit: $commit",
         "- MSI: Peeper-$version-x64.msi",
         "- MSI SHA-256: $(if ($msiHash) { $msiHash } else { 'none' })",
@@ -158,13 +195,15 @@ function Write-Summary($Rows, [string]$Verdict, [bool]$SaveState) {
     foreach ($r in $Rows) {
         $lines += "| $($r.Id) | $($r.Name) | $($r.Status) | $($r.Seconds) s | $($r.Reason) |"
     }
+    if ($Verdict -eq 'RELEASABLE' -and $signature -eq 'gate key') { $lines += '', $gateSignedNote }
     if ($Verdict -eq 'RELEASABLE') {
         $names = ($Rows | ForEach-Object { $_.Name }) -join ', '
+        if ($signature -eq 'gate key') { $names += '; gate-signed' }
         $lines += '', "Release notes line: ``Verified: release gate passed ($names).``"
     }
     Write-Utf8 (Join-Path $outDir 'summary.md') (($lines -join "`n") + "`n")
     if (-not $SaveState) { return }
-    $state = [ordered]@{ version = $version; commit = $commit; msiSha256 = $msiHash; verdict = $Verdict; stages = @($Rows) }
+    $state = [ordered]@{ version = $version; commit = $commit; msiSha256 = $msiHash; verdict = $Verdict; signature = $signature; stages = @($Rows) }
     Write-Utf8 $statePath ($state | ConvertTo-Json -Depth 4)
 }
 
@@ -180,6 +219,7 @@ $rows = @()
 foreach ($s in $stages) {
     $rows += [pscustomobject]@{ Id = $s.Id; Name = $s.Name; Status = 'SKIP'; Reason = 'not run'; Seconds = 0 }
 }
+if ($Resume -and $GateSign) { Stop-Gate '-GateSign signs during a full run; use -Resume only after signing by hand' }
 if ($Resume) {
     if (-not (Test-Path -LiteralPath $statePath)) { Stop-Gate "-Resume: no earlier run recorded in $statePath" }
     $prev = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
@@ -207,6 +247,8 @@ foreach ($r in $rows) {
     if ($r.Status -eq 'STOP') { $r.Status = 'FAIL'; $exitCode = $exitSandboxOpen }
     elseif ($r.Status -eq 'WAIT') {
         $r.Status = 'SKIP'; $exitCode = $exitNeedsSignature; $verdict = 'WAITING FOR SIGNATURE'
+    } elseif ($r.Status -eq 'GATEFAIL') {
+        $r.Status = 'SKIP'; $exitCode = $exitGateSign; $verdict = 'WAITING FOR SIGNATURE'
     } elseif ($r.Status -ne 'PASS') { $exitCode = 1 }
     if ($r.Id -eq 'c') { $msiHash = Get-MsiHash }
 }
@@ -224,7 +266,9 @@ Write-Summary $rows $verdict (-not $Resume -or $verdict -eq 'RELEASABLE')
 
 foreach ($r in $rows) { Write-Host ("  {0}  {1,-4}  {2,-28} {3}" -f $r.Id, $r.Status, $r.Name, $r.Reason) }
 Write-Host "$verdict  ->  $(Join-Path $outDir 'summary.md')"
+if ($verdict -eq 'RELEASABLE' -and $signature -eq 'gate key') { Write-Host $gateSignedNote }
 if ($verdict -eq 'WAITING FOR SIGNATURE') {
+    if ($GateSign) { Write-Host 'Gate signing failed (see the gate-sign line above); fix it and run the gate again, or sign by hand:' }
     Write-Host "Sign the MSI from its folder, then run: scripts\release-check.ps1 -Resume -ManualOk -SignedOffBy <name>"
     Write-Host "  cd `"$(Split-Path -Parent $msi)`"; minisign -Sm $(Split-Path -Leaf $msi)"
 }

@@ -21,7 +21,9 @@
 # minisign must be on PATH: the signature is verified before anything is published, with the key
 # Peeper trusts (RELEASE_PUBLIC_KEY in src/camdeck-app/src/update/release_key.rs, or the key the
 # previous v* tag pins during a rotation, as release.yml does). -PublicKey (the "RW..." line of the
-# .pub file) overrides that choice. The script fails when minisign or a valid key is missing.
+# .pub file) overrides that choice for -DryRun only: a real release accepts no key but those two, and
+# no signature made with the gate key (docs/release.md, Gate signing). The script fails when
+# minisign or a valid key is missing.
 #
 # -DryRun does every check, writes the .sha256 and prints the commands, but creates no tag and no
 # release. Build the MSI first with scripts\installer.ps1 and test it with scripts\installer-smoke.ps1.
@@ -89,7 +91,8 @@ if ($trusted.Count -eq 0 -or (($trusted[0] -replace '^trusted comment:\s*', '') 
 # The signature must verify before anything is published; there is no unverified path. The key is the
 # one Peeper trusts, chosen as in release.yml: RELEASE_PUBLIC_KEY in release_key.rs at HEAD must be a
 # valid key, and while the newest earlier v* tag pins a valid key, that key signs (a rotation release
-# ships the new key but is still signed with the old one). -PublicKey overrides the choice.
+# ships the new key but is still signed with the old one). -PublicKey overrides the choice only for
+# -DryRun; a real release refuses any other key, so a gate-key signature can never be published.
 $keySrc = 'src/camdeck-app/src/update/release_key.rs'
 $keyPattern = '^RW[A-Za-z0-9+/]{54}$'
 function Get-PinnedKey([string[]]$Lines) {
@@ -101,14 +104,21 @@ $pinned = Get-PinnedKey (Get-Content -LiteralPath (Join-Path $repo $keySrc))
 if (-not $pinned -or $pinned -cnotmatch $keyPattern) {
     throw "RELEASE_PUBLIC_KEY in $keySrc is empty or not a minisign public key; Peeper would refuse every update. Put the owner's public key there first (docs/release.md)"
 }
-if (-not $PublicKey) {
-    $PublicKey = $pinned
-    $prev = @(& git -C $repo tag --list 'v*' --merged HEAD --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
-    if ($prev.Count -eq 1) {
-        $old = Get-PinnedKey @(& git -C $repo show "$($prev[0]):$keySrc" 2>$null)
-        if ($old -and $old -cmatch $keyPattern) { $PublicKey = $old }
+$releaseKey = $pinned
+$prev = @(& git -C $repo tag --list 'v*' --merged HEAD --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
+if ($prev.Count -eq 1) {
+    $old = Get-PinnedKey @(& git -C $repo show "$($prev[0]):$keySrc" 2>$null)
+    if ($old -and $old -cmatch $keyPattern) { $releaseKey = $old }
+}
+$global:LASTEXITCODE = 0
+if (-not $PublicKey) { $PublicKey = $releaseKey }
+if (-not $DryRun) {
+    if ($PublicKey -cne $releaseKey) {
+        throw '-PublicKey is not the release key installed copies pin; a real release is verified only with that key (another key works with -DryRun only)'
     }
-    $global:LASTEXITCODE = 0
+    if (($trusted[0] -split '\s+') -ccontains 'gate-key') {
+        throw "$sigPath was made with the gate key, which only proves the release check ran; CI signs releases with the release key"
+    }
 }
 if ($PublicKey -cnotmatch $keyPattern) { throw 'the minisign public key is not valid; expected the "RW..." line (56 characters) of the .pub file' }
 $minisign = Get-Command minisign -ErrorAction SilentlyContinue
