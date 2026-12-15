@@ -134,6 +134,8 @@ pub enum Msg {
     SyncSoon,
     /// The cloud accounts that keep no sign-in for sync, checked at start and after each round.
     BridgeSignInsUnsynced(Vec<crate::record_sync::bridge_login_store::UnsyncedSignIn>),
+    /// The accounts and camera links of the config file, read with that check.
+    SyncInventory(crate::record_sync::status::Inventory),
     /// A sign-in for (bridge, account) was kept for sync or the account was removed.
     BridgeSignInSettled(String, String),
     /// The key step finished (ADR-0051): ready, a new recovery code to show once, or a code to

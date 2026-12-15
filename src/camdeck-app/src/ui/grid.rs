@@ -665,6 +665,7 @@ pub fn show_with(
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         let tile_state = tile::TileState::of(view.as_ref(), alarm);
+        let sign_in = super::bridges::tile_hint::sign_in(state, &id, view.as_ref());
         super::grid_nav::name_tile(&click, &display_name, tile_state);
         let input = tile::TileInput {
             id: &id,
@@ -692,6 +693,7 @@ pub fn show_with(
             focused: ctx_tile.focused,
             reveal,
             header: fs_parts.is_none(),
+            sign_in: sign_in.as_deref(),
         };
         if fs_parts.is_some() {
             let res = view

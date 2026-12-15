@@ -126,6 +126,7 @@ fn route(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         | Msg::SyncTick
         | Msg::SyncSoon
         | Msg::BridgeSignInsUnsynced(..)
+        | Msg::SyncInventory(..)
         | Msg::BridgeSignInSettled(..)
         | Msg::SyncKeysReady(..)
         | Msg::SyncRecoverySaved

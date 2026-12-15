@@ -47,7 +47,7 @@ pub fn sign_in_to_sync(label: &str) -> String {
     sign_in_to_sync_in(current(), label)
 }
 
-fn sign_in_to_sync_in(lang: Lang, label: &str) -> String {
+pub(super) fn sign_in_to_sync_in(lang: Lang, label: &str) -> String {
     match lang {
         Lang::En => {
             format!("Sign in to {label} once on this device so it syncs to your other devices.")

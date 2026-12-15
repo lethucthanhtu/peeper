@@ -56,6 +56,10 @@ pub fn round_finished(state: &mut AppState, result: Result<SyncReport, SyncError
     let mut fx = Vec::new();
     if live(state) {
         state.sync_auto.finished(&result);
+        if let Ok(r) = &result {
+            let unsynced = super::status::unsynced_of(state);
+            state.sync_anomaly.round(r.pushed, &unsynced);
+        }
         let ids = result.as_ref().map_or(&[][..], |r| &r.passwords);
         // A cloud camera never waits for a password (ADR-0084), so one stuck from before stops.
         let stuck = state

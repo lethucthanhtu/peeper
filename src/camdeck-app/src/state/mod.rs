@@ -133,6 +133,10 @@ pub struct AppState {
     pub sync_auto: crate::record_sync::schedule::AutoSync,
     /// Cloud accounts that keep no sign-in for sync yet; the host asks for one sign-in.
     pub unsynced_sign_ins: Vec<crate::record_sync::bridge_login_store::UnsyncedSignIn>,
+    /// The cloud accounts and camera links of the config file, for the sync status (ADR-0084).
+    pub sync_inventory: Option<crate::record_sync::status::Inventory>,
+    /// Rounds in a row that pushed nothing while an account could not sync.
+    pub sync_anomaly: crate::record_sync::anomaly::Anomaly,
     /// How many AI agents are connected through `peeper-mcp` right now (ADR-0038). The app sets it each frame.
     pub mcp_agents: usize,
     /// How the HTTP helper is doing, for the connect panel. The app sets it each frame.
@@ -276,6 +280,8 @@ impl AppState {
             sync: SyncFlow::default(),
             sync_auto: Default::default(),
             unsynced_sign_ins: Vec::new(),
+            sync_inventory: None,
+            sync_anomaly: Default::default(),
             mcp_agents: 0,
             mcp_http_status: crate::mcp_http::HttpStatus::Off,
             mcp_http_epoch: 0,

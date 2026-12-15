@@ -78,6 +78,10 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.unsynced_sign_ins = list;
             Vec::new()
         }
+        Msg::SyncInventory(inv) => {
+            state.sync_inventory = Some(inv);
+            Vec::new()
+        }
         Msg::BridgeSignInSettled(bridge, account) => {
             let u = &mut state.unsynced_sign_ins;
             u.retain(|s| s.bridge != bridge || s.account_id != account);
@@ -163,6 +167,9 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             }
             state.sync.sign_out();
             state.sync_auto.stop();
+            // What was known of the signed-out account's items no longer holds.
+            state.sync_inventory = None;
+            state.sync_anomaly = Default::default();
             vec![Effect::SyncSignOut { forget_data }]
         }
         other => unrouted(other),

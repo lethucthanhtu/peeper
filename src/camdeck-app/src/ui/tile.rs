@@ -75,6 +75,8 @@ pub struct TileInput<'a> {
     /// Draw the name bar (dot, name and chips). Off in the fullscreen view, whose top bar says
     /// the same (ADR-0041).
     pub header: bool,
+    /// Replaces "Camera offline": the cloud account to sign in to ([`super::bridges::tile_hint`]).
+    pub sign_in: Option<&'a str>,
 }
 
 /// Where a camera's video comes from.
@@ -1534,7 +1536,7 @@ fn card(
             }
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new(o.title)
+                    egui::RichText::new(input.sign_in.unwrap_or(o.title))
                         .size(if compact { text::BODY } else { text::TITLE })
                         .color(color::TEXT)
                         .strong(),
@@ -1742,6 +1744,7 @@ mod tests {
             focused: false,
             reveal: 0.0,
             header: true,
+            sign_in: None,
         };
         assert_eq!(overlay_of(&input), None);
         input.privacy_on = true;
@@ -1792,6 +1795,7 @@ mod tests {
             focused: false,
             reveal: 0.0,
             header: true,
+            sign_in: None,
         }
     }
 

@@ -6,13 +6,18 @@
 //! An EZVIZ account keeps only session tokens, so it cannot sync until the person signs in to it
 //! once more; the state gets the list of such accounts and the UI shows a notice. No network.
 
+use std::collections::BTreeSet;
+
 use camdeck_config::model::Config;
+use camdeck_config::paths::DataDir;
 use camdeck_core::secret::SecretStore;
 
 use super::Runtime;
 use super::runtime::Notifier;
 use crate::record_sync::bridge_login_store::{backfill_imou, unsynced_sign_ins};
+use crate::record_sync::status::Inventory;
 use crate::state::{AppState, Msg};
+use crate::ui::bridges::replay::{Ledger, Stage};
 
 /// Copies what can be copied and sends the accounts still without a synced sign-in, off the UI
 /// thread. Nothing runs while the cloud is off; nothing is copied while passwords do not sync or
@@ -27,9 +32,25 @@ pub(super) fn refresh(state: &AppState, rt: &Runtime) {
     let n = rt.notifier();
     rt.handle.spawn_blocking(move || {
         // Bridges save new accounts to the file directly, so the state may not list them yet.
-        let cfg = super::records::with_disk_accounts(cfg, &file.load_config().value);
+        let loaded = file.load_config();
+        n.send(Msg::SyncInventory(Inventory::of(
+            &loaded,
+            asking_code(file.data_dir()),
+        )));
+        let cfg = super::records::with_disk_accounts(cfg, &loaded.value);
         check(&*store, &cfg, copy, &n);
     });
+}
+
+/// `(bridge, account)` of pulled sign-ins that ran here once and did not finish: they wait for a
+/// code.
+fn asking_code(dir: &DataDir) -> BTreeSet<(String, String)> {
+    let entries = Ledger::load(dir).map(|l| l.entries).unwrap_or_default();
+    entries
+        .into_iter()
+        .filter(|e| e.stage == Stage::Tried)
+        .map(|e| (e.bridge, e.account))
+        .collect()
 }
 
 /// [`refresh`] once the config is read: backfill when `copy`, ask for a round when something was

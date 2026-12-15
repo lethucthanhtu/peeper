@@ -21,6 +21,7 @@ mod first_mode;
 #[cfg(test)]
 mod first_mode_tests;
 mod form;
+mod inventory;
 #[cfg(test)]
 mod kittest_tests;
 mod mode;
@@ -303,6 +304,7 @@ fn signed_in(
         last_round(ui, report);
     }
     cameras_need_password(ui, state);
+    inventory::section(ui, state, msgs);
     let failed = matches!(sync.status, SyncStatus::Failed(_));
     let label = if failed {
         i18n::t(Key::SyncRetry)

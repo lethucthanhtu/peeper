@@ -11,6 +11,7 @@
 //! [`bridge_login`] is their payload and [`bridge_login_store`] their credential store side, and
 //! so do cloud camera verification codes ([`device_key`], ADR-0084).
 
+pub mod anomaly;
 pub mod apply;
 pub mod applying;
 pub mod bridge_account;
@@ -26,3 +27,4 @@ pub mod secret;
 pub mod secret_round;
 pub mod secret_store;
 pub mod state_file;
+pub mod status;

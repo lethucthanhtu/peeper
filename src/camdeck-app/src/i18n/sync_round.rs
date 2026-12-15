@@ -4,6 +4,8 @@
 
 use super::{Lang, current};
 
+pub mod status;
+
 words!(
     /// Under the "could not be opened" line: why, and what the user can do.
     unreadable_hint,

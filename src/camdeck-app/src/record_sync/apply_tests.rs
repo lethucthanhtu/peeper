@@ -2,11 +2,13 @@
 
 use std::path::Path;
 
-use camdeck_config::model::{LanguagePref, Layout, ThemePref};
+use camdeck_config::model::{AccountMeta, BridgeConfig, LanguagePref, Layout, ThemePref};
 use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 
 use super::*;
+use crate::record_sync::bridge_login_store::UnsyncedSignIn;
+use crate::record_sync::status::Inventory;
 use crate::sync_flow::{Account, KeyOutcome};
 
 fn cam(id: &str, name: &str) -> CameraConfig {
@@ -332,8 +334,10 @@ fn a_cloud_camera_stuck_waiting_for_a_password_stops_waiting_after_a_round() {
     cloud.needs_secret = true;
     let mut lan = cam("lan:aa", "Door");
     lan.needs_secret = true;
-    let mut cfg = Config::default();
-    cfg.camera = vec![cloud.clone(), lan.clone()];
+    let cfg = Config {
+        camera: vec![cloud.clone(), lan.clone()],
+        ..Config::default()
+    };
     let mut st = syncing(&cfg);
     update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
     assert!(
@@ -344,4 +348,47 @@ fn a_cloud_camera_stuck_waiting_for_a_password_stops_waiting_after_a_round() {
         st.camera(&lan.id).expect("kept").needs_secret,
         "a LAN camera still asks"
     );
+}
+
+#[test]
+fn rounds_that_push_nothing_while_an_account_is_unsynced_flag_an_anomaly() {
+    let mut st = syncing(&Config::default());
+    st.unsynced_sign_ins = vec![UnsyncedSignIn {
+        bridge: "ezviz".into(),
+        account_id: "a1".into(),
+        label: "Home".into(),
+    }];
+    // Its row says so only once the file is known, so only then do empty rounds count.
+    let shell = AccountMeta {
+        account_id: "a1".into(),
+        display_name: Some("Home".into()),
+        credential_refs: Vec::new(),
+    };
+    let bridge = BridgeConfig {
+        enabled: true,
+        accounts: vec![shell],
+    };
+    let inventory = Inventory {
+        bridges: [("ezviz".to_owned(), bridge)].into(),
+        ..Inventory::default()
+    };
+    let round = |st: &mut AppState, pushed| {
+        st.sync.status = SyncStatus::Syncing;
+        let report = SyncReport {
+            pushed,
+            ..SyncReport::default()
+        };
+        update(st, Msg::SyncFinished(Ok(report)));
+    };
+    for _ in 0..3 {
+        round(&mut st, 0);
+    }
+    assert!(!st.sync_anomaly.flagged(), "no row says unsynced yet");
+    st.sync_inventory = Some(inventory);
+    for _ in 0..3 {
+        round(&mut st, 0);
+    }
+    assert!(st.sync_anomaly.flagged(), "three empty rounds");
+    round(&mut st, 1);
+    assert!(!st.sync_anomaly.flagged(), "a push resets");
 }

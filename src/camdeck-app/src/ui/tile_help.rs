@@ -88,6 +88,7 @@ mod tests {
             focused: false,
             reveal: 0.0,
             header: true,
+            sign_in: None,
         }
     }
 

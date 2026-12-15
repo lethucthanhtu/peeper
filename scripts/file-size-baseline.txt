@@ -28,7 +28,7 @@
 2520 src/camdeck-app/src/ui/detect_overlay.rs
 1226 src/camdeck-app/src/ui/detection_area.rs
 1439 src/camdeck-app/src/ui/fullscreen.rs
-1804 src/camdeck-app/src/ui/grid.rs
+1806 src/camdeck-app/src/ui/grid.rs
 1184 src/camdeck-app/src/ui/icons.rs
 1449 src/camdeck-app/src/ui/import.rs
 3216 src/camdeck-app/src/ui/mod.rs
@@ -42,7 +42,7 @@
 932 src/camdeck-app/src/ui/shortcut_settings.rs
 849 src/camdeck-app/src/ui/side_bridges.rs
 2818 src/camdeck-app/src/ui/theme.rs
-3077 src/camdeck-app/src/ui/tile.rs
+3081 src/camdeck-app/src/ui/tile.rs
 1312 src/camdeck-app/src/ui/toast.rs
 7840 src/camdeck-app/tests/ui_accesskit.rs
 1896 src/camdeck-bridge-ezviz/src/api/fake.rs

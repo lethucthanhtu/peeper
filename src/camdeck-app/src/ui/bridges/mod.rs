@@ -15,6 +15,7 @@ pub(crate) mod replay;
 mod state;
 #[cfg(test)]
 mod tests;
+pub(crate) mod tile_hint;
 mod view;
 
 use self::account::*;
