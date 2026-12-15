@@ -243,3 +243,6 @@ mod secrets;
 
 #[path = "runner_login_tests.rs"]
 mod logins;
+
+#[path = "runner_cloud_replay_tests.rs"]
+mod cloud_replay;
