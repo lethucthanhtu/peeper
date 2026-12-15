@@ -28,9 +28,9 @@ use tokio::sync::{broadcast, watch};
 use crate::i18n;
 use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, RecordEvent};
 use crate::ui::TileSource;
-
 mod alarms;
 mod bridge_login;
+mod bridge_replay;
 mod clip;
 mod cloud;
 mod detection_area;

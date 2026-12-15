@@ -1,4 +1,4 @@
-//! The "Sync camera passwords" switch of a signed-in account (ADR-0081).
+//! The "Sync camera passwords and cloud sign-ins" switch of a signed-in account (ADR-0081, ADR-0083).
 //!
 //! The switch is a setting of this device. The warning under it shows on an Easy account only:
 //! there the sync operator holds the recovery code, so it could read synced passwords. It draws the

@@ -81,11 +81,12 @@ words!(
     "Chuyển sang Chặt chẽ"
 );
 words!(
-    /// The question before switching to Easy. It says the other devices are signed out.
+    /// The question before switching to Easy. It says the other devices are signed out and that
+    /// the operator could read what already synced (ADR-0083).
     mode_ask_easy,
     mode_ask_easy_in,
-    "Switch to Easy? This signs out your other devices and makes a new recovery code. The server will keep it.",
-    "Chuyển sang Dễ dùng? Việc này đăng xuất các máy khác và tạo mã khôi phục mới. Máy chủ sẽ giữ mã này."
+    "Switch to Easy? This signs out your other devices and makes a new recovery code. The server will keep it, so the sync operator could read passwords and cloud sign-ins already synced.",
+    "Chuyển sang Dễ dùng? Việc này đăng xuất các máy khác và tạo mã khôi phục mới. Máy chủ sẽ giữ mã này, nên bên vận hành đồng bộ có thể đọc mật khẩu và đăng nhập đám mây đã đồng bộ."
 );
 words!(
     /// The question before switching to Strict.

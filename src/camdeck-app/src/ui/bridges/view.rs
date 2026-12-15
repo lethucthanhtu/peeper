@@ -269,6 +269,12 @@ pub(super) fn bridge_row(
             )
             .clicked()
             {
+                replay::prefill(
+                    dialogs.data_dir,
+                    &**dialogs.store,
+                    &mut mem.buffers,
+                    &row.id,
+                );
                 msgs.push(Msg::BridgeLoginStart(row.id.clone()));
             }
             login_form(

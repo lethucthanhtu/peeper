@@ -35,7 +35,9 @@ pub(super) fn run(state: &AppState, rt: &Runtime, account: Account) {
 }
 
 /// Phase two: push the config the pulled changes left. Answers with [`Msg::SyncFinished`].
+/// Pulled cloud sign-ins are replayed first (ADR-0083).
 pub(super) fn push(state: &AppState, rt: &Runtime) {
+    super::bridge_replay::after_round(state, rt);
     let records = rt.records.clone();
     let cfg = state.to_config();
     let n = rt.notifier();
@@ -65,6 +67,7 @@ pub(super) fn signed_out(rt: &Runtime, forget_data: bool) {
 
 /// Drops the round in flight and this data folder's record sync state.
 pub(super) fn forget(rt: &Runtime) {
+    super::bridge_replay::forget(rt);
     let records = rt.records.clone();
     rt.handle.spawn_blocking(move || records.forget());
 }

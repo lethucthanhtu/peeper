@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Sync: a failed sign-in or sync now ends with a short code, such as "(code: browser_launch)", and each sign-in step writes a line to the log. The guides list the codes under "If sign-in fails". The log never holds web addresses, codes, tokens, e-mail addresses or account ids.
-- Sync: camera passwords now sync between your devices (switch **Sync camera passwords** in Settings > Accounts & bridges; on by default). On an Easy account the sync operator could read them; Strict keeps them end-to-end encrypted.
+- Sync: camera passwords now sync between your devices (switch **Sync camera passwords and cloud sign-ins** in Settings > Accounts & bridges; on by default). On an Easy account the sync operator could read them; Strict keeps them end-to-end encrypted.
+- Sync: EZVIZ and Imou cloud sign-ins now sync too. A new device signs in to them once by itself; when the vendor asks for a code, the Bridges dialog opens.
 
 ### Changed
 - The 2D map is a developer preview for now: release builds hide the Map entry and **Open map**, and never run the map scan. Developer builds turn it on with the `preview` build feature. Audio features will use the same flag once they land.

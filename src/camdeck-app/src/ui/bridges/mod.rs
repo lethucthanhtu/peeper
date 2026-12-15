@@ -10,6 +10,7 @@ mod account;
 mod kittest_tests;
 mod login;
 mod model;
+pub(crate) mod replay;
 mod state;
 #[cfg(test)]
 mod tests;
