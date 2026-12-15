@@ -41,7 +41,7 @@ async fn login_obtains_access_token() {
             "data": {
                 "accessToken": "imou-tok-12345",
                 "expireTime": 604800,
-                "currentDomain": server.uri()
+                "currentDomain": "https://openapi.easy4ip.com"
             }
         },
         "id": "1"
@@ -75,7 +75,7 @@ async fn json_reply_over_the_api_cap_is_refused() {
             "data": {
                 "accessToken": "test-token",
                 "expireTime": 604800,
-                "currentDomain": server.uri()
+                "currentDomain": "https://openapi.easy4ip.com"
             }
         },
         "id": "1",

@@ -15,6 +15,7 @@ use secrecy::{ExposeSecret, SecretString};
 
 pub mod client;
 mod dns;
+mod domain;
 pub mod fake;
 pub mod models;
 pub mod sign;
@@ -90,7 +91,8 @@ impl Session {
     }
 
     /// Reconstructs a session from stored credentials.
-    /// Missing `appId` or `appSecret` returns [`ApiError::Auth`].
+    /// Missing `appId` or `appSecret` returns [`ApiError::Auth`]; an `apiDomain` that is not
+    /// an Imou host returns [`ApiError::ForeignApiDomain`] (the user signs in again).
     pub fn from_credentials(c: &BTreeMap<String, SecretValue>) -> Result<Self, ApiError> {
         let get = |k: &str| {
             c.get(k)
@@ -104,10 +106,7 @@ impl Session {
             c.get(KEY_ACCESS_TOKEN)
                 .map_or_else(String::new, |v| v.secret.clone()),
         );
-        let api_domain = c
-            .get(KEY_API_DOMAIN)
-            .map(|v| v.secret.clone())
-            .unwrap_or_else(|| DEFAULT_API_HOST.to_string());
+        let api_domain = domain::stored_api_base(c.get(KEY_API_DOMAIN).map_or("", |v| &v.secret))?;
         let token_expires_at = c
             .get(KEY_TOKEN_EXPIRES_AT)
             .and_then(|v| v.secret.parse::<i64>().ok())
@@ -219,9 +218,23 @@ pub enum ApiError {
     Vendor { code: String, msg: String },
     #[error("unexpected cloud response: {0}")]
     Protocol(String),
+    /// The API domain (from the cloud or from stored credentials) is not an Imou host.
+    /// The text is fixed: it never carries the domain or a token.
+    #[error("cloud API domain is not an Imou host")]
+    ForeignApiDomain,
 }
 
 impl ApiError {
+    /// A refused refresh that only a new sign-in can fix: the cloud rejected the token,
+    /// or its reply pointed at a host that is not an Imou server.
+    #[must_use]
+    pub fn needs_sign_in(&self) -> bool {
+        matches!(
+            self,
+            Self::Auth | Self::TokenExpired | Self::TokenRateLimit | Self::ForeignApiDomain
+        )
+    }
+
     /// Maps to camdeck-bridge/1 RPC error codes.
     #[must_use]
     pub fn rpc_code(&self) -> i32 {
@@ -234,7 +247,10 @@ impl ApiError {
             Self::Timeout => codes::TIMEOUT,
             Self::NotSupported => codes::NOT_SUPPORTED,
             Self::UnknownDevice => codes::INVALID_PARAMS,
-            Self::DeviceLimitExceeded | Self::Vendor { .. } | Self::Protocol(_) => codes::VENDOR,
+            Self::DeviceLimitExceeded
+            | Self::Vendor { .. }
+            | Self::Protocol(_)
+            | Self::ForeignApiDomain => codes::VENDOR,
         }
     }
 }

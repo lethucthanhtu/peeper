@@ -19,6 +19,7 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use super::dns::PublicOnlyDns;
+use super::domain;
 use super::models::{
     AlarmListData, ApiResponse, ApiResult, CollectionData, DeviceListData, ImouDeviceItem,
     SystemHeader, TokenData,
@@ -206,18 +207,11 @@ impl HttpApi {
         ))
     }
 
-    fn resolve_url(&self, session_domain: &str, endpoint: &str) -> String {
-        let endpoint = endpoint.trim_start_matches('/');
+    /// The URL of `endpoint`; against the real cloud the session domain is re-checked.
+    fn resolve_url(&self, session_domain: &str, endpoint: &str) -> Result<String, ApiError> {
         match &self.base {
-            BaseHost::Fixed(base) => format!("{base}/{endpoint}"),
-            BaseHost::Cloud => {
-                let domain = if session_domain.is_empty() {
-                    DEFAULT_API_HOST
-                } else {
-                    session_domain.trim_end_matches('/')
-                };
-                format!("{domain}/{endpoint}")
-            }
+            BaseHost::Fixed(base) => Ok(format!("{base}/{}", endpoint.trim_start_matches('/'))),
+            BaseHost::Cloud => domain::api_url(session_domain, endpoint),
         }
     }
 
@@ -381,7 +375,7 @@ impl CloudApi for HttpApi {
             };
             Self::check_and_increment_daily_token(&session)?;
 
-            let url = self.resolve_url(DEFAULT_API_HOST, "openapi/accessToken");
+            let url = self.resolve_url(DEFAULT_API_HOST, "openapi/accessToken")?;
             let token_data: TokenData = self
                 .post_endpoint(
                     &url,
@@ -399,9 +393,7 @@ impl CloudApi for HttpApi {
 
             let now = OffsetDateTime::now_utc().unix_timestamp();
             let expires_in = token_data.expire_time.unwrap_or(604800);
-            let api_domain = token_data
-                .current_domain
-                .unwrap_or_else(|| DEFAULT_API_HOST.to_string());
+            let api_domain = domain::reply_api_base(token_data.current_domain, DEFAULT_API_HOST)?;
 
             Ok(Session {
                 account_id: session.account_id,
@@ -419,7 +411,7 @@ impl CloudApi for HttpApi {
     fn refresh_token<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Session, ApiError>> {
         Box::pin(async move {
             Self::check_and_increment_daily_token(s)?;
-            let url = self.resolve_url(&s.api_domain, "openapi/accessToken");
+            let url = self.resolve_url(&s.api_domain, "openapi/accessToken")?;
             let token_data: TokenData = self
                 .post_endpoint(
                     &url,
@@ -431,9 +423,7 @@ impl CloudApi for HttpApi {
 
             let now = OffsetDateTime::now_utc().unix_timestamp();
             let expires_in = token_data.expire_time.unwrap_or(604800);
-            let api_domain = token_data
-                .current_domain
-                .unwrap_or_else(|| s.api_domain.clone());
+            let api_domain = domain::reply_api_base(token_data.current_domain, &s.api_domain)?;
 
             Ok(Session {
                 account_id: s.account_id.clone(),
@@ -450,7 +440,7 @@ impl CloudApi for HttpApi {
 
     fn devices<'a>(&'a self, s: &'a Session) -> BoxFut<'a, Result<Vec<CloudDevice>, ApiError>> {
         Box::pin(async move {
-            let url = self.resolve_url(&s.api_domain, "openapi/listDeviceDetailsByPage");
+            let url = self.resolve_url(&s.api_domain, "openapi/listDeviceDetailsByPage")?;
             let params = json!({
                 "token": s.access_token.expose_secret(),
                 "page": 1,
@@ -472,7 +462,7 @@ impl CloudApi for HttpApi {
         duration_ms: u32,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
-            let url = self.resolve_url(&s.api_domain, "openapi/controlMovePTZ");
+            let url = self.resolve_url(&s.api_domain, "openapi/controlMovePTZ")?;
             let params = json!({
                 "token": s.access_token.expose_secret(),
                 "deviceId": serial,
@@ -493,7 +483,7 @@ impl CloudApi for HttpApi {
         serial: &'a str,
     ) -> BoxFut<'a, Result<Vec<CloudPreset>, ApiError>> {
         Box::pin(async move {
-            let url = self.resolve_url(&s.api_domain, "openapi/getCollection");
+            let url = self.resolve_url(&s.api_domain, "openapi/getCollection")?;
             let params = json!({
                 "token": s.access_token.expose_secret(),
                 "deviceId": serial,
@@ -521,7 +511,7 @@ impl CloudApi for HttpApi {
         collection_id: u32,
     ) -> BoxFut<'a, Result<(), ApiError>> {
         Box::pin(async move {
-            let url = self.resolve_url(&s.api_domain, "openapi/turnCollection");
+            let url = self.resolve_url(&s.api_domain, "openapi/turnCollection")?;
             let params = json!({
                 "token": s.access_token.expose_secret(),
                 "deviceId": serial,
@@ -549,7 +539,7 @@ impl CloudApi for HttpApi {
             if before.iter().any(|p| p.name == name) {
                 return Err(ambiguous_collection());
             }
-            let url = self.resolve_url(&s.api_domain, "openapi/setCollection");
+            let url = self.resolve_url(&s.api_domain, "openapi/setCollection")?;
             let params = json!({
                 "token": s.access_token.expose_secret(),
                 "deviceId": serial,
@@ -587,7 +577,7 @@ impl CloudApi for HttpApi {
             if presets.iter().any(|p| p.index != id && p.name == name) {
                 return Err(ambiguous_collection());
             }
-            let url = self.resolve_url(&s.api_domain, "openapi/modifyCollection");
+            let url = self.resolve_url(&s.api_domain, "openapi/modifyCollection")?;
             let params = json!({
                 "token": s.access_token.expose_secret(),
                 "deviceId": serial,
@@ -611,7 +601,7 @@ impl CloudApi for HttpApi {
         Box::pin(async move {
             let presets = self.collections(s, serial).await?;
             let name = unique_collection_name(&presets, id)?;
-            let url = self.resolve_url(&s.api_domain, "openapi/deleteCollection");
+            let url = self.resolve_url(&s.api_domain, "openapi/deleteCollection")?;
             let params = json!({
                 "token": s.access_token.expose_secret(),
                 "deviceId": serial,
@@ -632,7 +622,7 @@ impl CloudApi for HttpApi {
     ) -> BoxFut<'a, Result<SettingValue, ApiError>> {
         Box::pin(async move {
             let status_switch = |enable_type: &'static str| async move {
-                let url = self.resolve_url(&s.api_domain, "openapi/getDeviceCameraStatus");
+                let url = self.resolve_url(&s.api_domain, "openapi/getDeviceCameraStatus")?;
                 let params = json!({
                     "token": s.access_token.expose_secret(),
                     "deviceId": serial,
@@ -664,7 +654,7 @@ impl CloudApi for HttpApi {
                 SettingKey::StatusLed => status_switch("breathingLight").await,
                 SettingKey::Siren => Ok(SettingValue::Switch(false)),
                 SettingKey::ImageFlip => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/frameReverseStatus");
+                    let url = self.resolve_url(&s.api_domain, "openapi/frameReverseStatus")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -691,7 +681,7 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Switch(reversed))
                 }
                 SettingKey::NightVision => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/getNightVisionMode");
+                    let url = self.resolve_url(&s.api_domain, "openapi/getNightVisionMode")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -712,7 +702,7 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Mode(mode.to_string()))
                 }
                 SettingKey::DetectionArea => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/getDeviceAlarmParam");
+                    let url = self.resolve_url(&s.api_domain, "openapi/getDeviceAlarmParam")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -742,7 +732,7 @@ impl CloudApi for HttpApi {
                 (SettingKey::DetectionArea, SettingValue::Area(area)) => {
                     let region = vendor::region_string(area)
                         .ok_or_else(|| ApiError::Protocol("alarm region is too wide".into()))?;
-                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceAlarmRegion");
+                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceAlarmRegion")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -755,7 +745,7 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Area(area.clone()))
                 }
                 (SettingKey::Privacy, SettingValue::Switch(enabled)) => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceCameraStatus");
+                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceCameraStatus")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -770,7 +760,7 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Switch(*enabled))
                 }
                 (SettingKey::HumanDetection, SettingValue::Switch(enabled)) => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceCameraStatus");
+                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceCameraStatus")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -784,7 +774,7 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Switch(*enabled))
                 }
                 (SettingKey::VehicleDetection, SettingValue::Switch(enabled)) => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceCameraStatus");
+                    let url = self.resolve_url(&s.api_domain, "openapi/setDeviceCameraStatus")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -803,7 +793,7 @@ impl CloudApi for HttpApi {
                     } else {
                         "openapi/sirenStop"
                     };
-                    let url = self.resolve_url(&s.api_domain, endpoint);
+                    let url = self.resolve_url(&s.api_domain, endpoint)?;
                     let mut params = serde_json::Map::new();
                     params.insert("token".into(), json!(s.access_token.expose_secret()));
                     params.insert("deviceId".into(), json!(serial));
@@ -817,7 +807,7 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Switch(*active))
                 }
                 (SettingKey::AlarmLight, SettingValue::Switch(on)) => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/whiteLight");
+                    let url = self.resolve_url(&s.api_domain, "openapi/whiteLight")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -830,7 +820,8 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Switch(*on))
                 }
                 (SettingKey::ImageFlip, SettingValue::Switch(on)) => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/modifyFrameReverseStatus");
+                    let url =
+                        self.resolve_url(&s.api_domain, "openapi/modifyFrameReverseStatus")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -847,7 +838,7 @@ impl CloudApi for HttpApi {
                         .ok_or_else(|| ApiError::Protocol("unknown night vision mode".into()))?;
                     let vendor_mode = vendor::imou_night_vision(canonical)
                         .ok_or_else(|| ApiError::Protocol("unknown night vision mode".into()))?;
-                    let url = self.resolve_url(&s.api_domain, "openapi/setNightVisionMode");
+                    let url = self.resolve_url(&s.api_domain, "openapi/setNightVisionMode")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -860,7 +851,7 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Mode(canonical.to_string()))
                 }
                 (SettingKey::StatusLed, SettingValue::Switch(on)) => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/modifyBreathingLight");
+                    let url = self.resolve_url(&s.api_domain, "openapi/modifyBreathingLight")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -872,7 +863,7 @@ impl CloudApi for HttpApi {
                     Ok(SettingValue::Switch(*on))
                 }
                 (SettingKey::Tracking, SettingValue::Switch(on)) => {
-                    let url = self.resolve_url(&s.api_domain, "openapi/setSmartTracking");
+                    let url = self.resolve_url(&s.api_domain, "openapi/setSmartTracking")?;
                     let params = json!({
                         "token": s.access_token.expose_secret(),
                         "deviceId": serial,
@@ -896,7 +887,7 @@ impl CloudApi for HttpApi {
         cursor_time: Option<i64>,
     ) -> BoxFut<'a, Result<Vec<CloudAlarm>, ApiError>> {
         Box::pin(async move {
-            let url = self.resolve_url(&s.api_domain, "openapi/getAlarmMessage");
+            let url = self.resolve_url(&s.api_domain, "openapi/getAlarmMessage")?;
             let now = OffsetDateTime::now_utc().unix_timestamp();
             let start = cursor_time.unwrap_or(now - 3600);
             let mut params = serde_json::Map::new();

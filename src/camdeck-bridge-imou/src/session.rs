@@ -366,7 +366,7 @@ impl Accounts {
                     .await;
                 Ok(fresh)
             }
-            Err(ApiError::Auth | ApiError::TokenExpired | ApiError::TokenRateLimit) => {
+            Err(e) if e.needs_sign_in() => {
                 drop(stored);
                 log("warn", "session refresh refused", json!({}));
                 self.mark_bad(account).await;

@@ -12,7 +12,7 @@ use crate::api::{ApiError, Session};
 impl HttpApi {
     /// `restartDevice {token, deviceId}`.
     pub(super) async fn reboot_impl(&self, s: &Session, serial: &str) -> Result<(), ApiError> {
-        let url = self.resolve_url(&s.api_domain, "openapi/restartDevice");
+        let url = self.resolve_url(&s.api_domain, "openapi/restartDevice")?;
         let params = json!({"token": s.access_token.expose_secret(), "deviceId": serial});
         let _: Value = self
             .post_endpoint(&url, &s.app_id, s.app_secret.expose_secret(), params)
@@ -27,7 +27,7 @@ impl HttpApi {
         serial: &str,
     ) -> Result<Vec<StorageCard>, ApiError> {
         let token = s.access_token.expose_secret();
-        let url = self.resolve_url(&s.api_domain, "openapi/deviceSdcardStatus");
+        let url = self.resolve_url(&s.api_domain, "openapi/deviceSdcardStatus")?;
         let status: Value = self
             .post_endpoint(
                 &url,
@@ -43,7 +43,7 @@ impl HttpApi {
         }
         let state = parse_sd_state(&status);
         let (total_bytes, free_bytes) = if state == StorageState::Normal {
-            let url = self.resolve_url(&s.api_domain, "openapi/deviceStorage");
+            let url = self.resolve_url(&s.api_domain, "openapi/deviceStorage")?;
             let sizes: Value = self
                 .post_endpoint(
                     &url,

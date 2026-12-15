@@ -268,7 +268,7 @@ async fn connected_accounts(server: &MockServer) -> (Arc<Accounts>, Arc<Recorder
         ("appId", "test-app-id"),
         ("appSecret", "test-app-secret"),
         ("accessToken", "test-access-token"),
-        ("apiDomain", server.uri().as_str()),
+        ("apiDomain", "https://openapi.easy4ip.com"),
         ("tokenExpiresAt", "4102444800"),
     ]
     .into_iter()

@@ -27,7 +27,7 @@ impl HttpApi {
         if serial.is_empty() || !serial.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(ApiError::Protocol("bad device serial".into()));
         }
-        let url = self.resolve_url(&s.api_domain, "openapi/queryCloudRecords");
+        let url = self.resolve_url(&s.api_domain, "openapi/queryCloudRecords")?;
         let params = json!({
             "token": s.access_token.expose_secret(),
             "deviceId": serial,
