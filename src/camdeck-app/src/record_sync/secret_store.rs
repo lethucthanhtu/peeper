@@ -14,6 +14,8 @@ use camdeck_sync::RecordKind;
 use camdeck_sync::records::merge::{Change, LocalItem};
 use secrecy::ExposeSecret;
 
+use super::bridge_login::{ID_PREFIX, PulledLogin};
+use super::bridge_login_store::{Logins, local_items};
 use super::guard::Base;
 use super::secret::{SecretPayload, SecretValue, lan_uuid};
 use super::secret_round::Local;
@@ -28,6 +30,8 @@ pub struct Secrets {
     unreported: Mutex<Vec<String>>,
     /// This device's salt once read or made.
     salt: OnceLock<String>,
+    /// Cloud sign-ins pulled this run (ADR-0083).
+    logins: Logins,
 }
 
 /// The stored password of `cam`, when it is a LAN camera that has one.
@@ -50,6 +54,7 @@ impl Secrets {
             store,
             unreported: Mutex::default(),
             salt: OnceLock::new(),
+            logins: Logins::default(),
         }
     }
 
@@ -103,6 +108,7 @@ impl Secrets {
             return Local::from(cfg);
         }
         let secrets = self.salt().map_or_else(Vec::new, |salt| {
+            let logins = local_items(&*self.store, cfg, salt);
             (cfg.camera.iter())
                 .filter(|c| !c.needs_secret || fresh.iter().any(|f| f == c.id.as_str()))
                 .filter_map(|c| {
@@ -113,6 +119,7 @@ impl Secrets {
                         payload: SecretPayload::of(c, salt, value).encode(),
                     })
                 })
+                .chain(logins)
                 .collect()
         });
         Local {
@@ -124,7 +131,7 @@ impl Secrets {
     /// Store the pulled passwords of `held` for the cameras of `cfg` they fit. A password is
     /// skipped when its camera is gone or not LAN, when the camera's login is not the one it was
     /// typed for, or when the user changed the password here while the pull ran (`base`).
-    /// Returns the ids of the cameras whose password was stored.
+    /// Returns the ids of the cameras whose password was stored, and of the cloud sign-ins stored.
     pub fn apply(&self, cfg: &Config, held: &[Change], base: &Base) -> Vec<String> {
         if !cfg.sync.sync_passwords || held.is_empty() {
             return Vec::new();
@@ -140,6 +147,14 @@ impl Secrets {
             else {
                 continue;
             };
+            if local_id.starts_with(ID_PREFIX) {
+                if !base.edited(&live, RecordKind::Secret, local_id)
+                    && self.logins.apply(&*self.store, local_id, payload)
+                {
+                    stored.push(local_id.clone());
+                }
+                continue;
+            }
             let Some(p) = SecretPayload::decode(payload) else {
                 continue;
             };
@@ -162,12 +177,17 @@ impl Secrets {
             }
         }
         let mut unreported = self.unreported();
-        for id in &stored {
+        for id in stored.iter().filter(|id| !id.starts_with(ID_PREFIX)) {
             if !unreported.contains(id) {
                 unreported.push(id.clone());
             }
         }
         stored
+    }
+
+    /// The cloud sign-ins pulled this run whose account `cfg` does not have yet (ADR-0083).
+    pub fn pending_replays(&self, cfg: &Config) -> Vec<PulledLogin> {
+        self.logins.pending(cfg)
     }
 }
 

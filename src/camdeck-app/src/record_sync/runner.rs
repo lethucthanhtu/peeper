@@ -20,6 +20,7 @@ use camdeck_sync::Keyring;
 use camdeck_sync::records::HlcError;
 use camdeck_sync::records::merge::Change;
 
+use super::bridge_login::PulledLogin;
 use super::guard::Base;
 use super::mapper::items;
 use super::round::{Pending, RoundError, finish, start};
@@ -50,6 +51,10 @@ pub trait RecordSync: Send + Sync {
     fn cancel(&self);
     /// As [`RecordSync::cancel`], and deletes this data folder's sync state.
     fn forget(&self);
+    /// Cloud sign-ins pulled this run whose account `cfg` lacks (ADR-0083). None by default.
+    fn pending_replays(&self, _cfg: &Config) -> Vec<PulledLogin> {
+        Vec::new()
+    }
 }
 
 /// The record sync of a build without a sync backend.
@@ -302,6 +307,10 @@ impl RecordSync for Records {
         if let Err(e) = self.file.delete() {
             tracing::warn!("sync state cleanup failed: {}", e.kind());
         }
+    }
+
+    fn pending_replays(&self, cfg: &Config) -> Vec<PulledLogin> {
+        (self.secrets.as_ref()).map_or_else(Vec::new, |s| s.pending_replays(cfg))
     }
 }
 

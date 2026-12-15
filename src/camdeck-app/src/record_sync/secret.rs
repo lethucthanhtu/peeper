@@ -16,6 +16,7 @@ use camdeck_sync::records::state::digest;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
+use super::bridge_login::BridgeLoginPayload;
 use super::mapper::{ConfigCodec, id_fits};
 
 /// Payload schema this build writes and reads.
@@ -71,6 +72,8 @@ impl<'de> Deserialize<'de> for SecretValue {
 pub enum SecretKind {
     /// The password of a LAN camera's login.
     LanPassword,
+    /// The sign-in of a cloud account ([`bridge_login`](super::bridge_login)).
+    BridgeLogin,
 }
 
 /// A secret as it syncs.
@@ -111,7 +114,8 @@ impl SecretPayload {
     pub fn decode(payload: &[u8]) -> Option<SecretPayload> {
         serde_json::from_slice::<SecretPayload>(payload)
             .ok()
-            .filter(|p| p.schema == SCHEMA && lan_id(&p.camera).is_some())
+            .filter(|p| p.schema == SCHEMA && p.kind == SecretKind::LanPassword)
+            .filter(|p| lan_id(&p.camera).is_some())
     }
 
     /// Whether this password was typed for the login `cam` has now.
@@ -168,6 +172,9 @@ impl Codec for RoundCodec<'_> {
         if kind != RecordKind::Secret {
             return ConfigCodec.local_id(kind, payload);
         }
+        if let Some(login) = BridgeLoginPayload::decode(payload) {
+            return Some(login.local_id());
+        }
         let p = SecretPayload::decode(payload)?;
         if self.cfg.camera.iter().any(|c| c.id.as_str() == p.camera) {
             return Some(p.camera);
@@ -184,7 +191,10 @@ impl Codec for RoundCodec<'_> {
             // The salt differs per device; the password and login are what count.
             RecordKind::Secret => match (SecretPayload::decode(a), SecretPayload::decode(b)) {
                 (Some(a), Some(b)) => a.login == b.login && a.value.expose() == b.value.expose(),
-                _ => a == b,
+                _ => match (BridgeLoginPayload::decode(a), BridgeLoginPayload::decode(b)) {
+                    (Some(a), Some(b)) => a.same(&b),
+                    _ => a == b,
+                },
             },
             _ => ConfigCodec.same(kind, a, b),
         }
