@@ -92,6 +92,13 @@ fn a_store_that_keeps_refusing_is_reported() {
 }
 
 #[test]
+fn a_saved_verification_code_asks_for_a_round_soon() {
+    let (n, rx) = notifier();
+    device_key_saved(&n);
+    assert!(soon(&rx.try_iter().collect::<Vec<_>>()));
+}
+
+#[test]
 fn a_sign_out_asks_for_a_round_soon() {
     let f = fixture(true);
     let (n, rx) = notifier();

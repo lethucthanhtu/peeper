@@ -3,7 +3,8 @@
 //! [`Secrets::local`] reads the LAN passwords this device holds into synced items, and
 //! [`Secrets::apply`] writes pulled ones into the store, each only for a camera whose login has
 //! the fingerprint the password was typed for. Cloud sign-ins (ADR-0083) ride along through
-//! [`super::bridge_login_store`]. Nothing here logs or formats a password; errors
+//! [`super::bridge_login_store`], cloud camera verification codes (ADR-0084) through
+//! [`super::device_key`]. Nothing here logs or formats a password; errors
 //! are logged by a fixed message only.
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,6 +18,7 @@ use secrecy::ExposeSecret;
 
 use super::bridge_login::{ID_PREFIX, PulledLogin};
 use super::bridge_login_store::{Logins, local_items};
+use super::device_key;
 use super::guard::Base;
 use super::secret::{SecretPayload, SecretValue, lan_uuid};
 use super::secret_round::Local;
@@ -102,7 +104,8 @@ impl Secrets {
     }
 
     /// What a round syncs from `cfg`. With "Sync camera passwords" on, one item per LAN camera
-    /// whose password is stored here, and one per cloud account with sign-in fields stored here.
+    /// whose password is stored here, one per cloud account with sign-in fields stored here, and one
+    /// per cloud camera whose verification code is stored here.
     /// A camera that waits for a new password is left out, unless it is in `fresh` (its password
     /// just came from another device).
     pub fn local<'a>(&self, cfg: &'a Config, fresh: &[String]) -> Local<'a> {
@@ -111,6 +114,7 @@ impl Secrets {
         }
         let secrets = self.salt().map_or_else(Vec::new, |salt| {
             let logins = local_items(&*self.store, cfg, salt);
+            let keys = device_key::local_items(&*self.store, cfg, salt);
             (cfg.camera.iter())
                 .filter(|c| !c.needs_secret || fresh.iter().any(|f| f == c.id.as_str()))
                 .filter_map(|c| {
@@ -122,6 +126,7 @@ impl Secrets {
                     })
                 })
                 .chain(logins)
+                .chain(keys)
                 .collect()
         });
         Local {
@@ -133,7 +138,8 @@ impl Secrets {
     /// Store the pulled passwords of `held` for the cameras of `cfg` they fit. A password is
     /// skipped when its camera is gone or not LAN, when the camera's login is not the one it was
     /// typed for, or when the user changed the password here while the pull ran (`base`).
-    /// Returns the ids of the cameras whose password was stored, and of the cloud sign-ins stored.
+    /// Returns the ids of the cameras whose password was stored, and of the cloud sign-ins and
+    /// verification codes stored.
     pub fn apply(&self, cfg: &Config, held: &[Change], base: &Base) -> Vec<String> {
         if !cfg.sync.sync_passwords || held.is_empty() {
             return Vec::new();
@@ -149,10 +155,16 @@ impl Secrets {
             else {
                 continue;
             };
-            if local_id.starts_with(ID_PREFIX) {
-                if !base.edited(&live, RecordKind::Secret, local_id)
-                    && self.logins.apply(&*self.store, local_id, payload)
-                {
+            if local_id.starts_with(ID_PREFIX) || local_id.starts_with(device_key::ID_PREFIX) {
+                let store = &*self.store;
+                let apply = || {
+                    if local_id.starts_with(ID_PREFIX) {
+                        self.logins.apply(store, local_id, payload)
+                    } else {
+                        device_key::apply(store, local_id, payload)
+                    }
+                };
+                if !base.edited(&live, RecordKind::Secret, local_id) && apply() {
                     logins.push(local_id.clone());
                 }
                 continue;

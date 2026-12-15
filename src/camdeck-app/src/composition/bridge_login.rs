@@ -192,6 +192,13 @@ fn forget(store: &dyn SecretStore, bridge: &str, account: &str) {
     }
 }
 
+/// A cloud camera's verification code was saved: the user is told, and a round soon carries it
+/// to their other devices (ADR-0084).
+pub(super) fn device_key_saved(n: &Notifier) {
+    n.banner(BannerKind::Success, i18n::verify_code_saved());
+    n.send(Msg::SyncSoon);
+}
+
 /// A delete of a ref that was never stored is done too.
 fn gone(r: Result<(), SecretError>) -> Result<(), SecretError> {
     match r {

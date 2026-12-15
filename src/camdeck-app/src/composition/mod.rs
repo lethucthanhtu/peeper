@@ -1242,7 +1242,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                 .unwrap_or(Err(()));
                 match saved {
                     Ok(()) => {
-                        n.banner(BannerKind::Success, i18n::verify_code_saved());
+                        bridge_login::device_key_saved(&n);
                         if let Some(h) = live_handle {
                             h.retry();
                         }

@@ -1,0 +1,245 @@
+//! Cloud camera verification codes as `secret` records. Every code here is obviously fake.
+
+use std::sync::Arc;
+
+use camdeck_config::model::CameraConfig;
+use camdeck_core::ids::{CredentialRef, PresetKey, ProviderId};
+use camdeck_core::secret::InMemorySecretStore;
+use camdeck_sync::records::merge::{Change, Codec};
+
+use super::*;
+use crate::cloud::diag::tests::capture;
+use crate::record_sync::bridge_login::{BridgeLoginPayload, login_ref};
+use crate::record_sync::guard::Base;
+use crate::record_sync::secret::{RoundCodec, SecretPayload};
+use crate::record_sync::secret_store::Secrets;
+
+const CAM: &str = "bridge:ezviz:FAKESER1";
+const CODE: &str = "FAKE-CODE-1";
+
+fn cloud_cam(id: &str) -> CameraConfig {
+    CameraConfig::new(
+        DeviceId::new(id),
+        "Gate",
+        ProviderId::new("bridge:ezviz"),
+        PresetKey::new("generic"),
+        "",
+    )
+}
+
+fn setup() -> (Arc<InMemorySecretStore>, Secrets, Config) {
+    let store = Arc::new(InMemorySecretStore::new());
+    let mut cfg = Config::default();
+    cfg.camera.push(cloud_cam(CAM));
+    (store.clone(), Secrets::new(store), cfg)
+}
+
+fn set(store: &InMemorySecretStore, at: &CredentialRef, value: &str) {
+    store.set(at, &SecretString::from(value)).expect("set");
+}
+
+fn key_of(store: &InMemorySecretStore, id: &str) -> Option<String> {
+    let s = store.get(&device_key_ref(&DeviceId::new(id))).ok()?;
+    Some(s.expose_secret().to_owned())
+}
+
+fn payload(id: &str, code: &str) -> Vec<u8> {
+    let value = SecretValue::new(code).expect("value");
+    DeviceKeyPayload::of(&DeviceId::new(id), "00ff", value).encode()
+}
+
+fn pulled(id: &str, code: &str) -> Change {
+    Change::Upsert {
+        kind: RecordKind::Secret,
+        local_id: format!("{ID_PREFIX}{id}"),
+        payload: payload(id, code),
+    }
+}
+
+#[test]
+fn only_plain_cloud_camera_ids_are_allowed() {
+    assert!(camera_id(CAM).is_some());
+    assert_eq!(
+        device_key_ref(&camera_id(CAM).expect("id")).as_str(),
+        "device-key/bridge/ezviz/FAKESER1"
+    );
+    let long = format!("bridge:ezviz:{}", "a".repeat(257));
+    for bad in [
+        "lan:aa",
+        "sync",
+        "bridge:ezviz",
+        "bridge:ezviz:",
+        "bridge::FAKESER1",
+        "bridge:ezviz:a:b",
+        "bridge:ezviz:a/b",
+        "bridge:ezviz:a\nb",
+        long.as_str(),
+    ] {
+        assert!(camera_id(bad).is_none(), "{bad:?} must be refused");
+    }
+}
+
+#[test]
+fn a_payload_round_trips_and_never_prints_its_code() {
+    let bytes = payload(CAM, CODE);
+    let p = DeviceKeyPayload::decode(&bytes).expect("decode");
+    assert_eq!(p.local_id(), format!("device-key:{CAM}"));
+    assert_eq!(p.value.expose(), CODE);
+    assert!(!format!("{p:?}").contains(CODE));
+    let other = DeviceKeyPayload::decode(&payload(CAM, CODE)).expect("decode");
+    assert!(p.same(&other));
+    let mut wrong = serde_json::from_slice::<serde_json::Value>(&bytes).expect("json");
+    wrong["camera"] = "bridge:ezviz:a/b".into();
+    assert!(DeviceKeyPayload::decode(wrong.to_string().as_bytes()).is_none());
+    let huge = format!(
+        r#"{{"schema":1,"kind":"device_key","camera":"{CAM}","salt":"00","value":"{}"}}"#,
+        "x".repeat(4096)
+    );
+    assert!(DeviceKeyPayload::decode(huge.as_bytes()).is_none());
+}
+
+/// What a build before device keys maps a secret payload to: its `RoundCodec::local_id` tried
+/// a cloud sign-in, then a camera password. `None` puts the record in `unreadable` (the merge
+/// skips it without an error).
+fn old_local_id(payload: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    #[allow(dead_code)]
+    enum OldKind {
+        LanPassword,
+        BridgeLogin,
+    }
+    #[derive(serde::Deserialize)]
+    #[allow(dead_code)]
+    struct OldPayload {
+        kind: OldKind,
+    }
+    serde_json::from_slice::<OldPayload>(payload).ok()?;
+    let login = BridgeLoginPayload::decode(payload).map(|p| p.local_id());
+    login.or_else(|| SecretPayload::decode(payload).map(|p| p.camera))
+}
+
+#[test]
+fn an_older_build_skips_a_device_key() {
+    assert_eq!(old_local_id(&payload(CAM, CODE)), None);
+}
+
+#[test]
+fn this_build_maps_a_device_key_and_ignores_its_salt() {
+    let cfg = Config::default();
+    let codec = RoundCodec { cfg: &cfg };
+    let a = payload(CAM, CODE);
+    let id = codec.local_id(RecordKind::Secret, &a);
+    assert_eq!(id, Some(format!("device-key:{CAM}")));
+    let value = SecretValue::new(CODE).expect("value");
+    let b = DeviceKeyPayload::of(&DeviceId::new(CAM), "11ee", value).encode();
+    assert!(
+        codec.same(RecordKind::Secret, &a, &b),
+        "salts differ per device"
+    );
+    assert!(!codec.same(RecordKind::Secret, &a, &payload(CAM, "FAKE-CODE-2")));
+}
+
+#[test]
+fn other_secret_kinds_are_not_device_keys() {
+    let mut lan = Config::default();
+    lan.camera.push(CameraConfig::new(
+        DeviceId::new("lan:aa"),
+        "Door",
+        ProviderId::lan(),
+        PresetKey::new("generic"),
+        "192.0.2.10",
+    ));
+    let value = SecretValue::new(CODE).expect("value");
+    let password = SecretPayload::of(&lan.camera[0], "00ff", value).encode();
+    assert!(DeviceKeyPayload::decode(&password).is_none());
+}
+
+#[test]
+fn a_stored_code_is_sealed_and_no_token_leaves_the_device() {
+    let (store, secrets, cfg) = setup();
+    set(&store, &device_key_ref(&DeviceId::new(CAM)), CODE);
+    set(
+        &store,
+        &CredentialRef::new("sync/device-key"),
+        "FAKE-SYNC-KEY",
+    );
+    let tokens = [
+        "sessionId",
+        "refreshSessionId",
+        "accessToken",
+        "tokenExpiresAt",
+        "featureCode",
+        "apiDomain",
+        "smsCode",
+        "captcha",
+    ];
+    for (i, field) in tokens.iter().enumerate() {
+        let value = format!("FAKE-TOKEN-{i}");
+        set(&store, &login_ref("ezviz", "acct", field), &value);
+        set(
+            &store,
+            &CredentialRef::new(format!("bridge/ezviz/{field}")),
+            &value,
+        );
+    }
+    let (items, logs) = capture(|| secrets.local(&cfg, &[]).secrets.expect("on"));
+    assert_eq!(items.len(), 1, "only the code syncs");
+    assert_eq!(items[0].local_id, format!("device-key:{CAM}"));
+    let text = String::from_utf8_lossy(&items[0].payload).into_owned();
+    assert!(text.contains(CODE), "the code is in the sealed payload");
+    assert!(!text.contains("FAKE-SYNC-KEY"));
+    for (i, field) in tokens.iter().enumerate() {
+        assert!(!text.contains(field), "{field} must stay on the device");
+        assert!(!text.contains(&format!("FAKE-TOKEN-{i}")));
+    }
+    assert!(!logs.contains(CODE), "no code in the logs");
+}
+
+#[test]
+fn a_pulled_code_is_stored_under_its_device_key_ref() {
+    let (store, secrets, cfg) = setup();
+    let stored = secrets.apply(&cfg, &[pulled(CAM, CODE)], &Base::unguarded());
+    assert_eq!(stored, [format!("device-key:{CAM}")]);
+    assert_eq!(key_of(&store, CAM).as_deref(), Some(CODE));
+    assert!(secrets.take_stored().is_empty(), "not a LAN password");
+}
+
+#[test]
+fn a_code_typed_here_during_the_pull_is_kept() {
+    let (store, secrets, cfg) = setup();
+    let at = device_key_ref(&DeviceId::new(CAM));
+    set(&store, &at, "FAKE-OLD");
+    let base = Base::of(&secrets.local(&cfg, &[]).secrets.expect("on"));
+    set(&store, &at, "FAKE-TYPED");
+    assert!(secrets.apply(&cfg, &[pulled(CAM, CODE)], &base).is_empty());
+    assert_eq!(key_of(&store, CAM).as_deref(), Some("FAKE-TYPED"));
+}
+
+#[test]
+fn a_malformed_pulled_code_is_skipped() {
+    let store = InMemorySecretStore::new();
+    let id = format!("{ID_PREFIX}{CAM}");
+    assert!(!apply(
+        &store,
+        "device-key:bridge:ezviz:OTHER",
+        &payload(CAM, CODE)
+    ));
+    assert!(!apply(&store, &id, b"not json"));
+    assert!(!apply(&store, &id, &payload("lan:aa", CODE)));
+    assert_eq!(key_of(&store, CAM), None);
+}
+
+#[test]
+fn with_password_sync_off_no_code_moves() {
+    let (store, secrets, mut cfg) = setup();
+    cfg.sync.sync_passwords = false;
+    set(&store, &device_key_ref(&DeviceId::new(CAM)), "FAKE-LOCAL");
+    assert!(secrets.local(&cfg, &[]).secrets.is_none());
+    assert!(
+        secrets
+            .apply(&cfg, &[pulled(CAM, CODE)], &Base::unguarded())
+            .is_empty()
+    );
+    assert_eq!(key_of(&store, CAM).as_deref(), Some("FAKE-LOCAL"));
+}

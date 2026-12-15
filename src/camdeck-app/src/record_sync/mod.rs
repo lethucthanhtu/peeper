@@ -8,13 +8,15 @@
 //! [`schedule`] decides when the next round runs by itself. Camera passwords sync as their own
 //! kind (ADR-0081): [`secret`] is the payload, [`secret_round`] how a round carries it and
 //! [`secret_store`] the credential store side. Cloud sign-ins ride the same kind (ADR-0083):
-//! [`bridge_login`] is their payload and [`bridge_login_store`] their credential store side.
+//! [`bridge_login`] is their payload and [`bridge_login_store`] their credential store side, and
+//! so do cloud camera verification codes ([`device_key`], ADR-0084).
 
 pub mod apply;
 pub mod applying;
 pub mod bridge_account;
 pub mod bridge_login;
 pub mod bridge_login_store;
+pub mod device_key;
 pub mod guard;
 pub mod mapper;
 pub mod round;

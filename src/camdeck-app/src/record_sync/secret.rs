@@ -17,6 +17,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
 use super::bridge_login::BridgeLoginPayload;
+use super::device_key::DeviceKeyPayload;
 use super::mapper::{ConfigCodec, id_fits};
 
 /// Payload schema this build writes and reads.
@@ -74,6 +75,8 @@ pub enum SecretKind {
     LanPassword,
     /// The sign-in of a cloud account ([`bridge_login`](super::bridge_login)).
     BridgeLogin,
+    /// The verification code of a cloud camera ([`device_key`](super::device_key)).
+    DeviceKey,
 }
 
 /// A secret as it syncs.
@@ -165,16 +168,19 @@ impl Codec for RoundCodec<'_> {
         }
     }
 
-    /// A cloud sign-in goes to its own `bridge-login:` id. A camera password goes to the camera
-    /// it names, or else to the one camera here with its login, or else (a camera this round
-    /// brings) to the id it names. Whether it is used is decided when it is applied, against the
-    /// camera as it is by then.
+    /// A cloud sign-in goes to its own `bridge-login:` id, a cloud camera's verification code to
+    /// its `device-key:` id. A camera password goes to the camera it names, or else to the one
+    /// camera here with its login, or else (a camera this round brings) to the id it names.
+    /// Whether it is used is decided when it is applied, against the camera as it is by then.
     fn local_id(&self, kind: RecordKind, payload: &[u8]) -> Option<String> {
         if kind != RecordKind::Secret {
             return ConfigCodec.local_id(kind, payload);
         }
         if let Some(login) = BridgeLoginPayload::decode(payload) {
             return Some(login.local_id());
+        }
+        if let Some(key) = DeviceKeyPayload::decode(payload) {
+            return Some(key.local_id());
         }
         let p = SecretPayload::decode(payload)?;
         if self.cfg.camera.iter().any(|c| c.id.as_str() == p.camera) {
@@ -194,7 +200,10 @@ impl Codec for RoundCodec<'_> {
                 (Some(a), Some(b)) => a.login == b.login && a.value.expose() == b.value.expose(),
                 _ => match (BridgeLoginPayload::decode(a), BridgeLoginPayload::decode(b)) {
                     (Some(a), Some(b)) => a.same(&b),
-                    _ => a == b,
+                    _ => match (DeviceKeyPayload::decode(a), DeviceKeyPayload::decode(b)) {
+                        (Some(a), Some(b)) => a.same(&b),
+                        _ => a == b,
+                    },
                 },
             },
             _ => ConfigCodec.same(kind, a, b),
