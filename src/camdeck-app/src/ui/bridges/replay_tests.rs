@@ -190,3 +190,48 @@ fn prefill_fills_nothing_with_the_passwords_switch_off() {
     prefill(&dir(&tmp), &store, &mut buffers, "ezviz", false);
     assert!(buffers.is_empty(), "pulled values stay out of the form");
 }
+
+#[test]
+fn a_done_shell_from_an_older_version_is_offered_once_more_and_only_once() {
+    // A ledger written before ADR-0084 shells were told apart has no `shells_checked` field.
+    let old = br#"{"entries":[{"bridge":"ezviz","account":"ezv-1","stage":"done"}]}"#;
+    let mut ledger: Ledger = serde_json::from_slice(old).expect("old file");
+    assert_eq!(ledger.reopen_shells(|_| true), 1);
+    assert_eq!(ledger.entries[0].stage, Stage::Waiting);
+
+    // Once checked, a later Done entry stays Done, also after a restart.
+    ledger.set("ezviz", "ezv-1", Stage::Done);
+    let tmp = tempfile::tempdir().expect("tmp");
+    assert!(ledger.save(&dir(&tmp)));
+    let mut read = Ledger::load(&dir(&tmp)).expect("readable");
+    assert_eq!(read.reopen_shells(|_| true), 0);
+    assert_eq!(read.entries[0].stage, Stage::Done);
+}
+
+#[test]
+fn reopening_shells_keeps_tried_entries_and_the_cap() {
+    let mut ledger = Ledger::default();
+    ledger.merge(&[pulled("ezv-1"), pulled("ezv-2")]);
+    ledger.set("ezviz", "ezv-1", Stage::Done);
+    ledger.set("ezviz", "ezv-2", Stage::Tried);
+    assert_eq!(ledger.clone().reopen_shells(|e| e.account == "ezv-2"), 0);
+
+    let ids = ["ezv-3", "ezv-4", "ezv-5"];
+    ledger.merge(&ids.map(pulled));
+    assert_eq!(ledger.reopen_shells(|_| true), 0);
+    assert_eq!(ledger.entries[0].stage, Stage::Done);
+}
+
+#[test]
+fn reopening_shells_fills_the_cap_and_stops() {
+    let mut ledger = Ledger::default();
+    ledger.merge(&["ezv-1", "ezv-2", "ezv-3", "ezv-4"].map(pulled));
+    for id in ["ezv-1", "ezv-2", "ezv-3"] {
+        ledger.set("ezviz", id, Stage::Done);
+    }
+    // Two open (ezv-4, ezv-5) leave room for two of the three done shells.
+    ledger.merge(&[pulled("ezv-5")]);
+    assert_eq!(ledger.reopen_shells(|_| true), 2);
+    let done = (ledger.entries.iter()).filter(|e| e.stage == Stage::Done);
+    assert_eq!(done.count(), 1);
+}

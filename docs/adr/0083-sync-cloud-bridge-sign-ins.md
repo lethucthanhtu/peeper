@@ -73,9 +73,10 @@ own sign-in, so what syncs is what the user typed to sign in.
 ### Apply on a new device
 
 - A pulled record writes its fields to the local `bridge-login/…` references.
-- When no `AccountMeta` exists for that bridge and account, the app turns the bridge on if it is
-  off, starts a sign-in and submits the pulled fields once. On `Complete` the bridge host stores
-  the account and its own tokens, as for a typed sign-in.
+- When no account with credentials exists for that bridge and account, the app turns the bridge on
+  if it is off, starts a sign-in and submits the pulled fields once. An account listed without
+  `credential_refs` (a shell written by ADR-0084 pulls) is not signed in. On `Complete` the bridge
+  host stores the account and its own tokens, as for a typed sign-in.
 - When the vendor asks for an SMS code or a CAPTCHA, the bridges dialog opens with a banner. After
   one failure the app stops and shows a **Sign in** button with the fields filled in.
 
@@ -135,3 +136,25 @@ own sign-in, so what syncs is what the user typed to sign in.
   (decision 3).
 - **Vendor sign-out on one device removes the account from all devices.** A sync of deletes for
   `secret` rows does not exist and is not wanted (decision 4).
+
+## Amendment 2026-12-16: shell accounts, one-time reset, enable and logging
+
+- **Signed in means credentials.** An account counts as signed in on this device only when it is
+  listed with non-empty `credential_refs` (`record_sync::bridge_login::signed_in_here`). The replay
+  runs for an account that is absent or is a shell. Before, "an `AccountMeta` exists" counted as
+  signed in, so the entry was marked `done` and pulled EZVIZ and Imou cameras stayed locked
+  (`needs_secret`). `Stage::Done` now means "signed in here with credentials".
+- **One-time reset.** `bridge-replay.json` has a `shells_checked` flag. On the first round after
+  the update, `done` entries whose account has no credentials but whose pulled sign-in values are in
+  the credential store go back to `waiting`, within the cap of four per bridge. A device already on
+  0.5.55 signs in once with no manual step. It runs once per data folder, so a later sign-out is not
+  undone. An account signed out before the update while its pulled values stayed in the store is
+  signed in once more. A store that cannot be read leaves the reset for the next round. A `tried`
+  entry is never retried: one submit only.
+- **Enable first.** When the bridge is enabled in settings but has no running provider, the replay
+  sends one enable (which starts it) and waits a round. With still no provider, it stops and opens
+  the bridges dialog.
+- **Logging.** Each replay step logs at info level: planned, enable, login start, submit sent,
+  settled ok, settled error (with the bridge's error code only). One warning per bridge and run
+  says that a pulled sign-in is stored but no replay is planned. The lines hold names, bridge ids
+  and counts only, never values.

@@ -1,10 +1,10 @@
 //! The one automatic sign-in of a bridge account pulled from another device (ADR-0083).
 //!
-//! After each record round, every pulled sign-in whose account this device does not have yet is
-//! tried once: the bridge is turned on if it is off, a sign-in starts and the pulled fields are
-//! submitted once. When the vendor asks for a code the bridges dialog opens on that step; after
-//! any other failure the dialog opens and its Sign in button fills the fields in. Nothing is
-//! tried twice: the stage is saved before the first request. Values are never logged.
+//! After each record round, every pulled sign-in whose account is not signed in here yet (absent,
+//! or listed without credentials as an ADR-0084 shell) is tried once: the bridge is turned on if
+//! it is off, a sign-in starts and the pulled fields are submitted once. When the vendor asks for
+//! a code the bridges dialog opens on that step; after any other failure the dialog opens and its
+//! Sign in button fills the fields in. Nothing is tried twice: the stage is saved before the first request. Values are never logged.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -20,7 +20,7 @@ use super::Runtime;
 use super::runtime::{LoginMaps, Notifier, on_login_step};
 use crate::i18n;
 use crate::i18n::sync_passwords as words;
-use crate::record_sync::bridge_login::{allowed_fields, login_ref};
+use crate::record_sync::bridge_login::{allowed_fields, login_ref, signed_in_here};
 use crate::state::{AppState, BannerKind, Msg};
 use crate::ui::bridges::replay::{Entry, Ledger, Stage, region_ok, stored_values};
 
@@ -36,7 +36,8 @@ const READY_WAIT: Duration = Duration::from_secs(60);
 pub(super) enum Action {
     /// Nothing now: a sign-in of this bridge is in progress, or this one has ended.
     Wait,
-    /// Turn the bridge on; the sign-in runs in a later round.
+    /// Turn the bridge on (or start it again when it is on without a provider); the sign-in runs
+    /// in a later round.
     Enable,
     /// The bridge could not be turned on or was turned off again: stop without a word.
     Drop,
@@ -51,7 +52,7 @@ pub(super) fn plan(stage: Stage, enabled: bool, has_provider: bool, busy: bool) 
     match (stage, enabled, has_provider) {
         _ if busy => Action::Wait,
         (Stage::Tried | Stage::Done, ..) => Action::Wait,
-        (Stage::Waiting, false, _) => Action::Enable,
+        (Stage::Waiting, false, _) | (Stage::Waiting, true, false) => Action::Enable,
         (Stage::Enabling, false, _) => Action::Drop,
         (_, true, false) => Action::Fail,
         (_, true, true) => Action::SignIn,
@@ -117,12 +118,30 @@ pub(super) fn after_round(state: &AppState, rt: &Runtime) {
     // Bridges save new accounts to the file directly, so the state may not list them yet.
     let disk = rt.config.load_config().value;
     let has = |e: &Entry| {
-        [&cfg, &disk].iter().any(|c| {
-            (c.bridges.get(&e.bridge))
-                .is_some_and(|b| b.accounts.iter().any(|a| a.account_id == e.account))
-        })
+        [&cfg, &disk]
+            .iter()
+            .any(|c| signed_in_here(c, &e.bridge, &e.account))
     };
     let store = &*rt.store;
+    // A store fault hides pulled values: the one-time reset then runs again next round.
+    let fault = std::cell::Cell::new(false);
+    let pulled = |e: &Entry| match stored_values(store, &e.bridge, &e.account) {
+        Ok(v) => !v.is_empty(),
+        Err(_) => {
+            fault.set(true);
+            false
+        }
+    };
+    let reopened = ledger.reopen_shells(|e| !has(e) && pulled(e));
+    if fault.get() {
+        ledger.shells_checked = false;
+    }
+    if reopened > 0 {
+        tracing::info!(
+            reopened,
+            "synced cloud sign-in: offered again for accounts never signed in"
+        );
+    }
     for e in &mut ledger.entries {
         if has(e) {
             e.stage = Stage::Done;
@@ -142,7 +161,13 @@ pub(super) fn after_round(state: &AppState, rt: &Runtime) {
         let enabled = (state.settings.bridges.get(&e.bridge)).is_some_and(|b| b.enabled);
         let has_provider = rt.bridges.contains_key(&e.bridge);
         let busy = lock(&rt.logins).contains_key(&e.bridge) || Flight::busy(rt, &e.bridge);
-        match plan(e.stage, enabled, has_provider, busy) {
+        let action = plan(e.stage, enabled, has_provider, busy);
+        tracing::info!(
+            bridge = e.bridge.as_str(),
+            ?action,
+            "synced cloud sign-in: planned"
+        );
+        match action {
             Action::Wait => {}
             Action::Enable => {
                 ledger.set(&e.bridge, &e.account, Stage::Enabling);
@@ -162,6 +187,7 @@ pub(super) fn after_round(state: &AppState, rt: &Runtime) {
             }
         }
     }
+    warn_unplanned(rt, &ledger, |e| !has(e) && pulled(e));
     if ledger != before && !ledger.save(dir) {
         return;
     }
@@ -169,11 +195,30 @@ pub(super) fn after_round(state: &AppState, rt: &Runtime) {
     for t in then {
         match t {
             Then::Enable(bridge) => {
+                tracing::info!(bridge = bridge.as_str(), "synced cloud sign-in: enable");
                 n.send(Msg::BridgeEnable(bridge, true));
                 n.send(Msg::SyncSoon);
             }
             Then::Fail(bridge) => failed(&n, &bridge),
             Then::Job(e, values) => spawn(rt, &n, e.bridge, values),
+        }
+    }
+}
+
+/// Bridges already warned about this run, so a stuck sign-in is logged once and not every round.
+static WARNED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+/// Warns, once per bridge and run, about a `Done` or `Tried` entry whose account is still
+/// `unsigned`: a pulled sign-in sits in the store, but nothing will try it.
+fn warn_unplanned(rt: &Runtime, ledger: &Ledger, unsigned: impl Fn(&Entry) -> bool) {
+    let ended = |e: &Entry| matches!(e.stage, Stage::Done | Stage::Tried);
+    let stuck = (ledger.entries.iter()).filter(|e| ended(e) && unsigned(e));
+    for e in stuck {
+        if lock(&WARNED).insert(Flight::key(rt, &e.bridge)) {
+            tracing::warn!(
+                bridge = e.bridge.as_str(),
+                "synced cloud sign-in: stored but no replay planned"
+            );
         }
     }
 }
@@ -204,22 +249,29 @@ fn spawn(rt: &Runtime, n: &Notifier, bridge: String, values: HashMap<String, Sec
     };
     let (provider, mut health) = (b.provider.clone(), b.health.clone());
     let (n, maps, flight) = (n.clone(), LoginMaps::of(rt), Flight::take(rt, &bridge));
-    rt.handle.spawn(async move {
-        let _flight = flight;
-        let wait = health.wait_for(|h| *h == ProviderHealth::Running);
-        let ready = matches!(tokio::time::timeout(READY_WAIT, wait).await, Ok(Ok(_)));
-        let outcome = match ready {
-            true => sign_in_once(&*provider, values).await,
-            false => Outcome::Failed,
-        };
-        // The user started a sign-in of their own meanwhile: leave their dialog alone.
-        if let Outcome::Verify(LoginStep::UserInput { login_id, .. }) = &outcome
-            && lock(&maps.pending).contains_key(&bridge)
-        {
-            return provider.cancel(login_id).await;
-        }
-        report(outcome, &maps, &bridge, &n);
-    });
+    let span = tracing::info_span!("bridge_replay", bridge = bridge.as_str());
+    rt.handle.spawn(tracing::Instrument::instrument(
+        async move {
+            let _flight = flight;
+            let wait = health.wait_for(|h| *h == ProviderHealth::Running);
+            let ready = matches!(tokio::time::timeout(READY_WAIT, wait).await, Ok(Ok(_)));
+            let outcome = match ready {
+                true => sign_in_once(&*provider, values).await,
+                false => {
+                    tracing::info!(code = "not_ready", "synced cloud sign-in: settled error");
+                    Outcome::Failed
+                }
+            };
+            // The user started a sign-in of their own meanwhile: leave their dialog alone.
+            if let Outcome::Verify(LoginStep::UserInput { login_id, .. }) = &outcome
+                && lock(&maps.pending).contains_key(&bridge)
+            {
+                return provider.cancel(login_id).await;
+            }
+            report(outcome, &maps, &bridge, &n);
+        },
+        span,
+    ));
 }
 
 /// The stored values of `e`, or `None` when they cannot be sent: a field is missing or the

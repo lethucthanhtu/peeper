@@ -4,6 +4,7 @@ use std::sync::Arc;
 use camdeck_config::model::{AccountMeta, BridgeConfig, Config, Layout};
 use camdeck_config::paths::DataDir;
 use camdeck_config::store::ConfigStore;
+use camdeck_core::ids::CredentialRef;
 use camdeck_core::secret::InMemorySecretStore;
 use camdeck_lan::provider::LanProvider;
 
@@ -30,7 +31,7 @@ fn the_plan_never_signs_in_twice_or_beside_a_manual_sign_in() {
     assert_eq!(plan(Stage::Waiting, true, true, true), Wait);
     assert_eq!(plan(Stage::Tried, true, true, false), Wait);
     assert_eq!(plan(Stage::Done, true, true, false), Wait);
-    assert_eq!(plan(Stage::Waiting, true, false, false), Fail);
+    assert_eq!(plan(Stage::Waiting, true, false, false), Enable);
     assert_eq!(plan(Stage::Waiting, false, false, false), Enable);
     assert_eq!(plan(Stage::Enabling, false, false, false), Drop);
     assert_eq!(plan(Stage::Enabling, true, false, false), Fail);
@@ -69,7 +70,8 @@ fn stored_values_print_without_the_secret() {
     assert!(!printed.contains("FAKE-PASSWORD") && !printed.contains("fake-user"));
 }
 
-struct Pulls;
+/// The record runner; `Pulls(false)` is a restart, after which nothing is pulled again.
+struct Pulls(bool);
 
 impl crate::record_sync::runner::RecordSync for Pulls {
     fn pull(
@@ -96,11 +98,12 @@ impl crate::record_sync::runner::RecordSync for Pulls {
     fn cancel(&self) {}
     fn forget(&self) {}
     fn pending_replays(&self, _: &Config) -> Vec<PulledLogin> {
-        vec![PulledLogin {
+        let login = PulledLogin {
             bridge: "ezviz".into(),
             account: ACCOUNT.into(),
             label: "fake-user".into(),
-        }]
+        };
+        self.0.then_some(login).into_iter().collect()
     }
 }
 
@@ -117,7 +120,7 @@ fn setup(tmp: &tempfile::TempDir, tokio: &tokio::runtime::Runtime) -> (Runtime, 
         lan,
         tmp.path().join("b"),
     );
-    rt.records = Arc::new(Pulls);
+    rt.records = Arc::new(Pulls(true));
     (rt, state)
 }
 
@@ -160,9 +163,7 @@ fn a_disabled_bridge_is_turned_on_once_and_a_restart_does_not_loop() {
     let (rt, mut state) = setup(&tmp, &tokio);
     signed_in(&mut state);
     after_round(&state, &rt);
-    let msgs = rt.drain_msgs();
-    let enable = |m: &Msg| matches!(m, Msg::BridgeEnable(b, true) if b == "ezviz");
-    assert_eq!(msgs.iter().filter(|m| enable(m)).count(), 1);
+    assert_eq!(enables(&rt.drain_msgs()), 1);
     assert_eq!(ledger(&rt)[0].stage, Stage::Enabling);
     drop(rt);
 
@@ -175,27 +176,100 @@ fn a_disabled_bridge_is_turned_on_once_and_a_restart_does_not_loop() {
     assert_eq!(ledger(&rt)[0].stage, Stage::Tried);
 }
 
+/// Lists `ACCOUNT` under the EZVIZ bridge with `refs`; none is an ADR-0084 shell.
+fn with_account(state: &mut AppState, refs: &[&str], enabled: bool) {
+    let meta = AccountMeta {
+        account_id: ACCOUNT.into(),
+        display_name: None,
+        credential_refs: refs.iter().map(|r| (*r).to_owned()).collect(),
+    };
+    let accounts = vec![meta];
+    let bridge = BridgeConfig { enabled, accounts };
+    state.settings.bridges.insert("ezviz".into(), bridge);
+}
+
+fn enables(msgs: &[Msg]) -> usize {
+    let enable = |m: &&Msg| matches!(m, Msg::BridgeEnable(b, true) if b == "ezviz");
+    msgs.iter().filter(enable).count()
+}
+
 #[test]
-fn an_account_already_here_is_kept_as_done_and_never_offered_again() {
+fn a_signed_in_account_is_kept_as_done_and_never_offered_again() {
     let (tmp, tokio) = (tempfile::tempdir().expect("tmp"), tokio());
     let (rt, mut state) = setup(&tmp, &tokio);
     signed_in(&mut state);
-    let account_id = ACCOUNT.into();
-    let meta = AccountMeta {
-        account_id,
-        display_name: None,
-        credential_refs: Vec::new(),
-    };
-    let bridge = BridgeConfig {
-        enabled: false,
-        accounts: vec![meta],
-    };
-    state.settings.bridges.insert("ezviz".into(), bridge);
+    with_account(&mut state, &["bridge-login/fake-ref"], false);
     after_round(&state, &rt);
     after_round(&state, &rt);
     assert!(rt.drain_msgs().is_empty());
     assert_eq!(ledger(&rt).len(), 1);
     assert_eq!(ledger(&rt)[0].stage, Stage::Done);
+}
+
+#[test]
+fn a_shell_account_with_a_pulled_sign_in_is_replayed() {
+    let (tmp, tokio) = (tempfile::tempdir().expect("tmp"), tokio());
+    let (rt, mut state) = setup(&tmp, &tokio);
+    signed_in(&mut state);
+    with_account(&mut state, &[], false);
+    after_round(&state, &rt);
+    assert_eq!(enables(&rt.drain_msgs()), 1);
+    assert_eq!(ledger(&rt)[0].stage, Stage::Enabling);
+}
+
+#[test]
+fn a_done_shell_left_by_an_older_version_is_replayed_after_a_restart() {
+    let (tmp, tokio) = (tempfile::tempdir().expect("tmp"), tokio());
+    let (mut rt, mut state) = setup(&tmp, &tokio);
+    rt.records = Arc::new(Pulls(false));
+    signed_in(&mut state);
+    with_account(&mut state, &[], false);
+    let old = br#"{"entries":[{"bridge":"ezviz","account":"ezv-12b2ace6cd5e","stage":"done"}]}"#;
+    std::fs::write(tmp.path().join("bridge-replay.json"), old).expect("write");
+    after_round(&state, &rt);
+    assert_eq!(enables(&rt.drain_msgs()), 1);
+    let read = Ledger::load(rt.data_dir()).expect("readable");
+    assert!(read.shells_checked);
+    assert_eq!(read.entries[0].stage, Stage::Enabling);
+}
+
+#[test]
+fn a_sign_in_that_ran_and_failed_is_never_tried_again() {
+    let (tmp, tokio) = (tempfile::tempdir().expect("tmp"), tokio());
+    let (rt, mut state) = setup(&tmp, &tokio);
+    signed_in(&mut state);
+    with_account(&mut state, &[], true);
+    let mut tried = Ledger::default();
+    tried.entries.push(Entry {
+        stage: Stage::Tried,
+        ..entry("ezviz")
+    });
+    assert!(tried.save(rt.data_dir()));
+    for _ in 0..3 {
+        after_round(&state, &rt);
+    }
+    assert!(rt.drain_msgs().is_empty());
+    assert_eq!(ledger(&rt)[0].stage, Stage::Tried);
+}
+
+#[test]
+fn an_enabled_bridge_that_is_not_running_is_started_once_then_given_up() {
+    let (tmp, tokio) = (tempfile::tempdir().expect("tmp"), tokio());
+    let (rt, mut state) = setup(&tmp, &tokio);
+    signed_in(&mut state);
+    with_account(&mut state, &[], true);
+    after_round(&state, &rt);
+    assert_eq!(enables(&rt.drain_msgs()), 1);
+    assert_eq!(ledger(&rt)[0].stage, Stage::Enabling);
+
+    // Still no provider a round later: stop, open the dialog, never loop.
+    after_round(&state, &rt);
+    after_round(&state, &rt);
+    let msgs = rt.drain_msgs();
+    assert_eq!(enables(&msgs), 0);
+    let opened = |m: &&Msg| matches!(m, Msg::OpenBridge(b) if b == "ezviz");
+    assert_eq!(msgs.iter().filter(opened).count(), 1);
+    assert_eq!(ledger(&rt)[0].stage, Stage::Tried);
 }
 
 #[test]
@@ -239,4 +313,46 @@ fn deleting_synced_data_forgets_pulled_sign_ins_of_accounts_never_set_up() {
         assert!(matches!(rt.store.get(&r), Err(SecretError::NotFound)));
     }
     assert!(ledger(&rt).is_empty());
+}
+
+/// A credential store that cannot be read, as when it is locked.
+struct Locked;
+
+impl SecretStore for Locked {
+    fn get(&self, _: &CredentialRef) -> Result<SecretString, SecretError> {
+        Err(SecretError::Unavailable("locked".into()))
+    }
+    fn set(&self, _: &CredentialRef, _: &SecretString) -> Result<(), SecretError> {
+        Err(SecretError::Unavailable("locked".into()))
+    }
+    fn delete(&self, _: &CredentialRef) -> Result<(), SecretError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_locked_store_does_not_use_up_the_one_time_reset() {
+    let (tmp, tokio) = (tempfile::tempdir().expect("tmp"), tokio());
+    let (mut rt, mut state) = setup(&tmp, &tokio);
+    rt.records = Arc::new(Pulls(false));
+    signed_in(&mut state);
+    with_account(&mut state, &[], false);
+    let old = br#"{"entries":[{"bridge":"ezviz","account":"ezv-12b2ace6cd5e","stage":"done"}]}"#;
+    std::fs::write(tmp.path().join("bridge-replay.json"), old).expect("write");
+    let good = std::mem::replace(&mut rt.store, Arc::new(Locked));
+    after_round(&state, &rt);
+    assert_eq!(enables(&rt.drain_msgs()), 0);
+    assert!(
+        !Ledger::load(rt.data_dir())
+            .expect("readable")
+            .shells_checked
+    );
+    rt.store = good;
+    after_round(&state, &rt);
+    assert_eq!(enables(&rt.drain_msgs()), 1);
+    assert!(
+        Ledger::load(rt.data_dir())
+            .expect("readable")
+            .shells_checked
+    );
 }

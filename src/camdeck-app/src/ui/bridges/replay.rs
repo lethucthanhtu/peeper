@@ -40,7 +40,8 @@ pub enum Stage {
     Enabling,
     /// The one automatic sign-in ran (or could not). It is never tried again.
     Tried,
-    /// The account was on this device. Kept so the sign-in is never offered again.
+    /// The account is signed in on this device (it has stored credentials). Kept so the sign-in
+    /// is never offered again.
     Done,
 }
 
@@ -56,6 +57,9 @@ pub struct Entry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ledger {
     pub entries: Vec<Entry>,
+    /// Whether [`Ledger::reopen_shells`] ran. Files from 0.5.55 and older lack it.
+    #[serde(default)]
+    pub shells_checked: bool,
 }
 
 fn path(dir: &DataDir) -> PathBuf {
@@ -102,6 +106,30 @@ impl Ledger {
     /// Keeps only the entries `keep` says yes to.
     pub fn retain(&mut self, keep: impl FnMut(&Entry) -> bool) {
         self.entries.retain(keep);
+    }
+
+    /// Once per data folder: offers again the [`Stage::Done`] entries `reopen` picks, within
+    /// [`MAX_PER_BRIDGE`]. Older versions set `Done` for an account pulled without credentials
+    /// (an ADR-0084 shell), so its one automatic sign-in never ran. Answers how many were reopened.
+    pub fn reopen_shells(&mut self, reopen: impl Fn(&Entry) -> bool) -> usize {
+        if std::mem::replace(&mut self.shells_checked, true) {
+            return 0;
+        }
+        let mut reopened = 0;
+        for i in 0..self.entries.len() {
+            let bridge = &self.entries[i].bridge;
+            let open = (self.entries.iter())
+                .filter(|e| &e.bridge == bridge && e.stage != Stage::Done)
+                .count();
+            if self.entries[i].stage == Stage::Done
+                && open < MAX_PER_BRIDGE
+                && reopen(&self.entries[i])
+            {
+                self.entries[i].stage = Stage::Waiting;
+                reopened += 1;
+            }
+        }
+        reopened
     }
 
     /// Sets the stage of one entry.

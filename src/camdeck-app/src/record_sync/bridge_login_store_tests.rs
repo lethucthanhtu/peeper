@@ -21,7 +21,7 @@ fn cfg_with(sync: bool, accounts: &[&str]) -> Config {
         .map(|a| AccountMeta {
             account_id: (*a).to_owned(),
             display_name: Some("Home".into()),
-            credential_refs: Vec::new(),
+            credential_refs: vec!["bridge/ezviz/fake/token".into()],
         })
         .collect();
     cfg.bridges.insert(

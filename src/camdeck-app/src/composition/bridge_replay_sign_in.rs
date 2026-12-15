@@ -60,17 +60,19 @@ pub(in crate::composition) async fn sign_in_once(
     s: &dyn SignIn,
     mut values: HashMap<String, SecretString>,
 ) -> Outcome {
-    let Ok(LoginStep::UserInput {
-        login_id, fields, ..
-    }) = s.start().await
-    else {
-        return Outcome::Failed;
+    tracing::info!("synced cloud sign-in: login start");
+    let (login_id, fields) = match s.start().await {
+        Ok(LoginStep::UserInput {
+            login_id, fields, ..
+        }) => (login_id, fields),
+        Ok(_) => return settled_error("unexpected_step"),
+        Err(e) => return settled_error(code(&e)),
     };
     let mut sent = BTreeMap::new();
     for f in &fields {
         let Some(v) = values.remove(&f.name) else {
             s.cancel(&login_id).await;
-            return Outcome::Failed;
+            return settled_error("field_missing");
         };
         sent.insert(f.name.clone(), v);
     }
@@ -78,13 +80,40 @@ pub(in crate::composition) async fn sign_in_once(
         .filter(|f| matches!(f.kind, FieldKind::Secret | FieldKind::Captcha))
         .map(|f| f.name.clone())
         .collect();
-    match s.submit(&login_id, sent, &secret).await {
-        Ok(LoginStep::Complete { .. }) => Outcome::Done,
-        Ok(step) if asks_more(&step, &fields) => Outcome::Verify(step),
-        _ => {
-            s.cancel(&login_id).await;
-            Outcome::Failed
+    tracing::info!("synced cloud sign-in: submit sent");
+    let refused = match s.submit(&login_id, sent, &secret).await {
+        Ok(LoginStep::Complete { .. }) => {
+            tracing::info!("synced cloud sign-in: settled ok");
+            return Outcome::Done;
         }
+        Ok(step) if asks_more(&step, &fields) => {
+            tracing::info!("synced cloud sign-in: settled, the vendor asks for a code");
+            return Outcome::Verify(step);
+        }
+        Ok(_) => "refused".to_owned(),
+        Err(e) => code(&e).to_owned(),
+    };
+    s.cancel(&login_id).await;
+    settled_error(&refused)
+}
+
+/// Logs how a sign-in failed, by the bridge's error code only, and answers [`Outcome::Failed`].
+fn settled_error(code: &str) -> Outcome {
+    tracing::info!(code, "synced cloud sign-in: settled error");
+    Outcome::Failed
+}
+
+/// A short, value-free name for `e`: the vendor's own code, or the kind of error.
+fn code(e: &Error) -> &str {
+    match e {
+        Error::Vendor { code, .. } => code,
+        Error::Auth { .. } => "auth",
+        Error::Offline { .. } => "offline",
+        Error::Timeout => "timeout",
+        Error::RateLimited { .. } => "rate_limited",
+        Error::Incompatible { .. } => "incompatible",
+        Error::Protocol(_) => "protocol",
+        _ => "other",
     }
 }
 

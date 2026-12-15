@@ -135,6 +135,12 @@ or kept only with a comment that says it is not part of the push or pull path. E
   prefilled **Sign in**. A cloud tile names the account and the step instead of "Camera
   offline". The Settings count of cameras that wait for a password counts LAN cameras only.
 
+## Note 2026-12-16: a shell account is not signed in
+
+An account created by decision (d) is listed but has no `credential_refs`: it is a shell, and it is
+not signed in on this device. The [ADR-0083](0083-sync-cloud-bridge-sign-ins.md) replay signs it in
+from the pulled sign-in values; see its amendment of the same date.
+
 ## Consequences
 
 - The owner's failure is fixed by construction: nothing depends on the order in which a session

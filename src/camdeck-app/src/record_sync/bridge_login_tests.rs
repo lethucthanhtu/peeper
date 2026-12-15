@@ -172,3 +172,29 @@ fn a_label_that_could_fake_another_account_is_unreadable() {
         );
     }
 }
+
+#[test]
+fn a_shell_account_still_needs_its_replay_and_a_signed_in_one_does_not() {
+    use camdeck_config::model::{AccountMeta, BridgeConfig};
+    let pulled = |account: &str| PulledLogin {
+        bridge: "ezviz".into(),
+        account: account.into(),
+        label: "Home".into(),
+    };
+    let meta = |account: &str, refs: Vec<String>| AccountMeta {
+        account_id: account.into(),
+        display_name: None,
+        credential_refs: refs,
+    };
+    let mut cfg = Config::default();
+    let accounts = vec![meta("shell", Vec::new()), meta("here", vec!["ref".into()])];
+    let bridge = BridgeConfig {
+        enabled: true,
+        accounts,
+    };
+    cfg.bridges.insert("ezviz".into(), bridge);
+    assert!(!signed_in_here(&cfg, "ezviz", "shell"));
+    assert!(signed_in_here(&cfg, "ezviz", "here"));
+    let all = [pulled("shell"), pulled("here"), pulled("shell")];
+    assert_eq!(pending_replays(&cfg, &all), [pulled("shell")]);
+}

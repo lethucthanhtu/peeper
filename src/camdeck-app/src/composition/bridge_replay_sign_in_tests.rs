@@ -155,3 +155,14 @@ fn a_missing_value_sends_nothing() {
     assert_eq!(fake.submits.load(Ordering::SeqCst), 0);
     assert_eq!(fake.cancels.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_failure_is_named_by_its_code_and_never_by_its_message() {
+    let vendor = Error::Vendor {
+        code: "1013".into(),
+        message: "fake-user FAKE-PASSWORD".into(),
+    };
+    assert_eq!(code(&vendor), "1013");
+    assert_eq!(code(&Error::Protocol("fake-user".into())), "protocol");
+    assert_eq!(code(&Error::Auth { user_action: true }), "auth");
+}

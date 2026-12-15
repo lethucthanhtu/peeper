@@ -175,14 +175,21 @@ pub struct PulledLogin {
     pub label: String,
 }
 
-/// The `pulled` sign-ins whose account `cfg` does not have yet, each once: those this device
-/// still has to sign in to.
+/// Whether `account` of `bridge` is signed in on this device: listed in `cfg` with stored
+/// credentials. An account pulled from another device is listed without any (an ADR-0084 shell)
+/// and is not signed in.
+pub fn signed_in_here(cfg: &Config, bridge: &str, account: &str) -> bool {
+    (cfg.bridges.get(bridge)).is_some_and(|b| {
+        (b.accounts.iter()).any(|a| a.account_id == account && !a.credential_refs.is_empty())
+    })
+}
+
+/// The `pulled` sign-ins whose account is not signed in on this device yet, each once: those this
+/// device still has to sign in to.
 pub fn pending_replays(cfg: &Config, pulled: &[PulledLogin]) -> Vec<PulledLogin> {
     let mut out: Vec<PulledLogin> = Vec::new();
     for p in pulled {
-        let here = (cfg.bridges.get(&p.bridge))
-            .is_some_and(|b| b.accounts.iter().any(|a| a.account_id == p.account));
-        if !here
+        if !signed_in_here(cfg, &p.bridge, &p.account)
             && !out
                 .iter()
                 .any(|o| o.bridge == p.bridge && o.account == p.account)
