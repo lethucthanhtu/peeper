@@ -8,7 +8,7 @@ host PC, a second Windows device and a third PC. Green unit tests do not make it
 
 | Feature | Acceptance sentence | Decision record |
 | --- | --- | --- |
-| Peeper account sync | "Signing in with the Peeper account on another device opens every camera, with no exception." | [ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md) |
+| Peeper account sync | "Signing in with the Peeper account on another device opens every camera, with no exception. Like Beeper: the Peeper sign-in is enough. The user signs in to no other camera account again." | [ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md) |
 
 Add a feature here only when the owner writes its sentence.
 
@@ -37,6 +37,6 @@ Add a feature here only when the owner writes its sentence.
 
 | Feature | Times reopened | Next step |
 | --- | --- | --- |
-| Peeper account sync | 4 | Rebuild the account layer in slices S1 to S5 (ADR-0084). The two-strike rule already applies. |
+| Peeper account sync | 5 | The tested build still did not open cloud cameras on another device, and the acceptance sentence became stricter (no second sign-in of any camera account). Root-cause analysis and a design review come before more code. The two-strike rule applies. |
 
 The current state of each feature is in [STATUS.md](STATUS.md).
