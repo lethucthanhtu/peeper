@@ -3,8 +3,10 @@
 //! Ignored by default and gated by `PEEPER_TEST_SYNC_URL` / `PEEPER_TEST_SYNC_KEY`, which must
 //! point at a loopback stack. With `CAMDECK_REQUIRE_SYNC_LIVE=1` a missing stack is a failure.
 //! Each run signs up fresh throwaway users. Prints one `SCENARIO <x> PASS|FAIL` line per step and
-//! never the URL, the key, an email or a token.
+//! never the URL, the key, an email, a token or a synced value. Scenario g runs before f, which
+//! signs A out.
 
+mod bridge_login;
 mod device;
 mod stack;
 
@@ -180,6 +182,12 @@ fn live_sync_two_devices_one_account() {
                 "another user fetched a record",
             )
         })(),
+    );
+
+    // (g) A pushes a cloud bridge sign-in; B opens only its allowed fields; nobody else sees it.
+    check(
+        'g',
+        bridge_login::scenario(&http, &mut a, &ring_a, &mut b, &ring_b),
     );
 
     // (f) After A signs out its old access and refresh tokens are refused.

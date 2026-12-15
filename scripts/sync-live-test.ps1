@@ -23,6 +23,8 @@ $scenarios = [ordered]@{
     d = 'A deletes a record; the tombstone reaches B'
     e = 'A second user reads none of the first user''s records (RLS)'
     f = 'After sign-out the old access token is refused'
+    # g runs before f (f signs A out); the table keeps the letters in order.
+    g = 'A pushes a fake cloud bridge sign-in; B opens only its allowed fields; a second user reads none (RLS)'
 }
 
 $repo = (& git -C $PSScriptRoot rev-parse --show-toplevel) -replace '/', '\'
@@ -139,7 +141,7 @@ try {
     $proc = [System.Diagnostics.Process]::Start($psi)
     while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
         Write-Host $line
-        if ($line -match '(^|\s)SCENARIO ([a-f]) (PASS|FAIL)') { $seen[$Matches[2]] = $Matches[3] }
+        if ($line -match '(^|\s)SCENARIO ([a-g]) (PASS|FAIL)') { $seen[$Matches[2]] = $Matches[3] }
     }
     $proc.WaitForExit()
     $allPass = ($scenarios.Keys | Where-Object { $seen[$_] -ne 'PASS' }).Count -eq 0

@@ -58,27 +58,46 @@ impl Device {
         self.records.user_id().ok_or_else(|| "no user".to_owned())
     }
 
-    /// Seals `payload` (or a tombstone for `None`) under a fresh stamp and writes it.
+    /// Seals a camera `payload` (or a tombstone for `None`) under a fresh stamp and writes it.
     pub fn write(
         &mut self,
         ring: &Keyring,
         id: &str,
         payload: Option<&[u8]>,
     ) -> Step<(Hlc, usize)> {
+        self.write_kind(RecordKind::Camera, ring, id, payload)
+    }
+
+    /// Seals a `kind` record `payload` (or a tombstone for `None`) under a fresh stamp and
+    /// writes it.
+    pub fn write_kind(
+        &mut self,
+        kind: RecordKind,
+        ring: &Keyring,
+        id: &str,
+        payload: Option<&[u8]>,
+    ) -> Step<(Hlc, usize)> {
         let hlc = self.clock.stamp(now_ms());
-        let stored = self.seal_put(ring, id, &hlc, payload)?;
+        let stored = self.seal_put(kind, ring, id, &hlc, payload)?;
         Ok((hlc, stored))
     }
 
     /// Writes `payload` under an existing stamp; returns how many rows the server kept.
     pub fn put_at(&self, ring: &Keyring, id: &str, hlc: &Hlc, payload: &[u8]) -> Step<usize> {
-        self.seal_put(ring, id, hlc, Some(payload))
+        self.seal_put(RecordKind::Camera, ring, id, hlc, Some(payload))
     }
 
-    fn seal_put(&self, ring: &Keyring, id: &str, hlc: &Hlc, payload: Option<&[u8]>) -> Step<usize> {
+    fn seal_put(
+        &self,
+        kind: RecordKind,
+        ring: &Keyring,
+        id: &str,
+        hlc: &Hlc,
+        payload: Option<&[u8]>,
+    ) -> Step<usize> {
         let user = self.user()?;
         let binding = Binding {
-            kind: RecordKind::Camera,
+            kind,
             record_id: id,
             user_id: &user,
             hlc,
@@ -89,7 +108,7 @@ impl Device {
         };
         let row = Row {
             record_id: id.to_owned(),
-            kind: RecordKind::Camera.as_str().to_owned(),
+            kind: kind.as_str().to_owned(),
             hlc: hlc.to_string(),
             deleted: payload.is_none(),
             envelope: Some(sealed.map_err(|e| format!("seal: {e:?}"))?),
@@ -97,8 +116,18 @@ impl Device {
         self.records.put(&[row]).map_err(|e| format!("put: {e:?}"))
     }
 
-    /// Lists rows newer than `since`, fetches them and opens them with `ring`.
+    /// Lists camera rows newer than `since`, fetches them and opens them with `ring`.
     pub fn pull(&mut self, ring: &Keyring, since: Option<&Hlc>) -> Step<Opened> {
+        self.pull_kind(RecordKind::Camera, ring, since)
+    }
+
+    /// Lists rows newer than `since`, fetches them and opens those of `kind` with `ring`.
+    pub fn pull_kind(
+        &mut self,
+        kind: RecordKind,
+        ring: &Keyring,
+        since: Option<&Hlc>,
+    ) -> Step<Opened> {
         let since = since.map(ToString::to_string);
         let listed = self
             .records
@@ -109,7 +138,7 @@ impl Device {
             .records
             .fetch(&ids)
             .map_err(|e| format!("fetch: {e:?}"))?;
-        let opened = open_rows(ring, &self.user()?, &rows, &[RecordKind::Camera]);
+        let opened = open_rows(ring, &self.user()?, &rows, &[kind]);
         if let Some(max) = &opened.max_hlc {
             self.clock
                 .observe(max, now_ms())

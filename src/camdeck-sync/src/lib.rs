@@ -56,8 +56,9 @@ pub use recovery::{KdfParams, RecoveryCode, RecoveryRecipient, recovery_secret, 
 
 /// What kind of item a synced record holds.
 ///
-/// [`RecordKind::Secret`] carries only a LAN camera's password, and only while the user lets it
-/// (ADR-0081). Verification codes and vendor tokens are never synced (ADR-0051).
+/// [`RecordKind::Secret`] carries a LAN camera's password (ADR-0081) or a cloud bridge sign-in the
+/// user typed (ADR-0083), and only while the user lets it. Verification codes, captcha answers and
+/// vendor tokens are never synced (ADR-0051).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -75,8 +76,8 @@ pub enum RecordKind {
     Layout,
     /// Recording or alarm schedules.
     Schedule,
-    /// A LAN camera's password, tied to the login it was typed for (ADR-0081). A build that
-    /// does not know this kind skips its rows.
+    /// A LAN camera's password, tied to the login it was typed for (ADR-0081), or a cloud bridge
+    /// sign-in the user typed (ADR-0083). A build that does not know this kind skips its rows.
     Secret,
 }
 
