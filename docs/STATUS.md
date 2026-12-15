@@ -2,7 +2,7 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
-Last update: 2026-12-15.
+Last update: 2026-12-16.
 
 Audit result (2026-12-15): the Peeper account sync bug came back because the account and credential layer has no single owner and no per-item status, not because of the sync engine. The owner decided to keep the engine and rebuild that layer ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). EZVIZ device keys now sync, `bridge_account` records are added, mobile is out of scope for this wave, and LAN cameras across networks need Tailscale or a VPN.
 
@@ -10,9 +10,10 @@ Audit result (2026-12-15): the Peeper account sync bug came back because the acc
 
 Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 
-- Sync account login: reopened 4 times (count: 4).
-  - Status: rebuild in slices S1 to S5 ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). S1 and S2 are the smallest repair of the host.
-  - Acceptance ("Signing in with the Peeper account on another device opens every camera, with no exception."): host, Sandbox and PC2 pending.
+- Sync account login: reopened 5 times (count: 5).
+  - Status: slices S1 to S5a are merged ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). Review fixes follow: a replay that survives restarts, all-or-nothing storage of sign-ins, an Imou host allow-list, and claim and rollback of pulled device keys. Session sync is proposed in [ADR-0085](adr/0085-peeper-account-is-the-only-sign-in.md) and waits for real-account proof.
+  - Acceptance ("Signing in with the Peeper account on another device opens every camera, with no exception."): host, Sandbox and PC2 not yet checked on a real device. Evidence so far: automated tests and independent review only.
+  - An EZVIZ account that was signed in before the sync feature needs one new sign-in on the host. The banner stays until then.
   - The two-strike rule applies: no further patch without a root-cause analysis, an architecture review and an independent review.
 
 ## Current release
