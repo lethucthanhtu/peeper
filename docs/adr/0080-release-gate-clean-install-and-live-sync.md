@@ -68,6 +68,17 @@ wrote the change runs it. CI keeps its scan and installer smoke as they are.
   network or a real camera still rely on the manual S6 checklist.
 - The live test never touches the production project: it refuses any URL that is not loopback.
 
+## Amendment 2026-12-15: gate signing
+
+The owner decided that the release key stays in CI only and a release is never
+signed on a developer machine. So that the gate can run stage a unattended, `release-check.ps1
+-GateSign` signs the MSI with a separate **gate key** that nothing trusts: Peeper pins only the
+release key, and `release.ps1` refuses the gate key and any signature whose trusted comment says
+`gate-key` outside `-DryRun`. The maintainer creates the gate key once with `minisign -G -W` and
+protects it with DPAPI; steps in [docs/release.md](../release.md#gate-signing). A gate-signed run
+records `signature: gate key` in `summary.md` and `state.json`, and stage a then proves the
+signature format, not an owner signature. Gate signing that fails stops the run with exit code 6.
+
 ## Open points
 
 - Whether the Sandbox command-line tool is present on every Windows build used for releases.

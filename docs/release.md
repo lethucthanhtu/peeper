@@ -188,6 +188,7 @@ Someone other than the author of the change runs it:
 scripts\release-check.ps1 -DryRunPlan                    # print the stages, run nothing
 scripts\release-check.ps1 -ManualOk -SignedOffBy <name>  # run the gate
 scripts\release-check.ps1 -Resume -ManualOk -SignedOffBy <name>  # after signing the MSI
+scripts\release-check.ps1 -ManualOk -SignedOffBy <name> -GateSign  # sign with the gate key, no stop
 ```
 
 | Stage | Runs | Proves |
@@ -202,7 +203,11 @@ scripts\release-check.ps1 -Resume -ManualOk -SignedOffBy <name>  # after signing
 
 The stages run in this order. Stage a needs `<msi>.minisig`, and only the owner can sign, so the
 first run stops after f with exit code 5 and prints the `minisign` command. Sign, then run again
-with `-Resume`: it runs only a and g, and only if HEAD and the MSI are unchanged.
+with `-Resume`: it runs only a and g, and only if HEAD and the MSI are unchanged. With `-GateSign`
+the gate signs the MSI with the [gate key](#gate-signing) and goes on to a and g in the same run;
+if gate signing fails it stops with exit code 6 and waits for a signature, as without `-GateSign`.
+`-GateSign` is refused together with `-Resume`. A gate-signed run adds "gate-signed" to its
+"Verified" line.
 
 The gate refuses to start on a working tree with changes, or without `-ManualOk -SignedOffBy
 <name>` (unless g is skipped). Any failed stage stops the run. A stage left out with `-Skip <letter>` marks the run
@@ -210,8 +215,68 @@ The gate refuses to start on a working tree with changes, or without `-ManualOk 
 with exit code 3 and leaves that Sandbox alone. Exit code 0 is the only pass.
 
 The gate writes `summary.md` to `<CARGO_TARGET_DIR>\dist\release-check\<version>\`: the verdict,
-the version, the commit, the MSI's SHA-256 and each stage with its status, duration and reason.
-Put that file in the QC report and add its "Verified" line to the release notes.
+the version, the commit, the MSI's SHA-256, the signature stage a checked (`release key` or
+`gate key`) and each stage with its status, duration and reason. `state.json` next to it holds the
+same `signature` field. Put `summary.md` in the QC report and add its "Verified" line to the
+release notes.
+
+### Gate signing
+
+The gate key is a second minisign key pair that **nothing trusts**. Peeper pins only the release
+key, CI holds only the release key, and `scripts\release.ps1` refuses the gate key and any
+signature made with it unless it runs with `-DryRun`. A gate signature only lets stage a prove the
+signature format, the trusted comment and the file-name binding while the gate runs unattended.
+The gate never signs a release: CI signs releases with the release key.
+
+`scripts\release-check.ps1 -GateSign` calls `scripts\gate-sign.ps1`, which signs only when:
+
+- it runs in the main checkout (not a worktree) with `main` checked out (else exit code 7);
+- the MSI is the gate's own `dist\Peeper-<version>-x64.msi`, `state.json` says WAITING FOR
+  SIGNATURE for this version, HEAD and the MSI's SHA-256, and no owner signature is next to the
+  MSI (else exit code 2);
+- stages b to f all passed (else exit code 3);
+- the gate key is set up and Windows can unprotect it (else exit code 4);
+- minisign signs and the signature verifies with the gate public key (else exit code 6).
+
+Its trusted comment ends in `gate-key`, for example
+`timestamp:<unix> file:Peeper-<version>-x64.msi Peeper <version> commit:<12 hex> gate-key`. Each
+run appends one line to `signatures.jsonl` in the gate's folder: time, version, commit, MSI hash,
+public key, exit code and reason. When the run is RELEASABLE the gate prints and records: "Gate-signed;
+CI signs the release; stage a proved the signature format, not an owner signature."
+
+The secret key is stored with DPAPI for the current Windows user in
+`%LOCALAPPDATA%\PeeperGate\gate.key.dpapi`, and the public key in
+`%LOCALAPPDATA%\PeeperGate\gate.pub`. `gate-sign.ps1` unprotects it into memory and hands it to
+minisign through a named pipe that only the started minisign process may read, so it is never
+written to disk, put on a command line or printed. This is not a boundary against other programs
+of the same Windows user: they can unprotect the key too. That is acceptable because the key is
+untrusted by design. Its storage keeps it out of the repository, logs and tool output, nothing
+more.
+
+One-time setup by the maintainer, in PowerShell 7 (`gate-sign.ps1` needs it too) with minisign on
+`PATH`:
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$dir = Join-Path $env:LOCALAPPDATA 'PeeperGate'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+icacls $dir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" | Out-Null
+try {
+    minisign -G -W -p "$dir\gate.pub" -s "$dir\gate.key"
+    $entropy = [Text.Encoding]::UTF8.GetBytes('PeeperGate/gate.key/v1')
+    $plain = [IO.File]::ReadAllBytes("$dir\gate.key")
+    $blob = [Security.Cryptography.ProtectedData]::Protect($plain, $entropy, 'CurrentUser')
+    [IO.File]::WriteAllBytes("$dir\gate.key.dpapi", $blob)
+} finally {
+    Remove-Item "$dir\gate.key" -ErrorAction SilentlyContinue
+}
+```
+
+`minisign` on `PATH` must be the real `minisign.exe`, not a launcher shim: `gate-sign.ps1` hands
+the key only to the process it started, so a shim makes signing stop with exit code 6. The key has
+no password (`-W`), so no password is ever typed or stored. Never commit either file,
+and never put the gate public key into `release_key.rs`, `SECURITY.md` or the release workflow. To
+replace the key, delete both files and run the setup again.
 
 ## Publish a release
 
@@ -474,7 +539,7 @@ key), when minisign is not on `PATH`, when `RELEASE_PUBLIC_KEY` in
 `src/camdeck-app/src/update/release_key.rs` is empty or not a key, or when the signature does not
 verify. It verifies with the key Peeper trusts, chosen as the Release workflow does: the key the
 previous `v*` tag pins during a rotation, otherwise the one in `release_key.rs` (`-PublicKey`
-overrides). Then it writes the `.sha256` next to the
+overrides it with `-DryRun` only). Then it writes the `.sha256` next to the
 MSI, creates and pushes the annotated tag, and runs `gh release create` with the three files (release notes from `-NotesFile`, or
 generated by GitHub). The release notes are what Peeper shows under "What's new", so write
 them for users. The pushed tag also starts the Release workflow, which adds the
