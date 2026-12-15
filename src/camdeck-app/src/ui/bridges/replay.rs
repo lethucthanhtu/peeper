@@ -16,7 +16,7 @@ use crate::record_sync::bridge_login::{PulledLogin, allowed_fields, login_ref};
 
 const FILE: &str = "bridge-replay.json";
 
-/// Pulled sign-ins kept per bridge. More are ignored, so forged records cannot queue many.
+/// Pulled sign-ins waiting per bridge. More are ignored, so forged records cannot queue many.
 const MAX_PER_BRIDGE: usize = 4;
 
 /// EZVIZ API hosts a pulled `region` may name. Empty means the default host. Anything else is
@@ -75,11 +75,12 @@ impl Ledger {
     }
 
     /// Adds the `pulled` sign-ins it does not have yet, as [`Stage::Waiting`], up to
-    /// [`MAX_PER_BRIDGE`] per bridge.
+    /// [`MAX_PER_BRIDGE`] per bridge that are still waiting; finished ones do not count.
     pub fn merge(&mut self, pulled: &[PulledLogin]) {
         for p in pulled {
             let full = (self.entries.iter())
                 .filter(|e| e.bridge == p.bridge)
+                .filter(|e| matches!(e.stage, Stage::Waiting | Stage::Enabling))
                 .count()
                 >= MAX_PER_BRIDGE;
             if !full && !self.has(&p.bridge, &p.account) {
@@ -156,13 +157,17 @@ pub fn stored_values(
 
 /// Fills the empty sign-in buffers of `bridge` with the values of the sign-in that was tried
 /// and did not finish, so the user only has to press Submit (or fix what the vendor refused).
-/// A region outside the fixed list is not filled in.
+/// A region outside the fixed list is not filled in, and nothing is while `sync_passwords` is off.
 pub fn prefill(
     dir: &DataDir,
     store: &dyn SecretStore,
     buffers: &mut HashMap<String, HashMap<String, String>>,
     bridge: &str,
+    sync_passwords: bool,
 ) {
+    if !sync_passwords {
+        return;
+    }
     let ledger = Ledger::load(dir).unwrap_or_default();
     let Some(e) = (ledger.entries.iter()).find(|e| e.bridge == bridge && e.stage == Stage::Tried)
     else {

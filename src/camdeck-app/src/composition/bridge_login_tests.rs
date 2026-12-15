@@ -363,6 +363,7 @@ fn configured(f: &mut Fixture) {
         accounts: vec![account],
     };
     f.state.settings.bridges.insert("ezviz".into(), cfg);
+    f.rt.config.save_config(&f.state.to_config()).unwrap();
     // Another account and another bridge, which a sign-out of ezviz acc-1 must leave alone.
     let other = SecretString::from(PASSWORD.to_owned());
     f.mem
@@ -383,6 +384,39 @@ fn delete_synced_data_forgets_sign_ins_and_keeps_accounts_and_tokens() {
     let token = CredentialRef::new("bridge/ezviz/acc-1/sessionId");
     assert!(f.mem.get(&token).is_ok(), "the vendor token stays");
     assert_eq!(f.state.settings.bridges["ezviz"].accounts.len(), 1);
+}
+
+#[test]
+fn forget_sync_data_while_signed_in_forgets_the_sign_ins_too() {
+    let mut f = fixture(true);
+    configured(&mut f);
+    let effect = Effect::SyncSignOut { forget_data: true };
+    apply(effect, &f.state, &mut f.rt);
+    assert_eq!(get(&f, "ezviz", "acc-1", "account"), None);
+    assert_eq!(get(&f, "ezviz", "acc-1", "password"), None);
+    let token = CredentialRef::new("bridge/ezviz/acc-1/sessionId");
+    assert!(f.mem.get(&token).is_ok(), "the vendor token stays");
+    assert_eq!(f.state.settings.bridges["ezviz"].accounts.len(), 1);
+}
+
+#[test]
+fn a_plain_sign_out_of_sync_keeps_the_sign_ins() {
+    let mut f = fixture(true);
+    configured(&mut f);
+    let effect = Effect::SyncSignOut { forget_data: false };
+    apply(effect, &f.state, &mut f.rt);
+    assert!(get(&f, "ezviz", "acc-1", "password").is_some());
+}
+
+#[test]
+fn delete_synced_data_reads_the_accounts_saved_on_disk() {
+    let mut f = fixture(true);
+    configured(&mut f);
+    // The state has not seen an account a bridge saved to the file since its last refresh.
+    f.state.settings.bridges.clear();
+    apply(Effect::SyncForgetLocal, &f.state, &mut f.rt);
+    assert_eq!(get(&f, "ezviz", "acc-1", "password"), None);
+    assert_eq!(get(&f, "ezviz", "acc-1", "account"), None);
 }
 
 #[test]

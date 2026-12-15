@@ -9,8 +9,9 @@
 //!
 //! The switch is read when a step is submitted: turning it off drops what was kept so far,
 //! but a submit already on its way still stores (sync checks the switch again before a push).
-//! **Delete synced data** reaches the accounts in the config only; sign-ins pulled for an
-//! account this device does not have yet are kept by record sync and not listed here.
+//! **Delete synced data** reaches the accounts in the config file only; sign-ins pulled for an
+//! account this device does not have yet are deleted by `bridge_replay::forget` from the pulled
+//! list and the ledger (the secret store cannot list refs by prefix).
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -136,10 +137,11 @@ impl Capture {
     }
 }
 
-/// **Delete synced data**: deletes the kept sign-ins of every configured account. Accounts,
-/// vendor sessions and tokens stay (ADR-0083 decision 3).
-pub(super) fn forget_all(state: &AppState, rt: &Runtime) {
-    for (bridge, cfg) in &state.settings.bridges {
+/// **Delete synced data**: deletes the kept sign-ins of every configured account, read from the
+/// config file (bridges save new accounts to it directly, so the state may not list them yet).
+/// Accounts, vendor sessions and tokens stay (ADR-0083 decision 3).
+pub(super) fn forget_all(rt: &Runtime) {
+    for (bridge, cfg) in &rt.config.load_config().value.bridges {
         for account in &cfg.accounts {
             forget(&*rt.store, bridge, &account.account_id);
         }

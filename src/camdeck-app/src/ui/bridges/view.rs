@@ -274,6 +274,7 @@ pub(super) fn bridge_row(
                     &**dialogs.store,
                     &mut mem.buffers,
                     &row.id,
+                    state.settings.sync_passwords,
                 );
                 msgs.push(Msg::BridgeLoginStart(row.id.clone()));
             }

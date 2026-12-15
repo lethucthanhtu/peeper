@@ -542,7 +542,6 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::ForgetLanSecret(id) => records::forget_lan_secret(rt, &id),
         Effect::SyncForgetLocal => {
             records::forget(rt);
-            bridge_login::forget_all(state, rt);
             sync_keys::forget_all(rt);
         }
         Effect::SaveConfig => {

@@ -65,9 +65,11 @@ pub(super) fn signed_out(rt: &Runtime, forget_data: bool) {
     }
 }
 
-/// Drops the round in flight and this data folder's record sync state.
+/// Drops the round in flight and this data folder's record sync state, and the cloud sign-ins
+/// kept for sync (ADR-0083), also when the account is signed in.
 pub(super) fn forget(rt: &Runtime) {
     super::bridge_replay::forget(rt);
+    super::bridge_login::forget_all(rt);
     let records = rt.records.clone();
     rt.handle.spawn_blocking(move || records.forget());
 }

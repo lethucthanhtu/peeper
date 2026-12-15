@@ -76,6 +76,25 @@ fn merge_keeps_at_most_four_sign_ins_per_bridge() {
 }
 
 #[test]
+fn finished_sign_ins_do_not_count_toward_the_cap() {
+    let mut ledger = Ledger::default();
+    let first: Vec<_> = (0..4).map(|i| pulled(&format!("ezv-{i}"))).collect();
+    ledger.merge(&first);
+    ledger.set("ezviz", "ezv-0", Stage::Tried);
+    ledger.set("ezviz", "ezv-1", Stage::Done);
+    ledger.merge(&[pulled("ezv-new")]);
+    assert!(
+        ledger.has("ezviz", "ezv-new"),
+        "room is left by the finished ones"
+    );
+    // Two Waiting and the new one; the fourth waiting slot is still free, the fifth is not.
+    ledger.merge(&[pulled("ezv-x"), pulled("ezv-y")]);
+    let waiting = ledger.entries.iter().filter(|e| e.stage == Stage::Waiting);
+    assert_eq!(waiting.count(), 4);
+    assert!(!ledger.has("ezviz", "ezv-y"));
+}
+
+#[test]
 fn the_file_holds_names_only() {
     let tmp = tempfile::tempdir().expect("tmp");
     let mut ledger = Ledger::default();
@@ -133,7 +152,7 @@ fn prefill_fills_empty_buffers_of_a_tried_sign_in() {
         "ezviz".to_owned(),
         HashMap::from([("account".to_owned(), "typed".to_owned())]),
     )]);
-    prefill(&dir(&tmp), &store, &mut buffers, "ezviz");
+    prefill(&dir(&tmp), &store, &mut buffers, "ezviz", true);
     let b = &buffers["ezviz"];
     assert_eq!(b["account"], "typed", "a typed value is kept");
     assert_eq!(b["password"], "FAKE-PASSWORD");
@@ -150,12 +169,27 @@ fn prefill_skips_an_unknown_region_and_untried_sign_ins() {
     ledger.save(&dir(&tmp));
 
     let mut buffers = HashMap::new();
-    prefill(&dir(&tmp), &store, &mut buffers, "ezviz");
+    prefill(&dir(&tmp), &store, &mut buffers, "ezviz", true);
     assert!(buffers.is_empty(), "a waiting sign-in is not filled in");
 
     ledger.set("ezviz", "ezv-1", Stage::Tried);
     ledger.save(&dir(&tmp));
-    prefill(&dir(&tmp), &store, &mut buffers, "ezviz");
+    prefill(&dir(&tmp), &store, &mut buffers, "ezviz", true);
     assert!(!buffers["ezviz"].contains_key("region"));
     assert_eq!(buffers["ezviz"]["password"], "FAKE-PASSWORD");
+}
+
+#[test]
+fn prefill_fills_nothing_with_the_passwords_switch_off() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let store = InMemorySecretStore::new();
+    store_login(&store, "ezv-1", "apiieu.ezvizlife.com");
+    let mut ledger = Ledger::default();
+    ledger.merge(&[pulled("ezv-1")]);
+    ledger.set("ezviz", "ezv-1", Stage::Tried);
+    ledger.save(&dir(&tmp));
+
+    let mut buffers = HashMap::new();
+    prefill(&dir(&tmp), &store, &mut buffers, "ezviz", false);
+    assert!(buffers.is_empty(), "pulled values stay out of the form");
 }
