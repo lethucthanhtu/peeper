@@ -113,7 +113,8 @@ pub fn local_items(store: &dyn SecretStore, cfg: &Config, salt: &str) -> Vec<Loc
 /// Skipped when unreadable, under another id, or for a camera no account listed in `cfg` owns:
 /// the camera must be listed, and its account (the one linked to it, or else any account of its
 /// bridge) too, as for a pulled camera password. `cfg` is the config after the pull, so a camera
-/// and its account pulled in the same round count. Returns whether it was stored.
+/// and its account pulled in the same round count. The camera is listed as pulled only after
+/// its code was stored, and only when its ref held no code before. Returns whether it was stored.
 pub fn apply(store: &dyn SecretStore, cfg: &Config, local_id: &str, payload: &[u8]) -> bool {
     let Some(p) = DeviceKeyPayload::decode(payload).filter(|p| p.local_id() == local_id) else {
         return false;
@@ -121,20 +122,39 @@ pub fn apply(store: &dyn SecretStore, cfg: &Config, local_id: &str, payload: &[u
     let Some(id) = camera_id(&p.camera).filter(|id| owned(cfg, id)) else {
         return false;
     };
-    // The list first: a code is never stored without "Delete synced data" knowing of it.
-    let mut pulled = pulled_ids(store);
-    if !pulled.iter().any(|c| c == id.as_str()) {
+    let Ok(mut pulled) = pulled_ids(store) else {
+        tracing::warn!("the list of synced camera verification codes could not be read");
+        return false;
+    };
+    let at = device_key_ref(&id);
+    // Only a ref that held no code is claimed: a code typed here stays this device's.
+    let listed = pulled.iter().any(|c| c == id.as_str());
+    let claim = match store.get(&at) {
+        Err(SecretError::NotFound) => !listed,
+        Ok(_) => false,
+        Err(_) => {
+            tracing::warn!("a camera verification code could not be read");
+            return false;
+        }
+    };
+    if store
+        .set(&at, &SecretString::from(p.value.expose()))
+        .is_err()
+    {
+        tracing::warn!("a synced camera verification code could not be stored");
+        return false;
+    }
+    if claim {
         pulled.push(id.as_str().to_owned());
         let list = SecretString::from(pulled.join("\n"));
         if store.set(&pulled_ref(), &list).is_err() {
+            // Unlisted, "Delete synced data" could not remove it: take it back out.
             tracing::warn!("the list of synced camera verification codes could not be saved");
+            if matches!(store.delete(&at), Err(e) if e != SecretError::NotFound) {
+                tracing::warn!("an unlisted synced camera verification code stayed");
+            }
             return false;
         }
-    }
-    let stored = store.set(&device_key_ref(&id), &SecretString::from(p.value.expose()));
-    if stored.is_err() {
-        tracing::warn!("a synced camera verification code could not be stored");
-        return false;
     }
     true
 }
@@ -160,9 +180,14 @@ fn owned(cfg: &Config, id: &DeviceId) -> bool {
 }
 
 /// "Delete synced data": removes every pulled key and the list of them. Keys typed on this
-/// device stay. A store fault is logged by a fixed message.
+/// device stay, also when a pull replaced them. A store fault is logged by a fixed message.
 pub fn forget_pulled(store: &dyn SecretStore) {
-    for id in pulled_ids(store) {
+    // An unreadable list is kept for a later try, not taken for an empty one.
+    let Ok(ids) = pulled_ids(store) else {
+        tracing::warn!("the list of synced camera verification codes could not be read");
+        return;
+    };
+    for id in ids {
         let gone = store.delete(&device_key_ref(&DeviceId::new(id)));
         if matches!(gone, Err(e) if e != SecretError::NotFound) {
             tracing::warn!("forgetting a synced camera verification code failed");
@@ -177,16 +202,19 @@ fn pulled_ref() -> CredentialRef {
     CredentialRef::new(PULLED_REF)
 }
 
-/// The camera ids of the keys stored by [`apply`]; only ids [`camera_id`] accepts.
-fn pulled_ids(store: &dyn SecretStore) -> Vec<String> {
-    let Ok(list) = store.get(&pulled_ref()) else {
-        return Vec::new();
+/// The camera ids of the keys stored by [`apply`]; only ids [`camera_id`] accepts. Empty when
+/// no list is stored; an error when it cannot be read.
+fn pulled_ids(store: &dyn SecretStore) -> Result<Vec<String>, SecretError> {
+    let list = match store.get(&pulled_ref()) {
+        Ok(list) => list,
+        Err(SecretError::NotFound) => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
     let ids = list
         .expose_secret()
         .lines()
         .filter(|c| camera_id(c).is_some());
-    ids.map(str::to_owned).collect()
+    Ok(ids.map(str::to_owned).collect())
 }
 
 #[cfg(test)]

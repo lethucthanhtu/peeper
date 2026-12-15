@@ -293,33 +293,103 @@ fn forgetting_pulled_codes_removes_them_and_keeps_codes_typed_here() {
     );
 }
 
-/// Refuses to save the list of pulled codes and keeps everything else.
-struct NoList(InMemorySecretStore);
+/// Refuses `set` of the `set` ref and `get` of the `get` ref, and keeps everything else.
+struct Refusing {
+    inner: InMemorySecretStore,
+    set: Option<CredentialRef>,
+    get: Option<CredentialRef>,
+}
 
-impl SecretStore for NoList {
-    fn get(&self, r: &CredentialRef) -> Result<SecretString, SecretError> {
-        self.0.get(r)
+impl Refusing {
+    fn new(set: Option<CredentialRef>, get: Option<CredentialRef>) -> Self {
+        let inner = InMemorySecretStore::new();
+        Self { inner, set, get }
     }
-    fn set(&self, r: &CredentialRef, s: &SecretString) -> Result<(), SecretError> {
-        if *r == pulled_ref() {
+}
+
+impl SecretStore for Refusing {
+    fn get(&self, r: &CredentialRef) -> Result<SecretString, SecretError> {
+        if self.get.as_ref() == Some(r) {
             return Err(SecretError::Unavailable("fake".into()));
         }
-        self.0.set(r, s)
+        self.inner.get(r)
+    }
+    fn set(&self, r: &CredentialRef, s: &SecretString) -> Result<(), SecretError> {
+        if self.set.as_ref() == Some(r) {
+            return Err(SecretError::Unavailable("fake".into()));
+        }
+        self.inner.set(r, s)
     }
     fn delete(&self, r: &CredentialRef) -> Result<(), SecretError> {
-        self.0.delete(r)
+        self.inner.delete(r)
     }
+}
+
+fn key_ref() -> CredentialRef {
+    device_key_ref(&DeviceId::new(CAM))
+}
+
+fn apply_cam(store: &dyn SecretStore, cfg: &Config) -> bool {
+    apply(
+        store,
+        cfg,
+        &format!("{ID_PREFIX}{CAM}"),
+        &payload(CAM, CODE),
+    )
 }
 
 #[test]
 fn a_code_is_not_stored_when_its_forget_list_cannot_be_saved() {
     let (_, _, cfg) = setup();
-    let store = NoList(InMemorySecretStore::new());
-    assert!(!apply(
-        &store,
-        &cfg,
-        &format!("device-key:{CAM}"),
-        &payload(CAM, CODE)
-    ));
-    assert!(store.0.get(&device_key_ref(&DeviceId::new(CAM))).is_err());
+    let store = Refusing::new(Some(pulled_ref()), None);
+    assert!(!apply_cam(&store, &cfg));
+    assert!(store.inner.get(&key_ref()).is_err());
+}
+
+#[test]
+fn a_failed_pull_over_a_code_typed_here_does_not_claim_it() {
+    let (_, _, cfg) = setup();
+    let store = Refusing::new(Some(key_ref()), None);
+    set(&store.inner, &key_ref(), "FAKE-TYPED");
+    assert!(!apply_cam(&store, &cfg));
+    forget_pulled(&store);
+    assert_eq!(key_of(&store.inner, CAM).as_deref(), Some("FAKE-TYPED"));
+}
+
+#[test]
+fn a_failed_pull_into_an_empty_ref_claims_nothing() {
+    let (_, _, cfg) = setup();
+    let store = Refusing::new(Some(key_ref()), None);
+    assert!(!apply_cam(&store, &cfg));
+    assert_eq!(
+        store.inner.get(&pulled_ref()).err(),
+        Some(SecretError::NotFound)
+    );
+}
+
+#[test]
+fn a_pull_over_a_code_typed_here_is_not_forgotten_as_pulled() {
+    let (store, _, cfg) = setup();
+    set(&store, &key_ref(), "FAKE-TYPED");
+    assert!(apply_cam(&*store, &cfg));
+    assert_eq!(key_of(&store, CAM).as_deref(), Some(CODE));
+    forget_pulled(&*store);
+    assert_eq!(
+        key_of(&store, CAM).as_deref(),
+        Some(CODE),
+        "still this device's"
+    );
+}
+
+#[test]
+fn an_unreadable_list_is_not_taken_for_an_empty_one() {
+    let (_, _, cfg) = setup();
+    let store = Refusing::new(None, Some(pulled_ref()));
+    set(&store.inner, &pulled_ref(), CAM);
+    set(&store.inner, &key_ref(), "FAKE-PULLED");
+    forget_pulled(&store);
+    assert!(store.inner.get(&pulled_ref()).is_ok(), "the list stays");
+    assert_eq!(key_of(&store.inner, CAM).as_deref(), Some("FAKE-PULLED"));
+    assert!(!apply_cam(&store, &cfg), "the list would be overwritten");
+    assert_eq!(key_of(&store.inner, CAM).as_deref(), Some("FAKE-PULLED"));
 }
