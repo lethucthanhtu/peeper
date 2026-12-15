@@ -47,7 +47,8 @@ pub fn pulled(state: &mut AppState, result: Result<Pulled, SyncError>) -> Vec<Ef
 }
 
 /// A round ended: show the result and plan the next automatic round. Cameras whose password
-/// came from another device stop asking for one, and reopen with it (ADR-0081).
+/// came from another device stop asking for one, and reopen with it (ADR-0081); so does a cloud
+/// camera, which never asks (ADR-0084).
 pub fn round_finished(state: &mut AppState, result: Result<SyncReport, SyncError>) -> Vec<Effect> {
     if stale(&result) {
         return Vec::new();
@@ -56,9 +57,15 @@ pub fn round_finished(state: &mut AppState, result: Result<SyncReport, SyncError
     if live(state) {
         state.sync_auto.finished(&result);
         let ids = result.as_ref().map_or(&[][..], |r| &r.passwords);
-        let waiting = (!ids.is_empty()).then(|| state.to_config().camera);
+        // A cloud camera never waits for a password (ADR-0084), so one stuck from before stops.
+        let stuck = state
+            .cameras
+            .iter()
+            .any(|c| c.needs_secret && !c.provider.is_lan());
+        let waiting = (!ids.is_empty() || stuck).then(|| state.to_config().camera);
         for cam in waiting.into_iter().flatten() {
-            if cam.needs_secret && ids.iter().any(|i| i == cam.id.as_str()) {
+            let synced = ids.iter().any(|i| i == cam.id.as_str());
+            if cam.needs_secret && (synced || !cam.provider.is_lan()) {
                 let cam = CameraConfig {
                     needs_secret: false,
                     ..cam

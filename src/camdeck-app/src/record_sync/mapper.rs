@@ -195,7 +195,7 @@ impl CameraPayload {
                     self.preset.clone(),
                     "",
                 );
-                c.needs_secret = true;
+                c.needs_secret = self.provider.is_lan();
                 c
             }
         };
@@ -214,7 +214,11 @@ impl CameraPayload {
             c.sub_path = a.sub_path;
         }
         // A camera that now reaches another login must not reuse the password of the old one.
-        if local.is_some_and(|l| !same_login(l, &c)) {
+        // Only a LAN camera waits for a password; a cloud one signs in through its account
+        // (ADR-0084).
+        if !c.provider.is_lan() {
+            c.needs_secret = false;
+        } else if local.is_some_and(|l| !same_login(l, &c)) {
             c.needs_secret = true;
         }
         c

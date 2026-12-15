@@ -324,3 +324,24 @@ fn the_marker_expects_what_the_app_really_keeps_of_a_messy_group() {
         assert_eq!(now, e.digest, "{:?} {}", e.kind, e.local_id);
     }
 }
+
+#[test]
+fn a_cloud_camera_stuck_waiting_for_a_password_stops_waiting_after_a_round() {
+    let mut cloud = cam("bridge:ezviz:C1", "Yard");
+    cloud.provider = ProviderId::new("bridge:ezviz");
+    cloud.needs_secret = true;
+    let mut lan = cam("lan:aa", "Door");
+    lan.needs_secret = true;
+    let mut cfg = Config::default();
+    cfg.camera = vec![cloud.clone(), lan.clone()];
+    let mut st = syncing(&cfg);
+    update(&mut st, Msg::SyncFinished(Ok(SyncReport::default())));
+    assert!(
+        !st.camera(&cloud.id).expect("kept").needs_secret,
+        "ADR-0084 (b) 6"
+    );
+    assert!(
+        st.camera(&lan.id).expect("kept").needs_secret,
+        "a LAN camera still asks"
+    );
+}

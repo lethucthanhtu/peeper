@@ -35,11 +35,15 @@ pub(super) fn last_round(ui: &mut egui::Ui, report: &SyncReport) {
     }
 }
 
-/// The live count of cameras on this PC that wait for their password: Peeper does not sync
-/// camera passwords, so a pulled camera asks once on each PC. Read at render time, so it falls as
-/// passwords are typed and does not depend on what one round pulled.
+/// The live count of LAN cameras on this PC that wait for their password (a cloud camera signs in
+/// through its account, ADR-0084). Read at render time, so it falls as passwords are typed and
+/// does not depend on what one round pulled.
 pub(super) fn cameras_need_password(ui: &mut egui::Ui, state: &AppState) {
-    let n = state.cameras.iter().filter(|c| c.needs_secret).count();
+    let n = state
+        .cameras
+        .iter()
+        .filter(|c| c.needs_secret && c.provider.is_lan())
+        .count();
     if n > 0 {
         hint(ui, &sync_round::need_password(n));
         ui.add_space(space::SM);

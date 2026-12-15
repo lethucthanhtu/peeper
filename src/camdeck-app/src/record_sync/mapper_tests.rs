@@ -389,8 +389,8 @@ fn a_new_target_asks_for_the_password_again() {
         "another preset opens another stream"
     );
     assert!(
-        moved(|c| c.provider = ProviderId::new("bridge:ezviz")).needs_secret,
-        "another provider is another target"
+        !moved(|c| c.provider = ProviderId::new("bridge:ezviz")).needs_secret,
+        "a cloud camera never waits for a password (ADR-0084)"
     );
     assert!(
         !moved(|c| c.main_path = Some("/live".to_owned())).needs_secret,
@@ -408,6 +408,18 @@ fn a_new_provider_or_preset_asks_again_even_without_an_address() {
         p.into_camera(&local.id, Some(&local))
     };
     assert!(moved(|p| p.preset = PresetKey::new("hikvision")).needs_secret);
-    assert!(moved(|p| p.provider = ProviderId::new("bridge:ezviz")).needs_secret);
+    assert!(!moved(|p| p.provider = ProviderId::new("bridge:ezviz")).needs_secret);
     assert!(!moved(|p| p.name = "Gate".to_owned()).needs_secret);
+}
+
+#[test]
+fn a_pulled_cloud_camera_never_waits_for_a_password() {
+    let mut cloud = cam("bridge:ezviz:C1", "192.0.2.10");
+    cloud.provider = ProviderId::new("bridge:ezviz");
+    let id = cloud.id.clone();
+    let fresh = CameraPayload::of(&cloud).into_camera(&id, None);
+    assert!(!fresh.needs_secret, "a new cloud camera");
+    let lan = cam("lan:aa", "192.0.2.10");
+    let fresh_lan = CameraPayload::of(&lan).into_camera(&lan.id, None);
+    assert!(fresh_lan.needs_secret, "a new LAN camera still asks");
 }
