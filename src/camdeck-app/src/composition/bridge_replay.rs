@@ -245,7 +245,7 @@ fn report(outcome: Outcome, maps: &LoginMaps, bridge: &str, n: &Notifier) {
     match outcome {
         Outcome::Done => n.banner(BannerKind::Success, i18n::login_done(bridge)),
         Outcome::Verify(step) => {
-            on_login_step(maps, bridge, Ok(step), n);
+            on_login_step(maps, bridge, None, Ok(step), n);
             n.send(Msg::OpenBridge(bridge.to_owned()));
             n.banner(BannerKind::Warning, words::replay_verify());
         }
