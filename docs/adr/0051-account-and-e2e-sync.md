@@ -9,6 +9,10 @@
   "never stored" and "pairing is the only way in" no longer hold for it. Remove device on an Easy
   account now also signs out the other devices, which removal below never did. Existing accounts
   and **Strict** accounts keep everything below as written.
+- Amended by [ADR-0084](0084-reconcile-sync-state-per-account-and-camera.md) (2026-12-15):
+  device verification codes (`device-key/…`) sync as `secret` records under **Sync camera
+  passwords**, and the `bridge_account` kind gets a producer. Vendor tokens, SMS codes and CAPTCHA
+  answers still never sync.
 
 ## Context
 

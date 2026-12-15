@@ -6,6 +6,9 @@
   vendor account passwords and the Imou appId/appSecret now sync to the user's own devices),
   [ADR-0063](0063-record-sync.md) ("What never syncs": bridge credentials),
   [ADR-0081](0081-account-pull-all.md) (slice "Bridge" and the open risk)
+- Amended by [ADR-0084](0084-reconcile-sync-state-per-account-and-camera.md) (2026-12-15): sign-ins
+  are reconciled from the full local state, not only captured at sign-in; `device-key/…` entries
+  now sync under the same switch; a `bridge_account` record and per-item status are added.
 - Builds on: ADR-0063 (record sync), ADR-0066 (`secret` kind), ADR-0077 (Easy and Strict),
   ADR-0081 (account pull-all, `sync_passwords`)
 

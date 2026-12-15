@@ -2,7 +2,18 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
-Last update: 2026-12-14.
+Last update: 2026-12-15.
+
+Audit result (2026-12-15): the Peeper account sync bug came back because the account and credential layer has no single owner and no per-item status, not because of the sync engine. The owner decided to keep the engine and rebuild that layer ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). EZVIZ device keys now sync, `bridge_account` records are added, mobile is out of scope for this wave, and LAN cameras across networks need Tailscale or a VPN.
+
+## Critical features
+
+Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
+
+- Sync account login: reopened 4 times (count: 4).
+  - Status: rebuild in slices S1 to S5 ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). S1 and S2 are the smallest repair of the host.
+  - Acceptance ("Signing in with the Peeper account on another device opens every camera, with no exception."): host, Sandbox and PC2 pending.
+  - The two-strike rule applies: no further patch without a root-cause analysis, an architecture review and an independent review.
 
 ## Current release
 
