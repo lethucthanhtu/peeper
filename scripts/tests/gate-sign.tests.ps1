@@ -117,7 +117,7 @@ try {
     & git init -q --bare (Join-Path $work 'origin.git')
     Invoke-FixtureGit @('remote', 'add', 'origin', (Join-Path $work 'origin.git')) | Out-Null
     New-Item -ItemType Directory -Force -Path (Join-Path $repo 'scripts'), (Join-Path $repo 'src\camdeck-app\src\update') | Out-Null
-    Set-Content -LiteralPath (Join-Path $repo 'Cargo.toml') -Value "[workspace.package]`nversion = `"$version`""
+    Set-Content -LiteralPath (Join-Path $repo 'Cargo.toml') -Value @('[workspace.package]', "version = `"$version`"")
     Set-Content -LiteralPath (Join-Path $repo 'src\camdeck-app\src\update\release_key.rs') -Value "pub const RELEASE_PUBLIC_KEY: &str = `"$($release.Line)`";"
     foreach ($f in 'env.ps1', 'gate-sign.ps1', 'release.ps1', 'release-check.ps1') {
         Copy-Item -LiteralPath (Join-Path $realScripts $f) -Destination (Join-Path $repo 'scripts')

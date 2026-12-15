@@ -44,3 +44,5 @@ tme = "tme"
 formating = "formating"
 # FPT Telecom, a Vietnamese camera provider (docs/research).
 fpt = "fpt"
+# PowerShell case-sensitive operator -ccontains (scripts/release*.ps1).
+ccontains = "ccontains"
