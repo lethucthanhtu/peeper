@@ -83,6 +83,8 @@ pub(super) struct PendingLogin {
     pub(super) secret_fields: HashSet<String>,
     /// The step the dialog shows, put back when a submit does not reach the cloud.
     pub(super) step: LoginStep,
+    /// What was typed so far, kept for sync once the sign-in completes (ADR-0083).
+    pub(super) capture: Option<super::bridge_login::Capture>,
 }
 
 /// Starts the detached update helper with a plan (ADR-0039).
@@ -653,6 +655,7 @@ impl LoginMaps {
 pub(super) fn on_login_step(
     maps: &LoginMaps,
     bridge_id: &str,
+    capture: Option<super::bridge_login::Capture>,
     step: Result<LoginStep, Error>,
     n: &Notifier,
 ) {
@@ -673,14 +676,9 @@ pub(super) fn on_login_step(
                 .filter(|f| matches!(f.kind, FieldKind::Secret | FieldKind::Captcha))
                 .map(|f| f.name.clone())
                 .collect();
-            lock(logins).insert(
-                bridge_id.to_owned(),
-                PendingLogin {
-                    login_id: login_id.clone(),
-                    secret_fields,
-                    step: shown.clone(),
-                },
-            );
+            let mut pending = PendingLogin::of(login_id.clone(), secret_fields, shown.clone());
+            pending.capture = capture;
+            lock(logins).insert(bridge_id.to_owned(), pending);
             if error.is_some() {
                 n.banner(BannerKind::Warning, i18n::login_check_fields());
             }
@@ -714,7 +712,7 @@ pub(super) fn on_login_submitted(
             lock(&maps.pending).insert(bridge_id.to_owned(), pending);
             n.banner(BannerKind::Warning, i18n::login_retry(bridge_id, &e));
         }
-        step => on_login_step(maps, bridge_id, step, n),
+        step => super::bridge_login::finish_submit(maps, bridge_id, pending.capture, step, n),
     }
 }
 

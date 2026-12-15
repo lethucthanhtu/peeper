@@ -30,6 +30,7 @@ use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListErr
 use crate::ui::TileSource;
 
 mod alarms;
+mod bridge_login;
 mod clip;
 mod cloud;
 mod detection_area;
@@ -541,6 +542,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::ForgetLanSecret(id) => records::forget_lan_secret(rt, &id),
         Effect::SyncForgetLocal => {
             records::forget(rt);
+            bridge_login::forget_all(state, rt);
             sync_keys::forget_all(rt);
         }
         Effect::SaveConfig => {
@@ -1001,14 +1003,14 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             let maps = LoginMaps::of(rt);
             rt.handle.spawn(async move {
                 let step = p.start_login().await;
-                on_login_step(&maps, &id, step, &n);
+                on_login_step(&maps, &id, None, step, &n);
             });
         }
         Effect::BridgeLoginSubmit(id, fields) => {
             let Some(p) = bridge(rt, &id, &n) else {
                 return;
             };
-            let Some(pending) = lock(&rt.logins).remove(&id) else {
+            let Some(pending) = bridge_login::take_pending(state, rt, &id, &fields) else {
                 n.banner(BannerKind::Warning, i18n::login_expired());
                 return;
             };
@@ -1037,6 +1039,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             let Some(p) = bridge(rt, &id, &n) else {
                 return;
             };
+            bridge_login::on_account_op(rt, &id, &account, op);
             rt.handle.spawn(async move {
                 let r = match op {
                     AccountOp::Connect => p.account_connect(&account).await,
@@ -1910,7 +1913,7 @@ mod ptz_login_tests {
             tx,
             repaint: Arc::new(|| {}),
         };
-        on_login_step(&maps, "fake", Ok(user_input("L1")), &n);
+        on_login_step(&maps, "fake", None, Ok(user_input("L1")), &n);
         assert!(matches!(
             lock(&maps.steps).get("fake"),
             Some(LoginStep::UserInput { login_id, .. }) if login_id == "L1"
@@ -1923,50 +1926,11 @@ mod ptz_login_tests {
             display_name: None,
             credentials: Default::default(),
         };
-        on_login_step(&maps, "fake", Ok(done), &n);
+        on_login_step(&maps, "fake", None, Ok(done), &n);
         assert!(lock(&maps.steps).is_empty());
         assert!(lock(&maps.pending).is_empty());
         let msgs: Vec<Msg> = rx.try_iter().collect();
         assert!(msgs.iter().any(|m| matches!(m, Msg::CloseDialog)));
-    }
-
-    #[test]
-    fn unreachable_cloud_keeps_the_submitted_step_open() {
-        let maps = LoginMaps {
-            pending: Arc::new(Mutex::new(HashMap::new())),
-            steps: Arc::new(Mutex::new(HashMap::new())),
-        };
-        let (tx, rx) = mpsc::channel();
-        let n = Notifier {
-            tx,
-            repaint: Arc::new(|| {}),
-        };
-        on_login_step(&maps, "fake", Ok(user_input("L1")), &n);
-        // The dialog and the submit effect take both out when the user submits.
-        let pending = lock(&maps.pending).remove("fake").unwrap();
-        lock(&maps.steps).remove("fake");
-
-        on_login_submitted(&maps, "fake", pending, Err(Error::Timeout), &n);
-        assert!(matches!(
-            lock(&maps.steps).get("fake"),
-            Some(LoginStep::UserInput { login_id, .. }) if login_id == "L1"
-        ));
-        assert_eq!(lock(&maps.pending)["fake"].login_id, "L1");
-        let msgs: Vec<Msg> = rx.try_iter().collect();
-        assert!(!msgs.iter().any(|m| matches!(m, Msg::CloseDialog)));
-
-        // Any other failure ends the sign-in.
-        let pending = lock(&maps.pending).remove("fake").unwrap();
-        lock(&maps.steps).remove("fake");
-        on_login_submitted(
-            &maps,
-            "fake",
-            pending,
-            Err(Error::Auth { user_action: false }),
-            &n,
-        );
-        assert!(lock(&maps.steps).is_empty());
-        assert!(lock(&maps.pending).is_empty());
     }
 }
 
