@@ -74,6 +74,15 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.sync_auto.soon();
             Vec::new()
         }
+        Msg::BridgeSignInsUnsynced(list) => {
+            state.unsynced_sign_ins = list;
+            Vec::new()
+        }
+        Msg::BridgeSignInSettled(bridge, account) => {
+            let u = &mut state.unsynced_sign_ins;
+            u.retain(|s| s.bridge != bridge || s.account_id != account);
+            Vec::new()
+        }
         Msg::SyncKeysReady(result) => {
             let mut fx = match state.sync.keys_ready(result) {
                 Some(a) => vec![Effect::SyncRun(a.clone()), Effect::SyncKeyView(a)],

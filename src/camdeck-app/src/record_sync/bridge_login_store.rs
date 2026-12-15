@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use camdeck_config::model::Config;
+use camdeck_core::ids::CredentialRef;
 use camdeck_core::secret::{SecretError, SecretStore, SecretString};
 use camdeck_sync::RecordKind;
 use camdeck_sync::records::merge::LocalItem;
@@ -65,6 +66,114 @@ pub fn local_items(store: &dyn SecretStore, cfg: &Config, salt: &str) -> Vec<Loc
         }
     }
     items
+}
+
+/// The fields an account needs synced before another device can sign in to it by itself:
+/// EZVIZ needs no region, which the sign-in form leaves empty for the default one.
+fn needed_fields(bridge: &str) -> impl Iterator<Item = &'static str> {
+    allowed_fields(bridge)
+        .iter()
+        .copied()
+        .filter(|f| *f != "region")
+}
+
+/// A configured cloud account whose sign-in is not stored for sync on this device, so another
+/// device of the person cannot sign in to it by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsyncedSignIn {
+    /// The bridge id, such as `ezviz`.
+    pub bridge: String,
+    /// The account id the bridge gave the account.
+    pub account_id: String,
+    /// The name the account is shown with: its display name, or the id when it has none.
+    pub label: String,
+}
+
+/// Each account of `cfg`, on a bridge with synced sign-ins, that lacks a needed sign-in field.
+/// An account whose fields cannot be read is left out: a store fault is not a missing sign-in.
+pub fn unsynced_sign_ins(store: &dyn SecretStore, cfg: &Config) -> Vec<UnsyncedSignIn> {
+    let mut out = Vec::new();
+    for (bridge, b) in &cfg.bridges {
+        if allowed_fields(bridge).is_empty() {
+            continue;
+        }
+        for a in b.accounts.iter().filter(|a| name_ok(&a.account_id)) {
+            let Some(fields) = stored_fields(store, bridge, &a.account_id) else {
+                continue;
+            };
+            if needed_fields(bridge).all(|f| fields.contains_key(f)) {
+                continue;
+            }
+            out.push(UnsyncedSignIn {
+                bridge: bridge.clone(),
+                account_id: a.account_id.clone(),
+                label: a
+                    .display_name
+                    .clone()
+                    .unwrap_or_else(|| a.account_id.clone()),
+            });
+        }
+    }
+    out
+}
+
+/// The Imou bridge id. Its sign-in fields are also kept as the bridge's own credentials.
+const IMOU: &str = "imou";
+
+/// Copies the Imou `appId` and `appSecret` of each account of `cfg` that has no synced sign-in
+/// field yet from the bridge's own credentials (`bridge/imou/<account>/<field>`) to the synced
+/// refs, so an account signed in before sign-ins synced can sync too. Only these two fields are
+/// read, never a token. An account with any synced field already, or missing either value, is
+/// left alone. Returns how many accounts were copied. No network; values are never logged.
+pub fn backfill_imou(store: &dyn SecretStore, cfg: &Config) -> usize {
+    let Some(b) = cfg.bridges.get(IMOU) else {
+        return 0;
+    };
+    b.accounts
+        .iter()
+        .filter(|a| name_ok(&a.account_id) && backfill_one(store, &a.account_id))
+        .count()
+}
+
+/// [`backfill_imou`] for one account. A failed write removes the fields written before it, so
+/// a partial sign-in never syncs.
+fn backfill_one(store: &dyn SecretStore, account: &str) -> bool {
+    let fields = allowed_fields(IMOU);
+    let untouched = fields.iter().all(|f| {
+        matches!(
+            store.get(&login_ref(IMOU, account, f)),
+            Err(SecretError::NotFound)
+        )
+    });
+    if !untouched {
+        return false;
+    }
+    let mut values = Vec::new();
+    for f in fields {
+        let Ok(s) = store.get(&CredentialRef::bridge(IMOU, account, f)) else {
+            return false;
+        };
+        let Some(v) = SecretValue::new(s.expose_secret()) else {
+            return false;
+        };
+        values.push((*f, v));
+    }
+    for (i, (f, v)) in values.iter().enumerate() {
+        if store
+            .set(
+                &login_ref(IMOU, account, f),
+                &SecretString::from(v.expose()),
+            )
+            .is_err()
+        {
+            tracing::warn!("a cloud sign-in could not be kept for sync");
+            for (done, _) in &values[..i] {
+                let _ = store.delete(&login_ref(IMOU, account, done));
+            }
+            return false;
+        }
+    }
+    true
 }
 
 /// The sign-ins pulled during this app run (memory only; empty again after a restart).

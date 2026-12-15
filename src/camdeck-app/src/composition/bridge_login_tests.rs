@@ -466,10 +466,14 @@ fn values_never_reach_debug_or_logs() {
 
     f.mem.set_unavailable(true);
     let maps = LoginMaps::of(&f.rt);
-    let (n, _rx) = notifier();
+    let (n, rx) = notifier();
     let ((), logs) =
         capture_logs(|| finish_submit(&maps, "ezviz", pending.capture, Ok(done("acc-1")), &n));
     assert!(logs.contains("failed"), "a store fault is logged: {logs}");
+    let shown = rx.try_iter().any(
+        |m| matches!(m, Msg::Banner(b) if b.text == crate::i18n::sync_passwords::keep_failed()),
+    );
+    assert!(shown, "the user learns the sign-in itself worked");
     assert!(
         !logs.contains(PASSWORD) && !logs.contains("fake-user"),
         "{logs}"

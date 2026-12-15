@@ -17,6 +17,21 @@ use super::toast::{ToastButton, ToastKind};
 use crate::saved_folder::SavedPaths;
 use crate::state::{AppState, BannerKind, Msg};
 
+/// `true` for an info banner that asks the user to act: "update available" and "update ready to
+/// install" for the release the updater holds. They must not go away on a timer.
+pub(super) fn banner_stays(state: &AppState, text: &str) -> bool {
+    use crate::i18n;
+    use crate::state::UpdateStatus;
+    let release = match &state.update {
+        UpdateStatus::Available(r)
+        | UpdateStatus::Downloading { release: r, .. }
+        | UpdateStatus::Ready(r, _) => r,
+        _ => return false,
+    };
+    let version = release.version.to_string();
+    text == i18n::update_banner(&version) || text == i18n::update_ready(&version)
+}
+
 /// The toast kind that shows a state banner of `kind`.
 pub(super) fn toast_kind(kind: BannerKind) -> ToastKind {
     match kind {

@@ -29,6 +29,7 @@ use crate::i18n;
 use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, RecordEvent};
 use crate::ui::TileSource;
 mod alarms;
+mod bridge_backfill;
 mod bridge_login;
 mod bridge_replay;
 mod clip;
@@ -507,6 +508,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                     account: service.session(),
                 });
             });
+            bridge_backfill::refresh(state, rt);
         }
         Effect::SyncSignIn => {
             let service = rt.sync.clone();
@@ -521,7 +523,10 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         Effect::SyncDevicesSave(account, ids) => sync_keys::save_devices(rt, account, ids),
         Effect::SyncKeyAction(account, action) => sync_keys::act(rt, n, account, action),
         Effect::SyncRun(account) => records::run(state, rt, account),
-        Effect::SyncPushRecords => records::push(state, rt),
+        Effect::SyncPushRecords => {
+            records::push(state, rt);
+            bridge_backfill::refresh(state, rt);
+        }
         Effect::SyncSignOut { forget_data } => {
             records::signed_out(rt, forget_data);
             sync_keys::sign_out(rt, forget_data);

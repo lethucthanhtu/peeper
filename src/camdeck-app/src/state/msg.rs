@@ -132,6 +132,10 @@ pub enum Msg {
     SyncTick,
     /// A synced field changed here: send it soon.
     SyncSoon,
+    /// The cloud accounts that keep no sign-in for sync, checked at start and after each round.
+    BridgeSignInsUnsynced(Vec<crate::record_sync::bridge_login_store::UnsyncedSignIn>),
+    /// A sign-in for (bridge, account) was kept for sync or the account was removed.
+    BridgeSignInSettled(String, String),
     /// The key step finished (ADR-0051): ready, a new recovery code to show once, or a code to
     /// approve on another device.
     SyncKeysReady(Result<KeyOutcome, SyncError>),

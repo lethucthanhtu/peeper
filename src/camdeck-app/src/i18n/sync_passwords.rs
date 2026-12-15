@@ -33,6 +33,30 @@ words!(
     "A synced cloud sign-in did not work here. Sign in again.",
     "Đăng nhập đám mây đã đồng bộ không dùng được ở đây. Hãy đăng nhập lại."
 );
+words!(
+    /// Banner when a cloud sign-in worked but this device could not keep it for sync.
+    keep_failed,
+    keep_failed_in,
+    "Sign-in worked, but keeping it for sync failed. Sign in again to retry.",
+    "Đăng nhập đã thành công nhưng không lưu được để đồng bộ. Hãy đăng nhập lại để thử lại."
+);
+
+/// Notice on the host for a cloud account (shown by its `label`) that keeps no sign-in for sync:
+/// one sign-in here lets the user's other devices open its cameras.
+pub fn sign_in_to_sync(label: &str) -> String {
+    sign_in_to_sync_in(current(), label)
+}
+
+fn sign_in_to_sync_in(lang: Lang, label: &str) -> String {
+    match lang {
+        Lang::En => {
+            format!("Sign in to {label} once on this device so it syncs to your other devices.")
+        }
+        Lang::Vi => format!(
+            "Hãy đăng nhập {label} một lần trên thiết bị này để đồng bộ sang các thiết bị khác của bạn."
+        ),
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -47,6 +71,12 @@ mod tests {
         );
         assert_ne!(replay_verify_in(Lang::En), replay_verify_in(Lang::Vi));
         assert_ne!(replay_failed_in(Lang::En), replay_failed_in(Lang::Vi));
+        assert_ne!(keep_failed_in(Lang::En), keep_failed_in(Lang::Vi));
+        let (en, vi) = (
+            sign_in_to_sync_in(Lang::En, "x"),
+            sign_in_to_sync_in(Lang::Vi, "x"),
+        );
+        assert!(en != vi && en.contains('x') && vi.contains('x'));
         for lang in [Lang::En, Lang::Vi] {
             assert!(!passwords_title_in(lang).is_empty());
             assert!(!passwords_easy_warning_in(lang).is_empty());

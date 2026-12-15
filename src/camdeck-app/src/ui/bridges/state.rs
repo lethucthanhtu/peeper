@@ -66,6 +66,8 @@ pub struct BridgesState {
     pub(super) sign_out: Option<PendingSignOut>,
     /// Focus Cancel on the next frame (the question just opened).
     pub(super) focus_cancel: bool,
+    /// Accounts whose sign-in notice the user put off with "Later" during this run.
+    pub(super) notice_later: std::collections::HashSet<String>,
 }
 
 impl std::fmt::Debug for BridgesState {

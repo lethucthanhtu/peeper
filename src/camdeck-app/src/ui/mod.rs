@@ -589,6 +589,11 @@ pub fn draw(
         &mut ui_state.popups,
     ));
     msgs.extend(toasts(&ctx, state, &mut ui_state.toasts));
+    msgs.extend(bridges::notice::show(
+        &ctx,
+        state,
+        &mut ui_state.dialogs.bridges,
+    ));
     mcp_confirmation::show(&ctx, &mut ui_state.mcp_confirmation);
     shortcut_sheet::show(&ctx, state);
 
@@ -1034,7 +1039,7 @@ pub fn page_steps(from: usize, to: usize) -> Vec<Msg> {
 /// Banners as toasts (blueprint 6.6, [`toast`]), at the bottom centre. A banner that the
 /// user closed, or that timed out, is removed from the state with `Msg::DismissBanner`.
 /// Banners that need the user stay until closed (WCAG 2.2.1): warnings and errors by their kind,
-/// and the update banners, see [`banner_stays`].
+/// and the update banners, see [`toast_action::banner_stays`].
 fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) -> Vec<Msg> {
     let banners: Vec<(toast::ToastKind, &str, bool)> = state
         .banners
@@ -1043,7 +1048,7 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
             (
                 toast_action::toast_kind(b.kind),
                 b.text.as_str(),
-                banner_stays(state, &b.text),
+                toast_action::banner_stays(state, &b.text),
             )
         })
         .collect();
@@ -1070,20 +1075,6 @@ fn toasts(ctx: &egui::Context, state: &AppState, host: &mut toast::ToastHost) ->
         .flat_map(|a| toast_action::handle(state, a));
     let lapsed = events.lapsed.into_iter().flat_map(toast_action::lapse);
     dismissed.chain(pressed).chain(lapsed).collect()
-}
-
-/// `true` for an info banner that asks the user to act: "update available" and "update ready to
-/// install" for the release the updater holds. They must not go away on a timer.
-fn banner_stays(state: &AppState, text: &str) -> bool {
-    use crate::state::UpdateStatus;
-    let release = match &state.update {
-        UpdateStatus::Available(r)
-        | UpdateStatus::Downloading { release: r, .. }
-        | UpdateStatus::Ready(r, _) => r,
-        _ => return false,
-    };
-    let version = release.version.to_string();
-    text == i18n::update_banner(&version) || text == i18n::update_ready(&version)
 }
 
 /// Moves the typed verification code into a message, clearing `buf` immediately.

@@ -146,11 +146,13 @@ fn keep(c: &Capture, bridge: &str, account: &str, n: &Notifier) {
         .store_for(bridge, account)
         .or_else(|_| c.store_for(bridge, account))
     {
-        Ok(()) => n.send(Msg::SyncSoon),
-        Err(e) => {
+        Ok(()) => {
+            n.send(Msg::BridgeSignInSettled(bridge.into(), account.into()));
+            n.send(Msg::SyncSoon);
+        }
+        Err(_) => {
             tracing::warn!("keeping a cloud sign-in for sync failed");
-            let e = Error::SecretStoreUnavailable(e.to_string());
-            n.banner(BannerKind::Warning, i18n::account_action_failed(&e));
+            n.banner(BannerKind::Warning, i18n::sync_passwords::keep_failed());
         }
     }
 }
@@ -177,6 +179,7 @@ pub(super) fn on_account_op(
 ) {
     if op == AccountOp::Logout {
         forget(&*rt.store, bridge, account);
+        n.send(Msg::BridgeSignInSettled(bridge.into(), account.into()));
         n.send(Msg::SyncSoon);
     }
 }
