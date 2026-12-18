@@ -184,7 +184,7 @@ same wrong password twice.
 - **Tries.** At most three. After a passing fault the next try waits 5 minutes, then 10. A
   sign-in left `in_progress` that no job of this run holds, or that ran past 10 minutes, counts as
   one failed try that is due at once. After the last try the bridges dialog opens with the values
-  filled in.
+  filled in. The owner accepted this limit on 2026-12-18.
 - **Only a code request waits for a code.** Settings shows "enter the code" only for
   `needs_code`. A failed try shows the account as not signed in.
 - **Log redaction.** Each pulled value except the region goes to the bridge's log redactor before
