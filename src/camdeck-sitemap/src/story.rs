@@ -405,6 +405,8 @@ impl Default for StoryEngine {
 }
 
 #[cfg(test)]
+mod restore_tests;
+#[cfg(test)]
 mod sink_tests;
 #[cfg(test)]
 mod tests;

@@ -1,9 +1,9 @@
 //! Saving, loading and forgetting what a [`ZoneLearner`] learned.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Instant;
 
-use super::{Learned, MAX_VIEWS, MAX_ZONES_PER_VIEW, Zone, ZoneLearner};
+use super::{Learned, MAX_VIEWS, MAX_ZONES_PER_VIEW, Zone, ZoneId, ZoneLearner};
 use crate::key::{CameraKey, ViewKey};
 
 impl ZoneLearner {
@@ -21,8 +21,12 @@ impl ZoneLearner {
     /// At most [`MAX_VIEWS`] views of [`MAX_ZONES_PER_VIEW`] zones are taken, in key order. A zone
     /// with a non-finite centre or an id already taken is skipped. New zones get ids above the
     /// highest restored one. The old zones are not reported as forgotten: the caller replaces
-    /// what it keeps about them in the same step.
-    pub fn restore(&mut self, views: &BTreeMap<ViewKey, Vec<Zone>>, now: Instant) {
+    /// what it keeps about them in the same step. Returns the ids of the zones that were kept.
+    pub fn restore(
+        &mut self,
+        views: &BTreeMap<ViewKey, Vec<Zone>>,
+        now: Instant,
+    ) -> BTreeSet<ZoneId> {
         self.views.clear();
         self.owner.clear();
         self.forgotten.clear();
@@ -50,6 +54,7 @@ impl ZoneLearner {
                 );
             }
         }
+        self.owner.keys().copied().collect()
     }
 
     /// Forget every view of `camera`. The ids of the dropped zones wait in

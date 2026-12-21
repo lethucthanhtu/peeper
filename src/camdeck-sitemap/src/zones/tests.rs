@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use crate::key::{CameraKey, Class, View};
@@ -235,8 +235,13 @@ fn restore_skips_bad_zones_and_respects_the_bounds() {
         );
     }
     let mut l = ZoneLearner::new();
-    l.restore(&views, t);
+    let kept = l.restore(&views, t);
     let out = l.export();
+    let exported: BTreeSet<ZoneId> = out.values().flatten().map(|z| z.id).collect();
+    assert_eq!(
+        kept, exported,
+        "the returned ids are exactly the zones kept"
+    );
     assert_eq!(out.len(), MAX_VIEWS);
     assert_eq!(out[&view("a", View::Home)].len(), MAX_ZONES_PER_VIEW);
     let b: Vec<ZoneId> = out[&view("b", View::Home)].iter().map(|z| z.id).collect();

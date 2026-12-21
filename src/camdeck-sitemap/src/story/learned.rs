@@ -7,7 +7,7 @@ use super::StoryEngine;
 use crate::key::CameraKey;
 use crate::model::{LearnedFile, SinkCounts};
 use crate::sinks::SinkModel;
-use crate::transit::TransitModel;
+use crate::transit::{TransitModel, TransitStats};
 use crate::zones::{ZoneId, ZoneLearner};
 
 impl StoryEngine {
@@ -41,12 +41,20 @@ impl StoryEngine {
 
     /// Replace the zones, routes and sink counts with those of `file`, as seen at `now`, and drop
     /// the open stories (they point at zones that no longer exist). Pauses, blind spots and
-    /// appearance are not touched.
+    /// appearance are not touched. Routes, exit counts and sinks that name a zone that was not
+    /// restored (absent, invalid, a duplicate id or past the limits) are dropped.
     pub fn restore(&mut self, file: &LearnedFile, now: Instant) {
-        self.zones.restore(&file.zones, now);
-        let exits = file.sinks.iter().map(|(z, c)| (*z, c.exits));
-        self.transit.restore(&file.transits, exits);
-        self.sinks.restore(file.sinks.iter().map(|(z, c)| (*z, *c)));
+        let kept = self.zones.restore(&file.zones, now);
+        let transits: Vec<TransitStats> = file
+            .transits
+            .iter()
+            .filter(|s| kept.contains(&s.a) && kept.contains(&s.b))
+            .cloned()
+            .collect();
+        let sinks = file.sinks.iter().filter(|(z, _)| kept.contains(z));
+        let exits = sinks.clone().map(|(z, c)| (*z, c.exits));
+        self.transit.restore(&transits, exits);
+        self.sinks.restore(sinks.map(|(z, c)| (*z, *c)));
         self.open.clear();
     }
 
