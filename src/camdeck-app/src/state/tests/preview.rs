@@ -1,9 +1,10 @@
 //! Release builds (preview off) keep the 2D map closed and its build pipeline idle.
 
 use super::*;
+use camdeck_pano::protocol::build3d::Resolution;
 use camdeck_sitemap::model::Opened;
 
-use crate::build3d::{Build3dMsg, Build3dState};
+use crate::build3d::{Build3dMsg, Build3dState, Profile, Readiness};
 use crate::sitemap::{SitemapEffect, SitemapMsg};
 
 fn release_state() -> AppState {
@@ -75,11 +76,20 @@ fn without_preview_a_saved_map_does_not_start_the_3d_check() {
 
 #[test]
 fn without_preview_no_msg_starts_the_3d_build() {
+    // A saved map and a PC that passed the check: only the gate stands between Start and a build.
+    let profile = Profile {
+        threads: 4,
+        resolution: Resolution::Full,
+    };
     let mut st = release_state();
+    update(&mut st, loaded_map());
+    let checked = Build3dMsg::Checked(Ok(Readiness::Ready(profile)));
+    update(&mut st, Msg::Sitemap(SitemapMsg::Build3d(checked)));
+    assert_eq!(st.sitemap.build3d.state, Build3dState::Ready(profile));
     for msg in [Build3dMsg::Check, Build3dMsg::Start] {
         assert!(update(&mut st, Msg::Sitemap(SitemapMsg::Build3d(msg))).is_empty());
     }
-    assert_eq!(st.sitemap.build3d.state, Build3dState::Unchecked);
+    assert_eq!(st.sitemap.build3d.state, Build3dState::Ready(profile));
 }
 
 #[test]
