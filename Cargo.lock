@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-app"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "accesskit_windows",
  "anyhow",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "base64 0.23.1",
  "camdeck-core",
@@ -914,7 +914,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-ezviz"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-imou"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "base64 0.23.1",
  "camdeck-bridge",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-sdk"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "camdeck-bridge",
  "serde",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-bridge-testkit"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "camdeck-bridge",
  "clap",
@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-config"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "camdeck-core",
  "getrandom 0.4.3",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-core"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "fastrand",
  "secrecy",
@@ -1019,14 +1019,14 @@ dependencies = [
 
 [[package]]
 name = "camdeck-geo"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "camdeck-lan"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "base64 0.23.1",
  "camdeck-core",
@@ -1050,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-mcp-proto"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "camdeck-bridge",
  "hex",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-media"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "bytes",
  "camdeck-core",
@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-mobile"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "camdeck-bridge",
  "camdeck-bridge-ezviz",
@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-pano"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "camdeck-core",
  "camdeck-geo",
@@ -1120,7 +1120,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-sitemap"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "camdeck-geo",
  "serde",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-sync"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "camdeck-tests"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "camdeck-app",
  "camdeck-bridge",
@@ -4232,7 +4232,7 @@ dependencies = [
 
 [[package]]
 name = "peeper-mcp"
-version = "0.5.57"
+version = "0.5.58"
 dependencies = [
  "bytes",
  "camdeck-mcp-proto",
