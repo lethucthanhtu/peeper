@@ -15,7 +15,7 @@ const BINS: usize = 300;
 /// Most zone pairs kept.
 const MAX_PAIRS: usize = 256;
 /// Most exit zones counted: every zone the learner can hold.
-const MAX_EXITS: usize = MAX_VIEWS * MAX_ZONES_PER_VIEW;
+pub(crate) const MAX_EXITS: usize = MAX_VIEWS * MAX_ZONES_PER_VIEW;
 /// Seconds added to p95 to get the overdue point.
 const OVERDUE_MARGIN_S: f32 = 5.0;
 
@@ -202,6 +202,8 @@ fn percentile(bins: &[u32], n: u32, q: f32) -> f32 {
     }
     BINS as f32
 }
+
+mod restore;
 
 #[cfg(test)]
 mod tests;

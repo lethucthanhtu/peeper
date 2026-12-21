@@ -91,6 +91,12 @@ impl Track {
         (self.recent.len() >= 2 && dt > 0.0).then(|| [(f1[0] - f0[0]) / dt, (f1[1] - f0[1]) / dt])
     }
 
+    /// Speed of the foot point from the recent observations, normalised units per second; 0 when
+    /// unknown.
+    pub(super) fn speed(&self) -> f32 {
+        self.obs_velocity().map_or(0.0, |v| v[0].hypot(v[1]))
+    }
+
     /// Where a lost track should be at `t`: last observation plus observation-based velocity.
     pub(super) fn lost_prediction(&self, t: Instant) -> [f32; 2] {
         let f = self.last_foot();

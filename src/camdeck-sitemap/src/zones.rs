@@ -173,5 +173,7 @@ impl ZoneLearner {
     }
 }
 
+mod restore;
+
 #[cfg(test)]
 mod tests;

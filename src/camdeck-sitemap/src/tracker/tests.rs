@@ -105,6 +105,35 @@ fn crossing_walkers_keep_ids() {
 }
 
 #[test]
+fn ended_has_the_foot_speed_of_the_walker() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    // 0.02 per frame along x at 2 fps is 0.04 per second.
+    for f in 0..8u32 {
+        tr.update(&[det([0.2 + 0.02 * f as f32, 0.5])], at(t0, f));
+    }
+    let evs = tr.update(&[], at(t0, 7) + Duration::from_secs(5));
+    match evs.as_slice() {
+        [TrackEvent::Ended { speed, .. }] => assert!((speed - 0.04).abs() < 0.005, "{speed}"),
+        other => panic!("expected one Ended, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_track_that_never_moved_ends_with_zero_speed() {
+    let t0 = Instant::now();
+    let mut tr = Tracker::new();
+    for f in 0..6u32 {
+        tr.update(&[det([0.5, 0.5])], at(t0, f));
+    }
+    let evs = tr.update(&[], at(t0, 5) + Duration::from_secs(5));
+    match evs.as_slice() {
+        [TrackEvent::Ended { speed, .. }] => assert!(*speed < 1e-3, "{speed}"),
+        other => panic!("expected one Ended, got {other:?}"),
+    }
+}
+
+#[test]
 fn ended_has_heading_within_10deg() {
     let t0 = Instant::now();
     let mut tr = Tracker::new();

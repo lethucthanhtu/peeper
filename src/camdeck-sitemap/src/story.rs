@@ -6,12 +6,15 @@ use std::time::{Duration, Instant};
 use crate::RETENTION;
 use crate::appearance::{AppearanceStore, Hist};
 use crate::key::{CameraKey, Class, ViewKey};
+use crate::sinks::{Sink, SinkModel};
 use crate::tracker::{TrackEvent, TrackId};
 use crate::transit::{LEARN_N, PairState, TransitModel};
 use crate::zones::{ZoneId, ZoneLearner};
 
 mod expire;
 mod filter;
+mod learned;
+mod sinks;
 use filter::Route;
 
 /// Most open stories kept; beyond it the oldest is dropped.
@@ -122,6 +125,7 @@ pub struct StoryEngine {
     appearance: AppearanceStore,
     paused: HashSet<CameraKey>,
     blind: HashMap<ZoneId, Vec<u32>>,
+    sinks: SinkModel,
     open: Vec<Open>,
     next: u64,
 }
@@ -132,6 +136,7 @@ struct Open {
     track: TrackId,
     class: Class,
     exit: ZoneId,
+    sink: Sink,
     from: ViewKey,
     opened: Instant,
     arrived: Option<(Instant, CameraKey)>,
@@ -146,6 +151,7 @@ impl StoryEngine {
             appearance: AppearanceStore::new(),
             paused: HashSet::new(),
             blind: HashMap::new(),
+            sinks: SinkModel::new(),
             open: Vec::new(),
             next: 1,
         }
@@ -188,6 +194,7 @@ impl StoryEngine {
         }
         let exit = self.zones.observe(view, ev, t)?;
         self.transit.exit(exit);
+        let sink = self.classify(exit, ev);
         if let Some(h) = hist {
             self.appearance.put(*track, h, t);
         }
@@ -201,6 +208,7 @@ impl StoryEngine {
             track: *track,
             class: *class,
             exit,
+            sink,
             from: view.clone(),
             opened: t,
             arrived: None,
@@ -259,6 +267,7 @@ impl StoryEngine {
         let mut keep = Vec::with_capacity(self.open.len());
         for o in std::mem::take(&mut self.open) {
             if t.saturating_duration_since(o.opened) >= RETENTION {
+                self.settle(&o);
                 out.push(Self::story(&o, StoryState::Ended, None, Vec::new()));
             } else {
                 out.push(self.describe(&o, t));
@@ -395,5 +404,7 @@ impl Default for StoryEngine {
     }
 }
 
+#[cfg(test)]
+mod sink_tests;
 #[cfg(test)]
 mod tests;

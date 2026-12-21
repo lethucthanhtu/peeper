@@ -25,6 +25,7 @@ pub mod mount;
 pub mod pairing;
 pub mod pose;
 pub mod pose_watch;
+pub mod sinks;
 pub mod story;
 pub mod tracker;
 pub mod transit;
@@ -32,6 +33,7 @@ pub mod zones;
 
 pub use appearance::{AppearanceStore, Hist};
 pub use key::{CameraKey, Class, View, ViewKey};
+pub use sinks::{Sink, SinkModel};
 pub use story::{Likelihood, LinkReason, Node, Story, StoryEngine, StoryId, StoryState};
 pub use tracker::{Det, TrackEvent, TrackId, Tracker};
 pub use transit::{LEARN_N, PairState, TransitModel, TransitStats};

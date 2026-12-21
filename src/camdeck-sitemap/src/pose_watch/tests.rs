@@ -51,6 +51,7 @@ fn ended() -> TrackEvent {
         id: TrackId::fresh(),
         at: [0.5, 0.5],
         heading: 0.0,
+        speed: 0.0,
         class: Class::Person,
     }
 }

@@ -18,10 +18,19 @@ impl StoryEngine {
                 .is_none_or(|(at, _)| t.saturating_duration_since(*at) <= ARRIVED_LINGER)
         });
         self.zones.evict_stale(t);
+        self.drop_forgotten();
+    }
+
+    /// Drop the routes, sink counts and blind spots of every zone the learner forgot. Returns
+    /// whether there was any.
+    pub(super) fn drop_forgotten(&mut self) -> bool {
         let gone = self.zones.take_forgotten();
-        if !gone.is_empty() {
-            self.transit.forget(&gone);
-            self.blind.retain(|z, _| !gone.contains(z));
+        if gone.is_empty() {
+            return false;
         }
+        self.transit.forget(&gone);
+        self.sinks.forget(&gone);
+        self.blind.retain(|z, _| !gone.contains(z));
+        true
     }
 }

@@ -156,3 +156,85 @@ fn exit_counts_are_bounded() {
     }
     assert_eq!(m.exits.len(), MAX_EXITS);
 }
+
+fn trained() -> TransitModel {
+    let mut m = TransitModel::new();
+    for s in 0..30 {
+        m.exit(A);
+        m.learn(A, B, 5.0 + (s % 5) as f32);
+    }
+    m.exit(A);
+    m.exit(C);
+    m
+}
+
+#[test]
+fn restore_gives_back_the_same_stats_and_exit_counts() {
+    let m = trained();
+    let mut r = TransitModel::new();
+    r.restore(&m.stats(), m.exit_counts());
+    assert_eq!(r.stats(), m.stats());
+    assert_eq!(r.exit_counts(), m.exit_counts());
+    assert_eq!(r.exit_counts(), vec![(A, 31), (C, 1)]);
+    assert_eq!(r.state(A, B), m.state(A, B));
+    assert_eq!(r.survival(A, B, 7.0), m.survival(A, B, 7.0));
+}
+
+#[test]
+fn restore_replaces_what_the_model_knew() {
+    let mut r = trained();
+    r.restore(&[], []);
+    assert!(r.stats().is_empty());
+    assert!(r.exit_counts().is_empty());
+}
+
+#[test]
+fn restore_recomputes_counts_and_skips_what_does_not_fit() {
+    let stats = [
+        TransitStats {
+            a: A,
+            b: B,
+            bins: vec![0, 2, 3],
+            count: 999,
+        },
+        TransitStats {
+            a: A,
+            b: C,
+            bins: vec![1; BINS + 1],
+            count: 1,
+        },
+        TransitStats {
+            a: B,
+            b: C,
+            bins: Vec::new(),
+            count: 0,
+        },
+    ];
+    let mut r = TransitModel::new();
+    r.restore(&stats, [(A, 0), (B, 4)]);
+    let got = r.stats();
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].count, &got[0].bins[..]), (5, &[0, 2, 3][..]));
+    assert_eq!(
+        r.exit_counts(),
+        vec![(B, 4)],
+        "a zero exit count is not kept"
+    );
+}
+
+#[test]
+fn restore_is_bounded() {
+    let stats: Vec<TransitStats> = (0..MAX_PAIRS as u32 + 20)
+        .map(|i| TransitStats {
+            a: ZoneId(i),
+            b: ZoneId(i + 1),
+            bins: vec![1],
+            count: 1,
+        })
+        .collect();
+    let exits = (0..MAX_EXITS as u32 + 20).map(|i| (ZoneId(i), 1));
+    let mut r = TransitModel::new();
+    r.restore(&stats, exits);
+    assert_eq!(r.stats().len(), MAX_PAIRS);
+    assert_eq!(r.exit_counts().len(), MAX_EXITS);
+}

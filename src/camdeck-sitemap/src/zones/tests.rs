@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use crate::key::{CameraKey, Class, View};
@@ -16,6 +17,7 @@ fn ended(at: [f32; 2]) -> TrackEvent {
         id: TrackId::fresh(),
         at,
         heading: 0.0,
+        speed: 0.0,
         class: Class::Person,
     }
 }
@@ -153,4 +155,113 @@ fn observing_keeps_a_view_fresh() {
     l.observe(&cam_view(0), &started([0.5, 0.5]), t1);
     l.evict_stale(t1 + Duration::from_secs(1));
     assert!(!l.zones(&cam_view(0)).is_empty());
+}
+
+fn two_cameras(l: &mut ZoneLearner, t: Instant) {
+    for cam in ["front", "back"] {
+        l.observe(&view(cam, View::Home), &ended([0.9, 0.5]), t);
+        l.observe(&view(cam, View::Preset(1)), &started([0.1, 0.5]), t);
+    }
+}
+
+#[test]
+fn export_then_restore_gives_the_same_zones_and_ids() {
+    let t = Instant::now();
+    let mut l = ZoneLearner::new();
+    two_cameras(&mut l, t);
+    let views = l.export();
+    assert_eq!(views.len(), 4);
+    let mut r = ZoneLearner::new();
+    r.restore(&views, t);
+    assert_eq!(r.export(), views);
+    for (k, zones) in &views {
+        assert_eq!(r.zones(k), zones.as_slice());
+        for z in zones {
+            assert_eq!(r.view_of(z.id), Some(k));
+        }
+    }
+    assert!(r.take_forgotten().is_empty());
+}
+
+#[test]
+fn a_restored_learner_hands_out_ids_above_the_restored_ones() {
+    let t = Instant::now();
+    let mut l = ZoneLearner::new();
+    two_cameras(&mut l, t);
+    let top = l.export().values().flatten().map(|z| z.id).max().unwrap();
+    let mut r = ZoneLearner::new();
+    r.restore(&l.export(), t);
+    let id = r
+        .observe(&view("front", View::Home), &ended([0.3, 0.9]), t)
+        .unwrap();
+    assert!(id > top);
+}
+
+#[test]
+fn restore_replaces_and_forgets_nothing_it_did_not_know() {
+    let t = Instant::now();
+    let mut l = ZoneLearner::new();
+    two_cameras(&mut l, t);
+    let old: Vec<ZoneId> = l.export().values().flatten().map(|z| z.id).collect();
+    l.restore(&BTreeMap::new(), t);
+    assert!(l.export().is_empty());
+    assert!(old.iter().all(|z| l.view_of(*z).is_none()));
+    assert!(l.take_forgotten().is_empty());
+}
+
+#[test]
+fn restore_skips_bad_zones_and_respects_the_bounds() {
+    let t = Instant::now();
+    let zone = |id: u32, x: f32| Zone {
+        id: ZoneId(id),
+        centre: [x, 0.5],
+        radius: ZONE_RADIUS,
+        kind: ZoneKind::Exit,
+        count: 3,
+    };
+    let mut views = BTreeMap::new();
+    let crowded: Vec<Zone> = (0..MAX_ZONES_PER_VIEW as u32 + 4)
+        .map(|i| zone(i, 0.1))
+        .collect();
+    views.insert(view("a", View::Home), crowded);
+    views.insert(
+        view("b", View::Home),
+        vec![zone(5, 0.2), zone(100, f32::NAN), zone(200, 0.4)],
+    );
+    for i in 0..MAX_VIEWS as u32 + 3 {
+        views.insert(
+            view(&format!("v{i:03}"), View::Home),
+            vec![zone(1000 + i, 0.6)],
+        );
+    }
+    let mut l = ZoneLearner::new();
+    l.restore(&views, t);
+    let out = l.export();
+    assert_eq!(out.len(), MAX_VIEWS);
+    assert_eq!(out[&view("a", View::Home)].len(), MAX_ZONES_PER_VIEW);
+    let b: Vec<ZoneId> = out[&view("b", View::Home)].iter().map(|z| z.id).collect();
+    assert_eq!(
+        b,
+        vec![ZoneId(200)],
+        "a duplicate id and a NaN centre are skipped"
+    );
+}
+
+#[test]
+fn forget_camera_drops_every_view_of_it_and_reports_the_ids() {
+    let t = Instant::now();
+    let mut l = ZoneLearner::new();
+    two_cameras(&mut l, t);
+    let gone: Vec<ZoneId> = [View::Home, View::Preset(1)]
+        .iter()
+        .flat_map(|v| l.zones(&view("front", *v)).iter().map(|z| z.id))
+        .collect();
+    assert!(l.forget_camera(&CameraKey("front".to_string())));
+    assert!(l.zones(&view("front", View::Home)).is_empty());
+    assert!(l.zones(&view("front", View::Preset(1))).is_empty());
+    assert_eq!(l.zones(&view("back", View::Home)).len(), 1);
+    let mut got = l.take_forgotten();
+    got.sort();
+    assert_eq!(got, gone);
+    assert!(!l.forget_camera(&CameraKey("front".to_string())));
 }

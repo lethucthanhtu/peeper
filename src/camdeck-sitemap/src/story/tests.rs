@@ -4,14 +4,14 @@ use super::*;
 use crate::key::View;
 use crate::transit::PairState;
 
-fn vk(cam: &str) -> ViewKey {
+pub(super) fn vk(cam: &str) -> ViewKey {
     ViewKey {
         camera: CameraKey(cam.to_string()),
         view: View::Home,
     }
 }
 
-fn cam(c: &str) -> CameraKey {
+pub(super) fn cam(c: &str) -> CameraKey {
     CameraKey(c.to_string())
 }
 
@@ -20,11 +20,12 @@ fn ended(at: [f32; 2], class: Class) -> TrackEvent {
         id: TrackId::fresh(),
         at,
         heading: 0.0,
+        speed: 0.0,
         class,
     }
 }
 
-fn started(at: [f32; 2], class: Class) -> TrackEvent {
+pub(super) fn started(at: [f32; 2], class: Class) -> TrackEvent {
     TrackEvent::Started {
         id: TrackId::fresh(),
         at,
@@ -32,17 +33,17 @@ fn started(at: [f32; 2], class: Class) -> TrackEvent {
     }
 }
 
-fn secs(t: Instant, s: u64) -> Instant {
+pub(super) fn secs(t: Instant, s: u64) -> Instant {
     t + Duration::from_secs(s)
 }
 
 /// An exit and an entry point per camera, far apart so they are different zones.
-const EXIT: [f32; 2] = [0.9, 0.5];
-const ENTRY: [f32; 2] = [0.1, 0.5];
+pub(super) const EXIT: [f32; 2] = [0.9, 0.5];
+pub(super) const ENTRY: [f32; 2] = [0.1, 0.5];
 
 /// Teach the engine that people leaving `front` at EXIT show up at `back` at ENTRY 8..15 s
 /// later. Returns the exit zone, the entry zone and the time after the training.
-fn train(e: &mut StoryEngine, t0: Instant) -> (ZoneId, ZoneId, Instant) {
+pub(super) fn train(e: &mut StoryEngine, t0: Instant) -> (ZoneId, ZoneId, Instant) {
     for i in 0..20u64 {
         let t = secs(t0, i * 60);
         e.on_end(&vk("front"), &ended(EXIT, Class::Person), None, t)
@@ -61,7 +62,7 @@ fn train(e: &mut StoryEngine, t0: Instant) -> (ZoneId, ZoneId, Instant) {
     (a, b, secs(t0, 20 * 60))
 }
 
-fn only(stories: Vec<Story>) -> Story {
+pub(super) fn only(stories: Vec<Story>) -> Story {
     assert_eq!(stories.len(), 1, "{stories:?}");
     stories.into_iter().next().unwrap()
 }

@@ -18,6 +18,8 @@
 mod file;
 mod heading;
 mod learned;
+#[cfg(test)]
+mod learned_tests;
 mod range;
 mod reach;
 #[cfg(test)]
@@ -29,7 +31,7 @@ mod spatial;
 mod tests;
 
 pub use file::{FileError, Opened};
-pub use learned::{HeightAgg, LEARNED_VERSION, LearnedFile};
+pub use learned::{HeightAgg, LEARNED_VERSION, LearnedFile, SinkCounts};
 pub use range::{DEFAULT_DEG_PER_UNIT, MIN_UNITS, PanRange, RangeSource, deg_per_unit};
 pub use reach::PanReach;
 pub use site::{BlindSpotEntry, Origin, OwnerEdit, SITE_VERSION, SiteFile};

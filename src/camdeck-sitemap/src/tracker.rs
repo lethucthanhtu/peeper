@@ -72,6 +72,9 @@ pub enum TrackEvent {
         at: [f32; 2],
         /// Direction of travel in image space, radians, `atan2(dy, dx)`.
         heading: f32,
+        /// Speed of the foot point over the last observations, normalised image units per
+        /// second; 0 when it is not known (fewer than two observations).
+        speed: f32,
         /// Object class.
         class: Class,
     },
@@ -174,6 +177,7 @@ impl Tracker {
                 id: tr.id,
                 at: tr.last_foot(),
                 heading: tr.heading(),
+                speed: tr.speed(),
                 class: tr.class,
             });
             false
