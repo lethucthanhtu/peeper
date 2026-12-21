@@ -147,3 +147,38 @@ words!(
 );
 
 // Lanes B, C and D: append your words below, in your own section.
+
+// Slice S1b: the toolbar action that wipes what the map learned about walking paths.
+
+words!(
+    /// The toolbar button that deletes the learned walking paths.
+    forget,
+    forget_in,
+    "Forget learned paths",
+    "Quên các lối đi đã học"
+);
+
+words!(
+    /// The hover text of the "Forget learned paths" button.
+    forget_tip,
+    forget_tip_in,
+    "Delete what the map learned about how people walk between cameras",
+    "Xóa những gì bản đồ đã học về cách mọi người đi giữa các camera"
+);
+
+words!(
+    /// The question the "Forget learned paths" button asks in place, read out when it opens. It
+    /// stays short: it shares the 44 px header row with the other actions.
+    forget_ask,
+    forget_ask_in,
+    "Delete what the map learned?",
+    "Xóa những gì bản đồ đã học?"
+);
+
+words!(
+    /// The confirm button that answers [`forget_ask`].
+    forget_yes,
+    forget_yes_in,
+    "Forget",
+    "Quên"
+);

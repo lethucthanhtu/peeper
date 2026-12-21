@@ -21,6 +21,7 @@ pub(super) fn needs_preview(msg: &Msg) -> bool {
             | Msg::ToggleMap
             | Msg::Sitemap(
                 SitemapMsg::StartBuild
+                    | SitemapMsg::ForgetLearned
                     | SitemapMsg::SweepThenBuild(_)
                     | SitemapMsg::RetryInDaylight
                     | SitemapMsg::DaylightDue(_)

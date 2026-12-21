@@ -19,6 +19,7 @@ use crate::state::{AppState, Effect, Msg, PtzCmd};
 mod daylight;
 mod distance;
 mod facing;
+mod forget;
 mod measure;
 mod offline;
 mod sweep;

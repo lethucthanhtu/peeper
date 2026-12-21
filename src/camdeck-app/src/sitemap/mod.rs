@@ -71,6 +71,9 @@ pub struct SitemapState {
     pub pans: BTreeMap<CameraKey, camdeck_sitemap::facing::PanTrack>,
     /// The 3D first build started from the Map screen (ADR-0073).
     pub build3d: crate::build3d::Build3d,
+    /// Bumped by "Forget learned paths": the learned-paths saver wipes the file and its RAM
+    /// counts when this changes.
+    pub forget_learned: u64,
 }
 
 /// Input to [`update`].
@@ -87,6 +90,8 @@ pub enum SitemapMsg {
     StartBuild,
     /// The owner pressed Cancel (during a sweep this stops the running scan).
     CancelBuild,
+    /// The owner pressed "Forget learned paths" on the Map toolbar.
+    ForgetLearned,
     /// The owner pressed Build map with "Sweep PTZ cameras first" ticked. Each pair is a PTZ
     /// camera and the scan plan the UI made for it; the session's scan approval must have been
     /// sent first. The cameras are scanned one after another, then the normal build runs.

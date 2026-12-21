@@ -6,6 +6,7 @@
 //! spots are not drawn, so nothing on this screen claims what the app does not know.
 
 pub(crate) mod cards;
+mod forget;
 pub(crate) mod frame;
 mod header;
 pub(crate) mod pill;

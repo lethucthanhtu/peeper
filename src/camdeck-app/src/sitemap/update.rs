@@ -72,6 +72,10 @@ fn step(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
             state.sitemap.read_only = true;
             Vec::new()
         }
+        SitemapMsg::ForgetLearned => {
+            state.sitemap.forget_learned = state.sitemap.forget_learned.wrapping_add(1);
+            Vec::new()
+        }
         SitemapMsg::StartBuild => {
             if state.sitemap.sweep.is_active() {
                 return Vec::new();

@@ -33,6 +33,9 @@ mod map2d_shell;
 /// The side cards of the rebuilt screen (map2d rebuild plan, lane C).
 mod cards;
 
+/// The "Forget learned paths" toolbar action (slice S1b).
+mod forget;
+
 /// No live video in these tests.
 struct NoTiles;
 
