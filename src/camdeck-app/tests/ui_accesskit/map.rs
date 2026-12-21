@@ -19,6 +19,8 @@ use super::{Env, WindowHs, apply_msgs, setup_english_dark, state_for_areas, whol
 
 #[path = "map_kept.rs"]
 mod kept;
+#[path = "map_preview_gate.rs"]
+mod preview_gate;
 #[path = "map_preview_off.rs"]
 mod preview_off;
 

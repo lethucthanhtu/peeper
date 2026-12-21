@@ -38,10 +38,11 @@ fn wrap(effects: impl IntoIterator<Item = SitemapEffect>) -> Vec<Effect> {
 /// camera.
 ///
 /// The first time a map exists, it also asks the 3D gate to look at this PC, so the Map screen can
-/// say at once whether the first 3D build is possible.
+/// say at once whether the first 3D build is possible (developer-preview builds only).
 pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
     let mut effects = step(state, m);
-    if state.sitemap.site.is_some()
+    if state.preview
+        && state.sitemap.site.is_some()
         && matches!(
             state.sitemap.build3d.state,
             crate::build3d::Build3dState::Unchecked

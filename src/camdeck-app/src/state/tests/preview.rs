@@ -1,7 +1,10 @@
 //! Release builds (preview off) keep the 2D map closed and its build pipeline idle.
 
 use super::*;
-use crate::sitemap::SitemapMsg;
+use camdeck_sitemap::model::Opened;
+
+use crate::build3d::{Build3dMsg, Build3dState};
+use crate::sitemap::{SitemapEffect, SitemapMsg};
 
 fn release_state() -> AppState {
     let mut st = plain_state();
@@ -46,4 +49,42 @@ fn with_preview_the_map_opens_and_a_daylight_retry_is_armed() {
     assert!(st.map_open);
     update(&mut st, Msg::Sitemap(SitemapMsg::RetryInDaylight));
     assert!(st.sitemap.retry.waiting);
+}
+
+/// A release build that finds a map file from an earlier developer build.
+fn loaded_map() -> Msg {
+    Msg::Sitemap(SitemapMsg::Loaded(Some(Box::new(Opened {
+        file: crate::build3d::runner::fake::site(1.0),
+        read_only: false,
+    }))))
+}
+
+fn probes_the_pc(fx: &[Effect]) -> bool {
+    fx.iter()
+        .any(|e| matches!(e, Effect::Sitemap(SitemapEffect::Build3d(_))))
+}
+
+#[test]
+fn without_preview_a_saved_map_does_not_start_the_3d_check() {
+    let mut st = release_state();
+    assert!(!probes_the_pc(&update(&mut st, loaded_map())));
+    let pan = SitemapMsg::Panned(camdeck_core::ids::DeviceId::lan("synthetic-1"), 0.5);
+    assert!(!probes_the_pc(&update(&mut st, Msg::Sitemap(pan))));
+    assert_eq!(st.sitemap.build3d.state, Build3dState::Unchecked);
+}
+
+#[test]
+fn without_preview_no_msg_starts_the_3d_build() {
+    let mut st = release_state();
+    for msg in [Build3dMsg::Check, Build3dMsg::Start] {
+        assert!(update(&mut st, Msg::Sitemap(SitemapMsg::Build3d(msg))).is_empty());
+    }
+    assert_eq!(st.sitemap.build3d.state, Build3dState::Unchecked);
+}
+
+#[test]
+fn with_preview_a_saved_map_starts_the_3d_check() {
+    let mut st = plain_state();
+    st.preview = true;
+    assert!(probes_the_pc(&update(&mut st, loaded_map())));
 }

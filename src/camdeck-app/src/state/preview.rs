@@ -6,13 +6,14 @@
 //! [`PREVIEW`]), not `#[cfg]`, so both paths compile in every build and tests can check both.
 
 use super::Msg;
+use crate::build3d::Build3dMsg;
 use crate::sitemap::SitemapMsg;
 
 /// True in builds made with `--features preview` (developer builds).
 pub const PREVIEW: bool = cfg!(feature = "preview");
 
-/// Whether `msg` opens the map screen or starts its scan and build pipeline, so a build without
-/// preview features must drop it.
+/// Whether `msg` opens the map screen or starts its scan and build pipeline (2D or 3D), so a
+/// build without preview features must drop it.
 pub(super) fn needs_preview(msg: &Msg) -> bool {
     matches!(
         msg,
@@ -23,6 +24,7 @@ pub(super) fn needs_preview(msg: &Msg) -> bool {
                     | SitemapMsg::SweepThenBuild(_)
                     | SitemapMsg::RetryInDaylight
                     | SitemapMsg::DaylightDue(_)
+                    | SitemapMsg::Build3d(Build3dMsg::Check | Build3dMsg::Start)
             )
     )
 }
