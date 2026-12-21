@@ -22,4 +22,4 @@ pub mod site;
 pub use tap::Feed;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

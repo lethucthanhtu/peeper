@@ -10,6 +10,7 @@ use camdeck_sitemap::{
 
 use super::hists::TrackHists;
 use super::tap::{self, Feed};
+use crate::learned::Saver;
 use crate::state::AppState;
 
 /// Below this analysis rate a camera's tracks are not trusted (spec section 8.6: 2 fps).
@@ -49,9 +50,12 @@ impl Cam {
     }
 }
 
-/// Per-camera trackers and the story engine. RAM only; nothing in it is logged or saved.
+/// Per-camera trackers and the story engine. Nothing in it is logged; tracks and stories stay
+/// in RAM. Only the learned aggregates are saved, in developer-preview builds (see
+/// [`crate::learned`]).
 pub struct Hub {
     engine: StoryEngine,
+    saver: Saver,
     cams: HashMap<CameraKey, Cam>,
     stories: Vec<Story>,
 }
@@ -62,9 +66,17 @@ impl Default for Hub {
         engine.appearance_mut().enabled = false;
         Hub {
             engine,
+            saver: Saver::default(),
             cams: HashMap::new(),
             stories: Vec::new(),
         }
+    }
+}
+
+/// Writes what was learned since the last save, on exit.
+impl Drop for Hub {
+    fn drop(&mut self) {
+        self.saver.flush(&self.engine);
     }
 }
 
@@ -189,9 +201,12 @@ impl Hub {
         let tracking = state.settings.detection.story_tracking;
         let on = tracking && state.settings.detection.story_appearance;
         tap::set_appearance(on);
+        self.saver.sync(&mut self.engine, state, Instant::now());
         if !tracking {
             if !self.cams.is_empty() || !self.stories.is_empty() {
+                let saver = std::mem::take(&mut self.saver);
                 *self = Hub::default();
+                self.saver = saver;
             }
             return false;
         }

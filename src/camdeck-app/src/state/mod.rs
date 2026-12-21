@@ -248,6 +248,7 @@ impl AppState {
                 snapshots_default: dir.snapshots_default(),
                 recordings_default: dir.recordings_default(),
                 detect_gpu_marker: dir.detect_gpu_marker(),
+                learned_file: dir.root().join("sitemap").join("learned.json"),
             },
             chosen: HashMap::new(),
             presets: HashMap::new(),

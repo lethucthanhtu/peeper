@@ -18,10 +18,12 @@ use crate::state::AppState;
 
 /// The appearance switch is one flag shared with the worker thread, so the tests that set or
 /// read it take turns.
-fn serial() -> MutexGuard<'static, ()> {
+pub(crate) fn serial() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+mod confidence;
 
 const FAST: Duration = Duration::from_millis(250);
 const SLOW: Duration = Duration::from_secs(1);
@@ -46,7 +48,10 @@ fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
     }
     cfg.detection.enabled = true;
     cfg.detection.story_tracking = true;
-    AppState::new(&dir, &cfg, Layout::default())
+    let mut state = AppState::new(&dir, &cfg, Layout::default());
+    // The learned file is never read or written here: `dir` is not a temp dir.
+    state.preview = false;
+    state
 }
 
 /// Objects mode where only vehicles raise alarms.
