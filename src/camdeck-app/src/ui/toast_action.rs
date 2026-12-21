@@ -121,10 +121,7 @@ pub(crate) mod tests {
 
     /// A state with an empty grid; the tiles in `restore` are free.
     pub(crate) fn empty_state() -> AppState {
-        let dir = camdeck_config::paths::DataDir::resolve(
-            Some("E:\\unused".into()),
-            std::path::Path::new("E:\\unused"),
-        );
+        let dir = crate::test_home::data_dir();
         AppState::new(
             &dir,
             &camdeck_config::model::Config::default(),

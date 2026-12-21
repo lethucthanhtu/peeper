@@ -1120,17 +1120,13 @@ mod tests {
     #[test]
     fn paused_tile_update_preserves_recording_indicator_and_stop_button() {
         use camdeck_config::model::{CameraConfig, Config, Layout};
-        use camdeck_config::paths::DataDir;
         use camdeck_core::ids::{PresetKey, ProviderId};
 
         use crate::state::{AppState, Msg, RecordEvent, update};
         use crate::ui::record::{RecordButton, record_button};
 
         let id = DeviceId::lan("rec-cam");
-        let dir = DataDir::resolve(
-            Some(r"E:\unused".into()),
-            std::path::Path::new(r"E:\unused"),
-        );
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),

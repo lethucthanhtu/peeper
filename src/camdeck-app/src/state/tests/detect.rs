@@ -17,7 +17,7 @@ fn a_preset_area_is_saved_and_survives_a_config_round_trip() {
     );
     assert_eq!(st.preset_area(&id, &p1), Some(left_half()));
     let cfg = st.to_config();
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let reloaded = AppState::new(&dir, &cfg, Layout::default());
     assert_eq!(reloaded.preset_area(&id, &p1), Some(left_half()));
     let fx = update(

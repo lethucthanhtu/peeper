@@ -986,10 +986,8 @@ fn update_info(status: &UpdateStatus) -> UpdateInfo {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use camdeck_config::model::Config;
-    use camdeck_config::paths::DataDir;
     use camdeck_core::caps::{Capabilities, PtzCaps};
     use camdeck_core::frame::{DecodedFrame, TileSize};
     use camdeck_core::ids::{PresetId, PresetKey, ProviderId};
@@ -1037,7 +1035,7 @@ mod tests {
     }
 
     fn state() -> AppState {
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(camdeck_config::model::CameraConfig::new(
             dev(),
@@ -1704,7 +1702,7 @@ mod tests {
     /// serial and model.
     fn unnamed(st: &mut AppState, serial: &str) -> DeviceId {
         let id = DeviceId::lan(serial);
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(camdeck_config::model::CameraConfig::new(
             dev(),

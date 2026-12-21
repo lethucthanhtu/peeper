@@ -1,9 +1,6 @@
 //! AccessKit tests of the EZVIZ sign-in notice, driven by `egui_kittest`. Every value is fake.
 
-use std::path::Path;
-
 use camdeck_config::model::{Config, Layout};
-use camdeck_config::paths::DataDir;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -30,10 +27,7 @@ fn notice(bridge: &str, id: &str) -> UnsyncedSignIn {
 
 fn harness(list: Vec<UnsyncedSignIn>) -> Harness<'static, Hs> {
     i18n::set_lang(i18n::Lang::En);
-    let dir = DataDir::resolve(
-        Some("E:\\test-camdeck".into()),
-        Path::new("E:\\test-camdeck"),
-    );
+    let dir = crate::test_home::data_dir();
     let mut state = AppState::new(&dir, &Config::default(), Layout::default());
     state.settings.sync_passwords = true;
     state.sync.account = Some(Account {

@@ -67,6 +67,8 @@ pub mod sync_flow;
 pub mod sync_keys;
 pub mod sync_mode;
 pub mod talk;
+#[cfg(test)]
+mod test_home;
 pub mod tray;
 pub mod ui;
 pub mod update;

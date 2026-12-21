@@ -287,10 +287,8 @@ fn toggle_chip(ui: &mut egui::Ui, label: &str, active: bool, enabled: bool) -> e
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use camdeck_config::model::{CameraConfig, Config, Layout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::caps::NightVisionMode;
     use camdeck_core::ids::{PresetKey, ProviderId};
 
@@ -301,7 +299,7 @@ mod tests {
     #[test]
     fn quick_control_icons_in_a_row_share_one_top_edge() {
         let id = DeviceId::lan("cam-1");
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),
@@ -354,7 +352,7 @@ mod tests {
     #[test]
     fn detection_and_night_vision_render_in_both_themes_and_languages() {
         let id = DeviceId::lan("cam-1");
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),
@@ -415,7 +413,7 @@ mod tests {
 
     fn state_with_settings(sensitivity: u8, human: bool) -> AppState {
         let id = DeviceId::lan(CAM);
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),
@@ -560,7 +558,7 @@ mod tests {
     #[test]
     fn defence_mode_renders_when_offered() {
         let id = DeviceId::lan("cam-1");
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),

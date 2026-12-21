@@ -533,7 +533,7 @@ fn the_sign_in_choice_is_recorded_once_with_its_time_and_saved() {
     // It reaches config.toml and comes back unchanged on the next start.
     let config = st.to_config();
     assert_eq!(config.sync.first_mode, Some(choice.clone()));
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let again = AppState::new(&dir, &config, Layout::default());
     assert_eq!(again.settings.sync_choice, Some(choice.clone()));
     // A start-up restore does not stamp it again.

@@ -15,10 +15,7 @@ fn areas_crud_assignment_reordering_and_config_roundtrip() {
         ],
         ..Config::default()
     };
-    let dir = DataDir::resolve(
-        Some("E:\\test-camdeck".into()),
-        Path::new("E:\\test-camdeck"),
-    );
+    let dir = crate::test_home::data_dir();
     let mut st = AppState::new(&dir, &cfg, Layout::default());
 
     assert!(st.areas().is_empty());
@@ -149,10 +146,7 @@ fn areas_treat_linked_twin_cameras_as_one_canonical_camera() {
         }],
         ..Config::default()
     };
-    let dir = DataDir::resolve(
-        Some("E:\\test-camdeck".into()),
-        Path::new("E:\\test-camdeck"),
-    );
+    let dir = crate::test_home::data_dir();
     let mut st = AppState::new(&dir, &cfg, Layout::default());
 
     // Link LAN and cloud twins via unambiguous hardware serial.
@@ -221,10 +215,7 @@ fn multi_signal_area_suggestions_use_local_network_and_shared_account() {
     use camdeck_config::areas::SuggestionReason;
     use camdeck_config::model::AccountMeta;
 
-    let dir = DataDir::resolve(
-        Some("E:\\test-camdeck".into()),
-        Path::new("E:\\test-camdeck"),
-    );
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     // Two LAN cameras on the same private /24 subnet with unrelated names.
     cfg.camera.push(CameraConfig::new(
@@ -297,10 +288,7 @@ fn multi_account_bridges_suggest_separate_neutral_account_groups() {
     use camdeck_config::areas::SuggestionReason;
     use camdeck_config::model::AccountMeta;
 
-    let dir = DataDir::resolve(
-        Some("E:\\test-camdeck".into()),
-        Path::new("E:\\test-camdeck"),
-    );
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for (ser, name) in [
         ("SERA1", "Balcony"),

@@ -12,7 +12,7 @@ fn gamepad_settings_save_and_survive_a_reload() {
     let fx = update(&mut st, Msg::SetGamepadConfig(cfg.clone()));
     assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
     assert!(update(&mut st, Msg::SetGamepadConfig(cfg.clone())).is_empty());
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
     assert_eq!(reloaded.settings.gamepad, cfg);
 }
@@ -27,7 +27,7 @@ fn shortcut_overrides_save_and_survive_a_reload() {
     let fx = update(&mut st, Msg::SetShortcuts(cfg.clone()));
     assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
     assert!(update(&mut st, Msg::SetShortcuts(cfg.clone())).is_empty());
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
     assert_eq!(reloaded.settings.shortcuts, cfg);
 }
@@ -68,7 +68,7 @@ fn detection_settings_save_and_survive_a_reload() {
     assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
     assert!(update(&mut st, Msg::SetDetectionConfig(global)).is_empty());
     assert_eq!(st.settings.detection.camera(&id), cam);
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
     assert_eq!(reloaded.settings.detection, st.settings.detection);
     assert!(reloaded.settings.detection.enabled);
@@ -110,7 +110,7 @@ fn mute_live_while_talking_defaults_off_and_roundtrips() {
 
     let cfg = st.to_config();
     assert!(cfg.media.mute_live_while_talking);
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     assert!(
         AppState::new(&dir, &cfg, Layout::default())
             .settings
@@ -128,7 +128,7 @@ fn sharper_zoom_defaults_to_auto_and_is_saved() {
 
     let cfg = st.to_config();
     assert_eq!(cfg.media.sharper_zoom, SharperZoom::Off);
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     assert_eq!(
         AppState::new(&dir, &cfg, Layout::default())
             .settings
@@ -156,7 +156,7 @@ fn tray_settings_default_to_off_roundtrip_and_sync_autostart() {
     let cfg = st.to_config();
     assert!(cfg.ui.close_to_tray);
     assert!(cfg.ui.start_minimized);
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let again = AppState::new(&dir, &cfg, Layout::default());
     assert!(again.settings.close_to_tray);
     assert!(again.settings.start_minimized);
@@ -222,7 +222,7 @@ fn popups_on_top_defaults_to_off_saves_and_roundtrips() {
     assert!(st.settings.popups_on_top);
     assert!(st.to_config().ui.popups_on_top);
     // The saved config loads back with the setting on.
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let again = AppState::new(&dir, &st.to_config(), Layout::default());
     assert!(again.settings.popups_on_top);
 }
@@ -239,7 +239,7 @@ fn eco_defaults_to_off_saves_and_roundtrips() {
     // Setting the same value again saves nothing.
     assert!(update(&mut st, Msg::SetEco(true)).is_empty());
     // The saved config loads back with eco on.
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let again = AppState::new(&dir, &st.to_config(), Layout::default());
     assert!(again.settings.eco);
     let fx = update(&mut st, Msg::SetEco(false));
@@ -260,7 +260,7 @@ fn mcp_switches_default_to_off_save_and_roundtrip() {
     assert!(update(&mut st, Msg::SetMcpControl(true)).is_empty());
     let cfg = st.to_config();
     assert!(cfg.mcp.allow && cfg.mcp.control);
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let again = AppState::new(&dir, &cfg, Layout::default());
     assert!(again.settings.mcp_allow && again.settings.mcp_control);
 }
@@ -294,7 +294,7 @@ fn allowing_agents_chooses_a_port_once_and_keeps_it() {
 
     let cfg = st.to_config();
     assert!(cfg.mcp.allow && cfg.mcp.http && cfg.mcp.http_port == port);
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let again = AppState::new(&dir, &cfg, Layout::default());
     assert!(again.settings.mcp_allow && again.settings.mcp_http_port == port);
     assert!(!again.mcp_migrated_off);
@@ -302,7 +302,7 @@ fn allowing_agents_chooses_a_port_once_and_keeps_it() {
 
 #[test]
 fn an_old_config_that_allowed_agents_without_http_starts_with_access_off_once() {
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut old = Config::default();
     old.mcp.allow = true;
     old.mcp.control = true;
@@ -327,7 +327,7 @@ fn an_old_config_that_allowed_agents_without_http_starts_with_access_off_once() 
 
 #[test]
 fn a_config_that_allows_agents_without_a_port_counts_as_off() {
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut odd = Config::default();
     odd.mcp.allow = true;
     odd.mcp.control = true;
@@ -395,7 +395,7 @@ fn list_mode_defaults_to_list_saves_once_and_roundtrips() {
     assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
     assert_eq!(st.settings.list_mode, ListMode::Cards);
     assert_eq!(st.to_config().ui.list_mode, ListMode::Cards);
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let back = AppState::new(&dir, &st.to_config(), Layout::default());
     assert_eq!(back.settings.list_mode, ListMode::Cards);
 }
@@ -411,7 +411,7 @@ fn preset_view_mode_defaults_to_cards_saves_once_and_roundtrips() {
         assert!(matches!(fx.as_slice(), [Effect::SaveConfig]));
         assert_eq!(st.settings.preset_view_mode, mode);
         assert_eq!(st.to_config().ui.preset_view_mode, mode);
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let dir = crate::test_home::data_dir();
         let back = AppState::new(&dir, &st.to_config(), Layout::default());
         assert_eq!(back.settings.preset_view_mode, mode);
     }
@@ -497,7 +497,7 @@ fn found_gpus_land_in_the_state_and_the_saved_choice_loads() {
     let mut cfg = Config::default();
     cfg.media.decode = DecodeMode::Gpu;
     cfg.media.decode_adapter = Some("8086-9a49-00000000-01".into());
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let st = AppState::new(&dir, &cfg, Layout::default());
     assert_eq!(st.settings.decode, DecodeMode::Gpu);
     assert_eq!(

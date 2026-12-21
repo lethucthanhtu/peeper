@@ -3,7 +3,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -12,7 +11,6 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
 use camdeck_config::model::{CameraConfig, Config, Layout};
-use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::BlindSpot;
 use camdeck_geo::{Method, Source};
@@ -55,7 +53,7 @@ fn key(n: usize) -> CameraKey {
 
 fn state_with(n: usize) -> AppState {
     i18n::set_lang(i18n::Lang::En);
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for (i, name) in NAMES.iter().enumerate().take(n) {
         cfg.camera.push(CameraConfig::new(

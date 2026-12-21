@@ -1,11 +1,9 @@
 //! Settings that must survive a save and reload through `Config`.
 
-use std::path::Path;
-
 use super::*;
 
 fn reload(cfg: &Config) -> AppState {
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     AppState::new(&dir, cfg, Layout::default())
 }
 

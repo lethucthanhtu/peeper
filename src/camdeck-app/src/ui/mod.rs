@@ -2371,7 +2371,7 @@ mod tests {
             }
         }
 
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let st = AppState::new(
             &dir,
             &camdeck_config::model::Config::default(),

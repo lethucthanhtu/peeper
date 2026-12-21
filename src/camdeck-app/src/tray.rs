@@ -786,10 +786,8 @@ mod win {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use camdeck_config::model::{Config, Layout};
-    use camdeck_config::paths::DataDir;
 
     use camdeck_core::caps::StreamId;
     use camdeck_media::path::TileView;
@@ -823,7 +821,7 @@ mod tests {
     }
 
     fn test_state(alerts_enabled: bool) -> AppState {
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.notifications.enabled = alerts_enabled;
         AppState::new(&dir, &cfg, Layout::default())

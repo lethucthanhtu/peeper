@@ -413,14 +413,12 @@ pub fn sync_ptz_observers(state: &AppState, rt: &mut Runtime) {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::path::Path;
     use std::sync::atomic::AtomicUsize;
 
     use camdeck_config::model::{
         CameraConfig, CameraPresetSchedule, Config, Layout, PresetArea, PresetScheduleEntry,
         ScheduleTime, Weekday,
     };
-    use camdeck_config::paths::DataDir;
     use camdeck_core::caps::StreamId;
     use camdeck_core::ids::{PresetKey, ProviderId};
     use camdeck_media::path::TileView;
@@ -569,7 +567,7 @@ mod tests {
     const MS: Duration = Duration::from_millis(100);
 
     fn state_with(id: &DeviceId) -> AppState {
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),

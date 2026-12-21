@@ -1610,10 +1610,8 @@ pub fn show_footer(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use camdeck_config::model::{CameraConfig, Config, Layout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::ids::{PresetId, PresetKey, ProviderId};
 
     use super::*;
@@ -1623,7 +1621,7 @@ mod tests {
     const WIDE: (f32, f32) = (820.0, 520.0);
 
     fn two_cameras() -> (AppState, DeviceId, DeviceId) {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let (a, b) = (DeviceId::lan("cam1"), DeviceId::lan("cam2"));
         let mut cfg = Config::default();
         for (id, name) in [(&a, "Front gate"), (&b, "Garden")] {
@@ -1640,7 +1638,7 @@ mod tests {
 
     #[test]
     fn two_cameras_with_one_name_get_different_labels_in_the_column() {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let (a, b) = (
             DeviceId::lan("cam1"),
             DeviceId::bridge("ezviz", "FAKE123456789"),
@@ -2164,7 +2162,7 @@ mod tests {
     fn canonical_device_maps_linked_twin_to_preset_provider() {
         use crate::names::VendorInfo;
 
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let lan = DeviceId::lan("cam1");
         let cloud = DeviceId::bridge("ezviz", "EEEE5555");
         let mut cfg = Config::default();
@@ -2360,7 +2358,7 @@ mod tests {
     fn linked_cameras_dedupe_five_entries_to_three_physical_cameras() {
         use crate::names::VendorInfo;
 
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let lan_a = DeviceId::lan("cam1");
         let lan_b = DeviceId::lan("cam2");
         let cloud_a = DeviceId::bridge("ezviz", "AAAA1111");
@@ -2439,7 +2437,7 @@ mod tests {
     fn linked_pair_keeps_the_provider_that_has_presets() {
         use crate::names::VendorInfo;
 
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let lan = DeviceId::lan("cam1");
         let cloud = DeviceId::bridge("imou", "DDDD4444");
         let mut cfg = Config::default();
@@ -2480,7 +2478,7 @@ mod tests {
         use crate::names::VendorInfo;
         use camdeck_config::model::{CameraPresetSchedule, PresetScheduleEntry, ScheduleTime};
 
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let lan = DeviceId::lan("cam1");
         let cloud = DeviceId::bridge("ezviz", "FFFF6666");
         let mut cfg = Config::default();
@@ -2552,7 +2550,7 @@ mod tests {
         use camdeck_config::model::{CameraPresetSchedule, PresetScheduleEntry, ScheduleTime};
         use time::macros::datetime;
 
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let lan = DeviceId::lan("cam1");
         let cloud = DeviceId::bridge("ezviz", "ABCD1234");
         let mut cfg = Config::default();
@@ -2678,7 +2676,7 @@ mod tests {
 
     #[test]
     fn group_presets_reads_from_preset_owner_when_capability_and_presets_differ() {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let lan = DeviceId::lan("cam1");
         let cloud = DeviceId::bridge("ezviz", "AAAA9999");
         let mut cfg = Config::default();

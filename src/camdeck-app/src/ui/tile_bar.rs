@@ -381,10 +381,8 @@ fn overflow_menu(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use camdeck_config::model::{CameraConfig, Config, Layout as GridLayout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::ids::{PresetKey, ProviderId};
     use eframe::egui::accesskit::Role;
 
@@ -396,7 +394,7 @@ mod tests {
     }
 
     fn state() -> AppState {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             cam(),

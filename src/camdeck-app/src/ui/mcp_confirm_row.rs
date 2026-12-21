@@ -42,10 +42,8 @@ pub fn show(ui: &mut egui::Ui, mode: McpConfirmation) -> Option<Msg> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use camdeck_config::model::{Config, Layout};
-    use camdeck_config::paths::DataDir;
 
     use super::*;
     use crate::state::{AppState, Effect, update};
@@ -83,7 +81,7 @@ mod tests {
 
     #[test]
     fn the_mode_saves_and_survives_a_reload() {
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let dir = crate::test_home::data_dir();
         let mut st = AppState::new(&dir, &Config::default(), Layout::default());
         assert_eq!(st.settings.mcp_confirmation, McpConfirmation::Control);
         assert!(matches!(

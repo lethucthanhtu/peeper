@@ -73,14 +73,13 @@ impl SavedPaths {
 #[cfg(test)]
 mod tests {
     use camdeck_config::model::{Config, Layout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::ids::DeviceId;
 
     use super::*;
     use crate::state::{AppState, RecordEvent, update};
 
     fn state() -> AppState {
-        let dir = DataDir::resolve(Some(r"E:\data".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         AppState::new(&dir, &Config::default(), Layout::default())
     }
 
@@ -192,7 +191,7 @@ mod tests {
     #[test]
     fn recordings_have_their_own_default_folder() {
         let st = state();
-        assert_eq!(st.record_dir(), Path::new(r"E:\data\recordings"));
+        assert_eq!(st.record_dir(), crate::test_home::root().join("recordings"));
         assert_ne!(st.record_dir(), st.snapshot_dir());
     }
 }

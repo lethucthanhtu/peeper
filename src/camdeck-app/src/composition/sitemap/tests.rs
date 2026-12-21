@@ -344,8 +344,7 @@ async fn drive(state: &mut crate::state::AppState, r: &Runner, first: SitemapMsg
 fn app_state(n: u8) -> crate::state::AppState {
     use camdeck_config::model::{CameraConfig, Config, Layout};
     use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
-    let dir =
-        camdeck_config::paths::DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for i in 0..n {
         cfg.camera.push(CameraConfig::new(

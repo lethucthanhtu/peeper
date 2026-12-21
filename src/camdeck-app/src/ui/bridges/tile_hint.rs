@@ -32,10 +32,8 @@ pub fn sign_in(state: &AppState, id: &DeviceId, view: Option<&TileView>) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use camdeck_config::model::{AccountMeta, BridgeConfig, CameraConfig, Config, Layout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::caps::StreamId;
     use camdeck_core::ids::{PresetKey, ProviderId};
     use camdeck_media::session::{Hint, StateKind};
@@ -71,10 +69,7 @@ mod tests {
             camera: vec![cam],
             ..Config::default()
         };
-        let dir = DataDir::resolve(
-            Some("E:\\test-camdeck".into()),
-            Path::new("E:\\test-camdeck"),
-        );
+        let dir = crate::test_home::data_dir();
         let mut st = AppState::new(&dir, &cfg, Layout::default());
         let refs = if signed_in {
             vec!["ref".to_owned()]

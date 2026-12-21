@@ -33,7 +33,7 @@ fn preset_area_sync_is_off_unless_turned_on_and_survives_a_round_trip() {
         [Effect::SaveConfig, Effect::AreaSyncAfter(d, 1, _)] if d == &id
     ));
     assert!(update(&mut st, Msg::SetPresetAreaSync(id.clone(), true)).is_empty());
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let reloaded = AppState::new(&dir, &st.to_config(), Layout::default());
     assert!(reloaded.settings.preset_area_sync.contains(id.as_str()));
 

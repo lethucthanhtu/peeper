@@ -10,7 +10,6 @@ use camdeck_config::model::{
     AccentPref, BridgeConfig, CameraConfig, CameraDetection, CameraPresetSchedule, Config,
     DetectionConfig, Layout, ListMode, PopupRect, PresetViewMode, SharperZoom,
 };
-use camdeck_config::paths::DataDir;
 use camdeck_core::area::DetectionArea;
 use camdeck_core::caps::{DecodeMode, EventKind, LiveQuality, QuickControl, StreamId};
 use camdeck_core::ids::{AlarmId, DeviceId, PresetId, PresetKey, ProviderId};
@@ -53,7 +52,7 @@ mod sync_mode;
 mod wake;
 
 pub(super) fn state_with(id: &DeviceId) -> AppState {
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     cfg.camera.push(CameraConfig::new(
         id.clone(),
@@ -66,7 +65,7 @@ pub(super) fn state_with(id: &DeviceId) -> AppState {
 }
 
 pub(super) fn plain_state() -> AppState {
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     AppState::new(&dir, &Config::default(), Layout::default())
 }
 

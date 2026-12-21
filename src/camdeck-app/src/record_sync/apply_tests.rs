@@ -1,9 +1,6 @@
 //! Pulled changes reach the app through its own messages.
 
-use std::path::Path;
-
 use camdeck_config::model::{AccountMeta, BridgeConfig, LanguagePref, Layout, ThemePref};
-use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 
 use super::*;
@@ -23,7 +20,7 @@ fn cam(id: &str, name: &str) -> CameraConfig {
 
 /// Signed in with ready keys, a round running, holding `cfg`.
 fn syncing(cfg: &Config) -> AppState {
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut st = AppState::new(&dir, cfg, Layout::default());
     update(
         &mut st,

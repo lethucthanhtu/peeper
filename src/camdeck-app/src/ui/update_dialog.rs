@@ -352,12 +352,9 @@ mod tests {
     }
 
     fn app_state(status: UpdateStatus, dev_build: bool) -> AppState {
-        use std::path::Path;
-
         use camdeck_config::model::{Config, Layout};
-        use camdeck_config::paths::DataDir;
 
-        let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+        let dir = crate::test_home::data_dir();
         let mut state = AppState::new(&dir, &Config::default(), Layout::default());
         state.update = status;
         state.dev_build = dev_build;

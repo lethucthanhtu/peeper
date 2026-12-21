@@ -1,9 +1,6 @@
 //! A round on a second PC driven through the app's own messages, the way the UI runs it.
 
-use std::path::Path;
-
 use camdeck_config::model::Layout;
-use camdeck_config::paths::DataDir;
 
 use super::*;
 use crate::record_sync::apply::Pulled;
@@ -42,7 +39,7 @@ fn the_password_notice_counts_the_cameras_a_round_pulled() {
     let mut own = cam("lan:zz");
     own.host = "192.0.2.20".into();
     local.camera.push(own);
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut st = AppState::new(&dir, &local, Layout::default());
     update(
         &mut st,

@@ -165,10 +165,7 @@ fn an_ezviz_account_leaves_the_notice_once_its_sign_in_is_kept() {
 
 #[test]
 fn the_state_drops_an_account_whose_sign_in_settled() {
-    let dir = DataDir::resolve(
-        Some("E:\\test-camdeck".into()),
-        Path::new("E:\\test-camdeck"),
-    );
+    let dir = crate::test_home::data_dir();
     let mut state = AppState::new(&dir, &Config::default(), Layout::default());
     update(&mut state, Msg::BridgeSignInsUnsynced(vec![ezviz_notice()]));
     assert_eq!(state.unsynced_sign_ins, [ezviz_notice()]);

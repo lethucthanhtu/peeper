@@ -43,7 +43,7 @@ fn set_camera_group_saves_survives_edit_and_is_dropped_with_the_camera() {
     // Saved with the camera, and read back.
     let cfg = st.to_config();
     assert_eq!(cfg.camera[0].group, "Ngoài trời");
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let back = AppState::new(&dir, &cfg, Layout::default());
     assert_eq!(back.group(&id), Some("Ngoài trời"));
 
@@ -85,7 +85,7 @@ fn group_names_lists_each_group_once_in_order() {
 
 #[test]
 fn groups_differing_only_in_case_join_on_load_spelt_as_first_seen() {
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for (i, group) in ["Trong nh\u{e0}", "trong NH\u{c0}", "Garden", "garden"]
         .into_iter()

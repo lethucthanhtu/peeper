@@ -251,10 +251,8 @@ pub fn show_sized(
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::path::Path;
 
     use camdeck_config::model::{CameraConfig, Config, Layout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::caps::Capabilities;
     use camdeck_core::frame::{DecodedFrame, TileSize};
     use camdeck_core::ids::{PresetKey, ProviderId};
@@ -265,7 +263,7 @@ mod tests {
     use crate::ui::theme;
 
     fn state(ids: &[&DeviceId]) -> AppState {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         for id in ids {
             cfg.camera.push(CameraConfig::new(

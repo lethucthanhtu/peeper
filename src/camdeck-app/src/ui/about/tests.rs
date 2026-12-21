@@ -51,12 +51,9 @@ fn version_info_contains_version_os_build_and_no_personal_data() {
 }
 
 fn render(status: UpdateStatus) -> Vec<Msg> {
-    use std::path::Path;
-
     use camdeck_config::model::{Config, Layout};
-    use camdeck_config::paths::DataDir;
 
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut state = AppState::new(&dir, &Config::default(), Layout::default());
     state.update = status;
     let ctx = egui::Context::default();
@@ -89,12 +86,9 @@ fn the_about_body_renders_in_every_update_state_without_messages() {
 
 #[test]
 fn about_renders_hearth_chips_licence_and_up_to_date_badge_without_email() {
-    use std::path::Path;
-
     use camdeck_config::model::{Config, Layout};
-    use camdeck_config::paths::DataDir;
 
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut state = AppState::new(&dir, &Config::default(), Layout::default());
     state.update = UpdateStatus::UpToDate;
     let ctx = egui::Context::default();
@@ -155,12 +149,9 @@ fn release() -> crate::update::Release {
 }
 
 fn state_with(status: UpdateStatus) -> AppState {
-    use std::path::Path;
-
     use camdeck_config::model::{Config, Layout};
-    use camdeck_config::paths::DataDir;
 
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut state = AppState::new(&dir, &Config::default(), Layout::default());
     state.update = status;
     state

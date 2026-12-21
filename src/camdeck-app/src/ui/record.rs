@@ -74,11 +74,9 @@ fn show_inner(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::time::Instant;
 
     use camdeck_config::model::{CameraConfig, Config, Layout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::caps::StreamId;
     use camdeck_core::ids::{PresetKey, ProviderId};
     use camdeck_media::path::TileView;
@@ -87,7 +85,7 @@ mod tests {
     use super::*;
 
     fn state(id: &DeviceId) -> AppState {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),

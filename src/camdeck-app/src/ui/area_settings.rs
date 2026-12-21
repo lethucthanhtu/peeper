@@ -1052,12 +1052,10 @@ fn unassigned_card(
 mod tests {
     use super::*;
     use camdeck_config::model::{Config, Layout};
-    use camdeck_config::paths::DataDir;
-    use std::path::Path;
 
     #[test]
     fn unconsumed_focus_target_is_cleared_after_one_frame() {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let state = AppState::new(&dir, &Config::default(), Layout::default());
         let mut panel = AreaPanel {
             next_focus: Some(FocusTarget::AreaByNameAssign("Ghost".into())),

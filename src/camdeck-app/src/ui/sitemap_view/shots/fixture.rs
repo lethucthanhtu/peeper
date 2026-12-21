@@ -3,10 +3,7 @@
 //! goes through the app's own messages, as in the view tests; only the solved poses and the
 //! build's inside-or-outside guesses are set by hand.
 
-use std::path::Path;
-
 use camdeck_config::model::{CameraConfig, Config, Layout};
-use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::{BlindSpot, CELL_M};
 use camdeck_geo::{Estimate, Method, Source};
@@ -93,7 +90,7 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
 
 /// A state with the demo cameras and no map.
 fn cameras(lang: Lang) -> AppState {
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for (n, cam) in CAMS.iter().enumerate() {
         cfg.camera.push(CameraConfig::new(

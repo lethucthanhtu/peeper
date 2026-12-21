@@ -27,10 +27,8 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, id: &DeviceId) -> Vec<Msg> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use camdeck_config::model::{CameraConfig, Config, Layout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::ids::{PresetKey, ProviderId};
 
     use super::*;
@@ -40,7 +38,7 @@ mod tests {
     #[test]
     fn the_row_renders_in_both_themes_without_messages() {
         let id = DeviceId::lan("cam-1");
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),

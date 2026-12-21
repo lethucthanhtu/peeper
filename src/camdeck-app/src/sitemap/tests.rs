@@ -1,11 +1,9 @@
 //! Tests of the site map sub-reducer: build flow, PTZ forwarding, edits and the guarantee that no
 //! effect can move a camera.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use camdeck_config::model::{CameraConfig, Config, Layout, ScheduleTime};
-use camdeck_config::paths::DataDir;
 use camdeck_core::ids::{DeviceId, PresetId, PresetKey, ProviderId};
 use camdeck_core::traits::PtzVelocity;
 use camdeck_sitemap::build::{BuildState, Frames};
@@ -30,7 +28,7 @@ fn dev(n: u8) -> DeviceId {
 }
 
 fn state_with(n: u8) -> AppState {
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for i in 0..n {
         cfg.camera.push(CameraConfig::new(

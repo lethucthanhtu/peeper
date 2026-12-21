@@ -220,7 +220,7 @@ fn linked_twins_state(lan_serial: &str, cloud_serial: &str) -> (AppState, Device
     use crate::names::VendorInfo;
     let lan = DeviceId::lan("gate");
     let cloud = DeviceId::bridge("ezviz", "CLOUD1");
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for (id, provider) in [
         (&lan, ProviderId::lan()),

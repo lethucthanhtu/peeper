@@ -1204,11 +1204,9 @@ fn switch_segment(ui: &mut egui::Ui, cells: u8, on: bool) -> egui::Response {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::RefCell;
-    use std::path::Path;
     use std::time::Duration;
 
     use camdeck_config::model::{CameraConfig, Config, Grid, Layout as GridLayout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::caps::Capabilities;
     use camdeck_core::caps::StreamId;
     use camdeck_core::frame::{DecodedFrame, TileSize};
@@ -1246,7 +1244,7 @@ pub(crate) mod tests {
     /// An app state with the given LAN cameras. With `paged` every camera sits on a page of its
     /// own, otherwise they all share page 0.
     pub(crate) fn state_with(cams: &[(&DeviceId, &str)], paged: bool) -> AppState {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         let mut pages: Vec<Vec<Option<DeviceId>>> = vec![Vec::new()];
         for (i, (id, name)) in cams.iter().enumerate() {

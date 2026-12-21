@@ -2466,10 +2466,7 @@ mod tests {
         use camdeck_config::model::{CameraConfig, Config, Layout as GridLayout};
         use camdeck_core::ids::{PresetKey, ProviderId};
         let id = DeviceId::new("lan:0f8e2c4a");
-        let dir = camdeck_config::paths::DataDir::resolve(
-            Some("E:\\unused".into()),
-            std::path::Path::new("E:\\unused"),
-        );
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),

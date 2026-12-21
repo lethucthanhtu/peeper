@@ -317,7 +317,7 @@ fn preset_names_rename_save_delete_and_roundtrip_config() {
         Some("Cổng chính")
     );
     let cfg = st.to_config();
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let reloaded = AppState::new(&dir, &cfg, Layout::default());
     assert_eq!(
         reloaded

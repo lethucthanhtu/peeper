@@ -10,7 +10,7 @@ fn sketch_state() -> (AppState, [DeviceId; 3]) {
         DeviceId::lan("cam-b"),
         DeviceId::lan("cam-c"),
     ];
-    let dir = DataDir::resolve(Some("E:\\unused".into()), Path::new("E:\\unused"));
+    let dir = crate::test_home::data_dir();
     let cfg = Config {
         camera: vec![
             area_cam(&ids[0], "Garden 1"),

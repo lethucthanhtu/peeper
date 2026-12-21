@@ -109,10 +109,8 @@ pub fn hold_msg(state: &AppState, held: Option<DeviceId>) -> Option<Msg> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use camdeck_config::model::{Config, Layout};
-    use camdeck_config::paths::DataDir;
     use camdeck_core::caps::AudioCaps;
 
     use super::*;
@@ -144,7 +142,7 @@ mod tests {
 
     #[test]
     fn only_changes_are_reported() {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut state = AppState::new(&dir, &Config::default(), Layout::default());
         let a = DeviceId::lan("a");
         assert!(hold_msg(&state, None).is_none());
@@ -232,7 +230,7 @@ mod tests {
     }
 
     fn rig() -> Harness<'static, Rig> {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let state = AppState::new(&dir, &Config::default(), Layout::default());
         let mut h = Harness::builder()
             .with_size(egui::vec2(120.0, 80.0))
