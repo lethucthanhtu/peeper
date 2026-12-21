@@ -1,6 +1,6 @@
 # ADR-0078: 2D map: automatic calibration and the target 2D view
 
-- Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A); amended 2026-12-14 (the 2D map rebuild, see the amendment at the end)
+- Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A); amended 2026-12-14 (the 2D map rebuild, see the amendment at the end); S1b (section 6a) implemented 2026-12-21 for the developer preview (the config-reset wipe path does not apply: the app has no config reset)
 - Date: 2026-12-13
 - Supersedes: ADR-0070 decision 2 (area sketch before a build) and ADR-0075 (sketch walls) for the Map screen; ADR-0068 decision 4 (asking the heading); ADR-0069's "row of unlinked cameras" drawing
 - Amends: ADR-0064 (phase order, decision 10 PTZ wording, decision 11 percent rule, story default), ADR-0060 (areas become labels), ADR-0056 and ADR-0046 picture-source rules (owner decision 2 is yes)

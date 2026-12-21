@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sync: EZVIZ and Imou cloud sign-ins now sync too. A new device signs in to them once by itself; when the vendor asks for a code, the Bridges dialog opens.
 - Sync: Imou accounts signed in before this release now sync their sign-in by themselves; for an older EZVIZ account the app asks you to sign in once so your other devices can open its cameras.
 - Sync: the verification code you typed for an encrypted EZVIZ camera now syncs with camera passwords, so your other devices open it without asking again. Vendor tokens and one-time codes never leave the device.
+- Map (developer preview): learned paths now survive a restart, saved as counts only in `sitemap/learned.json` while story tracking is on, and **Forget learned paths** on the Map toolbar deletes them.
 
 ### Changed
 - The 2D map is a developer preview for now: release builds hide the Map entry and **Open map**, and never run the map scan. Developer builds turn it on with the `preview` build feature. Audio features will use the same flag once they land.

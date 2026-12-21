@@ -34,6 +34,7 @@ the `CAMDECK_HOME` environment variable if you set it. With the installer, `peep
 | Recordings and clips | The snapshot folder, or a folder you choose | Video you record or export. |
 | Alarm pictures | `toast-cache\` | Small copies of alarm pictures for notifications. Old ones are deleted when Peeper starts. |
 | Update files | `updates\` | Downloaded installers and the install log. |
+| Learned paths | `sitemap\learned.json` | Developer-preview builds only, and only while story tracking is on. Counts that the 2D map learns about how people walk between your cameras. See "Learned paths" below. |
 | Small markers | `notify-seen`, `detect-gpu-loading.marker` | A time stamp and a start-up flag. |
 
 Secrets are stored in Windows Credential Manager, protected by your Windows sign-in. Their
@@ -47,6 +48,26 @@ type during sign-in (SMS, email, captcha) are used once and not stored. See
 
 Motion and person detection runs on your PC with a model that ships with Peeper. No picture is
 sent anywhere for detection.
+
+#### Learned paths
+
+Release builds never write this file. A developer-preview build writes `learned.json` in the
+`sitemap` folder of the data folder only while story tracking is on. The 2D map uses it to
+remember, after a restart, where people tend to go next.
+
+- **What it holds:** the zones learned for each camera view; how many times someone walked
+  between two zones, counted in 1-second bins; and, for each exit zone, how many times a person
+  went out of sight there and where they went: left the site, indoors, standing still, or into a
+  blind spot.
+- **What it never holds:** no person or track ids, no appearance data, no time stamps or time
+  of day, and no pictures. It cannot tell who walked or when.
+- **Where it goes:** nowhere. It stays on this PC and is not synced, not sent and not read by
+  MCP.
+- **How to wipe it:** turn story tracking off, which deletes the file. Press **Forget learned
+  paths** on the Map toolbar to delete it and reset what the map has learned so far. Remove a
+  camera, which drops that camera's zones, walk-throughs and counts (a camera removed while
+  learning was off is dropped the next time it starts). A file that is locked when you wipe it
+  is deleted again a minute later.
 
 If you use **Import from EZVIZ Studio**, Peeper reads that app's profile from your user folders
 to copy the camera list. It does this only when you start the import.
@@ -170,7 +191,10 @@ Protection Law), Decree 356/2025/ND-CP, and, for people in the EU, the GDPR.
 
 ## How to delete your data
 
-- **One camera:** remove it in Peeper. For a LAN camera this also deletes its password.
+- **One camera:** remove it in Peeper. For a LAN camera this also deletes its password. It also
+  drops that camera's learned paths.
+- **Learned paths:** turn story tracking off, or press **Forget learned paths** on the Map
+  toolbar. Both delete `sitemap\learned.json`.
 - **One cloud account:** sign out of it in Peeper. Peeper attempts to delete the account's
   sign-in credentials and its cameras' verification codes even if the vendor's sign-out fails
   (for example when you are offline). If a local secret cannot be deleted, its reference stays
