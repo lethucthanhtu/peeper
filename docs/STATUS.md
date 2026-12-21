@@ -2,7 +2,7 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
-Last update: 2026-12-21.
+Last update: 2026-12-22.
 
 Audit result (2026-12-15): the Peeper account sync bug came back because the account and credential layer has no single owner and no per-item status, not because of the sync engine. The owner decided to keep the engine and rebuild that layer ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). EZVIZ device keys now sync, `bridge_account` records are added, mobile is out of scope for this wave, and LAN cameras across networks need Tailscale or a VPN.
 
@@ -19,7 +19,7 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 ## Current release
 
 - Latest release: tag `v0.5.50`.
-- `main` is at version 0.5.57. It is built and installed locally. It is not released, not tagged and not pushed.
+- `main` is at version 0.5.58. It is built and installed locally. It is not released, not tagged and not pushed.
 
 ## Owner priorities (2026-12-14)
 
@@ -34,6 +34,8 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 - ADR-0078 S1: the map builds by itself, one canvas, Good/Fair/Low badges, a tray, inside/outside labels, a truthful known-distance line.
 - 2D map rebuild, matched to the mockup: header and area chips, canvas frame with chips, pills and legend, side cards, the inside/outside popover with an Undo toast. The Flat/3D switch and the 3D view are gone.
 - Legal to-do for server-held data is parked in [legal-todo.md](legal-todo.md). It must be done before server data opens to any user other than the owner.
+- `preview` gate audit: the 3D machine check no longer runs in release builds; tests prove that no map entry runs without the `preview` feature.
+- ADR-0078 S1b (developer builds only): learned paths are saved in `learned.json` and restored after a restart, and a "Forget learned paths" action is added. Tracking off, Forget and camera removal delete the data. `PRIVACY.md` is updated.
 - [ADR-0079](adr/0079-audio-intelligence-talk-detection-captions-ducking.md) S1, the Windows ducking spike: no ducking at any policy. Do not run it again without a new owner OK.
 
 ## W21 design (accepted 2026-12-13)
@@ -67,21 +69,20 @@ ADR-0079:
 
 ## Next step
 
-The account login is provisionally accepted. The clean-install fix and the sync messages are done. Next, in this order:
+The account login is provisionally accepted. The `preview` gate audit and ADR-0078 S1b are done. Next, in this order:
 
-1. Check that the `preview` cargo feature keeps every 2D map and audio-intelligence entry out of release builds.
-2. The 2D map and audio intelligence continue in developer builds only (ADR-0078, ADR-0079).
-3. Design the next sign-in methods (user name and password, a code by email, family share) before any build.
-4. Login follow-ups: a full two-device test, and the small review items that are still open.
-5. Release gate for 0.5.57, then a push and a release with the owner's OK.
+1. ADR-0078 S2 (developer builds only): the predicted path on the map, sinks and the within-view ground prediction, with its accuracy gate and a check against the mockup.
+2. The next sign-in methods (user name and password, a code by email, family share) wait for the owner's design decisions.
+3. Login follow-ups: a full two-device test, and the small review items that are still open.
+4. A push and a release of 0.5.58 with the owner's OK.
 
 ## Open gates
 
-- Release: no tag or release without the owner's OK. 0.5.51 to 0.5.57 are not released.
+- Release: no tag or release without the owner's OK. 0.5.51 to 0.5.58 are not released.
 - Account login: provisionally accepted. A real-device check on host, Sandbox and PC2 is still open.
 - Server-held data: the [legal to-do](legal-todo.md) is done before any user other than the owner gets sync.
 - Deferred (2D map, audio intelligence), when they come back:
   - counsel approval of the consent and recording wording before the speech opt-in ships (ADR-0079);
-  - `PRIVACY.md` changes before the slices that need them: notification pictures (ADR-0078 S5), transit persistence (S1b) and the other stored data (ADR-0078, section 9), audio analysis (ADR-0079);
+  - `PRIVACY.md` changes before the slices that need them: notification pictures (ADR-0078 S5), the other stored data (ADR-0078, section 9), audio analysis (ADR-0079);
   - the ADR-0025 addendum on the speech runtime, after the S6 link audit (ADR-0079).
   - the speech model is picked in the S6 bake-off; the options are in [speech-model-options](design/speech-model-options.md).
