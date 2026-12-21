@@ -1143,9 +1143,17 @@ mod tests {
         Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1))
     }
 
-    fn state_with(cam: CameraDetection, enabled: bool) -> (AppState, DeviceId) {
+    /// A state whose data dir is a fresh temp dir, kept alive by the returned guard: `poll`
+    /// drives the learned-file saver, which must never touch a real data dir.
+    fn state_with(cam: CameraDetection, enabled: bool) -> (AppState, DeviceId, tempfile::TempDir) {
+        let home = tempfile::tempdir().expect("tempdir");
+        let (state, id) = state_in(home.path(), cam, enabled);
+        (state, id, home)
+    }
+
+    fn state_in(home: &Path, cam: CameraDetection, enabled: bool) -> (AppState, DeviceId) {
         let id = DeviceId::lan("cam-1");
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = DataDir::resolve(Some(home.into()), home);
         let mut cfg = Config::default();
         cfg.camera.push(CameraConfig::new(
             id.clone(),
@@ -1275,8 +1283,36 @@ mod tests {
     }
 
     #[test]
+    fn the_fixture_keeps_learned_paths_in_its_own_temp_dir() {
+        let (st, _, home) = state_with(objects(), false);
+        assert!(st.settings.learned_file.starts_with(home.path()));
+    }
+
+    #[test]
+    fn poll_never_touches_a_learned_file_outside_its_data_dir() {
+        let outside = tempfile::tempdir().expect("tempdir");
+        let sentinel = outside.path().join("sitemap").join("learned.json");
+        std::fs::create_dir_all(outside.path().join("sitemap")).expect("mkdir");
+        std::fs::write(&sentinel, b"sentinel").expect("write");
+        let home = tempfile::tempdir().expect("tempdir");
+        let (mut st, _) = state_in(home.path(), objects(), false);
+        st.preview = true;
+        let own = st.settings.learned_file.clone();
+        std::fs::create_dir_all(own.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&own, b"own").expect("write");
+        let mut d = DetectUi::default();
+        d.poll(&st);
+        drop(d);
+        assert_eq!(std::fs::read(&sentinel).expect("read"), b"sentinel");
+        assert!(
+            !own.exists(),
+            "tracking off in the preview wipes the fixture's own file"
+        );
+    }
+
+    #[test]
     fn poll_stops_the_worker_and_clears_boxes_when_nothing_needs_it() {
-        let (st, id) = state_with(objects(), false);
+        let (st, id, _home) = state_with(objects(), false);
         let mut d = DetectUi::default();
         let now = d.now();
         d.tracks.entry(id.clone()).or_default().update(
@@ -1297,7 +1333,7 @@ mod tests {
 
     #[test]
     fn the_menu_section_and_layers_render_in_both_themes() {
-        let (st, id) = state_with(objects(), true);
+        let (st, id, _home) = state_with(objects(), true);
         let ctx = egui::Context::default();
         theme::install(&ctx);
         let mut d = DetectUi::default();
@@ -1509,7 +1545,7 @@ mod tests {
 
     /// A detection UI with a worker that needs no model file, and one Motion camera.
     fn motion_ui(clock: &Clock) -> (DetectUi, AppState, DeviceId) {
-        let (st, id) = state_with(motion(), true);
+        let (st, id, _home) = state_with(motion(), true);
         let mut d = clock.ui();
         d.detector = Some(Detector::spawn(Box::new(|| Err(LoadError::Missing))).unwrap());
         (d, st, id)
@@ -1744,7 +1780,7 @@ mod tests {
     #[test]
     fn an_offer_before_the_first_poll_starts_the_eco_device() {
         let clock = Clock::default();
-        let (st, id) = state_with(motion(), true);
+        let (st, id, _home) = state_with(motion(), true);
         assert_eq!(st.settings.detection.device, DetectDevice::Auto);
         let mut d = clock.ui();
         d.offer(&st.settings.detection, true, &id, test_frame());
@@ -1777,7 +1813,7 @@ mod tests {
     fn ui_in_a_slow_load(clock: &Clock, load_ms: u64) -> (DetectUi, AppState) {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        let (st, id) = state_with(motion(), true);
+        let (st, id, _home) = state_with(motion(), true);
         let started = Arc::new(AtomicBool::new(false));
         let s = Arc::clone(&started);
         let mut det = Detector::spawn(Box::new(move || {
@@ -1960,7 +1996,7 @@ mod tests {
 
     #[test]
     fn polling_an_idle_switch_logs_the_status_once() {
-        let (mut st, id) = state_with(CameraDetection::default(), true);
+        let (mut st, id, _home) = state_with(CameraDetection::default(), true);
         let mut d = DetectUi::default();
         assert_eq!(d.logged, Status::Off);
         d.poll(&st);
@@ -1993,7 +2029,7 @@ mod tests {
     /// With no camera added the status is not a warning and is not logged as one.
     #[test]
     fn no_camera_added_is_not_logged_as_a_warning() {
-        let (mut st, _) = state_with(CameraDetection::default(), true);
+        let (mut st, _, _home) = state_with(CameraDetection::default(), true);
         st.cameras.clear();
         let mut d = DetectUi::default();
         d.poll(&st);
@@ -2088,7 +2124,7 @@ mod tests {
 
     /// `n` cameras named `cam-0..`, with detection on.
     fn state_with_cameras(n: usize) -> (AppState, Vec<DeviceId>) {
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let mut cfg = Config::default();
         let ids: Vec<DeviceId> = (0..n).map(|i| DeviceId::lan(&format!("cam-{i}"))).collect();
         for id in &ids {
@@ -2131,7 +2167,7 @@ mod tests {
         }
         assert!(!st.settings.detection.camera(&ids[0]).vehicle, "class kept");
         assert!(st.settings.detection.camera(&ids[1]).vehicle);
-        let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+        let dir = crate::test_home::data_dir();
         let back = AppState::new(&dir, &st.to_config(), Layout::default());
         assert_eq!(back.settings.detection, st.settings.detection);
         // Pressing it again changes nothing, so nothing is saved.
@@ -2230,7 +2266,7 @@ mod tests {
     /// all, asks for nothing of its own.
     #[test]
     fn the_tile_repaints_only_while_a_box_glides_or_fades() {
-        let (st, id) = state_with(objects(), true);
+        let (st, id, _home) = state_with(objects(), true);
         let clock = Clock::default();
         let mut d = clock.ui();
         let idle = Duration::MAX;
@@ -2282,7 +2318,7 @@ mod tests {
 
     #[test]
     fn eco_drops_the_analysis_to_saver_and_the_box_redraw_to_the_eco_interval() {
-        let (mut st, id) = state_with(objects(), true);
+        let (mut st, id, _home) = state_with(objects(), true);
         st.settings.detection.set_speed(DetectSpeed::Realtime);
         let clock = Clock::default();
         let mut d = clock.ui();
@@ -2355,7 +2391,7 @@ mod tests {
 
     #[test]
     fn the_highlight_border_follows_the_tile_corner_radius() {
-        let (st, id) = state_with(objects(), true);
+        let (st, id, _home) = state_with(objects(), true);
         let mut d = DetectUi::default();
         let now = d.now();
         d.tracks
@@ -2386,7 +2422,7 @@ mod tests {
 
     #[test]
     fn the_problem_badge_over_video_uses_the_dark_palette_in_light_mode() {
-        let (st, id) = state_with(objects(), true);
+        let (st, id, _home) = state_with(objects(), true);
         let d = DetectUi {
             spawn_failed: true,
             ..DetectUi::default()
@@ -2404,7 +2440,7 @@ mod tests {
 
     #[test]
     fn the_alarm_border_over_video_uses_the_dark_palette_in_light_mode() {
-        let (mut st, id) = state_with(CameraDetection::default(), true);
+        let (mut st, id, _home) = state_with(CameraDetection::default(), true);
         let now = SystemTime::now();
         st.started_at = now - Duration::from_secs(60);
         st.notifications

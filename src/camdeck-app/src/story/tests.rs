@@ -1,11 +1,9 @@
 //! W1: the detection tap and the story hub. Synthetic cameras and frames only.
 
-use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use camdeck_config::model::{CameraConfig, CameraDetection, Config, DetectionConfig, Layout};
-use camdeck_config::paths::DataDir;
 use camdeck_core::area::{DetectionArea, DetectionZone};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_sitemap::{CameraKey, Class};
@@ -29,7 +27,7 @@ const FAST: Duration = Duration::from_millis(250);
 const SLOW: Duration = Duration::from_secs(1);
 
 fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
-    let dir = DataDir::resolve(Some(r"E:\unused".into()), Path::new(r"E:\unused"));
+    let dir = crate::test_home::data_dir();
     let mut cfg = Config::default();
     for id in ids {
         let provider = if id.is_bridge() {
