@@ -2,7 +2,7 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
-Last update: 2026-12-16.
+Last update: 2026-12-21.
 
 Audit result (2026-12-15): the Peeper account sync bug came back because the account and credential layer has no single owner and no per-item status, not because of the sync engine. The owner decided to keep the engine and rebuild that layer ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). EZVIZ device keys now sync, `bridge_account` records are added, mobile is out of scope for this wave, and LAN cameras across networks need Tailscale or a VPN.
 
@@ -12,14 +12,14 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 
 - Sync account login: reopened 5 times (count: 5).
   - Status: slices S1 to S5a are merged ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). Review fixes follow: a replay that survives restarts, all-or-nothing storage of sign-ins, an Imou host allow-list, and claim and rollback of pulled device keys. Session sync is proposed in [ADR-0085](adr/0085-peeper-account-is-the-only-sign-in.md) and waits for real-account proof.
-  - Acceptance ("Signing in with the Peeper account on another device opens every camera, with no exception."): host, Sandbox and PC2 not yet checked on a real device. Evidence so far: automated tests and independent review only.
+  - Acceptance ("Signing in with the Peeper account on another device opens every camera, with no exception."): the owner accepted the feature provisionally on 2026-12-21. Host, Sandbox and PC2 are not yet checked on a real device. Evidence so far: automated tests and independent review only.
   - An EZVIZ account that was signed in before the sync feature needs one new sign-in on the host. The banner stays until then.
   - The two-strike rule applies: no further patch without a root-cause analysis, an architecture review and an independent review.
 
 ## Current release
 
 - Latest release: tag `v0.5.50`.
-- `main` is at version 0.5.51. It is built and installed locally. It is not released and not tagged.
+- `main` is at version 0.5.57. It is built and installed locally. It is not released, not tagged and not pushed.
 
 ## Owner priorities (2026-12-14)
 
@@ -67,18 +67,18 @@ ADR-0079:
 
 ## Next step
 
-Account login first, in this order:
+The account login is provisionally accepted. The clean-install fix and the sync messages are done. Next, in this order:
 
-1. Clean-install fix: the app must start on a PC without the Visual C++ runtime (VCRUNTIME).
-2. Sync messages: say when a password is needed; say when synced records cannot be read; add a note when the other device is on another network.
-3. Multi-device account test: sign in, sync and approve a device across two or more devices.
-4. Release gate for the account login, then a release with the owner's OK.
-5. Add the `preview` cargo feature, so the 2D map and audio intelligence stay out of release builds.
+1. Check that the `preview` cargo feature keeps every 2D map and audio-intelligence entry out of release builds.
+2. The 2D map and audio intelligence continue in developer builds only (ADR-0078, ADR-0079).
+3. Design the next sign-in methods (user name and password, a code by email, family share) before any build.
+4. Login follow-ups: a full two-device test, and the small review items that are still open.
+5. Release gate for 0.5.57, then a push and a release with the owner's OK.
 
 ## Open gates
 
-- Release: no tag or release without the owner's OK. 0.5.51 is not released.
-- Account login: the clean-install fix, the sync messages and the multi-device test pass before the release gate.
+- Release: no tag or release without the owner's OK. 0.5.51 to 0.5.57 are not released.
+- Account login: provisionally accepted. A real-device check on host, Sandbox and PC2 is still open.
 - Server-held data: the [legal to-do](legal-todo.md) is done before any user other than the owner gets sync.
 - Deferred (2D map, audio intelligence), when they come back:
   - counsel approval of the consent and recording wording before the speech opt-in ships (ADR-0079);
