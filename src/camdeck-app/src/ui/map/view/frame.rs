@@ -227,4 +227,11 @@ mod tests {
         assert_eq!(one_foot, two_foot);
         assert_eq!(split_for(0).1, two_map);
     }
+
+    #[test]
+    fn a_legend_of_three_rows_makes_the_map_shorter() {
+        let (rows, map, _) = split_for(6);
+        assert_eq!(rows, 3);
+        assert_eq!(map.height(), split_for(4).1.height() - ROW_H);
+    }
 }

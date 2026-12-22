@@ -123,13 +123,13 @@ mod tests {
         assert_eq!(rect.height(), GROUP_H);
     }
 
-    /// The widths the row has in the sidebar: the panel has one fixed width inside its margin
-    /// and border, and a list too long for the window gives up the scroll bar's gutter. A closed
-    /// sidebar draws no row at all.
+    /// The widths the row has in the sidebar: the panel has one fixed width, less its margin and
+    /// border and the 1 px line egui draws at its edge, and a list too long for the window gives
+    /// up the scroll bar's gutter. A closed sidebar draws no row at all.
     fn sidebar_widths() -> [f32; 2] {
         let bar = theme::scroll_style();
         let gutter = bar.bar_inner_margin + bar.bar_width + bar.bar_outer_margin;
-        let whole = size::LIST_W - 2.0 * (space::MD + 1.0);
+        let whole = size::LIST_W - 2.0 * (space::MD + 1.0) - 1.0;
         [whole, whole - gutter]
     }
 
