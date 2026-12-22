@@ -39,6 +39,11 @@ impl<W: Write> AuSink<W> {
         }
     }
 
+    /// Whether the first keyframe was written; audio before it is dropped.
+    pub fn started(&self) -> bool {
+        self.started
+    }
+
     pub fn push(&mut self, u: &Unit) -> io::Result<()> {
         match u.kind {
             UnitKind::Video(codec) => self.video(codec, u),
@@ -146,6 +151,7 @@ mod tests {
             kind: UnitKind::Video(VideoCodec::H264),
             pts_us,
             data,
+            wire_type: None,
         }
     }
 
@@ -162,6 +168,7 @@ mod tests {
             kind: UnitKind::Audio(AudioCodec::Alaw),
             pts_us: 81_000,
             data: vec![0xd5; 160],
+            wire_type: None,
         })
         .unwrap();
         s.finish().unwrap();

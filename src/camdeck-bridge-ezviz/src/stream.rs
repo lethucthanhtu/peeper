@@ -30,6 +30,8 @@
 //!
 //! Seek is a new `playback.open` with a new range; the core closes the old session.
 
+mod audio_line;
+
 use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -485,9 +487,7 @@ async fn read_reason(stderr: ChildStderr, secrets: Vec<SecretString>) -> String 
             let _ = r.read_until(b'\n', &mut rest).await;
         }
         let line = scrub_line(&line, &secrets);
-        if let Some((stage, ms)) = stage_of(&line) {
-            log_stage(stage, ms);
-        }
+        audio_line::log_helper_line(&line);
         pick_reason(&mut best, &line);
     }
     let text = best.map(|(_, t)| t).unwrap_or_default();
@@ -1147,7 +1147,7 @@ pub(crate) fn exercise(data: &[u8]) {
     for line in text.lines().take(64) {
         let _ = parse_progress(line);
         let _ = is_diagnostic(line);
-        let _ = stage_of(line);
+        let _ = (stage_of(line), audio_line::parse(line));
         let _ = reason_for(line);
         let _ = is_final_vtm_answer(line);
         let _ = validate_pipe(Some(line));

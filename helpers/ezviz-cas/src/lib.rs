@@ -4,6 +4,7 @@
 //! Data path: CAS data callback → [`imkh`] header → [`ps`] demux → [`nal`] parameter sets →
 //! [`framing`] records on the bridge pipe (bridge-protocol §7.3).
 
+pub mod audio_log;
 #[cfg(windows)]
 pub mod bridge;
 #[cfg(windows)]

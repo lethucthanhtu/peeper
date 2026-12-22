@@ -34,6 +34,29 @@ pub enum AudioCodec {
     Other(u16),
 }
 
+impl AudioCodec {
+    fn from_imkh_id(id: u16) -> Self {
+        match id {
+            0x0000 => Self::None,
+            0x7110 => Self::Mulaw,
+            0x7111 => Self::Alaw,
+            0x2001 => Self::Aac,
+            v => Self::Other(v),
+        }
+    }
+
+    /// The codec number of the IMKH header.
+    pub fn imkh_id(self) -> u16 {
+        match self {
+            Self::None => 0x0000,
+            Self::Mulaw => 0x7110,
+            Self::Alaw => 0x7111,
+            Self::Aac => 0x2001,
+            Self::Other(v) => v,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaHeader {
     pub version: u16,
@@ -72,19 +95,12 @@ pub fn parse(b: &[u8]) -> Option<MediaHeader> {
         0x0005 => VideoCodec::H265,
         v => VideoCodec::Other(v),
     };
-    let audio = match u16_at(b, 12) {
-        0x0000 => AudioCodec::None,
-        0x7110 => AudioCodec::Mulaw,
-        0x7111 => AudioCodec::Alaw,
-        0x2001 => AudioCodec::Aac,
-        v => AudioCodec::Other(v),
-    };
     Some(MediaHeader {
         version: u16_at(b, 4),
         device_id: u16_at(b, 6),
         system,
         video,
-        audio,
+        audio: AudioCodec::from_imkh_id(u16_at(b, 12)),
         audio_channels: b[14],
         audio_bits: b[15],
         audio_rate: u32_at(b, 16),

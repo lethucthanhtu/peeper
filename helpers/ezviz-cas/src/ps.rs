@@ -1,7 +1,7 @@
 //! Streaming MPEG-2 program stream (ISO/IEC 13818-1 §2.5) demuxer: bytes in, access units out.
 //!
 //! Handles pack headers, system headers, the program stream map, and PES packets for video
-//! (0xE0..=0xEF), audio (0xC0..=0xDF) and private stream 1 (0xBD, ignored). A video access unit
+//! (0xE0..=0xEF), audio (0xC0..=0xDF) and private stream 1 (0xBD, only counted). A video access unit
 //! ends when a PES with a different PTS starts, so output lags input by one frame. Audio PES
 //! packets are emitted at once, one unit each, on the same µs clock as the video.
 
@@ -22,6 +22,9 @@ pub struct Unit {
     /// Microseconds since the first PTS of the stream (33-bit wrap removed).
     pub pts_us: u64,
     pub data: Vec<u8>,
+    /// What the container calls an audio unit: its PSM stream type (PS) or payload type (RTP).
+    /// `None` for video and for audio that the PSM does not list.
+    pub wire_type: Option<u8>,
 }
 
 /// Turns 33-bit 90 kHz timestamps into a monotonic µs clock starting at 0.
@@ -69,6 +72,8 @@ pub struct PsDemux {
     out: VecDeque<Unit>,
     /// Bytes skipped while resynchronising (diagnostics only).
     pub skipped: u64,
+    /// Private stream 1 packets, which are not read.
+    pub private: u64,
 }
 
 const MAX_BUF: usize = 8 << 20;
@@ -90,6 +95,7 @@ impl PsDemux {
             last_us: 0,
             out: VecDeque::new(),
             skipped: 0,
+            private: 0,
         }
     }
 
@@ -149,6 +155,7 @@ impl PsDemux {
                 kind: UnitKind::Video(codec),
                 pts_us,
                 data,
+                wire_type: None,
             });
         }
     }
@@ -215,6 +222,7 @@ impl PsDemux {
         let unit = &b[..total];
         match id {
             0xbc => self.parse_psm(unit),
+            0xbd => self.private += 1,
             0xe0..=0xef => self.video_pes(unit),
             0xc0..=0xdf => self.audio_pes(unit),
             _ => {}
@@ -281,6 +289,7 @@ impl PsDemux {
             kind,
             pts_us,
             data: payload.to_vec(),
+            wire_type: Some(self.stream_type[usize::from(u[3])]).filter(|t| *t != 0),
         });
     }
 }
@@ -430,7 +439,8 @@ mod tests {
             Unit {
                 kind: UnitKind::Video(VideoCodec::H264),
                 pts_us: 0,
-                data: IDR.to_vec()
+                data: IDR.to_vec(),
+                wire_type: None,
             }
         );
         assert_eq!(u[2].pts_us, 40_000, "3600 ticks at 90 kHz");

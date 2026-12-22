@@ -10,8 +10,9 @@
 
 use std::io::{self, Write};
 
+use crate::audio_log::{AudioLog, DropReason};
 use crate::crypto::{HeaderMode, StreamKey, start_codes};
-use crate::imkh::{self, IMKH_LEN, MediaHeader};
+use crate::imkh::{self, AudioCodec, IMKH_LEN, MediaHeader};
 use crate::ps::{PsDemux, Unit, UnitKind};
 use crate::rtp::Depacketizer;
 use crate::sink::AuSink;
@@ -71,12 +72,16 @@ pub struct Pipeline<W: Write> {
     key: Option<StreamKey>,
     pub crypt: Crypt,
     pending: u32,
+    /// A parameter set that is not valid in clear was seen. A camera that also encrypts the
+    /// NAL headers shows none, so such a stream without the right key ends `Undecidable`.
+    encrypted_seen: bool,
     pub container: Container,
     head: Vec<u8>,
     pub header: Option<MediaHeader>,
     pub raw_bytes: u64,
     pub dropped_pending: u64,
     pub sink: AuSink<W>,
+    pub audio: AudioLog,
 }
 
 impl<W: Write> Pipeline<W> {
@@ -89,12 +94,14 @@ impl<W: Write> Pipeline<W> {
             key,
             crypt: Crypt::Pending,
             pending: 0,
+            encrypted_seen: false,
             container: Container::Unknown,
             head: Vec::new(),
             header,
             raw_bytes: 0,
             dropped_pending: 0,
             sink: AuSink::new(out),
+            audio: AudioLog::stderr(),
         }
     }
 
@@ -105,8 +112,8 @@ impl<W: Write> Pipeline<W> {
         match self.container {
             Container::Ps => self.demux.push(chunk),
             Container::Rtp => {
-                if let Some(r) = self.rtp.as_mut() {
-                    r.push(chunk);
+                if let Some(pt) = self.rtp.as_mut().and_then(|r| r.push(chunk)) {
+                    self.audio.dropped(DropReason::RtpPayload(pt), 1);
                 }
             }
             Container::Unknown => {
@@ -127,12 +134,16 @@ impl<W: Write> Pipeline<W> {
                 let head = std::mem::take(&mut self.head);
                 if crate::rtp::parse(&head).is_some() && !head.starts_with(&[0, 0, 1]) {
                     self.container = Container::Rtp;
+                    self.audio.container("rtp", self.header.as_ref());
                     let mut r = Depacketizer::new(self.header.map(|h| h.video));
-                    r.push(&head);
+                    if let Some(pt) = r.push(&head) {
+                        self.audio.dropped(DropReason::RtpPayload(pt), 1);
+                    }
                     self.rtp = Some(r);
                     return self.drain();
                 }
                 self.container = Container::Ps;
+                self.audio.container("ps", self.header.as_ref());
                 self.demux.push(&head);
             }
         }
@@ -159,16 +170,43 @@ impl<W: Write> Pipeline<W> {
                         continue;
                     }
                 }
-                UnitKind::Audio(imkh::AudioCodec::Aac) => match (&self.crypt, &self.key) {
-                    (Crypt::Encrypted(_), Some(k)) => k.decrypt_aac_au(&mut u.data),
-                    (Crypt::Clear, _) => {}
-                    _ => continue,
-                },
-                UnitKind::Audio(_) => {}
+                UnitKind::Audio(codec) => {
+                    self.audio.seen(codec, u.wire_type);
+                    if let Some(reason) = self.audio_drop(codec, u.wire_type) {
+                        self.audio.dropped(reason, 1);
+                        continue;
+                    }
+                    if let (AudioCodec::Aac, Crypt::Encrypted(_), Some(k)) =
+                        (codec, self.crypt, &self.key)
+                    {
+                        k.decrypt_aac_au(&mut u.data);
+                    }
+                    self.audio.sent();
+                }
             }
             self.sink.push(&u)?;
         }
+        let private = std::mem::take(&mut self.demux.private);
+        self.audio.dropped(DropReason::PrivateStream, private);
         Ok(())
+    }
+
+    /// Why an audio unit cannot be sent; `None` when it can.
+    fn audio_drop(&self, codec: AudioCodec, wire_type: Option<u8>) -> Option<DropReason> {
+        let reason = match codec {
+            AudioCodec::None | AudioCodec::Other(_) => match (codec.imkh_id(), wire_type) {
+                (0, Some(t)) => Some(DropReason::StreamType(t)),
+                (id, _) => Some(DropReason::UnknownCodec(id)),
+            },
+            AudioCodec::Aac => match (self.crypt, &self.key) {
+                (Crypt::Clear, _) | (Crypt::Encrypted(_), Some(_)) => None,
+                (Crypt::Pending, _) if !self.encrypted_seen => Some(DropReason::AacUndecided),
+                (_, None) => Some(DropReason::AacNoKey),
+                (_, Some(_)) => Some(DropReason::AacWrongKey),
+            },
+            AudioCodec::Mulaw | AudioCodec::Alaw => None,
+        };
+        reason.or_else(|| (!self.sink.started()).then_some(DropReason::BeforeKeyframe))
     }
 
     /// Decrypts `u` in place if needed; false when it must be dropped.
@@ -192,6 +230,7 @@ impl<W: Write> Pipeline<W> {
             self.crypt = Crypt::Clear;
             return;
         }
+        self.encrypted_seen |= clear == Some(false);
         if let Some(k) = &self.key {
             for m in [
                 HeaderMode::Encrypted,

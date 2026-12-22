@@ -4,16 +4,30 @@
 //! the EZVIZ "headerless" H.265 FU continuation. Output is Annex B access units, one per RTP
 //! timestamp, as [`Unit`]s so the PS and RTP paths share decryption and the sink.
 //!
-//! Only video is routed; audio and metadata payload types are counted and dropped.
+//! Video and G.711 audio (static payload types 0 and 8, RFC 3551) are routed; other audio and
+//! metadata payload types are counted and dropped.
 
 use std::collections::VecDeque;
 
-use crate::imkh::VideoCodec;
+use crate::imkh::{AudioCodec, VideoCodec};
 use crate::ps::{Unit, UnitKind};
 
 /// Dynamic payload types carrying video (pyEzvizApi `KNOWN_VIDEO_PAYLOAD_TYPES` minus the
 /// static MPEG/JPEG ones, which are not H.264/H.265).
 const VIDEO_PTS: [u8; 2] = [96, 99];
+
+/// Largest audio timestamp step, and largest distance to a moving video clock, before audio is
+/// re-anchored: the camera restarted its audio timestamps, or does not count them at 8 kHz.
+const MAX_SKEW_US: u64 = 3_000_000;
+
+/// The codec of a static G.711 payload type (RFC 3551 table 4).
+fn g711(payload_type: u8) -> Option<AudioCodec> {
+    match payload_type {
+        0 => Some(AudioCodec::Mulaw),
+        8 => Some(AudioCodec::Alaw),
+        _ => None,
+    }
+}
 
 /// Largest NAL unit reassembled from fragments before it is dropped.
 const MAX_NAL: usize = 8 << 20;
@@ -71,12 +85,22 @@ pub fn sniff(payload: &[u8]) -> Option<VideoCodec> {
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stats {
     pub packets: u64,
+    /// Packets of a payload type that is neither video nor G.711.
     pub non_video: u64,
     pub invalid: u64,
     pub gaps: u64,
     pub discarded_fragments: u64,
     /// Access units dropped for passing `MAX_AU`.
     pub discarded_aus: u64,
+}
+
+/// The last audio packet.
+struct AudioClock {
+    timestamp: u32,
+    /// Its time on the video clock.
+    us: u64,
+    /// The time of the video when it arrived.
+    video_us: u64,
 }
 
 pub struct Depacketizer {
@@ -88,6 +112,7 @@ pub struct Depacketizer {
     au_overflow: bool,
     au_ts: Option<u32>,
     clock: (Option<u32>, u64),
+    audio_clock: Option<AudioClock>,
     out: VecDeque<Unit>,
     pub stats: Stats,
 }
@@ -103,25 +128,31 @@ impl Depacketizer {
             au_overflow: false,
             au_ts: None,
             clock: (None, 0),
+            audio_clock: None,
             out: VecDeque::new(),
             stats: Stats::default(),
         }
     }
 
-    pub fn push(&mut self, body: &[u8]) {
+    /// Returns the payload type of a packet dropped as neither video nor G.711.
+    pub fn push(&mut self, body: &[u8]) -> Option<u8> {
         let Some(p) = parse(body) else {
             self.stats.invalid += 1;
-            return;
+            return None;
         };
         self.stats.packets += 1;
         if !VIDEO_PTS.contains(&p.payload_type) {
-            self.stats.non_video += 1;
-            return;
+            let Some(codec) = g711(p.payload_type) else {
+                self.stats.non_video += 1;
+                return Some(p.payload_type);
+            };
+            self.audio(codec, &p);
+            return None;
         }
         if let Some(prev) = self.last_seq {
             let d = p.sequence.wrapping_sub(prev);
             if d == 0 || d >= 0x8000 {
-                return; // duplicate or reordered
+                return None; // duplicate or reordered
             }
             if d > 1 {
                 self.stats.gaps += 1;
@@ -140,11 +171,12 @@ impl Depacketizer {
         match self.codec {
             Some(VideoCodec::H265) => self.h265(&p),
             Some(_) => self.h264(&p),
-            None => return,
+            None => return None,
         }
         if p.marker {
             self.flush();
         }
+        None
     }
 
     /// Emits the pending access unit, if any.
@@ -162,11 +194,55 @@ impl Depacketizer {
             kind: UnitKind::Video(codec),
             pts_us,
             data: std::mem::take(&mut self.au),
+            wire_type: None,
         });
     }
 
     pub fn pop(&mut self) -> Option<Unit> {
         self.out.pop_front()
+    }
+
+    fn audio(&mut self, codec: AudioCodec, p: &Packet<'_>) {
+        if p.payload.is_empty() {
+            return;
+        }
+        let pts_us = self.audio_us(p.timestamp);
+        self.out.push_back(Unit {
+            kind: UnitKind::Audio(codec),
+            pts_us,
+            data: p.payload.to_vec(),
+            wire_type: Some(p.payload_type),
+        });
+    }
+
+    /// 8 kHz audio timestamps on the video clock. The two RTP clocks start at unrelated values
+    /// and no RTCP report links them here, so the first audio packet gets the time of the
+    /// video that arrived just before it.
+    fn audio_us(&mut self, ts: u32) -> u64 {
+        let video_us = self.video_us();
+        if self.clock.0.is_none() {
+            return video_us; // no video yet: anchor to the first frame, not to its start
+        }
+        let mut us = video_us;
+        if let Some(last) = &self.audio_clock {
+            // Signed: a reordered packet steps back a little instead of nearly 2^32 ahead.
+            let step = i64::from(ts.wrapping_sub(last.timestamp) as i32) * 125;
+            let next = last.us.saturating_add_signed(step);
+            // While video stalls its clock says nothing about the audio.
+            let stalled = video_us == last.video_us;
+            let drifted = !stalled && next.abs_diff(video_us) > MAX_SKEW_US;
+            if step.unsigned_abs() <= MAX_SKEW_US && !drifted {
+                us = next;
+            } else if stalled {
+                us = last.us;
+            }
+        }
+        self.audio_clock = Some(AudioClock {
+            timestamp: ts,
+            us,
+            video_us,
+        });
+        us
     }
 
     /// 90 kHz 32-bit timestamps to a µs clock starting at 0 (wrap removed).
@@ -179,7 +255,11 @@ impl Depacketizer {
                 *first = Some(ts);
             }
         }
-        *ext * 100 / 9
+        self.video_us()
+    }
+
+    fn video_us(&self) -> u64 {
+        self.clock.1 * 100 / 9
     }
 
     fn nal(&mut self, n: &[u8]) {
@@ -497,5 +577,55 @@ mod tests {
             "an oversized AU was emitted"
         );
         assert!(d.stats.discarded_aus > 0, "the dropped AU must be counted");
+    }
+
+    fn audio_pts(d: &mut Depacketizer) -> Vec<u64> {
+        std::iter::from_fn(|| d.pop())
+            .filter(|u| matches!(u.kind, UnitKind::Audio(_)))
+            .map(|u| u.pts_us)
+            .collect()
+    }
+
+    #[test]
+    fn g711_follows_the_video_clock() {
+        let mut d = Depacketizer::new(Some(VideoCodec::H264));
+        let video = |d: &mut Depacketizer, seq, ts| d.push(&packet(96, true, seq, ts, &[0x41, 1]));
+        // Before any video there is nothing to anchor to.
+        d.push(&packet(8, false, 1, 70_000, &[0xd5; 160]));
+        video(&mut d, 1, 500);
+        video(&mut d, 2, 500 + 90_000);
+        // Anchored to the last frame (1 s), then 20 ms per 160 samples, across the 32-bit wrap.
+        let start = u32::MAX - 100;
+        for i in 0..3 {
+            let ts = start.wrapping_add(160 * i);
+            d.push(&packet(8, false, 2, ts, &[0xd5; 160]));
+        }
+        assert_eq!(audio_pts(&mut d), [0, 1_000_000, 1_020_000, 1_040_000]);
+        // A late packet steps back; then the camera restarts its audio timestamps: carries on.
+        d.push(&packet(8, false, 5, 12, &[0xd5; 160]));
+        d.push(&packet(8, false, 6, 7_000_000, &[0xd5; 160]));
+        d.push(&packet(8, false, 7, 7_000_160, &[0xd5; 160]));
+        assert_eq!(audio_pts(&mut d), [1_014_125, 1_014_125, 1_034_125]);
+        assert_eq!(d.stats.non_video, 0);
+    }
+
+    #[test]
+    fn g711_keeps_counting_while_video_stalls() {
+        let mut d = Depacketizer::new(Some(VideoCodec::H264));
+        let video = |d: &mut Depacketizer, seq, ts| d.push(&packet(96, true, seq, ts, &[0x41, 1]));
+        video(&mut d, 1, 0);
+        // 5 s of audio, one packet per second, with no video.
+        for i in 0..=5 {
+            d.push(&packet(8, false, 1, i * 8000, &[0xd5; 160]));
+        }
+        assert_eq!(audio_pts(&mut d)[4..], [4_000_000, 5_000_000]);
+        // A 4 s gap in the audio does not take it back to the stalled video.
+        d.push(&packet(8, false, 1, 9 * 8000, &[0xd5; 160]));
+        d.push(&packet(8, false, 1, 10 * 8000, &[0xd5; 160]));
+        assert_eq!(audio_pts(&mut d), [5_000_000, 6_000_000]);
+        // Video is back but far from the audio: anchored again.
+        video(&mut d, 2, 90_000);
+        d.push(&packet(8, false, 1, 11 * 8000, &[0xd5; 160]));
+        assert_eq!(audio_pts(&mut d), [1_000_000]);
     }
 }

@@ -191,9 +191,19 @@ impl AudioTap {
         *lock(&self.shared.anchor) = None;
     }
 
+    /// Remembers the codec of the current stream and logs it once per stream (again if it
+    /// changes). Returns whether it was new.
+    fn note_codec(&self, codec: AudioCodec) -> bool {
+        let new = self.codec.swap(codec as u8, Relaxed) != codec as u8;
+        if new {
+            tracing::info!(target: "camdeck::audio", ?codec, "audio stream received");
+        }
+        new
+    }
+
     /// Takes a packet from the demux. Never blocks; drops when the player lags.
     pub fn push(&self, pkt: AudioPacket) {
-        self.codec.store(pkt.codec as u8, Relaxed);
+        self.note_codec(pkt.codec);
         if !self.enabled() {
             return;
         }
@@ -572,6 +582,17 @@ mod tests {
         tap.set_enabled(false);
         tap.set_enabled(true);
         assert!(!tap.failed());
+    }
+
+    #[test]
+    fn a_codec_is_noted_once_per_stream() {
+        let (factory, _, _) = FakeSink::factory(48_000, 2);
+        let tap = AudioTap::new(factory);
+        assert!(tap.note_codec(AudioCodec::Alaw));
+        assert!(!tap.note_codec(AudioCodec::Alaw));
+        assert!(tap.note_codec(AudioCodec::Aac));
+        tap.reset_stream();
+        assert!(tap.note_codec(AudioCodec::Aac));
     }
 
     #[test]

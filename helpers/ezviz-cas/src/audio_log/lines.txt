@@ -1,0 +1,23 @@
+audio container ps, imkh 0x7111
+audio container rtp, no imkh
+audio codec aac, type 0x90
+audio codec mulaw, type 0x90
+audio codec alaw, type 0x90
+audio codec unknown, no type
+audio dropped: unknown codec 0x7260
+audio dropped: unknown stream type 0x96
+audio dropped: rtp payload type 104 (may not be audio)
+audio dropped: private stream 0xbd (may not be audio)
+audio dropped: aac before encryption is known
+audio dropped: aac encrypted, no key
+audio dropped: aac encrypted, wrong key
+audio dropped: before first keyframe
+audio sent 1 in total
+audio dropped 1 in total: unknown codec 0x7260
+audio dropped 1 in total: unknown stream type 0x96
+audio dropped 1 in total: rtp payload type 104 (may not be audio)
+audio dropped 1 in total: private stream 0xbd (may not be audio)
+audio dropped 1 in total: aac before encryption is known
+audio dropped 1 in total: aac encrypted, no key
+audio dropped 1 in total: aac encrypted, wrong key
+audio dropped 1 in total: before first keyframe
