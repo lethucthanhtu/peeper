@@ -34,7 +34,8 @@ the `CAMDECK_HOME` environment variable if you set it. With the installer, `peep
 | Recordings and clips | The snapshot folder, or a folder you choose | Video you record or export. |
 | Alarm pictures | `toast-cache\` | Small copies of alarm pictures for notifications. Old ones are deleted when Peeper starts. |
 | Update files | `updates\` | Downloaded installers and the install log. |
-| Learned paths | `sitemap\learned.json` | Developer-preview builds only, and only while story tracking is on. Counts that the 2D map learns about how people walk between your cameras. See "Learned paths" below. |
+| 2D map | `sitemap\site.json`, `sitemap\stills\` | Where your cameras stand on the map, what they cover, and the names you gave blind spots. The map is built the first time you open **Map** with a live camera, and again when you click **Re-scan** or ask for a retry. To build it, Peeper takes a few pictures from each camera and deletes them when the build ends, fails or is cancelled. |
+| Learned paths | `sitemap\learned.json` | Only while story tracking is on (it is off by default). Counts that the 2D map learns about how people walk between your cameras. See "Learned paths" below. |
 | Small markers | `notify-seen`, `detect-gpu-loading.marker` | A time stamp and a start-up flag. |
 
 Secrets are stored in Windows Credential Manager, protected by your Windows sign-in. Their
@@ -51,8 +52,8 @@ sent anywhere for detection.
 
 #### Learned paths
 
-Release builds never write this file. A developer-preview build writes `learned.json` in the
-`sitemap` folder of the data folder only while story tracking is on. The 2D map uses it to
+Peeper writes `learned.json` in the `sitemap` folder of the data folder only while story tracking
+is on. Story tracking is off until you turn it on in Settings. The 2D map uses the file to
 remember, after a restart, where people tend to go next.
 
 - **What it holds:** the zones learned for each camera view; how many times someone walked
@@ -195,6 +196,8 @@ Protection Law), Decree 356/2025/ND-CP, and, for people in the EU, the GDPR.
   drops that camera's learned paths.
 - **Learned paths:** turn story tracking off, or press **Forget learned paths** on the Map
   toolbar. Both delete `sitemap\learned.json`.
+- **2D map:** close Peeper, then delete the `sitemap` folder in the data folder. This also
+  deletes the learned paths. Peeper builds a new map the next time you open **Map**.
 - **One cloud account:** sign out of it in Peeper. Peeper attempts to delete the account's
   sign-in credentials and its cameras' verification codes even if the vendor's sign-out fails
   (for example when you are offline). If a local secret cannot be deleted, its reference stays

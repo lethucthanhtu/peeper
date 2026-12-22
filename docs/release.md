@@ -166,8 +166,8 @@ Some features are still in testing and ship only in developer builds. The `camde
 feature `preview` turns them on; it is off by default, and the installer and the release
 workflow never set it. Without it the app hides these features and never runs them:
 
-- the 2D map screen: the **Map** entry in the camera list, **Open map** in Settings > Areas, and
-  the map's scan and build pipeline;
+- the first 3D build of the map: its check of the PC and its start. The 2D map is a shipped
+  feature and is always on;
 - the audio-intelligence features (talk detection, captions, ducking, audio enhance), once they
   land in the app. Two-way talk is a shipped feature and is always on.
 

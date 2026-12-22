@@ -45,7 +45,7 @@ switch to English under [Settings](#settings).
 - [Settings](#settings)
   - [Search settings](#search-settings)
   - [Screen readers](#screen-readers)
-  - [Map (developer builds only)](#map)
+  - [Map](#map)
 - [About and updates](#about-and-updates)
 - [Where Peeper keeps your data](#where-peeper-keeps-your-data)
 - [Troubleshooting](#troubleshooting)
@@ -1293,8 +1293,10 @@ The **Cameras** section draws the cameras in a circle: a solid line joins two ca
 walking time Peeper has learned, a dashed line a pair it is still learning, and a camera in a
 warning colour is moved or too slow. The lines under the drawing say the same in words.
 
-Everything in this window is kept in memory only and cleared after 10 minutes. It is never
-saved, synced, added to notifications or shown to AI agents. Nothing pops up or makes a sound.
+The stories in this window stay in memory only and are cleared after 10 minutes. Peeper keeps
+only counts of how people walk between cameras, on this PC, until you turn **Tracking story**
+off. Nothing here is synced, added to notifications or shown to AI agents. Nothing pops up or
+makes a sound.
 
 ## Eco mode
 
@@ -1438,154 +1440,116 @@ read and focus the controls in a popup. See [ADR-0065](adr/0065-popup-window-acc
 
 ### Map
 
-> **Developer builds only.** The Map is a preview feature. Release builds of Peeper do not show
-> it; it appears only in builds made with the `preview` build feature (see
-> [Preview features](release.md#preview-features-developer-builds)).
-
-**Map** is one screen for where your cameras are. In a developer build, open it from **Map** at
+**Map** is one screen for where your cameras are. Open it from **Map** at
 the top of the camera sidebar (always there, even before you create any areas), or from
-**Settings > Areas > Open map**.
+**Settings > Areas > Open map**. Click **Back to grid** or press Esc to return to the camera grid.
 
-The screen is one canvas. Before you build a map it shows the **Build map from cameras** panel.
-After you build a map it shows the real layout, with your areas drawn on it as named zones. There
-is no tab to switch.
+#### Building the map
 
-#### Before you build a map
+You do not start the build. When the screen is open, there is no map yet and at least one camera
+is live, Peeper starts it by itself (not when the map file is look-only, see
+[Newer or damaged map file](#map-privacy-and-learned-paths)). With no live camera the screen says "No camera on the map
+yet" and waits.
 
-The bar above the canvas holds **New area**, **Manage areas** and **Back to grid**.
+- **Scanning:** The card shows how many cameras are done, for example "2 of 4 cameras", and a
+  progress bar. It first takes a few pictures from each camera, then places the cameras and draws
+  the map. The map appears when the scan is done. Click **Stop scan** to cancel. A cancelled scan
+  does not start again by itself until a camera goes live that was not live when it started.
+- **Result:** The card says how many cameras were placed, for example "Placed 3 of 4 cameras."
+  It also says how many were offline and skipped, had night pictures, gave no picture, or did not
+  show enough ground. A camera that gave no picture may need to be opened once in Peeper first.
+- **Try again in daylight:** If a camera only gave night pictures, click **Try again in daylight**.
+  Peeper builds the map again at 10:00 and says so. Click **Cancel** to drop the retry.
+  Closing Peeper drops it too.
+- **Scan stopped:** If the build fails, a red banner says "Scan stopped: the map could not be
+  built." Click **Retry**. If a map was already saved, it stays on the screen under the banner.
+- **Re-scan:** With a map on the screen, **Re-scan** in the toolbar builds it again.
 
-- **Suggestions:** When Peeper spots cameras with no area that share a saved group, place words in
-  their names, the same local network, or the same cloud account, a strip offers to **Accept** or
-  **Ignore** each group. Nothing is applied until you accept, and Peeper never calls the cloud or
-  compares camera images to build suggestions.
-- **Back to grid:** Click **Back to grid** (or the **Grid** rail button, or press `Esc`, which
-  returns focus to **Map** in the sidebar) to return to the camera grid.
-- **Manage areas:** **Manage areas** opens **Settings > Areas**, the list editor, where you create,
-  rename, delete and reorder areas and assign cameras.
+The build never moves a camera; only **Measure turning range** does. The pictures it takes are
+temporary (see [Privacy](#map-privacy-and-learned-paths)).
 
-Building a map never moves a camera unless you tick **Sweep PTZ cameras first**, and nothing
-leaves your computer.
+#### Reading the map
 
-#### After you build a map
+The map is drawn in relative coordinates, not on a street map.
 
-Click **Build map from cameras**. Peeper needs at least one camera. It works best after a few
-people have walked between cameras.
+- **Zoom:** Use **Zoom in**, **Zoom out** and **Fit** at the top right of the map, or scroll or
+  pinch to zoom at the pointer. Drag to pan. With the map focused, `+` and `-` zoom, `0` fits the
+  map and the arrow keys pan.
+- **Scale:** The bar at the bottom right shows a length with its error, for example "5 m · ±10%"
+  (good) or "~5 m · ±30%" (fair). When the scale is low there is no bar and the map says "Scale
+  unknown, bar hidden".
+- **Legend:** The legend lists what the map draws: the defined field of view, inside and outside
+  cameras, "Reach unsure" (a dashed cone where the far part is a guess), "Direction unknown" and
+  drawn blind spots.
+- **Cameras:** Each camera is a chip with its name. A "Fair" or "Low" pill shows how sure Peeper is
+  of its place. Drag a camera to move it, or select it and use the arrow keys. An arrow shows
+  which way the camera looks; it is dashed and faded when Peeper only guesses.
+- **PTZ cameras:** The arrow follows the camera when Peeper reads its pan, for example after a
+  saved position that is on the map. After a move Peeper cannot follow (a manual move, tap to
+  point, or a scan step between saved positions) the camera shows a "?" and a grey cone, and says
+  "moved, direction unknown". Peeper never moves a camera or asks it for anything extra to draw
+  the arrow.
+- **Blind spots:** Places no camera covers are drawn as "Drawn blind spot" boxes. The side panel
+  lists them with their size. Type a name in **Name this spot** to keep it.
 
-- **What Build map does:** Peeper takes five still pictures from each camera, about 20 seconds
-  apart. It skips a camera whose pictures are night or infrared. It then looks for the ground in
-  each picture and estimates where each camera stands, how high it is and where it points. A
-  progress card shows the step, and **Cancel** stops the build. When the build ends, fails or is
-  cancelled, Peeper deletes the stills. A plain build only reads pictures: it never moves a camera.
-  A camera that Peeper already knows is offline when the build starts is skipped: Peeper does not
-  ask it for pictures. If it already had a place on the map, it keeps that place and your edits;
-  it is just not measured again. The result line says how many were skipped, for example "Placed 2
-  of 5 cameras. 1 was offline and was skipped." If every camera is offline, the build stops and the
-  map is left as it is.
-- **Sweep PTZ cameras first:** This option sits under **Build map** when at least one camera can
-  pan and has saved positions. It starts unticked each time you open Peeper. Ticked, Build map first
-  runs a panorama scan (see **Scan panorama**) on each such camera, one after another, and then
-  builds the map. Ticking it and clicking Build map counts as allowing scans for this session, with
-  the same limits and alerts as a scan you start yourself. The progress card says which camera is
-  being scanned, and **Cancel** stops the scan and the build. The side panel then shows how far
-  each camera can pan, for example "Can pan about 180°, fair". If a scan is refused, stopped or
-  gives no usable range, Peeper builds the map from still pictures only and says why.
-- **What you see:** The same screen now shows the real layout on a flat ground plan, in metres. A
-  grid of 0.25 m cells shows the ground. Each camera has a cone that shows where it looks. Blind
-  spots are the gaps between covered areas, with their size in square metres. Click **Build again**
-  to make a new map. Your own edits and blind spot names stay after a rebuild.
-- **Your areas on the map:** Each area is drawn as a named zone around its cameras. Move a camera
-  on the map and its area zone changes shape to follow it. Areas that have no camera on the map
-  yet are listed beside the map.
-- **Edit areas on the map:** Select a zone to rename its area, and press `Esc` or **Close** to
-  close the zone bar. Add a new area, or move a camera to another area from the camera edit
-  panel. To delete an area, use **Settings > Areas**. These are the same areas as in
-  **Settings > Areas**.
-- **Suggested areas:** After a build, Peeper looks for cameras that sit close together and are not
-  in any area yet. It suggests an area for each group, named "Near" and the first camera's name.
-  Click **Accept** to create the area or **Ignore** to dismiss the suggestion. Peeper never changes
-  an area you already have.
-- **Rough, Fair and Good:** Peeper never shows a percentage. Each size or position carries a word
-  and a range, for example "Rough, ~3 m, ±1 m". **Rough** means a wide range and **Good** a narrow
-  one. A value you set yourself shows as "Set by you".
-- **One question:** After a build, Peeper may ask one question about the value it is least sure of,
-  for example "is this camera about 3 m above the ground?" Answer **Yes** to confirm the value,
-  **It's ___ m** to type the right value, or **Skip** to keep the estimate. Peeper never asks about
-  a value that is already Good or that you set.
-- **Edit the map:** Drag a camera to move it, or select it and use the arrow keys. In the edit
-  panel you can set its **Height**, its **Heading** and a **Known distance** to another camera.
-  When you answer the heading question, or set the heading and click **Build again**, Peeper
-  also moves the camera if it placed it only from people walking out of one camera and into it
-  later. This matters most for a camera on a wall or in a corner around a
-  bend: once you give the right heading, Peeper puts it near the right spot, usually within a few
-  metres.
-  Type a name in the blind spots list to name a blind spot. The name stays with that spot after a
-  rebuild.
-- **Which way each camera looks:** Each camera on the map has a short arrow from its dot that
-  points the way it looks. A dashed, faded arrow is a guess; correct it in the edit panel with
-  **Heading**. Hover over a camera, or use a screen reader, to hear the direction, for example
-  "facing north-east, 40 degrees". When a camera that can pan turns, the arrow follows without a
-  rebuild: after a saved position that is on the map, or when Peeper next reads the camera's pan.
-  After a move Peeper cannot follow (a manual move, tap to point, or a scan step between saved
-  positions) the camera shows a "?" and a grey cone, and says "moved, direction unknown". Peeper
-  never moves a camera or asks it for anything extra to draw the arrow.
-- **Measure turning range:** Until a PTZ camera's turning range is measured, the side panel says
-  where it looks on the map is a guess. Click **Measure turning range** under that camera and
-  answer the question. The camera turns left until it stops, then right until it stops, and then
-  comes back: to its home position if it has one, else as close as Peeper can get it. The panel
-  shows each step, and **Cancel** stops the camera and brings it back. The result is kept on the
-  map, for example "Gate turns 340 degrees, left 170, right 170." The recording of that camera
-  shows the sweep. Peeper does not measure while the camera is scanned, recording an event or
-  moving to a saved position, and only one camera at a time. Moving the camera yourself stops the
-  measurement. The camera must be on the map.
-- **Moved cameras:** When a PTZ camera moves, its place on the map no longer applies. The camera
-  turns grey and says "moved, waiting to re-locate". Peeper does not yet find its place again by
-  itself: click **Build again** to place it again. The note is kept in memory only, so it also
-  clears when you restart Peeper.
-- **Flat and 3D:** Above the map, **Flat** and **3D** switch between the ground plan and a view from
-  above at an angle. Switching does not build the map again, and the selected camera stays selected.
-  In 3D each building is a block and each standalone wall or fence a raised strip. The solid part is
-  the height Peeper is sure of; a dashed outline above it shows how much taller it could be. A
-  building whose height nothing tells is a flat outline marked "height unknown". Blue means the
-  cameras found it, grey that you set it, and the words above each one say so with **Rough**,
-  **Fair** or **Good**. Each camera sits at its height on a dashed post, with the part of the ground
-  it sees as a fan. Ground no camera sees is striped. When Peeper is unsure whether a camera is
-  inside or outside, it asks one question at a time, for example "Is Gate inside or outside?".
-  Otherwise it works this out by itself from where you drew the camera, where it stands and what it
-  sees, and the camera card says "estimated by the app".
-  **Inside** or **Outside** keeps your answer on the map and replaces Peeper's guess; **Skip** hides
-  the question until you restart Peeper. To change an answer, click the camera: the card shows your
-  answer, and **Clear answer** gives the choice back to Peeper. Use `Tab` to reach the toggle, the
-  question, each building, wall and camera; a screen reader reads their names, sources and heights.
-  A map built before Peeper found walls and heights stays flat, and **3D** only says to build the
-  map again.
-- **First 3D build:** In the panel beside the map, the **3D map** section builds walls, buildings and camera
-  heights from the 2D map. It first says whether this PC can do it: it needs 4 processors, 8 GB of
-  memory and 3 GB of free disk space, and it waits while the PC runs on battery. When the PC is not
-  ready, **Build 3D map** is off and the line above it says why. A build can take up to an hour. It
-  shows the step it is on, a progress bar and the time left, and runs in the background, so you can
-  keep using Peeper. **Cancel** stops it and keeps the work files. If it does not finish, the section
-  says why in plain words, your 2D map is untouched, and **Try the 3D build again** starts over.
-  When it finishes, the 3D view shows the result, and the work files are deleted. Quitting Peeper
-  stops a running build.
-- **Live stories:** A **Live stories** list under the map shows the stories that are running now,
-  as the same cards as the Tracking story window. Stories appear only when **Tracking story** is
-  on in **Settings > Detection**. See [Tracking story](#tracking-story).
-- **Newer or damaged map file:** If a newer Peeper made the map, you can look at it but changes
-  are not saved. If Peeper cannot read the map file at all, the map is locked: **Build again** is
-  off and the file is left as it is.
-- **Privacy:** The built map stays on this PC, in its own file apart from your areas. It holds
-  camera positions, the grid and blind spot names. It holds no tracks, no appearance data and no
-  per-crossing times.
-- **How Build map decides:** In each still Peeper looks for upright lines (poles, door frames) to
-  work out the camera angle, and for standing people to work out the camera height. When the same
-  person shows up in the stills of two cameras at the same moment, in at least three stills and
-  across at least 1 m of ground, Peeper links the two cameras and places one next to the other.
-  A link that the numbers do not agree on is dropped. This needs the person detector model to be
-  installed.
-- **This version gives a rough estimate:** A camera without enough evidence gets a default height
-  of 3 m and a default angle. A camera with no link to the others sits in a row, 6 m apart, and the
-  panel says "not linked to the others yet, so placed in a row". Sizes stay **Rough** until you set
-  a known distance. Read the map as a rough sketch and use the edit panel to correct it.
+#### Cards beside the map
+
+- **Low confidence:** Shown when the scale is low. The cameras saw too little in common to place
+  everything well, so places may be several metres off.
+- **Summary:** "N/M cameras placed", how many need a look, and how many have a good, fair or low
+  position.
+- **Camera:** Shows the selected camera, or the first one on the map. **Position** says whether
+  the place is **Auto**, **By you** or **Default**, and how sure it is (Good, Fair, Low). Click
+  **Confirm** to accept it, or **Change** to select the camera so you can drag it or use the arrow
+  keys. **Inside or outside** works the same way: **Confirm** keeps the guess, **Change** opens a
+  question, "Is the Gate indoors or outdoors?", with **Indoors**, **Outdoors**,
+  **Skip, keep as is** and **Confirm**. A message tells you what changed and offers **Undo**
+  (or Ctrl+Z). When the answer is unsure, the card shows **Inside** and **Outside** buttons.
+- **Area and distance:** Under the camera card, pick an **Area** for the camera. Under **Known
+  distance to**, choose another camera, type the **Distance (m)** and confirm. The other camera
+  moves to that distance. The line says "Saved: 12 m" or "Not saved."
+- **Not on the map yet:** A camera that Peeper cannot place is listed with the reason, for example
+  "Nothing links it to the other cameras yet". Open it to set a known distance to another camera.
+- **Live stories:** With **Tracking story** on, stories that are running show here. See
+  [Tracking story](#tracking-story).
+
+#### Areas
+
+- **New area** in the header opens a name field. Click **Create** to add it, or **Cancel**.
+- **Manage areas** opens **Settings > Areas**, where you rename or delete areas.
+- Above the map, one chip per area shows the name and its cameras, for example "Garden · 2
+  cameras". Click a chip or the area on the map to rename it. Press Esc or **Close** to leave.
+  Areas on the map change shape when a camera moves.
+- Areas that have no camera on the map yet are listed as "Not on the map yet".
+- **Suggestions:** From where cameras sit on the map, Peeper may suggest areas. Click **Accept**
+  to create one or **Ignore** to dismiss it for this session. Nothing is applied by itself.
+
+#### Measure turning range
+
+Until a PTZ camera's turning range is measured, the side panel says where it looks on the map is
+a guess. Click **Measure turning range** under that camera and answer the question. The camera
+turns left until it stops, then right until it stops, and then comes back: to its home position
+if it has one, else as close as Peeper can get it. The panel shows each step, and **Cancel** stops
+the camera and, if it has already turned, sends it back. The result is kept on the map, for example "Gate turns 340
+degrees, left 170, right 170." The recording of that camera may show the sweep. Peeper does not
+measure while a panorama scan runs, while that camera is recording or while it moves to a saved
+position, and it measures only one camera at a time. If you move the camera yourself, the
+measurement stops and the camera is not sent back. The camera must be on the map.
+
+#### Map privacy and learned paths
+
+- **Where it is kept:** The map is saved on this PC in `sitemap\site.json`. Nothing leaves the
+  PC.
+- **Pictures:** The build takes a few pictures from each camera and deletes them when it ends,
+  fails or is cancelled.
+- **Forget learned paths:** With **Tracking story** on, Peeper learns how people walk between
+  cameras, as counts only. Click **Forget learned paths** in the toolbar, then **Forget** to
+  delete it (**Cancel** or Esc keeps it). Turning **Tracking story** off or removing a camera
+  deletes it too. See [Tracking story](#tracking-story) and "Learned paths" in
+  [PRIVACY.md](../PRIVACY.md).
+- **Newer or damaged map file:** If the saved map was made by a newer Peeper, you can look at it
+  but changes are not saved, **Re-scan** is hidden, and **Confirm**, **Change** and **Retry** are off. If the
+  file cannot be read, Peeper says so, leaves it as it is and builds no new map.
 
 ### Sharper zoom
 

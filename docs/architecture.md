@@ -741,7 +741,8 @@ feature); it stays inert until `detection.story_tracking` is turned on.
 
 Privacy limits: tracks, appearance vectors and stories live in RAM only and are cleared after
 10 minutes. They are never written to disk, logged, synced, added to the alarm history or
-exposed to MCP (a test checks the MCP sources). `detection.story_alerts` exists in config
+exposed to MCP (a test checks the MCP sources). Only the learned counts are saved, in
+`learned.json`, while `story_tracking` is on. `detection.story_alerts` exists in config
 but is off by default, has no effect unless `story_tracking` is on, and nothing raises a
 notification yet: an overdue story only changes
 colour on its card.
@@ -859,7 +860,8 @@ Known gaps in this version:
   fallback: camera 0 at the origin and the others in a row 6 m apart, with the `SmUnlinked` note.
   Transit evidence is not available at build time because it needs `pose_watch::sync_story`. The
   overall scale stays Rough.
-- The app reads and writes `site.json` only; `LearnedFile` is not stored yet.
+- The build reads and writes `site.json` only. `learned/` saves `LearnedFile` while
+  `story_tracking` is on.
 
 ---
 

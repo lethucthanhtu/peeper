@@ -1,6 +1,6 @@
 # ADR-0078: 2D map: automatic calibration and the target 2D view
 
-- Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A); amended 2026-12-14 (the 2D map rebuild, see the amendment at the end); S1b (section 6a) implemented 2026-12-21 for the developer preview (the config-reset wipe path does not apply: the app has no config reset)
+- Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A); amended 2026-12-14 (the 2D map rebuild, see the amendment at the end); S1b (section 6a) implemented 2026-12-21 (the config-reset wipe path does not apply: the app has no config reset); amended 2026-12-22 (the 2D map ships in release builds, see the amendment at the end)
 - Date: 2026-12-13
 - Supersedes: ADR-0070 decision 2 (area sketch before a build) and ADR-0075 (sketch walls) for the Map screen; ADR-0068 decision 4 (asking the heading); ADR-0069's "row of unlinked cameras" drawing
 - Amends: ADR-0064 (phase order, decision 10 PTZ wording, decision 11 percent rule, story default), ADR-0060 (areas become labels), ADR-0056 and ADR-0046 picture-source rules (owner decision 2 is yes)
@@ -467,3 +467,21 @@ The owner allowed a rebuild of the 2D Map screen on 2026-12-14. This amendment c
 - **S1 scope and done.** S1 includes the anchored popover and the Undo toast. The Map screen has no Flat/3D toggle and no Build again button. S1 is done only when its frames (index, empty, placed, e-low, correct, correct-done) pass the output check against the mockup.
 - **Harness.** The screenshot harness lives in the repo as test-only code behind the `map-shots` feature (`ui/sitemap_view/shots/`). It ships in no build. The mockup itself stays outside the repo.
 - **Empty frame.** The empty frame is the S1 layout. Its consent card is S4 and is not drawn before S4.
+
+## Amendment 2026-12-22: the 2D map ships in release builds
+
+The owner decided on 2026-12-22 to ship the 2D map in the normal release builds. Until then only
+builds with the `preview` cargo feature showed it.
+
+- **What ships.** Everything built so far: S1, the rebuild and S1b. That is the **Map** row in the
+  sidebar, **Open map** in Settings > Areas, the automatic build while the Map screen is open,
+  **Re-scan**, the daylight retry, the inside/outside card and the learned paths with **Forget
+  learned paths**.
+- **Learned paths.** Every build now writes `learned.json` under the rules of section 6a: only
+  while `story_tracking` is on, and turning it off, **Forget learned paths** and removing a camera
+  wipe it. The defaults do not change: `story_tracking` stays off until the user turns it on. The
+  hint of that setting now says that the map keeps counts. Someone who turned it on in an earlier
+  release gets the file after the update, without a new question.
+- **What stays behind `preview`.** The 3D build (its check of the PC and its start), which has no
+  entry on the Map screen. The prediction layer (S2), which also flips the defaults of owner
+  decision 3, and the audio features of ADR-0079 use the same gate until they are finished.
