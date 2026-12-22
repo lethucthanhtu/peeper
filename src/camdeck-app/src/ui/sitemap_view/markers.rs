@@ -25,16 +25,17 @@ use crate::story::site::Site;
 pub(super) use crate::ui::map::a11y::set_a11y;
 use crate::ui::map::view::{frame as framed, popover, summary_list};
 use crate::ui::map::zone_bar::ZoneEdit;
+use crate::ui::map::zones;
 use crate::ui::story_card::text::fill;
 use crate::ui::theme::{self, radius};
 
 pub(super) mod glyph;
-mod label;
+pub(super) mod label;
 mod legend;
 mod scale;
 #[cfg(test)]
 mod tests;
-mod zoom;
+pub(super) mod zoom;
 
 /// The side of the area a camera or a blind spot can be hit in, pixels.
 const HIT_PX: f32 = 26.0;
@@ -113,7 +114,7 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             canvas::paint(&painter, &frame, cx.site, cone, stories);
             let to_screen = |p| frame.to_screen(p);
             let selected = mem.zone.as_ref().map(ZoneEdit::area_id);
-            let picked = crate::ui::map::zones::draw(ui, cx.zones, to_screen, selected);
+            let picked = zones::draw(ui, cx.zones, to_screen, selected);
             if let Some((zone, opener)) = picked {
                 mem.zone = Some(ZoneEdit::new(zone, opener));
                 // The zone bar above the map is drawn before the canvas: show it next frame.
@@ -140,6 +141,15 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
                 if let (Some(out), Some(at)) = (chip.guess, last) {
                     popover::guess(ui, at, &chip.camera, &chip.name, out, &mut mem.correct);
                 }
+            }
+            // After the pills of the cameras, which keep their places beside an arrow.
+            for mark in named.iter().filter_map(|chip| chip.facing) {
+                labels.reserve(mark);
+            }
+            // Before the pills of the spots, so an area name stays where it is when a spot is picked.
+            for zone in cx.zones {
+                let outline = zones::outline(zone, to_screen);
+                label::area(ui.painter(), &mut labels, outline, &zone.name);
             }
             let p = theme::palette();
             for (rect, words) in spot_pills {
@@ -251,9 +261,11 @@ fn cell_box(frame: &Frame, x: i32, y: i32) -> Rect {
 
 /// A camera chip drawn on the canvas, with what its pills say: its name, how sure its position
 /// is and, on the selected camera, the side the app guessed. `spoken` is its screen-reader name;
-/// the chip and its pills are the anchor of the correction popover.
+/// the chip and its pills are the anchor of the correction popover. `facing` is the box of its
+/// arrow or "?", when it has one.
 struct Named {
     rect: Rect,
+    facing: Option<Rect>,
     name: String,
     ink: egui::Color32,
     level: ConfidenceLabel,
@@ -325,13 +337,13 @@ fn cameras(
         let (colour, square) = legend::chip(place.side, shown);
         let painter = ui.painter();
         let selected = mem.selected.as_ref() == Some(view);
-        if let Some(facing) = facing {
-            mark::paint(painter, glyph::rect(centre, selected), facing);
-        }
+        let chip = glyph::rect(centre, selected);
+        let facing = facing.and_then(|facing| mark::paint(painter, chip, facing));
         glyph::paint(painter, centre, square, colour, selected);
         theme::paint_focus_ring(ui, &resp, radius::MD);
         named.push(Named {
-            rect: glyph::rect(centre, selected),
+            rect: chip,
+            facing,
             name,
             ink: if shown { p.text } else { p.text_muted },
             level: position.level,

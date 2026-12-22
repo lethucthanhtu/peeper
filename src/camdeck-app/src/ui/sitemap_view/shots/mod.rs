@@ -12,6 +12,7 @@
 //! - `MAP_SHOTS_MOCKUPS`: a folder with the mockup PNGs; when set, a `<id>-pair.png` puts the
 //!   mockup left of each shot.
 
+mod areas;
 mod demo;
 mod drawn;
 mod fixture;

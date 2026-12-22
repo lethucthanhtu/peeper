@@ -344,4 +344,19 @@ mod tests {
     fn an_idle_frame_keeps_the_view_fitted() {
         assert_eq!(View::Fit.dragged(fit(), Vec2::ZERO), View::Fit);
     }
+
+    #[test]
+    fn a_stored_view_is_moved_by_the_change_of_the_canvas() {
+        let view = View::default().zoom_at(fit(), 2.0, pos2(300.0, 80.0));
+        let size = vec2(400.0, 300.0);
+        let mut loaded = Vec::new();
+        let steps = [vec2(40.0, 18.0), vec2(-40.0, -18.0)];
+        egui_kittest::Harness::new_ui(|ui| {
+            let site = egui::Id::unique("site");
+            store(ui, site, size, view);
+            loaded = steps.map(|by| load(ui, site, size + by)).to_vec();
+        });
+        assert_eq!(loaded, steps.map(|by| view.grown(by)));
+        assert_ne!(loaded[0], view, "a fixed view follows the edge");
+    }
 }

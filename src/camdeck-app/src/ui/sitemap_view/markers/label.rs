@@ -1,5 +1,6 @@
 //! The pills beside a marker on the flat map: a camera's name and, when its position is not
-//! sure, how sure it is; the words of a drawn blind spot. A block of pills goes under its marker,
+//! sure, how sure it is; the words of a drawn blind spot; and the name of an area at its outline.
+//! A block of pills goes under its marker,
 //! or to another side or a corner when an earlier block already sits there (audit D-map-01) or the
 //! block would be cut off at the edge of the canvas.
 
@@ -12,7 +13,7 @@ use crate::i18n::map::map2d_edit as say;
 use crate::ui::map::view::pill;
 use crate::ui::sitemap_view::iso::{Place, PlaceFrom};
 use crate::ui::sitemap_view::words;
-use crate::ui::theme;
+use crate::ui::theme::{self, radius, space, text};
 
 /// Space between a marker and its block of pills, pixels.
 const GAP_PX: f32 = 7.0;
@@ -22,6 +23,8 @@ const STACK_PX: f32 = 2.0;
 const APART_PX: f32 = 1.0;
 /// Opacity of a confidence pill's edge.
 const EDGE_ALPHA: f32 = 0.6;
+/// Opacity of the ground behind an area's name, so the faint words read on a tinted blind spot.
+const GROUND_ALPHA: f32 = 0.75;
 
 /// The places the blocks took this frame, so a later block moves off an earlier one.
 pub struct Labels {
@@ -64,11 +67,48 @@ impl Labels {
             Align2::LEFT_BOTTOM.anchor_size(marker.right_top() + across, size),
             Align2::RIGHT_BOTTOM.anchor_size(marker.left_top() - gap, size),
         ];
+        self.first_free(places, |r| !r.intersects(marker))
+    }
+
+    /// The box of a name of `size` at the outline of an area: just above its top left corner,
+    /// else inside that corner, else at the other corners and sides. `None` when every place is
+    /// taken or the area is off the canvas; the name then stays in the area's screen-reader name.
+    fn at_outline(&mut self, outline: Rect, size: Vec2) -> Option<Rect> {
+        let room = self.canvas.size();
+        if !self.canvas.intersects(outline) || size.x > room.x || size.y > room.y {
+            return None;
+        }
+        // Past the rounded corner.
+        let along = Vec2::X * space::XS;
+        let (top_left, top_right) = (outline.left_top() + along, outline.right_top() - along);
+        let bottom_left = outline.left_bottom() + along;
+        let bottom_right = outline.right_bottom() - along;
+        let places = [
+            Align2::LEFT_BOTTOM.anchor_size(top_left, size),
+            Align2::LEFT_TOP.anchor_size(top_left, size),
+            Align2::RIGHT_BOTTOM.anchor_size(top_right, size),
+            Align2::RIGHT_TOP.anchor_size(top_right, size),
+            Align2::LEFT_TOP.anchor_size(bottom_left, size),
+            Align2::LEFT_BOTTOM.anchor_size(bottom_left, size),
+            Align2::RIGHT_TOP.anchor_size(bottom_right, size),
+            Align2::RIGHT_BOTTOM.anchor_size(bottom_right, size),
+            Align2::RIGHT_TOP.anchor_size(outline.left_top(), size),
+            Align2::LEFT_TOP.anchor_size(outline.right_top(), size),
+        ];
+        self.first_free(places, |_| true)
+    }
+
+    /// Takes the first of `places` that is free and passes `keep`, each slid into the canvas.
+    fn first_free<const N: usize>(
+        &mut self,
+        places: [Rect; N],
+        keep: impl Fn(&Rect) -> bool,
+    ) -> Option<Rect> {
         let taken = |r: &Rect| self.taken.iter().any(|t| t.expand(APART_PX).intersects(*r));
         let free = places
             .into_iter()
             .map(|r| slid_into(self.canvas, r))
-            .find(|r| !r.intersects(marker) && !taken(r))?;
+            .find(|r| keep(r) && !taken(r))?;
         self.taken.push(free);
         Some(free)
     }
@@ -165,6 +205,23 @@ pub fn paint(
     last
 }
 
+/// The ground behind an area's name.
+pub fn area_ground() -> Color32 {
+    theme::palette().bg_app.gamma_multiply(GROUND_ALPHA)
+}
+
+/// Paints the name of an area, small and faint, in the first free place at its `outline`.
+pub fn area(painter: &egui::Painter, labels: &mut Labels, outline: Rect, name: &str) {
+    let ink = theme::palette().text_faint;
+    let galley = painter.layout_no_wrap(name.to_owned(), theme::font(text::CAPTION), ink);
+    // Room on every side, so a name never sits tight against a mark or a pill.
+    let pad = Vec2::splat(space::XS);
+    if let Some(at) = labels.at_outline(outline, galley.size() + 2.0 * pad) {
+        painter.rect_filled(at, radius::MD, area_ground());
+        painter.galley(at.min + pad, galley, ink);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{pos2, vec2};
@@ -242,6 +299,38 @@ mod tests {
         let placed = labels.around(marker(), vec2(20.0, 20.0));
         let placed = placed.expect("a free place");
         assert!(!placed.intersects(below), "{placed:?} covers {below:?}");
+    }
+
+    #[test]
+    fn an_area_name_sits_above_its_top_left_corner_until_a_mark_is_there() {
+        let outline = Rect::from_min_size(pos2(60.0, 60.0), vec2(80.0, 80.0));
+        let size = vec2(40.0, 20.0);
+        let mut labels = labels();
+        let above = labels.at_outline(outline, size).expect("a free place");
+        assert!(above.bottom() <= outline.top() && above.left() < outline.center().x);
+        let mut labels = self::labels();
+        labels.reserve(Rect::from_min_size(pos2(60.0, 34.0), vec2(24.0, 24.0)));
+        let inside = labels.at_outline(outline, size).expect("a free place");
+        assert!(outline.contains_rect(inside), "{inside:?} left the area");
+    }
+
+    #[test]
+    fn an_area_name_stays_on_the_canvas_and_goes_when_its_area_is_off_it() {
+        let canvas = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 200.0));
+        let size = vec2(40.0, 20.0);
+        let bigger = canvas.expand(500.0);
+        let placed = labels().at_outline(bigger, size).expect("a free place");
+        assert!(canvas.contains_rect(placed), "{placed:?} is cut off");
+        let off = canvas.translate(vec2(300.0, 0.0));
+        assert!(labels().at_outline(off, size).is_none());
+    }
+
+    #[test]
+    fn an_area_name_with_no_free_place_is_left_out() {
+        let mut labels = labels();
+        labels.reserve(labels.canvas);
+        let outline = Rect::from_min_size(pos2(60.0, 60.0), vec2(80.0, 80.0));
+        assert!(labels.at_outline(outline, vec2(40.0, 20.0)).is_none());
     }
 
     #[test]

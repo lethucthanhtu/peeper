@@ -13,6 +13,7 @@ use super::demo::{CAMS, GATE, SPOTS};
 use super::fixture::{self, Shot};
 use super::frames::Scene;
 use crate::i18n::map::map2d_canvas as say;
+use crate::i18n::map::scale;
 use crate::i18n::{self, Lang};
 use crate::sitemap::reach_m;
 use crate::ui::grid::GridMemory;
@@ -24,7 +25,7 @@ use crate::ui::sitemap_view::{badge, canvas, mark};
 use crate::ui::theme;
 
 /// The shapes drawn wholly or partly on the canvas in `shot`, and the canvas's rectangle.
-fn drawn(shot: Shot) -> (Rect, Vec<ClippedShape>) {
+pub(super) fn drawn(shot: Shot) -> (Rect, Vec<ClippedShape>) {
     let Shot { state, mut view } = shot;
     let mut sketch = Map2dState::default();
     let mut grid = GridMemory::default();
@@ -40,14 +41,14 @@ fn drawn(shot: Shot) -> (Rect, Vec<ClippedShape>) {
             crate::ui::map::show(ui, &state, &NoTiles, &mut sketch, &mut view, &mut grid);
         });
     harness.run_steps(3);
-    let rect = harness.get_by_label_contains("Map view.").rect();
+    let rect = harness.get_by_label(scale::surface()).rect();
     let shapes = harness.output().shapes.iter();
     let on_canvas = shapes.filter(|c| rect.intersects(c.shape.visual_bounding_rect()));
     (rect, on_canvas.cloned().collect())
 }
 
 /// The words on the canvas, each with its box; words cut off by the clip rectangle are left out.
-fn words(shapes: &[ClippedShape]) -> Vec<(String, Rect)> {
+pub(super) fn words(shapes: &[ClippedShape]) -> Vec<(String, Rect)> {
     shapes
         .iter()
         .filter_map(|c| match &c.shape {
@@ -214,7 +215,7 @@ fn an_indoor_camera_is_a_green_square_and_the_selected_one_has_a_ring() {
 }
 
 /// The ends of the straight pieces of `colour` on the canvas, such as the dashes of a line.
-fn dashes(shapes: &[ClippedShape], colour: Color32) -> Vec<[Pos2; 2]> {
+pub(super) fn dashes(shapes: &[ClippedShape], colour: Color32) -> Vec<[Pos2; 2]> {
     let pieces = shapes.iter().filter_map(|c| match &c.shape {
         Shape::LineSegment { points, stroke } if stroke.color == colour => Some(*points),
         _ => None,

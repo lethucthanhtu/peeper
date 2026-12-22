@@ -1,18 +1,25 @@
-//! The areas drawn on the built map (ADR-0070): one translucent, named, focusable zone per area.
+//! The areas drawn on the built map (ADR-0070): one focusable outline per area, dotted and faint
+//! until the area is picked or has the focus.
 //!
 //! The geometry comes from [`crate::sitemap::zones`]; this file only paints it and reports which
 //! zone the owner picked. Zones are drawn under the cameras, so a camera inside a zone still
-//! takes the click.
+//! takes the click. The names come after the cameras, where there is room for them (the map's
+//! `label` module).
 
-use eframe::egui::{self, CornerRadius, Pos2, Rect, Sense, Stroke, accesskit::Role};
+use eframe::egui::epaint::{CornerRadiusF32, RoundedRect, tessellator::path};
+use eframe::egui::{self, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, accesskit::Role};
 
 use crate::i18n;
 use crate::sitemap::zones::Zone;
 use crate::ui::map::a11y::set_a11y;
-use crate::ui::theme::{self, radius, space, text};
+use crate::ui::theme::{self, radius};
 
-/// How transparent a zone's fill is, so the ground and the cones show through.
+/// How transparent the fill of the picked zone is, so the ground and the cones show through.
 const FILL_ALPHA: f32 = 0.45;
+/// Opacity of the outline of a zone that is not picked, and its dots and gaps, pixels.
+const DOTTED_ALPHA: f32 = 0.6;
+const DOT_PX: f32 = 2.0;
+const DOT_GAP_PX: f32 = 5.0;
 
 /// Where the zone that should take the focus back is kept until it is drawn.
 fn refocus_key() -> egui::Id {
@@ -35,6 +42,32 @@ pub(crate) fn take_refocus(ui: &egui::Ui, resp: &egui::Response) {
     }
 }
 
+/// The box of `zone` on the screen.
+pub(crate) fn outline(zone: &Zone, to_screen: impl Fn([f32; 2]) -> Pos2) -> Rect {
+    Rect::from_two_pos(to_screen(zone.min), to_screen(zone.max))
+}
+
+/// The colour of the outline of a zone that is not picked.
+pub(crate) fn dotted_colour() -> egui::Color32 {
+    theme::palette().text_faint.gamma_multiply(DOTTED_ALPHA)
+}
+
+/// Paints the dotted outline of a zone filling `rect`.
+fn dotted(painter: &egui::Painter, rect: Rect) {
+    let corner = f32::from(radius::MODAL);
+    // Zoomed in, a zone is many times the canvas: the sides out of sight move to just outside it.
+    let seen = painter.clip_rect().expand(2.0 * corner);
+    if !seen.intersects(rect) {
+        return;
+    }
+    let shape = RoundedRect::new(rect.intersect(seen), CornerRadiusF32::same(corner));
+    let mut line = Vec::new();
+    path::rounded_rectangle(&mut line, shape);
+    line.extend(line.first().copied());
+    let stroke = Stroke::new(1.0, dotted_colour());
+    painter.extend(Shape::dashed_line(&line, stroke, DOT_PX, DOT_GAP_PX));
+}
+
 /// Paints `zones` with `to_screen` (site metres to screen pixels). `selected` is the area whose
 /// zone is outlined; returns the zone the owner clicked or activated, with its widget id.
 pub(crate) fn draw<'z>(
@@ -46,7 +79,7 @@ pub(crate) fn draw<'z>(
     let pal = theme::palette();
     let mut picked = None;
     for zone in zones {
-        let rect = Rect::from_two_pos(to_screen(zone.min), to_screen(zone.max));
+        let rect = outline(zone, &to_screen);
         let id = ui.make_persistent_id(("map.zone", &zone.area_id));
         let resp = ui.interact(rect, id, Sense::click());
         take_refocus(ui, &resp);
@@ -58,26 +91,17 @@ pub(crate) fn draw<'z>(
             None,
         );
         let active = selected == Some(zone.area_id.as_str()) || resp.has_focus();
-        let stroke = if active {
-            Stroke::new(2.0, pal.accent)
+        if active {
+            ui.painter().rect(
+                rect,
+                CornerRadius::same(radius::MODAL),
+                pal.accent_soft.gamma_multiply(FILL_ALPHA),
+                Stroke::new(2.0, pal.accent),
+                egui::StrokeKind::Inside,
+            );
         } else {
-            Stroke::new(1.0, pal.border_strong)
-        };
-        let cr = CornerRadius::same(radius::MODAL);
-        ui.painter().rect(
-            rect,
-            cr,
-            pal.accent_soft.gamma_multiply(FILL_ALPHA),
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().text(
-            rect.left_top() + egui::vec2(space::SM, space::XS),
-            egui::Align2::LEFT_TOP,
-            &zone.name,
-            theme::font_semibold(text::BODY_SM),
-            pal.text,
-        );
+            dotted(ui.painter(), rect);
+        }
         theme::paint_focus_ring(ui, &resp, radius::MODAL);
         if resp.clicked() {
             picked = Some((zone, id));

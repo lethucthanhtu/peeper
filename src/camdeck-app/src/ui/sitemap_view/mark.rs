@@ -104,33 +104,36 @@ fn phrase(yaw_deg: f32) -> String {
 }
 
 /// Paints the facing mark of a camera whose glyph fills `glyph`: a dashed, faded arrow when its heading is
-/// guessed, a "?" when it is unknown. A sure heading needs no mark, its cone shows it.
-pub fn paint(painter: &egui::Painter, glyph: Rect, facing: Facing) {
+/// guessed, a "?" when it is unknown. A sure heading needs no mark, its cone shows it. Gives back
+/// the box of what it painted.
+pub fn paint(painter: &egui::Painter, glyph: Rect, facing: Facing) -> Option<Rect> {
     let centre = glyph.center();
     let radius = glyph.width() * 0.5;
     let Facing::Known(h) = facing else {
-        painter.text(
+        return Some(painter.text(
             bearing::tip(centre, QUESTION_DEG, radius + QUESTION_PX),
             egui::Align2::CENTER_CENTER,
             "?",
             theme::font(theme::text::CAPTION),
             canvas::camera_colour(false),
-        );
-        return;
+        ));
     };
     if !h.guessed {
-        return;
+        return None;
     }
     let colour = canvas::camera_colour(true).gamma_multiply(GUESS_ALPHA);
     let start = bearing::tip(centre, h.yaw_deg, radius + START_PX);
     let end = bearing::tip(centre, h.yaw_deg, radius + SHAFT_END_PX);
     let shaft = Stroke::new(SHAFT_PX, colour);
     painter.extend(Shape::dashed_line(&[start, end], shaft, DASH_PX, DASH_PX));
+    let head = head(centre, h.yaw_deg, radius + SHAFT_END_PX);
     painter.add(Shape::convex_polygon(
-        head(centre, h.yaw_deg, radius + SHAFT_END_PX).to_vec(),
+        head.to_vec(),
         Color32::TRANSPARENT,
         Stroke::new(1.5, colour),
     ));
+    let [tip, left, right] = head;
+    Some(Rect::from_points(&[start, tip, left, right]).expand(SHAFT_PX * 0.5))
 }
 
 /// The three corners of the arrow head pointing along `deg`, its base `from` pixels off `centre`.
@@ -172,6 +175,22 @@ mod tests {
             "Gate moved, direction unknown"
         );
         assert_eq!(label("Gate", true, None), "Camera Gate");
+    }
+
+    #[test]
+    fn only_a_mark_that_is_painted_gives_back_its_box() {
+        let chip = Rect::from_center_size(Pos2::new(100.0, 100.0), egui::Vec2::splat(24.0));
+        egui_kittest::Harness::new_ui(|ui| {
+            theme::install(ui.ctx());
+            let paint = |facing| paint(ui.painter(), chip, facing);
+            assert_eq!(paint(heading(90.0, false)), None);
+            let arrow = paint(heading(90.0, true)).expect("an arrow");
+            let tip = chip.right() + SHAFT_END_PX + HEAD_PX;
+            assert!(arrow.left() > chip.right() && arrow.right() >= tip);
+            let question = paint(Facing::Unknown).expect("a question mark");
+            let at = bearing::tip(chip.center(), QUESTION_DEG, 12.0 + QUESTION_PX);
+            assert!(question.contains(at) && !question.intersects(chip));
+        });
     }
 
     #[test]

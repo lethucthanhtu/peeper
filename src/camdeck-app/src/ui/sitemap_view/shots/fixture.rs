@@ -184,7 +184,7 @@ fn views_of(site: &mut SiteFile, n: usize) -> impl Iterator<Item = (&ViewKey, &m
         .filter(move |(v, _)| v.camera == cam)
 }
 
-fn view_of(state: &AppState, n: usize) -> ViewKey {
+pub(super) fn view_of(state: &AppState, n: usize) -> ViewKey {
     let site = state.sitemap.site.as_ref().expect("a built map");
     site.cameras
         .keys()
