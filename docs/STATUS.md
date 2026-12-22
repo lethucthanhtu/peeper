@@ -19,12 +19,12 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 ## Current release
 
 - Latest release: tag `v0.5.50`.
-- `main` is at version 0.5.58. It is built and installed locally. It is not released, not tagged and not pushed.
+- `main` is at version 0.5.59 and pushed. It is not released and not tagged.
 
 ## Owner priorities (2026-12-14)
 
 1. The Peeper account login (sync, multi-device) is the important feature. It is fixed first.
-2. The 2D map and the audio-intelligence features move to later versions. For now they live only in developer builds. A `preview` cargo feature that keeps them out of release builds is planned.
+2. The audio-intelligence features move to later versions. The 2D map ships in every build since 0.5.59 (owner, 2026-12-22); the `preview` cargo feature now gates only the 3D machine check.
 
 ## Done in W21
 
@@ -35,7 +35,7 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 - 2D map rebuild, matched to the mockup: header and area chips, canvas frame with chips, pills and legend, side cards, the inside/outside popover with an Undo toast. The Flat/3D switch and the 3D view are gone.
 - Legal to-do for server-held data is parked in [legal-todo.md](legal-todo.md). It must be done before server data opens to any user other than the owner.
 - `preview` gate audit: the 3D machine check no longer runs in release builds; tests prove that no map entry runs without the `preview` feature.
-- ADR-0078 S1b (developer builds only): learned paths are saved in `learned.json` and restored after a restart, and a "Forget learned paths" action is added. Tracking off, Forget and camera removal delete the data. `PRIVACY.md` is updated.
+- ADR-0078 S1b: learned paths are saved in `learned.json` and restored after a restart, and a "Forget learned paths" action is added. Tracking off, Forget and camera removal delete the data. `PRIVACY.md` is updated.
 - [ADR-0079](adr/0079-audio-intelligence-talk-detection-captions-ducking.md) S1, the Windows ducking spike: no ducking at any policy. Do not run it again without a new owner OK.
 
 ## W21 design (accepted 2026-12-13)
@@ -67,14 +67,21 @@ ADR-0079:
 6. The captions model is bundled in the installer when captions ship.
 7. Crash restore uses the Windows ducking policy only; the limits are shown in Settings. Peeper does not restore other apps' audio.
 
+## Done in W22
+
+- The 2D map ships in release builds. Looks for a map build are taken only while story tracking is on.
+- EZVIZ cloud live audio: the bridge logs the audio codec and why audio is dropped; G.711 over RTP goes to the audio path.
+
 ## Next step
 
-The account login is provisionally accepted. The `preview` gate audit and ADR-0078 S1b are done. Next, in this order:
+The account login is provisionally accepted. Next, in this order:
 
-1. ADR-0078 S2 (developer builds only): the predicted path on the map, sinks and the within-view ground prediction, with its accuracy gate and a check against the mockup.
-2. The next sign-in methods (user name and password, a code by email, family share) wait for the owner's design decisions.
-3. Login follow-ups: a full two-device test, and the small review items that are still open.
-4. A push and a release of 0.5.58 with the owner's OK.
+1. Off-LAN EZVIZ audio: read the 0.5.59 logs from a machine off the LAN and fix the cause.
+2. Sign-in by email code and family share (ADR-0086, not yet written): the owner answered the design questions; a few remain open.
+3. EZVIZ talk off the LAN: waiting for the owner to pick the official EZVIZ SDK or a live probe.
+4. ADR-0078 S2: the predicted path on the map, with its accuracy gate.
+5. Login follow-ups: a full two-device test, and the small review items that are still open.
+6. A release with the owner's OK.
 
 ## Open gates
 
