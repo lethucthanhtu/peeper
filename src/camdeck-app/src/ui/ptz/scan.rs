@@ -2,8 +2,8 @@
 //! and the banner with Stop that shows on the tile while the camera is being scanned.
 //!
 //! The banner is drawn whether or not the PTZ chrome is visible, so a scan never runs unseen.
-//! The dialog that sets a scan up is [`super::scan_dialog`]; only the UI sends `Approve` and
-//! `Start`, no agent or MCP tool can.
+//! The dialog that sets a scan up is [`super::scan_dialog`]; only it sends `Approve`.
+//! `Start` comes from the dialog or the 2D map; no agent or MCP tool can send either.
 
 use eframe::egui::{self, Align2, Rect, RichText, Stroke};
 

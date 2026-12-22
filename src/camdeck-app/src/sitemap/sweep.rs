@@ -1,10 +1,10 @@
 //! "Sweep PTZ cameras first" before Build map (ADR-0064 P1, owner decision: the map uses PTZ to
 //! sweep when the camera can).
 //!
-//! The owner ticks the option and presses Build map; the UI sends the approval and a list of
-//! ready plans. This module runs a panorama scan on each camera one after another, through the
-//! scan feature and nothing else: every move is the scan's own approved `Start`, so the map
-//! still never commands a camera by itself and no agent or MCP tool can begin a sweep. When a
+//! This module gets a list of ready plans and runs a panorama scan on each camera one after
+//! another, through the scan feature and nothing else: every move belongs to a scan started
+//! with [`ScanOrigin::Map`], which needs no session approval (ADR-0078 section 4) but passes
+//! every other start check. No agent or MCP tool can begin a sweep. When a
 //! scan finishes, its pan range becomes a [`PanReach`] for the camera; when the list is empty
 //! the normal still-based build starts. A scan that is refused, stopped or fails ends the sweep
 //! early and the build still runs, with a short reason (no camera name) for the owner.
@@ -39,7 +39,7 @@ pub enum Fallback {
 /// Where the sweep is: the cameras still to scan, the one scanning now and what was learned.
 #[derive(Clone, Debug, Default)]
 pub struct Sweep {
-    /// Cameras still to scan, with the plan the owner approved for each.
+    /// Cameras still to scan, with the plan for each.
     pending: VecDeque<(DeviceId, ScanPlan)>,
     /// The camera being scanned now.
     current: Option<DeviceId>,
@@ -89,8 +89,8 @@ impl Sweep {
 /// The owner asked to sweep `plans` (one per scannable PTZ camera) and then build.
 ///
 /// Nothing runs when the map is read-only or a build or sweep is already going. With no plan
-/// the build runs on stills alone and the note says why. The caller must have sent the session
-/// approval first; without it the scan feature refuses the first start and the build falls back.
+/// the build runs on stills alone and the note says why. No session approval is needed, and the
+/// sweep never grants one for later dialog scans.
 pub(super) fn begin(
     state: &mut AppState,
     plans: Vec<(DeviceId, ScanPlan)>,

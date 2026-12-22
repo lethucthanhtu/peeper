@@ -10,7 +10,7 @@
 //!
 //! The map never commands a camera by itself: it reacts to moves somebody else made. The one
 //! exception is "Sweep PTZ cameras first" ([`sweep`]), which runs panorama scans, and every
-//! scan move there is the scan feature's own approved `Start`, never a [`SitemapEffect`]. No
+//! scan move there belongs to the scan feature's own `Start`, never to a [`SitemapEffect`]. No
 //! [`SitemapEffect`] can move a camera (the test `no_sitemap_effect_moves_a_camera` matches every
 //! variant), and the site file holds no tracks, appearance data or per-crossing timestamps.
 
@@ -93,8 +93,8 @@ pub enum SitemapMsg {
     /// The owner pressed "Forget learned paths" on the Map toolbar.
     ForgetLearned,
     /// The owner pressed Build map with "Sweep PTZ cameras first" ticked. Each pair is a PTZ
-    /// camera and the scan plan the UI made for it; the session's scan approval must have been
-    /// sent first. The cameras are scanned one after another, then the normal build runs.
+    /// camera and the scan plan the UI made for it; no session approval is needed (ADR-0078
+    /// section 4). The cameras are scanned one after another, then the normal build runs.
     SweepThenBuild(Vec<(camdeck_core::ids::DeviceId, crate::state::scan::ScanPlan)>),
     /// The owner asked to build again at the next [`DAYLIGHT_HOUR`]:00.
     RetryInDaylight,
