@@ -100,7 +100,7 @@ pub struct SettingsView {
     pub recordings_default: PathBuf,
     /// `DataDir::detect_gpu_marker()`: the GPU crash marker of the detection worker.
     pub detect_gpu_marker: PathBuf,
-    /// `<DataDir>/sitemap/learned.json`: what the story engine learned (developer preview only).
+    /// `<DataDir>/sitemap/learned.json`: what the story engine learned.
     pub learned_file: PathBuf,
 }
 

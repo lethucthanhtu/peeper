@@ -29,10 +29,9 @@ pub(super) fn vk(cam: &str) -> ViewKey {
     }
 }
 
-/// A preview build with tracking on and these cameras configured.
+/// Tracking on and these cameras configured.
 pub(super) fn input(cams: &[&str]) -> SyncInput {
     SyncInput {
-        preview: true,
         tracking: true,
         forget_epoch: 0,
         cameras: cams.iter().map(|c| key(c)).collect::<BTreeSet<_>>(),

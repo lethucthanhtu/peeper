@@ -591,9 +591,8 @@ pub fn list(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::XS;
-            // The Map row is a developer-preview entry (see `state::preview`).
             let focus_map = std::mem::take(&mut ls.focus_area_map);
-            if state.preview && map_row::show(ui, state.map_open, focus_map) {
+            if map_row::show(ui, state.map_open, focus_map) {
                 msgs.push(Msg::ToggleMap);
             }
             let ids: Vec<DeviceId> = cams.iter().map(|c| c.id.clone()).collect();
@@ -1268,10 +1267,7 @@ pub(crate) mod tests {
             pages,
             ..GridLayout::default()
         };
-        // The list shows its Map row, as in a developer-preview build.
-        let mut state = AppState::new(&dir, &cfg, layout);
-        state.preview = true;
-        state
+        AppState::new(&dir, &cfg, layout)
     }
 
     #[test]

@@ -1,5 +1,4 @@
-//! The 2D sketch map entry card at the top of Settings > Areas (ADR-0060 addendum). It is shown
-//! only in developer-preview builds; see [`crate::state::preview`].
+//! The 2D sketch map entry card at the top of Settings > Areas (ADR-0060 addendum).
 
 use eframe::egui::{self, RichText};
 

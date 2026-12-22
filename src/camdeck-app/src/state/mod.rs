@@ -108,7 +108,7 @@ pub struct AppState {
     pub playback: Option<PlaybackState>,
     /// Whether the 2D area sketch map is open in the central pane (ADR-0060 addendum).
     pub map_open: bool,
-    /// Whether developer-preview features (the 2D map) are on: [`preview::PREVIEW`] at start.
+    /// Whether developer-preview features (the 3D build) are on: [`preview::PREVIEW`] at start.
     pub preview: bool,
     /// When each running recording started.
     pub recordings: HashMap<DeviceId, Instant>,

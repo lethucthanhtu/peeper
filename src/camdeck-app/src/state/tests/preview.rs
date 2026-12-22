@@ -1,4 +1,4 @@
-//! Release builds (preview off) keep the 2D map closed and its build pipeline idle.
+//! Release builds (preview off) open and build the 2D map; the 3D build stays behind the gate.
 
 use super::*;
 use camdeck_pano::protocol::build3d::Resolution;
@@ -19,40 +19,29 @@ fn the_preview_flag_follows_the_cargo_feature() {
 }
 
 #[test]
-fn without_preview_no_msg_opens_the_map() {
+fn without_preview_the_map_opens_and_closes() {
     let mut st = release_state();
-    for msg in [Msg::OpenMap, Msg::ToggleMap, Msg::ToggleMap] {
-        assert!(update(&mut st, msg).is_empty());
-        assert!(!st.map_open);
-    }
-}
-
-#[test]
-fn without_preview_no_msg_starts_the_map_build() {
-    let mut st = release_state();
-    for msg in [
-        SitemapMsg::StartBuild,
-        SitemapMsg::SweepThenBuild(Vec::new()),
-        SitemapMsg::RetryInDaylight,
-        SitemapMsg::DaylightDue(1),
+    for (msg, open) in [
+        (Msg::OpenMap, true),
+        (Msg::ToggleMap, false),
+        (Msg::ToggleMap, true),
     ] {
-        assert!(update(&mut st, Msg::Sitemap(msg)).is_empty());
+        update(&mut st, msg);
+        assert_eq!(st.map_open, open);
     }
-    assert!(!st.sitemap.retry.waiting);
-    assert!(!st.sitemap.build.is_busy());
 }
 
 #[test]
-fn with_preview_the_map_opens_and_a_daylight_retry_is_armed() {
-    let mut st = plain_state();
-    st.preview = true;
-    update(&mut st, Msg::OpenMap);
-    assert!(st.map_open);
+fn without_preview_a_map_build_and_a_daylight_retry_start() {
+    let mut st = state_with(&camdeck_core::ids::DeviceId::lan("synthetic-1"));
+    st.preview = false;
     update(&mut st, Msg::Sitemap(SitemapMsg::RetryInDaylight));
     assert!(st.sitemap.retry.waiting);
+    update(&mut st, Msg::Sitemap(SitemapMsg::StartBuild));
+    assert!(st.sitemap.build.is_busy());
 }
 
-/// A release build that finds a map file from an earlier developer build.
+/// The app start finds a saved map.
 fn loaded_map() -> Msg {
     Msg::Sitemap(SitemapMsg::Loaded(Some(Box::new(Opened {
         file: crate::build3d::runner::fake::site(1.0),

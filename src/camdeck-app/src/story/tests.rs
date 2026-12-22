@@ -46,10 +46,7 @@ fn state_with(ids: &[DeviceId], cam: CameraDetection) -> AppState {
     }
     cfg.detection.enabled = true;
     cfg.detection.story_tracking = true;
-    let mut state = AppState::new(&dir, &cfg, Layout::default());
-    // The learned file is never read or written here: `dir` is not a temp dir.
-    state.preview = false;
-    state
+    AppState::new(&dir, &cfg, Layout::default())
 }
 
 /// Objects mode where only vehicles raise alarms.

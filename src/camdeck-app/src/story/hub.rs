@@ -51,8 +51,7 @@ impl Cam {
 }
 
 /// Per-camera trackers and the story engine. Nothing in it is logged; tracks and stories stay
-/// in RAM. Only the learned aggregates are saved, in developer-preview builds (see
-/// [`crate::learned`]).
+/// in RAM. Only the learned aggregates are saved (see [`crate::learned`]).
 pub struct Hub {
     engine: StoryEngine,
     saver: Saver,

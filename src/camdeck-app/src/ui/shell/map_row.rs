@@ -1,5 +1,4 @@
-//! The Map row at the top of the sidebar camera list. It is shown only in developer-preview
-//! builds; see [`crate::state::preview`].
+//! The Map row at the top of the sidebar camera list.
 
 use eframe::egui::{self, Sense};
 
@@ -9,7 +8,7 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::theme::{self, radius, space, text};
 
 /// Compact button at the top of the sidebar list that opens/toggles the Map screen
-/// (ADR-0070). Shown in every preview build so users can reach the map before creating areas.
+/// (ADR-0070). Always shown, so users can reach the map before creating areas.
 /// `focus` moves keyboard focus to it; returns whether it was clicked.
 pub(super) fn show(ui: &mut egui::Ui, active: bool, focus: bool) -> bool {
     let label = i18n::t(Key::MapTitle);

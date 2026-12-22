@@ -1,10 +1,9 @@
 //! Keeping what the story engine learned across restarts (ADR-0078 section 6a).
 //!
 //! [`Saver`] copies the engine's aggregates (zones, transit histograms, sink counts) to
-//! `<DataDir>/sitemap/learned.json` and back. Developer-preview builds only: without the preview
-//! gate it never reads, writes or deletes anything. Turning `story_tracking` off, the "Forget
-//! learned paths" action and removing a camera each wipe the data, in RAM and on disk. The file
-//! holds counts only: no person, track or time of day.
+//! `<DataDir>/sitemap/learned.json` and back, only while `story_tracking` is on. Turning
+//! `story_tracking` off, the "Forget learned paths" action and removing a camera each wipe the
+//! data, in RAM and on disk. The file holds counts only: no person, track or time of day.
 
 mod saver;
 mod store;

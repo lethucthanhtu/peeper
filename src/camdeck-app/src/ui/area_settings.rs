@@ -253,10 +253,8 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, panel: &mut AreaPanel) -> Vec<M
     );
     ui.add_space(space::MD);
 
-    // 0. 2D sketch map entry card, developer-preview builds only (ADR-0060 addendum)
-    if state.preview {
-        map_entry::card(ui, &mut msgs);
-    }
+    // 0. 2D sketch map entry card (ADR-0060 addendum)
+    map_entry::card(ui, &mut msgs);
 
     // 1. Create area card
     create_area_card(ui, state, panel, &mut msgs);

@@ -1655,7 +1655,9 @@ pub fn lookup(key: Key) -> &'static str {
         // --- lane mapp0a ---
         Key::StoryTitle => "Tracking story",
         Key::StoryEmpty => "No one is being followed right now.",
-        Key::StoryRamNote => "Kept in memory only and cleared after 10 minutes.",
+        Key::StoryRamNote => {
+            "Stories stay in memory only and are cleared after 10 minutes. Only counts of how people walk between cameras are kept, on this PC, until you turn tracking off."
+        }
         Key::StoryPerson => "Person",
         Key::StoryVehicle => "Vehicle",
         Key::StoryAnimal => "Animal",
@@ -1735,7 +1737,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         // --- lane mapp0b ---
         Key::SettingsStoryTrackingHint => {
-            "Follows people across cameras. Tracks stay in memory only and are wiped after 10 minutes."
+            "Follows people across cameras. Tracks stay in memory only and are wiped after 10 minutes. The map keeps only counts of how people walk between cameras, on this PC, until you turn this off."
         }
         Key::MapZonesUnplaced => "Not on the map yet: {names}",
         Key::MapCameraArea => "Area",

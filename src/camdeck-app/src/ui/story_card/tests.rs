@@ -169,7 +169,9 @@ fn cards_are_labelled_groups() {
         egui::accesskit::Role::Group,
         "Person left Gate. Expected at Yard in 8–15 s. At Yard (likely)",
     );
-    harness.get_by_label("Kept in memory only and cleared after 10 minutes.");
+    harness.get_by_label(
+        "Stories stay in memory only and are cleared after 10 minutes. Only counts of how people walk between cameras are kept, on this PC, until you turn tracking off.",
+    );
 }
 
 #[test]

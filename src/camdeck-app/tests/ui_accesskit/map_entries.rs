@@ -1,6 +1,6 @@
-//! Both sides of the developer-preview gate (ADR-0078) in the real window: a release build has no
-//! map entry in the header's More menu, and a preview build shows the Map row and "Open map".
-//! Synthetic cameras only.
+//! Where the 2D map opens from, in a build without preview features and in one with them
+//! (ADR-0078): the Map row in the sidebar and "Open map" in Settings > Areas, never the header's
+//! More menu. Synthetic cameras only.
 
 use camdeck_app::i18n::{self, Key};
 use camdeck_app::state::AppState;
@@ -20,7 +20,7 @@ fn with_preview(data_dir: &DataDir, on: bool) -> AppState {
 }
 
 #[test]
-fn a_release_build_has_no_map_entry_in_the_header_more_menu() {
+fn the_header_more_menu_has_no_map_entry() {
     let _restore = setup_english_dark();
     let env = Env::new();
     let size = egui::vec2(380.0, 600.0);
@@ -35,25 +35,34 @@ fn a_release_build_has_no_map_entry_in_the_header_more_menu() {
     for map in [Key::MapTitle, Key::AreasOpenMap] {
         assert!(
             harness.query_by_label(i18n::t(map)).is_none(),
-            "no map entry anywhere in a release window: {map:?}"
+            "the narrow window has no map entry: {map:?}"
         );
     }
 }
 
 #[test]
-fn a_preview_build_shows_the_map_row_in_the_sidebar() {
+fn the_sidebar_map_row_opens_the_map_in_every_build() {
     let _restore = setup_english_dark();
-    let env = Env::new();
-    let mut harness = whole_window(&env, with_preview(&env.data_dir, true));
-    harness.run();
-    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle));
+    for preview in [false, true] {
+        let env = Env::new();
+        let mut harness = whole_window(&env, with_preview(&env.data_dir, preview));
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::Button, i18n::t(Key::MapTitle))
+            .click();
+        harness.run();
+        super::super::apply_msgs(&mut harness);
+        assert!(harness.state().state.map_open, "preview={preview}");
+    }
 }
 
 #[test]
-fn a_preview_build_shows_open_map_in_settings_areas() {
+fn settings_areas_offers_open_map_in_every_build() {
     let _restore = setup_english_dark();
-    let env = Env::new();
-    let mut harness = areas_dialog(&env, with_preview(&env.data_dir, true));
-    harness.run();
-    let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::AreasOpenMap));
+    for preview in [false, true] {
+        let env = Env::new();
+        let mut harness = areas_dialog(&env, with_preview(&env.data_dir, preview));
+        harness.run();
+        let _ = harness.get_by_role_and_label(Role::Button, i18n::t(Key::AreasOpenMap));
+    }
 }

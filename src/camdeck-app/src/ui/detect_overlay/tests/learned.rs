@@ -19,8 +19,7 @@ fn poll_never_touches_a_learned_file_outside_its_data_dir() {
     let sentinel = outside.path().join("sitemap").join("learned.json");
     std::fs::create_dir_all(outside.path().join("sitemap")).expect("mkdir");
     std::fs::write(&sentinel, b"sentinel").expect("write");
-    let (mut st, _) = state_with(objects(), false);
-    st.preview = true;
+    let (st, _) = state_with(objects(), false);
     let own = st.settings.learned_file.clone();
     std::fs::create_dir_all(own.parent().expect("parent")).expect("mkdir");
     std::fs::write(&own, b"own").expect("write");
@@ -28,8 +27,5 @@ fn poll_never_touches_a_learned_file_outside_its_data_dir() {
     d.poll(&st);
     drop(d);
     assert_eq!(std::fs::read(&sentinel).expect("read"), b"sentinel");
-    assert!(
-        !own.exists(),
-        "tracking off in the preview wipes the fixture's own file"
-    );
+    assert!(!own.exists(), "tracking off wipes the fixture's own file");
 }

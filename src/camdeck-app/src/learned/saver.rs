@@ -15,8 +15,6 @@ const WRITE_EVERY: Duration = Duration::from_secs(60);
 /// What the saver needs to know about the app at one moment.
 #[derive(Clone, Debug, Default)]
 pub struct SyncInput {
-    /// The developer-preview gate. Without it the saver never touches the disk.
-    pub preview: bool,
     /// Whether `story_tracking` is on.
     pub tracking: bool,
     /// Changes when the owner asks to forget the learned paths.
@@ -29,14 +27,13 @@ impl SyncInput {
     /// The input as `state` stands now. The camera set is only built when it will be used.
     pub fn of(state: &AppState) -> Self {
         let tracking = state.settings.detection.story_tracking;
-        let cameras = if state.preview && tracking {
+        let cameras = if tracking {
             let keys = state.canonical_cameras().into_iter();
             keys.map(|id| CameraKey(id.as_str().to_owned())).collect()
         } else {
             BTreeSet::new()
         };
         Self {
-            preview: state.preview,
             tracking,
             forget_epoch: state.sitemap.forget_learned,
             cameras,
@@ -127,7 +124,7 @@ impl Live {
 }
 
 /// Copies the engine's learned aggregates to the learned file and back. The default is inert:
-/// nothing is read or written until [`Saver::sync`] sees the preview gate and tracking on.
+/// nothing is read or written until [`Saver::sync`] sees tracking on.
 #[derive(Default)]
 pub struct Saver {
     live: Option<Live>,
@@ -173,7 +170,6 @@ impl Saver {
 
     /// The decisions of [`Saver::sync`], with the store and the input given.
     ///
-    /// - Without `preview`: nothing at all, not even a read.
     /// - Tracking off: the file is deleted once and the engine forgets what it learned.
     /// - First sync with tracking on: the file is read into the engine.
     /// - A changed `forget_epoch`: the engine forgets and the file is deleted.
@@ -188,9 +184,6 @@ impl Saver {
         input: &SyncInput,
         now: Instant,
     ) {
-        if !input.preview {
-            return;
-        }
         let forgot = self
             .epoch
             .replace(input.forget_epoch)

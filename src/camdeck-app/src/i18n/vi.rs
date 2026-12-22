@@ -1633,7 +1633,9 @@ pub fn lookup(key: Key) -> &'static str {
         // --- lane mapp0a ---
         Key::StoryTitle => "Theo dõi di chuyển",
         Key::StoryEmpty => "Hiện không theo dõi ai.",
-        Key::StoryRamNote => "Chỉ lưu trong bộ nhớ và tự xóa sau 10 phút.",
+        Key::StoryRamNote => {
+            "Các lượt theo dõi chỉ nằm trong RAM và tự xóa sau 10 phút. Peeper chỉ giữ số lượt người đi giữa các camera, trên máy này, cho đến khi bạn tắt theo dõi."
+        }
         Key::StoryPerson => "Người",
         Key::StoryVehicle => "Xe",
         Key::StoryAnimal => "Con vật",
@@ -1713,7 +1715,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         // --- lane mapp0b ---
         Key::SettingsStoryTrackingHint => {
-            "Theo dõi người đi qua các camera. Dữ liệu chỉ nằm trong RAM và tự xóa sau 10 phút."
+            "Theo dõi người đi qua các camera. Đường đi của từng người chỉ nằm trong RAM và tự xóa sau 10 phút. Bản đồ chỉ giữ số lượt người đi giữa các camera, trên máy này, cho đến khi bạn tắt mục này."
         }
         Key::MapZonesUnplaced => "Chưa có trên bản đồ: {names}",
         Key::MapCameraArea => "Khu vực",

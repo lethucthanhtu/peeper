@@ -64,10 +64,7 @@ fn state_with(n: usize) -> AppState {
             format!("192.0.2.{}", 10 + i),
         ));
     }
-    // The map screen and its build run only in developer-preview builds.
-    let mut state = AppState::new(&dir, &cfg, Layout::default());
-    state.preview = true;
-    state
+    AppState::new(&dir, &cfg, Layout::default())
 }
 
 fn effects(state: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {

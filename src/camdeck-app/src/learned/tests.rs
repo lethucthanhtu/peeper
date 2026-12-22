@@ -60,26 +60,6 @@ fn what_was_learned_survives_a_restart() {
 }
 
 #[test]
-fn without_the_preview_gate_nothing_touches_the_disk() {
-    let fake = Fake::default();
-    *fake.file.borrow_mut() = Some(LearnedFile::new());
-    let t0 = Instant::now();
-    let mut engine = StoryEngine::new();
-    let mut saver = Saver::default();
-    let mut gated = input(&["front", "back"]);
-    gated.preview = false;
-    saver.sync_engine(&fake, &mut engine, &gated, t0);
-    teach(&mut engine, "front", "back", t0);
-    gated.forget_epoch = 1;
-    saver.sync_engine(&fake, &mut engine, &gated, secs(t0, 3600));
-    gated.tracking = false;
-    saver.sync_engine(&fake, &mut engine, &gated, secs(t0, 3700));
-    saver.flush_engine(&fake, &engine, secs(t0, 3800));
-    assert_eq!(fake.calls(), (0, 0, 0));
-    assert!(fake.file.borrow().is_some(), "an existing file stays");
-}
-
-#[test]
 fn tracking_off_deletes_the_file_and_forgets() {
     let dir = tempfile::tempdir().unwrap();
     let store = fs_store(&dir);
