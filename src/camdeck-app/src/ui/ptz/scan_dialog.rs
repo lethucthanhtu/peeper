@@ -1,9 +1,9 @@
 //! The dialog that sets up a panorama scan (ADR-0046 sections 2 and 7).
 //!
 //! It is open while `state.scan.dialog` names a camera. The choices stay in a [`Draft`]; the
-//! dialog turns them into a plan and shows what the plan will do. The scan starts only from
-//! the Start button here, and only after the session's approval: no agent or MCP tool can
-//! start one.
+//! dialog turns them into a plan and shows what the plan will do. A scan set up here starts
+//! only from the Start button, and only after the session's approval. The 2D map can start one
+//! without it (ADR-0078 section 4); no agent or MCP tool can start one.
 
 use eframe::egui::{self, RichText};
 
@@ -15,7 +15,9 @@ use camdeck_pano::manifest::Outcome;
 use super::resolve_preset_name;
 use super::scan_draft::{Draft, Mode};
 use crate::i18n::{self, scan as words};
-use crate::state::scan::{MAX_ROWS, MAX_STOPS, PlanError, ScanEvent, ScanPlan, ScanReport};
+use crate::state::scan::{
+    MAX_ROWS, MAX_STOPS, PlanError, ScanEvent, ScanOrigin, ScanPlan, ScanReport,
+};
 use crate::state::{AppState, Msg};
 use crate::ui::TileSource;
 use crate::ui::modal::{self, ModalSpec};
@@ -253,6 +255,7 @@ fn footer(ui: &mut egui::Ui, state: &AppState, id: &DeviceId, out: BodyOut) -> V
         (Some(_), Ok(plan)) => msgs.push(Msg::Scan(ScanEvent::Start {
             device: id.clone(),
             plan,
+            origin: ScanOrigin::Dialog,
         })),
         _ => {}
     }

@@ -10,7 +10,7 @@ use time::macros::datetime;
 
 use super::super::reduce::reduce_at;
 use super::super::{
-    AbortReason, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanPhase, StartError,
+    AbortReason, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanOrigin, ScanPhase, StartError,
 };
 use super::sim::{device, preset_plan};
 use crate::state::scan::make_scannable;
@@ -23,6 +23,7 @@ fn start(st: &mut AppState) -> Vec<Effect> {
         Msg::Scan(ScanEvent::Start {
             device: device(),
             plan: preset_plan(&[2, 3]),
+            origin: ScanOrigin::Dialog,
         }),
     )
 }

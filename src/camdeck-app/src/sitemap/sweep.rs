@@ -18,7 +18,9 @@ use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::PanReach;
 
 use super::update::{key_of, start};
-use crate::state::scan::{AbortReason, ScanEvent, ScanPlan, ScanReport, StartError, reduce_at};
+use crate::state::scan::{
+    AbortReason, ScanEvent, ScanOrigin, ScanPlan, ScanReport, StartError, reduce_at,
+};
 use crate::state::{AppState, Effect};
 
 /// Why the sweep ended before every camera was scanned. Never names a camera.
@@ -161,6 +163,7 @@ fn next(state: &mut AppState, now: Instant) -> Vec<Effect> {
         ScanEvent::Start {
             device: device.clone(),
             plan,
+            origin: ScanOrigin::Map,
         },
         now,
     );

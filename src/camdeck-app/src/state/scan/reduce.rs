@@ -12,7 +12,7 @@ use camdeck_media::session::StateKind;
 use super::super::effect::Effect;
 use super::super::msg::Msg;
 use super::super::{AppState, PtzCmd, unrouted};
-use super::feature::{ScanEffect, ScanEvent};
+use super::feature::{ScanEffect, ScanEvent, ScanOrigin};
 use super::plan::{ScanPlan, can_scan};
 use super::types::{AbortReason, ScanAction, ScanInput, ScanStep, StartError};
 
@@ -40,8 +40,12 @@ pub(crate) fn reduce_at(state: &mut AppState, event: ScanEvent, now: Instant) ->
             state.scan.approved = true;
             Vec::new()
         }
-        ScanEvent::Start { device, plan } => {
-            if let Err(why) = may_start(state, &device, &plan) {
+        ScanEvent::Start {
+            device,
+            plan,
+            origin,
+        } => {
+            if let Err(why) = may_start(state, &device, &plan, origin) {
                 state.scan.rejected = Some(why);
                 return Vec::new();
             }
@@ -188,11 +192,19 @@ pub(in crate::state) fn hold_stream(state: &mut AppState, id: &DeviceId) -> bool
     true
 }
 
-/// The app-side start checks (ADR-0046 section 2, ADR-0064): approval, a known camera with a
-/// live stream, Eco off, no event recording, and a camera that passes [`can_scan`] with the
-/// presets the app holds for it. The controller checks the busy flag and the move budget.
-fn may_start(state: &AppState, device: &DeviceId, plan: &ScanPlan) -> Result<(), StartError> {
-    if !state.scan.approved {
+/// The app-side start checks (ADR-0046 section 2, ADR-0064): the session's approval for a
+/// [`ScanOrigin::Dialog`] start, and for every start a known camera with a live stream, Eco
+/// off, no event recording, and a camera that passes [`can_scan`] with the presets the app
+/// holds for it. The controller checks the busy flag and the move budget. A
+/// [`ScanOrigin::Map`] start skips the approval and nothing else (ADR-0078 section 4); no
+/// agent or MCP tool can start a scan.
+fn may_start(
+    state: &AppState,
+    device: &DeviceId,
+    plan: &ScanPlan,
+    origin: ScanOrigin,
+) -> Result<(), StartError> {
+    if origin == ScanOrigin::Dialog && !state.scan.approved {
         return Err(StartError::NotApproved);
     }
     if state.camera(device).is_none() {

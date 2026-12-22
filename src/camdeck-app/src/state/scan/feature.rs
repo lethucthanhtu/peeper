@@ -9,8 +9,18 @@ use super::controller::ScanController;
 use super::plan::ScanPlan;
 use super::types::{FrameMeta, ScanInput, ScanReport, ScanStep, StartError};
 
-/// Messages of the scan feature. Only the UI sends `Approve` and `Start`; no agent or MCP
-/// tool can start a scan.
+/// Who asked for a scan. It decides only whether the session's approval is needed; every
+/// other start check is the same for both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanOrigin {
+    /// The user pressed Start in the scan dialog: the session's approval is needed.
+    Dialog,
+    /// The 2D map needs the scan: no approval is needed (ADR-0078 section 4).
+    Map,
+}
+
+/// Messages of the scan feature. Only the scan dialog sends `Approve`; only the dialog and the
+/// 2D map send `Start`. No agent or MCP tool can start a scan.
 #[derive(Clone, Debug)]
 pub enum ScanEvent {
     /// Open the scan dialog for a camera.
@@ -19,12 +29,15 @@ pub enum ScanEvent {
     CloseDialog,
     /// The user accepted the approval text; it lasts for this session.
     Approve,
-    /// Start a scan. Ignored without the session's approval.
+    /// Start a scan. Refused when a start check fails; a [`ScanOrigin::Dialog`] start also
+    /// needs the session's approval.
     Start {
         /// The camera to scan.
         device: DeviceId,
-        /// The plan from the dialog.
+        /// The plan to run.
         plan: ScanPlan,
+        /// Who asked for it.
+        origin: ScanOrigin,
     },
     /// The Stop button.
     Stop,

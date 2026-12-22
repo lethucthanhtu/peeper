@@ -19,7 +19,7 @@ mod types;
 pub(in crate::state) use alerts::on_alarm;
 pub use budget::{MoveLedger, ScanBudget};
 pub use controller::ScanController;
-pub use feature::{ALERT_QUIET, DETECT_GRACE, ScanEffect, ScanEvent, ScanState};
+pub use feature::{ALERT_QUIET, DETECT_GRACE, ScanEffect, ScanEvent, ScanOrigin, ScanState};
 pub use plan::{
     ConfigMode, DEFAULT_HFOV_DEG, MAX_ROWS, MAX_STOPS, NumberedPreset, PlanError, PlanKind,
     PlanSummary, RelativePlan, ScanConfig, ScanPlan, can_scan, plan,

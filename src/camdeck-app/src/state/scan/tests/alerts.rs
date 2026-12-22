@@ -6,7 +6,9 @@ use camdeck_core::caps::{EventKind, StreamId};
 use camdeck_core::ids::{AlarmId, DeviceId};
 use camdeck_core::traits::AlarmEvent;
 
-use super::super::{ALERT_QUIET, AbortReason, DETECT_GRACE, ScanEvent, ScanInput, on_alarm};
+use super::super::{
+    ALERT_QUIET, AbortReason, DETECT_GRACE, ScanEvent, ScanInput, ScanOrigin, on_alarm,
+};
 use super::reducer::{finished, wind_down};
 use super::sim::{device, preset_plan};
 use crate::state::tests::state_with;
@@ -23,6 +25,7 @@ fn scanning() -> AppState {
         Msg::Scan(ScanEvent::Start {
             device: device(),
             plan: preset_plan(&[2, 3]),
+            origin: ScanOrigin::Dialog,
         }),
     );
     assert!(st.scan.is_scanning(&device()));

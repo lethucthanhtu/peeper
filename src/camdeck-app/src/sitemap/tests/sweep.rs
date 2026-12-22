@@ -138,14 +138,26 @@ fn wind_down(st: &mut AppState) -> Vec<Effect> {
 }
 
 #[test]
-fn without_the_approval_no_scan_starts_and_the_build_runs_with_a_reason() {
-    let mut st = state_with(1);
+fn the_sweep_starts_its_scan_without_the_sessions_approval() {
+    let mut st = approved(1);
+    st.scan.approved = false;
+    let fx = go(&mut st, SitemapMsg::SweepThenBuild(plans(1)));
+    assert!(scans(&fx), "{fx:?}");
+    assert!(st.scan.is_scanning(&dev(0)));
+    assert!(!st.scan.approved);
+}
+
+#[test]
+fn when_the_first_scan_is_refused_the_build_runs_with_a_reason() {
+    let mut st = approved(1);
+    st.scan.approved = false;
+    st.settings.eco = true;
     let fx = go(&mut st, SitemapMsg::SweepThenBuild(plans(1)));
     assert!(!scans(&fx), "{fx:?}");
     assert_eq!(grabs(&fx), 1);
     assert_eq!(
         st.sitemap.sweep.note(),
-        Some(Fallback::Refused(StartError::NotApproved))
+        Some(Fallback::Refused(StartError::Eco))
     );
     assert!(!st.sitemap.sweep.is_active());
     assert!(st.sitemap.build.is_busy());

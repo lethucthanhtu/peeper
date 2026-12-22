@@ -18,7 +18,8 @@ use crate::i18n::{self, scan as words};
 use camdeck_pano::manifest::{Outcome, ScanMode};
 
 use crate::state::scan::{
-    AbortReason, ConfigMode, ScanConfig, ScanEvent, ScanPhase, ScanPlan, ScanReport, plan,
+    AbortReason, ConfigMode, ScanConfig, ScanEvent, ScanOrigin, ScanPhase, ScanPlan, ScanReport,
+    plan,
 };
 use crate::state::{AppState, Msg, update};
 use crate::ui::grid::OverlayCtx;
@@ -100,6 +101,7 @@ fn scanning() -> AppState {
         Msg::Scan(ScanEvent::Start {
             device: cam(),
             plan: a_plan(),
+            origin: ScanOrigin::Dialog,
         }),
     );
     assert!(st.scan.is_scanning(&cam()), "the scan runs");
@@ -369,12 +371,17 @@ fn start_sends_the_plan_of_the_choices() {
     h.run();
     let sent: Vec<&ScanEvent> = h.state().sent.iter().collect();
     let started = sent.iter().find_map(|e| match e {
-        ScanEvent::Start { device, plan } => Some((device, plan)),
+        ScanEvent::Start {
+            device,
+            plan,
+            origin,
+        } => Some((device, plan, *origin)),
         _ => None,
     });
-    let (device, started) = started.expect("a Start was sent");
+    let (device, started, origin) = started.expect("a Start was sent");
     assert_eq!(*device, cam());
     assert_eq!(started.summary(), a_plan().summary());
+    assert_eq!(origin, ScanOrigin::Dialog);
     assert!(h.state().state.scan.is_scanning(&cam()), "the scan began");
 }
 

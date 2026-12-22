@@ -1,15 +1,19 @@
 //! The start checks and the Eco hook (ADR-0046 section 2). No camera is involved.
 
+use std::time::Instant;
+
 use camdeck_core::caps::PtzCaps;
 use camdeck_core::ids::PresetId;
 use camdeck_media::session::StateKind;
 
-use super::super::{AbortReason, ConfigMode, ScanConfig, ScanEvent, StartError, plan};
+use super::super::{
+    AbortReason, ConfigMode, ScanBudget, ScanConfig, ScanEvent, ScanOrigin, StartError, plan,
+};
 use super::reducer::{finished, scanning, wind_down};
 use super::sim::{device, preset_plan};
 use crate::state::scan::{ScanInput, make_scannable};
 use crate::state::tests::state_with;
-use crate::state::{AppState, Msg, update};
+use crate::state::{AppState, Effect, Msg, update};
 
 /// An approved state whose camera passes every start check.
 fn ready() -> AppState {
@@ -19,14 +23,26 @@ fn ready() -> AppState {
     st
 }
 
-fn start_refused(st: &mut AppState) -> Option<StartError> {
-    let fx = update(
+/// The same camera in a session that never approved a scan.
+fn unapproved() -> AppState {
+    let mut st = state_with(&device());
+    make_scannable(&mut st, &device());
+    st
+}
+
+fn start_from(st: &mut AppState, origin: ScanOrigin) -> Vec<Effect> {
+    update(
         st,
         Msg::Scan(ScanEvent::Start {
             device: device(),
             plan: preset_plan(&[2, 3]),
+            origin,
         }),
-    );
+    )
+}
+
+fn start_refused(st: &mut AppState) -> Option<StartError> {
+    let fx = start_from(st, ScanOrigin::Dialog);
     assert!(fx.is_empty(), "{fx:?}");
     assert!(!st.scan.is_scanning(&device()));
     st.scan.rejected
@@ -118,6 +134,7 @@ fn a_preset_only_camera_with_one_preset_is_refused() {
         Msg::Scan(ScanEvent::Start {
             device: device(),
             plan: one,
+            origin: ScanOrigin::Dialog,
         }),
     );
     assert!(!st.scan.is_scanning(&device()));
@@ -127,12 +144,93 @@ fn a_preset_only_camera_with_one_preset_is_refused() {
 #[test]
 fn a_ready_camera_starts() {
     let mut st = ready();
-    update(
-        &mut st,
-        Msg::Scan(ScanEvent::Start {
-            device: device(),
-            plan: preset_plan(&[2, 3]),
-        }),
-    );
+    start_from(&mut st, ScanOrigin::Dialog);
     assert!(st.scan.is_scanning(&device()));
+}
+
+#[test]
+fn a_dialog_start_needs_the_sessions_approval() {
+    assert_eq!(
+        start_refused(&mut unapproved()),
+        Some(StartError::NotApproved)
+    );
+}
+
+#[test]
+fn a_map_start_begins_without_the_approval_and_does_not_grant_it() {
+    let mut st = unapproved();
+    let fx = start_from(&mut st, ScanOrigin::Map);
+    assert_eq!(st.scan.rejected, None);
+    assert!(st.scan.is_scanning(&device()), "{fx:?}");
+    assert!(!st.scan.approved, "the dialog still asks for the approval");
+}
+
+/// Asserts that a map start on `st` does nothing but record `why`.
+fn map_start_refused(mut st: AppState, why: StartError) {
+    assert!(!st.scan.approved);
+    let seq = st.scan.seq;
+    let fx = start_from(&mut st, ScanOrigin::Map);
+    assert_eq!(st.scan.rejected, Some(why));
+    assert!(fx.is_empty(), "{why:?}: {fx:?}");
+    assert_eq!(st.scan.seq, seq, "{why:?}: no new scan");
+}
+
+#[test]
+fn a_map_start_of_an_unknown_camera_is_refused() {
+    let mut st = unapproved();
+    update(&mut st, Msg::RemoveCamera(device()));
+    map_start_refused(st, StartError::UnknownCamera);
+}
+
+#[test]
+fn a_map_start_is_refused_while_eco_is_on() {
+    let mut st = unapproved();
+    st.settings.eco = true;
+    map_start_refused(st, StartError::Eco);
+}
+
+#[test]
+fn a_map_start_is_refused_while_the_camera_records() {
+    let mut st = unapproved();
+    st.recordings.insert(device(), Instant::now());
+    map_start_refused(st, StartError::Recording);
+}
+
+#[test]
+fn a_map_start_is_refused_until_the_stream_is_live() {
+    let mut st = unapproved();
+    if let Some(v) = st.tiles.get_mut(&device()) {
+        v.state = StateKind::Reconnecting;
+    }
+    map_start_refused(st, StartError::NotLive);
+}
+
+#[test]
+fn a_map_start_of_a_camera_that_cannot_scan_is_refused() {
+    let mut st = unapproved();
+    st.presets.remove(&device());
+    map_start_refused(st, StartError::CannotScan);
+}
+
+#[test]
+fn a_map_start_is_refused_while_a_scan_runs() {
+    let (mut st, _) = scanning();
+    st.scan.approved = false;
+    map_start_refused(st, StartError::Busy);
+}
+
+#[test]
+fn a_map_start_is_refused_without_move_budget() {
+    let mut st = unapproved();
+    let now = Instant::now();
+    let ctl = &mut st.scan.controller;
+    // Each scan sends a move and is then cut short, until too few moves are left.
+    for _ in 0..ScanBudget::MOVES_PER_WINDOW {
+        let (device, plan) = (device(), preset_plan(&[2, 3]));
+        ctl.step(now, ScanInput::Start { device, plan });
+        ctl.step(now, ScanInput::Abort(AbortReason::Shutdown));
+    }
+    assert!(!ctl.is_active());
+    assert!(ctl.ledger_room(now) < ScanBudget::START_ROOM);
+    map_start_refused(st, StartError::BudgetExhausted);
 }
