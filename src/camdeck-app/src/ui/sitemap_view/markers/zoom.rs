@@ -283,6 +283,19 @@ mod tests {
     }
 
     #[test]
+    fn a_canvas_that_grows_keeps_the_map_in_place() {
+        let by = vec2(40.0, 18.0);
+        let before = fit();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0) + by);
+        let after = Frame::fit(rect, [-10.0, -10.0], [10.0, 10.0]);
+        let view = View::default().zoom_at(before, 2.0, pos2(300.0, 80.0));
+        let at = view.apply(before).to_screen([3.0, 4.0]);
+        let moved = view.grown(by).apply(after).to_screen([3.0, 4.0]);
+        assert!((moved - at).length() < 1e-3, "{moved:?} vs {at:?}");
+        assert_eq!(View::Fit.grown(by), View::Fit);
+    }
+
+    #[test]
     fn zooming_keeps_the_point_under_the_pointer() {
         let at = pos2(300.0, 80.0);
         let site = fit().to_site(at);
