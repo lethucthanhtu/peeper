@@ -16,12 +16,15 @@ const PLACED_H: f32 = 16.0;
 /// `focus` moves keyboard focus to it; returns whether it was clicked.
 pub(super) fn show(ui: &mut egui::Ui, active: bool, placed: Option<&str>, focus: bool) -> bool {
     let title = i18n::t(Key::MapTitle);
-    let label = placed.map_or_else(|| title.to_owned(), |p| format!("{title}, {p}"));
     let extra = placed.map_or(0.0, |_| PLACED_H);
     let height = GROUP_H + extra;
     let (rect, resp) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, &label));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, title));
+    if let Some(placed) = placed {
+        ui.ctx()
+            .accesskit_node_builder(resp.id, |node| node.set_description(placed));
+    }
     if ui.is_rect_visible(rect) {
         let pal = theme::palette();
         let p = ui.painter();
@@ -73,7 +76,7 @@ pub(super) fn show(ui: &mut egui::Ui, active: bool, placed: Option<&str>, focus:
 mod tests {
     use eframe::egui::accesskit::Role;
     use egui_kittest::Harness;
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT as _, Queryable};
 
     use super::*;
 
@@ -95,8 +98,11 @@ mod tests {
     fn the_row_says_how_many_cameras_are_placed() {
         let harness = row(Some("2/3 cameras placed"));
         let title = i18n::t(Key::MapTitle);
-        let name = format!("{title}, 2/3 cameras placed");
-        let tall = harness.get_by_role_and_label(Role::Button, &name).rect();
+        // The count is a description: the name stays the title whatever the count is.
+        let row = harness.get_by_role_and_label(Role::Button, title);
+        let said = row.accesskit_node().data().description();
+        assert_eq!(said, Some("2/3 cameras placed"));
+        let tall = row.rect();
         assert!(tall.height() > GROUP_H, "{tall:?}");
     }
 
