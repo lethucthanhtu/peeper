@@ -70,6 +70,21 @@ impl View {
             px_per_m,
         }
     }
+
+    /// The same places at the same spots after the canvas grew by `by` pixels at its right and
+    /// bottom edge: a legend that gains or loses a row must not nudge the map.
+    fn grown(self, by: Vec2) -> Self {
+        match self {
+            View::Fit => View::Fit,
+            View::At { centre_m, px_per_m } => {
+                let half = by * 0.5 / px_per_m;
+                View::At {
+                    centre_m: [centre_m[0] + half.x, centre_m[1] - half.y],
+                    px_per_m,
+                }
+            }
+        }
+    }
 }
 
 /// Which map a stored view belongs to: a rebuilt or another map starts fitted again, while the
@@ -82,22 +97,23 @@ fn view_id(ui: &egui::Ui) -> egui::Id {
     ui.scope_id().with("sitemap.view")
 }
 
-fn load(ui: &egui::Ui, site: egui::Id) -> View {
-    let stored: Option<(egui::Id, View)> = ui.data(|d| d.get_temp(view_id(ui)));
+/// The stored view of map `site`, for a canvas of `size`.
+fn load(ui: &egui::Ui, site: egui::Id, size: Vec2) -> View {
+    let stored: Option<(egui::Id, View, Vec2)> = ui.data(|d| d.get_temp(view_id(ui)));
     stored
-        .filter(|(key, _)| *key == site)
-        .map(|(_, view)| view)
+        .filter(|(key, ..)| *key == site)
+        .map(|(_, view, before)| view.grown(size - before))
         .unwrap_or_default()
 }
 
-fn store(ui: &egui::Ui, site: egui::Id, view: View) {
-    ui.data_mut(|d| d.insert_temp(view_id(ui), (site, view)));
+fn store(ui: &egui::Ui, site: egui::Id, size: Vec2, view: View) {
+    ui.data_mut(|d| d.insert_temp(view_id(ui), (site, view, size)));
 }
 
 /// The frame the map is drawn in: `fit` zoomed and panned by the owner. Makes the background of
 /// `rect` a focusable surface that takes the wheel, pinch, drag and keys.
 pub fn frame(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) -> Frame {
-    let mut view = load(ui, site);
+    let mut view = load(ui, site, rect.size());
     let resp = ui.interact(rect, view_id(ui), Sense::click_and_drag());
     set_a11y(ui, &resp, Role::Pane, say::surface(), None);
     if resp.clicked() {
@@ -125,7 +141,7 @@ pub fn frame(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) -> Frame
         view = keys(ui, &resp, fit, rect, view);
     }
     theme::paint_focus_ring(ui, &resp, theme::radius::MD);
-    store(ui, site, view);
+    store(ui, site, rect.size(), view);
     view.apply(fit)
 }
 
@@ -139,7 +155,7 @@ pub fn reveal(ui: &egui::Ui, rect: Rect, frame: &Frame, site: egui::Id, point: [
         centre_m: point,
         px_per_m: frame.px(1.0),
     };
-    store(ui, site, view);
+    store(ui, site, rect.size(), view);
     ui.ctx().request_repaint();
 }
 
@@ -179,13 +195,18 @@ fn keys(ui: &egui::Ui, resp: &egui::Response, fit: Frame, rect: Rect, view: View
 /// The margin kept free at each side of the fitted site, so the zoom stack never covers it.
 pub const CLEAR_X: f32 = BUTTON_PX + 2.0 * theme::space::SM;
 
-/// The Zoom in, Zoom out and Fit buttons, stacked in that order at the top right of `rect`.
-pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) {
+/// Where the zoom buttons sit on a map drawn in `rect`.
+pub fn stack(rect: Rect) -> Rect {
     let pad = theme::space::SM;
-    let stack = Rect::from_min_size(
+    Rect::from_min_size(
         Pos2::new(rect.right() - pad - BUTTON_PX, rect.top() + pad),
         Vec2::new(BUTTON_PX, 3.0 * BUTTON_PX),
-    );
+    )
+}
+
+/// The Zoom in, Zoom out and Fit buttons, stacked in that order at the top right of `rect`.
+pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) {
+    let stack = stack(rect);
     let p = theme::palette();
     ui.painter().rect(
         stack,
@@ -199,7 +220,7 @@ pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) {
         let line = [Pos2::new(stack.left(), y), Pos2::new(stack.right(), y)];
         ui.painter().line_segment(line, Stroke::new(1.0, p.border));
     }
-    let mut view = load(ui, site);
+    let mut view = load(ui, site, rect.size());
     let before = view;
     let group = UiBuilder::new()
         .max_rect(stack)
@@ -223,7 +244,7 @@ pub fn controls(ui: &mut egui::Ui, rect: Rect, fit: Frame, site: egui::Id) {
         }
     });
     if view != before {
-        store(ui, site, view);
+        store(ui, site, rect.size(), view);
         ui.ctx().request_repaint();
     }
 }

@@ -68,7 +68,12 @@ pub fn entries(cx: &Ctx) -> Vec<Entry> {
             words: say::direction_unknown(),
         });
     }
-    if !cx.site.blind_spots.is_empty() {
+    if cx
+        .site
+        .blind_spots
+        .iter()
+        .any(|s| canvas::spot_name(s).is_some())
+    {
         out.push(Entry {
             swatch: Swatch::Spot(p.warning),
             words: say::drawn_spot(),

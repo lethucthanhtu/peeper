@@ -1,13 +1,12 @@
 //! The ground plane of the site map: the transform from metres to pixels and the painting of the
-//! grid, the camera cones and the live stories. Nothing here is interactive; the cameras and the
-//! blind spots you can touch are in `markers`.
+//! blind spots, the camera cones and the live stories. Nothing here is interactive; the cameras
+//! and the blind spots you can touch are in `markers`.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
 
 use camdeck_geo::ConfidenceLabel;
 use camdeck_geo::grid::CELL_M;
-use camdeck_geo::grid::PackedGrid;
-use camdeck_sitemap::model::SiteFile;
+use camdeck_sitemap::model::{BlindSpotEntry, SiteFile};
 use camdeck_sitemap::pose::CameraPose;
 
 use super::badge;
@@ -17,8 +16,6 @@ use crate::ui::map::view::frame as framed;
 use crate::ui::story_card::text;
 use crate::ui::theme;
 
-/// Cells smaller than this many pixels are not outlined.
-const MIN_OUTLINE_PX: f32 = 8.0;
 /// Margin around the cameras and the grid, metres.
 const MARGIN_M: f32 = 2.0;
 /// The side of the map when nothing is on it, metres.
@@ -27,14 +24,16 @@ const EMPTY_HALF_M: f32 = 5.0;
 pub const CONE_STEPS: usize = 12;
 /// A cone never opens wider than this, degrees (a wider one is no longer convex).
 const MAX_CONE_DEG: f32 = 170.0;
-/// Opacity of the cones and of the blind-spot tint.
+/// Opacity of the cones.
 pub const CONE_ALPHA: f32 = 0.18;
 /// Opacity of a cone's outline, and of the far part of a cone whose reach is not sure.
-const EDGE_ALPHA: f32 = 0.8;
+pub(super) const EDGE_ALPHA: f32 = 0.8;
 const FAR_ALPHA: f32 = 0.07;
 /// Dash and gap of the outline of a cone whose reach is not sure, pixels.
 const DASH_PX: f32 = 4.0;
-const BLIND_ALPHA: f32 = 0.35;
+/// Opacity of the tint of a blind spot the owner named, and of one only the build found.
+pub(super) const BLIND_ALPHA: f32 = 0.35;
+pub(super) const FOUND_ALPHA: f32 = 0.10;
 /// Radius of the ring that marks a live story, pixels.
 const STORY_RING_PX: f32 = 14.0;
 
@@ -116,14 +115,28 @@ pub fn camera_colour(known: bool) -> Color32 {
     if known { p.accent } else { p.text_faint }
 }
 
-/// How to draw one camera's cone: along which heading, and whether that heading is known (an
-/// unknown one is drawn greyed).
+/// How to draw one camera's cone: along which heading, whether that heading is known (an unknown
+/// one is drawn greyed) and whether the camera is inside.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cone {
     /// Degrees clockwise from map up.
     pub yaw_deg: f32,
     /// The camera looks this way; `false` greys the cone.
     pub known: bool,
+    /// The camera is inside: the cone has the colour of an inside camera.
+    pub indoor: bool,
+}
+
+impl Cone {
+    /// Green inside, the camera colour outside and on a side nobody knows, where the glyph greys: a
+    /// grey cone already means that the direction is unknown.
+    fn colour(self) -> Color32 {
+        if self.known && self.indoor {
+            theme::palette().success
+        } else {
+            camera_colour(self.known)
+        }
+    }
 }
 
 /// The box (metres) that holds the grid, every camera on the map and the far edge of each cone
@@ -183,32 +196,38 @@ fn cell_rect(frame: &Frame, x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
     )
 }
 
-/// Paints the whole ground plane: the site box, cells, blind spots, cones and stories. The cones
-/// are clipped to `site_box`, the screen box of the fitted [`bounds`].
+/// Paints the whole ground plane: the ground, blind spots, cones and stories. What the cameras see
+/// is shown by their cones alone; the seen cells of the grid are not painted under them.
 pub fn paint(
     painter: &egui::Painter,
     frame: &Frame,
     site: &SiteFile,
     cone_of: impl Fn(&camdeck_sitemap::ViewKey, &CameraPose) -> Option<Cone>,
     stories: &Site,
-    site_box: Rect,
 ) {
     let p = theme::palette();
-    framed::site_box(painter, site_box);
-    paint_cells(painter, frame, &site.grid);
-    let tint = p.warning.gamma_multiply(BLIND_ALPHA);
+    framed::ground(painter, painter.clip_rect(), frame.to_screen([0.0; 2]));
     for spot in &site.blind_spots {
+        let alpha = spot_name(spot).map_or(FOUND_ALPHA, |_| BLIND_ALPHA);
+        let tint = p.warning.gamma_multiply(alpha);
         for &(cx, cy) in &spot.spot.cells {
             painter.rect_filled(cell_rect(frame, cx, cy, cx + 1, cy + 1), 0.0, tint);
         }
     }
-    let inside = painter.with_clip_rect(site_box.intersect(painter.clip_rect()));
     for (view, pose) in &site.cameras {
         if let Some(c) = cone_of(view, pose) {
-            cone(&inside, frame, pose, c, unsure(site, pose));
+            cone(painter, frame, pose, c, unsure(site, pose));
         }
     }
     paint_stories(painter, frame, site, stories);
+}
+
+/// The name the owner gave a blind spot; `None` for one only the build found.
+pub fn spot_name(spot: &BlindSpotEntry) -> Option<&str> {
+    spot.name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
 }
 
 /// Whether the reach of the cone of a camera at `pose` is not sure: the map's scale or the
@@ -217,47 +236,11 @@ pub fn unsure(site: &SiteFile, pose: &CameraPose) -> bool {
     site.scale.label() == ConfidenceLabel::Low || pose.height_m.label() == ConfidenceLabel::Low
 }
 
-fn paint_cells(painter: &egui::Painter, frame: &Frame, g: &PackedGrid) {
-    let p = theme::palette();
-    let (w, h) = (g.w as usize, g.h as usize);
-    for run in cell_runs(g) {
-        let rect = cell_rect(frame, run.x0, run.y, run.x1, run.y + 1);
-        painter.rect_filled(rect, 0.0, cell_fill(run.kind, p));
-    }
-    if frame.px(CELL_M) >= MIN_OUTLINE_PX && w > 0 && h > 0 {
-        let stroke = Stroke::new(1.0, p.border.gamma_multiply(0.4));
-        let (x0, y0, x1, y1) = (
-            g.origin[0],
-            g.origin[1],
-            g.origin[0] + w as i32,
-            g.origin[1] + h as i32,
-        );
-        for x in x0..=x1 {
-            painter.line_segment(
-                [
-                    frame.to_screen(cell_corner(x, y0)),
-                    frame.to_screen(cell_corner(x, y1)),
-                ],
-                stroke,
-            );
-        }
-        for y in y0..=y1 {
-            painter.line_segment(
-                [
-                    frame.to_screen(cell_corner(x0, y)),
-                    frame.to_screen(cell_corner(x1, y)),
-                ],
-                stroke,
-            );
-        }
-    }
-}
-
 /// The wedge a camera sees: its apex and an arc at its reach along `c`, translucent. When the
 /// reach is `unsure` the whole wedge is faint with a dashed edge, and only the near half is
 /// filled.
 fn cone(painter: &egui::Painter, frame: &Frame, pose: &CameraPose, c: Cone, unsure: bool) {
-    let colour = camera_colour(c.known);
+    let colour = c.colour();
     let edge = Stroke::new(1.5, colour.gamma_multiply(EDGE_ALPHA));
     let wedge = |reach: f32| {
         let mut pts = vec![frame.to_screen(pose.xy.value)];
@@ -295,55 +278,6 @@ pub fn arc(pose: &CameraPose, c: Cone, reach: f32, steps: usize) -> Vec<[f32; 2]
             [apex[0] + a.sin() * reach, apex[1] + a.cos() * reach]
         })
         .collect()
-}
-
-/// A row of equal non-empty grid cells, from cell `x0` up to (not including) `x1` in row `y`,
-/// all in site cell coordinates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CellRun {
-    /// The first cell.
-    pub x0: i32,
-    /// One past the last cell.
-    pub x1: i32,
-    /// The row.
-    pub y: i32,
-    /// The cell kind (1 open, 2 obstacle).
-    pub kind: u8,
-}
-
-/// The runs of equal non-empty cells of `g`, row by row from the south.
-pub fn cell_runs(g: &PackedGrid) -> impl Iterator<Item = CellRun> + '_ {
-    let (w, h) = (g.w as usize, g.h as usize);
-    let kind = move |x: usize, y: usize| g.kinds.get(y * w + x).copied().unwrap_or(0);
-    (0..h).flat_map(move |y| {
-        let mut runs = Vec::new();
-        let mut x = 0;
-        while x < w {
-            let k = kind(x, y);
-            let start = x;
-            while x < w && kind(x, y) == k {
-                x += 1;
-            }
-            if k != 0 {
-                runs.push(CellRun {
-                    x0: g.origin[0] + start as i32,
-                    x1: g.origin[0] + x as i32,
-                    y: g.origin[1] + y as i32,
-                    kind: k,
-                });
-            }
-        }
-        runs
-    })
-}
-
-/// The fill of a run of cells of `kind`.
-pub fn cell_fill(kind: u8, p: &theme::Palette) -> Color32 {
-    if kind == 2 {
-        p.border_strong
-    } else {
-        p.bg_card
-    }
 }
 
 /// A ring at the camera a person left through and a line to where they are expected. Overdue is

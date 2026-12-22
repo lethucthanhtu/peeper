@@ -23,11 +23,12 @@ use crate::sitemap::zones::Zone;
 use crate::state::{AppState, Msg};
 use crate::story::site::Site;
 pub(super) use crate::ui::map::a11y::set_a11y;
-use crate::ui::map::view::{frame as framed, pill, popover, summary_list};
+use crate::ui::map::view::{frame as framed, popover, summary_list};
 use crate::ui::map::zone_bar::ZoneEdit;
 use crate::ui::story_card::text::fill;
 use crate::ui::theme::{self, radius};
 
+pub(super) mod glyph;
 mod label;
 mod legend;
 mod scale;
@@ -37,8 +38,6 @@ mod zoom;
 
 /// The side of the area a camera or a blind spot can be hit in, pixels.
 const HIT_PX: f32 = 26.0;
-/// Radius of the ring around the selected camera, pixels.
-const RING_PX: f32 = 16.0;
 
 /// What the markers need to know: the app state, the map and the camera names.
 pub struct Ctx<'a> {
@@ -87,7 +86,7 @@ impl Ctx<'_> {
     }
 }
 
-/// The canvas: the site box with the ground plane and, on top of it, the blind spots and the
+/// The canvas: the ground plane and, on top of it, the blind spots and the
 /// cameras; the zoom stack at its top right; the legend, the caption and the scale under it.
 pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
@@ -100,7 +99,6 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
     let fit = Frame::fit(room, min, max);
     let site = zoom::site_key(cx.site);
     let frame = zoom::frame(ui, rect, fit, site);
-    let site_box = Rect::from_two_pos(frame.to_screen(min), frame.to_screen(max));
     let mut focused = None;
     let label = group_label(cx);
     ui.scope_builder(
@@ -112,7 +110,7 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             // Zoomed in, the cameras and their names stay inside the canvas.
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             let painter = ui.painter_at(rect);
-            canvas::paint(&painter, &frame, cx.site, cone, stories, site_box);
+            canvas::paint(&painter, &frame, cx.site, cone, stories);
             let to_screen = |p| frame.to_screen(p);
             let selected = mem.zone.as_ref().map(ZoneEdit::area_id);
             let picked = crate::ui::map::zones::draw(ui, cx.zones, to_screen, selected);
@@ -124,7 +122,8 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             // Spots first, so a camera on a spot takes the click; their pills come after the
             // cameras' pills, which keep the best places.
             let spot_pills = blind_spots(ui, cx, &frame, mem);
-            let mut labels = label::Labels::default();
+            let mut labels = label::Labels::inside(rect);
+            labels.reserve(zoom::stack(rect));
             let mut named = Vec::new();
             msgs.extend(cameras(ui, cx, &frame, mem, &mut named, &mut focused));
             // After every chip is drawn and reserved, so no pill hides under a later chip.
@@ -186,7 +185,8 @@ fn group_label(cx: &Ctx) -> String {
 }
 
 /// One focusable, clickable box per blind spot, with a name and a size for a screen reader.
-/// Gives back each box with the words of its pill: "Drawn blind spot · Porch".
+/// Gives back the boxes that get a pill and its words: a spot the owner named ("Drawn blind spot ·
+/// Porch") and the picked one. The others keep a faint tint, or the map would fill with pills.
 fn blind_spots(
     ui: &mut egui::Ui,
     cx: &Ctx,
@@ -210,19 +210,22 @@ fn blind_spots(
         if resp.clicked() {
             mem.spot = Some(entry.key);
         }
-        if mem.spot == Some(entry.key) {
+        let picked = mem.spot == Some(entry.key);
+        // A spot without a pill shows under the pointer that it can be picked.
+        if picked || resp.hovered() {
+            let width = if picked { 2.0 } else { 1.0 };
             ui.painter().rect_stroke(
                 rect,
                 radius::MD,
-                egui::Stroke::new(2.0, theme::palette().warning),
+                egui::Stroke::new(width, theme::palette().warning),
                 egui::StrokeKind::Inside,
             );
         }
-        let words = match entry.name.as_deref().map(str::trim) {
-            Some(name) if !name.is_empty() => format!("{} · {name}", say::drawn_spot()),
-            _ => say::drawn_spot().to_owned(),
+        let words = match canvas::spot_name(entry) {
+            Some(name) => Some(format!("{} · {name}", say::drawn_spot())),
+            None => picked.then(|| words::blind_name(entry, i + 1)),
         };
-        pills.push((rect, words));
+        pills.extend(words.map(|words| (rect, words)));
         theme::paint_focus_ring(ui, &resp, radius::MD);
     }
     pills
@@ -321,23 +324,20 @@ fn cameras(
         let shown = mark::shown_known(cx, view);
         let (colour, square) = legend::chip(place.side, shown);
         let painter = ui.painter();
+        let selected = mem.selected.as_ref() == Some(view);
         if let Some(facing) = facing {
-            mark::paint(painter, centre, facing);
+            mark::paint(painter, glyph::rect(centre, selected), facing);
         }
-        pill::chip(painter, centre, square, colour);
-        if mem.selected.as_ref() == Some(view) {
-            painter.circle_stroke(centre, RING_PX, egui::Stroke::new(2.0, p.white));
-        }
+        glyph::paint(painter, centre, square, colour, selected);
         theme::paint_focus_ring(ui, &resp, radius::MD);
         named.push(Named {
-            rect: Rect::from_center_size(centre, Vec2::splat(pill::H)),
+            rect: glyph::rect(centre, selected),
             name,
             ink: if shown { p.text } else { p.text_muted },
             level: position.level,
             spoken,
             camera: view.camera.clone(),
-            guess: label::guessed(&place)
-                .filter(|_| editable && mem.selected.as_ref() == Some(view)),
+            guess: label::guessed(&place).filter(|_| editable && selected),
         });
     }
     msgs

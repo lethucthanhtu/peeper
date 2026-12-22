@@ -13,11 +13,13 @@
 //!   mockup left of each shot.
 
 mod demo;
+mod drawn;
 mod fixture;
 mod frames;
 mod id_clash;
 #[cfg(feature = "map-shots")]
 mod pair;
+mod place;
 #[cfg(feature = "map-shots")]
 mod render;
 

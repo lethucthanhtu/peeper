@@ -40,10 +40,11 @@ cargo test -p camdeck-app --features map-shots --lib render_map_shots -- --ignor
 The harness never starts the app, opens a camera or reads the owner's config. The demo site
 (`shots/demo.rs`) is seven invented cameras on documentation addresses: Gate, Yard, Porch, Side
 and Garden outside, Living room and Kitchen inside. It has four areas and three blind spots, all
-built through the app's own messages. The build's poses and its inside or outside guesses are set
-by hand, so the demo map has no walls and no counts of a scan the code does not run. Egui's clock
-moves one frame per pass, never the wall clock, and each frame is drawn until it stops
-changing, so two runs give the same bytes.
+built through the app's own messages. The build's poses, how sure each one is and its inside or
+outside guesses are set by hand, with the camera places, reaches and confidence of the mockup, so
+the demo map has no walls and no counts of a scan the code does not run. Egui's clock moves one
+frame per pass, never the wall clock, and each frame is drawn until it stops changing, so two
+runs give the same bytes.
 
 ## Id clashes
 
@@ -96,7 +97,7 @@ view as they land.
 | empty | `ui/map/view/cards/empty.rs` | Consent card, "Before you scan", "Start scan", "Place by hand" (S4) |
 | scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts, time left, PTZ consent (S4); the predicted map (S2) |
 | placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs` | Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
-| blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the owner-drawn spots show |
+| blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en, p-off | none | No prediction view (S2) |
 | correct | `sitemap_view/pane_side.rs` today; `ui/map/view/popover.rs` | The popover anchored to the camera, until it lands |
 | correct-done | `sitemap_view/pane_side.rs` today; `ui/map/view/toast.rs` | The toast with Undo, until it lands |

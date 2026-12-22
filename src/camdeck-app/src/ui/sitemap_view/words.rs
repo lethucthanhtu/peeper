@@ -4,6 +4,7 @@
 use camdeck_geo::ConfidenceLabel;
 use camdeck_sitemap::model::BlindSpotEntry;
 
+use super::canvas;
 use crate::i18n::{self, Key};
 use crate::ui::story_card::text::fill;
 
@@ -42,8 +43,8 @@ pub fn camera_label(name: &str, known: bool) -> String {
 /// The name of blind spot number `ordinal` (counting from 1): the owner's name, else "Blind
 /// spot 2".
 pub fn blind_name(entry: &BlindSpotEntry, ordinal: usize) -> String {
-    match entry.name.as_deref().filter(|n| !n.trim().is_empty()) {
-        Some(name) => fill(Key::SmBlindSpot, &[("name", name.trim())]),
+    match canvas::spot_name(entry) {
+        Some(name) => fill(Key::SmBlindSpot, &[("name", name)]),
         None => fill(Key::SmBlindSpotN, &[("n", &ordinal.to_string())]),
     }
 }

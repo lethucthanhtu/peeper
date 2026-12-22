@@ -2,14 +2,21 @@
 //! outside and two inside the house, and four areas outside. No walls, no blind-spot or
 //! prediction numbers: those belong to slices that are not built (S2, S6).
 
-/// One demo camera: its names, where it stands (metres from the Gate camera, north up), where it
-/// faces (degrees clockwise from north) and whether it is inside the house.
+/// One demo camera.
 pub(super) struct Cam {
     pub vi: &'static str,
     pub en: &'static str,
+    /// Metres from the Gate camera, north up.
     pub at: [f32; 2],
+    /// Where it faces, degrees clockwise from north.
     pub yaw: f32,
+    /// How wide it sees, degrees.
+    pub hfov: f32,
+    /// How far its cone goes, metres.
+    pub reach: f32,
     pub indoor: bool,
+    /// The owner put it on the map, so its place is Good; the others are placed by the build.
+    pub by_owner: bool,
 }
 
 pub(super) const GATE: usize = 0;
@@ -17,32 +24,83 @@ pub(super) const SIDE: usize = 3;
 pub(super) const GARDEN: usize = 4;
 pub(super) const KITCHEN: usize = 6;
 
+const OUTDOOR: Cam = Cam {
+    vi: "",
+    en: "",
+    at: [0.0, 0.0],
+    yaw: 0.0,
+    hfov: 90.0,
+    reach: 7.9,
+    indoor: false,
+    by_owner: false,
+};
+const INDOOR: Cam = Cam {
+    indoor: true,
+    ..OUTDOOR
+};
+
 /// The mockup's cameras in its order, its 24 px to the metre read back into metres.
 pub(super) const CAMS: [Cam; 7] = [
-    cam("Cam Cổng", "Gate cam", [0.0, 0.0], 90.0, false),
-    cam("Cam Sân", "Yard cam", [15.2, -4.3], 0.0, false),
-    cam("Cam Hiên", "Porch cam", [13.7, -14.8], 180.0, false),
-    cam("Cam Hông", "Side cam", [20.6, -7.8], 90.0, false),
-    cam("Cam Vườn", "Garden cam", [26.4, -17.9], 270.0, false),
-    cam(
-        "Cam Phòng khách",
-        "Living room cam",
-        [9.4, -6.4],
-        130.0,
-        true,
-    ),
-    cam("Cam Bếp", "Kitchen cam", [18.9, -9.2], 225.0, true),
-];
-
-const fn cam(vi: &'static str, en: &'static str, at: [f32; 2], yaw: f32, indoor: bool) -> Cam {
     Cam {
-        vi,
-        en,
-        at,
-        yaw,
-        indoor,
-    }
-}
+        vi: "Cam Cổng",
+        en: "Gate cam",
+        yaw: 90.0,
+        hfov: 76.0,
+        by_owner: true,
+        ..OUTDOOR
+    },
+    Cam {
+        vi: "Cam Sân",
+        en: "Yard cam",
+        at: [15.2, -4.3],
+        hfov: 120.0,
+        reach: 13.3,
+        ..OUTDOOR
+    },
+    Cam {
+        vi: "Cam Hiên",
+        en: "Porch cam",
+        at: [13.7, -14.8],
+        yaw: 180.0,
+        hfov: 130.0,
+        by_owner: true,
+        ..OUTDOOR
+    },
+    Cam {
+        vi: "Cam Hông",
+        en: "Side cam",
+        at: [20.6, -7.8],
+        yaw: 90.0,
+        hfov: 100.0,
+        ..OUTDOOR
+    },
+    Cam {
+        vi: "Cam Vườn",
+        en: "Garden cam",
+        at: [26.4, -17.9],
+        yaw: 270.0,
+        hfov: 80.0,
+        reach: 10.8,
+        ..OUTDOOR
+    },
+    Cam {
+        vi: "Cam Phòng khách",
+        en: "Living room cam",
+        at: [9.4, -6.4],
+        yaw: 130.0,
+        reach: 5.4,
+        by_owner: true,
+        ..INDOOR
+    },
+    Cam {
+        vi: "Cam Bếp",
+        en: "Kitchen cam",
+        at: [18.9, -9.2],
+        yaw: 225.0,
+        reach: 4.2,
+        ..INDOOR
+    },
+];
 
 /// The areas: Vietnamese name, English name, cameras. The indoor cameras are in none.
 pub(super) const AREAS: [(&str, &str, &[usize]); 4] = [
@@ -52,10 +110,39 @@ pub(super) const AREAS: [(&str, &str, &[usize]); 4] = [
     ("Vườn", "Garden", &[GARDEN]),
 ];
 
-/// The blind spots the owner drew, unnamed so the app names them: first cell, width and depth
-/// in cells. 224 m², 19 m² and 4 m².
-pub(super) const SPOTS: [((i32, i32), i32, i32); 3] =
-    [((52, -60), 64, 56), ((0, -72), 16, 19), ((90, -100), 8, 8)];
+/// A blind spot the owner named: its names, first cell, width and depth in cells.
+pub(super) struct Spot {
+    pub vi: &'static str,
+    pub en: &'static str,
+    pub cell: (i32, i32),
+    pub w: i32,
+    pub h: i32,
+}
+
+/// The mockup's three blind spots: 224 m², 19 m² and 4 m².
+pub(super) const SPOTS: [Spot; 3] = [
+    Spot {
+        vi: "Trong nhà",
+        en: "Inside the house",
+        cell: (52, -60),
+        w: 64,
+        h: 56,
+    },
+    Spot {
+        vi: "Lối bên trái",
+        en: "Left passage",
+        cell: (0, -72),
+        w: 16,
+        h: 19,
+    },
+    Spot {
+        vi: "Góc vườn",
+        en: "Garden corner",
+        cell: (90, -100),
+        w: 8,
+        h: 8,
+    },
+];
 
 #[cfg(test)]
 mod tests {

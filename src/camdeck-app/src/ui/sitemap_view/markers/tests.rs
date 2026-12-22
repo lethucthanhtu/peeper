@@ -17,6 +17,7 @@ use crate::i18n;
 use crate::sitemap::reach_m;
 use crate::state::AppState;
 use crate::story::site::Site;
+use crate::ui::sitemap_view::tests::blind_spot;
 use crate::ui::sitemap_view::tests::iso::{YARD_AT, spatial_map};
 use crate::ui::sitemap_view::{ViewState, show};
 use crate::ui::theme;
@@ -148,6 +149,7 @@ fn the_fitted_bounds_hold_every_cone() {
         Some(Cone {
             yaw_deg: p.yaw_deg.value,
             known: true,
+            indoor: false,
         })
     };
     let (min, max) = canvas::bounds(site, cone);
@@ -248,4 +250,76 @@ fn the_zoom_stack_sits_inside_the_frame_at_its_top_right() {
         assert!(button.min.x > map.center().x, "{name} is right of centre");
         assert!(button.max.y < map.center().y, "{name} is above centre");
     }
+}
+
+/// The map with one blind spot, named by the owner or only found by the build.
+fn with_spot(name: Option<&str>) -> AppState {
+    let mut state = spatial_map();
+    let site = state.sitemap.site.as_mut().expect("a built map");
+    let mut entry = blind_spot(name);
+    // Between the two cameras: a camera on a spot takes the pointer.
+    entry.spot.cells = vec![(26, 8), (26, 9)];
+    site.blind_spots = vec![entry];
+    state
+}
+
+#[test]
+fn the_legend_lists_a_drawn_blind_spot_only_when_the_owner_named_one() {
+    let listed = |name| {
+        let h = rig(with_spot(name));
+        let legend = h.get_by_label_contains("Legend: ").accesskit_node();
+        let words = legend.value().unwrap_or_default();
+        words.contains("Drawn blind spot")
+    };
+    assert!(!listed(None), "the build found it, nobody drew it");
+    assert!(!listed(Some("  ")), "a blank name is no name");
+    assert!(listed(Some("Back lot")));
+}
+
+/// The widths of the outlines in `colour` round the only blind spot.
+fn spot_outlines(h: &Harness<'_>, colour: egui::Color32) -> Vec<f32> {
+    let spot = h.get_by_role_and_label(Role::Button, SPOT).rect();
+    let shapes = h.output().shapes.iter();
+    let edges = shapes.filter_map(|c| match &c.shape {
+        egui::Shape::Rect(r) if r.rect == spot && r.stroke.color == colour => Some(r.stroke.width),
+        _ => None,
+    });
+    edges.collect()
+}
+
+/// The screen-reader name of a spot the owner did not name.
+const SPOT: &str = "Blind spot 1. Not covered by any camera, about 0.1 m²";
+
+#[test]
+fn a_spot_without_a_pill_can_be_picked_with_the_mouse() {
+    let mut h = rig(with_spot(None));
+    let amber = theme::palette().warning;
+    assert!(spot_outlines(&h, amber).is_empty(), "quiet at rest");
+    h.get_by_role_and_label(Role::Button, SPOT).hover();
+    h.run();
+    assert_eq!(spot_outlines(&h, amber), [1.0], "hover shows it can be hit");
+    h.get_by_role_and_label(Role::Button, SPOT).click();
+    h.run();
+    assert_eq!(spot_outlines(&h, amber), [2.0], "picked");
+    h.get_by_label("Name for blind spot 1");
+}
+
+#[test]
+fn a_spot_without_a_pill_can_be_picked_with_tab_and_enter() {
+    let mut h = rig(with_spot(None));
+    let focused = |h: &Harness<'_>| {
+        let spot = h.get_by_role_and_label(Role::Button, SPOT);
+        spot.accesskit_node().is_focused()
+    };
+    for _ in 0..60 {
+        if focused(&h) {
+            break;
+        }
+        press(&mut h, Key::Tab);
+    }
+    assert!(focused(&h), "Tab reaches the spot");
+    let ring = spot_outlines(&h, theme::palette().accent);
+    assert_eq!(ring, [2.0], "the focus ring shows");
+    press(&mut h, Key::Enter);
+    assert_eq!(spot_outlines(&h, theme::palette().warning), [2.0], "picked");
 }

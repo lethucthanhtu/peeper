@@ -6,7 +6,7 @@
 use camdeck_config::model::{CameraConfig, Config, Layout};
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::{BlindSpot, CELL_M};
-use camdeck_geo::{Estimate, Method, Source};
+use camdeck_geo::{Estimate, Source};
 use camdeck_sitemap::build::Frames;
 use camdeck_sitemap::model::{BlindSpotEntry, Mount, MountEstimate, PoseBasis, SiteFile, Spatial};
 use camdeck_sitemap::pose::CameraPose;
@@ -14,8 +14,9 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::demo::{AREAS, CAMS, GARDEN, GATE, KITCHEN, SIDE, SPOTS};
 use super::frames::Scene;
+use super::place::place;
 use crate::i18n::{self, Lang};
-use crate::sitemap::{CameraAnalysis, SitemapEffect, SitemapMsg, build_site, update};
+use crate::sitemap::{CameraAnalysis, SitemapEffect, SitemapMsg, build_site, regrid, update};
 use crate::state::{AppState, Effect, Msg};
 use crate::ui::sitemap_view::ViewState;
 
@@ -50,7 +51,7 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
             built(&mut state, lang, |_| {});
             view.selected = Some(view_of(&state, GATE));
         }
-        Scene::Blind => built(&mut state, lang, add_blind_spots),
+        Scene::Blind => built(&mut state, lang, |site| add_blind_spots(site, lang)),
         Scene::Correct => {
             built(&mut state, lang, kitchen_guessed_outside);
             view.selected = Some(view_of(&state, KITCHEN));
@@ -154,15 +155,10 @@ fn built(state: &mut AppState, lang: Lang, adjust: impl FnOnce(&mut SiteFile)) {
     site.scale.cov = 0.0025;
     for (n, cam) in CAMS.iter().enumerate() {
         for (_, pose) in views_of(&mut site, n) {
-            pose.xy.value = cam.at;
-            pose.yaw_deg.value = cam.yaw;
-            if n != GATE {
-                // Sure to within about a metre: a Fair badge, as the view tests use.
-                pose.xy.source = Source::Auto(Method::Transit);
-                pose.xy.cov = [[0.09, 0.0], [0.0, 0.09]];
-            }
+            place(pose, cam);
         }
     }
+    regrid(&mut site);
     let spatial = site.spatial.get_or_insert_with(Spatial::default);
     for (n, cam) in CAMS.iter().enumerate() {
         let mount = if cam.indoor {
@@ -224,10 +220,11 @@ fn kitchen_guessed_outside(site: &mut SiteFile) {
         .insert(key(KITCHEN), guess(cam.at, cam.yaw, Mount::Outdoor));
 }
 
-/// Adds the drawn spots after the ones the build found, with keys of their own.
-fn add_blind_spots(site: &mut SiteFile) {
+/// Adds the owner's spots after the ones the build found, with keys of their own.
+fn add_blind_spots(site: &mut SiteFile, lang: Lang) {
     let first = site.blind_spots.iter().map(|e| e.key).max().unwrap_or(0);
-    for (i, ((x0, y0), w, h)) in SPOTS.into_iter().enumerate() {
+    for (i, spot) in SPOTS.iter().enumerate() {
+        let ((x0, y0), w, h) = (spot.cell, spot.w, spot.h);
         let cells: Vec<(i32, i32)> = (x0..x0 + w)
             .flat_map(|x| (y0..y0 + h).map(move |y| (x, y)))
             .collect();
@@ -236,7 +233,7 @@ fn add_blind_spots(site: &mut SiteFile) {
         let key = first + u32::try_from(i + 1).expect("a few spots");
         site.blind_spots.push(BlindSpotEntry {
             key,
-            name: None,
+            name: Some(pick(lang, spot.vi, spot.en).to_owned()),
             spot: BlindSpot {
                 id: key,
                 cells,
