@@ -2,7 +2,7 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
-Last update: 2026-12-22.
+Last update: 2026-12-23.
 
 Audit result (2026-12-15): the Peeper account sync bug came back because the account and credential layer has no single owner and no per-item status, not because of the sync engine. The owner decided to keep the engine and rebuild that layer ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). EZVIZ device keys now sync, `bridge_account` records are added, mobile is out of scope for this wave, and LAN cameras across networks need Tailscale or a VPN.
 
@@ -19,7 +19,7 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 ## Current release
 
 - Latest release: tag `v0.5.50`.
-- `main` is at version 0.5.59 and pushed. It is not released and not tagged.
+- `main` is at version 0.5.60. It is not released and not tagged.
 
 ## Owner priorities (2026-12-14)
 
@@ -72,6 +72,24 @@ ADR-0079:
 - The 2D map ships in release builds. Looks for a map build are taken only while story tracking is on.
 - EZVIZ cloud live audio: the bridge logs the audio codec and why audio is dropped; G.711 over RTP goes to the audio path.
 
+## Done in W23 (0.5.60)
+
+- 2D map: the owner's inside/outside answer is kept after a restart or a new map build.
+- 2D map: the canvas, the side card, the legend, the scale and the chips are closer to the mockup. The box that looked like a room wall is gone.
+
+The screenshot check against the mockup did not pass for every frame, so ADR-0078 S1 is not done. Still open for S1:
+
+- `e-low`: the camera card has no "Take more photos" or "Place by hand" button. Neither was ever built, and no slice has a design for what they do.
+- `correct` and `correct-done`: the side panel does not explain why the question matters. The popover covers part of a camera name, and the Undo toast is shorter than in the mockup.
+- `e-scan-nomap`: the "What happened" card has a heading and no text.
+
+Known limits of the 2D map:
+
+- The reason behind a badge shows on mouse hover only, so keyboard and touch users do not get it. ADR-0078 asks for a tooltip.
+- An owner edit made while a map build runs is lost when the build ends.
+- A 3D section in `site.json` that is empty but holds an inside/outside answer reads as a 2D map. Settle this before anything writes `cues`; it needs a new field.
+- When the map is zoomed, the name of an area that is partly out of view moves to the edge of the canvas and may sit next to another area.
+
 ## Next step
 
 The account login is provisionally accepted. Next, in this order:
@@ -85,7 +103,7 @@ The account login is provisionally accepted. Next, in this order:
 
 ## Open gates
 
-- Release: no tag or release without the owner's OK. 0.5.51 to 0.5.58 are not released.
+- Release: no tag or release without the owner's OK. 0.5.51 to 0.5.60 are not released.
 - Account login: provisionally accepted. A real-device check on host, Sandbox and PC2 is still open.
 - Server-held data: the [legal to-do](legal-todo.md) is done before any user other than the owner gets sync.
 - Deferred (2D map, audio intelligence), when they come back:
