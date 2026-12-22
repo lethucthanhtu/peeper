@@ -4,7 +4,8 @@
 //! Everything here is in the site frame of [`super::SiteFile`]: metres, +x east, +y north, z up.
 //! Every value says where it came from ([`Provenance`]) and how sure it is. Detected values are
 //! replaced by the next build; owner facts are kept and win over the estimate they correct,
-//! without removing any other evidence. A file without this section is a plain 2D map.
+//! without removing any other evidence. A file without this section is a plain 2D map, and
+//! so is one whose section holds only the owner's mount facts ([`Spatial::only_mount_facts`]).
 
 use std::collections::BTreeMap;
 
@@ -216,12 +217,25 @@ impl Spatial {
 
     /// Record the owner's fact of how `camera` is mounted. The detected estimate stays.
     /// [`Mount::Unknown`] is no fact: it clears the owner's fact, so the estimate shows again.
+    /// To record an answer on a map, use [`SiteFile::set_mount_fact`](super::SiteFile::set_mount_fact):
+    /// it also checks that the camera is on the map.
     pub fn set_mount_fact(&mut self, camera: CameraKey, mount: Mount) {
         if mount == Mount::Unknown {
             self.mount_facts.remove(&camera);
         } else {
             self.mount_facts.insert(camera, mount);
         }
+    }
+
+    /// Whether the owner's mount facts are all this section holds. The map is then still a 2D map:
+    /// an answer about one camera must not start estimates for the others.
+    /// A 3D build that found nothing looks the same once it holds an answer.
+    pub fn only_mount_facts(&self) -> bool {
+        !self.mount_facts.is_empty()
+            && self.structures.is_empty()
+            && self.ground.is_empty()
+            && self.mounts.is_empty()
+            && self.extra.is_empty()
     }
 
     /// How `camera` is mounted: the owner's fact, else the build's estimate, else unknown.

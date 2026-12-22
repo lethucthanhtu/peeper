@@ -72,8 +72,9 @@ fn put(spatial: &mut Spatial, camera: &CameraKey, pose: &CameraPose, guess: Gues
 /// section. A camera without cues keeps the estimate carried from the last build, and so does one
 /// carried on a wall unless the cues are nearly sure. An unlinked camera is read from its
 /// pictures alone. Owner facts are not touched: they win over the estimate when read.
+/// A 2D map gets no estimates, also when it holds owner facts.
 pub fn fill(site: &mut SiteFile, cues: &BTreeMap<CameraKey, Cues>) {
-    let Some(mut spatial) = site.spatial.take() else {
+    let Some(mut spatial) = site.spatial.take_if(|s| !s.only_mount_facts()) else {
         return;
     };
     for (camera, pose) in homes(site) {
@@ -95,8 +96,9 @@ pub fn fill(site: &mut SiteFile, cues: &BTreeMap<CameraKey, Cues>) {
 /// read afresh and replace it when they settle the camera. An estimate made where the camera no
 /// longer stands counts as none. It is meant for a copy of the map:
 /// the sketch changes without a build, so it is never saved.
+/// Like [`fill`], it leaves a 2D map as it is.
 pub fn apply_sketch(site: &mut SiteFile, sketch: &BTreeMap<CameraKey, SketchCue>) {
-    let Some(mut spatial) = site.spatial.take() else {
+    let Some(mut spatial) = site.spatial.take_if(|s| !s.only_mount_facts()) else {
         return;
     };
     for (camera, pose) in homes(site) {

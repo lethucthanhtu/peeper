@@ -14,6 +14,7 @@ use crate::model::{
 use crate::pose::CameraPose;
 
 mod apply;
+mod facts_only;
 mod placeholder;
 
 /// The house of every test: 10 m by 8 m, its corner at the origin.

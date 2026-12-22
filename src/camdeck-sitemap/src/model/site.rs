@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use super::file::{self, FileError, Opened, Versioned, pairs, rekey_map};
 use super::range::PanRange;
 use super::reach::PanReach;
-use super::spatial::Spatial;
+use super::spatial::{Mount, Spatial};
 use crate::key::{CameraKey, ViewKey};
 use crate::pose::CameraPose;
 
@@ -107,8 +107,9 @@ pub struct SiteFile {
     /// until the owner measures one; a file from before the measurement existed has none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ranges: BTreeMap<CameraKey, PanRange>,
-    /// Buildings, walls, ground heights and camera mounts (ADR-0073). `None` for a 2D map; a
-    /// build before this section existed keeps it as an unknown field.
+    /// Buildings, walls, ground heights and camera mounts (ADR-0073). `None` for a 2D map
+    /// until the owner says how a camera is mounted; on a 2D map it holds only those answers.
+    /// A build before this section existed keeps it as an unknown field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spatial: Option<Spatial>,
     /// When the map was built, seconds since the Unix epoch.
@@ -194,6 +195,26 @@ impl SiteFile {
             return false;
         }
         self.ranges.insert(camera, range);
+        true
+    }
+
+    /// Record the owner's answer of how `camera` is mounted; [`Mount::Unknown`] takes it back. A
+    /// 2D map gets its spatial section with the first answer and loses it with the last. Returns
+    /// `false` and records nothing when the camera has no view on the map or nothing changes.
+    pub fn set_mount_fact(&mut self, camera: CameraKey, mount: Mount) -> bool {
+        let old = self
+            .spatial
+            .as_ref()
+            .and_then(|s| s.mount_facts.get(&camera))
+            .unwrap_or(&Mount::Unknown);
+        if *old == mount || !self.cameras.keys().any(|v| v.camera == camera) {
+            return false;
+        }
+        let spatial = self.spatial.get_or_insert_default();
+        spatial.set_mount_fact(camera, mount);
+        if *spatial == Spatial::default() {
+            self.spatial = None;
+        }
         true
     }
 
