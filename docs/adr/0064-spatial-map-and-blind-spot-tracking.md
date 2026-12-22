@@ -1,6 +1,6 @@
 # ADR-0064: Spatial site map and blind-spot tracking
 
-- Status: Accepted (owner, 2026-12-09: O1 depth model only after its weights and training-data licences check out; O4 overdue cue on the map only; O7 at most 60 moves per camera per night; O8 background detection off by default with a per-camera switch; every real-camera trial asked for separately). Amended 2026-12-13 by ADR-0078: phase order, decisions 10 and 11, story default
+- Status: Accepted (owner, 2026-12-09: O1 depth model only after its weights and training-data licences check out; O4 overdue cue on the map only; O7 at most 60 moves per camera per night; O8 background detection off by default with a per-camera switch; every real-camera trial asked for separately). Amended 2026-12-13 by ADR-0078: phase order, decisions 10 and 11, story default. Amended 2026-12-23: PTZ cameras scan by themselves for the 2D map
 - Date: 2026-12-09
 - Design: [spatial map design](../superpowers/specs/2026-12-09-spatial-map-design.md)
 - Plan: [spatial map plan](../superpowers/plans/2026-12-09-spatial-map.md)
@@ -166,3 +166,7 @@ P1 is built as an opt-in step before Build map. The owner decided that the map u
 - **PTZ wording (decision 10).** The approval is one tap per PTZ camera per scan, in the scan card on the Map, not one approval per session. There is no standing opt-in: P2's standing per-camera opt-in with quiet hours is not taken, so ADR-0046 requirement 1 holds for the map without the P2 exception. A camera is scanned once; a re-scan is only offered, never started. ADR-0046 budgets, aborts, masking, alert quieting and park are unchanged.
 - **Percent rule (decision 11).** "Likelihood is ordinal, never a percentage" is replaced. A camera pair with at least 20 transits shows a rounded percentage and a time range, the nominal 80% window (for example "8 in 10 arrive within 12-25 s"). A pair below 20 shows "Learning k of 20" with no number. The rule applies per pair.
 - **Story default.** `story_tracking` and `story_appearance` default to on, for cameras that are already decoded and running detection. One Map toolbar switch turns the prediction layer off. Background detection for hidden cameras (O8) stays off by default.
+
+## Amendment 2026-12-23: PTZ cameras scan by themselves (ADR-0078)
+
+The approval wording of decision 10, and the "PTZ wording" item of the 2026-12-13 amendment, no longer apply to the 2D map. [ADR-0078](0078-2d-map-automatic-calibration.md) section 4 replaces them: PTZ cameras that are due scan by themselves while the Map screen is open. The rest of decision 10 still applies, including no start by an agent or MCP tool, the aborts, the park and the alert quieting. Its check "not while a story involves the camera" is still not built.

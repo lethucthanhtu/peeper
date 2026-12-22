@@ -1,6 +1,6 @@
 # ADR-0046: PTZ panorama scan (2D only)
 
-- Status: accepted (amended 2026-12-13 by ADR-0078: a second picture source for the map, see the amendment at the end)
+- Status: accepted (amended 2026-12-13 by ADR-0078: a second picture source for the map, see the amendment at the end; amended 2026-12-23: the 2D map may start a scan, requirement 1)
 - Date: 2026-12-05
 - Supersedes: nothing. Narrows `docs/research/3d-scan.md` to its 2D part; 3D reconstruction stays out of scope.
 
@@ -24,7 +24,7 @@ Facts from the code that constrain the design:
 
 Safety requirements from the owner (not negotiable):
 
-1. Explicit user start only. Nothing schedules or auto-starts a scan.
+1. A scan starts from two places only: Start in the scan dialog, with the session's approval, or the 2D map while it is built and the Map screen is open (ADR-0078 section 4, no approval). No schedule, timer, agent or MCP tool starts one.
 2. Move budgets: at most 15 moves per camera per scan, at most 40 scan moves app-wide (rolling 60 min), and at most 5 minutes per scan.
 3. At least 3 s cooldown between moves and at least 2 s settle before a capture.
 4. Abort on any manual PTZ, gamepad or MCP input.
@@ -78,7 +78,7 @@ any state ─ AbortReason ─► Parking(abort) ─► Aborted   (frames already
 | Limit | Value | Enforced by |
 |---|---|---|
 | Moves per camera per scan | 15, **including** the park move, so at most 14 positioning moves | planner caps the plan; controller refuses move 15 unless it is the park |
-| Scan moves app-wide | 40 in a rolling 60-minute window | in-memory `MoveLedger` (timestamps); not persisted, so a restart resets it (acceptable: a restart is itself slow) |
+| Scan moves app-wide | 40 in a rolling 60-minute window | in-memory `MoveLedger` (timestamps); not persisted, so a restart resets it. The map's scan record (ADR-0078 section 4) is what stops repeated scans after a restart |
 | Scan duration | 5 min hard deadline from Start | the deadline triggers Abort; the park move is always allowed past the deadline |
 | Cooldown | the next move is sent ≥ 3 s after the previous `MoveDone` | controller timer |
 | Settle | capture uses a frame decoded ≥ 2 s after `MoveDone` | controller timer + frame timestamp |
@@ -319,7 +319,7 @@ The controller tests use `FakePtzCamera` with a fake clock and need neither the 
 - **Device or cloud snapshots as capture source.** They can be cloud captures with extra latency and may be throttled. Rejected in favour of local decoded frames.
 - **Routing scan moves through `Msg::Ptz`.** That would make abort detection impossible to tell apart from the scan's own moves, and it would wake the scheduler hold logic incorrectly. Rejected in favour of dedicated effects.
 - **Blur instead of solid fill for masking.** Blur can sometimes be reversed, and partial blur leaks silhouettes. Rejected; the fill is solid.
-- **Persisted move ledger.** Not worth the complexity. A restart already costs more time than the budget protects.
+- **Persisted move ledger.** Not worth the complexity. A restart already costs more time than the budget protects, and the map keeps its own scan record per camera.
 
 ## Implementation notes (2026-12-10)
 
@@ -412,7 +412,7 @@ Deviations from the text above, and why:
    probe run. Moves may go through the cloud twin of a camera when that is how it moves today.
 3. **The budget is constants** (`budget.rs`): 15 moves per scan, 40 per camera per hour, 5 minutes
    per scan, 3 s cool-down, 2 s settle. Running out ends the scan with `budget_cut` and parks.
-4. **Approval is per session.** `Approve` is only sent by the dialog's button and lasts until the
+4. **Approval is per session** (dialog starts only since 2026-12-23). `Approve` is only sent by the dialog's button and lasts until the
    app closes; `Start` without it is refused (`NotApproved`). `Start` is also refused while the
    camera records an event, while Eco mode is on, while the tile is not live, and when the camera
    fails `can_scan` (the capabilities the plan was made with, and the presets the app holds for
@@ -483,3 +483,11 @@ tools (none exist; any must stay read-only).
 - The map may also read a notification picture that the toast path has already saved on this PC, once, when it is saved, with the camera known at alarm time. The map never fetches a picture from a vendor or cloud, never indexes the cache and never deletes a cached file.
 - From such a picture the map keeps per-camera numbers only (yaw samples, picture counts, brightness per day-part). It stores no pixels and no thumbnails. People and vehicles are masked before registration.
 - The details are in ADR-0078 section 9.
+
+## Amendment 2026-12-23: the 2D map may start a scan (ADR-0078)
+
+The owner decided that PTZ cameras scan by themselves while the map is built. [ADR-0078](0078-2d-map-automatic-calibration.md) section 4 holds the rules: when a camera is due, the scan record, and what happens after a crash.
+
+- Requirement 1 now names two start places. The map's start skips the session approval and nothing else.
+- Budgets, cooldown, settle time, aborts, manual takeover, park, alert quieting and masking are unchanged.
+- No agent or MCP tool can start a scan.

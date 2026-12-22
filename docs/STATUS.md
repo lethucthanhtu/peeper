@@ -49,7 +49,7 @@ Rules and acceptance sentences: [CRITICAL.md](CRITICAL.md).
 
 ADR-0078:
 
-1. PTZ scan: one tap per camera per scan; no standing opt-in.
+1. PTZ scan: every PTZ camera scans by itself while the map is built (changed 2026-12-23; before: one tap per camera per scan).
 2. Notification pictures: use pictures already cached on the PC, once; nothing is fetched or indexed. `PRIVACY.md` changes in the slice that ships it.
 3. Prediction is on by default (tracking and appearance).
 4. Numbers: a rounded percent and a time range after 20 transits per pair; "Learning" before that.
@@ -82,6 +82,8 @@ The screenshot check against the mockup did not pass for every frame, so ADR-007
 - `e-low`: the camera card has no "Take more photos" or "Place by hand" button. Neither was ever built, and no slice has a design for what they do.
 - `correct` and `correct-done`: the side panel does not explain why the question matters. The popover covers part of a camera name, and the Undo toast is shorter than in the mockup.
 - `e-scan-nomap`: the "What happened" card has a heading and no text.
+
+ADR-0078 S4 is decided and not built yet: PTZ cameras scan by themselves while the Map screen is open (ADR-0078 section 4, owner, 2026-12-23). Until it is built, the map still offers the sweep as a checkbox.
 
 Known limits of the 2D map:
 

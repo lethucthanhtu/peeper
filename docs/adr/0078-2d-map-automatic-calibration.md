@@ -1,9 +1,9 @@
 # ADR-0078: 2D map: automatic calibration and the target 2D view
 
-- Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A); amended 2026-12-14 (the 2D map rebuild, see the amendment at the end); S1b (section 6a) implemented 2026-12-21 (the config-reset wipe path does not apply: the app has no config reset); amended 2026-12-22 (the 2D map ships in release builds, see the amendment at the end)
+- Status: Accepted 2026-12-13 (owner decisions 1 to 7 below, all A); amended 2026-12-14 (the 2D map rebuild, see the amendment at the end); S1b (section 6a) implemented 2026-12-21 (the config-reset wipe path does not apply: the app has no config reset); amended 2026-12-22 (the 2D map ships in release builds, see the amendment at the end); amended 2026-12-23 (PTZ cameras scan by themselves while the map is built, section 4)
 - Date: 2026-12-13
 - Supersedes: ADR-0070 decision 2 (area sketch before a build) and ADR-0075 (sketch walls) for the Map screen; ADR-0068 decision 4 (asking the heading); ADR-0069's "row of unlinked cameras" drawing
-- Amends: ADR-0064 (phase order, decision 10 PTZ wording, decision 11 percent rule, story default), ADR-0060 (areas become labels), ADR-0056 and ADR-0046 picture-source rules (owner decision 2 is yes)
+- Amends: ADR-0046 requirement 1 (who may start a scan), ADR-0064 (phase order, decision 10 PTZ wording, decision 11 percent rule, story default), ADR-0060 (areas become labels), ADR-0056 and ADR-0046 picture-source rules (owner decision 2 is yes)
 - Builds on: ADR-0046, 0064, 0067, 0070, 0071, 0073 (footprint estimator only; 3D stays paused), 0074
 
 All paths are relative to the repo root.
@@ -160,11 +160,11 @@ Decimal numbers on the map go through one formatter: a comma in Vietnamese, a do
 ### 3. Automatic by default
 
 **"No questions" means no calibration prompts.** Calibration facts are never asked. Two other things can still appear, and they are not calibration questions:
-- **Consent to physically move a camera** (section 4). It is a consent action on the scan card, one per camera.
+- **A scan in progress** (section 4): a progress line with a Stop button. It asks nothing.
 - **Consent to a new use of stored data** (owner decisions 2 and 3).
 
 Rules:
-- The build starts by itself once cameras are live (it only reads pictures). It runs again when the camera set changes, or at 10:00 when the stills were taken at night (existing `daylight.rs`). The "Build map" click, the sweep checkbox and every build question go away.
+- The build starts by itself once cameras are live. PTZ cameras that are due are scanned first (section 4); the build itself only reads pictures. It runs again when the camera set changes, or at 10:00 when the stills were taken at night (existing `daylight.rs`). The "Build map" click, the sweep checkbox and every build question go away.
 - Every fact carries a badge (Good/Fair/Low plus source) with a "why" tooltip. Correction is optional and takes one tap: Confirm or Change on the badge. An owner edit becomes source `owner` and wins.
 - **Never asked (calibration prompts):**
   - heading, or "which way it looks";
@@ -176,20 +176,40 @@ Rules:
   - wall or building outlines;
   - any required text field.
 - A skipped or unanswered fact never blocks or degrades the map.
-- A camera moves only after its own tap in the scan card (decision 1). Until that tap, the card shows "Turning is off".
+- A camera moves only for the scan of section 4, which starts only while the Map screen is open.
 
 ### 4. PTZ scan policy
 
-**Decided (owner decision 1): one tap per camera per scan.**
-- One tap per PTZ camera per scan, in the scan card on the Map ("Turn Gate cam to map the yard"). The approval is one tap per camera per scan; there is no standing opt-in. This tap is a consent action, not a calibration answer.
-- Existing ADR-0046 budgets, aborts, masking, alert quieting and park apply unchanged (`src/camdeck-app/src/state/scan/`). Manual PTZ always takes over.
-- A camera is scanned once. After that, live-frame matching and cached notification pictures keep it current, so there is little reason to move it unattended.
-- A re-scan is only offered, never started, when registration fails repeatedly or the camera is found to have moved.
+**Decided (owner decision 1 as changed on 2026-12-23; it replaces "one tap per camera per scan").** Every PTZ camera that can be scanned turns by itself while the map is built. There is no consent step and no setting.
 
-Options not taken (owner decision 1):
-- B: a standing per-camera opt-in, quiet hours only, at most 60 moves per camera per night (already accepted as ADR-0064 O7), inside the approved range, with notices before and after. The move ledger must survive a restart (today it is in memory). Needs an amendment to ADR-0046 requirement 1.
+**When a scan starts**
+- Only while the Map screen is open, and only from the map's own start. The 10:00 retry, timers, agents and MCP tools never start one.
+- A camera is due when it has no scan record. After a technical failure it is tried at most twice more, each time at least 20 hours after the last attempt.
+- A finished scan is never repeated by itself; a re-scan is only offered. A scan that the owner stopped, or took over by moving that camera, is not repeated by itself either.
+- The camera must pass the start checks of ADR-0046: it is live, it is not recording, Eco is off, no other scan runs, and the move budget has room. It must also have a saved position, because that is where it returns to. A camera without PTZ or without a saved position never moves.
+
+**While it runs**
+- One camera at a time. The Map shows the camera, the progress and a Stop button.
+- A camera that is refused, fails or is cut short does not hold back the others: the next due camera is scanned, then the map is built. A refusal before the first move leaves no record, so the camera is due again the next time the Map opens.
+- Stop, or any manual PTZ command, ends the whole pass. The map is then built from stills, and cameras not reached yet wait for the next time the Map opens.
+- Leaving the Map screen lets the current camera finish and return to its home position. No further camera starts until the Map is open again.
+- The budgets, aborts, masking, alert quieting and park of ADR-0046 apply unchanged (`src/camdeck-app/src/state/scan/`).
+
+**The scan record**
+- `<DataDir>\sitemap\scans.json` keeps, per camera: the state, the time, the number of attempts, the number of moves, and whether the camera confirmed its return.
+- It is written before the first move and again at the end. If it cannot be read or written, no camera moves by itself.
+- A record still open after a crash or an exit counts as a failed attempt. If the return was not confirmed, the camera is sent home once, the next time the Map is open, under the same start checks. A manual PTZ command on that camera cancels this.
+
+**What is not guaranteed**
+- A camera's reply to "return home" is an acknowledgement, not proof that it arrived. Until the return is confirmed, the heading is drawn as unknown.
+- The check "not while a story involves the camera" (ADR-0064 decision 10) is still not built.
+- Vendor apps may push motion alerts while a camera turns. Peeper cannot stop those; the progress line says so for cloud cameras.
+
+Options not taken:
+- A (taken 2026-12-13, replaced 2026-12-23): one tap per camera per scan.
+- B: a standing per-camera opt-in, quiet hours only, at most 60 moves per camera per night (ADR-0064 O7). It would also need a move ledger that survives a restart.
 - C: no camera movement at all; live frames and cached notification pictures only.
-- D: a scan on every build. Rejected: building a map is not consent to move or record a camera.
+- D: a scan on every build. A camera is scanned once, not on each build.
 
 ### 5. Evaluation plan and accuracy gates
 
@@ -332,7 +352,7 @@ Each claim below is limited to what the slice's prerequisites support.
 | S1b | Transit persistence and learning (section 6a). No visible change except a "Forget learned paths" action | S0 | Learned paths survive a restart; nothing identifying is stored | none |
 | S2 | Predicted path on the map, sinks, within-view ground prediction. On by default, both story switches on (owner decision 3); one toolbar switch turns it off | S1, S1b | Corridors only between placed cameras; chips elsewhere. Within-view metres only when the pose is Fair or better (few cameras before S7) | prediction, prediction off |
 | S3 | Lens FOV, live facing for fixed and ONVIF cameras, "moved" state | S1 | FOV from the lens or panorama; open-loop facing waits for S4 | placed, offline, stale |
-| S4 | PTZ scan card, PTZ wedge, live-frame heading match for open-loop cameras | S3 | Scanned cameras only, after the owner's tap per camera (decision 1); no unattended moves | scanning, scan failed |
+| S4 | PTZ scan card, PTZ wedge, live-frame heading match for open-loop cameras | S3 | PTZ cameras scan by themselves while the Map screen is open (section 4); no scan starts without it | scanning, scan failed |
 | S5 | Notification-picture intake (the toast's own saved copy, used once at alarm time), day/night cue for inside/outside | S1, S3, fixture result (see below) | Pictures saved while the feature is on; older cache files are not used; "pictures used n of m" | placed |
 | S6 | Footprints and walls, blind spots with occluders, "never covered" vs "covered when the PTZ turns" | S1, S3 (S4 for PTZ reach) | Blind areas respect walls with c at or above Fair; others are "maybe" | blind spots |
 | S7 | Landmark pose graph, person-height scale, uncertainty ellipses | S1, S6 | Cameras with shared landmarks only; others stay in the tray | placed |
@@ -347,7 +367,7 @@ S0 delivers the executable harness (section 5d) before any later slice relies on
 - A slice is done only when QC has compared build screenshots with the mockup frames, using the same demo site, sizes, theme and language. Required elements, positions, legend and badge states must match, and the slice's gates must pass.
 - The screenshot harness lives in the repo as test-only code behind the `map-shots` feature (`ui/sitemap_view/shots/`). It ships in no build. The demo site is a test fixture. The steps are in `docs/design/map2d-output-check.md`.
 - **New toast actions.** The mockup adds three `ToastAction` variants to the existing set in `src/camdeck-app/src/ui/toast_action.rs`: "Retry from here", "Reconnect" and "Re-scan Gate cam".
-- **Frame to slice.** index S1; empty = S1 layout; its consent card is S4 and is not drawn before S4; scanning S4; placed S1 and S3; blind spots S6; prediction S2 (after S1b); prediction off S2; scan failed S4; low confidence S1; offline S1 and S3; stale S3; correct S1; corrected S1.
+- **Frame to slice.** index S1; empty = S1 layout; it has no consent card since 2026-12-23; scanning S4; placed S1 and S3; blind spots S6; prediction S2 (after S1b); prediction off S2; scan failed S4; low confidence S1; offline S1 and S3; stale S3; correct S1; corrected S1.
 - Reports to the owner go through the story items one by one: position, FOV, facing, blind spots, path, automatic inside/outside, automatic PTZ, no calibration prompts. Never a component list.
 
 ### 9. Notification pictures
@@ -385,7 +405,7 @@ Rules (owner decision 2 = A):
 - **Manual-first plan editor** (the 2026-12-06 mockups). Rejected by the owner (Q-23); its tools remain only as optional edits.
 - **Ask for heading and scale as a fallback.** Rejected: the owner wants no calibration prompts. Badges and an optional one-tap correction replace them.
 - **Depth or 3D reconstruction for placement.** Rejected: licences (Q-33) and zero baseline.
-- **Unattended scan on every build.** Rejected (section 4, D).
+- **A scan on every build.** Not taken: a camera is scanned once (section 4, D).
 - **Persist tracks to learn paths.** Rejected: identity paths are never stored.
 - **Fetch older alarm pictures from the vendor cloud.** Rejected: the map never contacts a vendor for pictures (section 9).
 
@@ -407,7 +427,7 @@ Rules (owner decision 2 = A):
 | M2D-02 | One metric canvas | The Map is always the top-down canvas; no sketch frame, no "area sketch" wording | Screenshot vs frames "empty" and "placed" | S1 | M2D-00 |
 | M2D-03 | Scale bar, zoom, pan, fit, readable labels | A scale bar is shown; cones are not clipped; camera names have a halo and do not overlap | Screenshot; keyboard zoom test | S1 | M2D-02 |
 | M2D-04 | Confidence badge and one-tap correction | Every fact shows Good/Fair/Low and its source; one tap confirms or changes it | Screenshot per badge state; test that an owner edit wins | S1 | M2D-02 |
-| M2D-05 | Build without calibration questions | The map builds by itself; no heading, height, distance, inside/outside, scale or north prompt can appear | UI test: no calibration-question state is reachable; the build starts when cameras are live. The scan card (M2D-16) is a consent action and is not covered by this test | S1 | M2D-02 |
+| M2D-05 | Build without calibration questions | The map builds by itself; no heading, height, distance, inside/outside, scale or north prompt can appear | UI test: no calibration-question state is reachable; the build starts when cameras are live. The scan progress line (M2D-16) asks nothing and has its own tests | S1 | M2D-02 |
 | M2D-06 | Unlinked tray | Unlinked cameras sit beside the map with a reason, not in a fake row | Screenshot "low confidence" | S1 | M2D-02 |
 | M2D-07 | Inside/outside label | Each camera shows an inside/outside icon, word and badge; "Unsure" is neutral. Before S6 it uses only the existing guess | Screenshot; mount accuracy test | S1 | M2D-04 |
 | M2D-08 | Predicted path corridor | For an object last seen on cam1, a corridor runs to the expected placed camera with a time-window chip and a share chip | Screenshot vs "prediction"; synthetic top-1 >= 70% on transits from the live pipeline | S2 | M2D-30, M2D-33 |
@@ -418,8 +438,8 @@ Rules (owner decision 2 = A):
 | M2D-13 | Lens FOV | Cones use the real lens width; Low (default) cones are dashed with an uncertainty fan | FOV edge error <= 5 deg; screenshot | S3 | M2D-28 |
 | M2D-14 | Live facing | A distinct "looking now" arrow; fixed and ONVIF cameras use stored or pan data; open-loop cameras recover it only after M2D-17 and S4; a stale arrow is never shown | Live-heading gate (class I) for the open-loop case; "stale" and "offline" screenshots | S3, S4 | M2D-28, M2D-32 |
 | M2D-15 | PTZ reach wedge | A light wedge shows how far a PTZ camera can turn, separate from the current cone | Screenshot; reach from the scan matches truth | S4 | M2D-16 |
-| M2D-16 | Scan card | One-tap consent per camera, progress, abort, park; no sweep checkbox. It is a consent action, not a calibration prompt | Screenshot "scanning"; budget and abort tests unchanged | S4 | none |
-| M2D-17 | Moved-camera state | A camera found moved shows a grey cone and a one-line "re-scan?" offer, never an automatic move | `scene_jump` test; screenshot "stale" | S3 | M2D-13 |
+| M2D-16 | Scan progress | Due PTZ cameras scan by themselves (section 4); progress, Stop, return result; no consent step, no sweep checkbox | Screenshot "scanning"; tests for the due rule and the scan record; budget and abort tests unchanged | S4 | none |
+| M2D-17 | Moved-camera state | A camera found moved shows a grey cone and a one-line "re-scan?" offer, never an automatic repeat of a finished scan | `scene_jump` test; screenshot "stale" | S3 | M2D-13 |
 | M2D-18 | Notification-picture intake | Each picture the app saves for a notification is used once, at alarm time, with its camera id (section 9); it refines heading and coverage; the map says "pictures used n of m"; the cache files are left as they are | Registration unit test on the fixture; test that the map never calls `Events::picture`; test that the intake gets no alarm id; test that a file in the cache with no intake call is never read; test that no cache file is deleted by the map | S5 | M2D-32, M2D-35 |
 | M2D-19 | Day/night inside/outside cue | Inside/outside improves from exposure variation across the day | Class I hard-set gate: >= 90% right, undecided <= 40% | S5 | M2D-18, M2D-29 |
 | M2D-20 | Footprints and walls in 2D | Building outline and walls drawn with badges; weak ones dashed as "possible wall" | Synthetic IoU >= 0.7 (existing cue gate); screenshot | S6 | M2D-02 |
@@ -443,7 +463,7 @@ Rules (owner decision 2 = A):
 
 The owner answered every question A on 2026-12-13. The numbers are the question numbers used in this ADR.
 
-1. **Unattended PTZ: A.** One tap per camera per scan, in the scan card. There is no standing opt-in. After the scan, live frames and cached notification pictures keep the camera current. Options B (standing opt-in) and C (no movement) are not taken. S4 may start.
+1. **Unattended PTZ: A** (replaced on 2026-12-23, see the last amendment). One tap per camera per scan, in the scan card. There is no standing opt-in. After the scan, live frames and cached notification pictures keep the camera current. Options B (standing opt-in) and C (no movement) are not taken. S4 may start.
 2. **Notification pictures: A.** The map uses a picture already cached on this PC for a notification, once, when it is saved. Nothing is fetched from a vendor, nothing is indexed, nothing is deleted by the map, and older cache files are not used. Only per-camera numbers are kept. `PRIVACY.md` must change in the same slice that ships the intake (S5); ADR-0056 and ADR-0046 need their picture-source amendment then.
 3. **Prediction default: A.** `story_tracking` and `story_appearance` default to on, for cameras that are already decoded and running detection. One Map toolbar switch turns the layer off. `PRIVACY.md` must change in the slice that flips the default (S2).
 4. **Prediction numbers: A.** A rounded percentage plus a time range once a pair has 20 transits; "Learning k of 20" before that.
@@ -466,7 +486,7 @@ The owner allowed a rebuild of the 2D Map screen on 2026-12-14. This amendment c
 
 - **S1 scope and done.** S1 includes the anchored popover and the Undo toast. The Map screen has no Flat/3D toggle and no Build again button. S1 is done only when its frames (index, empty, placed, e-low, correct, correct-done) pass the output check against the mockup.
 - **Harness.** The screenshot harness lives in the repo as test-only code behind the `map-shots` feature (`ui/sitemap_view/shots/`). It ships in no build. The mockup itself stays outside the repo.
-- **Empty frame.** The empty frame is the S1 layout. Its consent card is S4 and is not drawn before S4.
+- **Empty frame.** The empty frame is the S1 layout. It has no consent card since 2026-12-23 (section 4).
 
 ## Amendment 2026-12-22: the 2D map ships in release builds
 
@@ -485,3 +505,11 @@ builds with the `preview` cargo feature showed it.
 - **What stays behind `preview`.** The 3D build (its check of the PC and its start), which has no
   entry on the Map screen. The prediction layer (S2), which also flips the defaults of owner
   decision 3, and the audio features of ADR-0079 use the same gate until they are finished.
+
+## Amendment 2026-12-23: PTZ cameras scan by themselves
+
+The owner changed decision 1: every PTZ camera turns by itself when the map is built. Section 4 is rewritten, and the text that asked for a tap per camera is replaced in section 3, the slice table and the backlog.
+
+- `ScanEvent::Start` carries its origin. A start from the scan dialog still needs the session's approval; a start from the map does not. All other start checks apply to both.
+- The empty frame of the mockup has no consent card any more. The scan shows as progress.
+- The owner also decided that walls are estimated from the PTZ scan with the existing 3D wall code and drawn dashed. That is slice S6. It needs the newest finished scan of each camera, so that one is kept.
