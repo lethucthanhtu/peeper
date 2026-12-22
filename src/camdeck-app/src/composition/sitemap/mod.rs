@@ -111,8 +111,8 @@ pub struct Runner {
     /// The local time, for the wait until daylight.
     clock: Arc<dyn crate::preset_schedule::Clock>,
     now: fn() -> u64,
-    /// The owner's `story_appearance` setting, read when the effect started: whether looks are
-    /// taken in Analyse and used in Solve.
+    /// Whether looks are taken in Analyse and used in Solve: `story_tracking` and
+    /// `story_appearance` were both on when the effect started.
     appearance: bool,
 }
 
@@ -133,6 +133,12 @@ impl Runner {
             now: unix_now,
             appearance: false,
         }
+    }
+
+    /// Reads the story settings that decide whether this runner takes looks.
+    fn follow_settings(&mut self, state: &AppState) {
+        let detection = &state.settings.detection;
+        self.appearance = detection.story_tracking && detection.story_appearance;
     }
 
     /// Runs one effect and returns the message to send back, if any.
@@ -276,7 +282,7 @@ pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Noti
         _ => CameraStills::default(),
     };
     let mut runner = Runner::new(rt.data_dir().root(), Arc::new(stills));
-    runner.appearance = state.settings.detection.story_appearance;
+    runner.follow_settings(state);
     runner.clock = Arc::clone(&rt.clock);
     if let SitemapEffect::Build3d(effect) = effect {
         build3d::run(rt, runner, effect, n);

@@ -34,7 +34,7 @@ the `CAMDECK_HOME` environment variable if you set it. With the installer, `peep
 | Recordings and clips | The snapshot folder, or a folder you choose | Video you record or export. |
 | Alarm pictures | `toast-cache\` | Small copies of alarm pictures for notifications. Old ones are deleted when Peeper starts. |
 | Update files | `updates\` | Downloaded installers and the install log. |
-| 2D map | `sitemap\site.json`, `sitemap\stills\` | Where your cameras stand on the map, what they cover, and the names you gave blind spots. The map is built the first time you open **Map** with a live camera, and again when you click **Re-scan** or ask for a retry. To build it, Peeper takes a few pictures from each camera and deletes them when the build ends, fails or is cancelled. |
+| 2D map | `sitemap\site.json`, `sitemap\stills\` | Where your cameras stand on the map, what they cover, the names you gave blind spots, and when the map was built. The map is built the first time you open **Map** with a live camera, and again when you click **Re-scan** or ask for a retry. To build it, Peeper takes a few pictures from each camera, runs person detection on them on this PC (nothing about people is saved), and deletes them when the build ends, fails or is cancelled. |
 | Learned paths | `sitemap\learned.json` | Only while story tracking is on (it is off by default). Counts that the 2D map learns about how people walk between your cameras. See "Learned paths" below. |
 | Small markers | `notify-seen`, `detect-gpu-loading.marker` | A time stamp and a start-up flag. |
 

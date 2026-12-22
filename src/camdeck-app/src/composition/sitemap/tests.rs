@@ -316,6 +316,22 @@ async fn every_person_is_kept_and_looks_are_taken_only_with_appearance_on() {
     }
 }
 
+#[test]
+fn a_build_takes_looks_only_while_story_tracking_and_appearance_are_both_on() {
+    let mut state = app_state(1);
+    let (mut r, _) = runner(FakeSource::default(), FakeSite::default());
+    for (tracking, appearance) in [(false, false), (false, true), (true, false), (true, true)] {
+        state.settings.detection.story_tracking = tracking;
+        state.settings.detection.story_appearance = appearance;
+        r.follow_settings(&state);
+        assert_eq!(
+            r.appearance,
+            tracking && appearance,
+            "tracking {tracking}, appearance {appearance}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn analyse_of_garbage_stills_finds_no_ground() {
     let c = cam(0);
