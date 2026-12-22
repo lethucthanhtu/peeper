@@ -953,7 +953,7 @@ RUNNING  ──user disables / app exit──▶ shutdown → exit, kill job aft
 | `<DataDir>\config.toml` | `version`, cameras (id, name, provider, host, ports, username, preset, stream overrides, quirk overrides), camera areas (`[[areas]]`, ADR-0060), bridge enable flags and account metadata (account id, display name, `credentialRef` names; no secrets), `[media]`, snapshot settings, log level | `camdeck-config`, atomic (exclusive `<file>.<16 random hex>.tmp` + `sync_all` + `std::fs::rename`, i.e. `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`) |
 | `<DataDir>\layout.toml` | `version`, grid size (1/4/9/16), page → tile → device id, fullscreen tile | same |
 | `<DataDir>\import-done.toml` | Marker plus a summary of the one-time Studio import | importer |
-| `<DataDir>\logs\` | `camdeck.log.YYYY-MM-DD`, `bridge-<id>.log` (+ `.log.1`, the previous day) | tracing |
+| `<DataDir>\logs\` | `camdeck.YYYY-MM-DD.log`, `bridge-<id>.log` (+ `.log.1`, the previous day) | tracing |
 | `<DataDir>\bridges\<id>\` | Bridge `dataDir` (non-secret cache) | bridge |
 
 All runtime data stays under `<DataDir>`. It is resolved once at start-up: the `CAMDECK_HOME`

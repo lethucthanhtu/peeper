@@ -21,7 +21,7 @@ pub enum DropReason {
     RtpPayload(u8),
     /// PS private stream 1, which the demuxer does not read; it may be metadata.
     PrivateStream,
-    /// AAC before a parameter set showed whether the stream is encrypted.
+    /// AAC before a readable parameter set showed whether the stream is encrypted, and how.
     AacUndecided,
     AacNoKey,
     AacWrongKey,

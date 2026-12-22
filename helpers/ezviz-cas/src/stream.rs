@@ -72,9 +72,6 @@ pub struct Pipeline<W: Write> {
     key: Option<StreamKey>,
     pub crypt: Crypt,
     pending: u32,
-    /// A parameter set that is not valid in clear was seen. A camera that also encrypts the
-    /// NAL headers shows none, so such a stream without the right key ends `Undecidable`.
-    encrypted_seen: bool,
     pub container: Container,
     head: Vec<u8>,
     pub header: Option<MediaHeader>,
@@ -94,7 +91,6 @@ impl<W: Write> Pipeline<W> {
             key,
             crypt: Crypt::Pending,
             pending: 0,
-            encrypted_seen: false,
             container: Container::Unknown,
             head: Vec::new(),
             header,
@@ -200,7 +196,8 @@ impl<W: Write> Pipeline<W> {
             },
             AudioCodec::Aac => match (self.crypt, &self.key) {
                 (Crypt::Clear, _) | (Crypt::Encrypted(_), Some(_)) => None,
-                (Crypt::Pending, _) if !self.encrypted_seen => Some(DropReason::AacUndecided),
+                // One unreadable parameter set proves nothing: a later one may still be readable.
+                (Crypt::Pending, _) => Some(DropReason::AacUndecided),
                 (_, None) => Some(DropReason::AacNoKey),
                 (_, Some(_)) => Some(DropReason::AacWrongKey),
             },
@@ -225,12 +222,10 @@ impl<W: Write> Pipeline<W> {
     }
 
     fn decide(&mut self, au: &[u8]) {
-        let clear = clear_param_set(au);
-        if clear == Some(true) {
+        if clear_param_set(au) == Some(true) {
             self.crypt = Crypt::Clear;
             return;
         }
-        self.encrypted_seen |= clear == Some(false);
         if let Some(k) = &self.key {
             for m in [
                 HeaderMode::Encrypted,

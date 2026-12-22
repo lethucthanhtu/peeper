@@ -2,14 +2,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::*;
-use crate::crypto::{HeaderMode, StreamKey};
+use crate::crypto::StreamKey;
 use crate::framing::RecordType;
 use crate::imkh;
 use crate::ps::synth::{pack, pes, psm};
-use crate::redact::Secret;
 use crate::stream::Pipeline;
 use crate::stream::tests::{idr, p_frame, records};
 
+mod aac;
 mod lines;
 mod rtp;
 
@@ -143,55 +143,6 @@ fn private_stream_is_counted() {
             &"audio dropped 2 in total: private stream 0xbd (may not be audio)".to_string()
         )
     );
-}
-
-#[test]
-fn aac_while_encryption_is_undecided_is_dropped_and_logged() {
-    // No parameter set yet: nothing says whether the stream is encrypted.
-    let (recs, lines) = run(&ps(None, Some(0x0f), &p_frame(), ADTS), None);
-    assert!(recs.is_empty());
-    assert_eq!(
-        lines,
-        [
-            "audio container ps, no imkh",
-            "audio codec aac, type 0x0f",
-            "audio dropped: aac before encryption is known",
-            "audio dropped 2 in total: aac before encryption is known",
-        ]
-    );
-}
-
-#[test]
-fn aac_of_an_encrypted_stream_needs_the_right_key() {
-    let key = |code| StreamKey::from_code(&Secret::new(code));
-    let mut video = idr();
-    key("ABCDEF").encrypt_video_au(&mut video, HeaderMode::H264Clear);
-    for (k, reason) in [
-        (None, "aac encrypted, no key"),
-        (Some(key("ZZZZZZ")), "aac encrypted, wrong key"),
-    ] {
-        let (recs, lines) = run(&ps(None, Some(0x0f), &video, ADTS), k);
-        assert!(recs.is_empty());
-        assert_eq!(lines[2], format!("audio dropped: {reason}"));
-    }
-    let (recs, _) = run(&ps(None, Some(0x0f), &video, ADTS), Some(key("ABCDEF")));
-    assert_eq!(recs.len(), 2);
-}
-
-#[test]
-fn aac_is_reported_as_encrypted_when_no_parameter_set_is_readable() {
-    let key = StreamKey::from_code(&Secret::new("ABCDEF"));
-    let mut video = idr();
-    key.encrypt_video_au(&mut video, HeaderMode::Encrypted);
-    let mut s = [pack(), psm(&[(0x1b, 0xe0), (0x0f, 0xc0)])].concat();
-    for i in 0..70 {
-        s.extend(pes(0xe0, Some(90_000 + i * 3600), &video));
-        s.extend(pes(0xc0, Some(90_000 + i * 3600), ADTS));
-    }
-    let (recs, lines) = run(&[s], None);
-    assert!(recs.is_empty());
-    assert_eq!(lines[2], "audio dropped: aac before encryption is known");
-    assert_eq!(lines[3], "audio dropped: aac encrypted, no key");
 }
 
 #[test]
