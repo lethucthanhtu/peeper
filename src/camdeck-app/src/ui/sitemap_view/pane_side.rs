@@ -3,12 +3,15 @@
 //! the cameras not on the map yet, what the last scan found, the areas with no camera, the blind
 //! spots and the live stories.
 
+mod aim;
 mod facts;
 
 use camdeck_geo::ConfidenceLabel;
+use camdeck_sitemap::model::SiteFile;
 use eframe::egui;
 
 use super::{ViewState, badge, edit, markers, measure, sweep, tray};
+use crate::i18n::map::map2d_cards;
 use crate::i18n::{self, Key};
 use crate::state::Msg;
 use crate::story::site::Site;
@@ -31,7 +34,7 @@ pub(super) fn show(
             if cx.site.scale.label() == ConfidenceLabel::Low {
                 low::show(ui);
             }
-            summary::show(ui, counts(cx), |ui| {
+            summary::show(ui, counts(cx.site), |ui| {
                 if cx.state.sitemap.read_only {
                     ui.label(i18n::t(Key::SmReadOnly));
                 }
@@ -53,16 +56,25 @@ pub(super) fn show(
 
 /// How many cameras the map is sure, fairly sure and unsure of. A camera in the tray counts as
 /// unsure: it is not on the map.
-fn counts(cx: &markers::Ctx<'_>) -> summary::Counts {
+fn counts(site: &SiteFile) -> summary::Counts {
     let mut counts = summary::Counts::default();
-    for (view, pose) in &cx.site.cameras {
-        match badge::position(cx.site, &view.camera, pose).map(|b| b.level) {
+    for (view, pose) in &site.cameras {
+        match badge::position(site, &view.camera, pose).map(|b| b.level) {
             Ok(ConfidenceLabel::Good) => counts.good += 1,
             Ok(ConfidenceLabel::Fair) => counts.fair += 1,
             _ => counts.low += 1,
         }
     }
     counts
+}
+
+/// "2/3 cameras placed" for the map `site`; `None` for a map with no camera.
+pub(crate) fn placed_line(site: &SiteFile) -> Option<String> {
+    if site.cameras.is_empty() {
+        return None;
+    }
+    let c = counts(site);
+    Some(map2d_cards::placed(c.good + c.fair, site.cameras.len()))
 }
 
 /// The stories that are live now, one card each, as the story window shows them.

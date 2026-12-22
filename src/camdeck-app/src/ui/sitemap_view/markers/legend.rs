@@ -24,8 +24,9 @@ pub fn chip(side: Placement, shown: bool) -> (Color32, bool) {
     (colour, side == Placement::Inside)
 }
 
-/// The legend of the map in `cx`, in reading order: cones, inside, outside, an unsure reach, an
-/// unknown direction, a drawn blind spot. An entry is listed only when the map draws it.
+/// The legend of the map in `cx`, in reading order: a whole cone, inside, outside, side unknown,
+/// an unsure reach, an unknown direction, a drawn blind spot. An entry is listed only when the
+/// map draws its mark: a camera whose direction is unknown is grey whatever its side.
 pub fn entries(cx: &Ctx) -> Vec<Entry> {
     let p = theme::palette();
     let on_map: Vec<_> = cx
@@ -34,26 +35,41 @@ pub fn entries(cx: &Ctx) -> Vec<Entry> {
         .iter()
         .filter(|(view, pose)| cx.on_map(view, pose))
         .collect();
-    let has = |side| on_map.iter().any(|(v, _)| cx.place(&v.camera).side == side);
-    let mut out = vec![Entry {
-        swatch: Swatch::Cone(p.accent),
-        words: say::field_of_view(),
-    }];
-    if has(Placement::Inside) {
-        let (colour, square) = chip(Placement::Inside, true);
+    let has = |side| {
+        on_map
+            .iter()
+            .any(|(v, _)| mark::shown_known(cx, v) && cx.place(&v.camera).side == side)
+    };
+    let cones: Vec<_> = on_map
+        .iter()
+        .filter(|(v, pose)| mark::cone(cx, v, pose).is_some())
+        .collect();
+    let whole = cones
+        .iter()
+        .any(|(v, pose)| mark::shown_known(cx, v) && !canvas::unsure(cx.site, pose));
+    // The cone of an unknown direction is grey, but its dashes still say the reach is unsure.
+    let dashed = cones.iter().any(|(_, pose)| canvas::unsure(cx.site, pose));
+    let mut out = Vec::new();
+    if whole {
         out.push(Entry {
-            swatch: Swatch::Chip { colour, square },
-            words: iso_say::t(IsoWord::Inside),
+            swatch: Swatch::Cone(p.accent),
+            words: say::field_of_view(),
         });
     }
-    if has(Placement::Outside) {
-        let (colour, square) = chip(Placement::Outside, true);
-        out.push(Entry {
-            swatch: Swatch::Chip { colour, square },
-            words: iso_say::t(IsoWord::Outside),
-        });
+    for (side, words) in [
+        (Placement::Inside, iso_say::t(IsoWord::Inside)),
+        (Placement::Outside, iso_say::t(IsoWord::Outside)),
+        (Placement::Unknown, say::side_unknown()),
+    ] {
+        if has(side) {
+            let (colour, square) = chip(side, true);
+            out.push(Entry {
+                swatch: Swatch::Chip { colour, square },
+                words,
+            });
+        }
     }
-    if on_map.iter().any(|(_, pose)| canvas::unsure(cx.site, pose)) {
+    if dashed {
         out.push(Entry {
             swatch: Swatch::Dashed(p.accent),
             words: say::unsure_reach(),

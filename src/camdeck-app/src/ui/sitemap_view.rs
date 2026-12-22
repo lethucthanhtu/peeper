@@ -51,6 +51,8 @@ mod sweep;
 mod tray;
 mod words;
 
+pub(crate) use pane_side::placed_line;
+
 #[cfg(test)]
 mod shots;
 #[cfg(test)]

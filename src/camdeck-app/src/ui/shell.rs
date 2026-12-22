@@ -592,7 +592,17 @@ pub fn list(
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::XS;
             let focus_map = std::mem::take(&mut ls.focus_area_map);
-            if map_row::show(ui, state.map_open, focus_map) {
+            if map_row::show(
+                ui,
+                state.map_open,
+                state
+                    .sitemap
+                    .site
+                    .as_ref()
+                    .and_then(super::sitemap_view::placed_line)
+                    .as_deref(),
+                focus_map,
+            ) {
                 msgs.push(Msg::ToggleMap);
             }
             let ids: Vec<DeviceId> = cams.iter().map(|c| c.id.clone()).collect();

@@ -194,3 +194,30 @@ fn the_picked_chip_says_it_is_selected() {
     rig.harness.run();
     assert_eq!(selected(&rig), Some(true));
 }
+
+#[test]
+fn an_area_chip_paints_its_name_and_a_muted_count_apart() {
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
+    make_area(&mut state, "Yard", &[0, 1]);
+    let rig = rig(state);
+    let words = painted(&rig);
+    let ink = |text: &str| words.iter().find(|(t, _)| t == text).map(|(_, ink)| *ink);
+    let pal = crate::ui::theme::palette();
+    assert_eq!(ink("Yard"), Some(pal.text), "{words:?}");
+    assert_eq!(ink(&i18n::areas_camera_count(2)), Some(pal.text_muted));
+    assert_eq!(ink(&map2d::zone_chip("Yard", 2)), None, "no joined text");
+}
+
+/// The texts painted on the last frame, each with its colour.
+fn painted(rig: &super::Rig) -> Vec<(String, eframe::egui::Color32)> {
+    let shapes = &rig.harness.output().shapes;
+    let texts = shapes.iter().filter_map(|s| match &s.shape {
+        eframe::egui::Shape::Text(t) => {
+            let section = t.galley.job.sections.first();
+            let ink = section.map_or(t.fallback_color, |s| s.format.color);
+            Some((t.galley.text().to_owned(), ink))
+        }
+        _ => None,
+    });
+    texts.collect()
+}

@@ -68,6 +68,10 @@ fn tip(rig: &Rig, name: &str) -> String {
 fn press(rig: &mut Rig, label: &str) {
     rig.harness
         .get_by_role_and_label(Role::Button, label)
+        .scroll_to_me();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, label)
         .click();
     rig.harness.run();
 }

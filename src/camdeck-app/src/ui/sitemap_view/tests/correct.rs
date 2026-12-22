@@ -185,6 +185,10 @@ fn change_in_the_camera_card_opens_the_popover_and_sends_nothing() {
     rig.harness.run();
     rig.harness
         .get_by_role_and_label(Role::Button, "Change Yard to inside")
+        .scroll_to_me();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Change Yard to inside")
         .click();
     rig.harness.run();
     let group = rig.harness.get_by_role(Role::RadioGroup);

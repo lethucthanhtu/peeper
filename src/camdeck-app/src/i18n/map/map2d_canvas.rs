@@ -37,6 +37,14 @@ words!(
 );
 
 words!(
+    /// The legend entry of a camera nobody can tell is inside or outside.
+    side_unknown,
+    side_unknown_in,
+    "Side unknown",
+    "Chưa rõ trong/ngoài"
+);
+
+words!(
     /// The pill on a blind spot the owner drew, and its legend entry.
     drawn_spot,
     drawn_spot_in,
@@ -80,6 +88,7 @@ mod tests {
                 direction_unknown_in(Lang::En),
                 direction_unknown_in(Lang::Vi),
             ),
+            (side_unknown_in(Lang::En), side_unknown_in(Lang::Vi)),
             (drawn_spot_in(Lang::En), drawn_spot_in(Lang::Vi)),
             (scale_hidden_in(Lang::En), scale_hidden_in(Lang::Vi)),
             (legend_in(Lang::En), legend_in(Lang::Vi)),

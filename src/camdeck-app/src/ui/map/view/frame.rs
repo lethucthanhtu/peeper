@@ -45,9 +45,10 @@ pub(crate) struct Entry {
 }
 
 /// Cuts `rect` into the map on top and the footer under it, tall enough for the legend rows
-/// that `entries` need beside the scale bar, and the caption.
+/// that `entries` need beside the scale bar, and the caption. It always keeps room for two rows:
+/// the map must not move when the legend changes.
 pub(crate) fn split(ui: &egui::Ui, rect: Rect, entries: &[Entry]) -> (Rect, Rect) {
-    let rows = rows(ui, rect.width() - SCALE_W, entries).len().max(1);
+    let rows = rows(ui, rect.width() - SCALE_W, entries).len().max(2);
     let foot_h = (rows as f32 + 1.0) * ROW_H;
     let mut map = rect;
     map.max.y = (rect.max.y - foot_h - FOOT_GAP).max(rect.min.y);

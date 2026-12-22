@@ -1,0 +1,192 @@
+//! The rows of the open camera's card: position, heading, field of view and reach, each with its
+//! value, how sure the map is, where that came from when the map knows, and only the taps that
+//! do something. Synthetic cameras only.
+
+use std::time::Instant;
+
+use eframe::egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+use camdeck_geo::{Method, Source};
+use camdeck_sitemap::pose::{CameraPose, PoseState};
+use camdeck_sitemap::{View, ViewKey};
+
+use super::{empty_site, key, rig, sent, state_with_map};
+use crate::i18n::{self, Lang};
+use crate::state::AppState;
+
+fn gate() -> ViewKey {
+    ViewKey {
+        camera: key(0),
+        view: View::Home,
+    }
+}
+
+/// A map with a measured scale, where `edit` set what the map holds about "Gate", the open card.
+fn map(edit: impl FnOnce(&mut CameraPose)) -> AppState {
+    let mut state = state_with_map(2);
+    let site = state.sitemap.site.as_mut().expect("a built map");
+    site.scale.cov = 0.0025;
+    let pose = site.cameras.get_mut(&gate()).expect("Gate on the map");
+    pose.height_m.cov = 0.01;
+    edit(pose);
+    // The tracked pose is a copy of the stored one: leave only the stored one to read.
+    state.sitemap.poses.remove(&gate());
+    state
+}
+
+/// Asserts that the card of `state` has a row named `en` in English and `vi` in Vietnamese.
+fn row(state: impl Fn() -> AppState, en: &str, vi: &str) {
+    for (lang, name) in [(Lang::En, en), (Lang::Vi, vi)] {
+        // Making a state sets the app's language, so choose it after.
+        let state = state();
+        i18n::set_lang(lang);
+        let rig = rig(state, empty_site());
+        rig.harness.get_by_role_and_label(Role::Label, name);
+    }
+    i18n::set_lang(Lang::En);
+}
+
+#[test]
+fn the_position_row_has_the_place_in_metres() {
+    row(
+        || map(|p| p.xy.value = [0.7, 5.3]),
+        "Position: 0.7 ; 5.3 m · Fair · Default",
+        "Vị trí: 0,7 ; 5,3 m · Tạm được · Mặc định",
+    );
+}
+
+#[test]
+fn an_unsure_scale_gives_no_metres() {
+    let state = state_with_map(2);
+    let rig = rig(state, empty_site());
+    rig.harness.get_by_label("Position: Fair · Default");
+    assert!(rig.harness.query_by_label_contains("Reach: ").is_none());
+}
+
+#[test]
+fn the_owner_s_heading_is_good() {
+    let state = || {
+        map(|p| {
+            p.yaw_deg.value = 40.0;
+            p.yaw_deg.source = Source::OwnerSet;
+        })
+    };
+    row(
+        state,
+        "Heading: North-east · 40° · Good · By you",
+        "Hướng: Đông bắc · 40° · Tốt · Bạn đặt",
+    );
+    let rig = rig(state(), empty_site());
+    assert!(
+        rig.harness
+            .query_by_label_contains("Confirm heading")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_guessed_heading_is_low() {
+    row(
+        || {
+            map(|p| {
+                p.yaw_deg.value = 90.0;
+                p.yaw_deg.source = Source::Auto(Method::Transit);
+            })
+        },
+        "Heading: East · 90° · Low · Auto",
+        "Hướng: Đông · 90° · Thấp · Tự động",
+    );
+}
+
+#[test]
+fn a_camera_that_moved_has_no_heading_to_confirm() {
+    let state = || {
+        let mut state = map(|_| {});
+        let moving = PoseState::Settling {
+            since: Instant::now(),
+            expect: None,
+        };
+        state.sitemap.poses.insert(gate(), moving);
+        state
+    };
+    row(state, "Heading: Unsure", "Hướng: Chưa rõ");
+    let rig = rig(state(), empty_site());
+    assert!(
+        rig.harness
+            .query_by_label_contains("Confirm heading")
+            .is_none()
+    );
+}
+
+#[test]
+fn confirming_a_heading_keeps_it_as_the_owner_s() {
+    let state = map(|p| {
+        p.yaw_deg.value = 90.0;
+        p.yaw_deg.source = Source::Auto(Method::Transit);
+    });
+    let mut rig = rig(state, empty_site());
+    let link = "Confirm heading of Gate";
+    rig.harness
+        .get_by_role_and_label(Role::Button, link)
+        .scroll_to_me();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, link)
+        .click();
+    rig.harness.run();
+    let sent = sent(&rig);
+    assert!(
+        sent.iter().any(|m| m.contains("CameraYaw(90.0)")),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn the_field_of_view_row_is_never_good_without_the_owner() {
+    row(
+        || {
+            map(|p| {
+                p.hfov_deg.value = 76.0;
+                p.hfov_deg.cov = 1.0;
+                p.hfov_deg.source = Source::Default;
+            })
+        },
+        "Field of view: 76° · Fair · Default",
+        "Góc nhìn: 76° · Tạm được · Mặc định",
+    );
+}
+
+#[test]
+fn the_reach_row_says_no_source_because_the_map_holds_none() {
+    let state = || {
+        map(|p| {
+            p.hfov_deg.value = 76.0;
+            p.hfov_deg.cov = 1.0;
+        })
+    };
+    let made = state();
+    let site = made.sitemap.site.as_ref().expect("a built map");
+    let metres = crate::sitemap::reach_m(&site.cameras[&gate()]);
+    i18n::set_lang(Lang::En);
+    let en = super::super::words::num(metres);
+    row(
+        state,
+        &format!("Reach: {en} m · Fair"),
+        &format!("Tầm nhìn: {} m · Tạm được", en.replace('.', ",")),
+    );
+}
+
+#[test]
+fn why_a_fact_is_this_sure_is_a_description_not_more_text() {
+    let rig = rig(map(|p| p.xy.value = [0.7, 5.3]), empty_site());
+    let h = &rig.harness;
+    let why = "The map is measured from this camera.";
+    assert!(h.query_by_label(why).is_none(), "not printed in the card");
+    let row = h.get_by_role_and_label(Role::Label, "Position: 0.7 ; 5.3 m · Fair · Default");
+    assert_eq!(
+        row.accesskit_node().data().description(),
+        Some(why),
+        "still there for a screen reader"
+    );
+}

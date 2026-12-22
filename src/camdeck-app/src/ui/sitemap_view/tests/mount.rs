@@ -61,6 +61,10 @@ fn a_clear_outdoor_camera_is_not_asked_and_says_it_is_estimated() {
     // The estimate can be corrected: Change opens the question with the other side picked.
     rig.harness
         .get_by_role_and_label(Role::Button, "Change Yard to inside")
+        .scroll_to_me();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Change Yard to inside")
         .click();
     rig.harness.run();
     rig.harness
@@ -186,6 +190,10 @@ fn the_flat_map_shows_inside_outside_and_unsure() {
         .click();
     rig.harness.run();
     rig.harness.get_by_label("Inside or outside: Unsure");
+    rig.harness
+        .get_by_role_and_label(Role::Button, "Confirm Yard is outside")
+        .scroll_to_me();
+    rig.harness.run();
     rig.harness
         .get_by_role_and_label(Role::Button, "Confirm Yard is outside")
         .click();

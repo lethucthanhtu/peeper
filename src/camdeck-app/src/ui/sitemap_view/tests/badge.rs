@@ -4,7 +4,7 @@
 
 use eframe::egui;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use camdeck_geo::Source;
 use camdeck_sitemap::model::OwnerEdit;
@@ -32,20 +32,30 @@ fn picked(state: AppState, n: usize) -> Rig {
     rig
 }
 
+/// Why the fact named `row` is as sure as it is, as a screen reader hears it.
+fn described(rig: &Rig, row: &str) -> String {
+    let node = rig.harness.get_by_label(row);
+    let why = node.accesskit_node().data().description();
+    why.unwrap_or_default().to_owned()
+}
+
 #[test]
 fn the_camera_the_map_is_measured_from_is_fair_by_default() {
     let rig = picked(state_with_map(2), 0);
     rig.harness.get_by_label("Position: Fair · Default");
-    rig.harness
-        .get_by_label("The map is measured from this camera.");
+    let why = described(&rig, "Position: Fair · Default");
+    assert_eq!(why, "The map is measured from this camera.");
 }
 
 #[test]
 fn a_place_the_app_found_is_fair_never_good() {
     let rig = picked(state_with_map(2), 1);
     rig.harness.get_by_label("Position: Fair · Auto");
-    rig.harness
-        .get_by_label_contains("Placed by the app from what the cameras saw");
+    let why = described(&rig, "Position: Fair · Auto");
+    assert!(
+        why.contains("Placed by the app from what the cameras saw"),
+        "{why}"
+    );
     assert!(
         rig.harness
             .query_by_label_contains("Position: Good")

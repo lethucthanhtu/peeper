@@ -19,9 +19,9 @@ const NICE_M: [f32; 13] = [
 const MAX_BAR_PX: f32 = 120.0;
 /// Height of the end ticks, pixels.
 const TICK_PX: f32 = 5.0;
-/// Gap between the bar and its text, pixels.
-const TEXT_GAP_PX: f32 = 8.0;
-/// The height of the line the bar sits on, pixels.
+/// Gap between the text and the ticks under it, pixels.
+const TEXT_GAP_PX: f32 = 2.0;
+/// The height of the line of text, pixels.
 const LINE_PX: f32 = 18.0;
 
 /// A scale bar to draw.
@@ -68,12 +68,21 @@ impl Bar {
     }
 }
 
-/// Draws the scale bar of `frame` on the top line of the footer `rect`, at its right, with its
+/// Where the words and the two ends of the bar go in the footer `rect`: the words centred above
+/// the bar, both at the right.
+fn layout(rect: Rect, text: Vec2, bar_px: f32) -> (Rect, Pos2, Pos2) {
+    let mid = rect.right() - text.x.max(bar_px) * 0.5;
+    let words = Align2::CENTER_TOP.anchor_size(Pos2::new(mid, rect.top()), text);
+    let bar = Pos2::new(mid, words.bottom() + TEXT_GAP_PX + TICK_PX);
+    let half = Vec2::new(bar_px * 0.5, 0.0);
+    (words, bar - half, bar + half)
+}
+
+/// Draws the scale bar of `frame` under its words, at the right of the footer `rect`, with its
 /// name and error for a screen reader and in a tooltip. A rough scale draws no bar and says so.
 pub fn paint(ui: &mut egui::Ui, rect: Rect, frame: &Frame, scale: &Estimate<f32>) {
     let p = theme::palette();
     let font = theme::font(theme::text::CAPTION);
-    let mid = Pos2::new(rect.right(), rect.top() + LINE_PX * 0.5);
     let painter = ui.painter_at(rect);
     let bar = Bar::new(frame.px(1.0), scale.label());
     let (text, name, ink) = match &bar {
@@ -89,19 +98,21 @@ pub fn paint(ui: &mut egui::Ui, rect: Rect, frame: &Frame, scale: &Estimate<f32>
         ),
     };
     let galley = painter.layout_no_wrap(text, font, ink);
-    let text_rect = Align2::RIGHT_CENTER.anchor_size(mid, galley.size());
-    let mut whole = text_rect;
-    painter.galley(text_rect.min, galley, ink);
-    if let Some(bar) = bar {
+    let whole = if let Some(bar) = bar {
+        let (text_rect, start, end) = layout(rect, galley.size(), bar.px);
+        painter.galley(text_rect.min, galley, ink);
         let stroke = Stroke::new(1.5, p.text_muted);
-        let end = Pos2::new(text_rect.left() - TEXT_GAP_PX, mid.y + TICK_PX * 0.5);
-        let start = end - Vec2::new(bar.px, 0.0);
         painter.line_segment([start, end], stroke);
         for x in [start, end] {
             painter.line_segment([x, x - Vec2::new(0.0, TICK_PX)], stroke);
         }
-        whole = whole.union(Rect::from_two_pos(start - Vec2::new(0.0, TICK_PX), end));
-    }
+        text_rect.union(Rect::from_two_pos(start, end))
+    } else {
+        let mid = Pos2::new(rect.right(), rect.top() + LINE_PX * 0.5);
+        let text_rect = Align2::RIGHT_CENTER.anchor_size(mid, galley.size());
+        painter.galley(text_rect.min, galley, ink);
+        text_rect
+    };
     let resp = ui.interact(whole, ui.scope_id().with("sitemap.scale"), Sense::hover());
     // Read like a plain label: AccessKit keeps a label's text in its value.
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &name));
@@ -111,6 +122,28 @@ pub fn paint(ui: &mut egui::Ui, rect: Rect, frame: &Frame, scale: &Estimate<f32>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn foot() -> Rect {
+        Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(300.0, 40.0))
+    }
+
+    #[test]
+    fn the_words_sit_centred_above_the_bar() {
+        let (text, start, end) = layout(foot(), Vec2::new(60.0, 14.0), 100.0);
+        assert_eq!((start.x, end.x), (200.0, 300.0));
+        assert_eq!(start.y, end.y);
+        assert_eq!(text.center().x, 250.0);
+        assert!(text.bottom() <= end.y - TICK_PX, "{text:?} {end:?}");
+        assert!(foot().contains_rect(text) && foot().contains(end));
+    }
+
+    #[test]
+    fn words_wider_than_the_bar_stay_in_the_footer() {
+        let (text, start, end) = layout(foot(), Vec2::new(130.0, 14.0), 20.0);
+        assert_eq!(text.right(), 300.0);
+        assert_eq!((start.x + end.x) / 2.0, text.center().x);
+        assert_eq!(end.x - start.x, 20.0);
+    }
 
     #[test]
     fn a_rough_scale_draws_no_bar() {

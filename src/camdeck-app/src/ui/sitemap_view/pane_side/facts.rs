@@ -1,20 +1,24 @@
-//! The open camera's card: what the map holds about it (where it stands, inside or outside), each
-//! with Confirm or Change, then the area it is in and a known distance to another camera.
+//! The open camera's card: what the map holds about it (where it stands, the way it looks, how
+//! wide and how far it sees, inside or outside), each with the taps that work, then the area it is
+//! in and a known distance to another camera.
 
+use camdeck_geo::ConfidenceLabel;
 use camdeck_sitemap::model::{Mount, OwnerEdit, Placement};
 use camdeck_sitemap::{CameraKey, ViewKey};
 use eframe::egui;
 
 use super::super::badge::{self, Badge};
 use super::super::markers::Ctx;
+use super::super::words::{num, word};
 use super::super::{ViewState, edit, place_label};
+use super::aim;
 use crate::i18n::map::badge::{self as say, Word};
 use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
 use crate::ui::map::view::cards::camera::{self, Action, Fact};
 
 /// What a tap on a fact does.
-enum Effect {
+pub(super) enum Effect {
     Send(SitemapMsg),
     /// Put the camera's dot under the pointer so the next click moves it.
     Move(ViewKey),
@@ -23,7 +27,7 @@ enum Effect {
 }
 
 /// One fact and what each of its taps does, in the same order.
-type Row = (Fact, Vec<Effect>);
+pub(super) type Row = (Fact, Vec<Effect>);
 
 /// Draws the card of the open camera: the selected one, else the first on the map.
 pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
@@ -36,7 +40,12 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
     let editable = !cx.state.sitemap.read_only;
     // A camera in the tray has no place to confirm; its card offers only the known distance.
     let rows: Vec<Row> = match badge::position(cx.site, &view.camera, pose) {
-        Ok(b) => vec![position(cx, &view, &b), place(cx, &view.camera)],
+        Ok(b) => std::iter::once(position(cx, &view, &b))
+            .chain(aim::heading(cx, &view, pose))
+            .chain([aim::field_of_view(pose)])
+            .chain(aim::reach(cx, pose))
+            .chain([place(cx, &view.camera)])
+            .collect(),
         Err(_) => Vec::new(),
     };
     let (facts, effects): (Vec<Fact>, Vec<Vec<Effect>>) = rows.into_iter().unzip();
@@ -66,28 +75,25 @@ fn open_view(cx: &Ctx, mem: &ViewState) -> Option<ViewKey> {
         .or_else(|| cx.site.cameras.keys().next().cloned())
 }
 
-/// "Position: Fair · Auto", why, and Confirm (keep it as the owner's) or Change (move the dot).
+/// "Position: 0.7 ; 5.3 m · Fair · Auto" (no metres while the scale is too rough), why, and
+/// Confirm (keep it as the owner's) or Change (move the dot).
 fn position(cx: &Ctx, view: &ViewKey, b: &Badge) -> Row {
     let name = cx.name(&view.camera);
+    let xy = cx.site.cameras[view].xy.value;
     let mut actions = Vec::new();
     let mut effects = Vec::new();
     if b.source != Word::Owner {
         actions.push(action(Word::Confirm, say::confirm_position(&name)));
-        let xy = cx.site.cameras[view].xy.value;
         let edit = SitemapMsg::Edit(view.clone(), OwnerEdit::CameraPosition(xy));
         effects.push(Effect::Send(edit));
     }
     actions.push(action(Word::Change, say::change_position(&name)));
     effects.push(Effect::Move(view.clone()));
-    let label = say::t(Word::Position);
-    let fact = Fact {
-        label: label.to_owned(),
-        value: None,
-        badge: Some((b.level, say::t(b.source).to_owned())),
-        a11y: format!("{label}: {}", b.text()),
-        why: b.why.clone(),
-        actions,
-    };
+    let metres = (cx.site.scale.label() != ConfidenceLabel::Low)
+        .then(|| format!("{} ; {} m", num(xy[0]), num(xy[1])));
+    let badge = Some((b.level, Some(b.source)));
+    let mut fact = fact(say::t(Word::Position), metres, badge, &b.why);
+    fact.actions = actions;
     (fact, effects)
 }
 
@@ -97,6 +103,7 @@ fn place(cx: &Ctx, camera: &CameraKey) -> Row {
     let place = cx.place(camera);
     let name = cx.name(camera);
     let where_ = place_label::word(&place);
+    let value = Some(where_.to_owned());
     let label = say::t(Word::Place);
     let set = |mount| {
         Effect::Send(SitemapMsg::SetMountFact {
@@ -111,21 +118,15 @@ fn place(cx: &Ctx, camera: &CameraKey) -> Row {
             (Placement::Inside, Mount::Indoor),
             (Placement::Outside, Mount::Outdoor),
         ] {
-            let word = place_label::side_word(side);
+            let side = place_label::side_word(side);
             actions.push(Action {
-                text: word.to_owned(),
-                a11y: say::confirm_place(&name, word),
+                text: side.to_owned(),
+                a11y: say::confirm_place(&name, side),
             });
             effects.push(set(mount));
         }
-        let fact = Fact {
-            label: label.to_owned(),
-            value: Some(where_.to_owned()),
-            badge: None,
-            a11y: format!("{label}: {where_}"),
-            why: say::t(Word::WhyUnsure).to_owned(),
-            actions,
-        };
+        let mut fact = fact(label, value, None, say::t(Word::WhyUnsure));
+        fact.actions = actions;
         return (fact, effects);
     };
     let (this, other, other_side) = match place.side {
@@ -139,18 +140,41 @@ fn place(cx: &Ctx, camera: &CameraKey) -> Row {
     let other_word = place_label::side_word(other_side);
     actions.push(action(Word::Change, say::change_place(&name, other_word)));
     effects.push(Effect::Correct(camera.clone(), other));
-    let fact = Fact {
-        label: label.to_owned(),
-        value: Some(where_.to_owned()),
-        badge: Some((b.level, say::t(b.source).to_owned())),
-        a11y: format!("{label}: {where_} · {}", b.text()),
-        why: b.why.clone(),
-        actions,
-    };
+    let mut fact = fact(label, value, Some((b.level, Some(b.source))), &b.why);
+    fact.actions = actions;
     (fact, effects)
 }
 
-fn action(word: Word, a11y: String) -> Action {
+/// A row with no taps yet, named "label: value · level · source" for a screen reader, without the
+/// parts that are missing.
+pub(super) fn fact(
+    label: &str,
+    value: Option<String>,
+    badge: Option<(ConfidenceLabel, Option<Word>)>,
+    why: &str,
+) -> Fact {
+    let badge = badge.map(|(level, source)| (level, source.map(|s| say::t(s).to_owned())));
+    let level = badge.as_ref().map(|(level, _)| word(*level));
+    let source = badge.as_ref().and_then(|(_, source)| source.as_deref());
+    let parts: Vec<&str> = value
+        .as_deref()
+        .into_iter()
+        .chain(level)
+        .chain(source)
+        .collect();
+    let a11y = format!("{label}: {}", parts.join(" · "));
+    Fact {
+        label: label.to_owned(),
+        value,
+        badge,
+        a11y,
+        why: why.to_owned(),
+        actions: Vec::new(),
+    }
+}
+
+/// A tap that reads `word` and is named `a11y` for a screen reader.
+pub(super) fn action(word: Word, a11y: String) -> Action {
     Action {
         text: say::t(word).to_owned(),
         a11y,

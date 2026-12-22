@@ -5,6 +5,8 @@
 use super::{Lang, current};
 
 pub mod badge;
+// The facts of the open camera.
+pub mod camera_facts;
 pub mod distance;
 pub mod facing;
 // Inside or outside, for the site map.

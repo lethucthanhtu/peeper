@@ -1,21 +1,22 @@
 //! The card of the open camera: its name, then one row per fact the map holds about it (where it
-//! stands, inside or outside), each with how sure (Good, Fair, Low), where that came from, why,
-//! and the one-tap Confirm or Change (ADR-0078 M2D-04, M2D-07). The rows are built by the site
-//! map view, which also turns a tap into a message; this card only draws them.
+//! stands, the way it looks, how wide and how far it sees, inside or outside), each with how
+//! sure (Good, Fair, Low), where that came from when the map knows, why in a tooltip, and the
+//! one-tap Confirm or Change where there is one (ADR-0078 M2D-04, M2D-07). The rows are built by
+//! the site map view, which also turns a tap into a message; this card only draws them.
 
 use camdeck_geo::ConfidenceLabel;
 use eframe::egui::{self, RichText, accesskit::Role};
 
-use super::{card, note};
+use super::card;
 use crate::i18n::{self, Key};
 use crate::ui::icons::{self, Icon};
 use crate::ui::map::a11y::set_a11y;
-use crate::ui::theme::{self, ButtonKind, radius, space, text};
+use crate::ui::theme::{self, ButtonKind, radius, size, space, text};
 
 /// The height of a fact's top line and of a pill.
 const LINE_H: f32 = 24.0;
 /// The side padding inside a pill.
-const PILL_PAD: f32 = 8.0;
+const PILL_PAD: f32 = 6.0;
 /// The side of the icon in a level pill.
 const ICON: f32 = 12.0;
 
@@ -25,11 +26,12 @@ pub(crate) struct Fact {
     pub label: String,
     /// The fact in words, when it has one besides the badge: "Outside".
     pub value: Option<String>,
-    /// How sure and where from ("Auto", "By you"); `None` when nobody can tell.
-    pub badge: Option<(ConfidenceLabel, String)>,
+    /// How sure, and where from ("Auto", "By you") when the map holds it; `None` when nobody
+    /// can tell.
+    pub badge: Option<(ConfidenceLabel, Option<String>)>,
     /// The whole row for a screen reader: "Position: Fair · Auto".
     pub a11y: String,
-    /// Why it is this sure, in one sentence.
+    /// Why it is this sure, in one sentence: the row's tooltip and description.
     pub why: String,
     /// The taps it offers, in reading order.
     pub actions: Vec<Action>,
@@ -61,54 +63,100 @@ pub(crate) fn show(
                 .color(theme::palette().text),
         );
         set_a11y(ui, &head, Role::Heading, name, None);
-        for (f, fact) in facts.iter().enumerate() {
-            if let Some(a) = fact_row(ui, fact, enabled) {
-                tapped = Some((f, a));
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = space::XXS;
+            for (f, fact) in facts.iter().enumerate() {
+                if let Some(a) = fact_row(ui, fact, enabled) {
+                    tapped = Some((f, a));
+                }
             }
-        }
+        });
         more(ui);
     });
     tapped
 }
 
-/// One fact: the label and value, the pills and the links, then why. Returns the link tapped.
+/// One fact under a divider: the label and value, then the pills and, at the right, the links.
+/// Returns the link tapped.
 fn fact_row(ui: &mut egui::Ui, fact: &Fact, enabled: bool) -> Option<usize> {
+    ui.separator();
     top_line(ui, fact);
+    if fact.badge.is_none() && fact.actions.is_empty() {
+        return None;
+    }
     let mut tapped = None;
+    // The row's height is set before it starts, so the pills sit level with the taller links.
+    let height = if fact.actions.is_empty() {
+        LINE_H
+    } else {
+        size::MIN_HIT
+    };
+    ui.spacing_mut().interact_size.y = height;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = space::XS;
+        ui.spacing_mut().button_padding.x = space::XS;
         if let Some((level, source)) = &fact.badge {
-            source_pill(ui, source);
+            if let Some(source) = source {
+                source_pill(ui, source);
+            }
             level_pill(ui, *level);
         }
-        ui.add_space(space::XS);
-        for (a, action) in fact.actions.iter().enumerate() {
+        if fact.actions.is_empty() {
+            return;
+        }
+        // Each link has its own side padding, so no gap is needed between them.
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let widths: Vec<f32> = fact
+            .actions
+            .iter()
+            .map(|a| link_width(ui, &a.text))
+            .collect();
+        let links = widths.iter().sum::<f32>();
+        if ui.available_size_before_wrap().x < links {
+            ui.end_row();
+        }
+        ui.add_space((ui.available_size_before_wrap().x - links).max(0.0));
+        for (a, (action, width)) in fact.actions.iter().zip(widths).enumerate() {
             // A themed button sits in its own scope, so the row cannot wrap it: move it to the
             // next line here when it does not fit, rather than let its word break.
-            if ui.available_size_before_wrap().x < link_width(ui, &action.text) {
+            if ui.available_size_before_wrap().x < width {
                 ui.end_row();
             }
-            let resp = theme::add_button(ui, ButtonKind::Ghost, &action.text, enabled);
+            let resp = link(ui, &action.text, enabled);
             set_a11y(ui, &resp, Role::Button, &action.a11y, None);
             if resp.clicked() {
                 tapped = Some(a);
             }
         }
     });
-    note(ui, &fact.why);
     tapped
+}
+
+/// A quiet accent link of the card's small text size, at least [`size::MIN_HIT`] high.
+fn link(ui: &mut egui::Ui, words: &str, enabled: bool) -> egui::Response {
+    let words = RichText::new(words)
+        .font(theme::font_semibold(text::BODY_SM))
+        .color(theme::palette().accent);
+    let button = egui::Button::new(words)
+        .stroke(egui::Stroke::NONE)
+        .corner_radius(radius::CONTROL)
+        .min_size(egui::vec2(0.0, size::MIN_HIT));
+    let resp = theme::add_kind(ui, ButtonKind::Ghost, button, enabled);
+    theme::paint_focus_ring(ui, &resp, radius::CONTROL);
+    resp
 }
 
 /// How wide a link with `words` is.
 fn link_width(ui: &egui::Ui, words: &str) -> f32 {
-    let font = theme::font_semibold(text::BODY);
+    let font = theme::font_semibold(text::BODY_SM);
     let galley = ui
         .painter()
         .layout_no_wrap(words.to_owned(), font, egui::Color32::PLACEHOLDER);
     galley.size().x + ui.spacing().button_padding.x * 2.0
 }
 
-/// "Position ........ Outside", painted as one node named with the whole row.
+/// "Position ........ Outside", painted as one node named with the whole row; why it is this
+/// sure is its description and its tooltip.
 fn top_line(ui: &mut egui::Ui, fact: &Fact) {
     let pal = theme::palette();
     let (rect, resp) = ui.allocate_exact_size(
@@ -132,23 +180,18 @@ fn top_line(ui: &mut egui::Ui, fact: &Fact) {
             pal.text,
         );
     }
-    set_a11y(ui, &resp, Role::Label, &fact.a11y, None);
+    set_a11y(ui, &resp, Role::Label, &fact.a11y, Some(&fact.why));
+    resp.on_hover_text(&fact.why);
 }
 
 /// The outlined pill of where a fact came from ("Auto"). Drawn only; the row's name says it.
 fn source_pill(ui: &mut egui::Ui, word: &str) {
     let pal = theme::palette();
-    pill(
-        ui,
-        None,
-        word,
-        pal.text_muted,
-        None,
-        Some(pal.border_strong),
-    );
+    pill(ui, None, word, pal.text_muted, pal.border_strong);
 }
 
-/// The tinted pill of how sure a fact is: a tick and Good, a dash and Fair, a warning and Low.
+/// The pill, outlined in its colour, of how sure a fact is: a tick and Good, a dash and Fair, a
+/// warning and Low.
 fn level_pill(ui: &mut egui::Ui, level: ConfidenceLabel) {
     let pal = theme::palette();
     let (icon, key, colour) = match level {
@@ -156,8 +199,7 @@ fn level_pill(ui: &mut egui::Ui, level: ConfidenceLabel) {
         ConfidenceLabel::Fair => (Icon::Minus, Key::SmFair, pal.warning),
         ConfidenceLabel::Low => (Icon::Warning, Key::SmLow, pal.text_muted),
     };
-    let fill = colour.gamma_multiply(0.15);
-    pill(ui, Some(icon), i18n::t(key), colour, Some(fill), None);
+    pill(ui, Some(icon), i18n::t(key), colour, colour);
 }
 
 fn pill(
@@ -165,8 +207,7 @@ fn pill(
     icon: Option<Icon>,
     words: &str,
     colour: egui::Color32,
-    fill: Option<egui::Color32>,
-    rim: Option<egui::Color32>,
+    rim: egui::Color32,
 ) {
     let galley = ui
         .painter()
@@ -179,13 +220,8 @@ fn pill(
     let size = egui::vec2(lead + galley.size().x + PILL_PAD * 2.0, LINE_H);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let paint = ui.painter();
-    if let Some(fill) = fill {
-        paint.rect_filled(rect, radius::PILL, fill);
-    }
-    if let Some(rim) = rim {
-        let stroke = egui::Stroke::new(1.0, rim);
-        paint.rect_stroke(rect, radius::PILL, stroke, egui::StrokeKind::Inside);
-    }
+    let stroke = egui::Stroke::new(1.0, rim);
+    paint.rect_stroke(rect, radius::PILL, stroke, egui::StrokeKind::Inside);
     let left = rect.left() + PILL_PAD;
     if let Some(icon) = icon {
         let at = egui::Rect::from_center_size(
