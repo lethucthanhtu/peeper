@@ -45,8 +45,9 @@ pub(crate) struct Entry {
 }
 
 /// Cuts `rect` into the map on top and the footer under it, tall enough for the legend rows
-/// that `entries` need beside the scale bar, and the caption. It always keeps room for two rows:
-/// the map must not move when the legend changes.
+/// that `entries` need beside the scale bar, and the caption. It always keeps room for two rows,
+/// so the map does not move when the legend changes between none, one and two rows. A legend of
+/// three rows or more makes the footer taller and the map shorter.
 pub(crate) fn split(ui: &egui::Ui, rect: Rect, entries: &[Entry]) -> (Rect, Rect) {
     let rows = rows(ui, rect.width() - SCALE_W, entries).len().max(2);
     let foot_h = (rows as f32 + 1.0) * ROW_H;
@@ -181,5 +182,49 @@ fn paint_swatch(painter: &egui::Painter, rect: Rect, swatch: Swatch) {
                 StrokeKind::Inside,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+
+    use super::*;
+
+    const ENTRY: Entry = Entry {
+        swatch: Swatch::Spot(Color32::WHITE),
+        words: "Blind spot",
+    };
+
+    /// The rows of a legend of `n` entries in a footer with room for two entries a row, and the
+    /// map and footer it is split into.
+    fn split_for(n: usize) -> (usize, Rect, Rect) {
+        let mut got = None;
+        let mut harness = Harness::builder()
+            .with_context_setup(|ctx| {
+                crate::i18n::install_fonts(ctx);
+                theme::install(ctx);
+            })
+            .build_ui(|ui| {
+                let entry = SWATCH_PX + SWATCH_GAP + words_width(ui, ENTRY.words);
+                let width = SCALE_W + 2.5 * entry + ENTRY_GAP;
+                let rect = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(width, 400.0));
+                let entries = vec![ENTRY; n];
+                let (map, foot) = split(ui, rect, &entries);
+                got = Some((rows(ui, width - SCALE_W, &entries).len(), map, foot));
+            });
+        harness.run();
+        drop(harness);
+        got.expect("one frame")
+    }
+
+    #[test]
+    fn the_map_stays_put_for_a_legend_of_up_to_two_rows() {
+        let (one_row, one_map, one_foot) = split_for(2);
+        let (two_rows, two_map, two_foot) = split_for(4);
+        assert_eq!((one_row, two_rows), (1, 2));
+        assert_eq!(one_map, two_map);
+        assert_eq!(one_foot, two_foot);
+        assert_eq!(split_for(0).1, two_map);
     }
 }

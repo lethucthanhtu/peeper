@@ -79,10 +79,19 @@ mod tests {
     use egui_kittest::kittest::{NodeT as _, Queryable};
 
     use super::*;
+    use crate::i18n::Lang;
+    use crate::i18n::map::map2d_cards;
+    use crate::ui::theme::size;
 
     fn row(placed: Option<&'static str>) -> Harness<'static> {
+        row_at(placed.map(str::to_owned), f32::INFINITY)
+    }
+
+    /// The row in a list no wider than `width`.
+    fn row_at(placed: Option<String>, width: f32) -> Harness<'static> {
         let ui = move |ui: &mut egui::Ui| {
-            show(ui, false, placed, false);
+            ui.set_max_width(width.min(ui.available_width()));
+            show(ui, false, placed.as_deref(), false);
         };
         let mut harness = Harness::builder()
             .with_context_setup(|ctx| {
@@ -112,5 +121,54 @@ mod tests {
         let title = i18n::t(Key::MapTitle);
         let rect = harness.get_by_role_and_label(Role::Button, title).rect();
         assert_eq!(rect.height(), GROUP_H);
+    }
+
+    /// The widths the row has in the sidebar: the panel has one fixed width inside its margin
+    /// and border, and a list too long for the window gives up the scroll bar's gutter. A closed
+    /// sidebar draws no row at all.
+    fn sidebar_widths() -> [f32; 2] {
+        let bar = theme::scroll_style();
+        let gutter = bar.bar_inner_margin + bar.bar_width + bar.bar_outer_margin;
+        let whole = size::LIST_W - 2.0 * (space::MD + 1.0);
+        [whole, whole - gutter]
+    }
+
+    /// Where the text `words` is painted.
+    fn painted(harness: &Harness<'_>, words: &str) -> egui::Rect {
+        let shapes = &harness.output().shapes;
+        let texts = shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == words => {
+                assert!(!t.galley.elided, "{words:?} is cut");
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
+            }
+            _ => None,
+        });
+        let found: Vec<_> = texts.collect();
+        assert_eq!(found.len(), 1, "{words:?} is painted once");
+        found[0]
+    }
+
+    #[test]
+    fn both_lines_fit_the_row_at_every_sidebar_width() {
+        for lang in [Lang::En, Lang::Vi] {
+            i18n::set_lang(lang);
+            for width in sidebar_widths() {
+                let count = map2d_cards::placed(12, 34);
+                let harness = row_at(Some(count.clone()), width);
+                let name = i18n::t(Key::MapTitle);
+                let row = harness.get_by_role_and_label(Role::Button, name).rect();
+                assert_eq!(row.width(), width);
+                let title = painted(&harness, name);
+                let line = painted(&harness, &count);
+                let inside = row.shrink2(egui::vec2(space::SM, 0.0));
+                let icon_right = row.left() + space::MD + 6.0 + 7.0;
+                for text in [title, line] {
+                    assert!(inside.contains_rect(text), "{lang:?} {text:?} {row:?}");
+                    assert!(text.left() >= icon_right, "{lang:?} {text:?} {row:?}");
+                }
+                assert!(title.bottom() <= line.top(), "{title:?} {line:?}");
+            }
+        }
+        i18n::set_lang(Lang::En);
     }
 }

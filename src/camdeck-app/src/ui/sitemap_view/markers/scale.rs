@@ -133,16 +133,19 @@ mod tests {
         assert_eq!((start.x, end.x), (200.0, 300.0));
         assert_eq!(start.y, end.y);
         assert_eq!(text.center().x, 250.0);
-        assert!(text.bottom() <= end.y - TICK_PX, "{text:?} {end:?}");
+        // The words start at the top of the footer, and the ticks 2 px under them.
+        assert_eq!((text.top(), text.bottom()), (100.0, 114.0));
+        assert_eq!(end.y - TICK_PX, 116.0);
         assert!(foot().contains_rect(text) && foot().contains(end));
     }
 
     #[test]
     fn words_wider_than_the_bar_stay_in_the_footer() {
         let (text, start, end) = layout(foot(), Vec2::new(130.0, 14.0), 20.0);
-        assert_eq!(text.right(), 300.0);
-        assert_eq!((start.x + end.x) / 2.0, text.center().x);
-        assert_eq!(end.x - start.x, 20.0);
+        assert_eq!((text.left(), text.right()), (170.0, 300.0));
+        // The bar is centred under the words, not pushed to the right edge.
+        assert_eq!((start.x, end.x), (225.0, 245.0));
+        assert_eq!((start.y, end.y), (121.0, 121.0));
     }
 
     #[test]
