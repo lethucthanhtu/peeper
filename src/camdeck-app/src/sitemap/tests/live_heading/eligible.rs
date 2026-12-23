@@ -2,6 +2,7 @@
 
 use camdeck_core::caps::PtzCaps;
 use camdeck_core::traits::PtzPosition;
+use camdeck_sitemap::{View, ViewKey};
 
 use super::*;
 
@@ -108,4 +109,58 @@ fn a_removed_camera_is_forgotten() {
     let (mut map, look) = one();
     crate::sitemap::forget(&mut map.st, &dev(0));
     assert!(look.stop.is_set());
+}
+
+#[test]
+fn a_camera_that_starts_to_report_its_position_is_drawn_by_that_again() {
+    let mut map = closed(&[confirmed()]);
+    let before = map.facing(0, 0);
+    let look = map.show(0).expect("a look");
+    map.answer(1, &look, fix(5.0));
+    let caps = PtzCaps {
+        absolute: true,
+        ..turning()
+    };
+    with_caps(&mut map.st, caps);
+    map.wake(5);
+    assert_eq!(map.facing(6, 0), before);
+    assert_eq!(map.facing(500, 0), before, "no old match hides it");
+}
+
+#[test]
+fn a_camera_taken_off_the_map_loses_its_job() {
+    let (mut map, look) = one();
+    map.st.sitemap.site.as_mut().expect("a map").cameras.clear();
+    map.wake(5);
+    assert!(look.stop.is_set());
+}
+
+#[test]
+fn a_pan_replaces_the_fix_of_a_camera_whose_abilities_are_not_known() {
+    let (mut map, look) = one();
+    map.answer(1, &look, fix(40.0));
+    map.st.sitemap.ptz_caps.clear();
+    map.send(2, SitemapMsg::Panned(dev(0), 0.1));
+    assert_eq!(map.drawn_turn(2), Some(0.0), "the pan says so");
+}
+
+#[test]
+fn a_fix_does_not_turn_a_camera_drawn_from_another_view() {
+    let seen_from_a_preset = |map: &mut Open| {
+        let home = known_view(&map.st, 0);
+        let preset = ViewKey {
+            view: View::Preset(2),
+            ..home.clone()
+        };
+        let site = map.st.sitemap.site.as_mut().expect("a map");
+        let pose = site.cameras.remove(&home).expect("a home view");
+        site.cameras.insert(preset.clone(), pose);
+        facings_at(&map.st.sitemap, map.tick(2))[&preset]
+    };
+    let (mut map, look) = one();
+    map.answer(1, &look, fix(40.0));
+    assert_eq!(map.drawn_turn(2), Some(40.0));
+    let with_fix = seen_from_a_preset(&mut map);
+    let without = seen_from_a_preset(&mut closed(&[confirmed()]));
+    assert_eq!(with_fix, without);
 }

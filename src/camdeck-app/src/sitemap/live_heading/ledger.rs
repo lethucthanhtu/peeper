@@ -68,6 +68,17 @@ pub enum Found {
     Never,
 }
 
+/// What the pictures say about how far a camera is turned from home.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::sitemap) enum Turned {
+    /// Nothing; the rules for presets, pans and scans decide.
+    Rules,
+    /// It is turned, and nobody knows how far.
+    Lost,
+    /// This many degrees, positive to the right.
+    By(f32),
+}
+
 /// What decides the heading of one camera.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Heading {
@@ -265,16 +276,16 @@ impl LiveHeadings {
         }
     }
 
-    /// How far `cam` is turned from home at `now`: none when other rules decide, and
-    /// `Some(None)` when nobody knows.
-    pub(in crate::sitemap) fn turned(&self, cam: &CameraKey, now: Instant) -> Option<Option<f32>> {
-        match self.entries.get(cam)?.heading {
-            Heading::Rules => None,
-            Heading::Lost => Some(None),
-            Heading::Fix { turned_deg, at } => {
-                let fresh = now.saturating_duration_since(at) <= FIX_LIFE;
-                Some(fresh.then_some(turned_deg))
+    /// How far `cam` is turned from home at `now`.
+    pub(in crate::sitemap) fn turned(&self, cam: &CameraKey, now: Instant) -> Turned {
+        match self.entries.get(cam).map(|e| e.heading) {
+            None | Some(Heading::Rules) => Turned::Rules,
+            Some(Heading::Fix { turned_deg, at })
+                if now.saturating_duration_since(at) <= FIX_LIFE =>
+            {
+                Turned::By(turned_deg)
             }
+            Some(Heading::Fix { .. } | Heading::Lost) => Turned::Lost,
         }
     }
 }

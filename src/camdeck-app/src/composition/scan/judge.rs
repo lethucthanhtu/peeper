@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use camdeck_pano::geom::equirect::wrap_deg;
 use camdeck_pano::manifest::{Anchor, ScanManifest, StitchStatus};
 use image::RgbImage;
 
@@ -49,7 +50,7 @@ pub(in crate::composition) fn home_pose(manifest: &ScanManifest) -> Option<HomeP
 /// How far `yaw` is from `home`, in degrees, positive to the right. Wrapped so that 359 and 1
 /// are two degrees apart.
 pub(in crate::composition) fn turned_deg(home: &HomePose, yaw: f64) -> f64 {
-    (yaw - home.yaw + 180.0).rem_euclid(360.0) - 180.0
+    wrap_deg(yaw - home.yaw)
 }
 
 /// What one live picture says about `home`. A picture that was not placed, or that sits far off

@@ -156,8 +156,8 @@ fn newest_scan(root: &Path, camera: &DeviceId) -> Option<Scan> {
 
 /// The camera told the scan where it points, so its heading comes from that.
 fn has_positions(manifest: &ScanManifest) -> bool {
-    let absolute = |a: &Anchor| matches!(a, Anchor::Absolute { .. });
-    manifest.frames.iter().any(|f| absolute(&f.anchor))
+    let mut frames = manifest.frames.iter();
+    frames.any(|f| matches!(f.anchor, Anchor::Absolute { .. }))
 }
 
 #[cfg(test)]

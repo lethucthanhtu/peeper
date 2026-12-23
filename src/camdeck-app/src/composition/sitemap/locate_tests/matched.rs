@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use camdeck_core::traits::PtzVelocity;
+use camdeck_pano::geom::equirect::wrap_deg;
 use camdeck_pano::stitch::{Budget, locate_frame, stitch_scan};
 use camdeck_pano::synth::{FakePtzCamera, FakePtzConfig, Panorama, sweep_right, write_scan};
 
@@ -21,10 +22,6 @@ fn turn(cam: &FakePtzCamera, pan: f32, millis: u64) {
         zoom: 0.0,
     };
     cam.pulse(velocity, Duration::from_millis(millis));
-}
-
-fn wrap(deg: f64) -> f64 {
-    (deg + 180.0).rem_euclid(360.0) - 180.0
 }
 
 #[test]
@@ -73,7 +70,7 @@ fn turns_of_the_camera_are_found_again_in_its_pictures() {
         turn(&cam, pan, millis);
         let now = cam.true_pose().yaw;
         crossed |= (now - before).abs() > 180.0;
-        let error = wrap(look() - (now - home_truth));
+        let error = wrap_deg(look() - (now - home_truth));
         assert!(
             error.abs() < MAX_ERROR_DEG,
             "{pan} {millis}: off by {error}"

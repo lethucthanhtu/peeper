@@ -100,6 +100,16 @@ fn whatever_else_begins_ends_the_job_and_drops_its_answer() {
 }
 
 #[test]
+fn an_answer_that_is_the_first_message_since_something_else_began_is_dropped() {
+    for (what, begin) in HOLDS {
+        let (mut map, look) = one();
+        begin(&mut map.st);
+        map.answer(1, &look, fix(77.0));
+        assert_ne!(map.drawn_turn(1), Some(77.0), "{what}");
+    }
+}
+
+#[test]
 fn whatever_else_runs_starts_no_job() {
     for (what, begin) in HOLDS {
         let (mut map, look) = one();

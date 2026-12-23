@@ -29,6 +29,20 @@ fn an_unconfirmed_return_comes_first_then_an_unknown_heading_then_the_oldest_fix
 }
 
 #[test]
+fn an_unconfirmed_return_comes_before_an_older_fix() {
+    let mut map = closed(&[confirmed(), not_confirmed()]);
+    // Camera 1 has to settle first, so camera 0 gets the older fix.
+    map.command(0, 1, PtzCmd::Goto(PresetId::new("4")));
+    let look = map.show(0).expect("a look");
+    assert_eq!(look.cam, dev(0));
+    map.answer(1, &look, fix(5.0));
+    let look = map.wake(10).expect("a look");
+    assert_eq!(look.cam, dev(1));
+    map.answer(11, &look, fix(5.0));
+    assert_eq!(map.wake(71).map(|l| l.cam), Some(dev(1)));
+}
+
+#[test]
 fn only_one_camera_is_looked_at_and_only_one_wake_up_waits() {
     let (mut map, look) = open(&[confirmed(), confirmed()]);
     assert_eq!(look.expect("a look").cam, dev(0));

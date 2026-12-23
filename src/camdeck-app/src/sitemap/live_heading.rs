@@ -9,12 +9,12 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use camdeck_core::ids::DeviceId;
+use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::facing::Facing;
-use camdeck_sitemap::{CameraKey, View, ViewKey};
 
-pub(super) use self::ledger::LiveHeadings;
 pub use self::ledger::{Found, StopSignal};
-use super::facing::after_scan;
+pub(super) use self::ledger::{LiveHeadings, Turned};
+use super::facing::{after_scan, home_view};
 use super::{SitemapEffect, SitemapState, Visit, facing, key_of};
 use crate::build3d::Build3dState;
 use crate::state::AppState;
@@ -25,11 +25,11 @@ mod ledger;
 /// sends no message of its own to the map.
 const TICK: Duration = Duration::from_secs(5);
 
-/// Nothing else uses the cameras or the scan folders, and the owner can see the Map.
+/// Nothing else uses the cameras or the scan folders, and the owner can see the Map if it is
+/// open. Leaving the Map ends everything in [`follow`].
 fn may_run(state: &AppState) -> bool {
     let map = &state.sitemap;
-    map.visit != Visit::Away
-        && !state.window_away
+    !state.window_away
         && !state.map_hidden
         && !state.settings.eco
         && !map.build.is_busy()
@@ -62,6 +62,22 @@ fn reports_position(state: &AppState, id: &DeviceId, cam: &CameraKey) -> bool {
             .is_some_and(|all| all.iter().any(|p| p.position.is_some()))
 }
 
+/// Drops what the pictures said about cameras that report their position by now; an old fix must
+/// not hide the report.
+fn forget_reporting(state: &mut AppState) {
+    let reporting: Vec<CameraKey> = state
+        .sitemap
+        .ptz_caps
+        .keys()
+        .map(|id| (key_of(state, id), id))
+        .filter(|(cam, id)| reports_position(state, id, cam))
+        .map(|(cam, _)| cam)
+        .collect();
+    for cam in &reporting {
+        state.sitemap.live.forget(cam);
+    }
+}
+
 /// The cameras to follow: PTZ, no position report, a home view on the map, and a scan that is
 /// not known to be of no use. Whether there is a usable scan only the runner can see.
 fn eligible(state: &AppState) -> BTreeMap<CameraKey, DeviceId> {
@@ -82,24 +98,23 @@ fn eligible(state: &AppState) -> BTreeMap<CameraKey, DeviceId> {
     .collect()
 }
 
-fn home_view(cam: &CameraKey) -> ViewKey {
-    ViewKey {
-        camera: cam.clone(),
-        view: View::Home,
-    }
-}
-
 /// The due camera to look at first: one whose return after a scan is not confirmed, then one
 /// whose heading is unknown, then the one with the oldest fix.
 fn next_due(
     s: &SitemapState,
     cams: &BTreeMap<CameraKey, DeviceId>,
     now: Instant,
-) -> Option<CameraKey> {
+) -> Option<(CameraKey, DeviceId)> {
+    let due: Vec<_> = cams
+        .iter()
+        .filter_map(|(cam, id)| Some((s.live.due(cam, now)?, cam, id)))
+        .collect();
+    if due.is_empty() {
+        return None;
+    }
     let drawn = facing::facings_at(s, now);
-    cams.keys()
-        .filter_map(|cam| {
-            let turn = s.live.due(cam, now)?;
+    due.into_iter()
+        .map(|(turn, cam, id)| {
             let rank = if after_scan::return_is_open(s, cam) {
                 0
             } else if drawn
@@ -110,24 +125,24 @@ fn next_due(
             } else {
                 2
             };
-            Some((rank, turn, cam))
+            (rank, turn, cam, id)
         })
         .min()
-        .map(|(_, _, cam)| cam.clone())
+        .map(|(_, _, cam, id)| (cam.clone(), id.clone()))
 }
 
 /// Runs after every message to the map: ends what may not run, starts the next look, and keeps
 /// one wake-up under way while there is a camera to follow.
 pub(super) fn follow(state: &mut AppState, now: Instant) -> Vec<SitemapEffect> {
-    enforce(state);
     if state.sitemap.visit == Visit::Away {
         state.sitemap.live.leave();
         return Vec::new();
     }
+    forget_reporting(state);
     let cams = eligible(state);
     let may_run = may_run(state);
     let s = &mut state.sitemap;
-    if s.live.looks_at().is_some_and(|cam| !cams.contains_key(cam)) {
+    if !may_run || s.live.looks_at().is_some_and(|cam| !cams.contains_key(cam)) {
         s.live.stop_job();
     }
     if cams.is_empty() {
@@ -137,8 +152,7 @@ pub(super) fn follow(state: &mut AppState, now: Instant) -> Vec<SitemapEffect> {
     let mut effects = Vec::new();
     if may_run
         && s.live.looks_at().is_none()
-        && let Some(cam) = next_due(s, &cams, now)
-        && let Some(device) = cams.get(&cam).cloned()
+        && let Some((cam, device)) = next_due(s, &cams, now)
     {
         let (ticket, stop) = s.live.start(cam, now);
         effects.push(SitemapEffect::LocateLive {

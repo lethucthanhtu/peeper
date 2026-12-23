@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use camdeck_core::traits::PtzVelocity;
+use camdeck_pano::geom::equirect::wrap_deg;
 use camdeck_pano::synth::{FakePtzCamera, FakePtzConfig, Panorama};
 
 use super::*;
@@ -51,7 +52,7 @@ fn a_turn_to_the_right_is_positive_also_across_the_edge_of_the_panorama() {
         (-1.0, -30.0),
     ] {
         cam.pulse(pan(velocity), Duration::from_secs(1));
-        let yaw = (home.yaw + cam.true_pose().yaw + 180.0).rem_euclid(360.0) - 180.0;
+        let yaw = wrap_deg(home.yaw + cam.true_pose().yaw);
         let (turned, _) = turned(&home, at(yaw, 0.0));
         assert!((turned - expected).abs() < 0.01, "{turned} for {expected}");
     }

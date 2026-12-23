@@ -17,6 +17,7 @@ use camdeck_sitemap::pose_watch::MoveCause;
 use camdeck_sitemap::{CameraKey, View, ViewKey};
 
 use self::after_scan::{Aim, state_after_scan};
+use super::live_heading::Turned;
 use super::{SitemapMsg, SitemapState, key_of};
 use crate::state::scan::{ScanEffect, ScanStep};
 use crate::state::{AppState, Effect, Msg, PtzCmd, PtzObservation};
@@ -140,12 +141,17 @@ pub(super) fn scan_move(effect: &ScanEffect) -> Option<(&DeviceId, MoveCause)> {
     }
 }
 
-/// The view of `cam` the map draws: its home view, or else its first one.
-fn drawn_view(site: &SiteFile, cam: &CameraKey) -> Option<ViewKey> {
-    let home = ViewKey {
+/// The home view of `cam`.
+pub(super) fn home_view(cam: &CameraKey) -> ViewKey {
+    ViewKey {
         camera: cam.clone(),
         view: View::Home,
-    };
+    }
+}
+
+/// The view of `cam` the map draws: its home view, or else its first one.
+fn drawn_view(site: &SiteFile, cam: &CameraKey) -> Option<ViewKey> {
+    let home = home_view(cam);
     if site.cameras.contains_key(&home) {
         return Some(home);
     }
@@ -188,14 +194,14 @@ pub(super) fn facings_at(s: &SitemapState, now: Instant) -> BTreeMap<ViewKey, Fa
                 .and_then(|t| t.turned_deg(site.deg_per_unit(cam)))
         };
         // The live picture is compared with the home frame, so it speaks for the home view only.
-        let by_picture = s
-            .live
-            .turned(cam, now)
-            .filter(|_| matches!(view.view, View::Home));
+        let by_picture = match view.view {
+            View::Home => s.live.turned(cam, now),
+            _ => Turned::Rules,
+        };
         let (state, turned_deg) = match by_picture {
-            Some(Some(turned)) => (None, Some(turned)),
-            Some(None) => (Some(&lost), None),
-            None => (state_after_scan(s, cam, state, &lost, now), by_pan()),
+            Turned::By(turned) => (None, Some(turned)),
+            Turned::Lost => (Some(&lost), None),
+            Turned::Rules => (state_after_scan(s, cam, state, &lost, now), by_pan()),
         };
         let clues = Clues {
             state,
