@@ -25,6 +25,24 @@ const QUALITY: u8 = 90;
 /// What a folder whose scan never reached its end says about itself.
 const INTERRUPTED: &str = "interrupted";
 
+/// The manifest in the scan folder `dir`, as it is on the disk.
+pub(super) fn read_manifest(dir: &Path) -> Result<ScanManifest, StoreError> {
+    let text = std::fs::read_to_string(dir.join(MANIFEST_FILE))?;
+    Ok(ScanManifest::from_json(&text)?)
+}
+
+/// `frame` as the JPEG a scan folder holds.
+pub(super) fn encode_jpeg(frame: &RgbImage) -> Result<Vec<u8>, image::ImageError> {
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, QUALITY).write_image(
+        frame.as_raw(),
+        frame.width(),
+        frame.height(),
+        ExtendedColorType::Rgb8,
+    )?;
+    Ok(jpeg)
+}
+
 /// Why the scan folder could not be written.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum StoreError {
@@ -127,14 +145,7 @@ impl ScanFolder {
         captured: OffsetDateTime,
     ) -> Result<FrameRecord, StoreError> {
         let file = format!("frames/{:02}.jpg", meta.index);
-        let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, QUALITY).write_image(
-            frame.as_raw(),
-            frame.width(),
-            frame.height(),
-            ExtendedColorType::Rgb8,
-        )?;
-        write_atomic(&self.dir.join(&file), &jpeg)?;
+        write_atomic(&self.dir.join(&file), &encode_jpeg(frame)?)?;
         let record = FrameRecord {
             index: meta.index,
             file,

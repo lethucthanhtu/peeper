@@ -1,6 +1,8 @@
 //! The helper conversation, with an in-memory pipe standing in for the process.
 
-use camdeck_pano::manifest::{Exclusions, MANIFEST_VERSION, Outcome, ScanMode};
+use camdeck_pano::manifest::{
+    Exclusions, MANIFEST_FILE, MANIFEST_VERSION, Outcome, ScanManifest, ScanMode,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
 use super::*;
@@ -100,6 +102,52 @@ async fn a_silent_helper_hits_the_timeout() {
     let job = talk(app_in, app_out, Path::new("scan-dir"), |_, _| {});
     let res = tokio::time::timeout(TIMEOUT, job).await;
     assert!(res.is_err(), "the fake clock runs past the job's limit");
+}
+
+/// A program that reads its input to the end and says nothing until then.
+fn silent_program() -> PathBuf {
+    let root = std::env::var_os("SystemRoot").expect("SystemRoot");
+    Path::new(&root).join("System32").join("sort.exe")
+}
+
+/// Whether the process behind `stdout` is gone, while its input is still open.
+async fn is_gone((_stdin, mut stdout): (ChildStdin, ChildStdout)) -> bool {
+    let mut rest = Vec::new();
+    let read = stdout.read_to_end(&mut rest);
+    tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .is_ok()
+}
+
+#[tokio::test]
+async fn a_real_helper_past_its_limit_is_killed() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let (give, pipes) = tokio::sync::oneshot::channel();
+    let limit = Duration::from_millis(200);
+    let program = silent_program();
+    let run = run_helper(&program, tmp.path(), limit, |i, o| async move {
+        let _ = give.send((i, o));
+        std::future::pending::<Result<(), StitchError>>().await
+    });
+    assert!(matches!(run.await, Err(StitchError::Timeout)));
+    assert!(is_gone(pipes.await.expect("started")).await);
+}
+
+#[tokio::test]
+async fn a_real_helper_is_killed_when_its_caller_is_cancelled() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let dir = tmp.path().to_owned();
+    let (give, pipes) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        run_helper(&silent_program(), &dir, TIMEOUT, |i, o| async move {
+            let _ = give.send((i, o));
+            std::future::pending::<Result<(), StitchError>>().await
+        })
+        .await
+    });
+    let pipes = pipes.await.expect("started");
+    task.abort();
+    assert!(is_gone(pipes).await);
 }
 
 fn manifest(stitch: Option<StitchResult>) -> ScanManifest {
