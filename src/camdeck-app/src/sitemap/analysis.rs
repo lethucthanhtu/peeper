@@ -1,6 +1,7 @@
 //! What the analysis of one camera's stills found, before the cameras are placed.
 
-use camdeck_geo::{Estimate, PinholeCamera};
+use camdeck_geo::{Estimate, PinholeCamera, Source};
+use camdeck_sitemap::model::PanReach;
 use camdeck_sitemap::{CameraKey, Hist};
 
 use super::default_estimate;
@@ -11,6 +12,16 @@ pub const DEFAULT_HEIGHT_M: f32 = 3.0;
 pub const DEFAULT_TILT_DEG: f32 = 30.0;
 /// Horizontal field of view assumed when the lens is unknown, degrees.
 pub const DEFAULT_HFOV_DEG: f32 = 90.0;
+
+/// Puts the field of view a scan of the camera measured (`reach`) in place of the assumed one.
+/// Any other source is better, or the owner's word, and stays.
+pub(super) fn fill_fov(hfov: &mut Estimate<f32>, reach: Option<&PanReach>) {
+    if hfov.source == Source::Default
+        && let Some(measured) = reach.and_then(|r| r.hfov_deg)
+    {
+        *hfov = measured;
+    }
+}
 
 /// What a person looked like in one still: a colour histogram of their box.
 ///

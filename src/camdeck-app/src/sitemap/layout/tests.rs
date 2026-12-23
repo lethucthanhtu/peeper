@@ -1,7 +1,7 @@
 //! Build map puts every camera in the site file, measured or not.
 
 use camdeck_geo::Source;
-use camdeck_sitemap::model::OwnerEdit;
+use camdeck_sitemap::model::{OwnerEdit, PanReach};
 
 use super::*;
 
@@ -138,4 +138,14 @@ fn a_first_build_of_offline_and_online_cameras_leaves_the_offline_out() {
     let cams: Vec<CameraKey> = (0..3).map(key).collect();
     let kept = without_new_offline(&cams, &[key(1)], None);
     assert_eq!(kept, [key(0), key(2)]);
+}
+
+#[test]
+fn a_camera_without_a_picture_gets_the_field_of_view_its_last_scan_measured() {
+    let cams = [key(0)];
+    let mut old = build_all(&cams, &[], None, 1, false).expect("site");
+    let reach = PanReach::from_scan(-90.0, 90.0, 1.0, false).expect("a reach");
+    assert!(old.set_reach(key(0), reach.with_hfov(Some(62.0))));
+    let site = build_all(&cams, &[], Some(&old), 2, false).expect("site");
+    assert_eq!(site.cameras[&home(0)].hfov_deg.value, 62.0);
 }

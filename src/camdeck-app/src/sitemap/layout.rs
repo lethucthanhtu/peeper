@@ -10,7 +10,7 @@ use camdeck_sitemap::mount::{self, Cues};
 use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{CameraKey, View, ViewKey};
 
-use super::analysis::CameraAnalysis;
+use super::analysis::{CameraAnalysis, fill_fov};
 use super::default_estimate;
 use super::grid::{draw, regrid};
 use super::heading::{fixed_headings, yaw_source};
@@ -121,6 +121,10 @@ pub fn build_all(
             .iter()
             .map(|c| CameraAnalysis::unmeasured((*c).clone())),
     );
+    let scanned = |cam: &CameraKey| previous.and_then(|p| p.reach.get(cam));
+    for a in &mut all {
+        fill_fov(&mut a.hfov_deg, scanned(&a.cam));
+    }
     let mut site = build_site(&all, previous, built_at, appearance)?;
     // Old places only fit when the frame is the same: the old origin is again camera 0.
     let Some(old) = previous.filter(|old| old.origin == site.origin) else {
@@ -136,8 +140,11 @@ pub fn build_all(
     }
     let kept_cams: BTreeSet<&CameraKey> = kept.keys().map(|v| &v.camera).collect();
     site.cameras.retain(|v, _| !kept_cams.contains(&v.camera));
-    site.cameras
-        .extend(kept.into_iter().map(|(v, p)| (v.clone(), p.clone())));
+    site.cameras.extend(kept.into_iter().map(|(v, p)| {
+        let mut pose = p.clone();
+        fill_fov(&mut pose.hfov_deg, scanned(&v.camera));
+        (v.clone(), pose)
+    }));
     regrid(&mut site);
     Some(site)
 }

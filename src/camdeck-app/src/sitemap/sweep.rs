@@ -21,6 +21,7 @@ use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::PanReach;
 
 use super::Now;
+use super::analysis::{CameraAnalysis, fill_fov};
 use super::scan_record::{ScanRecord, ScanState};
 use super::update::{key_of, start, wrap};
 use crate::state::scan::{
@@ -102,6 +103,21 @@ impl Sweep {
         *self = Self::default();
     }
 
+    /// `analyses` with the fields of view this sweep's scans measured, for the build that
+    /// follows it.
+    pub(super) fn with_fov<'a>(
+        &self,
+        analyses: impl Iterator<Item = &'a CameraAnalysis>,
+    ) -> Vec<CameraAnalysis> {
+        analyses
+            .cloned()
+            .map(|mut a| {
+                fill_fov(&mut a.hfov_deg, self.reaches.get(&a.cam));
+                a
+            })
+            .collect()
+    }
+
     /// Hands the pan ranges learned in this sweep to the map that was just solved.
     pub(super) fn take_reaches(&mut self) -> BTreeMap<CameraKey, PanReach> {
         std::mem::take(&mut self.reaches)
@@ -151,12 +167,11 @@ fn run(
     by_map: bool,
     now: Now,
 ) -> Vec<Effect> {
-    state.sitemap.sweep = Sweep {
-        total: plans.len(),
-        pending: plans.into(),
-        by_map,
-        ..Sweep::default()
-    };
+    let sweep = &mut state.sitemap.sweep;
+    sweep.reset();
+    sweep.total = plans.len();
+    sweep.pending = plans.into();
+    sweep.by_map = by_map;
     next(state, now)
 }
 
@@ -406,6 +421,7 @@ fn reach_of(report: &ScanReport) -> Option<PanReach> {
         share,
         report.budget_cut,
     )
+    .map(|reach| reach.with_hfov(stitch.hfov_deg))
 }
 
 /// The yaw of the frame taken at the home preset, or 0 when that frame was not placed.

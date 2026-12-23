@@ -254,7 +254,7 @@ fn to_effects(s: &SitemapState, e: BuildEffect) -> Vec<Effect> {
             log_summary(s.build.summary());
             wrap([SitemapEffect::Solve {
                 cams: without_new_offline(s.build.cameras(), &s.build.offline(), s.site.as_ref()),
-                analyses: s.analyses.values().cloned().collect(),
+                analyses: s.sweep.with_fov(s.analyses.values()),
                 previous: s.site.clone().map(Box::new),
             }])
         }

@@ -378,3 +378,5 @@ fn a_read_only_map_starts_no_sweep() {
     assert!(fx.is_empty(), "{fx:?}");
     assert!(!st.scan.is_scanning(&dev(0)));
 }
+
+mod fov;
