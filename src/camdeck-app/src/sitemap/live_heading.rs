@@ -17,7 +17,7 @@ pub(super) use self::ledger::{LiveHeadings, Turned};
 use super::facing::{after_scan, home_view};
 use super::{SitemapEffect, SitemapState, Visit, facing, key_of};
 use crate::build3d::Build3dState;
-use crate::state::AppState;
+use crate::state::{AppState, Effect};
 
 mod ledger;
 
@@ -181,8 +181,11 @@ pub(super) fn located(
     after_scan::confirm_home(s, &home)
 }
 
-/// The picture of camera `id` changed at once: somebody else may have turned it.
-pub(crate) fn jumped(state: &mut AppState, id: &DeviceId, now: Instant) {
+/// The picture of camera `id` changed at once: somebody else may have turned it. That ends a look
+/// at this camera, so the next one that is due gets its turn at once.
+pub(crate) fn jumped(state: &mut AppState, id: &DeviceId, now: Instant) -> Vec<Effect> {
     let cam = key_of(state, id);
     state.sitemap.live.disturbed(&cam, now);
+    let effects = follow(state, now).into_iter();
+    effects.map(Effect::Sitemap).collect()
 }

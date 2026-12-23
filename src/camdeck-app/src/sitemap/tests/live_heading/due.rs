@@ -104,14 +104,7 @@ fn a_scan_that_cannot_answer_is_not_asked_again_until_the_map_is_reopened() {
 fn a_new_scan_is_asked_even_where_the_old_one_could_not_answer() {
     let (mut map, look) = one();
     map.answer(1, &look, Found::Never);
-    let park = Effect::Scan(crate::state::scan::ScanEffect::Park {
-        seq: 1,
-        device: dev(0),
-        home: PresetId::new("1"),
-        fire_and_forget: false,
-    });
-    let now = map.tick(20);
-    observe_at(&mut map.st, &park, now);
+    map.scanned(20);
     assert!(map.show(40).is_some());
 }
 
@@ -160,4 +153,30 @@ fn the_scene_jump_message_reaches_the_map() {
     assert_eq!(map.drawn_turn(1), Some(5.0));
     crate::state::update(&mut map.st, Msg::SceneJumped(dev(0)));
     assert_eq!(map.facing(1, 0), Facing::Unknown);
+}
+
+#[test]
+fn a_scene_jump_lets_the_next_due_camera_start_at_once() {
+    let (mut map, look) = open(&[confirmed(), confirmed()]);
+    let look = look.expect("a look");
+    assert_eq!(look.cam, dev(0));
+    let fx = crate::state::update(&mut map.st, Msg::SceneJumped(dev(0)));
+    assert!(look.stop.is_set());
+    let next = look_of(&fx).expect("the next look");
+    assert_eq!(next.cam, dev(1));
+}
+
+#[test]
+fn a_move_does_not_make_a_scan_worth_asking_again() {
+    for cmd in [PtzCmd::Goto(PresetId::new("2")), PtzCmd::Stop] {
+        // The other camera keeps the wake-ups going.
+        let (mut map, look) = open(&[confirmed(), confirmed()]);
+        let other = map.answer(1, &look.expect("a look"), Found::Never);
+        let other = look_of(&other).expect("the other camera");
+        assert_eq!(other.cam, dev(1));
+        map.command(2, 0, cmd.clone());
+        let after = map.answer(3, &other, fix(5.0));
+        assert!(look_of(&after).is_none(), "{cmd:?}");
+        assert!(map.wake(50).is_none(), "{cmd:?}");
+    }
 }

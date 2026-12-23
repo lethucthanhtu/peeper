@@ -181,8 +181,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             {
                 state.note_move(&id, None);
             }
-            crate::sitemap::scene_jumped(state, &id, std::time::Instant::now());
-            Vec::new()
+            crate::sitemap::scene_jumped(state, &id, std::time::Instant::now())
         }
         Msg::PtzGotoFailed(device, preset) => {
             // The goto was noted as reached when it was sent; a newer move keeps its preset.

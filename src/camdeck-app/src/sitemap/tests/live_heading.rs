@@ -141,6 +141,18 @@ impl Open {
         self.send(secs, SitemapMsg::LiveLocated { ticket, found })
     }
 
+    /// A new scan of camera 0 ends and turns it back.
+    fn scanned(&mut self, secs: u64) {
+        let park = Effect::Scan(crate::state::scan::ScanEffect::Park {
+            seq: 1,
+            device: dev(0),
+            home: PresetId::new("1"),
+            fire_and_forget: false,
+        });
+        let now = self.tick(secs);
+        observe_at(&mut self.st, &park, now);
+    }
+
     fn command(&mut self, secs: u64, n: u8, cmd: PtzCmd) {
         let now = self.tick(secs);
         observe_at(&mut self.st, &ptz(n, cmd), now);
