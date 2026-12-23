@@ -104,8 +104,8 @@ drawn by `ui/map/view/frame.rs`.
 | placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs` | Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en, p-off | none | No prediction view (S2) |
-| correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card sits under the camera's facts |
-| correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card replaces "Why it matters". The two-line toast has Undo with an icon. See "Departures from the mockup" |
+| correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card sits above the camera's facts, wholly in view at 1440x900. See "Departures from the mockup" |
+| correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card replaces "Why it matters" in the same place. The two-line toast has Undo with an icon. See "Departures from the mockup" |
 | e-scan | the site map view over the kept map | Frame count and cause of the failure (S4). There is no PTZ consent card: ADR-0078 section 4 dropped that step |
 | e-scan-nomap | `ui/map/view/cards/failed.rs` | The mockup has no frame without a map; compare the banner and the retry against `map2d-e-scan.png` |
 | e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`; words in `i18n/map/map2d_canvas.rs` | The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
@@ -129,7 +129,22 @@ The build says or draws these differently from the mockup on purpose.
   `an_unmeasured_camera_keeps_its_guess_and_the_owner_fact_wins` in
   `src/camdeck-app/src/sitemap/layout/mount_tests.rs` proves it.
 - **The toast says 100%.** The app stores an owner's side without a confidence number. An owner
-  fact has no uncertainty, so the toast shows "Source changed to Owner (100%)."
+  fact has no uncertainty, so the toast shows "Source changed to Owner (100%)." The number is
+  `OWNER_PERCENT` in `src/camdeck-app/src/i18n/map/badge.rs`.
+- **The chip in the side pane says "Good", not "100%" (open).** After an owner's answer the mockup
+  shows "Owner" and "100%"; the build shows "Owner" and "Good". The chip and its spoken text are
+  built in `src/camdeck-app/src/ui/sitemap_view/pane_side/facts.rs`, which passes only the level.
+  To close this, that file passes `OWNER_PERCENT` on for the Owner source.
+- **The card about the question stands above the camera's facts.** The mockup shows it under a
+  camera card with one row. The build's camera card has every fact, so under it the card was cut
+  off at 1440x900. The test `the_card_about_the_question_is_in_view_without_scrolling` checks both
+  cards in Vietnamese and in English.
+- **The toast stands higher than in the mockup.** The mockup puts its lower edge 57 px above the
+  lower edge of the map's frame, and the build 90 px. The build keeps the legend and the caption
+  below the map, so the mockup's place is 23 px below the map's edge, on the legend. The toast
+  stays 12 px inside the map.
+- **The toast says to a screen reader what pauses its time.** Pointing at the toast or focusing
+  Undo stops the 10 seconds, and the spoken text says so. It is not on the screen.
 
 ## Quality check
 

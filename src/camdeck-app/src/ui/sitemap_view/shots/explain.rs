@@ -1,8 +1,9 @@
 //! The frames that ask for and confirm a correction, and the words round the canvas: the popover
-//! covers no name, the toast shows its two lines and Undo, and the caption tells how to read the
-//! map.
+//! covers no name, the toast shows its two lines and Undo, the card that explains the question is in
+//! view without scrolling, and the caption tells how to read the map.
 
-use eframe::egui::{Rect, Shape, epaint::ClippedShape, epaint::ColorMode};
+use eframe::egui::epaint::{ClippedShape, ColorMode, RectShape};
+use eframe::egui::{Rect, Shape};
 
 use super::demo::{AREAS, CAMS, KITCHEN};
 use super::drawn::{drawn, drawn_all, words};
@@ -10,7 +11,7 @@ use super::fixture;
 use super::frames::Scene;
 use crate::i18n::Lang;
 use crate::i18n::map::badge::{Word, t_in};
-use crate::i18n::map::{map2d_canvas, map2d_edit as say};
+use crate::i18n::map::{map2d_canvas, map2d_edit as say, map2d_why};
 use crate::ui::theme;
 
 /// The box of the words `text` on the canvas.
@@ -19,14 +20,19 @@ fn find(said: &[(String, Rect)], text: &str) -> Rect {
     found.unwrap_or_else(|| panic!("no {text:?} in {said:?}")).1
 }
 
-/// The smallest outlined surface that holds `inner`. A frame with a shadow is a list of shapes.
+/// The smallest outlined surface that holds `inner`.
 fn surface(shapes: &[ClippedShape], inner: Rect) -> Rect {
+    smallest(shapes, inner, |r| r.stroke.width > 0.0)
+}
+
+/// The smallest rectangle that `fits` and holds `inner`. A frame with a shadow is a list of shapes.
+fn smallest(shapes: &[ClippedShape], inner: Rect, fits: impl Fn(&RectShape) -> bool) -> Rect {
     let parts = shapes.iter().flat_map(|c| match &c.shape {
         Shape::Vec(parts) => parts.as_slice(),
         shape => std::slice::from_ref(shape),
     });
     let boxes = parts.filter_map(|shape| match shape {
-        Shape::Rect(r) if r.stroke.width > 0.0 => Some(r.rect),
+        Shape::Rect(r) if fits(r) => Some(r.rect),
         _ => None,
     });
     boxes
@@ -84,6 +90,32 @@ fn the_toast_shows_two_lines_and_undo_with_its_icon() {
             _ => false,
         });
         assert!(icon, "{lang:?}: the icon stands before Undo");
+    }
+}
+
+#[test]
+fn the_card_about_the_question_is_in_view_without_scrolling() {
+    for lang in [Lang::Vi, Lang::En] {
+        for (scene, title) in [
+            (Scene::Correct, map2d_why::why_title_in(lang)),
+            (Scene::CorrectDone, map2d_why::change_title_in(lang)),
+        ] {
+            let (_, shapes) = drawn_all(fixture::shot(scene, lang));
+            let head = shapes.iter().find(|c| match &c.shape {
+                Shape::Text(t) => t.galley.text() == title,
+                _ => false,
+            });
+            let head = head.unwrap_or_else(|| panic!("{scene:?} {lang:?}: no {title}"));
+            let at = head.shape.visual_bounding_rect();
+            let fill = theme::palette().bg_card;
+            let card = smallest(&shapes, at, |r| r.fill == fill);
+            let pane = head.clip_rect;
+            let missing = card.bottom() - pane.bottom();
+            assert!(
+                pane.contains_rect(card),
+                "{scene:?} {lang:?}: {missing} points of the card are below the pane"
+            );
+        }
     }
 }
 

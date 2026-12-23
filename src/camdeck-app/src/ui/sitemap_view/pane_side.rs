@@ -1,7 +1,7 @@
 //! The side half of the built Map screen: one column of cards in the order of the mockup. Low
-//! confidence first when the map is unsure, then how many cameras are placed, the open camera,
-//! the cameras not on the map yet, what the last scan found, the areas with no camera, the blind
-//! spots and the live stories.
+//! confidence first when the map is unsure, then how many cameras are placed, why the open camera's
+//! side matters, the facts of that camera, the cameras not on the map yet, what the last scan
+//! found, the areas with no camera, the blind spots and the live stories.
 
 mod aim;
 mod facts;
@@ -42,8 +42,8 @@ pub(super) fn show(
                 sweep::reach_lines(ui, cx);
                 measure::lines(ui, cx, mem, msgs);
             });
-            facts::card(ui, cx, mem, msgs);
             why_card(ui, cx, mem);
+            facts::card(ui, cx, mem, msgs);
             tray::show(ui, cx, mem);
             card(ui, |ui| super::result::show(ui, cx.state, msgs));
             if !cx.unplaced.is_empty() {
@@ -56,8 +56,9 @@ pub(super) fn show(
         });
 }
 
-/// Under the facts of the open camera (the selected one, else the first on the map): why inside or
-/// outside matters, and after the owner's answer what it changed. Nothing for a camera in the tray.
+/// Above the facts of the open camera (the selected one, else the first on the map), so that it is
+/// in view while the question is open: why inside or outside matters, and after the owner's answer
+/// what it changed. Nothing for a camera in the tray.
 fn why_card(ui: &mut egui::Ui, cx: &markers::Ctx<'_>, mem: &ViewState) {
     let cameras = &cx.site.cameras;
     let selected = mem.selected.as_ref();

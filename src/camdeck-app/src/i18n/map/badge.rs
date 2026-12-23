@@ -6,6 +6,10 @@
 
 use crate::i18n::{Lang, current};
 
+/// How sure the map is of the owner's word, in percent: the one source for every text that says it.
+/// The map file keeps no number for it, because an owner's fact is taken as it is.
+pub const OWNER_PERCENT: u32 = 100;
+
 /// A fixed phrase of the badges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Word {

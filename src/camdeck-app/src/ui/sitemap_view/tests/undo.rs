@@ -25,8 +25,8 @@ fn confirm_sends_the_existing_edit_message_and_says_so_politely() {
     let sent = facts(&rig);
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("Indoor"), "{sent:?}");
-    let words =
-        "Yard set to indoor. Source changed to Owner (100%). Undo available for 10 seconds.";
+    let words = "Yard set to indoor. Source changed to Owner (100%). Undo available for 10 \
+        seconds. The time stops while you point at or focus Undo.";
     let status = rig.harness.get_by_role(Role::Status);
     let node = status.accesskit_node();
     assert_eq!(node.label().as_deref(), Some(words));

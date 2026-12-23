@@ -1,5 +1,5 @@
 //! The confidence badge of each camera's position on the map (ADR-0078 S1, M2D-04): a level
-//! (Good, Fair or Low), where the position came from (auto, by you, default) and a short "why".
+//! (Good, Fair or Low), where the position came from (auto, Owner, default) and a short "why".
 //!
 //! The rule, in one place:
 //!
@@ -7,7 +7,7 @@
 //!   In S1 only the owner's word is Good, so the app uses the Fair cutoff alone.
 //! - **Position**, from its source and its 90 % radius `r90 = 2.146 · σ`, where `σ` is the square
 //!   root of the largest eigenvalue of the position covariance (site metres):
-//!   - set by the owner: Good, by you. The owner's word is the evidence.
+//!   - set by the owner: Good, Owner. The owner's word is the evidence.
 //!   - the camera the map is measured from: Fair, default. It is the map's zero, not a
 //!     measurement.
 //!   - worked out by the app with `r90 <= 4 m`: Fair, auto. It is capped at Fair: S1 has no

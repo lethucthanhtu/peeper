@@ -1,5 +1,5 @@
-//! The card under the open camera that says why "indoor or outdoor" matters, and after the owner's
-//! answer what it changed.
+//! The card above the open camera's facts that says why "indoor or outdoor" matters, and after
+//! the owner's answer what it changed.
 
 use eframe::egui::{self, RichText, accesskit::Role};
 

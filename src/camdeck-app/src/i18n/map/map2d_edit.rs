@@ -107,7 +107,7 @@ pub fn corrected_source_in(lang: Lang, owner: &str, percent: u32) -> String {
     }
 }
 
-/// How long Undo stays, for a screen reader: "Undo available for 10 seconds.".
+/// How long Undo stays and what pauses that time, for a screen reader.
 pub fn undo_for(secs: u32) -> String {
     undo_for_in(current(), secs)
 }
@@ -115,8 +115,12 @@ pub fn undo_for(secs: u32) -> String {
 /// Same as [`undo_for`], in a chosen language.
 pub fn undo_for_in(lang: Lang, secs: u32) -> String {
     match lang {
-        Lang::En => format!("Undo available for {secs} seconds."),
-        Lang::Vi => format!("Có thể hoàn tác trong {secs} giây."),
+        Lang::En => format!(
+            "Undo available for {secs} seconds. The time stops while you point at or focus Undo."
+        ),
+        Lang::Vi => format!(
+            "Có thể hoàn tác trong {secs} giây. Thời gian dừng khi bạn trỏ vào hoặc chọn nút Hoàn tác."
+        ),
     }
 }
 
@@ -159,7 +163,17 @@ mod tests {
             corrected_source_in(Lang::Vi, "Chủ nhà", 100),
             "Nguồn đã đổi thành Chủ nhà (100%)."
         );
-        assert_eq!(undo_for_in(Lang::En, 10), "Undo available for 10 seconds.");
-        assert_eq!(undo_for_in(Lang::Vi, 10), "Có thể hoàn tác trong 10 giây.");
+    }
+
+    #[test]
+    fn the_time_for_undo_says_what_pauses_it() {
+        assert_eq!(
+            undo_for_in(Lang::En, 10),
+            "Undo available for 10 seconds. The time stops while you point at or focus Undo."
+        );
+        assert_eq!(
+            undo_for_in(Lang::Vi, 10),
+            "Có thể hoàn tác trong 10 giây. Thời gian dừng khi bạn trỏ vào hoặc chọn nút Hoàn tác."
+        );
     }
 }

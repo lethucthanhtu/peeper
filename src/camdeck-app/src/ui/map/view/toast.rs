@@ -13,13 +13,10 @@ use crate::ui::theme::{self, ButtonKind, radius, size, space, text};
 
 /// Idle time before the toast goes, seconds.
 pub(crate) const STAY_S: f64 = 10.0;
-/// Space between the toast and the bottom of the canvas, pixels.
+/// Space between the toast and the bottom of the map, pixels. The legend is below the map.
 const ABOVE_PX: f32 = 12.0;
 /// The side of the icon before Undo.
 const ICON: f32 = 14.0;
-/// How sure the map is of the owner's word. The file keeps no number for it: an owner's fact is
-/// taken as it is.
-const OWNER_CONFIDENCE: f32 = 1.0;
 
 /// One correction that can still be undone.
 #[derive(Debug)]
@@ -65,7 +62,7 @@ impl Toast {
         let dt = self.last.map_or(0.0, |t| (now - t).max(0.0));
         self.last = Some(now);
         let title = say::corrected_title(name, self.set == Mount::Indoor);
-        let source = say::corrected_source(badge::t(Word::Owner), percent(OWNER_CONFIDENCE));
+        let source = say::corrected_source(badge::t(Word::Owner), badge::OWNER_PERCENT);
         let (undo, held) = draw(ui, canvas, &title, &source);
         let ctrl_z = !ui.ctx().text_edit_focused()
             && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
@@ -83,11 +80,6 @@ impl Toast {
         ui.ctx().request_repaint_after_secs(left as f32);
         (None, false)
     }
-}
-
-/// `confidence` of 0 to 1 as a whole percent.
-fn percent(confidence: f32) -> u32 {
-    (confidence * 100.0).round() as u32
 }
 
 /// The toast's two lines, `title` above `source`. Only painted: the toast's status node says them
@@ -177,15 +169,4 @@ fn draw(ui: &egui::Ui, canvas: Rect, title: &str, source: &str) -> (bool, bool) 
         .pointer_hover_pos()
         .is_some_and(|p| rect.contains(p));
     (undo, hovered || button_focused)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_percent_follows_the_confidence() {
-        assert_eq!(percent(OWNER_CONFIDENCE), 100);
-        assert_eq!(percent(0.8), 80);
-    }
 }

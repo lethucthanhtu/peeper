@@ -1540,7 +1540,7 @@ The map is drawn in relative coordinates, not on a street map.
   two lines tells you what changed ("Gate set to indoor." and "Source changed to Owner (100%).") and
   offers **Undo** (or Ctrl+Z). When the answer is unsure, the card shows **Inside** and **Outside**
   buttons.
-- **Why it matters / What changes:** Under the camera's facts, while Peeper only guesses (or does
+- **Why it matters / What changes:** Above the camera's facts, while Peeper only guesses (or does
   not know) if the camera is indoors or outdoors, **Why it matters** gives the reason for the
   guess. It adds that indoor and outdoor cameras are drawn differently on the map, and that for
   now both count toward the viewed area and the blind spots. After you answer, **What changes**
