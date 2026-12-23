@@ -24,6 +24,7 @@ use crate::ui::map::sketch::Map2dState;
 use crate::ui::sitemap_view::ViewState;
 use crate::ui::theme;
 
+mod late;
 mod progress;
 
 /// Camera 0 turns freely, camera 1 only goes to its saved positions, any other cannot turn.
