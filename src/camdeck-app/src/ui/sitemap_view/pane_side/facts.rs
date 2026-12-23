@@ -17,6 +17,9 @@ use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
 use crate::ui::map::view::cards::camera::{self, Action, Fact};
 
+#[path = "help.rs"]
+mod help;
+
 /// What a tap on a fact does.
 pub(super) enum Effect {
     Send(SitemapMsg),
@@ -38,7 +41,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         return;
     };
     let editable = !cx.state.sitemap.read_only;
-    // A camera in the tray has no place to confirm; its card offers only the known distance.
+    // A camera in the tray has no place to confirm; its card offers the known distance and help.
     let rows: Vec<Row> = match badge::position(cx.site, &view.camera, pose) {
         Ok(b) => std::iter::once(position(cx, &view, &b))
             .chain(aim::heading(cx, &view, pose))
@@ -48,6 +51,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
             .collect(),
         Err(_) => Vec::new(),
     };
+    let in_tray = rows.is_empty();
     let (facts, effects): (Vec<Fact>, Vec<Vec<Effect>>) = rows.into_iter().unzip();
     let tapped = camera::show(ui, &cx.name(&view.camera), &facts, editable, |ui| {
         // On a narrow window the pickers shorten their words instead of widening the column
@@ -58,6 +62,9 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         crate::ui::map::side::show(ui, cx.state, &[], Some(&view.camera), msgs);
         edit::known_distance(ui, cx, mem, &view.camera, editable, msgs);
+        if in_tray {
+            help::show(ui, cx, mem, &view, msgs);
+        }
     });
     let effect = tapped.and_then(|(f, a)| effects.into_iter().nth(f)?.into_iter().nth(a));
     match effect {

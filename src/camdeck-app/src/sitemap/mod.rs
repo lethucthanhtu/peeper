@@ -59,6 +59,7 @@ pub use grid::{reach_m, regrid};
 pub use layout::{build_all, build_site};
 pub(crate) use live_heading::jumped as scene_jumped;
 pub use live_heading::{Found, StopSignal};
+pub(crate) use offline::all_offline;
 pub use pairs::{MIN_INLIER_SHARE, inlier_share};
 pub use recovery::CancelFlag;
 pub use scan_record::{ScanBook, ScanRecord, ScanRecords, ScanState};

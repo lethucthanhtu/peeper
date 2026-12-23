@@ -1550,7 +1550,14 @@ The map is drawn in relative coordinates, not on a street map.
   distance to**, choose another camera, type the **Distance (m)** and confirm. The other camera
   moves to that distance. The line says "Saved: 12 m" or "Not saved."
 - **Not on the map yet:** A camera that Peeper cannot place is listed with the reason, for example
-  "Nothing links it to the other cameras yet". Open it to set a known distance to another camera.
+  "Nothing links it to the other cameras yet". Open it to set a known distance to another camera,
+  or use one of these buttons:
+  - **Take more photos** takes new pictures of every camera and works the map out again. Taking
+    them moves no camera.
+  - **Place by hand** shows the outline of the camera on the map. Click where the camera is, or
+    move the outline with the arrow keys (Shift for bigger steps) and press Enter. Esc or
+    **Cancel** leaves the map as it was. A camera you placed stays there when the map is built
+    again.
 - **Live stories:** With **Tracking story** on, stories that are running show here. See
   [Tracking story](#tracking-story).
 

@@ -27,10 +27,33 @@ fn question_key() -> egui::Id {
     egui::Id::unique("map.escape.question_open")
 }
 
+fn placing_key() -> egui::Id {
+    egui::Id::unique("map.escape.placing")
+}
+
 /// Says whether an inline question (the "Forget learned paths" one) is open on the Map. It answers
-/// Escape itself, as a cancel, so the map must not take it to close itself.
+/// Escape itself, as a cancel, so the map must not take it to close itself. Said again in each
+/// frame that draws the question: the pass is kept, so a question that is no longer drawn (a build
+/// took over the screen) holds nothing. The Map is only ever drawn in the main window, so this and
+/// [`take`] count the same passes.
 pub(crate) fn question(ctx: &egui::Context, open: bool) {
-    ctx.data_mut(|d| d.insert_temp(question_key(), open));
+    hold(ctx, question_key(), open);
+}
+
+/// The same for placing a camera by hand. It has its own key, as both can be on at once.
+pub(crate) fn placing(ctx: &egui::Context, on: bool) {
+    hold(ctx, placing_key(), on);
+}
+
+fn hold(ctx: &egui::Context, key: egui::Id, on: bool) {
+    let pass = on.then(|| ctx.cumulative_pass_nr());
+    ctx.data_mut(|d| d.insert_temp(key, pass));
+}
+
+/// Whether [`hold`] was on for `key` in this pass or the one before.
+fn held(ctx: &egui::Context, key: egui::Id) -> bool {
+    let since = ctx.data(|d| d.get_temp::<Option<u64>>(key).flatten());
+    since.is_some_and(|pass| ctx.cumulative_pass_nr() <= pass + 1)
 }
 
 /// Records, each frame, whether a popup was open when the frame began and, when the frame drew
@@ -77,7 +100,7 @@ pub(crate) fn take(ctx: &egui::Context, own: Option<egui::Id>) -> bool {
     if popup_at_start || egui::Popup::is_any_open(ctx) {
         return false;
     }
-    if ctx.data(|d| d.get_temp::<bool>(question_key()).unwrap_or(false)) {
+    if held(ctx, question_key()) || held(ctx, placing_key()) {
         return false;
     }
     let owner = ctx.data(|d| d.get_temp::<Option<egui::Id>>(owner_key()).flatten());

@@ -33,12 +33,14 @@ mod facing;
 mod facts;
 mod flat_answer;
 mod heading;
+mod help;
 /// Also the fixture of the inside-or-outside guess's own unit tests.
 pub(super) mod iso;
 mod legend;
 mod map_screen;
 mod measure;
 mod mount;
+mod place;
 mod rearm;
 mod result;
 mod sweep;

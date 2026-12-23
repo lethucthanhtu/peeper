@@ -248,6 +248,11 @@ pub(super) fn start(state: &mut AppState) -> Vec<Effect> {
         .collect();
     state.sitemap.analyses.clear();
     forget_moved_headings(&mut state.sitemap);
+    if offline::all_offline(state) {
+        // Nobody to ask for a picture: the build fails at once.
+        let (cams, offline) = (Vec::new(), Vec::new());
+        return forward(&mut state.sitemap, BuildMsg::Start { cams, offline });
+    }
     let offline = offline::cameras(state, &cams);
     forward(&mut state.sitemap, BuildMsg::Start { cams, offline })
 }

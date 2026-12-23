@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sync: the verification code you typed for an encrypted EZVIZ camera now syncs with camera passwords, so your other devices open it without asking again. Vendor tokens and one-time codes never leave the device.
 - Map: learned paths now survive a restart, saved as counts only in `sitemap/learned.json` while story tracking is on, and **Forget learned paths** on the Map toolbar deletes them.
 - Map: while the Map is open, a PTZ camera that is online, has a saved position and has no scan yet now turns once to look around, one camera at a time. The Map names the camera that turns, **Stop** ends the scan and the camera returns to its first saved position. After **Stop**, no camera turns by itself until you leave the Map and open it again. For a camera reached through its maker's cloud, the Map says that the maker's app may send motion alerts.
+- Map: the card of a camera that is not on the map yet now has **Take more photos** and **Place by hand**, which puts the camera where you click or where you move it with the arrow keys and Enter.
 
 ### Changed
 - The toolbar, the rail and the camera list now share one colour, with one thin line along the edge of the video area.
@@ -36,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: on the 2D map, your own answers are marked "Owner" instead of "By you", a card says why indoors or outdoors matters and what your answer changed, the question opens where it covers no camera or area name when there is room, and the Undo note has two lines.
 
 ### Fixed
+- Map: Esc closes the Map again when a scan or a map build starts while the "Forget learned paths" question is open.
 - Map: the empty Map now says that cameras that can turn may turn by themselves while it is open, the area chips are hidden while a failed re-scan shows its banner, and a scan that failed with no result says so.
 - Map: on the 2D map, your answer to "Is this camera indoors or outdoors?" is now kept. It shows as yours right away, is still there after a restart or a new map build, can be undone, and does not change what the map says about your other cameras.
 - EZVIZ cloud live view: G.711 sound sent over RTP is no longer dropped, and the log says once per stream which audio the camera sends and why it cannot be played, such as "audio dropped: unknown codec 0x7260".

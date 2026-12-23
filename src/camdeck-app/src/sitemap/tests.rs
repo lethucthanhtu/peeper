@@ -29,6 +29,7 @@ mod live_heading;
 mod measure;
 mod offline;
 mod park_check;
+mod place;
 mod recovery;
 mod recovery_guards;
 mod recovery_heading;

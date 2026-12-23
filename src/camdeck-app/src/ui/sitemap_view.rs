@@ -12,6 +12,7 @@
 //! - `markers` has the cameras and the blind spots you can focus, click and drag;
 //! - `badge` grades where each camera stands (Good, Fair, Low) and `place_label` names it with
 //!   inside or outside; `tray` lists the cameras that are not on the map yet;
+//! - `place` lets the owner put a camera from the tray on the map by hand;
 //! - `panels` has the empty, building and failed states and the side panel;
 //! - `auto_scan` tells the app that the screen is open, which starts the PTZ scans that are due;
 //! - `sweep` has the progress of a running PTZ sweep and the pan ranges it found;
@@ -47,6 +48,7 @@ mod measure;
 mod pane_canvas;
 mod pane_side;
 mod panels;
+mod place;
 mod place_label;
 pub(crate) mod result;
 pub(crate) mod sweep;
@@ -93,6 +95,8 @@ pub struct ViewState {
     auto_seen: Option<BTreeSet<CameraKey>>,
     /// The camera marker that should take the keyboard focus on the next frame.
     focus_camera: Option<ViewKey>,
+    /// The camera being placed by hand, while that mode is on.
+    placing: Option<place::Place>,
     /// The zone the owner picked on the map, with its rename draft.
     pub(crate) zone: Option<crate::ui::map::zone_bar::ZoneEdit>,
     /// The cached map the inside-or-outside guess reads.
@@ -167,6 +171,7 @@ fn live_cameras(state: &AppState) -> BTreeSet<CameraKey> {
 pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
     if state.sitemap.sweep.is_active() {
+        place::stop(ui.ctx(), mem);
         sweep::progress(ui, state, mem, &mut msgs);
         ui.ctx().request_repaint_after(BUILD_REPAINT);
         return msgs;
@@ -176,12 +181,14 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         build,
         BuildState::Capturing | BuildState::Analysing { .. } | BuildState::Draft
     ) {
+        place::stop(ui.ctx(), mem);
         panels::building(ui, build, &mut msgs);
         ui.ctx().request_repaint_after(BUILD_REPAINT);
         return msgs;
     }
     let failed = matches!(build, BuildState::Failed(_));
     let Some(site) = state.sitemap.site.as_ref() else {
+        place::stop(ui.ctx(), mem);
         if state.sitemap.read_only {
             panels::unreadable(ui);
             return msgs;
@@ -213,7 +220,11 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     let mut side_msgs = Vec::new();
     crate::ui::map::view::cards::layout(
         ui,
-        |ui| canvas_msgs = pane_canvas::show(ui, &cx, &mut mem.borrow_mut(), stories),
+        |ui| {
+            let mem = &mut mem.borrow_mut();
+            canvas_msgs = pane_canvas::show(ui, &cx, mem, stories);
+            place::show(ui, &cx, mem, &mut canvas_msgs);
+        },
         |ui| pane_side::show(ui, &cx, &mut mem.borrow_mut(), stories, &mut side_msgs),
     );
     msgs.extend(canvas_msgs);

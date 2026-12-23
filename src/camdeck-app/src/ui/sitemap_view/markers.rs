@@ -385,7 +385,12 @@ fn drag(
 }
 
 /// With a camera focused, an arrow key moves it by one grid cell (up is +y).
-fn arrow_keys(ui: &egui::Ui, resp: &egui::Response, view: &ViewKey, at: [f32; 2]) -> Option<Msg> {
+pub(super) fn arrow_keys(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    view: &ViewKey,
+    at: [f32; 2],
+) -> Option<Msg> {
     if !resp.has_focus() {
         return None;
     }

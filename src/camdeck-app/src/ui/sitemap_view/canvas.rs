@@ -205,6 +205,7 @@ pub fn paint(
     cone_of: impl Fn(&camdeck_sitemap::ViewKey, &CameraPose) -> Option<Cone>,
     stories: &Site,
 ) {
+    super::place::remember(painter, frame);
     let p = theme::palette();
     framed::ground(painter, painter.clip_rect(), frame.to_screen([0.0; 2]));
     for spot in &site.blind_spots {

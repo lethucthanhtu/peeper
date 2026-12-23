@@ -11,4 +11,5 @@ pub(crate) mod zone_bar;
 pub(crate) mod zones;
 
 pub use escape::install;
+pub(crate) use escape::{placing, take};
 pub use screen::show;
