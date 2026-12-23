@@ -1,5 +1,5 @@
 //! The park answer: a failed park is reported, so the user learns the camera may not be back
-//! at home. No camera is involved.
+//! at home. A good answer is kept as an answer, never as proof. No camera is involved.
 
 use super::super::{ScanEvent, ScanInput, ScanReport};
 use super::reducer::{finished, scanning, wind_down};
@@ -24,12 +24,14 @@ fn last(st: &AppState) -> ScanReport {
 fn a_failed_park_is_reported_as_not_parked() {
     let report = stopped_with(ScanInput::ParkFailed);
     assert_eq!(report.parked, Some(false), "{report:?}");
+    assert!(!report.home_answered, "{report:?}");
 }
 
 #[test]
-fn a_finished_park_is_reported_as_parked() {
+fn an_answered_park_alone_does_not_say_the_camera_is_home() {
     let report = stopped_with(ScanInput::ParkDone);
-    assert_eq!(report.parked, Some(true), "{report:?}");
+    assert_eq!(report.parked, None, "{report:?}");
+    assert!(report.home_answered, "{report:?}");
 }
 
 #[test]

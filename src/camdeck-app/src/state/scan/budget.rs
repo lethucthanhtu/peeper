@@ -36,6 +36,11 @@ impl ScanBudget {
     /// The part of [`Self::SHUTDOWN_PARK`] the stop gets at shutdown. It goes first; the park
     /// has whatever time is left.
     pub const SHUTDOWN_STOP: Duration = Duration::from_secs(1);
+    /// Wait after the camera answered the park before a picture may show where it is.
+    pub const HOME_SETTLE: Duration = Duration::from_secs(4);
+    /// The whole check that the camera is back at home; past it the check has no verdict. It
+    /// has room for two looks that each take their longest.
+    pub const HOME_CHECK: Duration = Duration::from_secs(90);
     /// Moves the ledger must have room for before a scan starts (three steps and the park).
     pub const START_ROOM: usize = 4;
     /// Consecutive move errors that abort the scan.

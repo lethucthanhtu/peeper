@@ -189,6 +189,8 @@ pub enum ScanInput {
     StitchDone(StitchResult),
     /// The stitcher failed; the text is a short reason for the user.
     StitchFailed(String),
+    /// The check asked for by [`ScanAction::CheckHome`] ended.
+    HomeChecked(HomeCheck),
     /// The scanning camera's live stream went down.
     StreamDown,
     /// The scanning camera's live stream is back.
@@ -197,6 +199,17 @@ pub enum ScanInput {
     Tick,
     /// Stop the scan.
     Abort(AbortReason),
+}
+
+/// What a live picture said about the camera being back at home.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomeCheck {
+    /// It shows the view of the home frame.
+    Home,
+    /// It shows another part of the panorama.
+    Elsewhere,
+    /// It could not be placed, so it proves nothing.
+    Unknown,
 }
 
 /// The facts of one frame to save, filled in by the controller.
@@ -243,8 +256,14 @@ pub enum ScanAction {
     },
     /// Stitch the saved frames.
     Stitch,
-    /// Kill the running stitch.
-    CancelStitch,
+    /// Kill the stitch helper, whether it stitches or looks for the camera's view.
+    CancelHelper,
+    /// Compare a picture decoded no earlier than `not_before` with the panorama, without
+    /// moving the camera, and answer with [`ScanInput::HomeChecked`].
+    CheckHome {
+        /// The earliest decode time the picture may have.
+        not_before: Instant,
+    },
     /// Send [`ScanInput::Tick`] at this time.
     WakeAt(Instant),
     /// The scan is over.
@@ -276,9 +295,11 @@ pub struct ScanReport {
     pub moves: u32,
     /// The park was not sent because the user took the camera over.
     pub park_skipped: bool,
-    /// Whether the camera said it was back at home: `Some(false)` when the park returned an
-    /// error, so the camera may be left pointing elsewhere, and `None` when no park answer was
-    /// waited for (the park was skipped, or sent as the app closed).
+    /// The camera answered the park without an error. That is no proof that it arrived.
+    pub home_answered: bool,
+    /// Whether the camera is back at home: `Some(true)` when a picture taken after the park
+    /// showed it there, `Some(false)` when the park returned an error or the picture showed it
+    /// elsewhere, and `None` when nothing proved either.
     pub parked: Option<bool>,
     /// The move budget ended the plan early.
     pub budget_cut: bool,
@@ -299,6 +320,8 @@ pub enum ScanPhase {
     Parking,
     /// Stitching the panorama.
     Stitching,
+    /// Comparing a live picture with the panorama to see that the camera is back at home.
+    Checking,
 }
 
 /// A snapshot of a running scan.

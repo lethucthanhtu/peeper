@@ -112,8 +112,17 @@ pub enum ScanEffect {
         /// Scan number.
         seq: u64,
     },
-    /// Kill the running stitch.
-    CancelStitch {
+    /// Compare a live picture of the scanned camera with the panorama. The camera is not moved.
+    CheckHome {
+        /// Scan number.
+        seq: u64,
+        /// The scanned camera.
+        device: DeviceId,
+        /// The earliest decode time of the picture.
+        not_before: Instant,
+    },
+    /// Kill the stitch helper, whether it stitches or looks for the camera's view.
+    CancelHelper {
         /// Scan number.
         seq: u64,
     },

@@ -76,6 +76,7 @@ fn a_new_folder_says_it_was_interrupted_until_it_finishes() {
         moves: 2,
         park_skipped: false,
         parked: Some(false),
+        home_answered: false,
         budget_cut: false,
     };
     folder.finish(&report).expect("finish");

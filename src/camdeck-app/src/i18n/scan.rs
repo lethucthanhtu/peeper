@@ -175,6 +175,13 @@ words!(
     "The camera may not be back at its home position.",
     "Camera có thể chưa về lại vị trí gốc."
 );
+words!(
+    /// Dialog line: the camera answered the return, but no picture could confirm it.
+    scan_park_unchecked,
+    scan_park_unchecked_in,
+    "The camera answered the return command, but it could not be checked that it is back.",
+    "Camera đã nhận lệnh về vị trí gốc, nhưng chưa kiểm tra được là đã về."
+);
 
 /// What the scan is doing, in words.
 pub fn scan_phase(phase: ScanPhase) -> &'static str {
@@ -190,12 +197,14 @@ pub fn scan_phase_in(lang: Lang, phase: ScanPhase) -> &'static str {
         (Lang::En, ScanPhase::CoolingDown) => "Letting the camera rest",
         (Lang::En, ScanPhase::Parking) => "Going back to the start",
         (Lang::En, ScanPhase::Stitching) => "Joining the pictures",
+        (Lang::En, ScanPhase::Checking) => "Checking that the camera is back",
         (Lang::Vi, ScanPhase::Moving) => "Đang xoay camera",
         (Lang::Vi, ScanPhase::Capturing) => "Đang chụp ảnh",
         (Lang::Vi, ScanPhase::Saving) => "Đang lưu ảnh",
         (Lang::Vi, ScanPhase::CoolingDown) => "Đang cho camera nghỉ",
         (Lang::Vi, ScanPhase::Parking) => "Đang quay về vị trí đầu",
         (Lang::Vi, ScanPhase::Stitching) => "Đang ghép ảnh",
+        (Lang::Vi, ScanPhase::Checking) => "Đang kiểm tra camera đã về chưa",
     }
 }
 
@@ -365,6 +374,7 @@ mod tests {
             scan_last_done_in(lang),
             scan_last_stopped_in(lang),
             scan_park_failed_in(lang),
+            scan_park_unchecked_in(lang),
             scan_last_failed_in(lang),
         ]
         .map(str::to_owned)
@@ -376,6 +386,7 @@ mod tests {
             ScanPhase::CoolingDown,
             ScanPhase::Parking,
             ScanPhase::Stitching,
+            ScanPhase::Checking,
         ] {
             out.push(scan_phase_in(lang, phase).to_owned());
         }

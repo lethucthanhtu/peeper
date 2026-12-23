@@ -13,8 +13,8 @@ use camdeck_pano::synth::{FakeCommand, FakePtzCamera, FakePtzConfig, Panorama};
 use futures::executor::block_on;
 
 use super::super::{
-    ConfigMode, PixelLayout, SaveFailure, ScanAction, ScanConfig, ScanController, ScanInput,
-    ScanPlan, ScanReport, ScanStep, plan, thumbnail,
+    ConfigMode, HomeCheck, PixelLayout, SaveFailure, ScanAction, ScanConfig, ScanController,
+    ScanInput, ScanPlan, ScanReport, ScanStep, plan, thumbnail,
 };
 
 /// The fake camera logs presets by name; preset 1 is "P1".
@@ -92,6 +92,8 @@ pub struct Sim {
     pub capture_failures: u32,
     /// Answer `Stitch` with a failure.
     pub stitch_fails: bool,
+    /// What the check of the camera's view answers.
+    pub home_check: HomeCheck,
     /// Answer `Save` with this failure.
     pub save_failure: Option<SaveFailure>,
     /// Time a preset move takes.
@@ -112,6 +114,7 @@ impl Sim {
             move_results: VecDeque::new(),
             capture_failures: 0,
             stitch_fails: false,
+            home_check: HomeCheck::Home,
             save_failure: None,
             goto_time: GOTO_TIME,
             spans: Vec::new(),
@@ -247,9 +250,16 @@ impl Sim {
                     self.feed(ScanInput::StitchDone(stitch_result()));
                 }
             }
+            ScanAction::CheckHome { not_before } => {
+                let now = self.now();
+                if not_before > now {
+                    self.advance(not_before - now);
+                }
+                self.feed(ScanInput::HomeChecked(self.home_check));
+            }
             ScanAction::WakeAt(at) => self.wakes.push(at),
             ScanAction::Finished(report) => return Some(report),
-            ScanAction::Started | ScanAction::Rejected(_) | ScanAction::CancelStitch => {}
+            ScanAction::Started | ScanAction::Rejected(_) | ScanAction::CancelHelper => {}
         }
         None
     }
@@ -323,7 +333,8 @@ impl Sim {
     }
 }
 
-fn stitch_result() -> StitchResult {
+/// What a stitch that worked answers.
+pub fn stitch_result() -> StitchResult {
     StitchResult {
         status: StitchStatus::Ok,
         focal_px: 554.0,

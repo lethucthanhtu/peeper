@@ -117,8 +117,11 @@ fn last_result(ui: &mut egui::Ui, report: Option<&ScanReport>, id: &DeviceId) {
             .font(theme::font(text::CAPTION))
             .color(theme::palette().text_muted),
     );
+    // `None` after an answered command: no picture proved the return, which is not a failure.
     if report.parked == Some(false) {
         status_line(ui, Severity::Warning, words::scan_park_failed());
+    } else if report.parked.is_none() && report.home_answered {
+        status_line(ui, Severity::Warning, words::scan_park_unchecked());
     }
     ui.add_space(space::SM);
 }

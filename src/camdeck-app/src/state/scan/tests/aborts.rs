@@ -239,7 +239,7 @@ fn stitching_ignores_camera_aborts_but_stop_cancels_it() {
             .expect_err("stops at the stitch");
         let actions = sim.feed(ScanInput::Abort(reason));
         if cancels {
-            assert_eq!(actions.first(), Some(&ScanAction::CancelStitch));
+            assert_eq!(actions.first(), Some(&ScanAction::CancelHelper));
             assert!(!sim.ctl.is_active());
         } else {
             assert!(actions.is_empty(), "{reason:?}");

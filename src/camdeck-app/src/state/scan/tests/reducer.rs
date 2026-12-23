@@ -10,9 +10,10 @@ use time::macros::datetime;
 
 use super::super::reduce::reduce_at;
 use super::super::{
-    AbortReason, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanOrigin, ScanPhase, StartError,
+    AbortReason, HomeCheck, ScanAction, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanOrigin,
+    ScanPhase, StartError,
 };
-use super::sim::{device, preset_plan};
+use super::sim::{Sim, camera, device, preset_plan, stitch_result};
 use crate::state::scan::make_scannable;
 use crate::state::tests::{schedule_at_07, scheduled_gotos, state_with};
 use crate::state::{AppState, Effect, Msg, PtzCmd, RecordEvent, update};
@@ -270,4 +271,24 @@ fn deleting_a_preset_of_the_scanned_camera_stops_its_scan() {
     let preset = camdeck_core::ids::PresetId::new("2");
     let fx = update(&mut st, Msg::Ptz(device(), PtzCmd::DeletePreset(preset)));
     assert!(finished(&fx), "the user's edit wins like a move: {fx:?}");
+}
+
+#[test]
+fn the_main_stream_stays_until_the_check_has_ended() {
+    let (mut st, _) = scanning();
+    let mut sim = Sim::new(camera(None));
+    sim.start(preset_plan(&[2, 3]));
+    let stitch = sim.run_until(|a| matches!(a, ScanAction::Stitch));
+    stitch.expect_err("stops before the end");
+    let now = sim.now();
+    st.scan.controller = sim.ctl;
+
+    let fx = runner(&mut st, ScanInput::StitchDone(stitch_result()), now);
+    let check = |e: &Effect| matches!(e, Effect::Scan(ScanEffect::CheckHome { seq: 1, .. }));
+    assert!(fx.iter().any(check), "{fx:?}");
+    assert_eq!(switches(&fx), []);
+
+    let fx = runner(&mut st, ScanInput::HomeChecked(HomeCheck::Home), now);
+    assert!(finished(&fx), "{fx:?}");
+    assert_eq!(switches(&fx), [StreamId::Sub]);
 }

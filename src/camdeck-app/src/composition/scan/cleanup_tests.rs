@@ -7,6 +7,7 @@ use camdeck_pano::manifest::ScanMode;
 use time::Duration;
 use time::macros::datetime;
 
+use super::super::check::LIVE_FRAME;
 use super::super::store::{ScanFolder, ScanStart};
 use super::*;
 use crate::state::scan::ScanReport;
@@ -30,6 +31,7 @@ fn scan(root: &Path, camera: &str, origin: StartOrigin, minute: i64, outcome: Ou
         stitch: None,
         moves: 4,
         park_skipped: false,
+        home_answered: true,
         parked: Some(true),
         budget_cut: false,
     };
@@ -90,6 +92,20 @@ fn a_completed_map_scan_replaces_the_older_ones_of_its_camera() {
     remove_older(root, &manifest(&newest));
     assert!(!done.exists() && !failed.exists() && !stopped.exists());
     assert!(newest.join("frames").is_dir());
+}
+
+#[test]
+fn a_picture_left_by_a_home_check_changes_nothing() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = tmp.path();
+    let older = scan(root, "cam-a", MAP, 0, Outcome::Done);
+    let newest = scan(root, "cam-a", MAP, 1, Outcome::Done);
+    std::fs::write(older.join(LIVE_FRAME), b"jpeg").expect("write");
+    std::fs::write(newest.join(LIVE_FRAME), b"jpeg").expect("write");
+
+    remove_older(root, &manifest(&newest));
+    assert!(!older.exists() && newest.is_dir());
+    assert!(manifest(&newest).frames.is_empty());
 }
 
 #[test]

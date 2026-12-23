@@ -48,13 +48,16 @@ pub struct ScanRecord {
     /// How many moves the scan sent, the way home included. A scan that a crash cut off counts at
     /// least one: nobody knows how many it sent.
     pub moves: u32,
-    /// Whether the camera confirmed its return home; `None` when that was never answered.
+    /// Whether the camera is back home after the scan: `Some(true)` only when a picture showed
+    /// it there, `Some(false)` when the way home failed or a picture showed another view. `None`
+    /// when nobody knows; the camera may still have answered the command (see
+    /// [`Self::home_settled`]).
     pub parked: Option<bool>,
     /// The preset the scan goes home to; `None` in a file from before this was written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PresetId>,
-    /// Nothing more is done about the way home: sending the camera there was tried, a manual
-    /// command came first, or the scan never moved it.
+    /// Nothing more is done about the way home: the camera answered the command to go there, a
+    /// send-home was tried, a manual command came first, or the scan never moved it.
     #[serde(default)]
     pub home_settled: bool,
 }
@@ -246,7 +249,7 @@ impl ScanBook {
             moves: report.moves,
             parked: report.parked,
             home,
-            home_settled: report.moves == 0,
+            home_settled: report.moves == 0 || report.home_answered,
         };
         self.set(cam, Some(record))
     }

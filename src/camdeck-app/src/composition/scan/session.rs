@@ -1,9 +1,9 @@
 //! What the runner keeps between the effects of one scan.
 //!
 //! Each effect runs on its own task, so the frame a capture took waits here for the save
-//! that follows, next to the scan's folder, mask model and running stitch. Everything is keyed
-//! by the scan number: a late task of an earlier scan finds a newer number and leaves its
-//! result on the floor.
+//! that follows, next to the scan's folder, its mask model and the task that runs the stitch
+//! helper. Everything is keyed by the scan number: a late task of an earlier scan finds a newer
+//! number and leaves its result on the floor.
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -21,7 +21,8 @@ struct Session {
     seq: u64,
     frame: Option<RgbImage>,
     work: Option<SharedWork>,
-    stitch: Option<AbortHandle>,
+    /// The task that waits for the helper: the stitch, then the check of the way home.
+    helper_task: Option<AbortHandle>,
     /// The task of the last move sent, so the shutdown can recall a pulse still on its way.
     step: Option<JoinHandle<()>>,
     /// The camera is no longer the scan's to stop: the user took it over, or the shutdown park
@@ -30,9 +31,9 @@ struct Session {
 }
 
 impl Drop for Session {
-    /// A stitch of a scan that is no longer current is stopped; its helper dies with it.
+    /// The helper task of a scan that is no longer current is stopped; its helper dies with it.
     fn drop(&mut self) {
-        if let Some(h) = self.stitch.take() {
+        if let Some(h) = self.helper_task.take() {
             h.abort();
         }
     }
@@ -52,7 +53,7 @@ pub(super) fn begin(seq: u64, work: Work) {
         seq,
         frame: None,
         work: Some(Arc::new(Mutex::new(work))),
-        stitch: None,
+        helper_task: None,
         step: None,
         handed_over: false,
     };
@@ -120,24 +121,24 @@ pub(super) fn end(seq: u64) -> Option<SharedWork> {
     s.work.take()
 }
 
-/// Keeps the handle of scan `seq`'s stitch so a stop can cancel it. `false` when that scan
-/// is no longer current; the caller must then stop the stitch itself.
-pub(super) fn set_stitch(seq: u64, h: AbortHandle) -> bool {
+/// Keeps the handle of scan `seq`'s stitch or home check so a stop can cancel it. `false` when
+/// that scan is no longer current; the caller must then stop the task itself.
+pub(super) fn set_helper_task(seq: u64, h: AbortHandle) -> bool {
     let mut s = session();
     if s.seq != seq {
         return false;
     }
-    if let Some(old) = s.stitch.replace(h) {
+    if let Some(old) = s.helper_task.replace(h) {
         old.abort();
     }
     true
 }
 
-/// Stops scan `seq`'s stitch, which kills its helper.
-pub(super) fn cancel_stitch(seq: u64) {
+/// Stops scan `seq`'s stitch or home check, which kills its helper.
+pub(super) fn cancel_helper_task(seq: u64) {
     let mut s = session();
     if s.seq == seq
-        && let Some(h) = s.stitch.take()
+        && let Some(h) = s.helper_task.take()
     {
         h.abort();
     }

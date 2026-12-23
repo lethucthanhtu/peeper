@@ -28,7 +28,11 @@ use crate::state::scan::{
 };
 use crate::state::{AppState, Msg};
 
+mod check;
 mod cleanup;
+mod home;
+mod judge;
+mod locate;
 mod mask;
 mod moves;
 #[cfg(test)]
@@ -100,7 +104,12 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
         } => capture(rt, seq, &device, not_before, n),
         ScanEffect::Save { seq, meta } => save_frame(rt, seq, meta, n),
         ScanEffect::Stitch { seq } => start_stitch(rt, seq, n),
-        ScanEffect::CancelStitch { seq } => session::cancel_stitch(seq),
+        ScanEffect::CheckHome {
+            seq,
+            device,
+            not_before,
+        } => home::start_check(rt, seq, &device, not_before, n),
+        ScanEffect::CancelHelper { seq } => session::cancel_helper_task(seq),
         ScanEffect::WakeAt { seq, at } => {
             rt.handle.spawn(async move {
                 tokio::time::sleep_until(at.into()).await;
@@ -256,7 +265,7 @@ fn start_stitch(rt: &Runtime, seq: u64, n: Notifier) {
         };
         reply(&n, seq, input);
     });
-    if !session::set_stitch(seq, task.abort_handle()) {
+    if !session::set_helper_task(seq, task.abort_handle()) {
         task.abort();
     }
 }

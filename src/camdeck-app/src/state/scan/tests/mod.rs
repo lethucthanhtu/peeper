@@ -4,6 +4,7 @@ mod aborts;
 mod alerts;
 mod budget;
 mod guards;
+mod home_check;
 mod park;
 mod plan;
 mod reducer;

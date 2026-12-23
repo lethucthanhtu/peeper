@@ -30,8 +30,8 @@ pub(in crate::state) use reduce::{
 };
 pub use thumb::{PixelLayout, THUMB_H, THUMB_W, is_still, thumbnail};
 pub use types::{
-    AbortReason, FrameMeta, SaveFailure, ScanAction, ScanInput, ScanPhase, ScanReport, ScanStatus,
-    ScanStep, StartError,
+    AbortReason, FrameMeta, HomeCheck, SaveFailure, ScanAction, ScanInput, ScanPhase, ScanReport,
+    ScanStatus, ScanStep, StartError,
 };
 
 #[cfg(test)]

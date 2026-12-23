@@ -39,6 +39,8 @@ pub(crate) enum Phase {
     Parking,
     /// The stitcher is running.
     Stitching,
+    /// A live picture is compared with the panorama, no longer than `until`.
+    Checking { until: Instant },
 }
 
 /// One running scan.
@@ -65,7 +67,11 @@ pub(crate) struct Run {
     pub stitch: Option<StitchResult>,
     pub budget_cut: bool,
     pub park_skipped: bool,
-    /// The park answer: `Some(true)` done, `Some(false)` failed, `None` not waited for.
+    /// When the camera answered that it goes home.
+    pub home_answered: Option<Instant>,
+    /// Someone moved the camera by hand after that answer.
+    pub left_home: bool,
+    /// Whether the camera is at home; see [`ScanReport::parked`].
     pub parked: Option<bool>,
 }
 
@@ -90,6 +96,8 @@ impl Run {
             stitch: None,
             budget_cut: false,
             park_skipped: false,
+            home_answered: None,
+            left_home: false,
             parked: None,
         }
     }
@@ -107,6 +115,7 @@ impl Run {
             stitch: self.stitch,
             moves: self.moves,
             park_skipped: self.park_skipped,
+            home_answered: self.home_answered.is_some(),
             parked: self.parked,
             budget_cut: self.budget_cut,
         }

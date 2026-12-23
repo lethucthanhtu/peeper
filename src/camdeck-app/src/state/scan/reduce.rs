@@ -315,11 +315,19 @@ fn apply(
                 }));
             }
             ScanAction::Save(meta) => fx.push(Effect::Scan(ScanEffect::Save { seq, meta })),
-            ScanAction::Stitch => {
-                fx.extend(restore_stream(state));
-                fx.push(Effect::Scan(ScanEffect::Stitch { seq }));
+            // The tile keeps the main stream until the scan ends: the check needs its picture.
+            ScanAction::Stitch => fx.push(Effect::Scan(ScanEffect::Stitch { seq })),
+            ScanAction::CheckHome { not_before } => {
+                let Some(device) = device.clone() else {
+                    continue;
+                };
+                fx.push(Effect::Scan(ScanEffect::CheckHome {
+                    seq,
+                    device,
+                    not_before,
+                }));
             }
-            ScanAction::CancelStitch => fx.push(Effect::Scan(ScanEffect::CancelStitch { seq })),
+            ScanAction::CancelHelper => fx.push(Effect::Scan(ScanEffect::CancelHelper { seq })),
             ScanAction::WakeAt(at) => fx.push(Effect::Scan(ScanEffect::WakeAt { seq, at })),
             ScanAction::Finished(report) => {
                 fx.extend(restore_stream(state));

@@ -412,8 +412,9 @@ fn unticking_every_position_leaves_start_disabled_even_when_approved() {
     assert!(is_disabled(&h, words::scan_start()));
 }
 
-/// The last scan of [`cam`], stopped, with the given park answer.
-fn stopped_report(parked: Option<bool>) -> ScanReport {
+/// The last scan of [`cam`], stopped, with the given park result and whether the camera
+/// answered the return-home command.
+fn stopped_report(parked: Option<bool>, home_answered: bool) -> ScanReport {
     ScanReport {
         device: cam(),
         mode: ScanMode::Preset,
@@ -427,31 +428,47 @@ fn stopped_report(parked: Option<bool>) -> ScanReport {
         moves: 2,
         park_skipped: false,
         parked,
+        home_answered,
         budget_cut: false,
     }
 }
 
-#[test]
-fn a_failed_park_warns_that_the_camera_may_not_be_home() {
+/// The two park lines the dialog shows, in order: "may not be home", "could not be checked".
+fn park_lines_with(parked: Option<bool>, home_answered: bool) -> (bool, bool) {
     let mut h = dialog_harness();
-    h.state_mut().state.scan.last_report = Some(stopped_report(Some(false)));
+    h.state_mut().state.scan.last_report = Some(stopped_report(parked, home_answered));
     h.run();
-    assert!(park_warning_shown(&h));
+    (
+        status_shown(&h, words::scan_park_failed()),
+        status_shown(&h, words::scan_park_unchecked()),
+    )
 }
 
 #[test]
-fn a_finished_park_shows_no_warning() {
-    let mut h = dialog_harness();
-    h.state_mut().state.scan.last_report = Some(stopped_report(Some(true)));
-    h.run();
-    assert!(!park_warning_shown(&h));
+fn a_failed_park_warns_that_the_camera_may_not_be_home() {
+    assert_eq!(park_lines_with(Some(false), true), (true, false));
+    assert_eq!(park_lines_with(Some(false), false), (true, false));
+}
+
+#[test]
+fn a_park_confirmed_by_a_picture_shows_no_park_line() {
+    assert_eq!(park_lines_with(Some(true), true), (false, false));
+}
+
+#[test]
+fn an_answered_park_that_was_not_checked_says_so() {
+    assert_eq!(park_lines_with(None, true), (false, true));
+}
+
+#[test]
+fn an_unanswered_park_with_no_result_shows_no_park_line() {
+    assert_eq!(park_lines_with(None, false), (false, false));
 }
 
 /// A status line carries its text as the node value, after the word for its severity.
-fn park_warning_shown(h: &Harness<'static, DialogHs>) -> bool {
-    let warning = words::scan_park_failed();
+fn status_shown(h: &Harness<'static, DialogHs>, text: &str) -> bool {
     h.query_by(|n| {
-        n.role() == egui::accesskit::Role::Status && n.value().is_some_and(|v| v.contains(warning))
+        n.role() == egui::accesskit::Role::Status && n.value().is_some_and(|v| v.contains(text))
     })
     .is_some()
 }

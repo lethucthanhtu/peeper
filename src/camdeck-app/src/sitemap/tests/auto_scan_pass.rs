@@ -111,6 +111,7 @@ fn a_failed_scan_goes_on() {
     let rep = ScanReport {
         outcome: Outcome::Failed,
         parked: Some(false),
+        home_answered: false,
         ..report(0, 4, 0, false)
     };
     let fx = finish(&mut st, &rep);

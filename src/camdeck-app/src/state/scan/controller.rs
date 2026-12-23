@@ -14,6 +14,7 @@ use super::run::{Phase, Run, Then};
 use super::types::{AbortReason, ScanAction, ScanInput, ScanPhase, ScanStatus, StartError};
 
 mod frames;
+mod home;
 
 /// Runs at most one scan at a time and keeps the session's move ledger.
 #[derive(Clone, Debug, Default)]
@@ -53,6 +54,7 @@ impl ScanController {
             Phase::Cooldown { .. } => ScanPhase::CoolingDown,
             Phase::Parking => ScanPhase::Parking,
             Phase::Stitching => ScanPhase::Stitching,
+            Phase::Checking { .. } => ScanPhase::Checking,
         };
         Some(ScanStatus {
             device: run.device.clone(),
@@ -102,21 +104,15 @@ impl ScanController {
             ScanInput::CaptureFailed => self.capture_failed(now, out),
             ScanInput::Saved { record } => self.saved(now, record, out),
             ScanInput::SaveFailed(why) => self.save_failed(now, why, out),
-            ScanInput::ParkDone => self.park_done(true, out),
-            ScanInput::ParkFailed => self.park_done(false, out),
+            ScanInput::ParkDone => self.park_done(now, true, out),
+            ScanInput::ParkFailed => self.park_done(now, false, out),
             ScanInput::StitchProgress { done, total } => {
                 if let Some(run) = self.run.as_mut() {
                     run.stitch_progress = Some((done, total));
                 }
             }
-            ScanInput::StitchDone(result) => {
-                if self.phase_is(|p| matches!(p, Phase::Stitching)) {
-                    if let Some(run) = self.run.as_mut() {
-                        run.stitch = Some(result);
-                    }
-                    self.finish(Outcome::Done, None, out);
-                }
-            }
+            ScanInput::StitchDone(result) => self.stitch_done(now, result, out),
+            ScanInput::HomeChecked(check) => self.home_checked(check, out),
             ScanInput::StitchFailed(why) => {
                 if self.phase_is(|p| matches!(p, Phase::Stitching)) {
                     self.finish(Outcome::Failed, Some(why), out);
@@ -147,7 +143,12 @@ impl ScanController {
         let Some(run) = self.run.as_ref() else {
             return;
         };
-        if run.abort.is_some() || matches!(run.phase, Phase::Parking | Phase::Stitching) {
+        if run.abort.is_some()
+            || matches!(
+                run.phase,
+                Phase::Parking | Phase::Stitching | Phase::Checking { .. }
+            )
+        {
             return;
         }
         if now >= run.started + ScanBudget::DEADLINE {
@@ -161,6 +162,7 @@ impl ScanController {
     }
 
     fn tick(&mut self, now: Instant, out: &mut Vec<ScanAction>) {
+        self.check_overdue(now, out);
         let Some(run) = self.run.as_ref() else {
             return;
         };
@@ -297,44 +299,13 @@ impl ScanController {
         }
     }
 
-    /// The park answered; `ok` is false when it returned an error. A failed park still ends
-    /// the scan the same way, but the report says the camera may not be back at home.
-    fn park_done(&mut self, ok: bool, out: &mut Vec<ScanAction>) {
-        let Some(run) = self.run.as_mut() else {
-            return;
-        };
-        if !matches!(run.phase, Phase::Parking) {
-            return;
-        }
-        run.parked = Some(ok);
-        if run.abort.is_some() {
-            self.finish(Outcome::Aborted, None, out);
-        } else if run.frames.len() >= 2 {
-            run.phase = Phase::Stitching;
-            out.push(ScanAction::Stitch);
-        } else {
-            self.finish(
-                Outcome::Failed,
-                Some("too few frames to stitch".into()),
-                out,
-            );
-        }
-    }
-
     fn abort(&mut self, now: Instant, reason: AbortReason, out: &mut Vec<ScanAction>) {
         let Some(run) = self.run.as_mut() else {
             return;
         };
         match run.phase {
-            Phase::Stitching => {
-                // The camera is parked; only the user or the app closing stops the stitch.
-                if matches!(reason, AbortReason::Stopped | AbortReason::Shutdown) {
-                    run.abort = Some(reason);
-                    out.push(ScanAction::CancelStitch);
-                    self.finish(Outcome::Aborted, None, out);
-                }
-                return;
-            }
+            Phase::Stitching => return self.abort_stitch(reason, out),
+            Phase::Checking { .. } => return self.abort_check(reason, out),
             Phase::Parking => {
                 run.abort.get_or_insert(reason);
                 if reason.skips_park() || reason == AbortReason::Shutdown {
