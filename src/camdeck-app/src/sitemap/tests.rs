@@ -28,8 +28,10 @@ mod forget;
 mod measure;
 mod offline;
 mod recovery;
+mod recovery_guards;
 mod recovery_heading;
 mod recovery_manual;
+mod scan_record_home;
 mod sweep;
 mod zones;
 

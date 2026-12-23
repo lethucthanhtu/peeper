@@ -122,6 +122,20 @@ fn a_command_while_the_try_is_saved_sends_nothing() {
 }
 
 #[test]
+fn a_command_while_the_try_is_saved_still_counts_after_the_map_was_left() {
+    let (mut st, fx) = open(1, &[(0, crashed())]);
+    manual(&mut st, 0, goto());
+    send(&mut st, SitemapMsg::MapHidden, T0);
+    assert_eq!(sent(&answer(&mut st, &fx, true)), []);
+
+    let fx = show(&mut st, T0);
+    assert!(fx.is_empty(), "{fx:?}");
+    assert!(of(&st, 0).expect("a record").home_settled);
+    let (_, fx) = restart(&st);
+    assert!(fx.is_empty(), "{fx:?}");
+}
+
+#[test]
 fn a_command_during_the_way_home_leaves_the_return_unconfirmed() {
     let (mut st, fx) = open(1, &[(0, crashed())]);
     let fx = answer(&mut st, &fx, true);
