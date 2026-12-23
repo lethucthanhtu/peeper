@@ -7,6 +7,7 @@
 //! while moving), and a repeat within the reading noise changes nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_sitemap::facing::{Clues, Facing, facing};
@@ -15,10 +16,13 @@ use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::pose_watch::MoveCause;
 use camdeck_sitemap::{CameraKey, View, ViewKey};
 
+use self::after_scan::{Aim, state_after_scan};
 use super::{SitemapMsg, SitemapState, key_of};
 use crate::state::scan::{ScanEffect, ScanStep};
-use crate::state::{AppState, Msg, PtzObservation};
+use crate::state::{AppState, Effect, Msg, PtzCmd, PtzObservation};
 use crate::story::preset_slot;
+
+pub(super) mod after_scan;
 
 /// Sends what one stable observer read found: the preset, then the pan for the map.
 pub(crate) fn observed(send: &impl Fn(Msg), device: &DeviceId, obs: PtzObservation, pan: f32) {
@@ -33,24 +37,65 @@ pub(super) fn on_pan(state: &mut AppState, id: &DeviceId, pan: f32) {
     let Some(home) = s.site.as_ref().and_then(|site| drawn_view(site, &cam)) else {
         return;
     };
-    let home_applies = s
-        .poses
-        .get(&home)
+    after_scan::settle_anchor(s, &cam);
+    let pose = s.poses.get(&home);
+    let now = Instant::now();
+    let lost = PoseState::Unknown { since: now };
+    let home_applies = state_after_scan(s, &cam, pose, &lost, now)
         .is_none_or(|p| matches!(p, PoseState::Known { view, .. } if *view == home.view));
+    if home_applies {
+        after_scan::note_anchor(s, &cam);
+    }
     s.pans.entry(cam).or_default().report(pan, home_applies);
 }
 
-/// Camera `id` is being removed: its pans go too, so the same camera added again takes a
-/// fresh anchor instead of facing the way it last looked. Call before it leaves the list.
+/// Camera `id` is being removed: its pans and moves go too, so the same camera added again takes
+/// a fresh anchor instead of facing the way it last looked. Call before it leaves the list.
 pub(crate) fn forget(state: &mut AppState, id: &DeviceId) {
     let cam = key_of(state, id);
     state.sitemap.pans.remove(&cam);
+    state.sitemap.sweep.turned.remove(&cam);
 }
 
-/// A move of camera `cam` is about to run: its last pan no longer says where it looks.
-pub(super) fn moving(s: &mut SitemapState, cam: &CameraKey) {
+/// The move `effect` of camera `cam` is about to run: its last pan no longer says where it
+/// looks.
+pub(super) fn moving(state: &mut AppState, cam: &CameraKey, effect: &Effect) {
+    let aim = aim_of(state, cam, effect);
+    let scan_home = match effect {
+        Effect::Scan(ScanEffect::Park { home, .. }) => Some(home),
+        _ => None,
+    };
+    let s = &mut state.sitemap;
+    after_scan::note_move(s, cam, aim, scan_home);
     if let Some(track) = s.pans.get_mut(cam) {
         track.moved();
+    }
+}
+
+/// What the move `effect` of `cam` is for. Home is the preset the last scan went back to, or
+/// else the first saved one, which is the one a scan would use.
+fn aim_of(state: &AppState, cam: &CameraKey, effect: &Effect) -> Aim {
+    let (id, preset) = match effect {
+        Effect::Scan(_) => return Aim::Scan,
+        Effect::Ptz(id, PtzCmd::Goto(preset)) => (id, preset.clone()),
+        Effect::ScheduledGotoPreset {
+            device,
+            preset_number,
+            ..
+        } => (device, PresetId::new(preset_number.to_string())),
+        _ => return Aim::Other,
+    };
+    let scan_home = state
+        .sitemap
+        .sweep
+        .turned
+        .get(cam)
+        .and_then(|t| t.home.as_ref());
+    let first = || Some(&state.presets.get(id)?.first()?.id);
+    if scan_home.or_else(first) == Some(&preset) {
+        Aim::Home
+    } else {
+        Aim::Other
     }
 }
 
@@ -94,6 +139,8 @@ pub fn facings(s: &SitemapState) -> BTreeMap<ViewKey, Facing> {
         .into_iter()
         .map(|(cam, _)| cam)
         .collect();
+    let now = Instant::now();
+    let lost = PoseState::Unknown { since: now };
     let mut out = BTreeMap::new();
     for cam in site.cameras.keys().map(|v| &v.camera) {
         let Some(view) = drawn_view(site, cam) else {
@@ -105,12 +152,14 @@ pub fn facings(s: &SitemapState) -> BTreeMap<ViewKey, Facing> {
         let Some(pose) = site.cameras.get(&view) else {
             continue;
         };
+        let state = s.poses.get(&view);
         let clues = Clues {
-            state: s.poses.get(&view),
+            state: state_after_scan(s, cam, state, &lost, now),
             stored_yaw: pose.yaw_deg.value,
             turned_deg: s
                 .pans
                 .get(cam)
+                .filter(|_| !after_scan::anchor_is_wrong(s, cam))
                 .and_then(|t| t.turned_deg(site.deg_per_unit(cam))),
             guessed: guessed.contains(cam),
         };

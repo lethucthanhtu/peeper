@@ -379,7 +379,7 @@ pub fn observe_at(state: &mut AppState, effect: &Effect, now: Instant) {
         _ => return,
     };
     let cam = key_of(state, id);
-    super::facing::moving(&mut state.sitemap, &cam);
+    super::facing::moving(state, &cam, effect);
     for (view, pose) in &mut state.sitemap.poses {
         if view.camera == cam {
             on_ptz(pose, cause, now);

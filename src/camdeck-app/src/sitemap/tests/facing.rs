@@ -194,3 +194,5 @@ fn a_pan_within_the_reading_noise_changes_nothing() {
     assert_eq!(st.sitemap.pans, track);
     assert_eq!(facing_of(&st), shown);
 }
+
+mod after_scan;

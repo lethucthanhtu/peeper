@@ -22,6 +22,7 @@ use camdeck_sitemap::model::PanReach;
 
 use super::Now;
 use super::analysis::{CameraAnalysis, fill_fov};
+use super::facing::after_scan::{self, Turned};
 use super::scan_record::{ScanRecord, ScanState};
 use super::update::{key_of, start, wrap};
 use crate::state::scan::{
@@ -74,6 +75,8 @@ pub struct Sweep {
     reaches: BTreeMap<CameraKey, PanReach>,
     /// Why a camera was not swept, until the next build starts.
     note: Option<Fallback>,
+    /// What this session did to the direction of each camera. It outlives the sweep.
+    pub(super) turned: BTreeMap<CameraKey, Turned>,
 }
 
 impl Sweep {
@@ -100,7 +103,10 @@ impl Sweep {
 
     /// A new build begins: forget the last sweep's reason and any ranges it did not use.
     pub(super) fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            turned: std::mem::take(&mut self.turned),
+            ..Self::default()
+        };
     }
 
     /// `analyses` with the fields of view this sweep's scans measured, for the build that
@@ -179,6 +185,8 @@ fn run(
 /// to the next camera or the still build. A scan the owner started elsewhere only leaves a
 /// record, and only when it went through.
 pub(crate) fn scan_finished(state: &mut AppState, report: &ScanReport, now: Now) -> Vec<Effect> {
+    let cam = key_of(state, &report.device);
+    after_scan::scan_ended(&mut state.sitemap, &cam, report.parked == Some(true));
     if state.sitemap.sweep.current.as_ref() != Some(&report.device) {
         return other_scan_finished(state, report, now);
     }
