@@ -26,7 +26,9 @@ pub(in crate::ui::map::view) fn show(ui: &mut egui::Ui, state: &AppState, msgs: 
             });
             card(ui, |ui| {
                 title(ui, map2d::what_happened());
-                result::show(ui, state, msgs);
+                if !result::show_any(ui, state, msgs) {
+                    note(ui, map2d::no_result());
+                }
             });
         },
     );

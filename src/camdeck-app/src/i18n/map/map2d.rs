@@ -146,6 +146,14 @@ words!(
     "Chuyện gì đã xảy ra"
 );
 
+words!(
+    /// Under [`what_happened`] when a failed scan left no count of its cameras.
+    no_result,
+    no_result_in,
+    "No camera was placed on the map. Peeper has no details about each camera from this scan.",
+    "Chưa có camera nào được đặt lên bản đồ. Peeper không có chi tiết về từng camera trong lần quét này."
+);
+
 // Lanes B, C and D: append your words below, in your own section.
 
 // Slice S1b: the toolbar action that wipes what the map learned about walking paths.

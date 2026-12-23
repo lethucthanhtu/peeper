@@ -1742,7 +1742,7 @@ pub fn lookup(key: Key) -> &'static str {
         Key::MapZonesUnplaced => "Not on the map yet: {names}",
         Key::MapCameraArea => "Area",
         Key::SmEmptyBody => {
-            "Peeper can draw the real layout from your cameras. Nothing moves and nothing leaves this PC."
+            "Peeper draws the real layout from your cameras. Cameras that can turn may turn by themselves for a while when the Map is open; the pictures stay on this PC."
         }
         Key::SmEmptyHint => "Works best after a few people have walked between cameras.",
         Key::SmNoCameras => "Add at least one camera to build a map.",

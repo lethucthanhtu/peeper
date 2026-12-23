@@ -164,7 +164,7 @@ fn there_are_no_chips_before_a_map_is_built() {
 }
 
 #[test]
-fn a_failed_re_scan_keeps_the_saved_map_and_its_chips() {
+fn a_failed_re_scan_keeps_the_saved_map_without_its_chips() {
     let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [40.0, 40.0]]);
     make_area(&mut state, "Yard", &[0, 1]);
     effects(&mut state, SitemapMsg::StartBuild);
@@ -172,7 +172,13 @@ fn a_failed_re_scan_keeps_the_saved_map_and_its_chips() {
     assert!(state.sitemap.site.is_some());
     let rig = rig(state);
     let h = &rig.harness;
-    h.get_by_role_and_label(Role::Button, &map2d::zone_chip("Yard", 2));
+    let chip = map2d::zone_chip("Yard", 2);
+    assert!(
+        h.query_by_label(&chip).is_none(),
+        "no chips after a failure"
+    );
+    // The saved map is still there, with its zones.
+    h.get_by_role_and_label(Role::Button, &i18n::map_area_a11y("Yard", 2));
     // The banner offers Retry, so the header has no Re-scan of its own (mockup frame e-scan).
     h.get_by_role_and_label(Role::Button, map2d::err_retry());
 }
@@ -209,7 +215,7 @@ fn an_area_chip_paints_its_name_and_a_muted_count_apart() {
 }
 
 /// The texts painted on the last frame, each with its colour.
-fn painted(rig: &super::Rig) -> Vec<(String, eframe::egui::Color32)> {
+pub(super) fn painted(rig: &super::Rig) -> Vec<(String, eframe::egui::Color32)> {
     let shapes = &rig.harness.output().shapes;
     let texts = shapes.iter().filter_map(|s| match &s.shape {
         eframe::egui::Shape::Text(t) => {

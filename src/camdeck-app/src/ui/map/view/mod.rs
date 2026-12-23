@@ -63,7 +63,8 @@ pub(crate) fn show(
     msgs.extend(sitemap_view::auto_scan::tell(state, tiles, site_mem));
     // A failed re-scan keeps the saved map on screen, so it counts as a map here.
     let over_map = map.has_map() || (map == MapState::Failed && state.sitemap.site.is_some());
-    if over_map {
+    // The area chips belong to a built map; a failed re-scan shows its banner instead.
+    if map.has_map() {
         zone_strip::show(ui, state, site_mem);
     }
     zone_bar::show(ui, state, &mut site_mem.zone, &mut msgs);

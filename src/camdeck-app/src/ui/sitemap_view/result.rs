@@ -16,23 +16,32 @@ use crate::ui::theme::{ButtonKind, space};
 /// The result of the last build and what the owner can do about the cameras it missed.
 /// Shows nothing before the first build of the session.
 pub fn show(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+    show_any(ui, state, msgs);
+}
+
+/// [`show`], for a caller with its own words for "nothing to say": returns whether it drew
+/// anything.
+pub(crate) fn show_any(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) -> bool {
+    let mut drew = state.sitemap.sweep.note().is_some();
     let summary = state.sitemap.build.summary();
     let waiting = state.sitemap.retry.waiting;
     sweep::fallback_note(ui, state);
     if summary.total() == 0 && !waiting {
-        return;
+        return drew;
     }
     ui.add_space(space::SM);
     if summary.total() > 0 {
+        drew = true;
         note(ui, &line(&summary));
     }
     if summary.no_picture > 0 {
         note(ui, i18n::t(Key::SmOpenOnce));
     }
     if state.sitemap.read_only {
-        return;
+        return drew;
     }
     if waiting {
+        drew = true;
         note(
             ui,
             &fill(Key::SmRetryWaiting, &[("hour", &DAYLIGHT_HOUR.to_string())]),
@@ -45,6 +54,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     {
         msgs.push(Msg::Sitemap(SitemapMsg::RetryInDaylight));
     }
+    drew
 }
 
 /// "Placed 2 of 6 cameras. 3 had night pictures, 1 gave no picture."

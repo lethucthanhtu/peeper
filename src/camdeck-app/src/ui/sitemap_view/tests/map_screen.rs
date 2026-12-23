@@ -36,6 +36,9 @@ mod cards;
 /// The "Forget learned paths" toolbar action (slice S1b).
 mod forget;
 
+/// The faults found on the rendered frames of the automatic scan.
+mod frame_check;
+
 /// No live video in these tests.
 struct NoTiles;
 

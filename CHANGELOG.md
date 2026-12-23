@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: while the Map is open, Peeper now keeps showing where a PTZ camera looks when that camera does not report its position. To do so it briefly opens the camera's stream about once a minute; it never moves the camera for this, and it pauses in Eco mode.
 
 ### Fixed
+- Map: the empty Map now says that cameras that can turn may turn by themselves while it is open, the area chips are hidden while a failed re-scan shows its banner, and a scan that failed with no result says so.
 - Map: on the 2D map, your answer to "Is this camera indoors or outdoors?" is now kept. It shows as yours right away, is still there after a restart or a new map build, can be undone, and does not change what the map says about your other cameras.
 - EZVIZ cloud live view: G.711 sound sent over RTP is no longer dropped, and the log says once per stream which audio the camera sends and why it cannot be played, such as "audio dropped: unknown codec 0x7260".
 - Sync: "Delete synced data" keeps a camera verification code you typed after one was pulled, and removes a pulled sign-in that failed to save and could not be undone.
