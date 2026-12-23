@@ -85,7 +85,7 @@ build and an unsigned iOS build, and neither has a recorded test on a real phone
 | Snapshot | Released; "Snapshot all cameras" is in the tray menu | Partly: the button on a tile and in full screen | Partly: LAN cameras only, one at a time | Not yet |
 | Recording to disk ([ADR-0013](adr/0013-local-recording-fmp4-remux.md)) | Released | Partly: the REC mark on a tile | Not yet | Not yet |
 | Playback ([ADR-0036](adr/0036-playback-controls.md), [ADR-0037](adr/0037-cloud-events.md), [ADR-0049](adr/0049-playback-sd-card-capability.md)) | Partly: EZVIZ cloud recordings play, Imou recordings are listed but do not open, LAN cameras have none | Released | Not yet | Not yet |
-| Clip export | Partly: EZVIZ cameras and LAN cameras matched to one, unless the camera is known to have no SD card; not Imou | Not checked | Not yet | Not yet |
+| Clip export | Released, for EZVIZ cameras and for LAN cameras that play back from their SD card or are matched to an EZVIZ camera; not when the SD card is known to be missing, and not on Imou | Not checked | Not yet | Not yet |
 
 ### Alerts and detection
 
