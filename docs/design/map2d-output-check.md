@@ -5,6 +5,8 @@ mockup, the build slice that owns it, and what the screenshot harness draws for 
 
 The approved mockup and its PNGs (1440 x 900, Vietnamese) are kept by the owner, outside the
 repo. The mockup's own index page maps each frame to a slice; this table follows it.
+A state the mockup does not draw has a frame of its own here (`e-scan-nomap`, `scanning-ptz`) and
+is compared with the closest mockup frame.
 
 ## Render the frames
 
@@ -48,10 +50,11 @@ runs give the same bytes.
 
 ## Id clashes
 
-`shots/id_clash.rs` draws every state the fixture can build (empty, scanning, failed scan,
-placed, low confidence, correcting, corrected, blind spots) with egui's `warn_on_id_clash` on and
-fails when egui reports a widget id used twice. It runs in the default test build, without the
-`map-shots` feature. Salt every widget id of the Map screen with `("map2d", kind, key)`.
+`shots/id_clash.rs` draws every state the fixture can build (empty, scanning, a PTZ camera
+turning, failed scan, placed, low confidence, correcting, corrected, blind spots) with egui's
+`warn_on_id_clash` on and fails when egui reports a widget id used twice. It runs in the default
+test build, without the `map-shots` feature. Salt every widget id of the Map screen with
+`("map2d", kind, key)`.
 
 ## Frames
 
@@ -65,6 +68,7 @@ the scan counts of S2 and S6) are not drawn.
 | `index` | `map2d-index.png` | `S1` | `contents and legend of the mockup` | `not-built` |
 | `empty` | `map2d-empty.png` | `S1, S4` | `seven cameras, no map, none live` | `rendered` |
 | `scanning` | `map2d-scanning.png` | `S4` | `build running, 3 of 7 analysed` | `rendered` |
+| `scanning-ptz` | `map2d-scanning.png` | `S4` | `Gate camera turning by itself, build not started` | `rendered` |
 | `placed` | `map2d-placed.png` | `S1, S3` | `seven cameras placed, two indoors, Gate camera selected` | `rendered` |
 | `blind` | `map2d-blind.png` | `S6` | `placed, three owner-drawn blind spots` | `rendered` |
 | `predict` | `map2d-predict.png` | `S2` | `prediction for the Gate camera` | `not-built` |
@@ -84,10 +88,10 @@ test reads every line that starts with "| `".
 
 ## Where each frame is drawn
 
-`ui/map/view/` draws the header and the area chips of every frame and picks the state
-(`router.rs`). A state with no map gets its own canvas and cards (`ui/map/view/cards/`). A built
-map is drawn by the site map view: the canvas by `sitemap_view/pane_canvas.rs`, the side column
-by `sitemap_view/pane_side.rs`. The camera, summary, low-confidence and tray cards, the anchored
+`ui/map/view/` draws the header of every frame, the area chips over a built map (not after a
+failed scan) and picks the state (`router.rs`). A state with no map gets its own canvas and cards
+(`ui/map/view/cards/`). A built map is drawn by the site map view: the canvas by
+`sitemap_view/pane_canvas.rs`, the side column by `sitemap_view/pane_side.rs`. The camera, summary, low-confidence and tray cards, the anchored
 popover and the Undo toast have their seams in `ui/map/view/` and replace parts of the site map
 view as they land.
 
@@ -96,6 +100,7 @@ view as they land.
 | index | none | A page of the mockup itself, not a screen of the app |
 | empty | `ui/map/view/cards/empty.rs` | "Before you scan" and "Place by hand" (in the mockup, but in no slice of the ADR). "Start scan" is dropped: the scan starts by itself (ADR-0078 section 3). There is no consent card: ADR-0078 section 4 dropped that step |
 | scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts and time left (S4); the predicted map (S2). There is no PTZ consent: ADR-0078 section 4 dropped that step |
+| scanning-ptz | `ui/map/view/cards/scanning.rs` | The mockup has no frame of a PTZ camera turning; compare the card and **Stop scan** against `map2d-scanning.png` |
 | placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs` | Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en, p-off | none | No prediction view (S2) |

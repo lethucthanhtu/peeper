@@ -8,6 +8,8 @@ pub(super) enum Scene {
     Empty,
     /// A build running, three of seven cameras analysed.
     Scanning,
+    /// The Gate camera turning by itself, before the build starts.
+    ScanningPtz,
     /// A built map: seven cameras placed, two of them indoors, four areas, the Gate camera
     /// selected.
     Placed,
@@ -86,6 +88,13 @@ pub(super) const FRAMES: &[Frame] = &[
         slice: "S4",
         state: "build running, 3 of 7 analysed",
         status: Status::Rendered(Scene::Scanning),
+    },
+    Frame {
+        id: "scanning-ptz",
+        mockup: "map2d-scanning.png",
+        slice: "S4",
+        state: "Gate camera turning by itself, build not started",
+        status: Status::Rendered(Scene::ScanningPtz),
     },
     Frame {
         id: "placed",

@@ -60,6 +60,11 @@ fn a_running_scan_has_no_id_clash() {
 }
 
 #[test]
+fn a_turning_camera_has_no_id_clash() {
+    assert_no_clash(Scene::ScanningPtz);
+}
+
+#[test]
 fn a_failed_scan_has_no_id_clash() {
     assert_no_clash(Scene::ScanFailed);
 }

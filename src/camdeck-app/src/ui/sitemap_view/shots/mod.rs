@@ -23,6 +23,7 @@ mod pair;
 mod place;
 #[cfg(feature = "map-shots")]
 mod render;
+mod sweep;
 
 #[cfg(feature = "map-shots")]
 #[test]

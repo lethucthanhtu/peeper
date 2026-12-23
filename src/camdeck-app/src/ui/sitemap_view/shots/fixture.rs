@@ -47,6 +47,7 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
                 analysed(&mut state, n);
             }
         }
+        Scene::ScanningPtz => super::sweep::start(&mut state, dev(GATE)),
         Scene::Placed => {
             built(&mut state, lang, |_| {});
             view.selected = Some(view_of(&state, GATE));
