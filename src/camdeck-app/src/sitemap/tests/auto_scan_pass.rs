@@ -53,6 +53,49 @@ fn a_done_scan_goes_on_and_the_last_one_builds() {
 }
 
 #[test]
+fn an_older_save_answer_does_not_start_the_next_camera() {
+    let mut st = scanning(2);
+    let fx = finish(&mut st, &report(0, 4, 0, false));
+    // One step holds two saves: the finished record, then the next camera's `Started` record.
+    let tickets: Vec<u64> = fx
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Sitemap(SitemapEffect::SaveScans { ticket, .. }) => Some(*ticket),
+            _ => None,
+        })
+        .collect();
+    let [finished, started] = tickets[..] else {
+        panic!("two saves expected: {fx:?}");
+    };
+    assert!(finished < started);
+
+    let late = send(
+        &mut st,
+        SitemapMsg::ScansSaved {
+            ticket: finished,
+            ok: true,
+        },
+        T0,
+    );
+    assert!(!scans(&late), "{late:?}");
+    assert!(
+        !st.scan.is_scanning(&dev(1)),
+        "camera 2 waits for its own record"
+    );
+
+    let go = send(
+        &mut st,
+        SitemapMsg::ScansSaved {
+            ticket: started,
+            ok: true,
+        },
+        T0,
+    );
+    assert!(scans(&go), "{go:?}");
+    assert!(st.scan.is_scanning(&dev(1)));
+}
+
+#[test]
 fn a_done_scan_without_a_usable_picture_is_still_done() {
     let mut st = scanning(2);
     let mut rep = report(0, 4, 0, false);
