@@ -217,6 +217,8 @@ fn an_old_record_without_a_home_goes_to_the_first_preset() {
     let old = br#"{"version":1,"cameras":{"KEY":{"state":"started","at":1800000000,"attempts":2,"moves":0,"parked":null}}}"#;
     let old = String::from_utf8_lossy(old).replace("KEY", &key(0).0);
     let file = ScanRecords::from_bytes(old.as_bytes()).expect("an old file still loads");
+    let again = String::from_utf8(file.to_bytes().expect("bytes")).expect("text");
+    assert!(!again.contains("\"home\""), "an absent home is left out");
     let mut st = ptz(1);
     show(&mut st, T0);
     let fx = send(&mut st, SitemapMsg::ScansLoaded(file), T0);

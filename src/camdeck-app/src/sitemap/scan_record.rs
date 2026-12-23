@@ -50,7 +50,7 @@ pub struct ScanRecord {
     /// Whether the camera confirmed its return home; `None` when that was never answered.
     pub parked: Option<bool>,
     /// The preset the scan goes home to; `None` in a file from before this was written.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PresetId>,
     /// Nothing more is done about the way home: sending the camera there was tried, a manual
     /// command came first, or the scan never moved it.
