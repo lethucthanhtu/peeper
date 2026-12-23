@@ -318,7 +318,7 @@ mod tests {
         update(&mut st, failed_msg(PtzCmd::Goto(PresetId::new("3"))));
         let fx = update(&mut st, Msg::RetryPtz(cam()));
         assert!(
-            matches!(fx.as_slice(), [Effect::Ptz(d, PtzCmd::Goto(p))] if *d == cam() && p.as_str() == "3"),
+            matches!(crate::sitemap::tests::without_scan_load(&fx).as_slice(), [Effect::Ptz(d, PtzCmd::Goto(p))] if *d == cam() && p.as_str() == "3"),
             "{fx:?}"
         );
     }
@@ -329,7 +329,7 @@ mod tests {
         update(&mut st, failed_msg(mv()));
         let fx = update(&mut st, Msg::RetryPtz(cam()));
         assert!(
-            matches!(fx.as_slice(), [Effect::Ptz(d, PtzCmd::Stop)] if *d == cam()),
+            matches!(crate::sitemap::tests::without_scan_load(&fx).as_slice(), [Effect::Ptz(d, PtzCmd::Stop)] if *d == cam()),
             "{fx:?}"
         );
         assert!(
