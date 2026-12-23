@@ -24,6 +24,8 @@ pub(super) enum Aim {
     Home,
     /// Any other move.
     Other,
+    /// A preset recall that was stopped before the camera arrived.
+    Stopped,
 }
 
 /// The last scan of this session that moved a camera.
@@ -40,6 +42,9 @@ struct LastScan {
 pub(in crate::sitemap) struct Turned {
     aim: Option<Aim>,
     scan: Option<LastScan>,
+    /// The record when a recall was last stopped midway, once the records were read. An equal
+    /// record says nothing about where the camera stopped.
+    at_stop: Option<Option<ScanRecord>>,
     /// The home preset the last scan went back to.
     pub(super) home: Option<PresetId>,
     /// A pan was taken as the anchor before the scan records were read.
@@ -82,11 +87,20 @@ pub(super) fn state_after_scan<'a>(
     let settled = pose.is_some_and(|p| ready_to_match(p, false, now));
     let arrived = settled || matches!(pose, Some(PoseState::Known { .. }));
     let scanned = last_scan.is_some() || record.is_some_and(|r| moved(&r));
+    let confirmed_since_stop = || {
+        let at_stop = turned.and_then(|t| t.at_stop);
+        at_stop.is_some_and(|before| before != record) && record.is_some_and(|r| returned(&r))
+    };
     match turned.and_then(|t| t.aim) {
         Some(Aim::Scan) if !open => None,
         Some(Aim::Home) if scanned && arrived => None,
         // A recall of another preset arrived: the map may know that preset's heading.
         Some(Aim::Other) if settled => pose,
+        Some(Aim::Stopped) if confirmed_since_stop() => None,
+        // Its pose still expects the preset it never reached.
+        Some(Aim::Stopped) if scanned && !matches!(pose, Some(PoseState::Known { .. })) => {
+            Some(lost)
+        }
         _ if open => Some(lost),
         _ => pose,
     }
@@ -116,6 +130,26 @@ pub(super) fn note_move(
         if std::mem::take(&mut turned.doubtful) {
             s.pans.remove(cam);
         }
+    }
+}
+
+/// `pose` waits at `now` for a recalled preset to be reached.
+pub(super) fn recall_under_way(pose: Option<&PoseState>, now: Instant) -> bool {
+    pose.is_some_and(|p| {
+        matches!(p, PoseState::Settling { expect, .. } if expect.is_some())
+            && !ready_to_match(p, false, now)
+    })
+}
+
+/// The preset recall of `cam` that is under way is stopped, so it no longer says where the
+/// camera looks. The moves of a running scan are the scan's own matter.
+pub(super) fn note_stop(s: &mut SitemapState, cam: &CameraKey) {
+    let at_stop = s.scans.records().map(|r| r.0.get(cam).copied());
+    if let Some(turned) = s.sweep.turned.get_mut(cam)
+        && matches!(turned.aim, Some(Aim::Home | Aim::Other))
+    {
+        turned.aim = Some(Aim::Stopped);
+        turned.at_stop = at_stop;
     }
 }
 

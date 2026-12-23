@@ -10,6 +10,8 @@ use super::*;
 use crate::sitemap::scan_record::{ScanRecord, ScanRecords, ScanState};
 use crate::state::scan::make_scannable;
 
+mod stopped;
+
 /// The record of a scan with `moves` moves that ended as `state`.
 fn record(state: ScanState, moves: u32, parked: Option<bool>) -> ScanRecord {
     ScanRecord {
@@ -91,6 +93,16 @@ fn long_ago() -> Instant {
 
 fn goto(st: &mut AppState, preset: &str, at: Instant) {
     observe_at(st, &ptz(0, PtzCmd::Goto(PresetId::new(preset))), at);
+}
+
+/// The map knows preset `slot`, `turn` degrees clockwise from the home heading.
+fn place_preset(st: &mut AppState, slot: u8, turn: f32) {
+    let site = st.sitemap.site.as_mut().expect("a map");
+    let mut there = site.cameras.values().next().expect("a camera").clone();
+    there.yaw_deg.value += turn;
+    let camera = key(0);
+    let view = View::Preset(slot);
+    site.cameras.insert(ViewKey { camera, view }, there);
 }
 
 fn faces_home(st: &AppState) -> bool {
@@ -192,13 +204,7 @@ fn a_goto_to_another_preset_is_not_taken_for_home() {
 #[test]
 fn a_goto_to_another_preset_uses_the_heading_the_map_has_for_it() {
     let mut st = restarted(lost_record());
-    let site = st.sitemap.site.as_mut().expect("a map");
-    let home = site.cameras.values().next().expect("a camera").clone();
-    let mut there = home.clone();
-    there.yaw_deg.value = home.yaw_deg.value + 70.0;
-    let camera = key(0);
-    let view = View::Preset(2);
-    site.cameras.insert(ViewKey { camera, view }, there);
+    place_preset(&mut st, 2, 70.0);
     goto(&mut st, "2", Instant::now());
     assert_eq!(facing_of(&st), Facing::Unknown, "still on its way");
     goto(&mut st, "2", long_ago());

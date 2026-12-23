@@ -72,6 +72,21 @@ pub(super) fn moving(state: &mut AppState, cam: &CameraKey, effect: &Effect) {
     }
 }
 
+/// The command `cmd`, which starts no move, is about to run on camera `id` at `now`. A stop, or a
+/// move without speed, may end a preset recall midway; the preset edits end nothing.
+pub(super) fn not_moving(state: &mut AppState, id: &DeviceId, cmd: &PtzCmd, now: Instant) {
+    if !matches!(cmd, PtzCmd::Stop | PtzCmd::Move(_)) {
+        return;
+    }
+    let cam = key_of(state, id);
+    let s = &mut state.sitemap;
+    let view = s.site.as_ref().and_then(|site| drawn_view(site, &cam));
+    let pose = view.and_then(|v| s.poses.get(&v));
+    if after_scan::recall_under_way(pose, now) {
+        after_scan::note_stop(s, &cam);
+    }
+}
+
 /// What the move `effect` of `cam` is for. Home is the preset the last scan went back to, or
 /// else the first saved one, which is the one a scan would use.
 fn aim_of(state: &AppState, cam: &CameraKey, effect: &Effect) -> Aim {

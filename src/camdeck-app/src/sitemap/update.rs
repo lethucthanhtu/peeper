@@ -362,7 +362,7 @@ pub fn observe_at(state: &mut AppState, effect: &Effect, now: Instant) {
     let (id, cause) = match effect {
         Effect::Ptz(id, cmd) => match cause_of(cmd) {
             Some(cause) => (id, cause),
-            None => return,
+            None => return super::facing::not_moving(state, id, cmd, now),
         },
         Effect::ScheduledGotoPreset {
             device,
