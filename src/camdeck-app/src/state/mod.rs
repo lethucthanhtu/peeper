@@ -109,6 +109,11 @@ pub struct AppState {
     pub playback: Option<PlaybackState>,
     /// Whether the 2D area sketch map is open in the central pane (ADR-0060 addendum).
     pub map_open: bool,
+    /// The owner pressed Stop on the open Map: no camera turns by itself until the Map is left.
+    /// Hiding the window does not clear it.
+    pub map_stopped: bool,
+    /// The window is hidden, so a Map screen that is still drawn starts no visit.
+    pub map_hidden: bool,
     /// Whether developer-preview features (the 3D build) are on: [`preview::PREVIEW`] at start.
     pub preview: bool,
     /// When each running recording started.
@@ -266,6 +271,8 @@ impl AppState {
             preset_undo: crate::preset_undo::PresetUndo::default(),
             playback: None,
             map_open: false,
+            map_stopped: false,
+            map_hidden: false,
             preview: preview::PREVIEW,
             recordings: HashMap::new(),
             audio: AudioState::default(),

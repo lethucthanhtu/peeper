@@ -145,6 +145,8 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::WindowAway(away) => {
+            // Every pass starts with this one; a hidden window follows it with `MapHidden`.
+            state.map_hidden = false;
             if state.window_away == away {
                 return Vec::new();
             }

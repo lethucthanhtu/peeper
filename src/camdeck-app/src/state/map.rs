@@ -62,6 +62,7 @@ pub(super) fn close(state: &mut AppState) -> Vec<Effect> {
         return Vec::new();
     }
     state.map_open = false;
+    state.map_stopped = false;
     crate::sitemap::update(state, SitemapMsg::MapHidden)
 }
 
@@ -99,17 +100,29 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 close_playback(state)
             }
         }
-        // The screen can close in the frame that queued this one: a closed Map starts no scan.
-        Msg::Sitemap(SitemapMsg::MapShown(_)) if !state.map_open => Vec::new(),
-        // A hidden window says so on every pass: only an open visit can end.
-        Msg::Sitemap(SitemapMsg::MapHidden)
-            if !state.map_open || state.sitemap.visit == Visit::Away =>
-        {
-            Vec::new()
+        // The screen can close in the frame that queued this one, and hiding to the tray draws one
+        // more frame: a closed or hidden Map starts no scan.
+        Msg::Sitemap(SitemapMsg::MapShown(_)) if !state.map_open || state.map_hidden => Vec::new(),
+        Msg::Sitemap(SitemapMsg::MapHidden) => {
+            state.map_hidden = true;
+            // A hidden window says so on every pass: only an open visit can end.
+            if !state.map_open || state.sitemap.visit == Visit::Away {
+                return Vec::new();
+            }
+            crate::sitemap::update(state, SitemapMsg::MapHidden)
         }
         Msg::Sitemap(m) => {
-            // Stop on a build also ends the automatic pass that waits for the build.
-            if matches!(m, SitemapMsg::CancelBuild) && state.sitemap.visit == Visit::Open {
+            // Stop ends the automatic pass, also one that waits for a build; a visit that opens
+            // after it (the window was hidden) counts as served.
+            let ends_pass = match &m {
+                SitemapMsg::CancelBuild => {
+                    state.map_stopped = state.map_open;
+                    state.sitemap.visit == Visit::Open
+                }
+                SitemapMsg::MapShown(_) => state.map_stopped,
+                _ => false,
+            };
+            if ends_pass {
                 state.sitemap.visit = Visit::Served;
             }
             crate::sitemap::update(state, m)
