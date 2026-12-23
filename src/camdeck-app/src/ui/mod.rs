@@ -11,6 +11,7 @@ pub mod assign_slot;
 pub mod audio;
 pub mod bridges;
 pub mod camera_row_menu;
+mod chrome;
 pub mod clip_export;
 pub(crate) mod confirm;
 pub mod copy_button;
@@ -93,6 +94,8 @@ use camdeck_core::ids::DeviceId;
 use camdeck_core::secret::{SecretStore, SecretString};
 use camdeck_core::traits::Discovery;
 use camdeck_media::path::TileView;
+
+pub(crate) use chrome::Chrome;
 
 use crate::i18n::{self, Key};
 use crate::snap_layouts;
@@ -368,41 +371,6 @@ pub(crate) const GAP: f32 = size::TILE_GAP;
 /// The layouts the switch offers, in cycling order.
 const GRIDS: [Grid; 4] = [Grid::G1, Grid::G4, Grid::G9, Grid::G16];
 
-/// Which parts of the main window frame the content. Fullscreen (mockup `#screen=full`) fills
-/// the window under the title bar: no rail, no camera list, no content header and no margin.
-/// Playback keeps the frame, since it has no fullscreen view of its own.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Chrome {
-    pub rail: bool,
-    pub list: bool,
-    pub header: bool,
-    pub margin: egui::Margin,
-}
-
-impl Chrome {
-    /// Content area padding (blueprint 5.1): 8 above, 14 at the sides and below.
-    pub(crate) const CONTENT_MARGIN: egui::Margin = egui::Margin {
-        left: 14,
-        right: 14,
-        top: 8,
-        bottom: 14,
-    };
-
-    pub(crate) fn of(state: &AppState, sidebar_open: bool) -> Self {
-        let full = state.fullscreen.is_some() && state.playback.is_none();
-        Self {
-            rail: !full,
-            list: sidebar_open && !full,
-            header: !full,
-            margin: if full {
-                egui::Margin::ZERO
-            } else {
-                Self::CONTENT_MARGIN
-            },
-        }
-    }
-}
-
 /// Draws one frame of the UI and returns the user's messages.
 pub fn draw(
     ui: &mut egui::Ui,
@@ -464,10 +432,10 @@ pub fn draw(
     egui::Panel::top("camdeck.toolbar")
         .exact_size(size::TOOLBAR_H)
         .resizable(false)
+        .show_separator_line(false)
         .frame(
             egui::Frame::new()
                 .fill(p.bg_panel)
-                .stroke(Stroke::new(1.0, p.border))
                 .inner_margin(toolbar_margin),
         )
         .show(ui, |ui| msgs.extend(toolbar(ui, state, ui_state)));
@@ -483,10 +451,10 @@ pub fn draw(
         egui::Panel::left("camdeck.rail")
             .exact_size(size::RAIL_W)
             .resizable(false)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(p.bg_rail)
-                    .stroke(Stroke::new(1.0, p.border))
+                    .fill(p.bg_panel)
                     .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
             )
             .show(ui, |ui| {
@@ -509,10 +477,10 @@ pub fn draw(
         egui::Panel::left("camdeck.list")
             .exact_size(size::LIST_W)
             .resizable(false)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(p.bg_panel)
-                    .stroke(Stroke::new(1.0, p.border))
                     .inner_margin(egui::Margin::same(space::MD as i8)),
             )
             .show(ui, |ui| {
@@ -601,6 +569,7 @@ pub fn draw(
     // The talk key reaches a tile only when no dialog, popup or text field covers it, the same
     // gate the shortcut dispatcher uses.
     let keys_open = crate::actions::dispatch::gate_open(&ctx, state);
+    let stage = ui.available_rect_before_wrap();
     egui::CentralPanel::no_frame()
         .frame(
             egui::Frame::new()
@@ -714,6 +683,7 @@ pub fn draw(
                 &mut overlay,
             ));
         });
+    chrome.paint_stage_edge(ui, stage);
     // The fullscreen tool bar's talk button holds the mic like the tile's own.
     if let Some(id) = ui_state.grid.fullscreen.mic.take() {
         talk_held = Some(id);
@@ -1642,6 +1612,8 @@ fn dialog(
 
 #[cfg(test)]
 mod tests {
+    mod chrome;
+
     use super::tile_bar::{
         TILE_ACTION, TILE_ACTION_GAP, TILE_ACTION_PAD, tile_actions, tile_actions_rect, tile_bar,
     };
@@ -2419,6 +2391,7 @@ mod tests {
         egui::Panel::top("camdeck.toolbar")
             .exact_size(size::TOOLBAR_H)
             .resizable(false)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(p.bg_panel)
@@ -2429,9 +2402,10 @@ mod tests {
             egui::Panel::left("camdeck.rail")
                 .exact_size(size::RAIL_W)
                 .resizable(false)
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(p.bg_rail)
+                        .fill(p.bg_panel)
                         .inner_margin(egui::Margin::symmetric(0, space::SM as i8)),
                 )
                 .show(ui, |ui| {
@@ -2450,6 +2424,7 @@ mod tests {
             egui::Panel::left("camdeck.list")
                 .exact_size(size::LIST_W)
                 .resizable(false)
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
                         .fill(p.bg_panel)
@@ -3025,6 +3000,8 @@ mod tests {
         store: Arc<dyn SecretStore>,
         states: bridges::StateLookup,
         login_steps: Arc<Mutex<HashMap<String, LoginStep>>>,
+        /// What the last frame painted.
+        shapes: Vec<egui::epaint::ClippedShape>,
     }
 
     impl WholeFrame {
@@ -3045,6 +3022,7 @@ mod tests {
                 store: Arc::new(camdeck_core::secret::InMemorySecretStore::new()),
                 states: Arc::new(|_| None),
                 login_steps: Arc::new(Mutex::new(HashMap::new())),
+                shapes: Vec::new(),
             }
         }
 
@@ -3093,6 +3071,7 @@ mod tests {
                 msgs = draw(ui, frame, state, tiles, &dialogs, ui_state);
             });
             out.textures_delta.clear();
+            self.shapes = out.shapes;
             msgs
         }
     }

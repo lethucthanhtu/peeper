@@ -438,7 +438,7 @@ fn paint_mark(p: &egui::Painter, center: egui::Pos2, side: f32, b: &SideBridge, 
         p,
         rect.right_bottom() - egui::vec2(2.0, 2.0),
         b.status,
-        pal.bg_rail,
+        pal.bg_panel,
     );
 }
 

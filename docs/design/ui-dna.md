@@ -39,14 +39,14 @@ only. Use them only on surfaces that are dark in both themes, such as tiles and 
 | Token | Dark | Light | Use |
 |---|---|---|---|
 | `bg_app` | `#141517` | `#F6F3EE` | Window background |
-| `bg_panel` | `#1C1E21` | `#FFFFFF` | Sidebar, toolbar, panels |
+| `bg_panel` | `#1C1E21` | `#FFFFFF` | Chrome: toolbar, rail, camera list; panels |
 | `bg_raised` | `#25282C` | `#FFFFFF` | Menus, egui windows, dark toast |
 | `bg_card` | `#2A2D32` | `#F9F7F3` | Settings group cards |
 | `bg_input` | `#141517` | `#F6F3EE` | Text fields |
 | `bg_tile` | `#090A0C` | `#090A0C` | Camera tile (dark in both themes) |
 | `bg_hover` | `#2E3238` | `#EFEBE4` | Hover fill, Secondary button |
 | `bg_active` | `#383D44` | `#E5E0D6` | Pressed and selected fill |
-| `bg_rail` | `#25282C` | `#EFEBE4` | Nav rail, segmented container |
+| `bg_rail` | `#25282C` | `#EFEBE4` | Segmented container, chips, settings nav (not the main rail) |
 | `border` | `#2F3338` | `#E2DDD3` | 1 px hairlines, card outlines |
 | `border_strong` | `#7E8590` | `#837C70` | Input and button outlines (≥3:1) |
 | `text` | `#ECEAE6` | `#1F1D1A` | Primary text |
@@ -260,6 +260,9 @@ is open, the main window gets `scrim_modal`.
 
 ### 3.2 Toolbar and title bar (`ui/titlebar.rs`, `ui/shell.rs`)
 
+- Chrome is one fill: the toolbar, the rail and the camera list share `bg_panel`, with no line
+  between them. One 1 px `border` line marks the top and left edge of the stage (`bg_app`). A
+  fullscreen camera has no line.
 - Toolbar: `TOOLBAR_H` 44, `bg_panel`. Icon buttons are `ICON_BUTTON` 30. Groups are split by a
   9 px divider slot (`BAR_DIVIDER_W`). The tile action cluster takes `3·30 + 2·4`.
 - The frameless title bar is the drag region. Its caption buttons (minimise, maximise, close)
@@ -300,7 +303,7 @@ under the **All cameras** button. The 0.5.14 rows under the camera list are gone
   `accent` while active.
 - Active (the list is filtered to this provider): an `accent_soft` fill and a 3x22 `accent` bar
   on the button's left edge. The bar means the state is not carried by colour alone.
-- Status badge: centred on the mark's bottom-right corner (2 px in), on a 6 px `bg_rail` ring
+- Status badge: centred on the mark's bottom-right corner (2 px in), on a 6 px `bg_panel` ring
   so it reads on both themes. Colour and shape both say the status (Not Colour Alone):
 
   | Status | Tone | Shape |
@@ -308,7 +311,7 @@ under the **All cameras** button. The 0.5.14 rows under the camera list are gone
   | Connected | `Good` | Filled dot, radius 4 |
   | Connecting | `Warn` | Open ring, radius 3.2, 1.6 stroke |
   | Error, Not installed | `Bad` | Filled disc radius 4.6 with an `on_danger` "!" |
-  | Signed out, Disabled after repeated errors, Not playing (LAN with every camera closed or paused) | `Idle` | Filled disc radius 4.6 with a `bg_rail` dash |
+  | Signed out, Disabled after repeated errors, Not playing (LAN with every camera closed or paused) | `Idle` | Filled disc radius 4.6 with a `bg_panel` dash |
 
 - Alert badge: a count pill at the button's top-right (`right_top + (-8, 8)`), `danger_fill` with
   `on_danger` `CAPTION` text, for the unread alarms of that provider's cameras. It is the same
@@ -387,7 +390,7 @@ special case:
 |---|---|---|---|
 | Active button, selected card, active toggle | `accent_soft` fill, `accent` bar, outline or icon | accent over the dark panel | accent over the light panel |
 | Hover (button, toggle, card) | `bg_hover` | dark hover | light hover |
-| Badge ring | `bg_rail` | dark rail | light rail |
+| Badge ring | `bg_panel` | dark panel | light panel |
 | Alert pill | `danger_fill`, `on_danger` | same in both | same in both |
 | Mark ground | `bg_hover` | dark hover | light hover |
 | Card preview ground | `bg_tile` (dark palette) | `bg_tile` | the same dark `bg_tile` |

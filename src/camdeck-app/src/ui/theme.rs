@@ -32,7 +32,7 @@ impl ThemeMode {
 pub struct Palette {
     /// Window background behind the grid.
     pub bg_app: Color32,
-    /// Toolbar, sidebar, empty grid slots, playback chrome.
+    /// Toolbar, rail, camera list, empty grid slots, playback chrome.
     pub bg_panel: Color32,
     /// Dialogs, popups, cards.
     pub bg_raised: Color32,
@@ -46,7 +46,7 @@ pub struct Palette {
     pub bg_hover: Color32,
     /// Pressed / selected row.
     pub bg_active: Color32,
-    /// The 64 px navigation rail (Hearth surface 2).
+    /// Raised container fill: segmented control, chips, notification card, settings nav.
     pub bg_rail: Color32,
 
     pub border: Color32,
