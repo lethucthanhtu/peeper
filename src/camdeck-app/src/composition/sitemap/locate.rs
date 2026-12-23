@@ -4,8 +4,12 @@
 //! The camera's stream is held open for the picture only, never while the helper computes. The
 //! job reads pictures and files; it sends the camera no command.
 
+use std::future::poll_fn;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use camdeck_core::ids::DeviceId;
@@ -18,7 +22,7 @@ use time::format_description::well_known::Rfc3339;
 use super::blocking;
 use crate::composition::runtime::{Notifier, Runtime};
 use crate::composition::scan::{
-    Helper, HomePose, LiveOutcome, fresh, grab, home_pose, judge, load_detector, locate_live,
+    Helper, HomePose, LiveOutcome, fresh, grab, home_pose, judge, load_detector, locate_in_turn,
     manifest_of, turned_deg,
 };
 use crate::sitemap::{Found, SitemapMsg, StopSignal};
@@ -29,9 +33,13 @@ use crate::state::scan::HomeCheck;
 const GRAB_LIMIT: Duration = Duration::from_secs(5);
 /// The pause before another try while the reopened stream has no new picture yet.
 const RETRY: Duration = Duration::from_millis(250);
+/// The longest a whole job may take, so that a hung lock, disk or model cannot keep the map from
+/// looking again. The helper was measured at 1.6 to 2.5 s. With every part at its own limit (5 s
+/// picture, 3 s mask search, 20 s helper) a job takes about 30 s, and this is twice that.
+const JOB_LIMIT: Duration = Duration::from_secs(60);
 
-/// One job at a time: the picture has a fixed name in the scan folder, and a stopped job may
-/// still be clearing up when the next one starts.
+/// One job at a time: the picture has a fixed name in the scan folder. A stopped job keeps the
+/// turn until its work on that file has ended.
 static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Starts the job. It answers with [`SitemapMsg::LiveLocated`], or not at all once `stop` is set.
@@ -40,12 +48,10 @@ pub(super) fn start(rt: &Runtime, device: &DeviceId, ticket: u64, stop: StopSign
     let (scans, data_dir) = (rt.data_dir().scans(), rt.data_dir().root().to_owned());
     let camera = device.clone();
     let job = async move {
-        let _turn = TURN.lock().await;
-        let Some(scan) = blocking(move || newest_scan(&scans, &camera))
-            .await
-            .flatten()
-        else {
-            return Found::Never;
+        let turn = TURN.lock().await;
+        let scan = match usable(blocking(move || newest_scan(&scans, &camera)).await) {
+            Ok(scan) => scan,
+            Err(found) => return found,
         };
         let Some(helper) = Helper::installed(data_dir) else {
             return Found::Never;
@@ -65,14 +71,41 @@ pub(super) fn start(rt: &Runtime, device: &DeviceId, ticket: u64, stop: StopSign
             return Found::NotNow;
         };
         let detector = Arc::new(Mutex::new(detector));
-        let outcome = locate_live(&helper, &scan.dir, &detector, Some(frame)).await;
+        let outcome = locate_in_turn(&helper, &scan.dir, &detector, Some(frame), turn).await;
         found(&scan.home, outcome)
     };
     rt.handle.spawn(async move {
-        if let Some(found) = unless_stopped(&stop, job).await {
+        if let Some(found) = unless_stopped(&stop, always_ends(job)).await {
             n.send(Msg::Sitemap(SitemapMsg::LiveLocated { ticket, found }));
         }
     });
+}
+
+/// The answer of `job`, or "not now" when it panics or takes longer than [`JOB_LIMIT`]. The job
+/// is dropped by then, which lets go of the stream and ends the helper.
+async fn always_ends(job: impl Future<Output = Found>) -> Found {
+    let mut job = pin!(job);
+    let caught = poll_fn(|cx| {
+        // A job that panicked is never polled again, so no broken state is seen.
+        match catch_unwind(AssertUnwindSafe(|| job.as_mut().poll(cx))) {
+            Ok(answer) => answer.map(Some),
+            Err(_) => Poll::Ready(None),
+        }
+    });
+    let answer = tokio::time::timeout(JOB_LIMIT, caught).await;
+    let why = match answer {
+        Ok(Some(found)) => return found,
+        Ok(None) => "panicked",
+        Err(_) => "took too long",
+    };
+    tracing::warn!(why, "live look given up");
+    Found::NotNow
+}
+
+/// The scan that `search` came back with, or the answer without one: `None` is a search that
+/// panicked, which says nothing about the scans.
+fn usable(search: Option<Option<Scan>>) -> Result<Scan, Found> {
+    search.ok_or(Found::NotNow)?.ok_or(Found::Never)
 }
 
 /// The answer of `job`, or `None` once `stop` is set. The job is dropped then, which lets go of

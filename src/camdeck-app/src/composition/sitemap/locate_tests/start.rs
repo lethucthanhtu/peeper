@@ -11,6 +11,9 @@ use super::*;
 use crate::sitemap::SitemapEffect;
 use crate::state::AppState;
 
+/// Taken by each test whose job waits for [`TURN`], which all tests of this process share.
+static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn runtime(home: &Path) -> (Runtime, AppState) {
     let dir = DataDir::resolve(Some(home.join("data").into()), Path::new("E:\\unused"));
     let state = AppState::new(&dir, &Config::default(), Layout::default());
@@ -47,6 +50,7 @@ async fn answer(rx: &mpsc::Receiver<Msg>) -> Option<Msg> {
 
 #[tokio::test(start_paused = true)]
 async fn a_camera_without_a_scan_answers_never_and_its_tile_stays_asleep() {
+    let _alone = ALONE.lock().await;
     let home = tempfile::tempdir().expect("tmp");
     let (mut rt, state) = runtime(home.path());
     let (handle, _rig) = tile();
@@ -72,6 +76,32 @@ async fn a_camera_without_a_scan_answers_never_and_its_tile_stays_asleep() {
         "{msg:?}"
     );
     assert_eq!(tile.holds(), 0, "the tile was never held");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_job_that_never_gets_its_turn_still_answers() {
+    let _alone = ALONE.lock().await;
+    let _hung = TURN.lock().await;
+    let home = tempfile::tempdir().expect("tmp");
+    let (rt, state) = runtime(home.path());
+    let (n, rx) = notifier();
+    let effect = SitemapEffect::LocateLive {
+        device: camera(),
+        ticket: 42,
+        stop: StopSignal::default(),
+    };
+    run(&rt, &state, effect, n);
+    let msg = answer(&rx).await;
+    assert!(
+        matches!(
+            msg,
+            Some(Msg::Sitemap(SitemapMsg::LiveLocated {
+                ticket: 42,
+                found: Found::NotNow
+            }))
+        ),
+        "{msg:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

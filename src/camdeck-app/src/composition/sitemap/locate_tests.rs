@@ -13,6 +13,8 @@ use tokio::sync::{broadcast, watch};
 
 use super::*;
 
+#[path = "locate_tests/ends.rs"]
+mod ends;
 #[path = "locate_tests/found.rs"]
 mod found_answer;
 #[path = "locate_tests/held.rs"]

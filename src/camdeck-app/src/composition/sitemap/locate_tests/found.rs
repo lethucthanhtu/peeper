@@ -74,7 +74,12 @@ fn a_picture_far_off_in_pitch_is_no_answer() {
 
 #[test]
 fn only_a_failure_that_may_pass_is_tried_again() {
-    for why in [Reason::NoMatch, Reason::NoFrame, Reason::TimeLimit] {
+    for why in [
+        Reason::NoMatch,
+        Reason::NoFrame,
+        Reason::TimeLimit,
+        Reason::Crashed,
+    ] {
         assert_eq!(found(&HOME, LiveOutcome::NotLocated(why)), Found::NotNow);
     }
     for why in [

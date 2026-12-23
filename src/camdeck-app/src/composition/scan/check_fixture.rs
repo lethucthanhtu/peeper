@@ -126,7 +126,7 @@ pub(super) async fn run(
 ) -> (Outcome, usize, Option<(u32, u32)>) {
     let calls = AtomicUsize::new(0);
     let size = Mutex::new(None);
-    let out = locate_with(dir, det, frame.into(), |name| {
+    let out = locate_with(dir, det, frame.into(), (), |name| {
         let (calls, size) = (&calls, &size);
         async move {
             calls.fetch_add(1, Ordering::SeqCst);

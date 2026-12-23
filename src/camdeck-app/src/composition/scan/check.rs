@@ -66,12 +66,17 @@ pub(crate) enum Reason {
     Masking,
     /// The helper is missing or broke, or a file could not be written.
     Helper,
+    /// The work on the picture panicked. That says nothing about the scan.
+    Crashed,
 }
 
 impl Reason {
     /// Whether asking again for the same scan cannot help.
     pub(crate) fn is_permanent(self) -> bool {
-        !matches!(self, Self::NoMatch | Self::NoFrame | Self::TimeLimit)
+        !matches!(
+            self,
+            Self::NoMatch | Self::NoFrame | Self::TimeLimit | Self::Crashed
+        )
     }
 }
 
@@ -107,34 +112,52 @@ pub(crate) async fn locate_live(
     detector: &SharedDetector,
     frame: Option<RgbImage>,
 ) -> Outcome {
-    locate_with(scan_dir, detector, frame, |name| async move {
+    locate_in_turn(helper, scan_dir, detector, frame, ()).await
+}
+
+/// [`locate_live`] for a caller that may drop the future and ask again. It lets go of `turn`
+/// only once the picture is deleted: a dropped future can leave work on a blocking thread, and
+/// that work must not delete the next caller's picture.
+pub(in crate::composition) async fn locate_in_turn(
+    helper: &Helper,
+    scan_dir: &Path,
+    detector: &SharedDetector,
+    frame: Option<RgbImage>,
+    turn: impl Send + 'static,
+) -> Outcome {
+    locate_with(scan_dir, detector, frame, turn, |name| async move {
         locate(&helper.exe, &helper.data_dir, scan_dir, &name).await
     })
     .await
 }
 
-/// [`locate_live`] with the helper replaced by `locator`, which gets the file's name
+/// [`locate_in_turn`] with the helper replaced by `locator`, which gets the file's name
 /// relative to `scan_dir`.
-async fn locate_with<F, Fut>(
+async fn locate_with<T, F, Fut>(
     scan_dir: &Path,
     detector: &SharedDetector,
     frame: Option<RgbImage>,
+    turn: T,
     locator: F,
 ) -> Outcome
 where
+    T: Send + 'static,
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Result<Located, StitchError>>,
 {
     let (dir, detector) = (scan_dir.to_owned(), Arc::clone(detector));
     // The guard is made inside the blocking task, so a write that is still running when this
     // future is dropped is cleaned up by the task itself.
-    let prepared = tokio::task::spawn_blocking(move || prepare(&dir, &detector, frame)).await;
-    let outcome = match prepared {
-        // Bound by name, so the file lives until the helper has answered.
-        Ok(Ok(_written)) => outcome_of(locator(LIVE_FRAME.to_owned()).await),
-        Ok(Err(reason)) => Outcome::NotLocated(reason),
-        Err(_) => Outcome::NotLocated(Reason::Helper),
+    // The file comes first in the pair, so it is deleted before the turn is let go.
+    let prepared =
+        tokio::task::spawn_blocking(move || (prepare(&dir, &detector, frame), turn)).await;
+    // Matched by reference, so the file and the turn live until the helper has answered.
+    let outcome = match &prepared {
+        Ok((Ok(_), _)) => outcome_of(locator(LIVE_FRAME.to_owned()).await),
+        Ok((Err(reason), _)) => Outcome::NotLocated(*reason),
+        Err(_) => Outcome::NotLocated(Reason::Crashed),
     };
+    drop(prepared);
     if let Outcome::NotLocated(reason) = outcome {
         tracing::debug!(
             ?reason,

@@ -15,6 +15,9 @@ use fixture::*;
 #[path = "check_guard_tests.rs"]
 mod guards;
 
+#[path = "check_turn_tests.rs"]
+mod turns;
+
 #[tokio::test]
 async fn a_placed_picture_is_located_and_the_file_is_gone_afterwards() {
     let tmp = good_scan();
@@ -101,7 +104,7 @@ async fn exactly_the_least_number_of_matches_is_enough() {
 #[test]
 fn only_a_later_picture_can_fix_the_reasons_that_may_pass() {
     use Reason::*;
-    for r in [NoMatch, NoFrame, TimeLimit] {
+    for r in [NoMatch, NoFrame, TimeLimit, Crashed] {
         assert!(!r.is_permanent(), "{r:?}");
     }
     for r in [NoStitch, FolderMissing, SizeMismatch, Masking, Helper] {
@@ -191,7 +194,7 @@ async fn masked_pixels_are_filled_in_the_written_file() {
     let det = detector(Ok(vec![person]));
     let seen = Mutex::new(None);
     let dir = tmp.path();
-    let out = locate_with(dir, &det, Some(live(64, 48)), |name| {
+    let out = locate_with(dir, &det, Some(live(64, 48)), (), |name| {
         let seen = &seen;
         async move {
             *lock(seen) = image::open(dir.join(name)).ok().map(|i| i.to_rgb8());
@@ -212,7 +215,7 @@ async fn a_dropped_future_deletes_the_file() {
     let det = detector(Ok(Vec::new()));
     let (asked, on_ask) = oneshot::channel();
     let dir = tmp.path();
-    let hung = locate_with(dir, &det, Some(live(64, 48)), |name| async move {
+    let hung = locate_with(dir, &det, Some(live(64, 48)), (), |name| async move {
         let _ = asked.send(dir.join(name).exists());
         std::future::pending::<Result<Located, StitchError>>().await
     });
@@ -257,7 +260,9 @@ async fn a_future_dropped_during_the_search_still_leaves_no_file() {
         go,
     };
     let det: SharedDetector = Arc::new(Mutex::new(Some(Box::new(gate) as Box<dyn MaskDetector>)));
-    let check = locate_with(tmp.path(), &det, Some(live(64, 48)), |_| async { never() });
+    let check = locate_with(tmp.path(), &det, Some(live(64, 48)), (), |_| async {
+        never()
+    });
     tokio::select! {
         _ = check => panic!("the search is held"),
         _ = on_start => {}

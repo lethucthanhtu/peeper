@@ -44,7 +44,9 @@ mod store;
 #[cfg(test)]
 mod stub;
 
-pub(in crate::composition) use check::{Helper, Outcome as LiveOutcome, locate_live, manifest_of};
+pub(in crate::composition) use check::{
+    Helper, Outcome as LiveOutcome, locate_in_turn, manifest_of,
+};
 pub(in crate::composition) use judge::{HomePose, fresh, home_pose, judge, turned_deg};
 #[cfg(test)]
 pub(in crate::composition) use {check::Reason, locate::Located};
