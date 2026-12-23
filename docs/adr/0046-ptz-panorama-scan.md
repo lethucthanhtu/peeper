@@ -234,7 +234,7 @@ Click-to-point is a **manual user move**, not part of a scan:
   - `frames/00.jpg … 13.jpg`: masked frames, q 90.
   - `panorama.jpg` and `panorama_preview.jpg`.
 - Local only. Nothing is uploaded or synced, and MCP gets no read access to scans.
-- No automatic retention. The viewer has a Delete button with confirmation that removes the folder. One exception: when a scan that the 2D map started by itself has completed, the map's own older scan folders of that camera are removed (ADR-0078 section 4); scans from the dialog, and folders whose manifest has no `origin`, are never removed.
+- No automatic retention. The viewer has a Delete button with confirmation that removes the folder. One exception: when a scan that the 2D map started by itself has completed, the map's own older scan folders of that camera, and only those, are removed (ADR-0078 section 4); older is decided by the `created` times in the manifests; scans from the dialog, and folders whose manifest has no `origin`, are never removed.
 - Scans are not added to the snapshot gallery.
 
 **Manifest v1** (`camdeck_pano::manifest::ScanManifest`, `#[serde(deny_unknown_fields)]` off so newer versions add fields):

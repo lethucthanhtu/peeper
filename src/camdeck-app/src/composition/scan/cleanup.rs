@@ -16,7 +16,8 @@ use time::format_description::well_known::Rfc3339;
 /// Removes from `root` the folders of earlier map scans of the camera in `newest`, the final
 /// manifest of the scan that just ended. Does nothing unless that was a completed map scan.
 ///
-/// A scan that is still running is newer than `newest`, so its folder is never one of them.
+/// A scan that is still running started after `newest`, so its folder is not one of them unless
+/// the clock was set back in between: its manifest looks like that of a scan a crash cut off.
 pub(super) fn remove_older(root: &Path, newest: &ScanManifest) {
     if newest.outcome != Outcome::Done || newest.origin != Some(StartOrigin::Map) {
         return;
