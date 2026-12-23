@@ -1,6 +1,6 @@
 //! Tests for the pan reach of a PTZ camera (synthetic data only).
 
-use camdeck_geo::ConfidenceLabel;
+use camdeck_geo::{ConfidenceLabel, Method, Source};
 use serde_json::Value;
 
 use super::*;
@@ -139,4 +139,53 @@ fn a_reach_is_only_recorded_for_a_camera_on_the_map() {
     assert_eq!(site.reach[&cam("a")], known);
     assert!(!site.set_reach(cam("not-on-the-map"), known));
     assert_eq!(site.reach.len(), 1);
+}
+
+#[test]
+fn the_field_of_view_of_a_panorama_is_fair() {
+    let seen = reach(-90.0, 90.0, 1.0, false).with_hfov(Some(62.0));
+    let hfov = seen.hfov_deg.expect("a field of view");
+    assert_eq!(hfov.value, 62.0);
+    assert_eq!(hfov.label(), ConfidenceLabel::Fair);
+    assert_eq!(hfov.source, Source::Auto(Method::SharedFeatures));
+}
+
+#[test]
+fn a_field_of_view_that_cannot_be_real_is_ignored() {
+    let plain = reach(-90.0, 90.0, 1.0, false);
+    let bad = [f64::NAN, f64::INFINITY, -60.0, 0.0, 19.9, 130.1, 360.0];
+    for deg in bad.map(Some).into_iter().chain([None]) {
+        assert_eq!(plain.with_hfov(deg), plain, "{deg:?}");
+    }
+    for deg in [20.0, 130.0] {
+        assert!(plain.with_hfov(Some(deg)).hfov_deg.is_some(), "{deg}");
+    }
+}
+
+#[test]
+fn the_field_of_view_survives_the_site_file_and_is_not_written_when_absent() {
+    let mut site = site_with_reach();
+    let json = String::from_utf8(site.to_bytes().expect("encodes")).expect("text");
+    let start = json.find("\"reach\"").expect("a reach");
+    let end = json[start..].find("confidence").expect("its span") + start;
+    assert!(!json[start..end].contains("hfov_deg"), "no empty field");
+
+    let seen = reach(-90.0, 90.0, 1.0, false).with_hfov(Some(62.0));
+    site.reach.insert(cam("a"), seen);
+    let opened = SiteFile::from_bytes(&site.to_bytes().expect("encodes")).expect("opens");
+    assert_eq!(opened.file.reach[&cam("a")], seen);
+}
+
+#[test]
+fn a_later_scan_without_a_field_of_view_keeps_the_known_one() {
+    let mut site = tests_site();
+    let known = reach(-90.0, 90.0, 1.0, false).with_hfov(Some(62.0));
+    assert!(site.set_reach(cam("a"), known));
+    let later = reach(-45.0, 45.0, 1.0, false);
+    assert!(site.set_reach(cam("a"), later));
+    assert_eq!(site.reach[&cam("a")].span_deg(), 90.0);
+    assert_eq!(site.reach[&cam("a")].hfov_deg, known.hfov_deg);
+    assert!(site.set_reach(cam("a"), later.with_hfov(Some(70.0))));
+    let newest = site.reach[&cam("a")].hfov_deg.expect("a field of view");
+    assert_eq!(newest.value, 70.0);
 }

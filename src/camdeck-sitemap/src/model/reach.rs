@@ -5,6 +5,8 @@
 //! the confidence label (rough, fair or good) come out of the same rule as every other value
 //! on the map.
 
+use std::ops::RangeInclusive;
+
 use camdeck_geo::{ConfidenceLabel, Estimate, Method, Source};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +22,9 @@ const GOOD_SIGMA: f32 = 0.05;
 const FAIR_SIGMA: f32 = 0.20;
 /// Relative sigma that makes the label rough (the rule says above 0.30).
 const ROUGH_SIGMA: f32 = 0.50;
+/// Horizontal fields of view a frame can have, degrees. Narrower is a zoomed-in lens and wider a
+/// fisheye; the stitch models neither, so such a value means its focal length went wrong.
+const FRAME_HFOV_DEG: RangeInclusive<f64> = 20.0..=130.0;
 
 /// The pan range a PTZ camera was seen to cover, in degrees around its home position.
 ///
@@ -35,6 +40,10 @@ pub struct PanReach {
     pub to_deg: f32,
     /// The span (`to_deg - from_deg`) with how sure the scan is of it.
     pub confidence: Estimate<f32>,
+    /// The horizontal field of view of one frame, degrees, as the stitch of the scan measured
+    /// it; `None` when it gave none, as in a file from before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hfov_deg: Option<Estimate<f32>>,
 }
 
 impl PanReach {
@@ -78,7 +87,31 @@ impl PanReach {
                 cov: (sigma * span) * (sigma * span),
                 source: Source::Auto(Method::SharedFeatures),
             },
+            hfov_deg: None,
         })
+    }
+
+    /// The reach with the field of view the scan's stitch measured, which is fair at best
+    /// (ADR-0078). A value that is missing, not a number or outside [`FRAME_HFOV_DEG`] changes
+    /// nothing.
+    #[must_use]
+    pub fn with_hfov(mut self, deg: Option<f64>) -> Self {
+        if let Some(deg) = deg.filter(|deg| FRAME_HFOV_DEG.contains(deg)) {
+            let value = deg as f32;
+            self.hfov_deg = Some(Estimate {
+                value,
+                cov: (FAIR_SIGMA * value) * (FAIR_SIGMA * value),
+                source: Source::Auto(Method::SharedFeatures),
+            });
+        }
+        self
+    }
+
+    /// This reach, with the field of view of the `older` one when this scan measured none.
+    #[must_use]
+    pub(super) fn or_hfov_of(mut self, older: Option<&Self>) -> Self {
+        self.hfov_deg = self.hfov_deg.or(older.and_then(|o| o.hfov_deg));
+        self
     }
 
     /// How wide the range is, degrees.

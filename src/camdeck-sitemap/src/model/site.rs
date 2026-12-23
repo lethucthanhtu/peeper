@@ -179,11 +179,13 @@ impl SiteFile {
     }
 
     /// Record how far `camera` was seen to turn. Returns `false` and records nothing when the
-    /// camera has no view on the map, so a reach never outlives its camera.
+    /// camera has no view on the map, so a reach never outlives its camera. A field of view an
+    /// earlier scan measured stays when this one has none.
     pub fn set_reach(&mut self, camera: CameraKey, reach: PanReach) -> bool {
         if !self.cameras.keys().any(|v| v.camera == camera) {
             return false;
         }
+        let reach = reach.or_hfov_of(self.reach.get(&camera));
         self.reach.insert(camera, reach);
         true
     }
