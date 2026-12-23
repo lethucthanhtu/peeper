@@ -9,6 +9,8 @@ use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::pose_watch::{MoveCause, on_ptz};
 use camdeck_sitemap::{CameraKey, ViewKey};
 
+use super::Now;
+use super::auto_scan;
 use super::heading::forget_moved_headings;
 use super::layout::without_new_offline;
 use super::offline;
@@ -30,17 +32,23 @@ pub(crate) fn device_of(state: &AppState, key: &CameraKey) -> Option<camdeck_cor
         .find(|id| key_of(state, id) == *key)
 }
 
-fn wrap(effects: impl IntoIterator<Item = SitemapEffect>) -> Vec<Effect> {
+/// The effects of the map as effects of the app.
+pub(super) fn wrap(effects: impl IntoIterator<Item = SitemapEffect>) -> Vec<Effect> {
     effects.into_iter().map(Effect::Sitemap).collect()
 }
 
-/// Applies one [`SitemapMsg`]. Every effect it returns is an [`Effect::Sitemap`]; none moves a
-/// camera.
+/// Applies one [`SitemapMsg`]. No [`SitemapEffect`] it returns moves a camera; only the messages
+/// that run panorama scans ([`sweep`]) also return the effects of the scan feature, which do.
 ///
 /// The first time a map exists, it also asks the 3D gate to look at this PC, so the Map screen can
 /// say at once whether the first 3D build is possible (developer-preview builds only).
 pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
-    let mut effects = step(state, m);
+    update_at(state, m, Now::at(Instant::now()))
+}
+
+/// [`update`] at a given moment.
+pub(super) fn update_at(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
+    let mut effects = step(state, m, now);
     if state.preview
         && state.sitemap.site.is_some()
         && matches!(
@@ -56,7 +64,7 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
     effects
 }
 
-fn step(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
+fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
     match m {
         SitemapMsg::Load => wrap([SitemapEffect::Load]),
         SitemapMsg::Loaded(opened) => {
@@ -83,10 +91,16 @@ fn step(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
             state.sitemap.sweep.reset();
             start(state)
         }
-        SitemapMsg::SweepThenBuild(plans) => sweep::begin(state, plans, Instant::now()),
-        SitemapMsg::CancelBuild if state.sitemap.sweep.is_active() => {
-            sweep::cancel(state, Instant::now())
+        SitemapMsg::SweepThenBuild(plans) => sweep::begin(state, plans, now),
+        SitemapMsg::MapShown(caps) => auto_scan::shown(state, caps, now),
+        SitemapMsg::MapHidden => auto_scan::hidden(state),
+        SitemapMsg::ScansLoaded(file) => auto_scan::loaded(state, file, now),
+        SitemapMsg::ScansUnreadable => {
+            state.sitemap.scans.unreadable();
+            Vec::new()
         }
+        SitemapMsg::ScansSaved { ticket, ok } => sweep::record_saved(state, ticket, ok, now),
+        SitemapMsg::CancelBuild if state.sitemap.sweep.is_active() => sweep::cancel(state, now),
         SitemapMsg::CancelBuild => forward(&mut state.sitemap, BuildMsg::Cancel),
         SitemapMsg::RetryInDaylight => {
             if state.sitemap.read_only || state.sitemap.retry.waiting {

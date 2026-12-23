@@ -8,14 +8,17 @@
 //! - [`observe`] watches the effects the app is about to run and tells the pose tracker when a
 //!   camera was moved, so its stored pose stops applying.
 //!
-//! The map never commands a camera by itself: it reacts to moves somebody else made. The one
-//! exception is "Sweep PTZ cameras first" ([`sweep`]), which runs panorama scans, and every
-//! scan move there belongs to the scan feature's own `Start`, never to a [`SitemapEffect`]. No
+//! The map moves a camera in one way only: it runs panorama scans, one after another
+//! ([`sweep`]). The owner asks for them with "Sweep PTZ cameras first", or the open Map screen
+//! scans the PTZ cameras that are due by itself ([`due_plans`], ADR-0078 section 4). Every move
+//! belongs to the scan feature's own `Start`. To all other moves the map only reacts. No
 //! [`SitemapEffect`] can move a camera (the test `no_sitemap_effect_moves_a_camera` matches every
 //! variant), and the site file holds no tracks, appearance data or per-crossing timestamps.
 
 use std::collections::BTreeMap;
 
+use camdeck_core::caps::PtzCaps;
+use camdeck_core::ids::DeviceId;
 use camdeck_geo::{Estimate, Method};
 use camdeck_sitemap::build::{Build, Frames};
 use camdeck_sitemap::model::SiteFile;
@@ -23,6 +26,7 @@ use camdeck_sitemap::pose::PoseState;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
 mod analysis;
+mod auto_scan;
 mod daylight;
 mod edit;
 mod facing;
@@ -31,6 +35,7 @@ mod heading;
 mod layout;
 mod offline;
 mod pairs;
+mod scan_record;
 pub mod sweep;
 mod update;
 pub mod zones;
@@ -39,6 +44,9 @@ pub mod zones;
 mod tests;
 
 pub use analysis::{CameraAnalysis, Look, Sighting};
+pub(crate) use auto_scan::Visit;
+pub(crate) use auto_scan::unix_now;
+pub use auto_scan::{Now, due_plans};
 pub use daylight::{DAYLIGHT_HOUR, Retry, next_daylight};
 pub use edit::{DistanceRefused, MAX_POSITION_M, clean_edit, distance_between, distance_edit};
 pub use facing::facings;
@@ -46,6 +54,7 @@ pub(crate) use facing::{forget, observed};
 pub use grid::{reach_m, regrid};
 pub use layout::{build_all, build_site};
 pub use pairs::{MIN_INLIER_SHARE, inlier_share};
+pub use scan_record::{ScanBook, ScanRecord, ScanRecords, ScanState};
 pub(crate) use update::{device_of, key_of};
 pub use update::{observe, observe_at, update};
 
@@ -65,8 +74,14 @@ pub struct SitemapState {
     pub(crate) analyses: BTreeMap<CameraKey, CameraAnalysis>,
     /// "Try again in daylight": a build waiting for the next morning.
     pub retry: Retry,
-    /// "Sweep PTZ cameras first": the scans of the running sweep and what they found.
+    /// The panorama scans the map runs one after another, and what they found.
     pub sweep: sweep::Sweep,
+    /// How the last scan of each PTZ camera went, which decides whether it is due again.
+    pub scans: ScanBook,
+    /// Whether the Map screen is open and had its automatic pass.
+    pub(crate) visit: Visit,
+    /// What each camera can do, as the Map screen last told ([`SitemapMsg::MapShown`]).
+    pub(crate) ptz_caps: BTreeMap<DeviceId, PtzCaps>,
     /// The pans the PTZ observer read, per camera, for the facing marks. In memory only.
     pub pans: BTreeMap<CameraKey, camdeck_sitemap::facing::PanTrack>,
     /// The 3D first build started from the Map screen (ADR-0073).
@@ -88,7 +103,8 @@ pub enum SitemapMsg {
     Unreadable,
     /// The owner pressed "Build map from cameras" (or "Build again").
     StartBuild,
-    /// The owner pressed Cancel (during a sweep this stops the running scan).
+    /// The owner pressed Cancel. During a sweep this stops the running scan and drops the other
+    /// cameras; the build from stills follows once the camera is home.
     CancelBuild,
     /// The owner pressed "Forget learned paths" on the Map toolbar.
     ForgetLearned,
@@ -96,6 +112,26 @@ pub enum SitemapMsg {
     /// camera and the scan plan the UI made for it; no session approval is needed (ADR-0078
     /// section 4). The cameras are scanned one after another, then the normal build runs.
     SweepThenBuild(Vec<(camdeck_core::ids::DeviceId, crate::state::scan::ScanPlan)>),
+    /// The Map screen is open. Carries what each PTZ camera can do, which only the running
+    /// streams know; a camera not listed is never scanned. Scans the cameras that are due, one
+    /// after another, then builds. Safe to send again: it does nothing when the map is
+    /// read-only, a build or a pass is running, or no camera is due.
+    MapShown(Vec<(DeviceId, PtzCaps)>),
+    /// The Map screen was left: the running scan finishes and the camera goes home, no further
+    /// camera starts, and the build follows.
+    MapHidden,
+    /// The scan records were read (empty when there is no file yet).
+    ScansLoaded(ScanRecords),
+    /// The scan records exist but could not be read. The file is kept as it is and no camera
+    /// moves by itself in this session.
+    ScansUnreadable,
+    /// Writing the scan records ended.
+    ScansSaved {
+        /// The ticket of the [`SitemapEffect::SaveScans`] this answers.
+        ticket: u64,
+        /// The records are on the disk.
+        ok: bool,
+    },
     /// The owner asked to build again at the next [`DAYLIGHT_HOUR`]:00.
     RetryInDaylight,
     /// The owner cancelled that wait.
@@ -189,6 +225,16 @@ pub enum SitemapEffect {
     /// Wait until the next [`DAYLIGHT_HOUR`]:00 local time; answers with
     /// [`SitemapMsg::DaylightDue`].
     WakeInDaylight {
+        /// The ticket to answer with.
+        ticket: u64,
+    },
+    /// Read `scans.json`; answers with [`SitemapMsg::ScansLoaded`] or
+    /// [`SitemapMsg::ScansUnreadable`].
+    LoadScans,
+    /// Write `scans.json` atomically; answers with [`SitemapMsg::ScansSaved`].
+    SaveScans {
+        /// Every record, not only the changed one.
+        records: ScanRecords,
         /// The ticket to answer with.
         ticket: u64,
     },

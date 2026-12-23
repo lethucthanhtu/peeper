@@ -19,7 +19,7 @@ use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::build::Frames;
 
 use super::runtime::{Notifier, Runtime};
-use crate::sitemap::{SitemapEffect, SitemapMsg, build_all};
+use crate::sitemap::{SitemapEffect, SitemapMsg, build_all, unix_now};
 use crate::state::{AppState, Msg};
 
 mod analyse;
@@ -29,6 +29,7 @@ mod lines;
 mod looks;
 mod night;
 mod people;
+mod scan_records;
 mod stills;
 mod store;
 
@@ -36,6 +37,7 @@ mod store;
 mod tests;
 
 pub use analyse::{Evidence, ImageEvidence, analyse, sky_share};
+pub use scan_records::{FsScanRecordStore, ScanRecordStore};
 pub use stills::CameraStills;
 pub use store::{FsSiteStore, FsStillStore, SiteStore, StillStore};
 
@@ -91,7 +93,7 @@ impl Saves {
     }
 }
 
-/// What [`Saves::in_order`] did with a map.
+/// What [`Saves::in_order`] did with a save.
 #[derive(Debug, PartialEq, Eq)]
 enum Saved {
     Written,
@@ -105,12 +107,6 @@ fn shared_saves() -> Arc<Saves> {
     SAVES.get_or_init(Arc::default).clone()
 }
 
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
 /// Executes site map effects against its collaborators.
 pub struct Runner {
     source: Arc<dyn StillSource>,
@@ -121,6 +117,11 @@ pub struct Runner {
     saves: Arc<Saves>,
     /// Where this runner's save stands in the order of the saves.
     ticket: u64,
+    /// The records of the panorama scans, with their own save order beside the map's.
+    scans: Arc<dyn ScanRecordStore>,
+    scan_saves: Arc<Saves>,
+    /// Where this runner's record save stands in the order of the record saves.
+    scan_ticket: u64,
     /// One second of waiting between two stills; zero in tests.
     second: Duration,
     /// The local time, for the wait until daylight.
@@ -135,11 +136,15 @@ impl Runner {
     /// The production runner: files under `data_root`, stills from `source`.
     pub fn new(data_root: &Path, source: Arc<dyn StillSource>) -> Self {
         let saves = shared_saves();
+        let scan_saves = scan_records::shared_saves();
         Self {
             source,
             ticket: saves.ticket(),
             saves,
             site: Arc::new(FsSiteStore::new(data_root)),
+            scans: Arc::new(FsScanRecordStore::new(data_root)),
+            scan_ticket: scan_saves.ticket(),
+            scan_saves,
             stills: Arc::new(FsStillStore::new(data_root)),
             evidence: Arc::new(ImageEvidence::default()),
             generation: shared_generation(),
@@ -179,6 +184,8 @@ impl Runner {
                 })
             }
             SitemapEffect::Save(site) => self.save(&site),
+            SitemapEffect::LoadScans => Some(self.load_scans()),
+            SitemapEffect::SaveScans { records, ticket } => Some(self.save_scans(&records, ticket)),
             // The 3D build runs in `run`, beside the runner, never in it.
             SitemapEffect::Build3d(_) => None,
             SitemapEffect::DeleteStills => {

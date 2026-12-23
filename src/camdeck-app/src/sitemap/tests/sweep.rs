@@ -52,13 +52,13 @@ fn plans(n: u8) -> Vec<(DeviceId, ScanPlan)> {
     (0..n).map(|i| (dev(i), a_plan())).collect()
 }
 
-fn grabs(fx: &[Effect]) -> usize {
+pub(super) fn grabs(fx: &[Effect]) -> usize {
     fx.iter()
         .filter(|e| matches!(e, Effect::Sitemap(SitemapEffect::GrabStills { .. })))
         .count()
 }
 
-fn scans(fx: &[Effect]) -> bool {
+pub(super) fn scans(fx: &[Effect]) -> bool {
     fx.iter().any(|e| matches!(e, Effect::Scan(_)))
 }
 
@@ -88,7 +88,7 @@ fn pose(index: u32, yaw: f64) -> FramePose {
 }
 
 /// A finished scan of camera `n`: the frame at home sits at yaw 10, the range is -30..170.
-fn report(n: u8, placed: u32, lost: u32, cut: bool) -> ScanReport {
+pub(super) fn report(n: u8, placed: u32, lost: u32, cut: bool) -> ScanReport {
     ScanReport {
         device: dev(n),
         mode: ScanMode::Preset,
@@ -118,23 +118,34 @@ fn report(n: u8, placed: u32, lost: u32, cut: bool) -> ScanReport {
 }
 
 /// The scan of the first camera is over: the controller is idle again, as when the hook runs.
-fn finish(st: &mut AppState, rep: &ScanReport) -> Vec<Effect> {
+pub(super) fn finish(st: &mut AppState, rep: &ScanReport) -> Vec<Effect> {
     st.scan.controller = ScanController::default();
-    scan_finished(st, rep, Instant::now())
+    scan_finished(st, rep, Now::at(Instant::now()))
 }
 
-fn runner(st: &mut AppState, input: ScanInput, now: Instant) -> Vec<Effect> {
+pub(super) fn runner(st: &mut AppState, input: ScanInput, now: Instant) -> Vec<Effect> {
     let seq = st.scan.seq;
     reduce_at(st, ScanEvent::Runner { seq, input }, now)
 }
 
 /// Lets a stopped scan finish: the move answers, the cooldown passes, the park answers.
-fn wind_down(st: &mut AppState) -> Vec<Effect> {
+pub(super) fn wind_down(st: &mut AppState) -> Vec<Effect> {
     let now = Instant::now();
     runner(st, ScanInput::MoveDone, now);
     let later = now + ScanBudget::COOLDOWN + Duration::from_secs(1);
     runner(st, ScanInput::Tick, later);
     runner(st, ScanInput::ParkDone, later)
+}
+
+/// Uses up the scan moves of this hour with scans that are cut short.
+pub(super) fn spend_budget(st: &mut AppState) {
+    let now = Instant::now();
+    let ctl = &mut st.scan.controller;
+    for _ in 0..ScanBudget::MOVES_PER_WINDOW {
+        let (device, plan) = (dev(0), a_plan());
+        ctl.step(now, ScanInput::Start { device, plan });
+        ctl.step(now, ScanInput::Abort(AbortReason::Shutdown));
+    }
 }
 
 #[test]
@@ -268,29 +279,33 @@ fn a_cut_scan_is_at_best_fair() {
 }
 
 #[test]
-fn a_scan_without_a_usable_stitch_falls_back_to_stills() {
+fn a_scan_without_a_usable_stitch_is_noted_and_the_sweep_goes_on() {
     let mut st = approved(2);
     go(&mut st, SitemapMsg::SweepThenBuild(plans(2)));
     let mut rep = report(0, 4, 0, false);
     rep.stitch = None;
     let fx = finish(&mut st, &rep);
-    assert!(!scans(&fx), "the second camera is not swept: {fx:?}");
-    assert_eq!(grabs(&fx), 2);
+    assert!(scans(&fx), "the second camera is swept: {fx:?}");
+    assert_eq!(grabs(&fx), 0);
     assert_eq!(st.sitemap.sweep.note(), Some(Fallback::Failed));
     assert!(st.sitemap.sweep.take_reaches().is_empty());
+    let fx = finish(&mut st, &report(1, 4, 0, false));
+    assert_eq!(grabs(&fx), 2);
+    assert_eq!(st.sitemap.sweep.note(), Some(Fallback::Failed));
 }
 
 #[test]
 fn another_camera_finishing_a_scan_does_not_move_the_sweep() {
     let mut st = approved(2);
     go(&mut st, SitemapMsg::SweepThenBuild(plans(1)));
-    let fx = scan_finished(&mut st, &report(1, 4, 0, false), Instant::now());
-    assert!(fx.is_empty(), "{fx:?}");
+    let fx = scan_finished(&mut st, &report(1, 4, 0, false), Now::at(Instant::now()));
+    assert!(!scans(&fx), "{fx:?}");
+    assert_eq!(grabs(&fx), 0);
     assert_eq!(st.sitemap.sweep.current(), Some(&dev(0)));
 }
 
 #[test]
-fn an_aborted_scan_through_the_reducer_falls_back_and_still_builds() {
+fn an_aborted_scan_through_the_reducer_is_noted_and_the_sweep_goes_on() {
     let mut st = approved(2);
     go(&mut st, SitemapMsg::SweepThenBuild(plans(2)));
     runner(
@@ -304,12 +319,8 @@ fn an_aborted_scan_through_the_reducer_falls_back_and_still_builds() {
             .any(|e| matches!(e, Effect::Scan(ScanEffect::Finish { .. }))),
         "{fx:?}"
     );
-    assert_eq!(grabs(&fx), 2, "the stills build runs: {fx:?}");
-    assert!(
-        !st.scan.is_scanning(&dev(1)),
-        "the second camera is skipped"
-    );
-    assert!(!st.sitemap.sweep.is_active());
+    assert_eq!(grabs(&fx), 0, "the build waits: {fx:?}");
+    assert!(st.scan.is_scanning(&dev(1)), "the second camera is swept");
     assert_eq!(
         st.sitemap.sweep.note(),
         Some(Fallback::Aborted(AbortReason::DeviceGone))
@@ -317,17 +328,30 @@ fn an_aborted_scan_through_the_reducer_falls_back_and_still_builds() {
 }
 
 #[test]
-fn cancel_stops_the_scan_and_clears_the_queue_without_a_build() {
+fn cancel_stops_the_scan_clears_the_queue_and_builds_from_stills() {
     let mut st = approved(2);
     go(&mut st, SitemapMsg::SweepThenBuild(plans(2)));
     let fx = go(&mut st, SitemapMsg::CancelBuild);
-    assert_eq!(grabs(&fx), 0);
-    assert!(!st.sitemap.sweep.is_active());
+    assert_eq!(grabs(&fx), 0, "the camera goes home first");
+    assert!(st.sitemap.sweep.is_active());
     let fx = wind_down(&mut st);
-    assert_eq!(grabs(&fx), 0, "no build after a cancel: {fx:?}");
+    assert_eq!(grabs(&fx), 2, "the stills build follows: {fx:?}");
+    assert!(!st.sitemap.sweep.is_active());
     assert!(!st.scan.is_scanning(&dev(0)));
     assert!(!st.scan.is_scanning(&dev(1)));
-    assert!(!st.sitemap.build.is_busy());
+    assert!(st.sitemap.build.is_busy());
+}
+
+#[test]
+fn leaving_the_map_during_a_sweep_starts_no_other_camera() {
+    let mut st = approved(2);
+    go(&mut st, SitemapMsg::SweepThenBuild(plans(2)));
+    assert!(go(&mut st, SitemapMsg::MapHidden).is_empty());
+    assert!(st.scan.is_scanning(&dev(0)));
+    let fx = finish(&mut st, &report(0, 4, 0, false));
+    assert!(!scans(&fx), "{fx:?}");
+    assert_eq!(grabs(&fx), 2);
+    assert!(!st.sitemap.sweep.is_active());
 }
 
 #[test]

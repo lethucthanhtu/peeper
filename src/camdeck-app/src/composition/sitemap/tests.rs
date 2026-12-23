@@ -14,6 +14,7 @@ use crate::sitemap::CameraAnalysis;
 
 mod build3d;
 mod daylight;
+mod scan_records;
 mod stills;
 
 fn cam(n: u8) -> CameraKey {
@@ -196,6 +197,9 @@ fn runner_on(fakes: &Fakes, saves: Arc<Saves>) -> Runner {
         saves,
         source: fakes.source.clone(),
         site: fakes.site.clone(),
+        scans: Arc::new(scan_records::NoRecords),
+        scan_saves: Arc::default(),
+        scan_ticket: 1,
         stills: fakes.stills.clone(),
         evidence: Arc::new(NoFindings),
         generation: Generation::default(),

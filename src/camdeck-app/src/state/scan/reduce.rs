@@ -303,6 +303,7 @@ fn apply(
     }
     // A sweep from the site map goes on to its next camera, or to the build.
     if let Some(report) = finished {
+        let now = crate::sitemap::Now::at(now);
         fx.extend(crate::sitemap::sweep::scan_finished(state, &report, now));
     }
     fx

@@ -14,6 +14,10 @@ use camdeck_sitemap::{CameraKey, View, ViewKey};
 use super::*;
 use crate::state::{AppState, Effect, Msg, PtzCmd};
 
+mod auto_scan;
+mod auto_scan_pass;
+mod auto_scan_records;
+mod auto_scan_start;
 mod daylight;
 mod distance;
 mod facing;
@@ -573,6 +577,8 @@ fn moves_a_camera(e: &SitemapEffect) -> bool {
         | SitemapEffect::Save(_)
         | SitemapEffect::DeleteStills
         | SitemapEffect::WakeInDaylight { .. }
+        | SitemapEffect::LoadScans
+        | SitemapEffect::SaveScans { .. }
         | SitemapEffect::Build3d(_) => false,
     }
 }
@@ -619,6 +625,14 @@ fn no_sitemap_effect_moves_a_camera() {
         SitemapMsg::CancelRetry,
         SitemapMsg::RetryLost(1),
         SitemapMsg::Failed("disk".into()),
+        SitemapMsg::MapShown(Vec::new()),
+        SitemapMsg::ScansLoaded(ScanRecords::default()),
+        SitemapMsg::ScansSaved {
+            ticket: 1,
+            ok: true,
+        },
+        SitemapMsg::MapHidden,
+        SitemapMsg::ScansUnreadable,
     ];
     let mut st = state_with(2);
     for m in msgs {

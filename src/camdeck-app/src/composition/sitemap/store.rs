@@ -12,22 +12,22 @@ use camdeck_sitemap::model::{FileError, Opened, SiteFile};
 use sha2::{Digest, Sha256};
 
 /// Name of the folder under the data directory.
-const DIR: &str = "sitemap";
+pub(super) const DIR: &str = "sitemap";
 /// Name of the site file.
 const SITE_FILE: &str = "site.json";
 /// Name of the folder that holds the temporary stills of a build.
 const STILLS_DIR: &str = "stills";
 
-/// Why the site file could not be read or written.
+/// Why a file of the site map (`site.json` or `scans.json`) could not be read or written.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     /// The disk refused.
     #[error("site map file: {0}")]
     Io(#[from] io::Error),
-    /// The file is not a site map this app can open.
+    /// The file is not one this app can open.
     #[error("{0}")]
     Format(#[from] FileError),
-    /// The map serialised to nothing, so writing it would destroy the old file.
+    /// The content serialised to nothing, so writing it would destroy the old file.
     #[error("the site map could not be serialised")]
     Empty,
 }
