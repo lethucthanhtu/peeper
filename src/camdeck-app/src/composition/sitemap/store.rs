@@ -80,22 +80,20 @@ impl SiteStore for FsSiteStore {
     }
 
     fn save(&self, site: &SiteFile) -> Result<(), StoreError> {
-        self.write(&site.to_bytes()?)
+        replace(&self.path, &site.to_bytes()?)
     }
 }
 
-impl FsSiteStore {
-    /// Replaces the file with `bytes` (temp file, fsync, rename). Empty bytes are refused so
-    /// a bug upstream can never replace a good file with nothing.
-    pub(super) fn write(&self, bytes: &[u8]) -> Result<(), StoreError> {
-        if bytes.is_empty() {
-            return Err(StoreError::Empty);
-        }
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        Ok(write_atomic(&self.path, bytes)?)
+/// Replaces the file at `path` with `bytes` (temp file, fsync, rename), making its folder when
+/// needed. Empty bytes are refused so a bug upstream can never replace a good file with nothing.
+pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    if bytes.is_empty() {
+        return Err(StoreError::Empty);
     }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    Ok(write_atomic(path, bytes)?)
 }
 
 /// The stills under `<DataDir>/sitemap/stills`, one file per still. File names are a hash of the

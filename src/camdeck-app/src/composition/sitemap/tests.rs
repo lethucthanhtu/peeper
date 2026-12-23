@@ -583,7 +583,10 @@ fn atomic_write_leaves_old_file_on_crash() {
     assert_eq!(std::fs::read(site_path(dir.path())).expect("read"), before);
     assert_eq!(store.load().expect("load").expect("a file").file, site);
     // A save that cannot be serialised is refused and the old file stays.
-    assert!(matches!(store.write(&[]), Err(StoreError::Empty)));
+    assert!(matches!(
+        store::replace(&site_path(dir.path()), &[]),
+        Err(StoreError::Empty)
+    ));
     assert_eq!(std::fs::read(site_path(dir.path())).expect("read"), before);
 }
 

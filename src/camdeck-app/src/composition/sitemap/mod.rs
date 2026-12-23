@@ -74,9 +74,24 @@ impl Saves {
     fn ticket(&self) -> u64 {
         self.next.fetch_add(1, Ordering::SeqCst) + 1
     }
+
+    /// Runs `write` for the save with `ticket` unless a newer save is on the disk already.
+    fn in_order(
+        &self,
+        ticket: u64,
+        write: impl FnOnce() -> Result<(), store::StoreError>,
+    ) -> Result<Saved, store::StoreError> {
+        let mut written = lock(&self.written);
+        if ticket < *written {
+            return Ok(Saved::Superseded);
+        }
+        write()?;
+        *written = ticket;
+        Ok(Saved::Written)
+    }
 }
 
-/// What [`Runner::ordered_save`] did with a map.
+/// What [`Saves::in_order`] did with a map.
 #[derive(Debug, PartialEq, Eq)]
 enum Saved {
     Written,
@@ -188,13 +203,7 @@ impl Runner {
         &self,
         site: &camdeck_sitemap::model::SiteFile,
     ) -> Result<Saved, store::StoreError> {
-        let mut written = lock(&self.saves.written);
-        if self.ticket < *written {
-            return Ok(Saved::Superseded);
-        }
-        self.site.save(site)?;
-        *written = self.ticket;
-        Ok(Saved::Written)
+        self.saves.in_order(self.ticket, || self.site.save(site))
     }
 
     /// Startup: sweeps stills a crash left behind, then reads the saved map. A file that cannot
