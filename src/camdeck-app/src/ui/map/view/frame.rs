@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 
-use crate::i18n::map::{map2d, map2d_canvas as say};
+use crate::i18n::map::map2d_canvas as say;
 use crate::ui::theme::{self, text};
 
 /// The height of one legend row and of the caption line, pixels.
@@ -131,7 +131,7 @@ pub(crate) fn legend(ui: &mut egui::Ui, rect: Rect, entries: &[Entry]) {
     painter.text(
         Pos2::new(rect.left(), y + ROW_H * 0.5),
         egui::Align2::LEFT_CENTER,
-        map2d::subtitle(),
+        say::caption(),
         theme::font(text::CAPTION),
         p.text_faint,
     );

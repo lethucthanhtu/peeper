@@ -26,6 +26,13 @@ use crate::ui::theme;
 
 /// The shapes drawn wholly or partly on the canvas in `shot`, and the canvas's rectangle.
 pub(super) fn drawn(shot: Shot) -> (Rect, Vec<ClippedShape>) {
+    let (rect, mut shapes) = drawn_all(shot);
+    shapes.retain(|c| rect.intersects(c.shape.visual_bounding_rect()));
+    (rect, shapes)
+}
+
+/// Every shape of the window in `shot`, and the canvas's rectangle.
+pub(super) fn drawn_all(shot: Shot) -> (Rect, Vec<ClippedShape>) {
     let Shot { state, mut view } = shot;
     let mut sketch = Map2dState::default();
     let mut grid = GridMemory::default();
@@ -42,9 +49,7 @@ pub(super) fn drawn(shot: Shot) -> (Rect, Vec<ClippedShape>) {
         });
     harness.run_steps(3);
     let rect = harness.get_by_label(scale::surface()).rect();
-    let shapes = harness.output().shapes.iter();
-    let on_canvas = shapes.filter(|c| rect.intersects(c.shape.visual_bounding_rect()));
-    (rect, on_canvas.cloned().collect())
+    (rect, harness.output().shapes.clone())
 }
 
 /// The words on the canvas, each with its box; words cut off by the clip rectangle are left out.

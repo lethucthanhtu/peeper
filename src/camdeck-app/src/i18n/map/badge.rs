@@ -59,7 +59,7 @@ pub fn t_in(lang: Lang, word: Word) -> &'static str {
 fn en(word: Word) -> &'static str {
     match word {
         Word::Auto => "Auto",
-        Word::Owner => "By you",
+        Word::Owner => "Owner",
         Word::Default => "Default",
         Word::Unsure => "Unsure",
         Word::Position => "Position",
@@ -80,7 +80,7 @@ fn en(word: Word) -> &'static str {
 fn vi(word: Word) -> &'static str {
     match word {
         Word::Auto => "Tự động",
-        Word::Owner => "Bạn đặt",
+        Word::Owner => "Chủ nhà",
         Word::Default => "Mặc định",
         Word::Unsure => "Chưa rõ",
         Word::Position => "Vị trí",
@@ -195,6 +195,12 @@ mod tests {
             assert!(!en.is_empty() && !vi.is_empty(), "{word:?}");
             assert_ne!(en, vi, "{word:?} is not translated");
         }
+    }
+
+    #[test]
+    fn the_owner_has_one_word() {
+        assert_eq!(t_in(Lang::En, Word::Owner), "Owner");
+        assert_eq!(t_in(Lang::Vi, Word::Owner), "Chủ nhà");
     }
 
     #[test]

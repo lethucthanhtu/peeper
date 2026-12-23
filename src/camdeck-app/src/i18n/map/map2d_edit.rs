@@ -79,18 +79,44 @@ pub fn guess_a11y_in(lang: Lang, name: &str, outdoor: bool) -> String {
     }
 }
 
-/// The toast after a correction: "Kitchen cam set to indoor. Source changed to Owner.".
-pub fn corrected(name: &str, indoor: bool) -> String {
-    corrected_in(current(), name, indoor)
+/// The first line of the toast after a correction: "Kitchen cam set to indoor.".
+pub fn corrected_title(name: &str, indoor: bool) -> String {
+    corrected_title_in(current(), name, indoor)
 }
 
-/// Same as [`corrected`], in a chosen language.
-pub fn corrected_in(lang: Lang, name: &str, indoor: bool) -> String {
+/// Same as [`corrected_title`], in a chosen language.
+pub fn corrected_title_in(lang: Lang, name: &str, indoor: bool) -> String {
     match (lang, indoor) {
-        (Lang::En, true) => format!("{name} set to indoor. Source changed to Owner."),
-        (Lang::En, false) => format!("{name} set to outdoor. Source changed to Owner."),
-        (Lang::Vi, true) => format!("Đã đặt {name} là trong nhà. Nguồn đã đổi thành Chủ nhà."),
-        (Lang::Vi, false) => format!("Đã đặt {name} là ngoài trời. Nguồn đã đổi thành Chủ nhà."),
+        (Lang::En, true) => format!("{name} set to indoor."),
+        (Lang::En, false) => format!("{name} set to outdoor."),
+        (Lang::Vi, true) => format!("Đã đặt {name} là trong nhà."),
+        (Lang::Vi, false) => format!("Đã đặt {name} là ngoài trời."),
+    }
+}
+
+/// Its second line: "Source changed to Owner (100%).". `owner` is the badge's word for the source.
+pub fn corrected_source(owner: &str, percent: u32) -> String {
+    corrected_source_in(current(), owner, percent)
+}
+
+/// Same as [`corrected_source`], in a chosen language.
+pub fn corrected_source_in(lang: Lang, owner: &str, percent: u32) -> String {
+    match lang {
+        Lang::En => format!("Source changed to {owner} ({percent}%)."),
+        Lang::Vi => format!("Nguồn đã đổi thành {owner} ({percent}%)."),
+    }
+}
+
+/// How long Undo stays, for a screen reader: "Undo available for 10 seconds.".
+pub fn undo_for(secs: u32) -> String {
+    undo_for_in(current(), secs)
+}
+
+/// Same as [`undo_for`], in a chosen language.
+pub fn undo_for_in(lang: Lang, secs: u32) -> String {
+    match lang {
+        Lang::En => format!("Undo available for {secs} seconds."),
+        Lang::Vi => format!("Có thể hoàn tác trong {secs} giây."),
     }
 }
 
@@ -109,3 +135,31 @@ words!(
     "Map summary as a list",
     "Tóm tắt bản đồ dạng danh sách"
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_toast_names_the_camera_and_its_side() {
+        let title = corrected_title_in;
+        assert_eq!(title(Lang::En, "Kitchen", true), "Kitchen set to indoor.");
+        assert_eq!(title(Lang::En, "Porch", false), "Porch set to outdoor.");
+        assert_eq!(title(Lang::Vi, "Bếp", true), "Đã đặt Bếp là trong nhà.");
+        assert_eq!(title(Lang::Vi, "Hiên", false), "Đã đặt Hiên là ngoài trời.");
+    }
+
+    #[test]
+    fn the_toast_carries_the_source_and_its_percent() {
+        assert_eq!(
+            corrected_source_in(Lang::En, "Owner", 80),
+            "Source changed to Owner (80%)."
+        );
+        assert_eq!(
+            corrected_source_in(Lang::Vi, "Chủ nhà", 100),
+            "Nguồn đã đổi thành Chủ nhà (100%)."
+        );
+        assert_eq!(undo_for_in(Lang::En, 10), "Undo available for 10 seconds.");
+        assert_eq!(undo_for_in(Lang::Vi, 10), "Có thể hoàn tác trong 10 giây.");
+    }
+}

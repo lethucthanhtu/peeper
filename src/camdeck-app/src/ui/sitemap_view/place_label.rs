@@ -18,7 +18,7 @@ pub struct Tag {
     pub icon: Option<Icon>,
     /// "Gate · Inside · Fair · Auto".
     pub text: String,
-    /// "Position: Fair · Auto. … Inside or outside: Inside · Good · By you. …".
+    /// "Position: Fair · Auto. … Inside or outside: Inside · Good · Owner. …".
     pub tip: String,
 }
 

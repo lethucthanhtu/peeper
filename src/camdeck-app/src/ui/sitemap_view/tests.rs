@@ -44,6 +44,7 @@ mod result;
 mod sweep;
 mod tray;
 mod undo;
+mod why;
 
 const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];
 

@@ -46,6 +46,11 @@ impl Labels {
         self.taken.push(rect);
     }
 
+    /// Every place taken so far.
+    pub fn taken(&self) -> &[Rect] {
+        &self.taken
+    }
+
     /// The box of a block of `size` next to a marker filling `marker`: under it, else at its
     /// right, left, top or a corner, slid along the edge of the canvas when it would be cut off.
     /// `None` when every place is taken or the marker is off the canvas; the words then stay in

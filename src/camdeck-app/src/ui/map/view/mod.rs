@@ -17,6 +17,7 @@ pub(crate) mod router;
 pub(crate) mod summary_list;
 pub(crate) mod toast;
 mod toolbar;
+mod undo_icon;
 mod zone_strip;
 
 use std::time::Instant;

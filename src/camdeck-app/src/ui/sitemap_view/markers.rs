@@ -160,6 +160,7 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
                 };
                 label::paint(ui.painter(), &mut labels, rect, &[pill]);
             }
+            mem.correct.note_taken(rect, labels.taken());
             let said: Vec<_> = named.into_iter().map(|c| (c.name, c.spoken)).collect();
             summary_list::show(ui, rect, &said);
         },

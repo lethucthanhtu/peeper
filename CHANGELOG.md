@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: the 2D map uses the field of view a panorama scan measured, and shows a camera's heading as unknown until its return after a scan is confirmed.
 - Map: after a scan, Peeper now compares a live picture with the panorama to confirm the camera is back at its home position, instead of trusting the camera's reply; the scan dialog says when it could not be checked.
 - Map: while the Map is open, Peeper now keeps showing where a PTZ camera looks when that camera does not report its position. To do so it briefly opens the camera's stream about once a minute; it never moves the camera for this, and it pauses in Eco mode.
+- Map: on the 2D map, your own answers are marked "Owner" instead of "By you", a card says why indoors or outdoors matters and what your answer changed, the question opens where it covers no camera or area name when there is room, and the Undo note has two lines.
 
 ### Fixed
 - Map: the empty Map now says that cameras that can turn may turn by themselves while it is open, the area chips are hidden while a failed re-scan shows its banner, and a scan that failed with no result says so.

@@ -15,6 +15,7 @@
 mod areas;
 mod demo;
 mod drawn;
+mod explain;
 mod fixture;
 mod frames;
 mod id_clash;

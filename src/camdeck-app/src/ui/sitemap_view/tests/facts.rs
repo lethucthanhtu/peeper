@@ -74,8 +74,8 @@ fn the_owner_s_heading_is_good() {
     };
     row(
         state,
-        "Heading: North-east · 40° · Good · By you",
-        "Hướng: Đông bắc · 40° · Tốt · Bạn đặt",
+        "Heading: North-east · 40° · Good · Owner",
+        "Hướng: Đông bắc · 40° · Tốt · Chủ nhà",
     );
     let rig = rig(state(), empty_site());
     assert!(

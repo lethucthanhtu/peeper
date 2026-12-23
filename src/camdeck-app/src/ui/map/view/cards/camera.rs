@@ -26,7 +26,7 @@ pub(crate) struct Fact {
     pub label: String,
     /// The fact in words, when it has one besides the badge: "Outside".
     pub value: Option<String>,
-    /// How sure, and where from ("Auto", "By you") when the map holds it; `None` when nobody
+    /// How sure, and where from ("Auto", "Owner") when the map holds it; `None` when nobody
     /// can tell.
     pub badge: Option<(ConfidenceLabel, Option<String>)>,
     /// The whole row for a screen reader: "Position: Fair · Auto".

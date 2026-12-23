@@ -56,8 +56,16 @@ words!(
     /// Shown at the bottom right instead of the scale bar when the scale is too rough.
     scale_hidden,
     scale_hidden_in,
-    "Scale unknown, bar hidden",
+    "Scale unknown, scale bar hidden",
     "Chưa rõ tỉ lệ, ẩn thước đo"
+);
+
+words!(
+    /// Under the legend: what the top of the map is, and that its coordinates are its own.
+    caption,
+    caption_in,
+    "Up = reference direction · Relative coordinates",
+    "Phía trên = hướng mốc · Tọa độ tương đối"
 );
 
 words!(
@@ -91,12 +99,18 @@ mod tests {
             (side_unknown_in(Lang::En), side_unknown_in(Lang::Vi)),
             (drawn_spot_in(Lang::En), drawn_spot_in(Lang::Vi)),
             (scale_hidden_in(Lang::En), scale_hidden_in(Lang::Vi)),
+            (caption_in(Lang::En), caption_in(Lang::Vi)),
             (legend_in(Lang::En), legend_in(Lang::Vi)),
         ];
         for (en, vi) in pairs {
             assert!(!en.is_empty() && !vi.is_empty());
             assert_ne!(en, vi);
         }
+    }
+
+    #[test]
+    fn a_rough_scale_says_that_the_scale_bar_is_hidden() {
+        assert_eq!(scale_hidden_in(Lang::En), "Scale unknown, scale bar hidden");
     }
 
     #[test]

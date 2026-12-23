@@ -16,7 +16,7 @@ use crate::state::AppState;
 use crate::ui::sitemap_view::ViewState;
 
 const UNSURE: &str = "Inside or outside: Unsure";
-const INSIDE_BY_OWNER: &str = "Inside or outside: Inside · Good · By you";
+const INSIDE_BY_OWNER: &str = "Inside or outside: Inside · Good · Owner";
 
 /// A 2D map of Gate and Yard.
 fn flat() -> AppState {
@@ -130,7 +130,7 @@ fn undo_of_a_second_answer_returns_to_the_first() {
     assert!(tip(&rig, &gate).contains(INSIDE_BY_OWNER));
     press(&mut rig, say::undo());
     assert_eq!(tip(&rig, &gate), before);
-    assert!(before.contains("Outside · Good · By you"), "{before}");
+    assert!(before.contains("Outside · Good · Owner"), "{before}");
 }
 
 #[test]

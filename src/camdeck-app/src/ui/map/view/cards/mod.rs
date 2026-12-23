@@ -9,6 +9,7 @@ pub(crate) mod low;
 pub(super) mod scanning;
 pub(crate) mod summary;
 pub(crate) mod tray;
+pub(crate) mod why;
 
 use eframe::egui::{self, Margin, RichText, accesskit::Role};
 

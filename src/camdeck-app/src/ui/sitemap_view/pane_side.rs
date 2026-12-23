@@ -7,15 +7,16 @@ mod aim;
 mod facts;
 
 use camdeck_geo::ConfidenceLabel;
-use camdeck_sitemap::model::SiteFile;
+use camdeck_sitemap::model::{Placement, SiteFile};
 use eframe::egui;
 
-use super::{ViewState, badge, edit, markers, measure, sweep, tray};
+use super::{ViewState, badge, edit, markers, measure, place_label, sweep, tray};
+use crate::i18n::map::badge::{self as badge_say, Word};
 use crate::i18n::map::map2d_cards;
 use crate::i18n::{self, Key};
 use crate::state::Msg;
 use crate::story::site::Site;
-use crate::ui::map::view::cards::{card, low, summary};
+use crate::ui::map::view::cards::{card, low, summary, why};
 use crate::ui::story_card;
 use crate::ui::theme::space;
 
@@ -42,6 +43,7 @@ pub(super) fn show(
                 measure::lines(ui, cx, mem, msgs);
             });
             facts::card(ui, cx, mem, msgs);
+            why_card(ui, cx, mem);
             tray::show(ui, cx, mem);
             card(ui, |ui| super::result::show(ui, cx.state, msgs));
             if !cx.unplaced.is_empty() {
@@ -52,6 +54,29 @@ pub(super) fn show(
             card(ui, |ui| edit::blind_spots(ui, cx, mem, msgs));
             live_stories(ui, stories);
         });
+}
+
+/// Under the facts of the open camera (the selected one, else the first on the map): why inside or
+/// outside matters, and after the owner's answer what it changed. Nothing for a camera in the tray.
+fn why_card(ui: &mut egui::Ui, cx: &markers::Ctx<'_>, mem: &ViewState) {
+    let cameras = &cx.site.cameras;
+    let selected = mem.selected.as_ref();
+    let open = selected.and_then(|view| cameras.get_key_value(view));
+    let Some((view, pose)) = open.or_else(|| cameras.iter().next()) else {
+        return;
+    };
+    if badge::position(cx.site, &view.camera, pose).is_err() {
+        return;
+    }
+    let place = cx.place(&view.camera);
+    if place_label::owner_said(&place) {
+        let indoor = place.side == Placement::Inside;
+        why::changed(ui, &cx.name(&view.camera), indoor);
+        return;
+    }
+    let guess = place_label::badge(&place).map(|b| b.why);
+    let reason = guess.unwrap_or_else(|| badge_say::t(Word::WhyUnsure).to_owned());
+    why::why(ui, &reason);
 }
 
 /// How many cameras the map is sure, fairly sure and unsure of. A camera in the tray counts as

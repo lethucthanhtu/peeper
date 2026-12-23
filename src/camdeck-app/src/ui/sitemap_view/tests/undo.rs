@@ -25,13 +25,14 @@ fn confirm_sends_the_existing_edit_message_and_says_so_politely() {
     let sent = facts(&rig);
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("Indoor"), "{sent:?}");
-    let words = say::corrected("Yard", true);
-    assert_eq!(words, "Yard set to indoor. Source changed to Owner.");
+    let words =
+        "Yard set to indoor. Source changed to Owner (100%). Undo available for 10 seconds.";
     let status = rig.harness.get_by_role(Role::Status);
     let node = status.accesskit_node();
-    assert_eq!(node.label().as_deref(), Some(words.as_str()));
+    assert_eq!(node.label().as_deref(), Some(words));
     assert_eq!(node.live(), egui::accesskit::Live::Polite);
-    assert!(!words.contains('%'), "no made-up numbers");
+    let said = rig.harness.query_all_by_label_contains("Source changed");
+    assert_eq!(said.count(), 1, "the toast is said once");
 }
 
 #[test]

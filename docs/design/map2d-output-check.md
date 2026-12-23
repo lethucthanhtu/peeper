@@ -92,8 +92,8 @@ test reads every line that starts with "| `".
 failed scan) and picks the state (`router.rs`). A state with no map gets its own canvas and cards
 (`ui/map/view/cards/`). A built map is drawn by the site map view: the canvas by
 `sitemap_view/pane_canvas.rs`, the side column by `sitemap_view/pane_side.rs`. The camera, summary, low-confidence and tray cards, the anchored
-popover and the Undo toast have their seams in `ui/map/view/` and replace parts of the site map
-view as they land.
+popover and the Undo toast have their seams in `ui/map/view/`. The legend and its caption are
+drawn by `ui/map/view/frame.rs`.
 
 | Frame | Drawn by | Not built, and why |
 | --- | --- | --- |
@@ -104,13 +104,32 @@ view as they land.
 | placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs` | Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en, p-off | none | No prediction view (S2) |
-| correct | `sitemap_view/pane_side.rs` today; `ui/map/view/popover.rs` | The popover anchored to the camera, until it lands |
-| correct-done | `sitemap_view/pane_side.rs` today; `ui/map/view/toast.rs` | The toast with Undo, until it lands |
+| correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card sits under the camera's facts |
+| correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card replaces "Why it matters". The two-line toast has Undo with an icon. See "Departures from the mockup" |
 | e-scan | the site map view over the kept map | Frame count and cause of the failure (S4). There is no PTZ consent card: ADR-0078 section 4 dropped that step |
 | e-scan-nomap | `ui/map/view/cards/failed.rs` | The mockup has no frame without a map; compare the banner and the retry against `map2d-e-scan.png` |
-| e-low | `sitemap_view/pane_canvas.rs`, `pane_side.rs` today; `ui/map/view/cards/low.rs` | The low-confidence card, until it lands |
+| e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`; words in `i18n/map/map2d_canvas.rs` | The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
 | e-off | none | No offline state; the result only counts cameras skipped offline (S1, S3) |
 | e-stale | none | No stale-map state: the Map screen never reads the age of the map (S3) |
+
+## Departures from the mockup
+
+The build says or draws these differently from the mockup on purpose.
+
+- **Indoor and outdoor cameras count the same, for now.** The mockup says an indoor camera is
+  left out of the viewed area and the blind spots. The grid in
+  `src/camdeck-app/src/sitemap/grid.rs` never gets the indoor or outdoor answer, so it cannot
+  leave an indoor camera out. The "Why it matters" card says that both count for now.
+- **The caption says "reference direction", not "landmark".** Up on the map runs along the home
+  direction of the origin camera (`src/camdeck-sitemap/src/model/site.rs`). No landmark exists.
+- **The legend keeps its own words.** It says Inside, Outside and Reach unsure, because the
+  mockup's words would not describe what is drawn. The words are in
+  `src/camdeck-app/src/i18n/map/map2d_canvas.rs` and `iso.rs`.
+- **"Later scans will not overwrite your choice" is tested.** The test
+  `an_unmeasured_camera_keeps_its_guess_and_the_owner_fact_wins` in
+  `src/camdeck-app/src/sitemap/layout/mount_tests.rs` proves it.
+- **The toast says 100%.** The app stores an owner's side without a confidence number. An owner
+  fact has no uncertainty, so the toast shows "Source changed to Owner (100%)."
 
 ## Quality check
 

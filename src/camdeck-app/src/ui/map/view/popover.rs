@@ -16,9 +16,12 @@ use crate::ui::theme::{self, ButtonKind, radius, space, text};
 use answer::{answer, arrows};
 
 mod answer;
+mod side;
 
 /// Width of the popover, pixels (mockup `.pop`).
 const WIDTH: f32 = 282.0;
+/// Its height until it was drawn once, pixels: the question on one line.
+const FIRST_HEIGHT: f32 = 150.0;
 
 /// The correction in progress, its anchor this frame and the Undo toast after it. Kept by the
 /// view, so it lives as long as the map screen and never past an app restart.
@@ -26,6 +29,10 @@ const WIDTH: f32 = 282.0;
 pub(crate) struct Correct {
     open: Option<Open>,
     anchor: Option<Rect>,
+    /// The map on screen this frame, without the legend under it.
+    map: Option<Rect>,
+    /// What the popover must not cover this frame: the chips and the names.
+    avoid: Vec<Rect>,
     toast: Option<Toast>,
     /// The camera whose chip takes the focus next frame.
     refocus: Option<CameraKey>,
@@ -65,6 +72,15 @@ impl Correct {
         }
     }
 
+    /// Notes where the `map` is this frame, and the places on it the popover keeps off: the chips
+    /// and the names.
+    pub(crate) fn note_taken(&mut self, map: Rect, taken: &[Rect]) {
+        self.map = Some(map);
+        if self.is_editing() {
+            self.avoid = taken.to_vec();
+        }
+    }
+
     /// Whether `camera`'s chip should take the focus now; true once.
     pub(crate) fn take_focus(&mut self, camera: &CameraKey) -> bool {
         let take = self.refocus.as_ref() == Some(camera);
@@ -89,19 +105,22 @@ impl Correct {
         self.toast = Some(Toast::new(camera, set, previous));
     }
 
-    /// Draws the popover and the toast over `canvas` and gives back the messages they send.
+    /// Draws the popover and the toast over the map, or over `area` while no map is drawn, and
+    /// gives back the messages they send.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
-        canvas: Rect,
+        area: Rect,
         site: &SiteFile,
         name: &dyn Fn(&CameraKey) -> String,
     ) -> Vec<Msg> {
         let mut msgs = Vec::new();
         let anchor = self.anchor.take();
+        let canvas = self.map.take().unwrap_or(area);
+        let avoid = std::mem::take(&mut self.avoid);
         if let Some(open) = &mut self.open {
             let previous = owner_fact(site, &open.camera);
-            match popover(ui, open, anchor, &name(&open.camera)) {
+            match popover(ui, open, anchor, (canvas, &avoid), &name(&open.camera)) {
                 Shut::Still => {}
                 Shut::Confirm => {
                     let (camera, choice) = (open.camera.clone(), open.choice.clone());
@@ -160,7 +179,15 @@ fn set(camera: &CameraKey, mount: Mount) -> Msg {
 }
 
 /// The popover itself, kept open in egui's memory so the map's Esc leaves it be.
-fn popover(ui: &mut egui::Ui, open: &mut Open, anchor: Option<Rect>, name: &str) -> Shut {
+///
+/// `room` is the canvas and the places on it that the popover keeps off.
+fn popover(
+    ui: &mut egui::Ui,
+    open: &mut Open,
+    anchor: Option<Rect>,
+    room: (Rect, &[Rect]),
+    name: &str,
+) -> Shut {
     let id = Id::unique(("map2d", "correct", &open.camera));
     open.at = anchor.or(open.at);
     let Some(anchor) = open.at else {
@@ -177,12 +204,19 @@ fn popover(ui: &mut egui::Ui, open: &mut Open, anchor: Option<Rect>, name: &str)
         .shadow(theme::toast_shadow());
     let question = say::question(name);
     let mut pressed = None;
-    let shown = egui::Popup::new(id, ui.ctx().clone(), anchor, ui.layer_id())
+    let popup = egui::Popup::new(id, ui.ctx().clone(), anchor, ui.layer_id())
         .open_memory(command)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .width(WIDTH)
         .frame(frame)
-        .accessible_name(question.clone())
+        .accessible_name(question.clone());
+    let size = popup.get_expected_size();
+    let size = size.unwrap_or(egui::vec2(WIDTH, FIRST_HEIGHT));
+    let (side, gap) = side::pick_side(anchor, size, room.1, room.0);
+    let shown = popup
+        .align(side)
+        .gap(gap)
+        .align_alternatives(&[])
         .show(|ui| pressed = body(ui, open, &question));
     if shown.is_none() || !egui::Popup::is_id_open(ui.ctx(), id) {
         return if ui.input(|i| i.key_pressed(Key::Escape)) {
