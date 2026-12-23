@@ -13,6 +13,7 @@ what you want to do.
 |----------|----------------|
 | [Peeper and AI agents (MCP)](mcp.md) | Letting Claude Code, Codex, Claude Desktop, Cursor or Gemini CLI use Peeper over a local port: the two switches, the token, the tools, copy-paste setup. |
 | [User guide](user-guide.md) | Adding cameras, EZVIZ and Imou sign-in, the grid, PTZ, presets, playback, recording, clips, notifications, quick controls, the device sheet, gamepad, settings, where data lives, and troubleshooting. |
+| [Feature status](features.md) | Which features are released, on `main` only or missing, on Windows and in the phone apps, and which ones you can turn off. |
 | [Release and installer](release.md) | Building the MSI, installing, upgrading and uninstalling. |
 
 ## Building and changing Peeper
