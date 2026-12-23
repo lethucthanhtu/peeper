@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sync: Imou accounts signed in before this release now sync their sign-in by themselves; for an older EZVIZ account the app asks you to sign in once so your other devices can open its cameras.
 - Sync: the verification code you typed for an encrypted EZVIZ camera now syncs with camera passwords, so your other devices open it without asking again. Vendor tokens and one-time codes never leave the device.
 - Map: learned paths now survive a restart, saved as counts only in `sitemap/learned.json` while story tracking is on, and **Forget learned paths** on the Map toolbar deletes them.
-- Map: opening the Map now lets each PTZ camera that has saved positions turn once to look around, one camera at a time. The Map names the camera that turns, **Stop** ends the scan, and the camera returns to its first saved position. For a camera reached through its maker's cloud, the Map says that the maker's app may send motion alerts.
+- Map: while the Map is open, a PTZ camera that is online, has a saved position and has no scan yet now turns once to look around, one camera at a time. The Map names the camera that turns, **Stop** ends the scan, and the camera returns to its first saved position. For a camera reached through its maker's cloud, the Map says that the maker's app may send motion alerts.
 
 ### Changed
 - The 2D map now ships in every build. While story tracking is on, it keeps counts of how people walk between cameras on this PC, also if you turned tracking on before this update.
