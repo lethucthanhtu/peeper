@@ -14,6 +14,7 @@ fn start(device: &DeviceId) -> ScanStart<'_> {
         mode: ScanMode::Preset,
         home_preset: 1,
         hfov_prior_deg: 90.0,
+        origin: StartOrigin::Dialog,
     }
 }
 
@@ -55,6 +56,7 @@ fn a_new_folder_says_it_was_interrupted_until_it_finishes() {
     let m = read(&folder);
     assert_eq!(m.id, "20261210-010910-aaaa");
     assert_eq!(m.created, "2026-12-10T01:09:10Z");
+    assert_eq!(m.origin, Some(StartOrigin::Dialog));
     assert_eq!(
         (m.outcome, m.abort_reason.as_deref()),
         (Outcome::Aborted, Some(INTERRUPTED))

@@ -11,7 +11,7 @@ use camdeck_config::atomic::write_atomic;
 use camdeck_core::ids::DeviceId;
 use camdeck_pano::manifest::{
     Exclusions, FrameRecord, MANIFEST_FILE, MANIFEST_VERSION, ManifestError, MaskBox, Outcome,
-    ScanManifest, ScanMode,
+    ScanManifest, ScanMode, StartOrigin,
 };
 use image::{ExtendedColorType, ImageEncoder, RgbImage};
 use sha2::{Digest, Sha256};
@@ -65,6 +65,8 @@ pub(super) struct ScanStart<'a> {
     pub home_preset: u32,
     /// Field of view prior in degrees.
     pub hfov_prior_deg: f64,
+    /// Who asked for the scan. Only the map's own scans are ever cleaned up.
+    pub origin: StartOrigin,
 }
 
 /// One scan's folder and the manifest as last written.
@@ -99,7 +101,7 @@ impl ScanFolder {
             frames: Vec::new(),
             stitch: None,
             parked: None,
-            origin: None,
+            origin: Some(start.origin),
         };
         let folder = Self { dir, manifest };
         folder.write_manifest()?;
@@ -109,6 +111,11 @@ impl ScanFolder {
     /// The folder path.
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The manifest as last written.
+    pub fn manifest(&self) -> &ScanManifest {
+        &self.manifest
     }
 
     /// Writes an already masked `frame` as `frames/NN.jpg` and records it in the manifest.

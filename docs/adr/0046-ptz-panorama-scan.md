@@ -234,7 +234,7 @@ Click-to-point is a **manual user move**, not part of a scan:
   - `frames/00.jpg … 13.jpg`: masked frames, q 90.
   - `panorama.jpg` and `panorama_preview.jpg`.
 - Local only. Nothing is uploaded or synced, and MCP gets no read access to scans.
-- No automatic retention. The viewer has a Delete button with confirmation that removes the folder.
+- No automatic retention. The viewer has a Delete button with confirmation that removes the folder. One exception: when a scan that the 2D map started by itself has completed, the map's own older scan folders of that camera are removed (ADR-0078 section 4); scans from the dialog, and folders whose manifest has no `origin`, are never removed.
 - Scans are not added to the snapshot gallery.
 
 **Manifest v1** (`camdeck_pano::manifest::ScanManifest`, `#[serde(deny_unknown_fields)]` off so newer versions add fields):
@@ -257,11 +257,12 @@ Click-to-point is a **manual user move**, not part of a scan:
       "masks": [ { "x": 0.1, "y": 0.2, "w": 0.05, "h": 0.2, "class": "person" } ],
       "pulse": null, "measured_shift": null }
   ],
-  "stitch": { "status": "ok", "focal_px": 812.4, "width": 6144, "height": 1536,
+  "stitch": { "status": "ok", "focal_px": 812.4, "hfov_deg": 76.5, "width": 6144, "height": 1536,
               "yaw_range_deg": [-150.0, 150.0], "pitch_range_deg": [-30.0, 30.0],
               "poses": [ { "index": 0, "yaw": 0.0, "pitch": 0.0, "roll": 0.0 } ],
               "unregistered": [] },
-  "parked": true
+  "parked": true,
+  "origin": "dialog | map"
 }
 ```
 

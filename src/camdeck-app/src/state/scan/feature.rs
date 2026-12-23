@@ -68,6 +68,8 @@ pub enum ScanEffect {
         home_preset: u32,
         /// Field of view prior in degrees.
         hfov_prior_deg: f64,
+        /// Who asked for the scan, for the manifest.
+        origin: ScanOrigin,
     },
     /// Send a positioning move.
     Move {

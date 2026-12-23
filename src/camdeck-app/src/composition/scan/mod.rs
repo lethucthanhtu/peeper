@@ -14,6 +14,7 @@ use camdeck_core::error::Error;
 use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_core::traits::{Device, Ptz};
 use camdeck_media::runner::TileHandle;
+use camdeck_pano::manifest::{ScanManifest, StartOrigin};
 use image::RgbImage;
 
 use super::TileDevice;
@@ -21,11 +22,12 @@ use super::ptz_fallback::warn_failed;
 use super::runtime::{Notifier, Runtime};
 use crate::detect::privacy::{MaskDetector, ModelDetector, PrivacyError};
 use crate::state::scan::{
-    FrameMeta, PixelLayout, SaveFailure, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanReport,
-    ScanStep, thumbnail,
+    FrameMeta, PixelLayout, SaveFailure, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanOrigin,
+    ScanReport, ScanStep, thumbnail,
 };
 use crate::state::{AppState, Msg};
 
+mod cleanup;
 mod mask;
 mod moves;
 mod save;
@@ -44,12 +46,17 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
             mode,
             home_preset,
             hfov_prior_deg,
+            origin,
         } => {
             let start = store::ScanStart {
                 device: &device,
                 mode,
                 home_preset,
                 hfov_prior_deg,
+                origin: match origin {
+                    ScanOrigin::Dialog => StartOrigin::Dialog,
+                    ScanOrigin::Map => StartOrigin::Map,
+                },
             };
             session::begin(seq, begin_work(rt, &start));
         }
@@ -255,13 +262,24 @@ fn finish(rt: &Runtime, seq: u64, report: ScanReport) {
     let Some(work) = session::end(seq) else {
         return;
     };
+    let root = rt.data_dir().scans();
     rt.handle.spawn_blocking(move || {
-        if let Some(folder) = session::lock(&work).folder.as_mut()
-            && let Err(e) = folder.finish(&report)
-        {
-            tracing::warn!(kind = %e.kind(), "scan manifest not finished");
+        if let Some(manifest) = write_end(&work, &report) {
+            cleanup::remove_older(&root, &manifest);
         }
     });
+}
+
+/// Writes the last manifest of a scan and returns it. `None` when there is no folder or the
+/// write failed: the folder then does not say that the scan completed.
+fn write_end(work: &session::SharedWork, report: &ScanReport) -> Option<ScanManifest> {
+    let mut work = session::lock(work);
+    let folder = work.folder.as_mut()?;
+    if let Err(e) = folder.finish(report) {
+        tracing::warn!(kind = %e.kind(), "scan manifest not finished");
+        return None;
+    }
+    Some(folder.manifest().clone())
 }
 
 /// The device behind `dev`; a camera that does not answer in time fails it.

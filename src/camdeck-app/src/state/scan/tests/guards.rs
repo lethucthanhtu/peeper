@@ -7,7 +7,8 @@ use camdeck_core::ids::PresetId;
 use camdeck_media::session::StateKind;
 
 use super::super::{
-    AbortReason, ConfigMode, ScanBudget, ScanConfig, ScanEvent, ScanOrigin, StartError, plan,
+    AbortReason, ConfigMode, ScanBudget, ScanConfig, ScanEffect, ScanEvent, ScanOrigin, StartError,
+    plan,
 };
 use super::reducer::{finished, scanning, wind_down};
 use super::sim::{device, preset_plan};
@@ -233,4 +234,18 @@ fn a_map_start_is_refused_without_move_budget() {
     assert!(!ctl.is_active());
     assert!(ctl.ledger_room(now) < ScanBudget::START_ROOM);
     map_start_refused(st, StartError::BudgetExhausted);
+}
+
+#[test]
+fn the_folder_of_a_scan_learns_who_asked_for_it() {
+    for origin in [ScanOrigin::Dialog, ScanOrigin::Map] {
+        let mut st = ready();
+        let begun = start_from(&mut st, origin)
+            .into_iter()
+            .find_map(|e| match e {
+                Effect::Scan(ScanEffect::Begin { origin, .. }) => Some(origin),
+                _ => None,
+            });
+        assert_eq!(begun, Some(origin));
+    }
 }

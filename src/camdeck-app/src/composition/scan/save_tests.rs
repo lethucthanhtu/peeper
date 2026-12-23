@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use camdeck_core::ids::DeviceId;
-use camdeck_pano::manifest::{Anchor, MANIFEST_FILE, MaskClass, ScanManifest, ScanMode};
+use camdeck_pano::manifest::{
+    Anchor, MANIFEST_FILE, MaskClass, ScanManifest, ScanMode, StartOrigin,
+};
 use image::RgbImage;
 use time::macros::datetime;
 
@@ -21,6 +23,7 @@ fn folder(root: &Path) -> ScanFolder {
         mode: ScanMode::Preset,
         home_preset: 1,
         hfov_prior_deg: 90.0,
+        origin: StartOrigin::Dialog,
     };
     ScanFolder::create(root, &start, datetime!(2026-12-10 08:00:00 UTC), [1, 2, 3]).expect("folder")
 }

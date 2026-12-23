@@ -55,6 +55,7 @@ pub(crate) fn reduce_at(state: &mut AppState, event: ScanEvent, now: Instant) ->
                 mode: plan.mode(),
                 home_preset: plan.home.number,
                 hfov_prior_deg: plan.hfov_prior_deg,
+                origin,
             };
             let actions = state.scan.controller.step(
                 now,
