@@ -7,8 +7,10 @@ mod common;
 
 use std::time::Duration;
 
+use camdeck_pano::geom::FrameGeometry;
 use camdeck_pano::manifest::{ScanManifest, StitchStatus};
 use camdeck_pano::stitch::{Budget, StitchError, locate_frame, stitch_scan};
+use camdeck_pano::synth::{FakePtzCamera, FakePtzConfig};
 use common::{camera, scene, sweep, write};
 
 /// Accuracy targets (ADR-0046 implementation notes), in degrees: yaw of every frame against the
@@ -102,6 +104,25 @@ fn the_result_carries_the_field_of_view_of_one_frame_not_of_the_panorama() {
         "the panorama width must give another answer: {from_panorama}"
     );
     // The synthetic camera really sees 60 degrees.
+    assert!((hfov - 60.0).abs() < 2.0, "{hfov}");
+}
+
+#[test]
+fn the_field_of_view_is_right_for_frames_wider_than_the_working_size() {
+    // The stitcher matches pictures 1024 pixels wide at most, so the focal length it solves has
+    // to be scaled back to the full frame.
+    let pano = scene();
+    let config = FakePtzConfig {
+        geometry: FrameGeometry::from_hfov(1280, 720, 60.0),
+        ..FakePtzConfig::basic()
+    };
+    let cam = FakePtzCamera::new(pano, config);
+    let (frames, _) = sweep(&cam, &[1000, 1000, 1000]);
+    assert_eq!(frames[0].0.width(), 1280);
+    let dir = tempfile::tempdir().expect("dir");
+    write(dir.path(), &frames);
+    let result = stitch_scan(dir.path(), &budget(), &mut |_, _, _| {}).expect("stitch");
+    let hfov = result.hfov_deg.expect("hfov");
     assert!((hfov - 60.0).abs() < 2.0, "{hfov}");
 }
 
