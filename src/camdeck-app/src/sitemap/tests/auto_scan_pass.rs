@@ -11,7 +11,7 @@ use crate::sitemap::sweep::Fallback;
 use crate::state::scan::{AbortReason, ScanEvent, ScanReport, StartError, reduce_at};
 
 /// A pass over `n` cameras whose first scan is running.
-fn scanning(n: u8) -> AppState {
+pub(super) fn scanning(n: u8) -> AppState {
     let (mut st, fx) = open(n, &[]);
     answer(&mut st, &fx, true);
     assert!(st.scan.is_scanning(&dev(0)));

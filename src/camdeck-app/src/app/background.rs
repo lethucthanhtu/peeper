@@ -4,6 +4,9 @@
 use super::CamDeckApp;
 use crate::state::Msg;
 
+#[cfg(test)]
+mod tests;
+
 impl CamDeckApp {
     /// Starts the update, preset and record-sync tickers and the sleep watch, then syncs once.
     pub(super) fn start_tickers(&mut self) {

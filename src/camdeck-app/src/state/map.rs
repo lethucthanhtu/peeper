@@ -8,6 +8,7 @@ use super::effect::Effect;
 use super::msg::Msg;
 use super::playback::close_playback;
 use super::{AppState, unrouted};
+use crate::eco::Window;
 use crate::sitemap::{SitemapMsg, Visit};
 
 impl AppState {
@@ -64,6 +65,17 @@ pub(super) fn close(state: &mut AppState) -> Vec<Effect> {
     crate::sitemap::update(state, SitemapMsg::MapHidden)
 }
 
+/// What each pass tells the state about the window. A hidden window shows neither the Map nor its
+/// Stop, so the visit ends (ADR-0078 section 4). The screen stays open and tells
+/// [`SitemapMsg::MapShown`] when it is drawn again, which is a new visit.
+pub(crate) fn window_msgs(window: Window) -> Vec<Msg> {
+    let mut msgs = vec![Msg::WindowAway(window.away())];
+    if window.hidden {
+        msgs.push(Msg::Sitemap(SitemapMsg::MapHidden));
+    }
+    msgs
+}
+
 /// Opens and closes the map, and opens a camera from it.
 pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     if !state.preview && super::preview::needs_preview(&msg) {
@@ -89,6 +101,12 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
         }
         // The screen can close in the frame that queued this one: a closed Map starts no scan.
         Msg::Sitemap(SitemapMsg::MapShown(_)) if !state.map_open => Vec::new(),
+        // A hidden window says so on every pass: only an open visit can end.
+        Msg::Sitemap(SitemapMsg::MapHidden)
+            if !state.map_open || state.sitemap.visit == Visit::Away =>
+        {
+            Vec::new()
+        }
         Msg::Sitemap(m) => {
             // Stop on a build also ends the automatic pass that waits for the build.
             if matches!(m, SitemapMsg::CancelBuild) && state.sitemap.visit == Visit::Open {

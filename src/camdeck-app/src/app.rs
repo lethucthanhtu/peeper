@@ -464,7 +464,7 @@ impl eframe::App for CamDeckApp {
             window.unfocused = true;
         }
         // First, so a fetch Eco held back goes out when the window is back (ADR-0037).
-        self.dispatch(vec![Msg::WindowAway(window.away())]);
+        self.dispatch(crate::state::window_msgs(window));
         self.serve_agents();
         if !self.ui.mcp_confirmation.prompts.is_empty() {
             // A waiting prompt times out without a click, even with the window hidden.
@@ -601,7 +601,7 @@ mod tests {
         )
     }
 
-    fn tokio_rt() -> tokio::runtime::Runtime {
+    pub(super) fn tokio_rt() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -626,7 +626,7 @@ mod tests {
         root
     }
 
-    fn app(tokio: &tokio::runtime::Runtime, home: &Path) -> CamDeckApp {
+    pub(super) fn app(tokio: &tokio::runtime::Runtime, home: &Path) -> CamDeckApp {
         let rt = runtime(tokio, home);
         let state = AppState::new(rt.config.data_dir(), &Config::default(), Default::default());
         CamDeckApp::new(state, rt, None, None, None, home.to_path_buf())

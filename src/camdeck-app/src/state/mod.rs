@@ -55,6 +55,7 @@ pub use bridges::AccountOp;
 pub use cameras::{CameraView, GROUP_MAX_CHARS, clean_group};
 pub use detection::DetectView;
 pub use effect::Effect;
+pub(crate) use map::window_msgs;
 pub use msg::Msg;
 pub use playback::{PlaybackListError, PlaybackState, PlaybackStatus};
 pub use prefs::SettingsView;
