@@ -1504,10 +1504,12 @@ The map is drawn in relative coordinates, not on a street map.
   map and the arrow keys pan.
 - **Scale:** The bar at the bottom right shows a length with its error, for example "5 m · ±10%"
   (good) or "~5 m · ±30%" (fair). When the scale is low there is no bar and the map says "Scale
-  unknown, bar hidden".
+  unknown, scale bar hidden".
 - **Legend:** The legend lists what the map draws: the defined field of view, inside and outside
   cameras, "Reach unsure" (a dashed cone where the far part is a guess), "Direction unknown" and
-  drawn blind spots.
+  drawn blind spots. Under the legend, a line says "Up = reference direction · Relative
+  coordinates": up on the map is the home direction of the camera the map starts from,
+  not north.
 - **Cameras:** Each camera is a chip with its name. A "Fair" or "Low" pill shows how sure Peeper is
   of its place. Drag a camera to move it, or select it and use the arrow keys. An arrow shows
   which way the camera looks; it is dashed and faded when Peeper only guesses.
@@ -1529,12 +1531,21 @@ The map is drawn in relative coordinates, not on a street map.
 - **Summary:** "N/M cameras placed", how many need a look, and how many have a good, fair or low
   position.
 - **Camera:** Shows the selected camera, or the first one on the map. **Position** says whether
-  the place is **Auto**, **By you** or **Default**, and how sure it is (Good, Fair, Low). Click
+  the place is **Auto**, **Owner** or **Default**, and how sure it is (Good, Fair, Low). Click
   **Confirm** to accept it, or **Change** to select the camera so you can drag it or use the arrow
   keys. **Inside or outside** works the same way: **Confirm** keeps the guess, **Change** opens a
   question, "Is the Gate indoors or outdoors?", with **Indoors**, **Outdoors**,
-  **Skip, keep as is** and **Confirm**. A message tells you what changed and offers **Undo**
-  (or Ctrl+Z). When the answer is unsure, the card shows **Inside** and **Outside** buttons.
+  **Skip, keep as is** and **Confirm**. The question opens on the side of the camera where it
+  covers no camera or area name, or, when no side is free, where it still fits the map. A message of
+  two lines tells you what changed ("Gate set to indoor." and "Source changed to Owner (100%).") and
+  offers **Undo** (or Ctrl+Z). When the answer is unsure, the card shows **Inside** and **Outside**
+  buttons.
+- **Why it matters / What changes:** Under the camera's facts, while Peeper only guesses (or does
+  not know) if the camera is indoors or outdoors, **Why it matters** gives the reason for the
+  guess. It adds that indoor and outdoor cameras are drawn differently on the map, and that for
+  now both count toward the viewed area and the blind spots. After you answer, **What changes**
+  says "Gate is now drawn as an indoor camera. Later scans will not overwrite your choice." (or
+  an outdoor camera). A camera that is not on the map gets neither card.
 - **Area and distance:** Under the camera card, pick an **Area** for the camera. Under **Known
   distance to**, choose another camera, type the **Distance (m)** and confirm. The other camera
   moves to that distance. The line says "Saved: 12 m" or "Not saved."
