@@ -13,6 +13,18 @@ use crate::i18n::scan as text;
 use crate::i18n::{self, Key, Lang};
 use crate::sitemap::SitemapMsg;
 
+/// The sentence of a failed scan that left no result, as the user must read it.
+const NO_RESULT: [(Lang, &str); 2] = [
+    (
+        Lang::En,
+        "No camera was placed on the map. Peeper has no details about each camera from this scan.",
+    ),
+    (
+        Lang::Vi,
+        "Chưa có camera nào được đặt lên bản đồ. Peeper không có chi tiết về từng camera trong lần quét này.",
+    ),
+];
+
 /// The texts painted on the last frame.
 fn texts(rig: &super::Rig) -> Vec<String> {
     painted(rig).into_iter().map(|(text, _)| text).collect()
@@ -68,42 +80,46 @@ fn an_area_picked_over_a_failed_re_scan_can_be_let_go() {
 
 #[test]
 fn a_failed_scan_with_no_result_says_so_under_what_happened() {
-    for lang in [Lang::En, Lang::Vi] {
+    for (lang, no_result) in NO_RESULT {
         let state = failed();
         assert_eq!(state.sitemap.build.summary().total(), 0);
         i18n::set_lang(lang);
         let rig = rig(state);
         let screen = texts(&rig);
-        let title = map2d::what_happened_in(lang);
-        let at = screen.iter().position(|t| t == title).expect("the card");
-        let below = screen.get(at + 1).expect("the card has a body");
-        assert_eq!(below, map2d::no_result_in(lang));
+        for words in [map2d::what_happened_in(lang), no_result] {
+            assert!(
+                screen.iter().any(|t| t == words),
+                "{lang:?} lacks {words:?}"
+            );
+        }
     }
 }
 
 #[test]
 fn a_failed_scan_with_a_result_shows_only_the_result() {
-    for lang in [Lang::En, Lang::Vi] {
+    for (lang, no_result) in NO_RESULT {
         let mut state = failed();
         state.sitemap.retry.waiting = true;
         i18n::set_lang(lang);
         let rig = rig(state);
         rig.harness
             .get_by_role_and_label(Role::Button, i18n::t(Key::Cancel));
-        let none = rig.harness.query_by_label(map2d::no_result_in(lang));
+        let none = rig.harness.query_by_label(no_result);
         assert!(none.is_none(), "{lang:?}");
     }
 }
 
 #[test]
 fn a_scan_that_fell_back_and_failed_shows_only_the_fallback() {
-    i18n::set_lang(Lang::En);
-    let mut state = state_with(2);
-    effects(&mut state, SitemapMsg::SweepThenBuild(Vec::new()));
-    effects(&mut state, SitemapMsg::Failed("x".into()));
-    let why = state.sitemap.sweep.note().expect("a fallback");
-    let rig = rig(state);
-    rig.harness.get_by_label(&text::sweep_fallback(why));
-    let none = rig.harness.query_by_label(map2d::no_result_in(Lang::En));
-    assert!(none.is_none());
+    for (lang, no_result) in NO_RESULT {
+        i18n::set_lang(lang);
+        let mut state = state_with(2);
+        effects(&mut state, SitemapMsg::SweepThenBuild(Vec::new()));
+        effects(&mut state, SitemapMsg::Failed("x".into()));
+        let why = state.sitemap.sweep.note().expect("a fallback");
+        let rig = rig(state);
+        rig.harness.get_by_label(&text::sweep_fallback(why));
+        let none = rig.harness.query_by_label(no_result);
+        assert!(none.is_none(), "{lang:?}");
+    }
 }

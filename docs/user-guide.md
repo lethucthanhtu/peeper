@@ -742,9 +742,9 @@ being scanned**): only one camera scans at a time.
   toast or sound in Peeper. They are still listed in the notification centre, marked **During
   scan**. Other cameras are not affected. If the camera itself reports something its turning cannot
   cause, such as a person, a vehicle, a doorbell or smoke, the scan stops so you do not miss it.
-- **Privacy:** people and vehicles are covered with grey boxes before any picture is saved. The
-  pictures are stored only on this computer, under the `scans` folder of Peeper's data folder, and
-  are never sent anywhere.
+- **Privacy:** Peeper covers the people and vehicles it finds with grey boxes before it saves a
+  picture. It can miss some. The pictures are stored only on this computer, under the `scans`
+  folder of Peeper's data folder, and are never sent anywhere.
 - **Joining:** after the last picture Peeper joins them in a separate helper program
   (**Joining the pictures**). If the pictures do not overlap enough, the scan says so and keeps the
   pictures. Viewing the panorama in Peeper comes in a later version.
@@ -1484,12 +1484,15 @@ not being recorded by Peeper and has no finished scan yet, and never in Eco mode
   the map from new still pictures, with no camera turning; click **Stop scan** again to cancel that
   too. Turning on Eco mode also stops the scan and sends the camera back, and so does a
   Peeper recording that starts on that camera.
-- **After you stop it or move it:** Peeper does not scan that camera by itself again.
+- **After you stop it or move it:** Peeper does not scan that camera by itself again. When you open
+  the Map again, other cameras that have no finished scan may still turn.
 - **If you leave the Map:** The camera that is turning finishes and goes back. No other camera
   starts.
-- **If you move the camera yourself:** The scan ends and the camera stays where you put it.
-- **If a scan fails:** Peeper may try that camera again 20 hours or more later, at most twice,
-  while the Map is open.
+- **If you move a camera yourself:** Moving any camera ends the scan. The camera you moved stays
+  where you put it. If you moved a different one, the camera that was turning goes back.
+- **If a scan fails or is cut short:** This includes a scan ended by Eco mode, by a recording or by
+  moving a different camera. Peeper may try that camera again 20 hours or more later, while the Map
+  is open. It tries each camera at most three times in all.
 - **To keep the cameras still:** Keep Eco mode on while the Map is open.
 
 #### Reading the map
@@ -1511,10 +1514,11 @@ The map is drawn in relative coordinates, not on a street map.
 - **PTZ cameras:** The arrow follows the camera when Peeper reads its pan, for example after a
   saved position that is on the map. After a move Peeper cannot follow (a manual move, tap to
   point, or a scan step between saved positions) the camera shows a "?" and a grey cone, and says
-  "moved, direction unknown". Peeper never moves a camera to draw the arrow. For a camera that
-  does not report its position, Peeper may open its stream for a few seconds about once a minute
-  while the Map is open, and compare the picture with the camera's scan. It does not do this in
-  Eco mode.
+  "moved, direction unknown". Peeper never moves a camera to draw the arrow. If a camera does not
+  report its position but has a finished scan, Peeper may open its stream for a few seconds and
+  compare the picture with that scan. It does this while the Map is open: after Peeper moves the
+  camera, when the picture changes suddenly, and otherwise about once a minute or less often. It
+  does not do this in Eco mode.
 - **Blind spots:** Places no camera covers are drawn as "Drawn blind spot" boxes. The side panel
   lists them with their size. Type a name in **Name this spot** to keep it.
 
@@ -1568,8 +1572,11 @@ measurement stops and the camera is not sent back. The camera must be on the map
   the map or its pictures anywhere. For a camera you reach through its maker's cloud, the video and
   the commands that turn it go through that cloud, as they do in the camera grid.
 - **Pictures:** The build takes a few pictures from each camera and deletes them when it ends,
-  fails or is cancelled. When a camera turns to look around, Peeper keeps the pictures of its
-  newest scan and the panorama made from them on this PC, with people and vehicles covered.
+  fails or is cancelled. When a camera turns to look around, Peeper keeps the pictures and the
+  panorama made from them on this PC, in the `scans` folder of its data folder. It covers the
+  people and vehicles it finds before it saves a picture, but it can miss some. When a scan that
+  the Map started finishes, Peeper deletes the older scans that the Map started for that camera.
+  Until then, pictures of stopped or failed scans stay. Scans you start yourself always stay.
 - **Forget learned paths:** With **Tracking story** on, Peeper learns how people walk between
   cameras, as counts only. Click **Forget learned paths** in the toolbar, then **Forget** to
   delete it (**Cancel** or Esc keeps it). Turning **Tracking story** off or removing a camera
