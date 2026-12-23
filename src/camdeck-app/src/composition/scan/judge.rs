@@ -120,3 +120,7 @@ where
 #[cfg(test)]
 #[path = "judge_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "home_pose_tests.rs"]
+mod home_pose_tests;

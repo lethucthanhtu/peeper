@@ -12,6 +12,9 @@ use crate::detect::{Class, Detection, NormRect};
 mod fixture;
 use fixture::*;
 
+#[path = "check_guard_tests.rs"]
+mod guards;
+
 #[tokio::test]
 async fn a_placed_picture_is_located_and_the_file_is_gone_afterwards() {
     let tmp = good_scan();
