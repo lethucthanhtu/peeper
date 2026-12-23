@@ -8,6 +8,7 @@ use super::effect::Effect;
 use super::msg::Msg;
 use super::playback::close_playback;
 use super::{AppState, unrouted};
+use crate::sitemap::{SitemapMsg, Visit};
 
 impl AppState {
     /// Computes the deterministic 2D layout for all current areas and canonical cameras, from the
@@ -53,6 +54,16 @@ impl AppState {
     }
 }
 
+/// Leaves the Map screen and ends its visit, so no further camera turns by itself (ADR-0078
+/// section 4). Every way out goes through here; does nothing when the Map is not open.
+pub(super) fn close(state: &mut AppState) -> Vec<Effect> {
+    if !state.map_open {
+        return Vec::new();
+    }
+    state.map_open = false;
+    crate::sitemap::update(state, SitemapMsg::MapHidden)
+}
+
 /// Opens and closes the map, and opens a camera from it.
 pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     if !state.preview && super::preview::needs_preview(&msg) {
@@ -65,14 +76,10 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             state.audio.on = None;
             close_playback(state)
         }
-        Msg::CloseMap => {
-            state.map_open = false;
-            Vec::new()
-        }
+        Msg::CloseMap => close(state),
         Msg::ToggleMap => {
             if state.map_open {
-                state.map_open = false;
-                Vec::new()
+                close(state)
             } else {
                 state.map_open = true;
                 state.dialogs.open = None;
@@ -80,7 +87,15 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 close_playback(state)
             }
         }
-        Msg::Sitemap(m) => crate::sitemap::update(state, m),
+        // The screen can close in the frame that queued this one: a closed Map starts no scan.
+        Msg::Sitemap(SitemapMsg::MapShown(_)) if !state.map_open => Vec::new(),
+        Msg::Sitemap(m) => {
+            // Stop on a build also ends the automatic pass that waits for the build.
+            if matches!(m, SitemapMsg::CancelBuild) && state.sitemap.visit == Visit::Open {
+                state.sitemap.visit = Visit::Served;
+            }
+            crate::sitemap::update(state, m)
+        }
         Msg::OpenCameraFromMap(id) => {
             if state.camera(&id).is_none() {
                 return Vec::new();
@@ -111,7 +126,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                     }
                 }
             }
-            state.map_open = false;
+            fx.extend(close(state));
             if let Some((page, slot)) = found {
                 state.page = page;
                 state.set_fullscreen(Some(slot));

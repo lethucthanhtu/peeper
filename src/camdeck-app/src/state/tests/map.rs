@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod visit;
+
 /// Three cameras in two areas, with the old sketch's saved rectangle and marker positions.
 fn sketch_state() -> (AppState, [DeviceId; 3]) {
     let ids = [

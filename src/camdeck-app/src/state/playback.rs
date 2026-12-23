@@ -63,7 +63,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 return Vec::new();
             }
             // Playback hides every live tile, so their audio stops.
-            state.map_open = false;
+            let mut fx = super::map::close(state);
             state.audio.on = None;
             state.playback_seq += 1;
             let request_id = state.playback_seq;
@@ -81,7 +81,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
                 selection: None,
                 open_gen: 0,
             });
-            let mut fx = cancel_clip(state);
+            fx.extend(cancel_clip(state));
             fx.extend([
                 Effect::PlaybackStop,
                 Effect::PlaybackList {
