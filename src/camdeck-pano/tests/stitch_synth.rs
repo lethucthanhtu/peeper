@@ -82,6 +82,30 @@ fn a_clean_sweep_is_placed_within_the_accuracy_target() {
 }
 
 #[test]
+fn the_result_carries_the_field_of_view_of_one_frame_not_of_the_panorama() {
+    let pano = scene();
+    let cam = camera(&pano, 0.0, 0.0);
+    let (frames, _) = sweep(&cam, &[1000, 1000, 1000]);
+    let dir = tempfile::tempdir().expect("dir");
+    write(dir.path(), &frames);
+    let result = stitch_scan(dir.path(), &budget(), &mut |_, _, _| {}).expect("stitch");
+    let frame_width = f64::from(frames[0].0.width());
+    let from_frame = 2.0 * (frame_width / 2.0 / result.focal_px).atan().to_degrees();
+    let from_panorama = 2.0
+        * (f64::from(result.width) / 2.0 / result.focal_px)
+            .atan()
+            .to_degrees();
+    let hfov = result.hfov_deg.expect("hfov");
+    assert!((hfov - from_frame).abs() < 1e-9, "{hfov} vs {from_frame}");
+    assert!(
+        (hfov - from_panorama).abs() > 20.0,
+        "the panorama width must give another answer: {from_panorama}"
+    );
+    // The synthetic camera really sees 60 degrees.
+    assert!((hfov - 60.0).abs() < 2.0, "{hfov}");
+}
+
+#[test]
 fn open_loop_speed_error_and_jitter_do_not_fool_the_stitcher() {
     // The camera runs 25% fast with 10% jitter, so the planned 30 degrees per pulse is really
     // 33 to 41 degrees. Only the pictures can tell.

@@ -14,6 +14,16 @@ pub enum ScanMode {
     Relative,
 }
 
+/// What started a scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartOrigin {
+    /// The user's scan dialog.
+    Dialog,
+    /// The 2D map, by itself.
+    Map,
+}
+
 /// How the scan ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -155,6 +165,10 @@ pub struct StitchResult {
     pub status: StitchStatus,
     /// Focal length in pixels of the stored frame files.
     pub focal_px: f64,
+    /// Horizontal field of view of one camera frame in degrees, from `focal_px` and the width of
+    /// a stored frame (not the panorama's width). Absent in older manifests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hfov_deg: Option<f64>,
     /// Panorama size in pixels.
     pub width: u32,
     pub height: u32,

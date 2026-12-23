@@ -68,6 +68,7 @@ fn sample() -> ScanManifest {
         stitch: Some(StitchResult {
             status: StitchStatus::Ok,
             focal_px: 812.4,
+            hfov_deg: Some(41.5),
             width: 6144,
             height: 1536,
             yaw_range_deg: [-150.0, 150.0],
@@ -82,6 +83,7 @@ fn sample() -> ScanManifest {
             unregistered: vec![],
         }),
         parked: Some(false),
+        origin: Some(StartOrigin::Map),
     }
 }
 
@@ -154,4 +156,29 @@ fn stitch_result_exposes_its_equirect() {
     let e = sample().stitch.expect("stitch").equirect();
     assert_eq!((e.width, e.height), (6144, 1536));
     assert!((e.deg_per_px_x() - 300.0 / 6144.0).abs() < 1e-12);
+}
+
+#[test]
+fn origin_and_frame_hfov_are_written_with_their_documented_names() {
+    let json = serde_json::to_value(sample()).expect("value");
+    assert_eq!(json["origin"], "map");
+    assert_eq!(json["stitch"]["hfov_deg"], 41.5);
+    let dialog = serde_json::to_value(StartOrigin::Dialog).expect("value");
+    assert_eq!(dialog, "dialog");
+}
+
+#[test]
+fn a_manifest_without_origin_and_hfov_loads_and_does_not_gain_them() {
+    let mut value = serde_json::to_value(sample()).expect("value");
+    value.as_object_mut().expect("object").remove("origin");
+    value["stitch"]
+        .as_object_mut()
+        .expect("object")
+        .remove("hfov_deg");
+    let m = ScanManifest::from_json(&value.to_string()).expect("parse");
+    assert_eq!(m.origin, None);
+    assert_eq!(m.stitch.as_ref().expect("stitch").hfov_deg, None);
+    let saved: serde_json::Value = serde_json::from_str(&m.to_json().expect("json")).expect("json");
+    assert!(saved.get("origin").is_none());
+    assert!(saved["stitch"].get("hfov_deg").is_none());
 }

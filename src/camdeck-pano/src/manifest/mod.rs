@@ -10,7 +10,7 @@ mod types;
 
 pub use types::{
     Anchor, AngleRect, Exclusions, FramePose, FrameRecord, MaskBox, MaskClass, Outcome, Pulse,
-    ScanMode, ShiftPx, StitchResult, StitchStatus,
+    ScanMode, ShiftPx, StartOrigin, StitchResult, StitchStatus,
 };
 
 /// File name of the manifest inside a scan folder.
@@ -63,6 +63,10 @@ pub struct ScanManifest {
     /// when the park returned an error, absent when no park answer was waited for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked: Option<bool>,
+    /// What started the scan. Absent in manifests written before this field existed and when the
+    /// writer did not say; readers treat absent as the user's own scan, so it has no default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<StartOrigin>,
 }
 
 impl ScanManifest {

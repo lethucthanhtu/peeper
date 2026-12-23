@@ -11,7 +11,7 @@ use super::register::{extract_features, match_all_pairs};
 use super::render::{Placed, plan_layout, render};
 use super::scan_io::{MANIFEST_FILE, ScanDir};
 use super::solve::{components, solve};
-use crate::geom::Pose;
+use crate::geom::{FrameGeometry, Pose};
 use crate::manifest::{FramePose, ScanManifest, StitchResult, StitchStatus};
 
 /// Most frames a scan may hold (ADR-0046 section 3).
@@ -102,6 +102,7 @@ pub fn stitch_scan(
     let result = StitchResult {
         status: StitchStatus::Ok,
         focal_px: full_focal,
+        hfov_deg: frame_hfov_deg(w, h, full_focal),
         width: eq.width,
         height: eq.height,
         yaw_range_deg: [eq.yaw_min_deg, eq.yaw_max_deg],
@@ -112,6 +113,21 @@ pub fn stitch_scan(
     manifest.stitch = Some(result.clone());
     scan.write_atomic(MANIFEST_FILE, manifest.to_json()?.as_bytes())?;
     Ok(result)
+}
+
+/// The horizontal field of view of one `width` x `height` frame whose focal length is `focal_px`
+/// in that frame's pixels; `None` when the focal length is not a finite positive number.
+fn frame_hfov_deg(width: u32, height: u32, focal_px: f64) -> Option<f64> {
+    if !(focal_px.is_finite() && focal_px > 0.0 && width > 0) {
+        return None;
+    }
+    let hfov = FrameGeometry {
+        width,
+        height,
+        focal_px,
+    }
+    .hfov_deg();
+    hfov.is_finite().then_some(hfov)
 }
 
 /// Reads every frame picture; all must be the same size. Returns the pictures and the manifest
@@ -166,4 +182,24 @@ fn write_outputs(scan: &ScanDir, pano: &RgbImage) -> Result<(), StitchError> {
         &crate::jpeg::encode(&preview, PREVIEW_QUALITY)?,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frame_hfov_deg;
+
+    #[test]
+    fn a_frame_field_of_view_follows_its_width_and_focal_length() {
+        // tan(45 degrees) = 1: a focal length of half the width sees 90 degrees.
+        let hfov = frame_hfov_deg(1280, 720, 640.0).expect("finite");
+        assert!((hfov - 90.0).abs() < 1e-9, "{hfov}");
+    }
+
+    #[test]
+    fn no_field_of_view_without_a_finite_positive_focal_length() {
+        for focal in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(frame_hfov_deg(1280, 720, focal), None, "{focal}");
+        }
+        assert_eq!(frame_hfov_deg(0, 720, 640.0), None);
+    }
 }

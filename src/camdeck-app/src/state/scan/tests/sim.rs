@@ -327,6 +327,7 @@ fn stitch_result() -> StitchResult {
     StitchResult {
         status: StitchStatus::Ok,
         focal_px: 554.0,
+        hfov_deg: None,
         width: 2000,
         height: 400,
         yaw_range_deg: [-30.0, 180.0],

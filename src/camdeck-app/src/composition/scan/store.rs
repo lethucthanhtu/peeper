@@ -99,6 +99,7 @@ impl ScanFolder {
             frames: Vec::new(),
             stitch: None,
             parked: None,
+            origin: None,
         };
         let folder = Self { dir, manifest };
         folder.write_manifest()?;

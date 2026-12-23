@@ -101,6 +101,7 @@ pub(super) fn report(n: u8, placed: u32, lost: u32, cut: bool) -> ScanReport {
         stitch: Some(StitchResult {
             status: StitchStatus::Ok,
             focal_px: 500.0,
+            hfov_deg: None,
             width: 2000,
             height: 400,
             yaw_range_deg: [-30.0, 170.0],

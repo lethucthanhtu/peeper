@@ -117,6 +117,7 @@ fn manifest(stitch: Option<StitchResult>) -> ScanManifest {
         frames: Vec::new(),
         stitch,
         parked: Some(true),
+        origin: None,
     }
 }
 
@@ -124,6 +125,7 @@ fn result(status: StitchStatus) -> StitchResult {
     StitchResult {
         status,
         focal_px: 800.0,
+        hfov_deg: None,
         width: 4000,
         height: 1000,
         yaw_range_deg: [-90.0, 90.0],
