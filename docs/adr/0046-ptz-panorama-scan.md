@@ -233,6 +233,7 @@ Click-to-point is a **manual user move**, not part of a scan:
   - `scan.json`: manifest v1 (below).
   - `frames/00.jpg … 13.jpg`: masked frames, q 90.
   - `panorama.jpg` and `panorama_preview.jpg`.
+  - `live_check.jpg`: a masked live picture, in the scan folder root, only while the return home is being checked (amendment 2026-12-23). It is deleted after every check and is never a scan frame.
 - Local only. Nothing is uploaded or synced, and MCP gets no read access to scans.
 - No automatic retention. The viewer has a Delete button with confirmation that removes the folder. One exception: when a scan that the 2D map started by itself has completed, the map's own older scan folders of that camera, and only those, are removed (ADR-0078 section 4); older is decided by the `created` times in the manifests; scans from the dialog, and folders whose manifest has no `origin`, are never removed.
 - Scans are not added to the snapshot gallery.
@@ -426,7 +427,8 @@ Deviations from the text above, and why:
    for the park. A move or park the camera does not answer within 20 s counts as failed. A stop
    while a frame is written keeps that frame, then parks. A park that returns an error still
    ends the scan, but the dialog warns that the camera may not be back at home and the manifest
-   records `"parked": false` (absent when no park answer was waited for).
+   records `"parked": false` (absent when no park answer was waited for; see the amendment of
+   2026-12-23 for what `true` now means).
 7. **Privacy:** a separate one-shot CPU detector masks people and vehicles before the frame is
    written (the model loads lazily, once per scan). The deadline is checked between frames. Mask
    edges are rounded outward. The manifest holds a hash of the camera id (SHA-256, first 8 bytes,
@@ -492,3 +494,11 @@ The owner decided that PTZ cameras scan by themselves while the map is built. [A
 - Requirement 1 now names two start places. The map's start skips the session approval and nothing else.
 - Budgets, cooldown, settle time, aborts, manual takeover, park, alert quieting and masking are unchanged.
 - No agent or MCP tool can start a scan.
+
+## Amendment 2026-12-23: a picture confirms the park
+
+A camera's answer to the park command is not proof that it arrived. After a scan is stitched, the app compares one live picture with the panorama (ADR-0078 section 4).
+
+- `parked` in `scan.json` means: `true` = a picture showed the camera at its home position; `false` = the park command failed, or a picture showed the camera elsewhere; absent = not proven. An answer alone no longer writes `true`. The dialog says "may not be back at home" for `false`, and "could not be checked" when the camera answered but nothing proved it. A scan the user stopped, or whose camera was moved during the check, stays as it ended; the check then gives "not proven".
+- The picture is masked in memory before it is written, with the masker of section 6. If masking is not available, nothing is written and the check gives "not proven". It is saved as `live_check.jpg` in the scan folder root (the helper only reads files inside it) and deleted after the check, also after a failure, a time limit or a cancel. It is not a frame: it is not in `frames/`, not in the manifest, not counted by retention and not read by the stitcher. A file left by a crash is ignored for the same reasons and replaced by the next check.
+- The check takes the picture from the stream the scan already holds, sends no PTZ command and opens no second camera session. It uses a picture only when the stream is seen to move on; a stalled stream gives "not proven".

@@ -203,6 +203,9 @@ Rules:
 
 **What is not guaranteed**
 - A camera's reply to "return home" is an acknowledgement, not proof that it arrived. Until the return is confirmed, the heading is drawn as unknown.
+- **What confirms a return.** After the stitch, a live picture is located on the finished panorama. It confirms the return when its yaw is within 1.5 degrees of the home frame's yaw (wrapped to -180..180), with at least 25 matched points. If it is further off, one more picture is taken about 4 s later and its answer is kept, because the camera may still have been turning. A pitch more than 5 degrees from the home frame counts as not located. If the stitcher did not place the home frame there is no reference, so nothing is confirmed. The answer alone is never proof. A picture is used only when it differs from one taken just before it, so a stream that has stalled on an old picture proves nothing.
+- **What is recorded.** `parked` is `true` for a confirmed return, `false` for a failed command or a picture that shows another place, and unknown when nothing could be located or compared. An answered home command still counts as the one try of the crash rule above, so the next opening of the Map does not move the camera again. A cancelled scan has no panorama and is never proven.
+- **Accuracy.** The thresholds were measured on synthetic pictures only (`locate_frame`, section "What exists and is reused"); no real camera has been measured.
 - The check "not while a story involves the camera" (ADR-0064 decision 10) is still not built.
 - Vendor apps may push motion alerts while a camera turns. Peeper cannot stop those; the progress line says so for cloud cameras.
 
