@@ -6256,6 +6256,15 @@ fn areas_page_restores_focus_after_accepting_suggestion_removing_and_assigning()
     );
 }
 
+/// The camera list's row or card of the camera called `name`.
+fn list_row<'a, S>(harness: &'a Harness<'_, S>, name: &str) -> egui_kittest::Node<'a> {
+    let start = format!("{name}, ");
+    harness
+        .query_all_by_role(Role::ListItem)
+        .find(|n| (n.accesskit_node().label()).is_some_and(|l| l.starts_with(&start)))
+        .unwrap_or_else(|| panic!("{name} is not in the list"))
+}
+
 #[test]
 fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
     use camdeck_config::areas::Area;
@@ -6342,17 +6351,7 @@ fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
         harness.run();
 
         // Right-click Porch -> "Move to area" -> Front moves Porch into Front.
-        harness
-            .query_all_by_role(Role::ListItem)
-            .find(|n| {
-                n.accesskit_node()
-                    .label()
-                    .as_deref()
-                    .unwrap_or("")
-                    .starts_with("Porch, ")
-            })
-            .expect("Porch item visible")
-            .click_secondary();
+        list_row(&harness, "Porch").click_secondary();
         harness.run();
         let front_item = harness.get_by_role_and_label(Role::MenuItemCheckBox, "Front");
         assert_eq!(front_item.accesskit_node().toggled(), Some(Toggled::False));
@@ -6371,17 +6370,10 @@ fn sidebar_groups_by_area_in_list_and_card_modes_with_move_to_area_menu() {
         );
 
         // Right-click Porch again -> Front is checked, and Remove from area unassigns it.
-        harness
-            .query_all_by_role(Role::ListItem)
-            .find(|n| {
-                n.accesskit_node()
-                    .label()
-                    .as_deref()
-                    .unwrap_or("")
-                    .starts_with("Porch, ")
-            })
-            .expect("Porch item visible under Front")
-            .click_secondary();
+        // The card can end below the visible part of the list, so scroll to it first.
+        list_row(&harness, "Porch").scroll_to_me();
+        harness.run();
+        list_row(&harness, "Porch").click_secondary();
         harness.run();
         let front_checked = harness.get_by_role_and_label(Role::MenuItemCheckBox, "Front");
         assert_eq!(
