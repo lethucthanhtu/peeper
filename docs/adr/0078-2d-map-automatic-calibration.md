@@ -199,6 +199,7 @@ Rules:
 - `<DataDir>\sitemap\scans.json` keeps, per camera: the state, the time, the number of attempts, the number of moves, and whether the camera confirmed its return.
 - It is written before the first move and again at the end. If it cannot be read or written, no camera moves by itself.
 - A record still open after a crash or an exit counts as a failed attempt. If the return was not confirmed, the camera is sent home once, the next time the Map is open, under the same start checks. A manual PTZ command on that camera cancels this.
+- If the user cancelled a scan, the camera stays recorded as declined even when the app exits before the scan has finished stopping, so it is not scanned again by itself.
 
 **What is not guaranteed**
 - A camera's reply to "return home" is an acknowledgement, not proof that it arrived. Until the return is confirmed, the heading is drawn as unknown.
