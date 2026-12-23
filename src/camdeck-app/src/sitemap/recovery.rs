@@ -123,7 +123,10 @@ pub(super) fn record_saved(state: &mut AppState, ticket: u64, ok: bool, now: Now
     if current.cancelled.is_set() {
         return proceed(state, now);
     }
-    if !(is_free(state) && may_turn(state, &current.device)) {
+    if !(is_free(state)
+        && may_turn(state, &current.device)
+        && may_exist(state, &current.device, &current.home))
+    {
         let mut fx = wrap(settle(state, &current.cam, false));
         fx.extend(proceed(state, now));
         return fx;
@@ -247,8 +250,15 @@ fn pick(state: &AppState) -> Option<(CameraKey, DeviceId, PresetId)> {
         }
         let first = || state.presets.get(&id)?.first().map(|p| p.id.clone());
         let home = record.home.clone().or_else(first)?;
-        Some((cam, id, home))
+        may_exist(state, &id, &home).then_some((cam, id, home))
     })
+}
+
+/// Whether camera `id` may still have the preset `home`. An empty list is no answer: a failed read
+/// looks the same.
+fn may_exist(state: &AppState, id: &DeviceId, home: &PresetId) -> bool {
+    let known = state.presets.get(id).filter(|list| !list.is_empty());
+    known.is_none_or(|list| list.iter().any(|p| p.id == *home))
 }
 
 /// Whether the Map is open and no build, scan or measurement uses the cameras.

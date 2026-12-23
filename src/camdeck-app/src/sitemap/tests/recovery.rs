@@ -215,6 +215,42 @@ fn a_start_check_that_fails_during_the_save_leaves_it_for_the_next_opening() {
 }
 
 #[test]
+fn the_answer_of_an_older_save_does_not_send_the_camera() {
+    let (mut st, fx) = open(1, &[(0, crashed())]);
+    let (_, ticket) = saved(&fx).expect("a save");
+    let older = SitemapMsg::ScansSaved {
+        ticket: ticket - 1,
+        ok: true,
+    };
+    let early = send(&mut st, older, T0);
+    assert_eq!(sent(&early), [], "the try is not on the disk yet");
+    assert_eq!(sent(&answer(&mut st, &fx, true)).len(), 1);
+}
+
+/// Removes the preset the crashed scan started from.
+fn delete_home(st: &mut AppState) {
+    let list = st.presets.get_mut(&dev(0)).expect("presets");
+    list.retain(|p| p.id.as_str() != HOME);
+}
+
+#[test]
+fn a_home_that_was_deleted_is_not_recalled() {
+    let mut st = ptz(1);
+    delete_home(&mut st);
+    show(&mut st, T0);
+    let file = records(&[(0, crashed())]);
+    let fx = send(&mut st, SitemapMsg::ScansLoaded(file), T0);
+    assert!(fx.is_empty(), "{fx:?}");
+
+    // Also when it goes while the try is being written.
+    let (mut st, fx) = open(1, &[(0, crashed())]);
+    delete_home(&mut st);
+    let fx = answer(&mut st, &fx, true);
+    assert_eq!(sent(&fx), []);
+    assert!(!of(&st, 0).expect("a record").home_settled);
+}
+
+#[test]
 fn an_old_record_without_a_home_goes_to_the_first_preset() {
     let old = br#"{"version":1,"cameras":{"KEY":{"state":"started","at":1800000000,"attempts":2,"moves":0,"parked":null}}}"#;
     let old = String::from_utf8_lossy(old).replace("KEY", &key(0).0);
