@@ -126,7 +126,7 @@ Rules:
 | T3 | r90: Good <= 2 m, Fair <= 4 m | 2 m is about a car width; 4 m is the side of the smallest blind region today. |
 | T4 | Scale: Good sigma <= 10% | A 10% scale error moves a feature 20 m away by 2 m, matching T3. |
 | T5 | Notification registration: inliers >= 30 and >= 50% of matches | Start value, slightly above the 25 used on full frames in `locate_frame`. S5 re-derives it on a 364 x 180 fixture (see "Notification pictures"). |
-| T6 | Live heading re-match every 60 s | Cheap enough for the helper; PTZ cameras rarely move unseen faster. S4 measures CPU and may change it. |
+| T6 | Live heading re-match every 60 s | PTZ cameras rarely move unseen faster. Measured by S4: about 2.4 s of CPU and 1.6 s of wall time per match, so about 4% of one core (see "Live heading of cameras without a position report"). |
 | T7 | Blind-spot floor 4 m2 (today 16 m2) | A person footprint plus margin; 16 m2 hides small real gaps. Checked against false-blind area in the gate. |
 | T8 | Scan Good: >= 90% of frames placed; Fair: >= 60% | The 60% Fair line comes from the ADR-0064 addendum; 90% is a proposed Good line. |
 
@@ -215,6 +215,22 @@ Options not taken:
 - B: a standing per-camera opt-in, quiet hours only, at most 60 moves per camera per night (ADR-0064 O7). It would also need a move ledger that survives a restart.
 - C: no camera movement at all; live frames and cached notification pictures only.
 - D: a scan on every build. A camera is scanned once, not on each build.
+
+### 4a. Live heading of cameras without a position report
+
+A camera that reports its position is never matched by picture; its pan gives the heading. The others are followed like this.
+
+- **Which cameras.** The camera can turn, its newest finished scan has a panorama, and the stitcher placed the home frame of that scan. Without a placed home frame there is no reference, and none is assumed.
+- **Order.** One camera at a time: first a camera whose return after a scan is not confirmed, then one whose heading is unknown, then the one with the oldest match.
+- **When.** 60 s after the last match (T6). After a PTZ command from Peeper or a scene jump, 10 s later, so that the picture has settled; a move that goes on counts from its stop. A move whose stop never came is looked at after 60 s.
+- **How long a match counts.** 3 minutes from the moment its picture was asked for. After that the heading is unknown until the next match. A move or a scene jump makes it unknown at once, and a match whose picture was asked for before the move is dropped.
+- **Heading.** The heading stored for the home position plus the turn from the home frame to the live picture, wrapped to 360 degrees. Only a picture at home, by the yaw and pitch rule of section 4, also confirms the return after a scan.
+- **After a failure.** That camera waits 60 s, then twice as long each time, up to 10 minutes. A match resets this. A scan that can never answer is not asked again until the Map is reopened or the camera is scanned again.
+- **The stream.** It is opened for the picture only, for at most 5 s, and is closed before the helper starts. A picture is used only when it differs from one taken just before it.
+- **When it does not run.** The Map is closed, the window is hidden, Eco is on, or a scan, a build, a pan measurement or a send-home runs or waits. If one of these begins, the match ends and its stream is closed. With no camera to follow there is no timer, no stream and no helper.
+- **What Stop means.** Stop on the Map holds what moves a camera. Matching moves none, so it goes on after Stop.
+- **Cost.** Measured with the release helper on synthetic 2560 x 1440 pictures (Intel Core i5-13600K): a panorama of 12 frames takes 1.6 s of wall time (at most 2.0 s) and 2.4 s of CPU (at most 2.8 s) with about 210 MB of memory; 14 frames, the most the helper accepts, take 2.1 s and 3.0 s. A picture that does not match costs the same. At one match a minute that is 4 to 5% of one core. Opening the stream and masking people and vehicles are not included.
+- **Limits.** The scan does not store the zoom it was made at, so a camera that was zoomed since is not recognised as such; its picture either fails to match or gives a less exact heading. No real camera has been measured.
 
 ### 5. Evaluation plan and accuracy gates
 

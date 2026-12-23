@@ -15,16 +15,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use camdeck_config::atomic::write_atomic;
+use camdeck_core::ids::DeviceId;
 use camdeck_core::sync::lock;
-use camdeck_pano::manifest::StitchStatus;
+use camdeck_pano::manifest::{ScanManifest, StitchStatus};
 use camdeck_pano::protocol::FailReason;
 use image::imageops::{FilterType, resize};
 use image::{ImageReader, RgbImage};
 
 use super::locate::{Located, locate};
 use super::mask::mask_frame;
-use super::stitch::StitchError;
-use super::store::{StoreError, encode_jpeg, read_manifest};
+use super::stitch::{StitchError, helper_path};
+use super::store::{StoreError, device_ref, encode_jpeg, read_manifest};
 use crate::detect::privacy::{DEADLINE, MaskDetector};
 
 /// The mask model shared with the running scans; `None` when it could not be loaded.
@@ -80,6 +81,20 @@ pub(crate) struct Helper {
     pub exe: PathBuf,
     /// The app's data folder, which the helper gets as its working folder.
     pub data_dir: PathBuf,
+}
+
+impl Helper {
+    /// The helper installed next to the running app, or `None` when it is missing.
+    pub(in crate::composition) fn installed(data_dir: PathBuf) -> Option<Self> {
+        let exe = helper_path().ok()?;
+        Some(Self { exe, data_dir })
+    }
+}
+
+/// The manifest in the scan folder `dir`, if that is a scan of `device`.
+pub(in crate::composition) fn manifest_of(dir: &Path, device: &DeviceId) -> Option<ScanManifest> {
+    let manifest = read_manifest(dir).ok()?;
+    (manifest.device_id == device_ref(device)).then_some(manifest)
 }
 
 /// Places `frame`, a fresh picture or `None` when none came, on the stitched scan in

@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Map: on the 2D map, the open camera's card has one row each for position, heading, field of view and reach, with how sure each is. **Confirm** also keeps a camera's heading as yours. The legend lists only what the map shows now, the scale bar has its length and error above it, area chips are outlined with a muted camera count, and the sidebar's map row says how many cameras are placed ("5/7 cameras placed").
 - Map: the 2D map uses the field of view a panorama scan measured, and shows a camera's heading as unknown until its return after a scan is confirmed.
 - Map: after a scan, Peeper now compares a live picture with the panorama to confirm the camera is back at its home position, instead of trusting the camera's reply; the scan dialog says when it could not be checked.
+- Map: while the Map is open, Peeper now keeps showing where a PTZ camera looks when that camera does not report its position. To do so it briefly opens the camera's stream about once a minute; it never moves the camera for this, and it pauses in Eco mode.
 
 ### Fixed
 - Map: on the 2D map, your answer to "Is this camera indoors or outdoors?" is now kept. It shows as yours right away, is still there after a restart or a new map build, can be undone, and does not change what the map says about your other cameras.

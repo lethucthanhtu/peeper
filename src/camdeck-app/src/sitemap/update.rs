@@ -16,7 +16,7 @@ use super::layout::without_new_offline;
 use super::offline;
 use super::recovery;
 use super::sweep;
-use super::{SitemapEffect, SitemapMsg, SitemapState, distance_edit, regrid};
+use super::{SitemapEffect, SitemapMsg, SitemapState, distance_edit, live_heading, regrid};
 use crate::state::{AppState, Effect, PtzCmd};
 use crate::story::preset_slot;
 
@@ -50,7 +50,9 @@ pub fn update(state: &mut AppState, m: SitemapMsg) -> Vec<Effect> {
 
 /// [`update`] at a given moment.
 pub(super) fn update_at(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
+    live_heading::enforce(state);
     let mut effects = step(state, m, now);
+    effects.extend(wrap(live_heading::follow(state, now.tick)));
     if state.preview
         && state.sitemap.site.is_some()
         && matches!(
@@ -112,6 +114,16 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
             fx
         }
         SitemapMsg::SentHome { ticket } => recovery::answered(state, ticket, now),
+        SitemapMsg::LiveWake(ticket) => {
+            state.sitemap.live.woke(ticket);
+            Vec::new()
+        }
+        SitemapMsg::LiveLocated { ticket, found } => wrap(live_heading::located(
+            &mut state.sitemap,
+            ticket,
+            found,
+            now.tick,
+        )),
         SitemapMsg::CancelBuild if state.sitemap.sweep.is_active() => sweep::cancel(state, now),
         SitemapMsg::CancelBuild => forward(&mut state.sitemap, BuildMsg::Cancel),
         SitemapMsg::RetryInDaylight => {
@@ -299,6 +311,9 @@ fn solved(s: &mut SitemapState, site: SiteFile) -> Vec<Effect> {
     mark_known(s, &site);
     // The new map's headings are where the cameras look now: take new pan anchors.
     s.pans.clear();
+    for cam in s.analyses.keys() {
+        s.live.rebuilt(cam);
+    }
     s.site = Some(site);
     forward(s, BuildMsg::Solved)
 }
@@ -371,6 +386,7 @@ pub fn observe(state: &mut AppState, effect: &Effect) {
 /// "settling" until the map can match what it sees again. Stop, Save, Delete and Rename move
 /// nothing and change nothing. This only reads the effect; it never produces one.
 pub fn observe_at(state: &mut AppState, effect: &Effect, now: Instant) {
+    live_heading::enforce(state);
     let (id, cause) = match effect {
         Effect::Ptz(id, cmd) => match cause_of(cmd) {
             Some(cause) => (id, cause),
@@ -395,7 +411,7 @@ pub fn observe_at(state: &mut AppState, effect: &Effect, now: Instant) {
         _ => return,
     };
     let cam = key_of(state, id);
-    super::facing::moving(state, &cam, effect);
+    super::facing::moving(state, &cam, effect, now);
     for (view, pose) in &mut state.sitemap.poses {
         if view.camera == cam {
             on_ptz(pose, cause, now);

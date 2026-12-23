@@ -34,6 +34,8 @@ pub(crate) fn observed(send: &impl Fn(Msg), device: &DeviceId, obs: PtzObservati
 pub(super) fn on_pan(state: &mut AppState, id: &DeviceId, pan: f32) {
     let cam = key_of(state, id);
     let s = &mut state.sitemap;
+    // Its own report is better than a comparison of pictures.
+    s.live.forget(&cam);
     let Some(home) = s.site.as_ref().and_then(|site| drawn_view(site, &cam)) else {
         return;
     };
@@ -54,12 +56,13 @@ pub(super) fn on_pan(state: &mut AppState, id: &DeviceId, pan: f32) {
 pub(crate) fn forget(state: &mut AppState, id: &DeviceId) {
     let cam = key_of(state, id);
     state.sitemap.pans.remove(&cam);
+    state.sitemap.live.forget(&cam);
     state.sitemap.sweep.turned.remove(&cam);
 }
 
 /// The move `effect` of camera `cam` is about to run: its last pan no longer says where it
 /// looks.
-pub(super) fn moving(state: &mut AppState, cam: &CameraKey, effect: &Effect) {
+pub(super) fn moving(state: &mut AppState, cam: &CameraKey, effect: &Effect, now: Instant) {
     let aim = aim_of(state, cam, effect);
     let scan_home = match effect {
         Effect::Scan(ScanEffect::Park { home, .. }) => Some(home),
@@ -67,6 +70,11 @@ pub(super) fn moving(state: &mut AppState, cam: &CameraKey, effect: &Effect) {
     };
     let s = &mut state.sitemap;
     after_scan::note_move(s, cam, aim, scan_home);
+    let until_stop = matches!(effect, Effect::Ptz(_, PtzCmd::Move(_)));
+    s.live.moved(cam, until_stop, now);
+    if aim == Aim::Scan {
+        s.live.scanned(cam);
+    }
     if let Some(track) = s.pans.get_mut(cam) {
         track.moved();
     }
@@ -85,6 +93,7 @@ pub(super) fn not_moving(state: &mut AppState, id: &DeviceId, cmd: &PtzCmd, now:
     if after_scan::recall_under_way(pose, now) {
         after_scan::note_stop(s, &cam);
     }
+    s.live.disturbed(&cam, now);
 }
 
 /// What the move `effect` of `cam` is for. Home is the preset the last scan went back to, or
@@ -146,6 +155,11 @@ fn drawn_view(site: &SiteFile, cam: &CameraKey) -> Option<ViewKey> {
 /// Which way each placed camera looks now, keyed by the one view of it the map draws a facing
 /// mark on (its home view, else its first).
 pub fn facings(s: &SitemapState) -> BTreeMap<ViewKey, Facing> {
+    facings_at(s, Instant::now())
+}
+
+/// [`facings`] at `now`.
+pub(super) fn facings_at(s: &SitemapState, now: Instant) -> BTreeMap<ViewKey, Facing> {
     let Some(site) = s.site.as_ref() else {
         return BTreeMap::new();
     };
@@ -154,7 +168,6 @@ pub fn facings(s: &SitemapState) -> BTreeMap<ViewKey, Facing> {
         .into_iter()
         .map(|(cam, _)| cam)
         .collect();
-    let now = Instant::now();
     let lost = PoseState::Unknown { since: now };
     let mut out = BTreeMap::new();
     for cam in site.cameras.keys().map(|v| &v.camera) {
@@ -168,14 +181,26 @@ pub fn facings(s: &SitemapState) -> BTreeMap<ViewKey, Facing> {
             continue;
         };
         let state = s.poses.get(&view);
-        let clues = Clues {
-            state: state_after_scan(s, cam, state, &lost, now),
-            stored_yaw: pose.yaw_deg.value,
-            turned_deg: s
-                .pans
+        let by_pan = || {
+            s.pans
                 .get(cam)
                 .filter(|_| !after_scan::anchor_is_wrong(s, cam))
-                .and_then(|t| t.turned_deg(site.deg_per_unit(cam))),
+                .and_then(|t| t.turned_deg(site.deg_per_unit(cam)))
+        };
+        // The live picture is compared with the home frame, so it speaks for the home view only.
+        let by_picture = s
+            .live
+            .turned(cam, now)
+            .filter(|_| matches!(view.view, View::Home));
+        let (state, turned_deg) = match by_picture {
+            Some(Some(turned)) => (None, Some(turned)),
+            Some(None) => (Some(&lost), None),
+            None => (state_after_scan(s, cam, state, &lost, now), by_pan()),
+        };
+        let clues = Clues {
+            state,
+            stored_yaw: pose.yaw_deg.value,
+            turned_deg,
             guessed: guessed.contains(cam),
         };
         let view_yaw = |v: View| {

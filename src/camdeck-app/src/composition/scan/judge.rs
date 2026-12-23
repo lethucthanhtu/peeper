@@ -21,7 +21,7 @@ const FRESH_TRIES: u32 = 2;
 
 /// Where the scan's home frame points in the panorama, in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct HomePose {
+pub(in crate::composition) struct HomePose {
     pub yaw: f64,
     pub pitch: f64,
 }
@@ -29,7 +29,7 @@ pub(super) struct HomePose {
 /// The pose of the frame the scan took at its home preset. `None` when the scan has no home
 /// preset, no good stitch, or the stitch did not place that frame; another frame is no
 /// stand-in for it.
-pub(super) fn home_pose(manifest: &ScanManifest) -> Option<HomePose> {
+pub(in crate::composition) fn home_pose(manifest: &ScanManifest) -> Option<HomePose> {
     let stitch = manifest.stitch.as_ref()?;
     if stitch.status != StitchStatus::Ok {
         return None;
@@ -46,18 +46,22 @@ pub(super) fn home_pose(manifest: &ScanManifest) -> Option<HomePose> {
     })
 }
 
+/// How far `yaw` is from `home`, in degrees, positive to the right. Wrapped so that 359 and 1
+/// are two degrees apart.
+pub(in crate::composition) fn turned_deg(home: &HomePose, yaw: f64) -> f64 {
+    (yaw - home.yaw + 180.0).rem_euclid(360.0) - 180.0
+}
+
 /// What one live picture says about `home`. A picture that was not placed, or that sits far off
 /// in pitch, says nothing.
-pub(super) fn judge(home: &HomePose, outcome: Outcome) -> HomeCheck {
+pub(in crate::composition) fn judge(home: &HomePose, outcome: Outcome) -> HomeCheck {
     let Outcome::Located(at) = outcome else {
         return HomeCheck::Unknown;
     };
     if (at.pitch - home.pitch).abs() > PITCH_LIMIT_DEG {
         return HomeCheck::Unknown;
     }
-    // Wrapped so that 359 and 1 are two degrees apart.
-    let yaw = (at.yaw - home.yaw + 180.0).rem_euclid(360.0) - 180.0;
-    if yaw.abs() <= HOME_TOLERANCE_DEG {
+    if turned_deg(home, at.yaw).abs() <= HOME_TOLERANCE_DEG {
         HomeCheck::Home
     } else {
         HomeCheck::Elsewhere
@@ -103,7 +107,10 @@ where
 /// A picture that was decoded after `not_before`. The tile hands out its latest picture, and on
 /// a stalled stream that one can be older than the drive home. A picture that differs from the
 /// one grabbed before it is new; when none differs there is no picture.
-async fn fresh<G>(not_before: Instant, grab: &mut impl FnMut(Instant) -> G) -> Option<RgbImage>
+pub(in crate::composition) async fn fresh<G>(
+    not_before: Instant,
+    grab: &mut impl FnMut(Instant) -> G,
+) -> Option<RgbImage>
 where
     G: Future<Output = Option<RgbImage>>,
 {

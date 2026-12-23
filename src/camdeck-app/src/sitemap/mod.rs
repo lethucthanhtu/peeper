@@ -35,6 +35,7 @@ mod facing;
 mod grid;
 mod heading;
 mod layout;
+pub(crate) mod live_heading;
 mod offline;
 mod pairs;
 pub(crate) mod recovery;
@@ -56,6 +57,7 @@ pub use facing::facings;
 pub(crate) use facing::{forget, observed};
 pub use grid::{reach_m, regrid};
 pub use layout::{build_all, build_site};
+pub use live_heading::{Found, StopSignal};
 pub use pairs::{MIN_INLIER_SHARE, inlier_share};
 pub use recovery::CancelFlag;
 pub use scan_record::{ScanBook, ScanRecord, ScanRecords, ScanState};
@@ -84,6 +86,8 @@ pub struct SitemapState {
     pub scans: ScanBook,
     /// The cameras that go home after a crash.
     pub(crate) recovery: recovery::Recovery,
+    /// The cameras whose heading is read from their live picture.
+    live: live_heading::LiveHeadings,
     /// Whether the Map screen is open and had its automatic pass.
     pub(crate) visit: Visit,
     /// What each camera can do, as the Map screen last told ([`SitemapMsg::MapShown`]).
@@ -142,6 +146,15 @@ pub enum SitemapMsg {
     SentHome {
         /// The ticket of the [`SitemapEffect::SendHome`] this answers.
         ticket: u64,
+    },
+    /// The wait of [`SitemapEffect::WakeLive`] with this ticket is over.
+    LiveWake(u64),
+    /// The live picture of one camera was compared with its scan.
+    LiveLocated {
+        /// The ticket of the [`SitemapEffect::LocateLive`] this answers.
+        ticket: u64,
+        /// What it says.
+        found: Found,
     },
     /// The owner asked to build again at the next [`DAYLIGHT_HOUR`]:00.
     RetryInDaylight,
@@ -249,6 +262,23 @@ pub enum SitemapEffect {
         records: ScanRecords,
         /// The ticket to answer with.
         ticket: u64,
+    },
+    /// Place the live picture of a camera on its last scan; answers with
+    /// [`SitemapMsg::LiveLocated`], or not at all once stopped. It only reads the picture.
+    LocateLive {
+        /// The camera.
+        device: DeviceId,
+        /// The ticket to answer with.
+        ticket: u64,
+        /// Ends the work early.
+        stop: StopSignal,
+    },
+    /// Wait, then answer with [`SitemapMsg::LiveWake`].
+    WakeLive {
+        /// The ticket to answer with.
+        ticket: u64,
+        /// How long.
+        after: std::time::Duration,
     },
     /// Recall the home preset of a camera that a crash left turned away; answers with
     /// [`SitemapMsg::SentHome`], also when the camera never does. Only [`recovery`] creates it.

@@ -181,6 +181,7 @@ pub(super) fn reduce(state: &mut AppState, msg: Msg) -> Vec<Effect> {
             {
                 state.note_move(&id, None);
             }
+            crate::sitemap::live_heading::jumped(state, &id, std::time::Instant::now());
             Vec::new()
         }
         Msg::PtzGotoFailed(device, preset) => {

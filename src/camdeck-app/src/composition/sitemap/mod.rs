@@ -4,7 +4,8 @@
 //! `<DataDir>/sitemap`. It sends no command to a camera, with one exception: [`SitemapEffect::SendHome`]
 //! recalls the home preset of a camera that a crash left turned away (ADR-0078 section 4), through
 //! the scan feature's own park. The still source only asks a tile or, for a camera nobody opened,
-//! the device for its snapshot, and never switches a stream.
+//! the device for its snapshot, and never switches a stream; only [`SitemapEffect::LocateLive`]
+//! keeps a camera's stream open, for the one picture it needs.
 //! Everything that touches the outside world sits behind a trait, so the tests use fakes.
 //!
 //! The stills of a build live in a temporary folder and are deleted when the build ends or is
@@ -28,6 +29,7 @@ mod analyse;
 mod build3d;
 mod daylight;
 mod lines;
+mod locate;
 mod looks;
 mod night;
 mod people;
@@ -188,8 +190,14 @@ impl Runner {
             SitemapEffect::Save(site) => self.save(&site),
             SitemapEffect::LoadScans => Some(self.load_scans()),
             SitemapEffect::SaveScans { records, ticket } => Some(self.save_scans(&records, ticket)),
-            // `run` handles these two beside the runner, never in it.
-            SitemapEffect::SendHome { .. } | SitemapEffect::Build3d(_) => None,
+            // `run` handles these beside the runner, never in it.
+            SitemapEffect::SendHome { .. }
+            | SitemapEffect::Build3d(_)
+            | SitemapEffect::LocateLive { .. } => None,
+            SitemapEffect::WakeLive { ticket, after } => {
+                tokio::time::sleep(after).await;
+                Some(SitemapMsg::LiveWake(ticket))
+            }
             SitemapEffect::DeleteStills => {
                 self.delete_stills();
                 None
@@ -304,6 +312,15 @@ pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Noti
         super::scan::send_home(rt, &device, preset, cancelled, move |_| {
             n.send(Msg::Sitemap(SitemapMsg::SentHome { ticket }));
         });
+        return;
+    }
+    if let SitemapEffect::LocateLive {
+        device,
+        ticket,
+        stop,
+    } = effect
+    {
+        locate::start(rt, &device, ticket, stop, n);
         return;
     }
     // Only a capture reads pictures; other effects skip looking up every camera's device.

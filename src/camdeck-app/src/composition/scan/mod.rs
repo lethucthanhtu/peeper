@@ -44,6 +44,11 @@ mod store;
 #[cfg(test)]
 mod stub;
 
+pub(in crate::composition) use check::{Helper, Outcome as LiveOutcome, locate_live, manifest_of};
+pub(in crate::composition) use judge::{HomePose, fresh, home_pose, judge, turned_deg};
+#[cfg(test)]
+pub(in crate::composition) use {check::Reason, locate::Located};
+
 /// Starts the work of `effect`.
 pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifier) {
     match effect {
@@ -235,7 +240,7 @@ fn save_frame(rt: &Runtime, seq: u64, meta: FrameMeta, n: Notifier) {
     });
 }
 
-fn load_detector() -> Result<Box<dyn MaskDetector>, PrivacyError> {
+pub(in crate::composition) fn load_detector() -> Result<Box<dyn MaskDetector>, PrivacyError> {
     Ok(Box::new(ModelDetector::load()?))
 }
 
@@ -356,7 +361,7 @@ fn capture(rt: &Runtime, seq: u64, device: &DeviceId, not_before: Instant, n: No
     });
 }
 
-async fn grab(
+pub(in crate::composition) async fn grab(
     h: &TileHandle,
     not_before: Instant,
 ) -> Option<(RgbImage, camdeck_pano::geom::Thumb)> {

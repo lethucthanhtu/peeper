@@ -25,6 +25,7 @@ mod distance;
 mod facing;
 mod flat_answer;
 mod forget;
+mod live_heading;
 mod measure;
 mod offline;
 mod park_check;
@@ -595,6 +596,8 @@ fn moves_a_camera(e: &SitemapEffect) -> bool {
         | SitemapEffect::WakeInDaylight { .. }
         | SitemapEffect::LoadScans
         | SitemapEffect::SaveScans { .. }
+        | SitemapEffect::LocateLive { .. }
+        | SitemapEffect::WakeLive { .. }
         | SitemapEffect::Build3d(_) => false,
         SitemapEffect::SendHome { .. } => true,
     }
@@ -647,6 +650,11 @@ fn no_sitemap_effect_moves_a_camera() {
         SitemapMsg::ScansSaved {
             ticket: 1,
             ok: true,
+        },
+        SitemapMsg::LiveWake(1),
+        SitemapMsg::LiveLocated {
+            ticket: 1,
+            found: Found::NotNow,
         },
         SitemapMsg::MapHidden,
         SitemapMsg::ScansUnreadable,
