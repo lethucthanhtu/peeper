@@ -21,6 +21,7 @@ use super::TileDevice;
 use super::ptz_fallback::warn_failed;
 use super::runtime::{Notifier, Runtime};
 use crate::detect::privacy::{MaskDetector, ModelDetector, PrivacyError};
+use crate::sitemap::CancelFlag;
 use crate::state::scan::{
     FrameMeta, PixelLayout, SaveFailure, ScanBudget, ScanEffect, ScanEvent, ScanInput, ScanOrigin,
     ScanReport, ScanStep, thumbnail,
@@ -30,6 +31,8 @@ use crate::state::{AppState, Msg};
 mod cleanup;
 mod mask;
 mod moves;
+#[cfg(test)]
+mod park_tests;
 mod save;
 mod session;
 mod stitch;
@@ -110,7 +113,8 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
 
 /// Sends the camera of scan `seq` home and answers whether it got there.
 fn park(rt: &Runtime, seq: u64, device: &DeviceId, home: PresetId, n: Notifier) {
-    send_home(rt, device, home, move |ok| {
+    // A scan recalls its own moves; nothing cancels its park.
+    send_home(rt, device, home, CancelFlag::default(), move |ok| {
         let input = if ok {
             ScanInput::ParkDone
         } else {
@@ -121,23 +125,25 @@ fn park(rt: &Runtime, seq: u64, device: &DeviceId, home: PresetId, n: Notifier) 
 }
 
 /// Sends camera `device` to its preset `home` and tells `done` whether the camera confirmed it.
-/// Also used after a crash, without a scan (`composition::sitemap`).
+/// Nothing is sent once `cancelled` is set, but `done` still hears about it. Also used after a
+/// crash, without a scan (`composition::sitemap`).
 pub(in crate::composition) fn send_home(
     rt: &Runtime,
     device: &DeviceId,
     home: PresetId,
+    cancelled: CancelFlag,
     done: impl FnOnce(bool) + Send + 'static,
 ) {
     let dev = rt.tiles.preset_device(device);
-    rt.handle
-        .spawn(async move { done(confirmed(async move { send_park(dev, &home).await }).await) });
+    let park = async move { send_park(dev, &home, &cancelled).await };
+    rt.handle.spawn(async move { done(confirmed(park).await) });
 }
 
-/// Whether `park` went through. It runs in a task of its own, so there is an answer even when it
+/// Whether `park` sent the camera home. It runs in a task of its own, so there is an answer even when it
 /// panics: whoever waits for the camera is never left waiting.
-async fn confirmed(park: impl Future<Output = Result<(), Error>> + Send + 'static) -> bool {
+async fn confirmed(park: impl Future<Output = Result<bool, Error>> + Send + 'static) -> bool {
     match tokio::spawn(park).await {
-        Ok(Ok(())) => true,
+        Ok(Ok(sent)) => sent,
         Ok(Err(e)) => {
             warn_failed("scan park failed", &e, "scan");
             false
@@ -166,7 +172,8 @@ fn park_on_exit(rt: &Runtime, seq: u64, device: &DeviceId, home: PresetId) {
             ptz_of(d.as_ref())?.stop().await
         };
         let recall = moves::recall(pulse);
-        let park = send_park(dev, &home);
+        let cancelled = CancelFlag::default();
+        let park = async { send_park(dev, &home, &cancelled).await.map(|_| ()) };
         let res = moves::on_exit(recall, stop, park, ScanBudget::SHUTDOWN_PARK).await;
         if let Err(e) = res {
             warn_failed("scan park failed", &e, "scan");
@@ -304,10 +311,19 @@ async fn send_step(
     moves::run_step(ptz_of(d.as_ref())?, step, may_stop).await
 }
 
-/// Parks the camera behind `dev` at `home`.
-async fn send_park(dev: Option<Arc<TileDevice>>, home: &PresetId) -> Result<(), Error> {
+/// Parks the camera behind `dev` at `home`. `false` when `cancelled` was set before the command
+/// went out; one that is on the wire cannot be called back.
+async fn send_park(
+    dev: Option<Arc<TileDevice>>,
+    home: &PresetId,
+    cancelled: &CancelFlag,
+) -> Result<bool, Error> {
     let d = device(dev).await?;
-    moves::park(ptz_of(d.as_ref())?, home).await
+    let ptz = ptz_of(d.as_ref())?;
+    if cancelled.is_set() {
+        return Ok(false);
+    }
+    moves::park(ptz, home).await.map(|()| true)
 }
 
 /// Takes a frame decoded no earlier than `not_before`, keeps it for the save and answers
@@ -362,7 +378,8 @@ mod tests {
 
     #[tokio::test]
     async fn sending_home_always_has_an_answer() {
-        assert!(confirmed(async { Ok(()) }).await);
+        assert!(confirmed(async { Ok(true) }).await);
+        assert!(!confirmed(async { Ok(false) }).await);
         assert!(!confirmed(async { Err(Error::Timeout) }).await);
         assert!(!confirmed(async { panic!("a driver bug") }).await);
     }

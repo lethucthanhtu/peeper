@@ -129,3 +129,48 @@ fn a_command_during_the_way_home_leaves_the_return_unconfirmed() {
     acknowledge(&mut st, &fx);
     assert_eq!(of(&st, 0).expect("a record").parked, None);
 }
+
+/// Whether the send-home of `fx` was told not to go out any more.
+fn is_cancelled(fx: &[Effect]) -> bool {
+    let flag = fx.iter().find_map(|e| match e {
+        Effect::Sitemap(SitemapEffect::SendHome { cancelled, .. }) => Some(cancelled),
+        _ => None,
+    });
+    flag.expect("a send-home").is_set()
+}
+
+#[test]
+fn any_command_on_the_camera_cancels_a_send_home_that_is_on_its_way() {
+    let id = || PresetId::new("2");
+    let point = PtzCmd::Point { x: 0.5, y: 0.5 };
+    let save = PtzCmd::SavePreset(None);
+    for cmd in [
+        goto(),
+        PtzCmd::Stop,
+        point,
+        save,
+        PtzCmd::DeletePreset(id()),
+    ] {
+        let what = format!("{cmd:?}");
+        let (mut st, fx) = open(1, &[(0, crashed())]);
+        let fx = answer(&mut st, &fx, true);
+        assert!(!is_cancelled(&fx), "{what}");
+        manual(&mut st, 0, cmd);
+        assert!(is_cancelled(&fx), "{what}");
+
+        // It is still answered: nothing stays busy, and there is no second try.
+        assert!(st.sitemap.recovery.is_busy(), "{what}");
+        acknowledge(&mut st, &fx);
+        assert!(!st.sitemap.recovery.is_busy(), "{what}");
+        assert_eq!(sent(&show(&mut st, T0)), [], "{what}");
+        assert_eq!(sent(&restart(&st).1), [], "{what}");
+    }
+}
+
+#[test]
+fn a_command_on_another_camera_does_not_cancel_a_send_home_that_is_on_its_way() {
+    let (mut st, fx) = open(2, &[(0, crashed())]);
+    let fx = answer(&mut st, &fx, true);
+    manual(&mut st, 1, goto());
+    assert!(!is_cancelled(&fx));
+}

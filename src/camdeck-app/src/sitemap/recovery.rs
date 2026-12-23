@@ -4,7 +4,8 @@
 //! camera looking anywhere. At the next opening of the Map the camera is sent home, once, before
 //! any scan starts. The try is written to the disk first and the command waits for the answer
 //! (as a scan does), so another crash never makes it a second one. A manual PTZ command on the
-//! camera cancels it for good.
+//! camera cancels it for good, also while the command still waits for the camera; only a command
+//! that went out already cannot be called back.
 //!
 //! The camera's answer only acknowledges the command. It is no proof that the camera arrived, so
 //! the record keeps the return as not confirmed.
@@ -12,6 +13,8 @@
 //! This is the only place that creates [`SitemapEffect::SendHome`].
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_sitemap::CameraKey;
@@ -20,6 +23,28 @@ use super::auto_scan::proceed;
 use super::update::{key_of, wrap};
 use super::{Now, SitemapEffect, Visit};
 use crate::state::{AppState, Effect, PtzCmd};
+
+/// Says that a command must not go out any more. Every clone is the same flag, so it also reaches
+/// a command that waits for its camera already.
+#[derive(Clone, Debug, Default)]
+pub struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    pub(crate) fn set(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_set(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// Equal when it is the same flag, not when both are set.
+impl PartialEq for CancelFlag {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// Which camera is going home, and what was heard before the records were read.
 #[derive(Clone, Debug, Default)]
@@ -39,7 +64,7 @@ struct Homeward {
     ticket: u64,
     phase: Phase,
     /// A manual command came in between: the camera is the owner's now.
-    cancelled: bool,
+    cancelled: CancelFlag,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +106,7 @@ pub(super) fn next(state: &mut AppState) -> Vec<Effect> {
         home,
         ticket: state.sitemap.scans.ticket(),
         phase: Phase::Saving,
-        cancelled: false,
+        cancelled: CancelFlag::default(),
     });
     wrap(save)
 }
@@ -95,7 +120,7 @@ pub(super) fn record_saved(state: &mut AppState, ticket: u64, ok: bool, now: Now
     let Some(mut current) = state.sitemap.recovery.take_saved(ticket) else {
         return Vec::new();
     };
-    if current.cancelled {
+    if current.cancelled.is_set() {
         return proceed(state, now);
     }
     if !(is_free(state) && may_turn(state, &current.device)) {
@@ -108,6 +133,7 @@ pub(super) fn record_saved(state: &mut AppState, ticket: u64, ok: bool, now: Now
         device: current.device.clone(),
         preset: current.home.clone(),
         ticket: current.ticket,
+        cancelled: current.cancelled.clone(),
     };
     current.phase = Phase::Sending;
     state.sitemap.recovery.current = Some(current);
@@ -144,7 +170,7 @@ pub(super) fn leave(state: &mut AppState) -> Vec<Effect> {
 /// to go home.
 fn put_back(state: &mut AppState) -> Option<SitemapEffect> {
     let current = state.sitemap.recovery.take_saved(u64::MAX)?;
-    if current.cancelled {
+    if current.cancelled.is_set() {
         return None;
     }
     settle(state, &current.cam, false)
@@ -172,8 +198,8 @@ pub(crate) fn on_manual(state: &mut AppState, id: &DeviceId, cmd: &PtzCmd) -> Ve
     }
     let cam = key_of(state, id);
     let map = &mut state.sitemap;
-    if let Some(current) = map.recovery.current.as_mut().filter(|c| c.cam == cam) {
-        current.cancelled = true;
+    if let Some(current) = map.recovery.current.as_ref().filter(|c| c.cam == cam) {
+        current.cancelled.set();
         return Vec::new();
     }
     if !known {

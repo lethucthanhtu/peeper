@@ -298,9 +298,10 @@ pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Noti
         device,
         preset,
         ticket,
+        cancelled,
     } = effect
     {
-        super::scan::send_home(rt, &device, preset, move |_| {
+        super::scan::send_home(rt, &device, preset, cancelled, move |_| {
             n.send(Msg::Sitemap(SitemapMsg::SentHome { ticket }));
         });
         return;

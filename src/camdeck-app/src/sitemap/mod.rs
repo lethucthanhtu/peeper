@@ -57,6 +57,7 @@ pub(crate) use facing::{forget, observed};
 pub use grid::{reach_m, regrid};
 pub use layout::{build_all, build_site};
 pub use pairs::{MIN_INLIER_SHARE, inlier_share};
+pub use recovery::CancelFlag;
 pub use scan_record::{ScanBook, ScanRecord, ScanRecords, ScanState};
 pub(crate) use update::{device_of, key_of};
 pub use update::{observe, observe_at, update};
@@ -258,6 +259,8 @@ pub enum SitemapEffect {
         preset: PresetId,
         /// The ticket to answer with.
         ticket: u64,
+        /// Set when a manual command came first: then nothing is sent, but it is answered.
+        cancelled: CancelFlag,
     },
     /// Work of the 3D first build; it runs a local helper, never a camera.
     Build3d(crate::build3d::Build3dEffect),
