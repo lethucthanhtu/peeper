@@ -94,14 +94,14 @@ view as they land.
 | Frame | Drawn by | Not built, and why |
 | --- | --- | --- |
 | index | none | A page of the mockup itself, not a screen of the app |
-| empty | `ui/map/view/cards/empty.rs` | Consent card, "Before you scan", "Start scan", "Place by hand" (S4) |
-| scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts, time left, PTZ consent (S4); the predicted map (S2) |
+| empty | `ui/map/view/cards/empty.rs` | "Before you scan" and "Place by hand" (in the mockup, but in no slice of the ADR). "Start scan" is dropped: the scan starts by itself (ADR-0078 section 3). There is no consent card: ADR-0078 section 4 dropped that step |
+| scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts and time left (S4); the predicted map (S2). There is no PTZ consent: ADR-0078 section 4 dropped that step |
 | placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs` | Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en, p-off | none | No prediction view (S2) |
 | correct | `sitemap_view/pane_side.rs` today; `ui/map/view/popover.rs` | The popover anchored to the camera, until it lands |
 | correct-done | `sitemap_view/pane_side.rs` today; `ui/map/view/toast.rs` | The toast with Undo, until it lands |
-| e-scan | the site map view over the kept map | Frame count and cause of the failure, PTZ consent card (S4) |
+| e-scan | the site map view over the kept map | Frame count and cause of the failure (S4). There is no PTZ consent card: ADR-0078 section 4 dropped that step |
 | e-scan-nomap | `ui/map/view/cards/failed.rs` | The mockup has no frame without a map; compare the banner and the retry against `map2d-e-scan.png` |
 | e-low | `sitemap_view/pane_canvas.rs`, `pane_side.rs` today; `ui/map/view/cards/low.rs` | The low-confidence card, until it lands |
 | e-off | none | No offline state; the result only counts cameras skipped offline (S1, S3) |

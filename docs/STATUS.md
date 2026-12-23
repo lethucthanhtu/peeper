@@ -83,14 +83,26 @@ The screenshot check against the mockup did not pass for every frame, so ADR-007
 - `correct` and `correct-done`: the side panel does not explain why the question matters. The popover covers part of a camera name, and the Undo toast is shorter than in the mockup.
 - `e-scan-nomap`: the "What happened" card has a heading and no text.
 
-ADR-0078 S4 is decided and not built yet: PTZ cameras scan by themselves while the Map screen is open (ADR-0078 section 4, owner, 2026-12-23). Until it is built, the map still offers the sweep as a checkbox.
-
 Known limits of the 2D map:
 
 - The reason behind a badge shows on mouse hover only, so keyboard and touch users do not get it. ADR-0078 asks for a tooltip.
 - An owner edit made while a map build runs is lost when the build ends.
 - A 3D section in `site.json` that is empty but holds an inside/outside answer reads as a 2D map. Settle this before anything writes `cues`; it needs a new field.
 - When the map is zoomed, the name of an area that is partly out of view moves to the edge of the canvas and may sit next to another area.
+
+## Done in W24 (not released)
+
+ADR-0078 S4 is built. The check of its frames against the mockup found three faults, which must be fixed before S4 counts as done: the empty map still says that no camera moves; the areas strip shows over a failed re-scan, where ADR-0078 section 1 hides it; and the "What happened" card can be empty after a first scan that fails.
+
+- While the Map is open, each PTZ camera that is due scans by itself, one at a time. **Stop** ends the scan, and the camera goes back to its first saved position.
+- After a scan, a live picture is compared with the panorama to confirm that the camera is back. When they cannot be compared, the PTZ scan window says "could not be checked"; the Map screen does not say it.
+- The Map keeps showing where a PTZ camera looks when the camera does not report its position. For this it opens the camera's stream for a moment about once a minute, and never in Eco mode.
+
+Limits of S4:
+
+- It was tested with automated tests and synthetic pictures only, not with a real camera. An installed build turns real cameras when the Map opens.
+- A camera with no saved position that Peeper can read never scans by itself. This can include EZVIZ cameras that are reached only through the cloud.
+- If the app closes after a scan is stopped and before the camera is back, the camera is not sent back later.
 
 ## Next step
 
@@ -99,9 +111,10 @@ The account login is provisionally accepted. Next, in this order:
 1. Off-LAN EZVIZ audio: read the 0.5.59 logs from a machine off the LAN and fix the cause.
 2. Sign-in by email code and family share (ADR-0086, not yet written): the owner answered the design questions; a few remain open.
 3. EZVIZ talk off the LAN: waiting for the owner to pick the official EZVIZ SDK or a live probe.
-4. ADR-0078 S2: the predicted path on the map, with its accuracy gate.
-5. Login follow-ups: a full two-device test, and the small review items that are still open.
-6. A release with the owner's OK.
+4. ADR-0078 S6, walls: nothing in the app finds walls in scan pictures yet. A trial on synthetic pictures comes first; the owner then decides how walls are made.
+5. ADR-0078 S2: the predicted path on the map, with its accuracy gate.
+6. Login follow-ups: a full two-device test, and the small review items that are still open.
+7. A release with the owner's OK.
 
 ## Open gates
 
