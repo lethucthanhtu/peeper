@@ -169,7 +169,8 @@ words!(
     "Lần quét trước không thành công."
 );
 words!(
-    /// Dialog warning: the park after the last scan returned an error.
+    /// Dialog warning: after the last scan the park command failed, or a picture showed the camera
+    /// away from its home position.
     scan_park_failed,
     scan_park_failed_in,
     "The camera may not be back at its home position.",

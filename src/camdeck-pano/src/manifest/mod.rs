@@ -59,8 +59,9 @@ pub struct ScanManifest {
     /// Present once the stitcher has run.
     #[serde(default)]
     pub stitch: Option<StitchResult>,
-    /// Whether the camera said it was back at its home preset when the scan ended: `false`
-    /// when the park returned an error, absent when no park answer was waited for.
+    /// Whether the camera was back at its home preset when the scan ended: `true` when a picture
+    /// showed it there, `false` when the park command failed or a picture showed another place,
+    /// absent when nothing proved either. In older manifests `true` is only the camera's answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked: Option<bool>,
     /// What started the scan. Absent in manifests written before this field existed and when the

@@ -61,7 +61,9 @@ Settling(i) ─ timer + stable ─► Capturing(i)  (emit ScanCapture; request a
 Capturing(i) ─ FrameReady ─► Masking(i)   (YOLOX one-shot, fill boxes)
 Masking(i) ─ Saved ─► Moving(i+1) after cooldown | Parking when plan exhausted
 Parking ─ ParkDone ─► Stitching           (spawn peeper-stitch; camera is idle again)
-Stitching ─ Done ─► Done | Failed
+Stitching ─ Done ─► Checking | Done       (Checking only when the camera answered the park and was not moved since)
+Stitching ─ Failed ─► Failed
+Checking ─ HomeChecked | time limit | abort ─► Done   (one live picture against the panorama; amendment 2026-12-23)
 any state ─ AbortReason ─► Parking(abort) ─► Aborted   (frames already saved are kept, marked partial)
 ```
 
