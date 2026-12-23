@@ -164,3 +164,43 @@ fn a_fix_does_not_turn_a_camera_drawn_from_another_view() {
     let without = seen_from_a_preset(&mut closed(&[confirmed()]));
     assert_eq!(with_fix, without);
 }
+
+#[test]
+fn a_camera_that_only_turns_or_only_recalls_presets_is_followed() {
+    let none = PtzCaps {
+        continuous: false,
+        presets: false,
+        ..turning()
+    };
+    let continuous = PtzCaps {
+        continuous: true,
+        ..none
+    };
+    let presets = PtzCaps {
+        presets: true,
+        ..none
+    };
+    for (caps, followed) in [(continuous, true), (presets, true), (none, false)] {
+        let fx = opened_after(|st| with_caps(st, caps));
+        assert_eq!(look_of(&fx).is_some(), followed, "{caps:?}");
+    }
+}
+
+#[test]
+fn a_wake_up_from_before_the_last_camera_left_is_ignored() {
+    let (mut map, look) = one();
+    let old = map.wake.expect("a wake-up is under way");
+    map.answer(1, &look, Found::Never);
+    // A new scan brings the camera back while the old wake-up is still on its way.
+    map.scanned(2);
+    let look = map.show(13).expect("a look at the new scan");
+    let new = map.wake.expect("a wake-up is under way");
+    assert_ne!(new, old, "a new wake-up was asked for");
+    map.answer(14, &look, fix(5.0));
+    let stale = map.send(70, SitemapMsg::LiveWake(old));
+    assert!(
+        !stale
+            .iter()
+            .any(|e| matches!(e, Effect::Sitemap(SitemapEffect::WakeLive { .. })))
+    );
+}

@@ -211,3 +211,12 @@ fn looking_never_moves_a_camera() {
             .expect("the next look");
     }
 }
+
+#[test]
+fn turning_eco_on_ends_the_job_with_its_own_message() {
+    let (mut map, look) = one();
+    for effect in crate::state::update(&mut map.st, Msg::SetEco(true)) {
+        crate::sitemap::observe(&mut map.st, &effect);
+    }
+    assert!(look.stop.is_set());
+}
