@@ -115,8 +115,7 @@ fn a_stop_before_the_records_were_read_counts_too() {
 
 #[test]
 fn a_late_record_says_nothing_about_a_stopped_manual_move() {
-    let mut st = built_ptz();
-    scan_moves(&mut st);
+    let mut st = restarted(lost_record());
     manual_move(&mut st);
     observe_at(&mut st, &ptz(0, PtzCmd::Stop), Instant::now());
     set_record(&mut st, record(ScanState::Done, 4, Some(true)));
