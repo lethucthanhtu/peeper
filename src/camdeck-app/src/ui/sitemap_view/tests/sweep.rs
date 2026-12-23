@@ -1,6 +1,6 @@
-//! PTZ cameras on the Map screen while no map is built (ADR-0078 S1): no sweep option, an
-//! automatic start that never moves a camera, a plain retry after a failed build, and the
-//! progress while a sweep runs. Synthetic cameras only.
+//! PTZ cameras on the Map screen while no map is built (ADR-0078): no sweep option, a screen that
+//! only tells it is open and leaves every move to the app, a plain retry after a failed build,
+//! and the progress while a sweep runs. Synthetic cameras only.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -50,7 +50,7 @@ impl TileSource for PtzTiles {
     }
 }
 
-fn preset(id: &str) -> Preset {
+pub(super) fn preset(id: &str) -> Preset {
     Preset {
         id: PresetId::new(id),
         name: format!("Spot {id}"),
@@ -71,10 +71,13 @@ struct Rig {
 }
 
 impl Rig {
+    /// What the screen sent, without its `MapShown`: this state never changes, so the screen
+    /// tells that it is open on every frame.
     fn sent(&self) -> Vec<String> {
         self.msgs
             .borrow()
             .iter()
+            .filter(|m| !super::is_shown(m))
             .map(|m| format!("{m:?}"))
             .collect()
     }
@@ -144,7 +147,6 @@ fn the_map_screen_offers_no_sweep_and_no_build_button() {
             .query_by_role_and_label(Role::CheckBox, OPTION)
             .is_none()
     );
-    assert!(rig.harness.query_by_label(words::sweep_consent()).is_none());
     assert!(
         rig.harness
             .query_by_role_and_label(Role::Button, BUILD)
@@ -154,12 +156,13 @@ fn the_map_screen_offers_no_sweep_and_no_build_button() {
 }
 
 #[test]
-fn a_live_ptz_camera_starts_a_plain_build_that_moves_no_camera() {
+fn a_live_ptz_camera_sends_map_shown_and_a_plain_build_and_nothing_that_moves_a_camera() {
     let mut st = state();
     crate::state::scan::make_scannable(&mut st, &dev(0));
     live(&mut st, 0);
     let rig = rig(st, true);
     let sent = rig.sent();
+    assert!(rig.msgs.borrow().first().is_some_and(super::is_shown));
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("Sitemap(StartBuild)"), "{sent:?}");
     assert!(!moves_a_camera(&sent), "{sent:?}");
@@ -190,7 +193,7 @@ fn after_a_failed_build_the_retry_is_a_plain_build() {
 }
 
 #[test]
-fn while_the_sweep_runs_the_screen_says_which_camera_and_cancel_stops_it() {
+fn while_the_sweep_runs_the_screen_says_which_camera_and_stop_ends_it() {
     let mut st = state();
     crate::state::scan::make_scannable(&mut st, &dev(0));
     crate::state::update(&mut st, Msg::Scan(ScanEvent::Approve));
@@ -204,7 +207,7 @@ fn while_the_sweep_runs_the_screen_says_which_camera_and_cancel_stops_it() {
     assert!(st.sitemap.sweep.is_active());
     let mut rig = rig(st, true);
     rig.harness.get_by_label(words::sweep_title());
-    rig.harness.get_by_label("Sweeping camera 1 of 1...");
+    rig.harness.get_by_label("Sweeping Gate, camera 1 of 1...");
     rig.harness
         .get_by_role_and_label(Role::Button, map2d::scan_stop())
         .click();

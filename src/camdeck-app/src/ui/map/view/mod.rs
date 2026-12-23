@@ -2,8 +2,10 @@
 //! body per [`router::MapState`]. A built map is still drawn by the site map view; the states
 //! with no map yet get their own canvas and cards.
 //!
-//! Absent by design until the data exists: the PTZ scan consent, coverage predictions and blind
-//! spots are not drawn, so nothing on this screen claims what the app does not know.
+//! While it is open, the PTZ cameras that are due are scanned by themselves (ADR-0078 section 4).
+//!
+//! Absent by design until the data exists: coverage predictions and blind spots are not drawn, so
+//! nothing on this screen claims what the app does not know.
 
 pub(crate) mod cards;
 mod forget;
@@ -42,7 +44,6 @@ pub(crate) fn show(
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     ui.add_space(space::SM);
-    sitemap_view::track_ptz_cameras(site_mem, state, tiles);
     let found = state.sitemap.site.as_ref().map_or_else(Vec::new, |site| {
         zones::suggestions(state, site, crate::i18n::map::suggest_near)
     });
@@ -59,6 +60,7 @@ pub(crate) fn show(
     if msgs.iter().any(|m| matches!(m, Msg::CloseMap)) {
         return msgs;
     }
+    msgs.extend(sitemap_view::auto_scan::tell(state, tiles, site_mem));
     // A failed re-scan keeps the saved map on screen, so it counts as a map here.
     let over_map = map.has_map() || (map == MapState::Failed && state.sitemap.site.is_some());
     if over_map {
@@ -78,7 +80,7 @@ pub(crate) fn show(
             sitemap_view::auto_start(state, site_mem, &mut msgs);
             cards::empty::show(ui, state);
         }
-        MapState::Scanning => cards::scanning::show(ui, state, &mut msgs),
+        MapState::Scanning => cards::scanning::show(ui, state, site_mem, &mut msgs),
         MapState::Failed => cards::failed::show(ui, state, &mut msgs),
         _ => cards::unreadable(ui),
     }

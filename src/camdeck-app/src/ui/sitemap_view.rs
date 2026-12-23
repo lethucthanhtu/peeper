@@ -13,6 +13,7 @@
 //! - `badge` grades where each camera stands (Good, Fair, Low) and `place_label` names it with
 //!   inside or outside; `tray` lists the cameras that are not on the map yet;
 //! - `panels` has the empty, building and failed states and the side panel;
+//! - `auto_scan` tells the app that the screen is open, which starts the PTZ scans that are due;
 //! - `sweep` has the progress of a running PTZ sweep and the pan ranges it found;
 //! - `measure` has "Measure turning range", its question, its progress and its result;
 //! - `edit` has the text fields that change a camera or name a blind spot;
@@ -33,6 +34,7 @@ use crate::sitemap::SitemapMsg;
 use crate::state::{AppState, Msg};
 use crate::story::site::Site;
 
+pub(crate) mod auto_scan;
 mod badge;
 mod bearing;
 mod canvas;
@@ -47,7 +49,7 @@ mod pane_side;
 mod panels;
 mod place_label;
 pub(crate) mod result;
-mod sweep;
+pub(crate) mod sweep;
 mod tray;
 mod words;
 
@@ -80,6 +82,10 @@ pub struct ViewState {
     names: HashMap<u32, String>,
     /// The PTZ cameras "Measure turning range" offers, in list order.
     ptz: Vec<camdeck_core::ids::DeviceId>,
+    /// What the app was last told about the PTZ cameras.
+    told: auto_scan::Told,
+    /// The camera being swept turns through its vendor's cloud.
+    swept_by_cloud: bool,
     /// The measure question was just opened and its Cancel should take focus.
     measure_focus: bool,
     /// The live cameras when the build last started by itself. It starts by itself again only
@@ -95,12 +101,6 @@ pub struct ViewState {
     pub(crate) correct: crate::ui::map::view::popover::Correct,
 }
 
-/// Tells the view which PTZ cameras "Measure turning range" could measure; call once a frame
-/// before [`prebuild`] or [`show`].
-pub fn track_ptz_cameras(mem: &mut ViewState, state: &AppState, tiles: &dyn crate::ui::TileSource) {
-    mem.ptz = measure::ptz_cameras(state, tiles);
-}
-
 /// The top of the Map screen before any map is built: the empty-state notes, or the failure
 /// banner and the result of the last try. Starts the build by itself as soon as a camera is live,
 /// and again when a new camera goes live (ADR-0078 §3).
@@ -108,7 +108,7 @@ pub fn prebuild(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState) -> Vec
     let mut msgs = Vec::new();
     auto_start(state, mem, &mut msgs);
     if state.sitemap.sweep.is_active() {
-        sweep::progress(ui, state, &mut msgs);
+        sweep::progress(ui, state, mem, &mut msgs);
         ui.ctx().request_repaint_after(BUILD_REPAINT);
     } else if matches!(state.sitemap.build.state(), BuildState::Failed(_)) {
         panels::failed(ui, true, &mut msgs);
@@ -122,8 +122,8 @@ pub fn prebuild(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState) -> Vec
 
 /// Sends an automatic [`SitemapMsg::StartBuild`]: only with no map, an idle build, a writable
 /// file and a live camera, and only when a camera is live that was not live at the last automatic
-/// start (so a Cancel with the same cameras stays cancelled). It never sends a sweep or a scan,
-/// so it never moves a PTZ camera.
+/// start (so a Cancel with the same cameras stays cancelled). It starts only the build;
+/// the scans of PTZ cameras start from [`auto_scan::tell`].
 pub(crate) fn auto_start(state: &AppState, mem: &mut ViewState, msgs: &mut Vec<Msg>) {
     let sm = &state.sitemap;
     if sm.site.is_some()
@@ -167,7 +167,7 @@ fn live_cameras(state: &AppState) -> BTreeSet<CameraKey> {
 pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
     if state.sitemap.sweep.is_active() {
-        sweep::progress(ui, state, &mut msgs);
+        sweep::progress(ui, state, mem, &mut msgs);
         ui.ctx().request_repaint_after(BUILD_REPAINT);
         return msgs;
     }

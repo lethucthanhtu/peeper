@@ -19,26 +19,11 @@ use crate::i18n::map::pan_range as text;
 use crate::i18n::{self, Key};
 use crate::state::pan_measure::{MeasureMsg, Outcome};
 use crate::state::{AppState, Msg};
-use crate::ui::TileSource;
 use crate::ui::confirm::{confirm, polite};
 use crate::ui::theme::{self, ButtonKind, radius, space};
 
 /// How often the panel redraws while a camera is measured, so its line follows the phases.
 const MEASURE_REPAINT: Duration = Duration::from_millis(500);
-
-/// The cameras that can turn on their own, in list order.
-pub(super) fn ptz_cameras(state: &AppState, tiles: &dyn TileSource) -> Vec<DeviceId> {
-    state
-        .canonical_cameras()
-        .into_iter()
-        .filter(|id| {
-            tiles
-                .capabilities(id)
-                .and_then(|c| c.ptz)
-                .is_some_and(|p| p.continuous)
-        })
-        .collect()
-}
 
 /// The range lines, the button and its question, the progress and the last result.
 pub(super) fn lines(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut Vec<Msg>) {

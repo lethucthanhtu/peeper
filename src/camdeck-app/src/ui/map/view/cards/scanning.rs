@@ -9,11 +9,11 @@ use camdeck_sitemap::build::BuildState;
 
 use super::{card, centred, layout, note, title};
 use crate::i18n::map::map2d;
-use crate::i18n::scan as sweep;
 use crate::i18n::{self, Key};
 use crate::sitemap::SitemapMsg;
 use crate::state::{AppState, Msg};
 use crate::ui::map::a11y::set_a11y;
+use crate::ui::sitemap_view::{ViewState, sweep};
 use crate::ui::theme::{self, ButtonKind, radius, size, space, text};
 
 /// How often the progress is drawn again while a scan runs.
@@ -26,29 +26,25 @@ const STOP_PAD: f32 = space::MD;
 /// The 1 px border of the Stop button.
 const STOP_STROKE: f32 = 1.0;
 
-/// What the progress card says: its title, the line under it, and the bar when the count is
-/// known.
+/// What the progress card says: its title, the line under it, the bar when the count is known,
+/// and the warning about alerts from a vendor's app.
 struct Progress {
     title: &'static str,
     line: String,
     bar: Option<(usize, usize)>,
+    alerts: Option<&'static str>,
 }
 
-fn progress(state: &AppState) -> Progress {
-    let sm = &state.sitemap;
-    if sm.sweep.is_active() {
-        let line = sm
-            .sweep
-            .position()
-            .map(|(k, n)| sweep::sweep_progress(k, n))
-            .unwrap_or_default();
+fn progress(state: &AppState, mem: &ViewState) -> Progress {
+    if let Some(now) = sweep::status(state, mem) {
         return Progress {
-            title: sweep::sweep_title(),
-            line,
+            title: now.title,
+            line: now.line,
             bar: None,
+            alerts: now.alerts,
         };
     }
-    let (line, bar) = match sm.build.state() {
+    let (line, bar) = match state.sitemap.build.state() {
         BuildState::Analysing { done, of } => (map2d::scan_count(*done, *of), Some((*done, *of))),
         BuildState::Draft => (i18n::t(Key::SmPlacing).to_owned(), None),
         _ => (i18n::t(Key::SmCapturing).to_owned(), None),
@@ -57,13 +53,19 @@ fn progress(state: &AppState) -> Progress {
         title: map2d::scan_title(),
         line,
         bar,
+        alerts: None,
     }
 }
 
 /// Draws the scanning canvas and the progress card with Stop.
-pub(in crate::ui::map::view) fn show(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+pub(in crate::ui::map::view) fn show(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    mem: &ViewState,
+    msgs: &mut Vec<Msg>,
+) {
     ui.ctx().request_repaint_after(REPAINT);
-    let now = progress(state);
+    let now = progress(state, mem);
     layout(
         ui,
         |ui| centred(ui, |ui| drop(note(ui, map2d::scan_canvas()))),
@@ -80,6 +82,9 @@ pub(in crate::ui::map::view) fn show(ui: &mut egui::Ui, state: &AppState, msgs: 
                         ui.ctx()
                             .accesskit_node_builder(line.id, |node| node.set_live(Live::Polite));
                     }
+                }
+                if let Some(alerts) = now.alerts {
+                    note(ui, alerts);
                 }
                 ui.add_space(space::XS);
                 if stop(ui).clicked() {

@@ -59,10 +59,12 @@ struct Rig {
 }
 
 impl Rig {
+    /// What the screen sent, without its `MapShown`.
     fn sent(&self) -> Vec<String> {
         self.msgs
             .borrow()
             .iter()
+            .filter(|m| !super::is_shown(m))
             .map(|m| format!("{m:?}"))
             .collect()
     }

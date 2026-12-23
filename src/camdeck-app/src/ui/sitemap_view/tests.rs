@@ -25,6 +25,7 @@ use crate::state::{AppState, Effect, Msg};
 use crate::story::site::Site;
 use crate::ui::theme;
 
+mod auto_scan;
 mod badge;
 mod correct;
 mod edit;
@@ -234,6 +235,12 @@ fn applying_rig(state: AppState, site: Site) -> Rig {
         });
     harness.run();
     Rig { harness, msgs }
+}
+
+/// Whether `m` only tells the app that the Map screen is open, which a rig with a state that
+/// never changes sends on every frame.
+fn is_shown(m: &Msg) -> bool {
+    matches!(m, Msg::Sitemap(SitemapMsg::MapShown(_)))
 }
 
 fn sent(rig: &Rig) -> Vec<String> {

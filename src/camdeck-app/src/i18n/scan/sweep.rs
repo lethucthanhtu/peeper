@@ -1,4 +1,4 @@
-//! Words for "Sweep PTZ cameras first" on the Map screen (ADR-0064 P1).
+//! Words for the PTZ scans the Map screen runs before it builds (ADR-0064 P1, ADR-0078 section 4).
 //!
 //! Camera names are filled in by the caller; no sentence here ever holds a bare precise number,
 //! only a rounded span with a confidence word.
@@ -8,30 +8,7 @@ use crate::i18n::{Lang, current};
 use crate::sitemap::sweep::Fallback;
 
 words!(
-    /// The checkbox that adds panorama scans before Build map.
-    sweep_option,
-    sweep_option_in,
-    "Sweep PTZ cameras first",
-    "Quét trước bằng camera PTZ"
-);
-words!(
-    /// What the sweep does, under the checkbox.
-    sweep_hint,
-    sweep_hint_in,
-    "Each PTZ camera that can be scanned turns once, one after another, to learn how far it \
-     can pan. Then the map is built as usual.",
-    "Mỗi camera PTZ quét được sẽ xoay một vòng, lần lượt từng chiếc, để biết nó xoay được \
-     đến đâu. Sau đó bản đồ được dựng như thường lệ."
-);
-words!(
-    /// Said under the ticked checkbox: the build button is the approval.
-    sweep_consent,
-    sweep_consent_in,
-    "Pressing Build map with this ticked counts as your approval for this session.",
-    "Nhấn Dựng bản đồ khi đã chọn mục này được tính là bạn đồng ý cho phiên này."
-);
-words!(
-    /// Under the disabled checkbox when no camera can be swept.
+    /// Why the map was built from pictures only, when no camera could be swept.
     sweep_none,
     sweep_none_in,
     "No camera here can be swept, so the map is built from pictures only.",
@@ -43,6 +20,13 @@ words!(
     sweep_title_in,
     "Sweeping PTZ cameras",
     "Đang quét các camera PTZ"
+);
+words!(
+    /// Under the progress of a camera that turns through its vendor's cloud.
+    sweep_alerts,
+    sweep_alerts_in,
+    "The camera maker's app may send motion alerts during the scan.",
+    "Ứng dụng của hãng camera có thể gửi cảnh báo chuyển động trong lúc quét."
 );
 words!(
     /// The sweep ended early and the map was built from pictures.
@@ -69,6 +53,19 @@ pub fn sweep_progress_in(lang: Lang, k: usize, n: usize) -> String {
     match lang {
         Lang::En => format!("Sweeping camera {k} of {n}..."),
         Lang::Vi => format!("Đang quét camera {k}/{n}..."),
+    }
+}
+
+/// "Sweeping Gate, camera 2 of 3..." (`k` counts from 1).
+pub fn sweep_progress_of(camera: &str, k: usize, n: usize) -> String {
+    sweep_progress_of_in(current(), camera, k, n)
+}
+
+/// Same as [`sweep_progress_of`], in a chosen language.
+pub fn sweep_progress_of_in(lang: Lang, camera: &str, k: usize, n: usize) -> String {
+    match lang {
+        Lang::En => format!("Sweeping {camera}, camera {k} of {n}..."),
+        Lang::Vi => format!("Đang quét {camera}, camera {k}/{n}..."),
     }
 }
 
@@ -114,17 +111,16 @@ mod tests {
 
     fn all(lang: Lang) -> Vec<String> {
         let mut out: Vec<String> = [
-            sweep_option_in(lang),
-            sweep_hint_in(lang),
-            sweep_consent_in(lang),
             sweep_none_in(lang),
             sweep_title_in(lang),
+            sweep_alerts_in(lang),
             sweep_fallback_aborted_in(lang),
             sweep_fallback_failed_in(lang),
         ]
         .map(str::to_owned)
         .to_vec();
         out.push(sweep_progress_in(lang, 2, 3));
+        out.push(sweep_progress_of_in(lang, "Gate", 2, 3));
         out.push(sweep_reach_in(lang, "Gate", 180, "fair"));
         for why in [
             Fallback::NoCamera,
