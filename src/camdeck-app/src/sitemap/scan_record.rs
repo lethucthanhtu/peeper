@@ -2,13 +2,14 @@
 //!
 //! The records decide whether a camera may scan by itself again, so they are written before the
 //! first move and again at the end. They hold no camera name, address or credential: the key is
-//! the camera key the site file already uses.
+//! the camera key the site file already uses, and the home position is the preset's own id.
 //!
 //! [`ScanRecords`] is the file, [`ScanBook`] the copy in the app state together with what is
 //! known about the file. While the file could not be read or written, no camera moves by itself.
 
 use std::collections::BTreeMap;
 
+use camdeck_core::ids::PresetId;
 use camdeck_sitemap::CameraKey;
 use camdeck_sitemap::model::FileError;
 use serde::{Deserialize, Serialize};
@@ -36,7 +37,7 @@ pub enum ScanState {
 }
 
 /// The last scan of one camera.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanRecord {
     /// How it went.
     pub state: ScanState,
@@ -48,6 +49,20 @@ pub struct ScanRecord {
     pub moves: u32,
     /// Whether the camera confirmed its return home; `None` when that was never answered.
     pub parked: Option<bool>,
+    /// The preset the scan goes home to; `None` in a file from before this was written.
+    #[serde(default)]
+    pub home: Option<PresetId>,
+    /// Nothing more is done about the way home: sending the camera there was tried, a manual
+    /// command came first, or the scan never moved it.
+    #[serde(default)]
+    pub home_settled: bool,
+}
+
+impl ScanRecord {
+    /// Whether the app closed during the scan and may have left the camera turned away.
+    pub(super) fn needs_home(&self) -> bool {
+        self.state == ScanState::Interrupted && self.parked != Some(true) && !self.home_settled
+    }
 }
 
 /// The last scan of every camera that has one: the content of `scans.json`.
@@ -117,6 +132,8 @@ pub struct ScanBook {
     write_failed: bool,
     /// The ticket of the newest save.
     ticket: u64,
+    /// Where the scans about to start go home to, until their records hold it.
+    homes: BTreeMap<CameraKey, PresetId>,
 }
 
 impl ScanBook {
@@ -133,7 +150,7 @@ impl ScanBook {
 
     /// The record of `cam`, as far as it is known.
     pub(super) fn get(&self, cam: &CameraKey) -> Option<ScanRecord> {
-        self.records.0.get(cam).copied()
+        self.records.0.get(cam).cloned()
     }
 
     /// The ticket of the newest save; its answer means that every record until now is on the
@@ -153,11 +170,19 @@ impl ScanBook {
 
     /// The file was read. A record made meanwhile is newer than the one in the file, so it
     /// stays and is written.
-    pub(super) fn loaded(&mut self, file: ScanRecords) -> Option<SitemapEffect> {
+    ///
+    /// A scan the file calls started was cut off by a crash. It becomes interrupted; its attempt
+    /// was counted when it started.
+    pub(super) fn loaded(&mut self, mut file: ScanRecords) -> Option<SitemapEffect> {
         if !matches!(self.stage, Stage::NotLoaded | Stage::Loading) {
             return None;
         }
         self.stage = Stage::Open;
+        for record in file.0.values_mut() {
+            if record.state == ScanState::Started {
+                record.state = ScanState::Interrupted;
+            }
+        }
         let newer = std::mem::replace(&mut self.records, file);
         if newer.0.is_empty() {
             return None;
@@ -176,6 +201,16 @@ impl ScanBook {
         self.write_failed = true;
     }
 
+    /// Whether any camera may still be turned away after a crash.
+    pub(super) fn any_needs_home(&self) -> bool {
+        self.records.0.values().any(ScanRecord::needs_home)
+    }
+
+    /// The scans about to run go home to these presets.
+    pub(super) fn plan_homes(&mut self, homes: BTreeMap<CameraKey, PresetId>) {
+        self.homes = homes;
+    }
+
     /// A scan of `cam` is about to start: writes that, as one more attempt.
     pub(super) fn started(&mut self, cam: CameraKey, at: u64) -> Option<SitemapEffect> {
         let record = ScanRecord {
@@ -184,6 +219,8 @@ impl ScanBook {
             attempts: self.next_attempt(&cam),
             moves: 0,
             parked: None,
+            home: self.homes.remove(&cam),
+            home_settled: false,
         };
         self.set(cam, Some(record))
     }
@@ -196,9 +233,9 @@ impl ScanBook {
         went: ScanState,
         at: u64,
     ) -> Option<SitemapEffect> {
-        let attempts = match self.get(&cam) {
-            Some(last) if last.state == ScanState::Started => last.attempts,
-            _ => self.next_attempt(&cam),
+        let (attempts, home) = match self.get(&cam) {
+            Some(last) if last.state == ScanState::Started => (last.attempts, last.home),
+            _ => (self.next_attempt(&cam), self.homes.remove(&cam)),
         };
         let record = ScanRecord {
             state: went,
@@ -206,6 +243,8 @@ impl ScanBook {
             attempts,
             moves: report.moves,
             parked: report.parked,
+            home,
+            home_settled: report.moves == 0,
         };
         self.set(cam, Some(record))
     }

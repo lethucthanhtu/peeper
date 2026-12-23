@@ -23,6 +23,8 @@ fn some(state: ScanState) -> ScanRecords {
         attempts: 1,
         moves: 2,
         parked: None,
+        home: None,
+        home_settled: false,
     };
     ScanRecords([(CameraKey("cam".into()), rec)].into())
 }

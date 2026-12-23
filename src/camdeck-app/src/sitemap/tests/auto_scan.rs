@@ -36,11 +36,13 @@ pub(super) fn record(state: ScanState, at: u64, attempts: u32) -> ScanRecord {
         attempts,
         moves: 3,
         parked: Some(true),
+        home: None,
+        home_settled: false,
     }
 }
 
 pub(super) fn records(of: &[(u8, ScanRecord)]) -> ScanRecords {
-    ScanRecords(of.iter().map(|(i, r)| (key(*i), *r)).collect())
+    ScanRecords(of.iter().map(|(i, r)| (key(*i), r.clone())).collect())
 }
 
 /// The cameras due at `now` when the file held `of`.

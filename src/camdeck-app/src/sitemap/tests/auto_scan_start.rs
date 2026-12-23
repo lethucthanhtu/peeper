@@ -45,7 +45,7 @@ pub(super) fn open(n: u8, of: &[(u8, ScanRecord)]) -> (AppState, Vec<Effect>) {
 
 /// The record of camera `n` in the app state.
 pub(super) fn of(st: &AppState, n: u8) -> Option<ScanRecord> {
-    st.sitemap.scans.records()?.0.get(&key(n)).copied()
+    st.sitemap.scans.records()?.0.get(&key(n)).cloned()
 }
 
 #[test]
@@ -72,6 +72,8 @@ fn no_scan_starts_before_its_record_is_on_the_disk() {
         attempts: 1,
         moves: 0,
         parked: None,
+        home: Some(camdeck_core::ids::PresetId::new("1")),
+        home_settled: false,
     };
     assert_eq!(on_disk, records(&[(0, want)]));
     assert!(!st.scan.is_scanning(&dev(0)));
@@ -155,8 +157,8 @@ fn records_that_arrive_after_the_map_closed_start_nothing() {
 fn cancel_or_leaving_while_the_save_is_pending_starts_no_scan() {
     let old = record(ScanState::Failed, T0 - 80_000, 1);
     for m in [SitemapMsg::CancelBuild, SitemapMsg::MapHidden] {
-        for before in [None, Some(old)] {
-            let list: Vec<_> = before.iter().map(|r| (0, *r)).collect();
+        for before in [None, Some(old.clone())] {
+            let list: Vec<_> = before.iter().map(|r| (0, r.clone())).collect();
             let (mut st, fx) = open(2, &list);
             let left = send(&mut st, m.clone(), T0);
             assert_eq!(of(&st, 0), before, "the record is put back");
@@ -186,10 +188,10 @@ fn the_retry_and_a_plain_build_move_no_camera() {
 #[test]
 fn a_refusal_puts_the_old_record_back() {
     let old = record(ScanState::Failed, T0 - 80_000, 1);
-    let (mut st, fx) = open(1, &[(0, old)]);
+    let (mut st, fx) = open(1, &[(0, old.clone())]);
     st.settings.eco = true;
     let fx = answer(&mut st, &fx, true);
-    assert_eq!(of(&st, 0), Some(old));
+    assert_eq!(of(&st, 0), Some(old.clone()));
     assert_eq!(saved(&fx).expect("a save").0, records(&[(0, old)]));
     assert_eq!(grabs(&fx), 1);
     assert_eq!(
@@ -208,7 +210,7 @@ fn a_refusal_leaves_the_scan_dialogs_message_alone() {
 }
 
 /// Every production source file of the crate, without test folders and test files.
-fn production_sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+pub(super) fn production_sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(dir).expect("a folder") {
         let path = entry.expect("an entry").path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();

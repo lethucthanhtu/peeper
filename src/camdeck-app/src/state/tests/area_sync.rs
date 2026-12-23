@@ -24,7 +24,13 @@ fn preset_area_sync_is_off_unless_turned_on_and_survives_a_round_trip() {
         &mut st,
         Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())),
     ));
-    assert!(matches!(fx.as_slice(), [Effect::Ptz(..)]), "off: no push");
+    assert!(
+        matches!(
+            crate::sitemap::tests::without_scan_load(&fx).as_slice(),
+            [Effect::Ptz(..)]
+        ),
+        "off: no push"
+    );
     assert!(sync_due(&mut st, &id, Instant::now()).is_empty());
 
     let fx = update(&mut st, Msg::SetPresetAreaSync(id.clone(), true));
@@ -54,7 +60,7 @@ fn a_goto_pushes_the_preset_area_after_it_settles() {
         Msg::Ptz(id.clone(), PtzCmd::Goto(p1.clone())),
     ));
     assert!(matches!(
-        fx.as_slice(),
+        crate::sitemap::tests::without_scan_load(&fx).as_slice(),
         [Effect::AreaSyncAfter(d, 1, delay), Effect::Ptz(..)]
             if d == &id && *delay == crate::area_sync::SETTLE
     ));
@@ -88,7 +94,7 @@ fn an_observed_arrival_pushes_the_preset_area_at_once() {
     ));
     assert!(
         matches!(
-            fx.as_slice(),
+            crate::sitemap::tests::without_scan_load(&fx).as_slice(),
             [Effect::AreaSyncAfter(_, 1, d), Effect::Ptz(..)] if *d == OWN_MOVE_WINDOW
         ),
         "travelling: only a fallback push: {fx:?}"

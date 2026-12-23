@@ -5,8 +5,8 @@
 
 use std::time::Instant;
 
-use camdeck_core::caps::StreamId;
-use camdeck_core::ids::DeviceId;
+use camdeck_core::caps::{PtzCaps, StreamId};
+use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_media::session::StateKind;
 
 use super::super::effect::Effect;
@@ -101,14 +101,20 @@ pub(crate) fn abort(state: &mut AppState, reason: AbortReason, now: Instant) -> 
 /// [`on_manual_ptz`]. The scan's own moves are [`ScanEffect`]s, so each `Effect::Ptz` here
 /// comes from someone else: the panel, a gamepad, MCP, a retry, a preset save or delete.
 /// What the takeover answers runs just before the command that caused it.
+///
+/// The map hears of each command too, with or without a scan: it no longer sends that camera home
+/// after a crash.
 pub(in crate::state) fn take_over(state: &mut AppState, fx: Vec<Effect>) -> Vec<Effect> {
-    if !state.scan.controller.is_active() {
+    if !fx.iter().any(|e| matches!(e, Effect::Ptz(..))) {
         return fx;
     }
     let mut out = Vec::with_capacity(fx.len());
     for effect in fx {
         if let Effect::Ptz(id, cmd) = &effect {
-            out.extend(on_manual_ptz(state, id, cmd));
+            out.extend(crate::sitemap::recovery::on_manual(state, id, cmd));
+            if state.scan.controller.is_active() {
+                out.extend(on_manual_ptz(state, id, cmd));
+            }
         }
         out.push(effect);
     }
@@ -207,23 +213,45 @@ fn may_start(
     if origin == ScanOrigin::Dialog && !state.scan.approved {
         return Err(StartError::NotApproved);
     }
-    if state.camera(device).is_none() {
-        return Err(StartError::UnknownCamera);
+    // The map is sending a camera home: no camera scans until that is over.
+    if state.sitemap.recovery.is_busy() {
+        return Err(StartError::Busy);
     }
-    if state.settings.eco {
-        return Err(StartError::Eco);
+    state.may_turn(device, &plan.caps)
+}
+
+impl AppState {
+    /// The checks before the app turns camera `id` by itself, for a scan or to send it home
+    /// after a crash: a known camera with a live stream, Eco off, no event recording, and one
+    /// that passes [`can_scan`] with the presets the app holds for it.
+    pub(crate) fn may_turn(&self, id: &DeviceId, caps: &PtzCaps) -> Result<(), StartError> {
+        if self.camera(id).is_none() {
+            return Err(StartError::UnknownCamera);
+        }
+        if self.settings.eco {
+            return Err(StartError::Eco);
+        }
+        if self.recordings.contains_key(id) {
+            return Err(StartError::Recording);
+        }
+        if self.tiles.get(id).map(|v| v.state) != Some(StateKind::Live) {
+            return Err(StartError::NotLive);
+        }
+        let presets = self.presets.get(id).map_or(0, Vec::len);
+        if !can_scan(caps, presets) {
+            return Err(StartError::CannotScan);
+        }
+        Ok(())
     }
-    if state.recordings.contains_key(device) {
-        return Err(StartError::Recording);
+
+    /// The app turns camera `id` by itself, to `preset` when that is known. The move counts as
+    /// Peeper's own: it holds scheduled moves back and tells the observer where the camera is
+    /// heading.
+    pub(crate) fn note_own_move(&mut self, id: &DeviceId, preset: Option<PresetId>) {
+        self.preset_scheduler.note_manual(id);
+        self.ptz_activity.insert(id.clone(), Instant::now());
+        self.note_move(id, preset);
     }
-    if state.tiles.get(device).map(|v| v.state) != Some(StateKind::Live) {
-        return Err(StartError::NotLive);
-    }
-    let presets = state.presets.get(device).map_or(0, Vec::len);
-    if !can_scan(&plan.caps, presets) {
-        return Err(StartError::CannotScan);
-    }
-    Ok(())
 }
 
 /// Feeds `input` to the controller and applies what it answers.
@@ -257,7 +285,7 @@ fn apply(
                     ScanStep::Preset(p) => Some(p.clone()),
                     ScanStep::Absolute(_) | ScanStep::Pulse { .. } => None,
                 };
-                own_move(state, &device, preset);
+                state.note_own_move(&device, preset);
                 fx.push(Effect::Scan(ScanEffect::Move { seq, device, step }));
             }
             ScanAction::Park {
@@ -267,7 +295,7 @@ fn apply(
                 let Some(device) = device.clone() else {
                     continue;
                 };
-                own_move(state, &device, Some(home.clone()));
+                state.note_own_move(&device, Some(home.clone()));
                 fx.push(Effect::Scan(ScanEffect::Park {
                     seq,
                     device,
@@ -311,14 +339,6 @@ fn apply(
 
 fn scanned(state: &AppState) -> Option<DeviceId> {
     state.scan.controller.device().cloned()
-}
-
-/// A scan move counts as Peeper's own: it holds scheduled moves back and tells the
-/// observer where the camera is heading.
-fn own_move(state: &mut AppState, id: &DeviceId, preset: Option<camdeck_core::ids::PresetId>) {
-    state.preset_scheduler.note_manual(id);
-    state.ptz_activity.insert(id.clone(), Instant::now());
-    state.note_move(id, preset);
 }
 
 /// Frames are taken from the main stream; the tile goes back to its own choice at the end.

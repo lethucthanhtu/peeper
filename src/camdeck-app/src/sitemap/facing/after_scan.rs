@@ -29,7 +29,7 @@ pub(super) enum Aim {
 }
 
 /// The last scan of this session that moved a camera.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct LastScan {
     /// The record at its last move. An equal record says nothing about this scan.
     before: Option<ScanRecord>,
@@ -76,20 +76,23 @@ pub(super) fn state_after_scan<'a>(
     now: Instant,
 ) -> Option<&'a PoseState> {
     let turned = s.sweep.turned.get(cam);
-    let last_scan = turned.and_then(|t| t.scan);
+    let last_scan = turned.and_then(|t| t.scan.as_ref());
     let record = s.scans.get(cam);
     let open = match last_scan {
         Some(scan) => {
-            !scan.returned && !record.is_some_and(|r| returned(&r) && scan.before != Some(r))
+            !scan.returned
+                && !record
+                    .as_ref()
+                    .is_some_and(|r| returned(r) && scan.before.as_ref() != Some(r))
         }
         None => record_is_open(s, cam),
     };
     let settled = pose.is_some_and(|p| ready_to_match(p, false, now));
     let arrived = settled || matches!(pose, Some(PoseState::Known { .. }));
-    let scanned = last_scan.is_some() || record.is_some_and(|r| moved(&r));
+    let scanned = last_scan.is_some() || record.as_ref().is_some_and(moved);
     let confirmed_since_stop = || {
-        let at_stop = turned.and_then(|t| t.at_stop);
-        at_stop.is_some_and(|before| before != record) && record.is_some_and(|r| returned(&r))
+        let at_stop = turned.and_then(|t| t.at_stop.as_ref());
+        at_stop.is_some_and(|before| *before != record) && record.as_ref().is_some_and(returned)
     };
     match turned.and_then(|t| t.aim) {
         Some(Aim::Scan) if !open => None,
@@ -144,7 +147,7 @@ pub(super) fn recall_under_way(pose: Option<&PoseState>, now: Instant) -> bool {
 /// The preset recall of `cam` that is under way is stopped, so it no longer says where the
 /// camera looks. The moves of a running scan are the scan's own matter.
 pub(super) fn note_stop(s: &mut SitemapState, cam: &CameraKey) {
-    let at_stop = s.scans.records().map(|r| r.0.get(cam).copied());
+    let at_stop = s.scans.records().map(|r| r.0.get(cam).cloned());
     if let Some(turned) = s.sweep.turned.get_mut(cam)
         && matches!(turned.aim, Some(Aim::Home | Aim::Other))
     {

@@ -97,7 +97,7 @@ fn manual_ptz_defers_the_scheduled_goto_for_that_camera_only() {
         PtzCmd::Move(PtzVelocity::clamped(0.5, 0.0, 0.0)),
     );
     assert!(matches!(
-        update(&mut st, manual).as_slice(),
+        crate::sitemap::tests::without_scan_load(&update(&mut st, manual)).as_slice(),
         [Effect::Ptz(..)]
     ));
     // 07:00 is crossed in the tick that saw the manual move: the manual choice wins.

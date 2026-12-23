@@ -336,7 +336,7 @@ fn preset_names_rename_save_delete_and_roundtrip_config() {
         },
     );
     assert!(matches!(
-        fx.as_slice(),
+        crate::sitemap::tests::without_scan_load(&fx).as_slice(),
         [Effect::Ptz(d, PtzCmd::SavePreset(Some(n)))] if d == &id && n == "Sân sau"
     ));
     let fx = update(

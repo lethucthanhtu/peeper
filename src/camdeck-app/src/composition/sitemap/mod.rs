@@ -1,8 +1,10 @@
 //! Runs the [`SitemapEffect`]s of the site map (ADR-0064, spec 8).
 //!
 //! The runner reads pictures the cameras already stream, computes, and reads or writes files under
-//! `<DataDir>/sitemap`. It never sends a command to a camera: the still source only asks a tile
-//! or, for a camera nobody opened, the device for its snapshot, and never switches a stream.
+//! `<DataDir>/sitemap`. It sends no command to a camera, with one exception: [`SitemapEffect::SendHome`]
+//! recalls the home preset of a camera that a crash left turned away (ADR-0078 section 4), through
+//! the scan feature's own park. The still source only asks a tile or, for a camera nobody opened,
+//! the device for its snapshot, and never switches a stream.
 //! Everything that touches the outside world sits behind a trait, so the tests use fakes.
 //!
 //! The stills of a build live in a temporary folder and are deleted when the build ends or is
@@ -186,8 +188,8 @@ impl Runner {
             SitemapEffect::Save(site) => self.save(&site),
             SitemapEffect::LoadScans => Some(self.load_scans()),
             SitemapEffect::SaveScans { records, ticket } => Some(self.save_scans(&records, ticket)),
-            // The 3D build runs in `run`, beside the runner, never in it.
-            SitemapEffect::Build3d(_) => None,
+            // `run` handles these two beside the runner, never in it.
+            SitemapEffect::SendHome { .. } | SitemapEffect::Build3d(_) => None,
             SitemapEffect::DeleteStills => {
                 self.delete_stills();
                 None
@@ -292,6 +294,17 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 
 /// Entry from the composition root: runs `effect` in the background and posts the answer.
 pub(super) fn run(rt: &Runtime, state: &AppState, effect: SitemapEffect, n: Notifier) {
+    if let SitemapEffect::SendHome {
+        device,
+        preset,
+        ticket,
+    } = effect
+    {
+        super::scan::send_home(rt, &device, preset, move |ok| {
+            n.send(Msg::Sitemap(SitemapMsg::SentHome { ticket, ok }));
+        });
+        return;
+    }
     // Only a capture reads pictures; other effects skip looking up every camera's device.
     let stills = match effect {
         SitemapEffect::GrabStills { .. } => CameraStills::of(rt, state),

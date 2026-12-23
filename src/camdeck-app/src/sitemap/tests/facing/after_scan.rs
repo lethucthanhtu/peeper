@@ -20,6 +20,8 @@ fn record(state: ScanState, moves: u32, parked: Option<bool>) -> ScanRecord {
         attempts: 1,
         moves,
         parked,
+        home: None,
+        home_settled: false,
     }
 }
 
@@ -120,7 +122,11 @@ fn an_unconfirmed_return_makes_the_heading_unknown_after_a_restart() {
         record(ScanState::Interrupted, 2, None),
         record(ScanState::Started, 0, None),
     ] {
-        assert_eq!(facing_of(&restarted(last)), Facing::Unknown, "{last:?}");
+        assert_eq!(
+            facing_of(&restarted(last.clone())),
+            Facing::Unknown,
+            "{last:?}"
+        );
     }
 }
 
@@ -131,7 +137,7 @@ fn a_confirmed_return_or_a_scan_without_moves_keeps_the_home_heading() {
         record(ScanState::Failed, 0, None),
         record(ScanState::Failed, 0, Some(false)),
     ] {
-        assert!(faces_home(&restarted(last)), "{last:?}");
+        assert!(faces_home(&restarted(last.clone())), "{last:?}");
     }
 }
 

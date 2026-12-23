@@ -8,17 +8,19 @@
 //! - [`observe`] watches the effects the app is about to run and tells the pose tracker when a
 //!   camera was moved, so its stored pose stops applying.
 //!
-//! The map moves a camera in one way only: it runs panorama scans, one after another
+//! The map moves a camera in two ways only. The first: it runs panorama scans, one after another
 //! ([`sweep`]). The owner asks for them with "Sweep PTZ cameras first", or the open Map screen
-//! scans the PTZ cameras that are due by itself ([`due_plans`], ADR-0078 section 4). Every move
-//! belongs to the scan feature's own `Start`. To all other moves the map only reacts. No
-//! [`SitemapEffect`] can move a camera (the test `no_sitemap_effect_moves_a_camera` matches every
-//! variant), and the site file holds no tracks, appearance data or per-crossing timestamps.
+//! scans the PTZ cameras that are due by itself ([`due_plans`], ADR-0078 section 4). Those moves
+//! belong to the scan feature's own `Start`. The second: a camera that a crash left turned away
+//! during a scan is sent home, once ([`recovery`]). To all other moves the map only reacts.
+//! [`SitemapEffect::SendHome`] is the only [`SitemapEffect`] that can move a camera (the test
+//! `no_sitemap_effect_moves_a_camera` matches every variant), and the site file holds no tracks,
+//! appearance data or per-crossing timestamps.
 
 use std::collections::BTreeMap;
 
 use camdeck_core::caps::PtzCaps;
-use camdeck_core::ids::DeviceId;
+use camdeck_core::ids::{DeviceId, PresetId};
 use camdeck_geo::{Estimate, Method};
 use camdeck_sitemap::build::{Build, Frames};
 use camdeck_sitemap::model::SiteFile;
@@ -35,13 +37,14 @@ mod heading;
 mod layout;
 mod offline;
 mod pairs;
+pub(crate) mod recovery;
 mod scan_record;
 pub mod sweep;
 mod update;
 pub mod zones;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use analysis::{CameraAnalysis, Look, Sighting};
 pub(crate) use auto_scan::Visit;
@@ -78,6 +81,8 @@ pub struct SitemapState {
     pub sweep: sweep::Sweep,
     /// How the last scan of each PTZ camera went, which decides whether it is due again.
     pub scans: ScanBook,
+    /// The cameras that go home after a crash.
+    pub(crate) recovery: recovery::Recovery,
     /// Whether the Map screen is open and had its automatic pass.
     pub(crate) visit: Visit,
     /// What each camera can do, as the Map screen last told ([`SitemapMsg::MapShown`]).
@@ -130,6 +135,13 @@ pub enum SitemapMsg {
         /// The ticket of the [`SitemapEffect::SaveScans`] this answers.
         ticket: u64,
         /// The records are on the disk.
+        ok: bool,
+    },
+    /// Sending a camera home ended.
+    SentHome {
+        /// The ticket of the [`SitemapEffect::SendHome`] this answers.
+        ticket: u64,
+        /// The camera confirmed the command.
         ok: bool,
     },
     /// The owner asked to build again at the next [`DAYLIGHT_HOUR`]:00.
@@ -191,8 +203,9 @@ pub enum SitemapMsg {
     Build3d(crate::build3d::Build3dMsg),
 }
 
-/// Work for the composition root. None of these moves a camera: they read pictures the cameras
-/// already produce, compute, and read or write files under `<DataDir>/sitemap`.
+/// Work for the composition root. Only [`SitemapEffect::SendHome`] moves a camera. The others read
+/// pictures the cameras already produce, compute, and read or write files under
+/// `<DataDir>/sitemap`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SitemapEffect {
     /// Read `site.json`; answers with [`SitemapMsg::Loaded`].
@@ -235,6 +248,16 @@ pub enum SitemapEffect {
     SaveScans {
         /// Every record, not only the changed one.
         records: ScanRecords,
+        /// The ticket to answer with.
+        ticket: u64,
+    },
+    /// Recall the home preset of a camera that a crash left turned away; answers with
+    /// [`SitemapMsg::SentHome`], also when the camera never does. Only [`recovery`] creates it.
+    SendHome {
+        /// The camera.
+        device: DeviceId,
+        /// Its home.
+        preset: PresetId,
         /// The ticket to answer with.
         ticket: u64,
     },

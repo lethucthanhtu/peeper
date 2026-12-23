@@ -14,6 +14,7 @@ use super::auto_scan;
 use super::heading::forget_moved_headings;
 use super::layout::without_new_offline;
 use super::offline;
+use super::recovery;
 use super::sweep;
 use super::{SitemapEffect, SitemapMsg, SitemapState, distance_edit, regrid};
 use crate::state::{AppState, Effect, PtzCmd};
@@ -37,8 +38,9 @@ pub(super) fn wrap(effects: impl IntoIterator<Item = SitemapEffect>) -> Vec<Effe
     effects.into_iter().map(Effect::Sitemap).collect()
 }
 
-/// Applies one [`SitemapMsg`]. No [`SitemapEffect`] it returns moves a camera; only the messages
-/// that run panorama scans ([`sweep`]) also return the effects of the scan feature, which do.
+/// Applies one [`SitemapMsg`]. Of the [`SitemapEffect`]s it returns only
+/// [`SitemapEffect::SendHome`] moves a camera ([`recovery`]). The messages that run panorama scans
+/// ([`sweep`]) also return the effects of the scan feature, which do too.
 ///
 /// The first time a map exists, it also asks the 3D gate to look at this PC, so the Map screen can
 /// say at once whether the first 3D build is possible (developer-preview builds only).
@@ -91,7 +93,12 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
             state.sitemap.sweep.reset();
             start(state)
         }
-        SitemapMsg::SweepThenBuild(plans) => sweep::begin(state, plans, now),
+        SitemapMsg::SweepThenBuild(plans) => {
+            if sweep::may_begin(state) {
+                auto_scan::plan_homes(state, &plans);
+            }
+            sweep::begin(state, plans, now)
+        }
         SitemapMsg::MapShown(caps) => auto_scan::shown(state, caps, now),
         SitemapMsg::MapHidden => auto_scan::hidden(state),
         SitemapMsg::ScansLoaded(file) => auto_scan::loaded(state, file, now),
@@ -99,7 +106,12 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
             state.sitemap.scans.unreadable();
             Vec::new()
         }
-        SitemapMsg::ScansSaved { ticket, ok } => sweep::record_saved(state, ticket, ok, now),
+        SitemapMsg::ScansSaved { ticket, ok } => {
+            let mut fx = recovery::record_saved(state, ticket, ok, now);
+            fx.extend(sweep::record_saved(state, ticket, ok, now));
+            fx
+        }
+        SitemapMsg::SentHome { ticket, ok } => recovery::answered(state, ticket, ok, now),
         SitemapMsg::CancelBuild if state.sitemap.sweep.is_active() => sweep::cancel(state, now),
         SitemapMsg::CancelBuild => forward(&mut state.sitemap, BuildMsg::Cancel),
         SitemapMsg::RetryInDaylight => {
@@ -376,6 +388,10 @@ pub fn observe_at(state: &mut AppState, effect: &Effect, now: Instant) {
             Some(moved) => moved,
             None => return,
         },
+        Effect::Sitemap(SitemapEffect::SendHome { device, preset, .. }) => (
+            device,
+            MoveCause::ScheduledPreset(preset_slot(preset.as_str())),
+        ),
         _ => return,
     };
     let cam = key_of(state, id);

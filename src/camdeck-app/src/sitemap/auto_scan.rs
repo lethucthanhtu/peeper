@@ -10,8 +10,8 @@ use camdeck_core::ids::DeviceId;
 use camdeck_media::session::StateKind;
 
 use super::scan_record::{ScanRecord, ScanRecords, ScanState};
-use super::sweep;
 use super::update::{key_of, wrap};
+use super::{recovery, sweep};
 use crate::state::scan::{
     ConfigMode, DEFAULT_HFOV_DEG, MAX_STOPS, ScanConfig, ScanPlan, can_scan, plan,
 };
@@ -123,7 +123,8 @@ fn plan_for(state: &AppState, id: &DeviceId) -> Option<ScanPlan> {
 }
 
 /// The Map screen is open: remembers what the cameras can do and scans those that are due. The
-/// records are read first when they were not yet.
+/// records are read first when they were not yet. A camera that a crash left turned away goes home
+/// before any scan ([`recovery`]).
 pub(super) fn shown(state: &mut AppState, caps: Vec<(DeviceId, PtzCaps)>, now: Now) -> Vec<Effect> {
     let map = &mut state.sitemap;
     map.ptz_caps = caps.into_iter().collect();
@@ -131,20 +132,36 @@ pub(super) fn shown(state: &mut AppState, caps: Vec<(DeviceId, PtzCaps)>, now: N
         map.visit = Visit::Open;
     }
     let mut fx = wrap(map.scans.request());
-    fx.extend(start_due(state, now));
+    fx.extend(proceed(state, now));
     fx
 }
 
 /// The Map screen was left.
 pub(super) fn hidden(state: &mut AppState) -> Vec<Effect> {
     state.sitemap.visit = Visit::Away;
-    sweep::leave(state)
+    let mut fx = recovery::leave(state);
+    fx.extend(sweep::leave(state));
+    fx
 }
 
 /// The records were read: the Map may have been waiting for them.
 pub(super) fn loaded(state: &mut AppState, file: ScanRecords, now: Now) -> Vec<Effect> {
     let mut fx = wrap(state.sitemap.scans.loaded(file));
-    fx.extend(start_due(state, now));
+    fx.extend(recovery::loaded(state));
+    fx.extend(proceed(state, now));
+    fx
+}
+
+/// The next step while the Map is open: first the cameras that still have to go home, one after
+/// another, then the pass over the cameras that are due.
+pub(super) fn proceed(state: &mut AppState, now: Now) -> Vec<Effect> {
+    if state.sitemap.visit != Visit::Open {
+        return Vec::new();
+    }
+    let mut fx = recovery::next(state);
+    if !state.sitemap.recovery.is_busy() {
+        fx.extend(start_due(state, now));
+    }
     fx
 }
 
@@ -158,5 +175,14 @@ fn start_due(state: &mut AppState, now: Now) -> Vec<Effect> {
         return Vec::new();
     }
     state.sitemap.visit = Visit::Served;
+    plan_homes(state, &due);
     sweep::begin_due(state, due, now)
+}
+
+/// Notes where the scans of `plans` go home to, for their records.
+pub(super) fn plan_homes(state: &mut AppState, plans: &[(DeviceId, ScanPlan)]) {
+    let homes = plans.iter();
+    let homes = homes.map(|(id, plan)| (key_of(state, id), plan.home.id.clone()));
+    let homes = homes.collect();
+    state.sitemap.scans.plan_homes(homes);
 }

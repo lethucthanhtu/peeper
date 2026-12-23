@@ -103,17 +103,43 @@ pub(super) fn run(rt: &Runtime, _state: &AppState, effect: ScanEffect, n: Notifi
 
 /// Sends the camera of scan `seq` home and answers whether it got there.
 fn park(rt: &Runtime, seq: u64, device: &DeviceId, home: PresetId, n: Notifier) {
-    let dev = rt.tiles.preset_device(device);
-    rt.handle.spawn(async move {
-        let input = match send_park(dev, &home).await {
-            Ok(()) => ScanInput::ParkDone,
-            Err(e) => {
-                warn_failed("scan park failed", &e, "scan");
-                ScanInput::ParkFailed
-            }
+    send_home(rt, device, home, move |ok| {
+        let input = if ok {
+            ScanInput::ParkDone
+        } else {
+            ScanInput::ParkFailed
         };
         reply(&n, seq, input);
     });
+}
+
+/// Sends camera `device` to its preset `home` and tells `done` whether the camera confirmed it.
+/// Also used after a crash, without a scan (`composition::sitemap`).
+pub(in crate::composition) fn send_home(
+    rt: &Runtime,
+    device: &DeviceId,
+    home: PresetId,
+    done: impl FnOnce(bool) + Send + 'static,
+) {
+    let dev = rt.tiles.preset_device(device);
+    rt.handle
+        .spawn(async move { done(confirmed(async move { send_park(dev, &home).await }).await) });
+}
+
+/// Whether `park` went through. It runs in a task of its own, so there is an answer even when it
+/// panics: whoever waits for the camera is never left waiting.
+async fn confirmed(park: impl Future<Output = Result<(), Error>> + Send + 'static) -> bool {
+    match tokio::spawn(park).await {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => {
+            warn_failed("scan park failed", &e, "scan");
+            false
+        }
+        Err(_) => {
+            tracing::warn!("scan park ended without an answer");
+            false
+        }
+    }
 }
 
 /// The app is closing: recalls a move still on its way, stops the camera of scan `seq`, then
@@ -310,4 +336,16 @@ fn decode(jpeg: &[u8]) -> Option<(RgbImage, camdeck_pano::geom::Thumb)> {
         PixelLayout::RGB,
     )?;
     Some((frame, thumb))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sending_home_always_has_an_answer() {
+        assert!(confirmed(async { Ok(()) }).await);
+        assert!(!confirmed(async { Err(Error::Timeout) }).await);
+        assert!(!confirmed(async { panic!("a driver bug") }).await);
+    }
 }

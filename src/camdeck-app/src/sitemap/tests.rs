@@ -27,6 +27,8 @@ mod flat_answer;
 mod forget;
 mod measure;
 mod offline;
+mod recovery;
+mod recovery_manual;
 mod sweep;
 mod zones;
 
@@ -567,9 +569,17 @@ fn a_second_move_restarts_the_wait() {
     );
 }
 
+/// `fx` without the request for the scan records, which the first PTZ command of a session adds
+/// (`tests/recovery_manual.rs`). For tests of other features that list every effect.
+pub(crate) fn without_scan_load(fx: &[Effect]) -> Vec<&Effect> {
+    let load = |e: &&Effect| matches!(e, Effect::Sitemap(SitemapEffect::LoadScans));
+    fx.iter().filter(|e| !load(e)).collect()
+}
+
 // --- Nothing moves a camera -------------------------------------------------------------
 
-/// An exhaustive match with no wildcard: adding an effect forces a decision here.
+/// An exhaustive match with no wildcard: adding an effect forces a decision here. The one that
+/// moves a camera sends it home after a crash (`tests/recovery.rs`).
 fn moves_a_camera(e: &SitemapEffect) -> bool {
     match e {
         SitemapEffect::Load
@@ -582,6 +592,7 @@ fn moves_a_camera(e: &SitemapEffect) -> bool {
         | SitemapEffect::LoadScans
         | SitemapEffect::SaveScans { .. }
         | SitemapEffect::Build3d(_) => false,
+        SitemapEffect::SendHome { .. } => true,
     }
 }
 
