@@ -45,7 +45,8 @@ pub struct ScanRecord {
     pub at: u64,
     /// How many scans of this camera were tried so far, this one included.
     pub attempts: u32,
-    /// How many moves the scan sent, the way home included.
+    /// How many moves the scan sent, the way home included. A scan that a crash cut off counts at
+    /// least one: nobody knows how many it sent.
     pub moves: u32,
     /// Whether the camera confirmed its return home; `None` when that was never answered.
     pub parked: Option<bool>,
@@ -181,6 +182,7 @@ impl ScanBook {
         for record in file.0.values_mut() {
             if record.state == ScanState::Started {
                 record.state = ScanState::Interrupted;
+                record.moves = record.moves.max(1);
             }
         }
         let newer = std::mem::replace(&mut self.records, file);
