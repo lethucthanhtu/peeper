@@ -32,14 +32,14 @@ pub(super) fn sent(fx: &[Effect]) -> Vec<(DeviceId, String)> {
     sends.collect()
 }
 
-/// The camera answers the send-home of `fx`.
-pub(super) fn arrive(st: &mut AppState, fx: &[Effect], ok: bool) -> Vec<Effect> {
+/// The send-home of `fx` is answered.
+pub(super) fn acknowledge(st: &mut AppState, fx: &[Effect]) -> Vec<Effect> {
     let ticket = fx.iter().find_map(|e| match e {
         Effect::Sitemap(SitemapEffect::SendHome { ticket, .. }) => Some(*ticket),
         _ => None,
     });
     let ticket = ticket.expect("a send-home");
-    send(st, SitemapMsg::SentHome { ticket, ok }, T0)
+    send(st, SitemapMsg::SentHome { ticket }, T0)
 }
 
 /// Closes the Map and opens it again.
@@ -74,14 +74,16 @@ fn a_camera_left_turned_away_goes_home_once() {
     // The preset scheduler hears of the move, so a patrol does not take the camera meanwhile.
     assert!(st.last_own_move(&dev(0)).is_some());
 
-    let fx = arrive(&mut st, &fx, true);
+    let fx = acknowledge(&mut st, &fx);
     assert_eq!(sent(&fx), []);
     assert!(!scans(&fx), "the attempt was a moment ago");
     let record = of(&st, 0).expect("a record");
     assert_eq!((record.state, record.attempts), (ScanState::Interrupted, 1));
-    assert_eq!(record.parked, Some(true));
-    assert_eq!(saved(&fx).expect("a save").0.0[&key(0)], record);
+    // The answer is no proof that the camera arrived, and it changes nothing on the disk.
+    assert_eq!((record.parked, record.home_settled), (None, true));
+    assert!(saved(&fx).is_none());
 
+    // Still unconfirmed, and still not sent a second time.
     assert!(reopen(&mut st).is_empty());
     let (_, fx) = restart(&st);
     assert!(fx.is_empty(), "{fx:?}");
@@ -237,10 +239,10 @@ fn a_failed_save_moves_nothing_and_the_next_session_tries() {
 }
 
 #[test]
-fn a_failed_answer_is_not_tried_again_and_the_pass_goes_on() {
+fn after_the_answer_the_pass_goes_on_without_a_second_try() {
     let (mut st, fx) = open(2, &[(0, crashed())]);
     let fx = answer(&mut st, &fx, true);
-    let fx = arrive(&mut st, &fx, false);
+    let fx = acknowledge(&mut st, &fx);
     assert_eq!(of(&st, 0).expect("a record").parked, None);
     let fx = answer(&mut st, &fx, true);
     assert_eq!(sent(&fx), []);
@@ -270,7 +272,7 @@ fn cameras_that_are_due_wait_for_the_answer() {
     assert!(none.is_empty(), "{none:?}");
     assert_eq!(st.scan.rejected, Some(StartError::Busy));
 
-    let fx = arrive(&mut st, &fx, true);
+    let fx = acknowledge(&mut st, &fx);
     assert!(st.sitemap.sweep.is_active());
     assert!(scans(&answer(&mut st, &fx, true)));
 }
@@ -280,7 +282,7 @@ fn two_cameras_go_home_one_after_the_other() {
     let (mut st, fx) = open(2, &[(0, crashed()), (1, crashed())]);
     let fx = answer(&mut st, &fx, true);
     assert_eq!(sent(&fx), [(dev(0), HOME.to_owned())]);
-    let fx = arrive(&mut st, &fx, true);
+    let fx = acknowledge(&mut st, &fx);
     assert_eq!(sent(&fx), []);
     let fx = answer(&mut st, &fx, true);
     assert_eq!(sent(&fx), [(dev(1), HOME.to_owned())]);

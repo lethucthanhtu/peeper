@@ -111,7 +111,7 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
             fx.extend(sweep::record_saved(state, ticket, ok, now));
             fx
         }
-        SitemapMsg::SentHome { ticket, ok } => recovery::answered(state, ticket, ok, now),
+        SitemapMsg::SentHome { ticket } => recovery::answered(state, ticket, now),
         SitemapMsg::CancelBuild if state.sitemap.sweep.is_active() => sweep::cancel(state, now),
         SitemapMsg::CancelBuild => forward(&mut state.sitemap, BuildMsg::Cancel),
         SitemapMsg::RetryInDaylight => {

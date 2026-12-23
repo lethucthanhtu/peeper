@@ -137,12 +137,10 @@ pub enum SitemapMsg {
         /// The records are on the disk.
         ok: bool,
     },
-    /// Sending a camera home ended.
+    /// Sending a camera home ended, well or not. No proof that the camera arrived.
     SentHome {
         /// The ticket of the [`SitemapEffect::SendHome`] this answers.
         ticket: u64,
-        /// The camera confirmed the command.
-        ok: bool,
     },
     /// The owner asked to build again at the next [`DAYLIGHT_HOUR`]:00.
     RetryInDaylight,

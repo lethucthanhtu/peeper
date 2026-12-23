@@ -4,7 +4,7 @@ use camdeck_core::ids::PresetId;
 
 use super::auto_scan::{T0, ptz, records};
 use super::auto_scan_start::{answer, of, open, saved, send, show};
-use super::recovery::{arrive, crashed, restart, sent};
+use super::recovery::{acknowledge, crashed, restart, sent};
 use super::*;
 
 /// Someone uses the PTZ panel, through the whole reducer.
@@ -126,6 +126,6 @@ fn a_command_during_the_way_home_leaves_the_return_unconfirmed() {
     let (mut st, fx) = open(1, &[(0, crashed())]);
     let fx = answer(&mut st, &fx, true);
     manual(&mut st, 0, goto());
-    arrive(&mut st, &fx, true);
+    acknowledge(&mut st, &fx);
     assert_eq!(of(&st, 0).expect("a record").parked, None);
 }

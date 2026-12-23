@@ -6,6 +6,9 @@
 //! (as a scan does), so another crash never makes it a second one. A manual PTZ command on the
 //! camera cancels it for good.
 //!
+//! The camera's answer only acknowledges the command. It is no proof that the camera arrived, so
+//! the record keeps the return as not confirmed.
+//!
 //! This is the only place that creates [`SitemapEffect::SendHome`].
 
 use std::collections::BTreeSet;
@@ -120,23 +123,15 @@ fn save_failed(state: &mut AppState) -> Vec<Effect> {
     Vec::new()
 }
 
-/// Sending the camera home ended. Only a confirmed return counts as parked; a failed one is not
-/// tried again. Then the next camera has its turn, or the scans that are due.
-pub(super) fn answered(state: &mut AppState, ticket: u64, ok: bool, now: Now) -> Vec<Effect> {
+/// Sending the camera home ended, well or not: it is not tried again, and the record stays as it
+/// is. Then the next camera has its turn, or the scans that are due.
+pub(super) fn answered(state: &mut AppState, ticket: u64, now: Now) -> Vec<Effect> {
     let current = &mut state.sitemap.recovery.current;
-    let Some(sent) = current.take_if(|c| c.phase == Phase::Sending && c.ticket == ticket) else {
+    let sent = current.take_if(|c| c.phase == Phase::Sending && c.ticket == ticket);
+    if sent.is_none() {
         return Vec::new();
-    };
-    let mut fx = Vec::new();
-    if ok && !sent.cancelled {
-        let scans = &mut state.sitemap.scans;
-        if let Some(mut record) = scans.get(&sent.cam) {
-            record.parked = Some(true);
-            fx = wrap(scans.set(sent.cam, Some(record)));
-        }
     }
-    fx.extend(proceed(state, now));
-    fx
+    proceed(state, now)
 }
 
 /// The Map was left. A camera that was not sent yet waits for the next opening; one that is on
