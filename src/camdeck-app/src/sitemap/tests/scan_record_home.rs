@@ -19,6 +19,7 @@ fn cut_short(moves: u32) -> AppState {
         abort_reason: Some(AbortReason::Shutdown),
         moves,
         parked: None,
+        home_answered: false,
         ..report(0, 0, 0, false)
     };
     st.scan.controller = ScanController::default();
