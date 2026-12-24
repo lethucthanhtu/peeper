@@ -299,7 +299,7 @@ impl Runtime {
     }
 
     /// Live supervisor state of a bridge by id, for the bridges dialog.
-    pub fn bridge_states(&self) -> crate::ui::bridges::StateLookup {
+    pub fn bridge_states(&self) -> crate::ports::cloud::StateLookup {
         let states = self.bridge_states.clone();
         Arc::new(move |id: &str| lock(&states).get(id).map(|rx| *rx.borrow()))
     }

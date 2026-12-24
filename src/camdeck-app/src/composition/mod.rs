@@ -26,9 +26,9 @@ use camdeck_media::runner::{TileHandle, TileRunner};
 use tokio::sync::{broadcast, watch};
 
 use crate::i18n;
+use crate::ports::tile_source::TileSource;
 use crate::record_sync::device_key;
 use crate::state::{AccountOp, AppState, BannerKind, Effect, Msg, PlaybackListError, RecordEvent};
-use crate::ui::TileSource;
 mod alarms;
 mod bridge_backfill;
 mod bridge_login;
@@ -1103,7 +1103,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
             let dev = playback_device_of(&device, &rt.tiles, &rt.bridges).map(|(d, _)| d);
             let from = unix_to_system_time(day_start_unix);
             // The day ends at the next local midnight: a 23 h or 25 h day is not 86 400 s.
-            let day_end_unix = crate::ui::playback::day_end_unix(day_start_unix);
+            let day_end_unix = crate::ports::playback_day::day_end_unix(day_start_unix);
             let to = unix_to_system_time(day_end_unix);
             rt.handle.spawn(async move {
                 let events = async {
@@ -1474,7 +1474,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
         }
         Effect::OpenPlaybackAt(dev_id, _alarm_id, alarm_unix) => {
             // Open playback directly at the alarm's day; no picture fetch is needed here.
-            let (day, day_start_unix) = crate::ui::playback::day_of_time(
+            let (day, day_start_unix) = crate::ports::playback_day::day_of_time(
                 std::time::SystemTime::UNIX_EPOCH
                     + std::time::Duration::from_secs(alarm_unix as u64),
             );
@@ -1496,7 +1496,7 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                 .alarms
                 .iter()
                 .find(|a| a.id == alarm_id && a.device_id == dev_id)
-                .map(|a| crate::ui::notifications::toast_open_msgs(state, a, has_playback));
+                .map(|a| crate::ports::alarm_open::toast_open_msgs(state, a, has_playback));
             match msgs {
                 Some(msgs) => {
                     for m in msgs {
@@ -1511,10 +1511,10 @@ fn apply_effect(effect: Effect, state: &AppState, rt: &mut Runtime, n: Notifier)
                 act();
             }
             // Navigate page to camera if needed
-            if let Some(target_page) = crate::ui::page_of(&state.layout, &dev_id)
+            if let Some(target_page) = crate::ports::pages::page_of(&state.layout, &dev_id)
                 && target_page != state.page
             {
-                for step in crate::ui::page_steps(state.page, target_page) {
+                for step in crate::ports::pages::page_steps(state.page, target_page) {
                     n.send(step);
                 }
             }

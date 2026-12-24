@@ -28,10 +28,10 @@ use super::runtime::Notifier;
 use super::tile_follow::{Current, Follow};
 use super::tile_route::{point_device_of, preset_device_of, preset_names_of, ptz_device_of};
 use super::{CloudDevices, match_cloud_playback_by_serial};
+use crate::ports::cloud::{CloudDeviceView, CloudSnapshot, LanCamera};
+use crate::ports::tile_offers::TileAudio;
+use crate::ports::tile_source::TileSource;
 use crate::state::{Msg, PtzCmd, RecordEvent};
-use crate::ui::TileSource;
-use crate::ui::audio::TileAudio;
-use crate::ui::bridges::{CloudDeviceView, CloudSnapshot, LanCamera};
 
 fn not_live() -> Error {
     Error::NotSupported {
@@ -617,17 +617,17 @@ impl TileSource for Tiles {
             .unwrap_or_default()
     }
 
-    fn camera_settings(&self, id: &DeviceId) -> crate::ui::audio::OfferedSettings {
+    fn camera_settings(&self, id: &DeviceId) -> crate::ports::tile_offers::OfferedSettings {
         self.controls_device(id)
             .map(|d| super::quick::offered_settings(d.as_ref()))
             .unwrap_or_default()
     }
 
-    fn detection_area(&self, id: &DeviceId) -> Option<crate::ui::detection_area::AreaOffer> {
+    fn detection_area(&self, id: &DeviceId) -> Option<crate::ports::tile_offers::AreaOffer> {
         self.area_device(id).map(|(_, offer)| offer)
     }
 
-    fn device_sheet(&self, id: &DeviceId) -> Option<crate::ui::device_sheet::DeviceSheetInfo> {
+    fn device_sheet(&self, id: &DeviceId) -> Option<crate::ports::tile_offers::DeviceSheetInfo> {
         self.sheet_info(id)
     }
 

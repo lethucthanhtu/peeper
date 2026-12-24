@@ -12,18 +12,8 @@ use camdeck_core::ids::DeviceId;
 use super::TileSource;
 use super::icons::{self, Icon};
 use crate::i18n;
+pub use crate::ports::tile_offers::{OfferedSettings, TileAudio};
 use crate::state::{AppState, Msg};
-
-/// What the tile's audio output can do, from the tile.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TileAudio {
-    /// The stream carries no audio (yet).
-    #[default]
-    None,
-    Ready,
-    /// The sound output failed to start or broke.
-    Failed,
-}
 
 /// What the speaker button of a tile shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,26 +62,6 @@ pub fn sync(
 /// Stable popup id for a tile's overflow ("More") menu.
 pub fn more_popup_id(id: &DeviceId) -> egui::Id {
     egui::Id::unique(("camdeck.tile.more", id))
-}
-
-/// Detection, night-vision and defence mode settings offered by a tile's camera.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct OfferedSettings {
-    pub sensitivity: bool,
-    pub human: bool,
-    pub vehicle: bool,
-    pub night_vision: Vec<camdeck_core::caps::NightVisionMode>,
-    pub defence_mode: bool,
-}
-
-impl OfferedSettings {
-    pub fn has_detection(&self) -> bool {
-        self.sensitivity || self.human || self.vehicle || self.defence_mode
-    }
-
-    pub fn is_empty(&self) -> bool {
-        !self.has_detection() && self.night_vision.is_empty()
-    }
 }
 
 /// What the tile's More menu holds: volume (with audio), quick controls, and detection /

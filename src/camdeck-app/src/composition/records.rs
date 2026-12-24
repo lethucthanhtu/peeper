@@ -153,7 +153,7 @@ pub(super) fn forget_lan_secret(rt: &Runtime, id: &DeviceId) {
 /// it opens no stream with it and the ONVIF client does not read it. The saved camera already
 /// asks for a new password, which replaces the old one.
 fn forget_secret(store: &dyn SecretStore, lan: &LanProvider, id: &DeviceId) {
-    if crate::ui::add_camera::clear_secret(id, store).is_ok() {
+    if crate::ports::lan_secret::clear(id, store).is_ok() {
         return;
     }
     tracing::warn!("could not delete a camera password after its address changed");

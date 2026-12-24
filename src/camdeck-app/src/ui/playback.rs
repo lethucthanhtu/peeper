@@ -5,9 +5,7 @@
 //! with state overlays, and a 24-hour clickable timeline at the bottom: recorded stretches, the day's alarms as markers, and jump-to-event chips.
 
 use eframe::egui::{self, Align, Align2, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke};
-use time::{
-    Date, Duration as TimeDuration, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset,
-};
+use time::{Date, Duration as TimeDuration, Month, OffsetDateTime, UtcOffset};
 
 use camdeck_core::caps::{EventKind, PlaybackCaps};
 use camdeck_core::frame::TileSize;
@@ -21,6 +19,14 @@ use super::theme::{self, color, radius, size, space, text};
 use super::tile::{self, TileAction};
 use crate::gl_upload::TileTextures;
 use crate::i18n;
+#[cfg(test)]
+use crate::ports::playback_day::day_end_with;
+use crate::ports::playback_day::{DAY_SECS, day_start_with_offset, local_offset};
+pub use crate::ports::playback_day::{day_end_unix, day_of_time};
+use crate::ports::playback_seek::SNAP_SECS;
+pub use crate::ports::playback_seek::{
+    ADJACENT_GAP_SECS, EVENT_PRE_ROLL_SECS, event_target, target_at_time,
+};
 use crate::state::{AlarmView, AppState, Msg, PlaybackState, PlaybackStatus};
 
 mod zoom;
@@ -45,9 +51,6 @@ const CHIP_H: f32 = size::BUTTON_H_SM;
 /// Below this width the playback bars swap their text buttons and legend for icons
 /// with tooltips.
 const COMPACT_W: f32 = 720.0;
-const DAY_SECS: i64 = 86_400;
-/// Snap clicks within 5 minutes of a segment to that segment.
-const SNAP_SECS: i64 = 300;
 /// Minimum visual width of a segment bar on the 24-hour track, in points.
 const MIN_BAR_W: f32 = 3.0;
 /// Seconds the back and forward buttons (and the arrow keys) skip.
@@ -265,54 +268,6 @@ fn playback_tex_id() -> DeviceId {
     DeviceId::new("playback:active")
 }
 
-fn local_offset() -> UtcOffset {
-    OffsetDateTime::now_local().map_or(UtcOffset::UTC, OffsetDateTime::offset)
-}
-
-fn day_start_with_offset(day: (i32, u8, u8), offset: UtcOffset) -> i64 {
-    let month = Month::try_from(day.1).unwrap_or(Month::January);
-    let date = Date::from_calendar_date(day.0, month, day.2)
-        .unwrap_or_else(|_| OffsetDateTime::now_utc().date());
-    PrimitiveDateTime::new(date, Time::MIDNIGHT)
-        .assume_offset(offset)
-        .unix_timestamp()
-}
-
-/// The local UTC offset in force at `unix`, the current one when the system cannot say.
-fn offset_at(unix: i64) -> UtcOffset {
-    OffsetDateTime::from_unix_timestamp(unix)
-        .ok()
-        .and_then(|t| UtcOffset::local_offset_at(t).ok())
-        .unwrap_or_else(local_offset)
-}
-
-/// The end of the local day that starts at `day_start_unix`: the local midnight of the next
-/// day, so a 23 h or 25 h day (clocks changing) is not cut or padded to 86 400 s
-/// (ADR-0037). The offset is the viewed day's own, not today's.
-pub fn day_end_unix(day_start_unix: i64) -> i64 {
-    day_end_with(day_start_unix, offset_at)
-}
-
-/// [`day_end_unix`] with the offset lookup injected: `offset_of(unix)` is the local offset
-/// in force at that instant.
-fn day_end_with(day_start_unix: i64, offset_of: impl Fn(i64) -> UtcOffset) -> i64 {
-    let Ok(start) = OffsetDateTime::from_unix_timestamp(day_start_unix) else {
-        return day_start_unix.saturating_add(DAY_SECS);
-    };
-    let date = start.to_offset(offset_of(day_start_unix)).date();
-    let Some(next) = date.next_day() else {
-        return day_start_unix.saturating_add(DAY_SECS);
-    };
-    let midnight = |offset| {
-        PrimitiveDateTime::new(next, Time::MIDNIGHT)
-            .assume_offset(offset)
-            .unix_timestamp()
-    };
-    // The next midnight can sit across a clock change, so ask for the offset it has.
-    let guess = midnight(offset_of(day_start_unix));
-    midnight(offset_of(guess))
-}
-
 /// Today's local calendar date `(year, month, day)` and local midnight in UTC unix seconds.
 pub fn today_local() -> ((i32, u8, u8), i64) {
     let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
@@ -324,15 +279,6 @@ pub fn today_local() -> ((i32, u8, u8), i64) {
 /// Shifts a calendar day by `delta_days` and returns `(new_day, local_midnight_unix)`.
 pub fn shift_day(day: (i32, u8, u8), delta_days: i64) -> ((i32, u8, u8), i64) {
     shift_day_with_offset(day, delta_days, local_offset())
-}
-
-/// The calendar date `(year, month, day)` and local midnight in UTC unix seconds for a given `SystemTime`.
-pub fn day_of_time(t: std::time::SystemTime) -> ((i32, u8, u8), i64) {
-    let offset = local_offset();
-    let odt = OffsetDateTime::from(t).to_offset(offset);
-    let d = odt.date();
-    let day = (d.year(), u8::from(d.month()), d.day());
-    (day, day_start_with_offset(day, offset))
 }
 
 fn shift_day_with_offset(
@@ -395,59 +341,6 @@ pub fn seek_target_at(
     )
 }
 
-/// Picks the playback range `(from_unix, to_unix)` for the instant `t` (unix seconds): the
-/// exact second through the end of the segment that contains it, or the nearest segment
-/// within [`SNAP_SECS`]. See [`seek_target_at`].
-pub fn target_at_time(segments: &[(i64, i64)], t: i64) -> Option<(i64, i64)> {
-    for &(s, e) in segments {
-        if s <= t && t < e {
-            return Some((t, e));
-        }
-    }
-    let mut best: Option<(i64, (i64, i64))> = None;
-    for &(s, e) in segments {
-        if s >= e {
-            continue;
-        }
-        let dist = if t < s { s - t } else { t - e };
-        if dist <= SNAP_SECS && best.is_none_or(|(d, _)| dist < d) {
-            best = Some((dist, (s, e)));
-        }
-    }
-    best.map(|(_, seg)| seg)
-}
-
-/// How far before an event its recording starts playing, so the moment itself is not missed.
-pub const EVENT_PRE_ROLL_SECS: i64 = 5;
-
-/// Recordings this close together (or overlapping) count as one continuous recording, so an
-/// event near the start of one can take its lead-in from the one before.
-pub const ADJACENT_GAP_SECS: i64 = 2;
-
-/// The playback range for an event at `t`: a few seconds before it, but never before the
-/// continuous recording that holds it starts. Segments that touch, overlap or are at most
-/// [`ADJACENT_GAP_SECS`] apart form one recording, so the lead-in may reach back into the
-/// previous segment; across a larger gap it stops at the start of the event's own recording.
-/// An event in a gap snaps to the nearest recording's start.
-pub fn event_target(segments: &[(i64, i64)], t: i64) -> Option<(i64, i64)> {
-    let (from, to) = target_at_time(segments, t)?;
-    let mut sorted: Vec<(i64, i64)> = segments.iter().copied().filter(|(s, e)| s < e).collect();
-    sorted.sort_unstable();
-    // Start of the continuous run that holds `from`.
-    let mut run_start = None;
-    let mut run_end = i64::MIN;
-    for (s, e) in sorted {
-        if run_start.is_none() || s > run_end + ADJACENT_GAP_SECS {
-            if run_start.is_some() && run_end > from {
-                break;
-            }
-            run_start = Some(s);
-        }
-        run_end = run_end.max(e);
-    }
-    let start = run_start.map_or(from, |s| s.min(from));
-    Some(((from - EVENT_PRE_ROLL_SECS).max(start), to))
-}
 /// The parts of the cloud recordings that the SD card does not cover, sorted. The timeline
 /// draws SD on top, so these are the stretches only the cloud has.
 pub fn cloud_only(sd: &[(i64, i64)], cloud: &[(i64, i64)]) -> Vec<(i64, i64)> {

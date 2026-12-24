@@ -24,9 +24,9 @@ use super::Runtime;
 use super::runtime::{LoginMaps, Notifier, on_login_step};
 use crate::i18n;
 use crate::i18n::sync_passwords as words;
+use crate::ports::replay::{Entry, Ledger, Stage, now, region_ok, stored_values};
 use crate::record_sync::bridge_login::{PulledLogin, allowed_fields, login_ref, signed_in_here};
 use crate::state::{AppState, BannerKind, Msg};
-use crate::ui::bridges::replay::{Entry, Ledger, Stage, now, region_ok, stored_values};
 
 #[path = "bridge_replay_sign_in.rs"]
 mod sign_in;

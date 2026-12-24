@@ -202,7 +202,7 @@ mod tests {
 
     use super::super::tiles::Tiles;
     use super::*;
-    use crate::ui::TileSource;
+    use crate::ports::tile_source::TileSource;
 
     const SERIAL: &str = "FAKE-SERIAL-0001";
 
