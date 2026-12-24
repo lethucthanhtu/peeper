@@ -21,8 +21,8 @@ and the window change must reach the state before the incoming messages (ADR-003
 ## Decision
 
 1. **The seam is a struct in the same crate.** `Engine` (`src/camdeck-app/src/engine.rs`) owns the
-   state, the runtime, the startup phase, the program folder, the single-instance guard and the
-   Eco trimmer. `CamDeckApp` holds an `Engine` and calls it. There is no new crate.
+   state, the runtime, the Tokio runtime, the single-instance guard, the startup phase, the
+   program folder and the Eco trimmer. `CamDeckApp` holds an `Engine` and calls it. There is no new crate.
 2. **`engine.rs` names neither egui nor eframe.** Modules it calls still do, for example the action
    ids it uses for toast clicks, and `composition/`. The seam is therefore not yet free of egui all
    the way down.
@@ -33,7 +33,7 @@ and the window change must reach the state before the incoming messages (ADR-003
    changed that order.
 4. **`Engine::pump(eco::Window)` is one step with no shell.** It runs the same steps in the same
    order as the hidden pass of `CamDeckApp::logic`. Until startup is done it only advances startup.
-   Today only the test calls it; the window goes through the named steps.
+   It is compiled for tests only, for now; the window goes through the named steps.
 5. **No behaviour changes in this slice.** It is a move plus delegation.
 
 ## What stays in the shell, and why
@@ -52,15 +52,19 @@ wrapper, or do the copy itself after calling an engine step that dispatches.
 
 ## Consequences
 
-- A test drives startup and one background message to its effect without a window.
+- A test drives startup and one queued message to its effect without a window. It proves no more
+  than that: not the order of the steps inside `CamDeckApp::logic`, nor the other steps.
 - `CamDeckApp` dereferences to `Engine`, so `app.state` and `app.rt` keep working in the AI agent
   handler, `main` and the tests. This is a bridge for the move, to be removed when those callers
   take an `Engine` **(proposed)**. It has a trap: a method that exists only on `Engine` is
   reachable from the shell without the copy described above.
-- The engine is the first field of `CamDeckApp`, so the runtime still drops before the Tokio
-  runtime. The single-instance guard now drops with the engine,
-  before the Tokio runtime instead of after it. It does not use Tokio. A second start in that short
-  moment at exit is treated as a first start.
+- The order in which fields drop at exit matters. In the engine it is the runtime, then the Tokio
+  runtime, then the single-instance guard, as before. The Tokio runtime's drop waits for blocking
+  work that may still write to the data folder, so a second start must not count as a first start
+  until that is over. The UI also writes on drop (what story tracking learned), so `CamDeckApp`
+  declares it, the discovery handle and the bridge states before the engine. They now drop before
+  the runtime instead of just after it. A test checks that the UI and the Tokio runtime both drop
+  while the guard is held.
 
 ## Later slices (proposed)
 

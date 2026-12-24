@@ -38,13 +38,13 @@ mod background_tests;
 mod mcp_agents;
 
 pub struct CamDeckApp {
-    /// The window-free core (ADR-0089). First, so the runtime drops before `_tokio`.
-    engine: Engine,
+    // Before `engine`: fields drop in this order, and the UI writes what it learned to the data
+    // folder when it drops, so the engine's single-instance guard must still be held.
     pub ui: UiState,
     discovery: Option<Arc<dyn Discovery>>,
     bridge_states: bridges::StateLookup,
-    /// Keeps the tokio runtime alive for the lifetime of the window.
-    _tokio: Option<tokio::runtime::Runtime>,
+    /// The window-free core (ADR-0089).
+    engine: Engine,
     /// The AI agent link (ADR-0038): idle until [`Self::start_mcp`].
     pub(crate) mcp: crate::mcp::Mcp,
     /// The loopback HTTP server for AI apps (ADR-0047): idle until [`Self::start_mcp`].
@@ -70,6 +70,7 @@ pub struct CamDeckApp {
 }
 
 /// Lets the MCP handler and `main` keep using `app.state` and `app.rt` (ADR-0089).
+/// Engine steps that dispatch skip `CamDeckApp::sync_shell`: call it after them.
 impl std::ops::Deref for CamDeckApp {
     type Target = Engine;
 
@@ -95,11 +96,10 @@ impl CamDeckApp {
     ) -> CamDeckApp {
         let bridge_states = rt.bridge_states();
         CamDeckApp {
-            engine: Engine::new(state, rt, shell, exe_dir),
             ui: UiState::default(),
             discovery,
             bridge_states,
-            _tokio: tokio,
+            engine: Engine::new(state, rt, tokio, shell, exe_dir),
             mcp: crate::mcp::Mcp::default(),
             mcp_http: crate::mcp_http::HttpHost::default(),
             mcp_http_epoch_seen: 0,
@@ -670,6 +670,80 @@ mod tests {
         let mut app = app(&tokio, home.path());
         app.offer_import(&[home.path().join("missing")]);
         assert_eq!(app.state.dialogs.open, None);
+    }
+
+    /// Reports, when dropped, whether the guard is still held and the app runtime still exists.
+    struct DropProbe {
+        name: &'static str,
+        hash: String,
+        rt_alive: std::sync::Weak<()>,
+        seen: std::sync::mpsc::Sender<(&'static str, bool, bool)>,
+    }
+
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            let guard_held = matches!(
+                crate::single_instance::acquire(&self.hash),
+                crate::single_instance::Instance::Secondary
+            );
+            let rt_alive = self.rt_alive.upgrade().is_some();
+            let _ = self.seen.send((self.name, guard_held, rt_alive));
+        }
+    }
+
+    impl crate::gamepad::PadSource for DropProbe {
+        fn poll(&mut self) -> Vec<crate::gamepad::PadEvent> {
+            Vec::new()
+        }
+    }
+
+    /// The UI and background tasks can still write to the data folder while they drop, so the
+    /// guard goes last: a second start must not count as a first start before that is over.
+    #[test]
+    fn the_guard_outlives_the_ui_and_the_tokio_runtime() {
+        let tokio = tokio_rt();
+        let home = tempfile::tempdir().unwrap();
+        let hash = uuid::Uuid::new_v4().simple().to_string()[..16].to_owned();
+        let guard = match crate::single_instance::acquire(&hash) {
+            crate::single_instance::Instance::Primary(g) => g,
+            crate::single_instance::Instance::Secondary => panic!("expected primary"),
+        };
+        let mut rt = runtime(&tokio, home.path());
+        let alive = Arc::new(());
+        let (seen, drops) = std::sync::mpsc::channel();
+        let probe = |name| DropProbe {
+            name,
+            hash: hash.clone(),
+            rt_alive: Arc::downgrade(&alive),
+            seen: seen.clone(),
+        };
+        // A task that never ends is dropped by the Tokio runtime's own drop.
+        let in_task = probe("tokio");
+        tokio.spawn(async move {
+            let _probe = in_task;
+            std::future::pending::<()>().await;
+        });
+        let in_ui = probe("ui");
+        rt.activate = Some(Box::new(move || {
+            let _ = &alive;
+        }));
+        let state = AppState::new(rt.config.data_dir(), &Config::default(), Default::default());
+        let mut app = CamDeckApp::new(
+            state,
+            rt,
+            None,
+            Some(tokio),
+            Some(guard),
+            home.path().to_path_buf(),
+        );
+        app.ui.pad.attach(Box::new(in_ui));
+
+        drop(app);
+
+        let mut drops: Vec<_> = drops.try_iter().collect();
+        drops.sort_unstable();
+        // (what dropped, the guard was still held, the app runtime still existed)
+        assert_eq!(drops, [("tokio", true, false), ("ui", true, true)]);
     }
 
     #[test]

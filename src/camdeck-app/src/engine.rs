@@ -1,8 +1,8 @@
 //! The window-free core of the app (ADR-0089).
 //!
 //! [`Engine`] owns the state, the runtime and the startup steps. The shell
-//! ([`crate::app::CamDeckApp`]) calls the steps between its own window work; [`Engine::pump`]
-//! runs them in the same order without a window. Nothing here names the window toolkit.
+//! ([`crate::app::CamDeckApp`]) calls the steps between its own window work; `Engine::pump`
+//! (tests only) runs them in the same order without a window. Nothing here names the window toolkit.
 
 use std::path::PathBuf;
 
@@ -29,23 +29,34 @@ pub(crate) enum Phase {
 pub struct Engine {
     pub state: AppState,
     pub rt: Runtime,
+    // Fields drop in this order: `rt`, then Tokio, whose drop waits for blocking work that may
+    // still write to the data folder, then the guard, so no second start gets in before that.
+    /// Keeps the Tokio runtime alive as long as the engine.
+    _tokio: Option<tokio::runtime::Runtime>,
+    shell: Option<Guard>,
     pub(crate) phase: Phase,
     exe_dir: PathBuf,
-    shell: Option<Guard>,
     /// When Eco trims the working set (ADR-0034).
     trimmer: eco::Trimmer,
 }
 
 impl Engine {
-    pub fn new(state: AppState, rt: Runtime, shell: Option<Guard>, exe_dir: PathBuf) -> Engine {
+    pub(crate) fn new(
+        state: AppState,
+        rt: Runtime,
+        tokio: Option<tokio::runtime::Runtime>,
+        shell: Option<Guard>,
+        exe_dir: PathBuf,
+    ) -> Engine {
         rt.eco
             .store(state.settings.eco, std::sync::atomic::Ordering::Relaxed);
         Engine {
             state,
             rt,
+            _tokio: tokio,
+            shell,
             phase: Phase::Skeleton,
             exe_dir,
-            shell,
             trimmer: eco::Trimmer::default(),
         }
     }
@@ -53,7 +64,8 @@ impl Engine {
     /// One step without a window, in the order of the shell's hidden pass: until startup is
     /// done it only advances startup; after that it takes the window change, the incoming
     /// messages and the Eco trim.
-    pub fn pump(&mut self, window: eco::Window) {
+    #[cfg(test)]
+    pub(crate) fn pump(&mut self, window: eco::Window) {
         if self.phase != Phase::Running {
             self.startup();
             return;
@@ -197,8 +209,6 @@ impl Engine {
     }
 }
 
-/// The message for a clicked toast: the update toast opens the update dialog, any other
-/// carries the camera it was about.
 /// What a toast click does. The launch string names the update toast, an action (the startup
 /// summary opens the notification centre) or else the camera an event toast is about.
 fn toast_activation(launch: String) -> Msg {

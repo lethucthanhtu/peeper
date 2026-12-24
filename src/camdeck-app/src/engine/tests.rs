@@ -91,7 +91,7 @@ fn pump_starts_the_app_and_carries_out_a_background_message_without_a_window() {
     // The update ticker fires at once: the test must not look for updates online.
     config.updates.auto_check = false;
     let state = AppState::new(rt.config.data_dir(), &config, Default::default());
-    let mut engine = Engine::new(state, rt, None, home.path().to_path_buf());
+    let mut engine = Engine::new(state, rt, None, None, home.path().to_path_buf());
     let window = eco::Window::default();
 
     assert_eq!(engine.phase, Phase::Skeleton);
