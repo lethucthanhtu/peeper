@@ -31,6 +31,8 @@ pub(crate) enum Swatch {
     Cone(Color32),
     /// A cone whose reach is not sure: a dashed outline.
     Dashed(Color32),
+    /// How far a camera can turn: a hatched wedge with a dashed edge.
+    Sweep(Color32),
     /// A camera chip: square for inside, round otherwise.
     Chip { colour: Color32, square: bool },
     /// A blind spot the owner drew: a tinted square.
@@ -165,6 +167,22 @@ fn paint_swatch(painter: &egui::Painter, rect: Rect, swatch: Swatch) {
                 rect.left_bottom(),
             ];
             painter.extend(Shape::dashed_line(&pts, Stroke::new(1.5, colour), 3.0, 2.0));
+        }
+        Swatch::Sweep(colour) => {
+            painter.rect_filled(rect, 0.0, colour.gamma_multiply(0.1));
+            let hatch = Stroke::new(1.0, colour.gamma_multiply(0.7));
+            painter.line_segment([rect.left_center(), rect.center_bottom()], hatch);
+            painter.line_segment([rect.left_top(), rect.right_bottom()], hatch);
+            painter.line_segment([rect.center_top(), rect.right_center()], hatch);
+            let edge = [
+                rect.left_top(),
+                rect.right_top(),
+                rect.right_bottom(),
+                rect.left_bottom(),
+                rect.left_top(),
+            ];
+            let line = Stroke::new(1.0, colour);
+            painter.extend(Shape::dashed_line(&edge, line, 3.0, 2.0));
         }
         Swatch::Chip { colour, square } => {
             if square {

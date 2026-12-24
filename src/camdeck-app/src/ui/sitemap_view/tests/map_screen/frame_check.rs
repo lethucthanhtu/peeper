@@ -8,7 +8,7 @@ use egui_kittest::kittest::Queryable;
 use super::super::{effects, state_with};
 use super::map2d::{failed, painted};
 use super::{built_at, make_area, rig};
-use crate::i18n::map::map2d;
+use crate::i18n::map::{map2d, map2d_sweep};
 use crate::i18n::scan as text;
 use crate::i18n::{self, Key, Lang};
 use crate::sitemap::SitemapMsg;
@@ -122,4 +122,38 @@ fn a_scan_that_fell_back_and_failed_shows_only_the_fallback() {
         let none = rig.harness.query_by_label(no_result);
         assert!(none.is_none(), "{lang:?}");
     }
+}
+
+#[test]
+fn a_failed_scan_over_a_saved_map_says_the_old_map_is_shown() {
+    for lang in [Lang::En, Lang::Vi] {
+        let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0]]);
+        state.sitemap.build = Default::default();
+        effects(&mut state, SitemapMsg::Failed("x".into()));
+        i18n::set_lang(lang);
+        let bare = texts(&rig(state)).join("\n");
+        for words in [
+            map2d::err_scan_stopped(),
+            map2d::failed_title(),
+            map2d_sweep::kept_after_failure(),
+        ] {
+            assert!(bare.contains(words), "{lang:?} lacks {words:?}: {bare}");
+        }
+        for words in [map2d::what_happened(), map2d::failed_body()] {
+            assert!(!bare.contains(words), "{lang:?} says {words:?}");
+        }
+    }
+    i18n::set_lang(Lang::En);
+}
+
+#[test]
+fn a_failed_scan_over_a_saved_map_says_what_happened_when_it_knows() {
+    let mut state = built_at([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0]]);
+    effects(&mut state, SitemapMsg::SweepThenBuild(Vec::new()));
+    effects(&mut state, SitemapMsg::Failed("x".into()));
+    let why = state.sitemap.sweep.note().expect("a fallback");
+    let rig = rig(state);
+    rig.harness.get_by_label(&text::sweep_fallback(why));
+    let screen = texts(&rig);
+    assert!(screen.iter().any(|t| t == map2d::what_happened()));
 }

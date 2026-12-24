@@ -1,10 +1,11 @@
-//! The last build failed and there is no map. A red banner over the canvas says so in plain
-//! words (the raw error stays in the log) with Retry; the cards say what happened.
+//! The last build failed. A red banner over the canvas says so in plain
+//! words (the raw error stays in the log) with Retry; the cards say what happened. A saved map
+//! stays under the banner.
 
 use eframe::egui::{self, RichText, accesskit::Live, accesskit::Role};
 
 use super::{button, card, layout, note, title};
-use crate::i18n::map::map2d;
+use crate::i18n::map::{map2d, map2d_sweep};
 use crate::sitemap::SitemapMsg;
 use crate::state::{AppState, Msg};
 use crate::ui::sitemap_view::result;
@@ -41,6 +42,23 @@ pub(in crate::ui::map::view) fn show(ui: &mut egui::Ui, state: &AppState, msgs: 
 pub(crate) fn over_map(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
     if banner(ui, !state.sitemap.read_only) {
         msgs.push(Msg::Sitemap(SitemapMsg::StartBuild));
+    }
+}
+
+/// The cards beside a map that is still shown after a failed scan: that it is the old map, and
+/// what the scan found, when it got that far.
+pub(crate) fn over_map_cards(ui: &mut egui::Ui, state: &AppState, msgs: &mut Vec<Msg>) {
+    card(ui, |ui| {
+        title(ui, map2d::failed_title());
+        note(ui, map2d_sweep::kept_after_failure());
+    });
+    let sitemap = &state.sitemap;
+    let found = sitemap.build.summary().total() > 0;
+    if found || sitemap.retry.waiting || sitemap.sweep.note().is_some() {
+        card(ui, |ui| {
+            title(ui, map2d::what_happened());
+            result::show(ui, state, msgs);
+        });
     }
 }
 

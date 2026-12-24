@@ -6,7 +6,7 @@ pub(crate) mod camera;
 pub(super) mod empty;
 pub(crate) mod failed;
 pub(crate) mod low;
-pub(super) mod scanning;
+pub(crate) mod scanning;
 pub(crate) mod summary;
 pub(crate) mod tray;
 pub(crate) mod why;

@@ -22,6 +22,8 @@ use crate::ui::sitemap_view::tests::{blind_spot, dev};
 use crate::ui::sitemap_view::{ViewState, show};
 use crate::ui::theme;
 
+mod ptz;
+
 fn rig(state: AppState) -> Harness<'static> {
     rig_shared(Rc::new(RefCell::new(state)))
 }

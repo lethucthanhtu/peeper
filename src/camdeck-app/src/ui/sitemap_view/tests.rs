@@ -11,11 +11,12 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
 use camdeck_config::model::{CameraConfig, Config, Layout};
+use camdeck_core::caps::PtzCaps;
 use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::BlindSpot;
 use camdeck_geo::{Method, Source};
 use camdeck_sitemap::build::Frames;
-use camdeck_sitemap::model::{BlindSpotEntry, SiteFile};
+use camdeck_sitemap::model::{BlindSpotEntry, PanReach, SiteFile};
 use camdeck_sitemap::{CameraKey, Class, StoryId, StoryState, ViewKey};
 
 use super::{ViewState, canvas, show};
@@ -54,7 +55,7 @@ pub(super) fn dev(n: usize) -> DeviceId {
     DeviceId::new(format!("synthetic-cam-{n}"))
 }
 
-fn key(n: usize) -> CameraKey {
+pub(super) fn key(n: usize) -> CameraKey {
     CameraKey(dev(n).as_str().to_owned())
 }
 
@@ -74,7 +75,7 @@ fn state_with(n: usize) -> AppState {
     AppState::new(&dir, &cfg, Layout::default())
 }
 
-fn effects(state: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
+pub(super) fn effects(state: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
     update(state, m)
         .into_iter()
         .filter_map(|e| match e {
@@ -130,10 +131,29 @@ fn state_with_map(n: usize) -> AppState {
 
 /// Like [`state_with_map`], as the solver leaves it: no evidence ties a camera other than the
 /// first to the others, so those are in the tray.
-fn state_with_unlinked_map(n: usize) -> AppState {
+pub(super) fn state_with_unlinked_map(n: usize) -> AppState {
     let mut state = state_with(n);
     let site = solved(&mut state, n);
     effects(&mut state, SitemapMsg::Solved(Box::new(site)));
+    state
+}
+
+/// Lets camera `n` turn.
+pub(super) fn turns(state: &mut AppState, n: usize) {
+    let caps = PtzCaps {
+        continuous: true,
+        ..PtzCaps::default()
+    };
+    state.sitemap.ptz_caps.insert(dev(n), caps);
+}
+
+/// The map of `state` where camera `n` can turn, and a scan that covered `share` of its turn saw
+/// from 60 degrees left to 30 degrees right of home.
+fn swept(mut state: AppState, n: usize, share: f32) -> AppState {
+    turns(&mut state, n);
+    let site = state.sitemap.site.as_mut().expect("a built map");
+    let range = PanReach::from_scan(-60.0, 30.0, share, false).expect("a range");
+    site.reach.insert(key(n), range);
     state
 }
 
@@ -162,7 +182,7 @@ pub(super) fn blind_spot(name: Option<&str>) -> BlindSpotEntry {
     }
 }
 
-fn empty_site() -> Site {
+pub(super) fn empty_site() -> Site {
     Site {
         stories: Vec::new(),
         cameras: Vec::new(),
@@ -196,12 +216,12 @@ fn camera_name(state: &AppState, n: usize) -> String {
     super::mark::a11y_name(&label, &position)
 }
 
-struct Rig {
-    harness: egui_kittest::Harness<'static>,
+pub(super) struct Rig {
+    pub(super) harness: egui_kittest::Harness<'static>,
     msgs: Rc<RefCell<Vec<Msg>>>,
 }
 
-fn rig(state: AppState, site: Site) -> Rig {
+pub(super) fn rig(state: AppState, site: Site) -> Rig {
     let msgs = Rc::new(RefCell::new(Vec::new()));
     let out = Rc::clone(&msgs);
     let mut mem = ViewState::default();

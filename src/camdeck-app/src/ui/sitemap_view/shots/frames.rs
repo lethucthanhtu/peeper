@@ -95,7 +95,7 @@ pub(super) const FRAMES: &[Frame] = &[
         id: "scanning-ptz",
         mockup: "map2d-scanning.png",
         slice: "S4",
-        state: "Gate camera turning by itself, build not started",
+        state: "Gate camera turning by itself over a saved map, build not started",
         status: Status::Rendered(Scene::ScanningPtz),
     },
     Frame {

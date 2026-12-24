@@ -14,6 +14,7 @@ use super::demo::{CAMS, GATE, SPOTS};
 use super::fixture::{self, Shot};
 use super::frames::Scene;
 use crate::i18n::map::map2d_canvas as say;
+use crate::i18n::map::map2d_sweep as sweep;
 use crate::i18n::map::scale;
 use crate::i18n::{self, Lang};
 use crate::sitemap::reach_m;
@@ -223,6 +224,13 @@ fn an_indoor_camera_is_a_green_square_and_the_selected_one_has_a_ring() {
     );
 }
 
+#[test]
+fn the_open_camera_has_the_ring_after_a_failed_scan() {
+    let (_, shapes) = drawn(fixture::shot(Scene::ScanFailed, Lang::En));
+    let ring = theme::palette().white;
+    assert_eq!(rings(&shapes, SELECTED_PX * 0.5, ring), 1);
+}
+
 /// The ends of the straight pieces of `colour` on the canvas, such as the dashes of a line.
 pub(super) fn dashes(shapes: &[ClippedShape], colour: Color32) -> Vec<[Pos2; 2]> {
     let pieces = shapes.iter().filter_map(|c| match &c.shape {
@@ -273,4 +281,17 @@ fn a_guessed_arrow_starts_outside_the_rings_of_the_selected_camera() {
     for p in shaft.iter().flatten() {
         assert!(p.distance(gate) > SELECTED_PX * 0.5, "{p:?} is on a ring");
     }
+}
+
+#[test]
+fn a_camera_turning_over_a_saved_map_keeps_the_map_and_its_turning_ranges() {
+    let (canvas, shapes) = drawn_all(fixture::shot(Scene::ScanningPtz, Lang::En));
+    let said = words(&shapes);
+    for cam in &CAMS {
+        let on_map = |(t, at): &(String, Rect)| t == cam.en && canvas.contains_rect(*at);
+        assert!(said.iter().any(on_map), "no {}", cam.en);
+    }
+    // The legend is a row under the canvas.
+    let legend = said.iter().any(|(t, _)| t == sweep::sweep_range());
+    assert!(legend, "no legend row for the ranges");
 }

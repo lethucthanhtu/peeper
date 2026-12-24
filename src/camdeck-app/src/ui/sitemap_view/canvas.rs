@@ -11,6 +11,7 @@ use camdeck_sitemap::pose::CameraPose;
 
 use super::badge;
 use super::markers::zoom;
+use super::turn_range::TurnRange;
 use crate::sitemap::reach_m;
 use crate::story::site::Site;
 use crate::ui::map::view::frame as framed;
@@ -200,12 +201,14 @@ fn cell_rect(frame: &Frame, x0: i32, y0: i32, x1: i32, y1: i32) -> Rect {
     )
 }
 
-/// Paints the whole ground plane: the ground, blind spots, cones and stories. What the cameras see
-/// is shown by their cones alone; the seen cells of the grid are not painted under them.
+/// Paints the whole ground plane: the ground, blind spots, turning ranges, cones and stories. What
+/// the cameras see is shown by their cones alone; the seen cells of the grid are not painted
+/// under them.
 pub fn paint(
     painter: &egui::Painter,
     frame: &Frame,
     site: &SiteFile,
+    ranges: &[TurnRange],
     cone_of: impl Fn(&camdeck_sitemap::ViewKey, &CameraPose) -> Option<Cone>,
     stories: &Site,
 ) {
@@ -218,6 +221,9 @@ pub fn paint(
         for &(cx, cy) in &spot.spot.cells {
             painter.rect_filled(cell_rect(frame, cx, cy, cx + 1, cy + 1), 0.0, tint);
         }
+    }
+    for range in ranges {
+        range.paint(painter, frame);
     }
     for (view, pose) in &site.cameras {
         if let Some(c) = cone_of(view, pose) {

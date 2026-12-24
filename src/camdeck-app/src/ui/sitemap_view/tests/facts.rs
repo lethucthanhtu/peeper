@@ -11,7 +11,7 @@ use camdeck_geo::{Method, Source};
 use camdeck_sitemap::pose::{CameraPose, PoseState};
 use camdeck_sitemap::{View, ViewKey};
 
-use super::{empty_site, key, rig, sent, state_with_map};
+use super::{empty_site, key, rig, sent, state_with_map, swept};
 use crate::i18n::{self, Lang};
 use crate::state::AppState;
 
@@ -259,4 +259,43 @@ fn only_a_camera_that_can_turn_says_ptz_in_its_title() {
     let mut state = map(|_| ());
     state.sitemap.ptz_caps.insert(super::dev(1), presets);
     assert!(is_title(&rig(state, empty_site()), "Gate"));
+}
+
+#[test]
+fn a_camera_that_turns_says_how_far() {
+    row(
+        || swept(map(|_| ()), 0, 1.0),
+        "Turning range: about 90° · Good · Auto",
+        "Phạm vi xoay: khoảng 90° · Tốt · Tự động",
+    );
+    row(
+        || swept(map(|_| ()), 0, 0.7),
+        "Turning range: about 90° · Fair · Auto",
+        "Phạm vi xoay: khoảng 90° · Vừa · Tự động",
+    );
+}
+
+#[test]
+fn a_turning_range_no_scan_measured_well_is_unknown() {
+    let unscanned = || {
+        let mut state = swept(map(|_| ()), 0, 1.0);
+        let site = state.sitemap.site.as_mut().expect("a built map");
+        site.reach.clear();
+        state
+    };
+    let (en, vi) = ("Turning range: unknown", "Phạm vi xoay: chưa rõ");
+    row(unscanned, en, vi);
+    row(|| swept(map(|_| ()), 0, 0.3), en, vi);
+}
+
+#[test]
+fn a_camera_that_cannot_turn_has_no_turning_range() {
+    let mut state = swept(map(|_| ()), 0, 1.0);
+    state.sitemap.ptz_caps.clear();
+    let rig = rig(state, empty_site());
+    assert!(
+        rig.harness
+            .query_by_label_contains("Turning range")
+            .is_none()
+    );
 }

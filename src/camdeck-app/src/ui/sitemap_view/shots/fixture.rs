@@ -8,11 +8,13 @@ use camdeck_core::ids::{DeviceId, PresetKey, ProviderId};
 use camdeck_geo::grid::{BlindSpot, CELL_M};
 use camdeck_geo::{Estimate, Source};
 use camdeck_sitemap::build::Frames;
-use camdeck_sitemap::model::{BlindSpotEntry, Mount, MountEstimate, PoseBasis, SiteFile, Spatial};
+use camdeck_sitemap::model::{
+    BlindSpotEntry, Mount, MountEstimate, PanReach, PoseBasis, SiteFile, Spatial,
+};
 use camdeck_sitemap::pose::CameraPose;
 use camdeck_sitemap::{CameraKey, ViewKey};
 
-use super::demo::{AREAS, CAMS, GARDEN, GATE, KITCHEN, SPOTS};
+use super::demo::{AREAS, CAMS, GARDEN, GATE, KITCHEN, SPOTS, TURNS};
 use super::frames::Scene;
 use super::low;
 use super::place::place;
@@ -48,7 +50,10 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
                 analysed(&mut state, n);
             }
         }
-        Scene::ScanningPtz => super::sweep::start(&mut state, dev(GATE)),
+        Scene::ScanningPtz => {
+            built(&mut state, lang, |_| {});
+            super::sweep::start(&mut state, dev(GATE));
+        }
         Scene::Placed => {
             built(&mut state, lang, |_| {});
             view.selected = Some(view_of(&state, GATE));
@@ -71,6 +76,7 @@ pub(super) fn shot(scene: Scene, lang: Lang) -> Shot {
             built(&mut state, lang, |_| {});
             sitemap(&mut state, SitemapMsg::StartBuild);
             sitemap(&mut state, SitemapMsg::Failed("demo".into()));
+            view.selected = Some(view_of(&state, GATE));
         }
         Scene::ScanFailedNoMap => {
             start_build(&mut state);
@@ -102,7 +108,7 @@ fn cameras(lang: Lang) -> AppState {
         ));
     }
     let mut state = AppState::new(&dir, &cfg, Layout::default());
-    state.sitemap.ptz_caps = [GATE, GARDEN].map(|n| (dev(n), low::turning())).into();
+    state.sitemap.ptz_caps = TURNS.map(|(n, _)| (dev(n), low::turning())).into();
     state
 }
 
@@ -168,6 +174,10 @@ fn built(state: &mut AppState, lang: Lang, adjust: impl FnOnce(&mut SiteFile)) {
             Mount::Outdoor
         };
         spatial.mounts.insert(key(n), guess(cam.at, cam.yaw, mount));
+    }
+    for (n, span) in TURNS {
+        let range = PanReach::from_scan(-span / 2.0, span / 2.0, 1.0, false).expect("a range");
+        site.reach.insert(key(n), range);
     }
     adjust(&mut site);
     sitemap(state, SitemapMsg::Solved(Box::new(site)));
