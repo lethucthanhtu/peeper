@@ -45,8 +45,15 @@ true: the stage uses `bg_app`, while the toolbar, the rail and the camera list u
   - A camera that has not moved yet stays where it is, and gets back the scan record it had before.
   - As after Stop, the map is then built from still pictures.
 - **Going home after a crash is not gated.** A camera that a crash or an exit left turned away is
-  still sent home once, the next time the Map is open (`recovery::next`). This is a repair, not a
-  scan.
+  still sent home once, after the Map opens and before the pass of that opening begins
+  (`recovery::next`). This is a repair, not a scan. Once the pass has begun, a camera that could not
+  turn before it waits for the next opening.
+  - Eco mode does hold it back: no camera starts its way home while Eco mode is on.
+  - With the setting on, the end of Eco mode sends it home if the Map is open and that pass has
+    not begun.
+  - With the setting off, the end of Eco mode by itself sends nothing home. The camera waits until
+    the Map is opened again. On a Map that stays open and had no pass yet, a later `MapShown` also
+    does it, for example when a camera comes back online or a build ends.
 - **Scans the owner starts are not gated**, neither to begin nor to go on.
 - **Switching on while the Map is open** begins the pass of that opening. If the pass has already
   begun once, nothing more starts until the Map is opened again.

@@ -1507,7 +1507,8 @@ yet, and never in Eco mode.
     moved yet stays where it is. A scan you started yourself goes on.
   - Scans and maps Peeper already has are kept.
   - If Peeper closed or crashed during a scan and a camera was left turned away, Peeper still sends
-    it back once when you open the Map.
+    it back once when you open the Map. It does not do this while Eco mode is on. With this setting
+    off, the end of Eco mode does not send the camera back either: open the Map again.
   - The setting only covers scans the Map starts by itself. A camera can still turn for another
     reason, such as a preset schedule or its own auto-tracking.
   - When you turn the setting on again, a camera whose scan was stopped this way is not scanned by

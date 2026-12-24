@@ -30,8 +30,9 @@ impl MapConfig {
 /// A value that is not true or false loads as the default instead of failing the whole config.
 fn lenient_auto_scan<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     let raw = toml::Value::deserialize(d)?;
-    Ok(raw.try_into().unwrap_or_else(|e: toml::de::Error| {
-        tracing::warn!(error = %e.message(), "[map] auto_scan ignored: not true or false");
+    Ok(raw.as_bool().unwrap_or_else(|| {
+        // The value itself stays out of the log.
+        tracing::warn!("[map] auto_scan ignored: not true or false");
         MapConfig::default().auto_scan
     }))
 }

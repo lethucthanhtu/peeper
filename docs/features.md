@@ -185,7 +185,8 @@ each PTZ camera that is online, has a saved position and has no scan yet. Turn o
 scan** in **Settings > Local detection** to prevent this. **Stop** ends the scan that runs, and Peeper
 does not start one for that camera by itself again. Eco mode holds the scans back while it is on.
 Even with the setting off, a camera that a crash left turned away is sent back once when you open
-the Map.
+the Map, but not while Eco mode is on. With the setting off, the end of Eco mode alone does not send
+it back; opening the Map again does.
 
 **Eco mode is not an off switch for one feature.** It reduces work in several places: it slows
 detection, holds back the automatic look-around and stops the background update download.
