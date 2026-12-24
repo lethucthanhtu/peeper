@@ -64,6 +64,8 @@ fn filetime_span(t: FILETIME) -> Duration {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     #[test]
@@ -78,11 +80,15 @@ mod tests {
     #[test]
     fn this_process_used_some_cpu_time() {
         let clock = ProcessClock::open(std::process::id()).unwrap();
+        // The clock advances once per scheduler tick (about 15.6 ms), so a short burn can miss it.
+        let deadline = Instant::now() + Duration::from_secs(2);
         let mut x = 0u64;
-        for i in 0..2_000_000u64 {
-            x = x.wrapping_mul(31).wrapping_add(i);
+        while clock.cpu_time().unwrap() == Duration::ZERO && Instant::now() < deadline {
+            for i in 0..2_000_000u64 {
+                x = x.wrapping_mul(31).wrapping_add(i);
+            }
+            std::hint::black_box(x);
         }
-        std::hint::black_box(x);
         assert!(clock.cpu_time().unwrap() > Duration::ZERO);
     }
 
