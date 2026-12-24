@@ -8,6 +8,7 @@ use camdeck_sitemap::model::BlindSpotEntry;
 use super::auto_scan::record;
 use super::auto_scan_start::open;
 use super::*;
+use crate::build3d::Build3dMsg;
 
 /// The map of two cameras, saved, with nothing running.
 fn mapped() -> AppState {
@@ -76,6 +77,28 @@ fn a_camera_is_not_placed_by_hand_during_a_scan() {
 #[test]
 fn a_heading_is_not_set_during_a_scan() {
     only_at_rest(|st| edit(st, OwnerEdit::CameraYaw(77.0)));
+}
+
+#[test]
+fn a_field_of_view_is_not_set_during_a_scan() {
+    only_at_rest(|st| edit(st, OwnerEdit::CameraHfov(72.0)));
+}
+
+#[test]
+fn a_reach_is_not_set_during_a_scan() {
+    only_at_rest(|st| edit(st, OwnerEdit::CameraReach(14.0)));
+}
+
+#[test]
+fn a_3d_build_does_not_start_during_a_scan() {
+    let started = |mut st: AppState| {
+        super::owner_view::ready_for_3d(&mut st);
+        let fx = changes(&mut st, SitemapMsg::Build3d(Build3dMsg::Start));
+        (fx.len(), st.sitemap.build3d.state.is_busy())
+    };
+    assert_eq!(started(mapped()), (1, true), "at rest");
+    assert_eq!(started(building()), (0, false));
+    assert_eq!(started(scanning()), (0, false));
 }
 
 #[test]
