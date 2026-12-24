@@ -100,9 +100,9 @@ drawn by `ui/map/view/frame.rs`.
 | --- | --- | --- |
 | index | none | A page of the mockup itself, not a screen of the app |
 | empty | `ui/map/view/cards/empty.rs`, `ui/map/view/frame.rs` (ground, legend and caption); words in `i18n/map/map2d.rs` | The scale bar: nothing is measured yet, so "Scale unknown, scale bar hidden" stands there. The "Before you scan" card with its consent and its buttons. See "Departures from the mockup" |
-| scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts and time left (S4); the predicted map (S2). There is no PTZ consent: ADR-0078 section 4 dropped that step |
+| scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts and time left (S4); the predicted map (S2). The map while it scans, its scale and its legend (S4): see "Departures from the mockup". There is no PTZ consent: ADR-0078 section 4 dropped that step |
 | scanning-ptz | `ui/map/view/cards/scanning.rs` | The mockup has no frame of a PTZ camera turning; compare the card and **Stop scan** against `map2d-scanning.png` |
-| placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs`, `pane_side/facts.rs`, `pane_side/aim.rs` | Confirm and Change of **Field of view** (S3: there is no owner value to save yet) and of **Reach** (computed, not stored); both rows show their value, source and confidence. The header tools "Blind spots" (S6) and "Prediction" (S2). Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
+| placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs`, `pane_side/facts.rs`, `pane_side/aim.rs` | Confirm and Change of **Field of view** and **Reach**; both rows show their value, source and confidence. No slice names them: see "Departures from the mockup". The header tools "Blind spots" (S6) and "Prediction" (S2). Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en, p-off | none | No prediction view (S2) |
 | correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card shows only while the question is open. It sits above the camera's facts, wholly in view at 1440x900. See "Departures from the mockup" |
@@ -151,11 +151,22 @@ The build says or draws these differently from the mockup on purpose.
   per level: Good "±10%", Fair "±30%". The demo map has a spread of 20%, which is Fair.
 - **On a map of unknown scale every far cone is dashed.** The mockup dashes only two. Without a
   scale no reach is known, so a solid cone would be false. The low-confidence card says so and
-  names the cameras Peeper is least sure of.
+  names the cameras Peeper is least sure of. The mockup's card reads "The far part of the cone is
+  dashed: Peeper is unsure how far the Garden and Side cams see. The scale is unknown, so the bar is
+  hidden." The build's reads "The far part of every view is dashed, because the scale is unknown.
+  Peeper is least sure how far Side cam and Garden cam can see. The scale bar is hidden." In Vietnamese:
+  "Phần xa của mọi vùng nhìn bị gạch đứt vì chưa rõ tỉ lệ. Peeper kém chắc nhất về tầm nhìn của Cam
+  Hông và Cam Vườn. Thước đo bị ẩn."
 - **On a map of unknown scale no row gives metres.** The mockup does. The app has none to give, so
   Reach says "Unsure" and Position shows only its source and how sure the place is.
-- **The summary stays above the camera in `e-low`.** The mockup leaves it out. The counts are still
-  true at a low scale.
+- **The summary stays above the camera in `e-low`, `correct` and `correct-done`.** The mockup
+  leaves it out of these three. The counts are still true at a low scale and while a camera is
+  corrected.
+- **Field of view and Reach have no Confirm or Change.** ADR-0078 (line 168) asks for both on every
+  fact, and so does M2D-04, which belongs to S1. The app stores no owner answer for either: the
+  field of view comes from the camera, a table or a default, and reach is computed from the other
+  facts. In the slice table, S3 covers the lens field of view, which is a better measured value and
+  not an owner's answer. No slice covers an owner's answer for the field of view or for Reach.
 - **The Garden marker says "Fair" in `e-low`, not "Low".** The pill says how sure the place is, and
   the place is Fair in the mockup's own card too. The rough field of view and reach show in their
   rows and in the dashed cone.
@@ -166,7 +177,22 @@ The build says or draws these differently from the mockup on purpose.
 - **The empty map has no "Before you scan" card.** The build starts by itself and asks for no
   consent (ADR-0078 sections 3 and 4). So these are left out: the title "Before you scan", "Fixed
   cameras need no approval", the consent words, "5-15 seconds", and the buttons "Start scan" and
-  "Place by hand". The card "How the map is built" stands there instead.
+  "Place by hand". The card "How the map is built" stands there instead. The
+  second sentence under the title changes with it. The mockup says "If you allow it, a turning (PTZ)
+  camera scans for another 5–15 seconds." The build says "While the map is open, turning (PTZ)
+  cameras may turn by themselves for a while." ("Khi bản đồ đang mở, camera xoay (PTZ) có thể tự
+  xoay một lúc.")
+- **The canvas is blank in `scanning`.** The mockup shows the map as it grows, a scale and a legend
+  with "PTZ sweep range" ("Phạm vi xoay (PTZ)"). The build says "The map appears when the scan is
+  done." ("Bản đồ hiện ra khi quét xong.") and has no legend, because no cone is drawn. The live map
+  and the PTZ wedge belong to S4.
+- **The side cards of `e-scan` are missing.** The mockup has "Scan interrupted" ("Quét bị gián
+  đoạn"), "What happened" ("Chuyện gì đã xảy ra") and "Retry" ("Thử lại") beside the map that was
+  kept. The build has a banner above the map with a button "Retry" ("Thử lại"). The cards belong to
+  S4, except the consent in the third one, which ADR-0078 section 4 dropped.
+- **The toast has two lines.** The mockup writes one paragraph. The build puts "Kitchen cam set to
+  indoor." ("Đã đặt Cam Bếp là trong nhà.") in bold on the first line and "Source changed to Owner
+  (100%)." ("Nguồn đã đổi thành Chủ nhà (100%).") in grey on the second.
 - **The legend of the empty map shows only the field of view.** No camera is drawn there, so the
   other signs would explain nothing.
 - **The line round the ground is drawn only on the empty map.** On a built map it would read as a

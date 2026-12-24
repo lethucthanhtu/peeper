@@ -1531,7 +1531,7 @@ The map is drawn in relative coordinates, not on a street map.
 - **Summary:** "N/M cameras placed", how many need a look, and how many have a good, fair or low
   position.
 - **Camera:** Shows the selected camera, or the first one on the map. The title ends in "PTZ" for a
-  camera that can turn. **Position** says whether
+  camera that can turn, and that camera has a dashed ring on the map. **Position** says whether
   the place is **Auto**, **Owner** or **Default**, and how sure it is (Good, Fair, Low, or 100%
   for your own answer). Click **Confirm** to accept it, or **Change** to select the camera so you
   can drag it or use the arrow keys.
@@ -1539,7 +1539,9 @@ The map is drawn in relative coordinates, not on a street map.
   **Change**, then click the map where the camera looks, or turn the arrow with the arrow keys and
   press Enter. Esc cancels, and **Undo** takes the change back. This changes the map only: the
   camera does not move. For a PTZ camera it is the direction of its home position.
-  **Field of view** and **Reach** show what Peeper worked out; you cannot change them here yet.
+  **Field of view** and **Reach** have no **Confirm** or **Change**: Peeper has no place to save
+  your own answer for them. When one of them says **Default**, the value is a usual one for a
+  camera, not measured on yours.
   When the map is unsure of a camera, the card also has **Take more photos** and **Place by
   hand** (see "Not on the map yet").
   **Indoor / outdoor** works the same way: **Confirm** keeps the guess, **Change** opens a

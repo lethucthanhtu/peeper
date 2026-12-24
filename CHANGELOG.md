@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Map: the camera card shows heading, field of view and reach with how sure each is. You can change the heading on the map (the camera does not move) and undo it.
+- Map: the camera card shows heading, field of view and reach with how sure each is. You can change the heading on the map (the camera does not move) and undo it. In Vietnamese the middle level now reads "Vừa" instead of "Tạm được".
 - Sync: Settings > Peeper account lists each cloud account and camera with its sync status and the reason, such as which account to sign in to on this device, with a Sign in button. A cloud camera that cannot open for that reason says "Sign in to <account> to open this camera" instead of "Camera offline", and the log warns when three sync rounds in a row send nothing while an account is not synced.
 - Sync: your EZVIZ and Imou cloud accounts and the account each cloud camera belongs to now sync, so every device lists every account by name. Passwords and tokens are never part of this record.
 - Sync: a failed sign-in or sync now ends with a short code, such as "(code: browser_launch)", and each sign-in step writes a line to the log. The guides list the codes under "If sign-in fails". The log never holds web addresses, codes, tokens, e-mail addresses or account ids.
