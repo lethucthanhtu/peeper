@@ -18,11 +18,12 @@ const VERTICAL_SHARE: f32 = 0.75;
 
 /// How far from the camera it sees the ground, metres: the owner's own value when set. Else
 /// the ray along the top of the picture meets the ground at
-/// `height / tan(tilt - vertical half angle)`, kept between 3 and 30 m: a rough rule, shown as a
-/// cone, never as a number.
+/// `height / tan(tilt - vertical half angle)`, kept between 3 and 30 m: a rough rule. The map
+/// draws it as a cone and the camera pane prints it.
 pub fn reach_m(pose: &CameraPose) -> f32 {
-    if let Some(set) = pose.reach_set_m {
-        // A damaged file can hold any number, and the time to draw grows with the reach.
+    // A damaged file can hold any number, and the time to draw grows with the reach. `clamp`
+    // lets NaN through, so NaN counts as not set.
+    if let Some(set) = pose.reach_set_m.filter(|m| !m.is_nan()) {
         return set.clamp(MIN_REACH_M, MAX_REACH_M);
     }
     let half_v = pose.hfov_deg.value * 0.5 * VERTICAL_SHARE;

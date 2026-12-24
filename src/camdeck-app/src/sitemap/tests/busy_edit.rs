@@ -40,7 +40,7 @@ fn scanning() -> AppState {
 
 /// What `m` asks the app to do. The wake-up of the live headings is left out: it follows every
 /// message and changes nothing on the map.
-fn changes(st: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
+pub(super) fn changes(st: &mut AppState, m: SitemapMsg) -> Vec<SitemapEffect> {
     let mut fx = run(st, m);
     fx.retain(|e| !matches!(e, SitemapEffect::WakeLive { .. }));
     fx
@@ -67,6 +67,16 @@ fn only_at_rest(m: impl Fn(&mut AppState) -> SitemapMsg) {
 
 fn edit(st: &AppState, edit: OwnerEdit) -> SitemapMsg {
     SitemapMsg::Edit(known_view(st, 0), edit)
+}
+
+#[test]
+fn the_map_is_editable_only_at_rest_and_when_it_may_be_written() {
+    let mut newer = mapped();
+    newer.sitemap.read_only = true;
+    assert!(mapped().sitemap.editable(), "at rest");
+    assert!(!newer.sitemap.editable(), "read-only");
+    assert!(!building().sitemap.editable(), "a build");
+    assert!(!scanning().sitemap.editable(), "a scan");
 }
 
 #[test]

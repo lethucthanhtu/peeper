@@ -4,6 +4,7 @@
 use camdeck_geo::Source;
 use camdeck_pano::protocol::build3d::Resolution;
 
+use super::busy_edit::changes;
 use super::*;
 use crate::build3d::gate::{Profile, Readiness};
 use crate::build3d::{Build3dError, Build3dMsg, Build3dState};
@@ -69,6 +70,34 @@ fn a_reach_out_of_range_in_the_file_is_drawn_in_range() {
         pose.reach_set_m = Some(stored);
         assert_eq!(reach_m(&pose), drawn);
     }
+    pose.reach_set_m = None;
+    let worked_out = reach_m(&pose);
+    pose.reach_set_m = Some(f32::NAN);
+    assert_eq!(reach_m(&pose), worked_out, "NaN counts as not set");
+}
+
+/// `edit` of the first camera changes nothing on the map and saves nothing.
+fn assert_refused(st: &mut AppState, edit: OwnerEdit) {
+    let before = (st.sitemap.site.clone(), st.sitemap.poses.clone());
+    let msg = SitemapMsg::Edit(known_view(st, 0), edit);
+    assert_eq!(changes(st, msg), [], "{edit:?}");
+    let after = (st.sitemap.site.clone(), st.sitemap.poses.clone());
+    assert_eq!(after, before, "{edit:?}");
+}
+
+#[test]
+fn a_read_only_map_takes_no_field_of_view_and_no_reach() {
+    let mut st = answered();
+    st.sitemap.read_only = true;
+    assert_refused(&mut st, OwnerEdit::CameraHfov(90.0));
+    assert_refused(&mut st, OwnerEdit::CameraReach(20.0));
+}
+
+#[test]
+fn a_value_that_is_no_number_does_not_reach_the_map() {
+    let mut st = answered();
+    assert_refused(&mut st, OwnerEdit::CameraHfov(f32::NAN));
+    assert_refused(&mut st, OwnerEdit::CameraReach(f32::NAN));
 }
 
 #[test]

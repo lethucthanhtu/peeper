@@ -41,7 +41,8 @@ pub enum OwnerEdit {
 }
 
 impl OwnerEdit {
-    /// Write the value into `pose` as an owner-set estimate with no uncertainty.
+    /// Write the value into `pose`: as an owner-set estimate with no uncertainty, or, for the
+    /// reach, as the plain number the owner gave.
     pub(super) fn apply(self, pose: &mut CameraPose) {
         let exact = |value: f32| Estimate {
             value,

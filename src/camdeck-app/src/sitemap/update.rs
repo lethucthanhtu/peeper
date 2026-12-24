@@ -177,7 +177,8 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
         }
         SitemapMsg::Solved(site) => solved(&mut state.sitemap, *site),
         SitemapMsg::Failed(why) => forward(&mut state.sitemap, BuildMsg::Failed(why)),
-        // The map stays on screen during a scan, for viewing only.
+        // A read-only map, and any map during a scan or a 2D build, stays on screen for viewing
+        // only.
         SitemapMsg::Edit(..)
         | SitemapMsg::UndoHeading(_)
         | SitemapMsg::RenameBlindSpot { .. }
