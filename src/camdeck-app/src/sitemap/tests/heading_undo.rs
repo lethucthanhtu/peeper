@@ -177,6 +177,38 @@ fn an_undo_after_a_second_change_does_nothing() {
 }
 
 #[test]
+fn an_undo_does_nothing_when_the_map_no_longer_shows_the_heading_as_the_owner_s() {
+    let (mut st, view) = mapped();
+    let late = set(&mut st, &view, 170.0);
+    // The edit is still in the file, only what the map shows is different.
+    let shown = pose(&st, &view).yaw_deg;
+    let other_source = Estimate {
+        source: guess().source,
+        ..shown
+    };
+    let other_value = Estimate {
+        value: 20.0,
+        ..shown
+    };
+    for yaw_deg in [other_source, other_value] {
+        let cameras = &mut site_mut(&mut st).cameras;
+        cameras.get_mut(&view).expect("a pose").yaw_deg = yaw_deg;
+        does_nothing(&mut st, late.clone());
+    }
+}
+
+#[test]
+fn an_undo_does_nothing_when_the_file_holds_another_heading_of_the_owner() {
+    let (mut st, view) = mapped();
+    let late = set(&mut st, &view, 170.0);
+    // The map still shows the heading, only the recorded edit is different.
+    site_mut(&mut st)
+        .edits
+        .insert(view, vec![OwnerEdit::CameraYaw(20.0)]);
+    does_nothing(&mut st, late);
+}
+
+#[test]
 fn an_undo_that_cannot_be_right_does_nothing() {
     let (mut st, view) = mapped();
     let done = set(&mut st, &view, 170.0);

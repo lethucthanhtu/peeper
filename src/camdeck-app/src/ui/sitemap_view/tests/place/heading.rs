@@ -7,6 +7,9 @@ use super::super::{dev, effects, state_with_map};
 use super::*;
 use crate::state::Effect;
 
+mod done;
+mod ways_out;
+
 const CHANGE: &str = "Change heading of Gate";
 const ARROW: &str = "Heading of Gate on the map";
 const HINT: &str = "Click the map where Gate looks.";
