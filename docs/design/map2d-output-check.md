@@ -68,7 +68,7 @@ the scan counts of S2 and S6) are not drawn.
 | `index` | `map2d-index.png` | `S1` | `contents and legend of the mockup` | `not-built` |
 | `empty` | `map2d-empty.png` | `S1, S4` | `seven cameras, no map, none live` | `rendered` |
 | `scanning` | `map2d-scanning.png` | `S4` | `build running, 3 of 7 analysed` | `rendered` |
-| `scanning-ptz` | `map2d-scanning.png` | `S4` | `Gate camera turning by itself, build not started` | `rendered` |
+| `scanning-ptz` | `map2d-scanning.png` | `S4` | `Gate camera turning by itself over a saved map, build not started` | `rendered` |
 | `placed` | `map2d-placed.png` | `S1, S3` | `seven cameras placed, two indoors, Gate camera selected` | `rendered` |
 | `blind` | `map2d-blind.png` | `S6` | `placed, three owner-drawn blind spots` | `rendered` |
 | `predict` | `map2d-predict.png` | `S2` | `prediction for the Gate camera` | `not-built` |
@@ -99,15 +99,15 @@ drawn by `ui/map/view/frame.rs`.
 | Frame | Drawn by | Not built, and why |
 | --- | --- | --- |
 | index | none | A page of the mockup itself, not a screen of the app |
-| empty | `ui/map/view/cards/empty.rs`, `ui/map/view/frame.rs` (ground, legend and caption); words in `i18n/map/map2d.rs` | The scale bar: nothing is measured yet, so "Scale unknown, scale bar hidden" stands there. The "Before you scan" card with its consent and its buttons. See "Departures from the mockup" |
-| scanning | `ui/map/view/cards/scanning.rs` | Per-camera counts and time left (S4); the predicted map (S2). The map while it scans, its scale and its legend (S4): see "Departures from the mockup". There is no PTZ consent: ADR-0078 section 4 dropped that step |
-| scanning-ptz | `ui/map/view/cards/scanning.rs` | The mockup has no frame of a PTZ camera turning; compare the card and **Stop scan** against `map2d-scanning.png` |
+| empty | `ui/map/view/cards/empty.rs`, `ui/map/view/frame.rs` (ground, legend and caption); words in `i18n/map/map2d.rs` | The scale bar: nothing is measured yet, so "Scale unknown, scale bar hidden" stands there. The cards "Allow cameras to turn" and "Before you scan", the buttons "Start scan" and "Place by hand", and the mockup's line about 5-15 seconds (the build words it differently). No turning-range wedge: no camera is on the map. See "Departures from the mockup" |
+| scanning | `ui/map/view/cards/scanning.rs`; over a saved map, `sitemap_view.rs` with `sitemap_view/turn_range.rs` | The card "Pictures per camera" (counts per camera), the time left, the footnote about announcements at most every 5 seconds, the words "you can close this panel", the growing map and the predicted map (S2). This frame has no saved map, so its canvas is empty and has no scale and no legend; the saved map that stays while a scan runs is pinned by tests, not drawn by this frame. No selected camera card: the side column holds only the progress card. There is no PTZ consent: ADR-0078 section 4 dropped that step. See "Departures from the mockup" |
+| scanning-ptz | `ui/map/view/cards/scanning.rs` | The mockup has no frame of a PTZ camera turning; compare the card and **Stop scan** against `map2d-scanning.png`. The card names the turning camera and has no bar, no counts per camera and no time left. The scan runs over a saved map, so the frame shows that map, view only, with its scale, its legend and the two turning ranges; the progress card is alone in the side column |
 | placed | `sitemap_view/pane_canvas.rs`, `pane_side.rs`, `pane_side/facts.rs`, `pane_side/aim.rs` | Confirm and Change of **Field of view** and **Reach**; both rows show their value, source and confidence. No slice names them: see "Departures from the mockup". The header tools "Blind spots" (S6) and "Prediction" (S2). Walls and the 50 / +11 / 39 / 48 transit counts (S2, S6) |
 | blind | `sitemap_view/pane_canvas.rs` | Coverage bar with its three figures, area tabs, "maybe hidden" (S6); only the spots the owner named carry a pill; the ones the build found keep a faint tint |
 | predict, predict-en, p-off | none | No prediction view (S2) |
 | correct | `ui/map/view/popover.rs`, `popover/side.rs`, `cards/why.rs`; words in `i18n/map/map2d_why.rs` | The popover opens at the camera, on the side that covers no camera or area name (when no side is free, on one that keeps it on the map). The "Why it matters" card shows only while the question is open. It sits above the camera's facts, wholly in view at 1440x900. See "Departures from the mockup" |
 | correct-done | `ui/map/view/toast.rs`, `undo_icon.rs`, `cards/why.rs` | The "What changes" card shows after the answer, in the same place. The two-line toast has Undo with an icon. See "Departures from the mockup" |
-| e-scan | the site map view over the kept map | Frame count and cause of the failure (S4). There is no PTZ consent card: ADR-0078 section 4 dropped that step |
+| e-scan | the site map view over the kept map; `ui/map/view/cards/failed.rs` (banner and cards) | The count "Kept 8 of 22 frames" with its bar, the camera named in the banner, the rows per camera in "What happened", the partial map of the failed run, and the "Retry" card with its consent (ADR-0078 section 4 dropped that step; **Retry** is the banner button only). The map shown is the last saved one, and the card says so. Gate shows its white ring, as the mockup does. See "Departures from the mockup" |
 | e-scan-nomap | `ui/map/view/cards/failed.rs` | The mockup has no frame without a map; compare the banner and the retry against `map2d-e-scan.png` |
 | e-low | `ui/map/view/frame.rs` (legend and caption), `cards/low.rs`, `sitemap_view/pane_side/help.rs` (the two buttons of a camera in the tray or that the map is unsure of), `sitemap_view/place.rs`; words in `i18n/map/map2d_canvas.rs` and `map2d_place.rs` | Confirm and Change of **Field of view** and **Reach**, as in placed. The scale text says "Scale unknown, scale bar hidden". See "Departures from the mockup" |
 | e-low-tray | as e-low, with `ui/map/view/cards/tray.rs` | The mockup has no frame with cameras in the tray; compare the low-confidence card and the two buttons against `map2d-e-low.png` |
@@ -174,22 +174,68 @@ The build says or draws these differently from the mockup on purpose.
   it, and the map starts from it. Without that answer the row says Default and Fair.
 - **The camera card has more rows than the mockup's.** Indoor / outdoor, Area and Known distance to
   work today and have no other place, so the card scrolls at 1440x900.
-- **The empty map has no "Before you scan" card.** The build starts by itself and asks for no
-  consent (ADR-0078 sections 3 and 4). So these are left out: the title "Before you scan", "Fixed
-  cameras need no approval", the consent words, "5-15 seconds", and the buttons "Start scan" and
-  "Place by hand". The card "How the map is built" stands there instead. The
-  second sentence under the title changes with it. The mockup says "If you allow it, a turning (PTZ)
+- **The empty map has no "Before you scan" card and no "Allow cameras to turn" card.** The build
+  starts by itself and asks for no consent (ADR-0078 sections 3 and 4). So these are left out: the
+  titles "Before you scan" and "Allow cameras to turn", "Fixed cameras need no approval",
+  "Turning stays off until you allow each camera ...", the consent rows, "5-15 seconds", and the
+  buttons "Start scan" and "Place by hand". The card "How the map is built" stands there instead.
+  The second sentence under the title changes with it. The mockup says "If you allow it, a turning (PTZ)
   camera scans for another 5–15 seconds." The build says "While the map is open, turning (PTZ)
   cameras may turn by themselves for a while." ("Khi bản đồ đang mở, camera xoay (PTZ) có thể tự
   xoay một lúc.")
-- **The canvas is blank in `scanning`.** The mockup shows the map as it grows, a scale and a legend
-  with "PTZ sweep range" ("Phạm vi xoay (PTZ)"). The build says "The map appears when the scan is
-  done." ("Bản đồ hiện ra khi quét xong.") and has no legend, because no cone is drawn. The live map
-  and the PTZ wedge belong to S4.
-- **The side cards of `e-scan` are missing.** The mockup has "Scan interrupted" ("Quét bị gián
-  đoạn"), "What happened" ("Chuyện gì đã xảy ra") and "Retry" ("Thử lại") beside the map that was
-  kept. The build has a banner above the map with a button "Retry" ("Thử lại"). The cards belong to
-  S4, except the consent in the third one, which ADR-0078 section 4 dropped.
+- **The canvas of `scanning` shows no map.** The mockup shows the map as it grows, with its scale
+  and a legend with "PTZ sweep range" ("Phạm vi xoay (PTZ)"). This frame is a first scan with no
+  saved map, so the build says "The map appears when the scan is done." ("Bản đồ hiện ra khi
+  quét xong.") and draws no scale, no legend and no wedge. When a saved map exists, a scan or a
+  re-scan keeps that map on screen, view only: zoom and pan work, and drag, keys, place by hand,
+  heading change, undo and zone edit do not. The progress card and **Stop scan** sit in the side
+  column, with the line "The saved map stays until the new one is ready. It cannot be changed
+  during the scan." An edit open on the map ends and saves nothing; words typed in a
+  side field stay as typed. The map that grows during the scan is not
+  built: the build draws only the saved map. `scanning-ptz` shows this state.
+- **What the build leaves out of `scanning` and `scanning-ptz`, and why.**
+  - "Pictures per camera" with its counts (3/3, 2/2 ...): the build counts only cameras done out of
+    all ("3 of 7 cameras", "3/7 camera") and the percent. It keeps no count of pictures per camera.
+  - "About 40 seconds left": the build makes no estimate of the time.
+  - "Progress is announced to screen readers at most once every 5 seconds.": the count is a polite
+    live region that the screen reader hears when it changes; there is no 5 second limit, so the
+    sentence would be false.
+  - "you can close this panel": left out on purpose. After you leave the Map, an automatic scan
+    turns no further camera (a plain build carries on), so the text would mislead.
+  - The selected camera card (`side`, not placed yet): while a scan runs the side column holds the
+    progress card only.
+  - The predicted map: no prediction view (S2).
+  - In `scanning-ptz` the card has no bar: a sweep has no count of cameras done, so it names the
+    camera that turns ("k of n") and, for a cloud camera, the note about alerts.
+- **The wedge of the turning range shows wherever a camera has a measured range, also where the
+  mockup draws none.** A PTZ camera with a measured turning range gets a light amber, dashed,
+  hatched wedge under its cone, measured from its home heading, on every built map: so also in
+  `placed`, `correct`, `correct-done`, `e-low`, `e-low-tray` and (over the kept map) `e-scan`,
+  where the mockup draws it only in `scanning`, `blind` and `e-scan`. The demo map has the
+  mockup's ranges, 180° for Gate and 140° for Garden. The range is the extent of picture edges, so
+  the field of view is already inside it. With low confidence or no range there is no wedge, and the
+  camera card says "Turning range: unknown" ("Phạm vi xoay: chưa rõ"). When the position or the
+  home heading is rough, the wedge has no hatch.
+  The legend row "PTZ sweep range" shows only when a wedge is drawn. The card has a row "Turning
+  range" ("about 120°") with its confidence and Auto, and no **Confirm** or **Change**: the
+  value is what the camera saw in the last scan and nothing in the model takes an answer from the
+  owner. A live heading moves the cone, not the wedge.
+- **The side cards of `e-scan` differ from the mockup.** The mockup has "Scan interrupted"
+  ("Quét bị gián đoạn"), "What happened" ("Chuyện gì đã xảy ra") and "Retry" ("Thử lại") beside a
+  partial map. The build keeps the last saved map under a red banner with a button "Retry"
+  ("Thử lại") and puts two cards beside it. "Scan interrupted" says "This scan made no new map.
+  The map shown is the last saved one." ("Lần quét này không tạo được bản đồ mới. Bản đồ đang hiện là
+  bản đã lưu gần nhất."). "What happened" shows the same lines as the result card of a finished
+  build, and only when there is a count, a retry waiting or a note from a sweep. Left out, with
+  the reason:
+  - The camera in the banner ("Scan stopped: the Gate cam lost its connection while turning."): the
+    failure is plain text (`BuildState::Failed`) and holds no sweep cause or camera, so the banner
+    says "Scan stopped: the map could not be built. Try again in a moment."
+  - "Kept 8 of 22 frames (partial map)" with its bar: the failure holds no frame count, and the map
+    shown is the whole saved map, not a partial one.
+  - The rows per camera ("turned 112°/180°, then lost its link", "are done", "are not scanned"):
+    nothing records how far each camera got.
+  - The "Retry" card and its consent: ADR-0078 section 4 dropped consent.
 - **The toast has two lines.** The mockup writes one paragraph. The build puts "Kitchen cam set to
   indoor." ("Đã đặt Cam Bếp là trong nhà.") in bold on the first line and "Source changed to Owner
   (100%)." ("Nguồn đã đổi thành Chủ nhà (100%).") in grey on the second.
