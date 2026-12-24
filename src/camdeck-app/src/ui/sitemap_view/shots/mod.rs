@@ -25,6 +25,7 @@ mod pair;
 mod place;
 #[cfg(feature = "map-shots")]
 mod render;
+mod rings;
 pub(super) mod sweep;
 
 #[cfg(feature = "map-shots")]

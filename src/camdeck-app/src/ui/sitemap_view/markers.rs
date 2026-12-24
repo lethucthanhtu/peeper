@@ -17,8 +17,8 @@ use super::iso::Place;
 use super::{ViewState, badge, mark, place_label, words};
 use crate::i18n::map::map2d_canvas as say;
 use crate::i18n::{self, Key as Text};
-use crate::sitemap::SitemapMsg;
 use crate::sitemap::zones::Zone;
+use crate::sitemap::{SitemapMsg, key_of};
 use crate::state::{AppState, Msg};
 use crate::story::site::Site;
 pub(super) use crate::ui::map::a11y::set_a11y;
@@ -58,6 +58,14 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// Whether the camera can turn (PTZ).
+    pub fn turns(&self, camera: &CameraKey) -> bool {
+        self.state.sitemap.ptz_caps.iter().any(|(id, caps)| {
+            let moves = caps.continuous || caps.presets || caps.absolute || caps.relative;
+            (moves || caps.tap_to_point) && key_of(self.state, id) == *camera
+        })
+    }
+
     /// Whether the pose of `view` still applies (a missing entry counts as known).
     pub fn known(&self, view: &ViewKey) -> bool {
         self.state
@@ -316,7 +324,11 @@ fn cameras(
         } else {
             tag.tip.clone()
         };
-        let label = mark::label(&name, known, facing);
+        let ptz = cx.turns(&view.camera);
+        let mut label = mark::label(&name, known, facing);
+        if ptz {
+            label.push_str(", PTZ");
+        }
         let spoken = mark::a11y_name(&label, &position);
         set_a11y(ui, &resp, Role::Button, &spoken, Some(&hint));
         if mem.focus_camera.as_ref() == Some(view) || mem.correct.take_focus(&view.camera) {
@@ -338,9 +350,10 @@ fn cameras(
         let (colour, square) = legend::chip(place.side, shown);
         let painter = ui.painter();
         let selected = mem.selected.as_ref() == Some(view);
-        let chip = glyph::rect(centre, selected);
+        let rings = glyph::Rings { ptz, selected };
+        let chip = glyph::rect(centre, rings);
         let facing = facing.and_then(|facing| mark::paint(painter, chip, facing));
-        glyph::paint(painter, centre, square, colour, selected);
+        glyph::paint(painter, centre, square, colour, rings);
         theme::paint_focus_ring(ui, &resp, radius::MD);
         named.push(Named {
             rect: chip,

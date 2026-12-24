@@ -21,7 +21,7 @@ use crate::ui::grid::GridMemory;
 use crate::ui::map::sketch::Map2dState;
 use crate::ui::shell::tests::NoTiles;
 use crate::ui::sitemap_view::canvas::{BLIND_ALPHA, EDGE_ALPHA, FOUND_ALPHA};
-use crate::ui::sitemap_view::markers::glyph::{DASHED_R, SELECTED_PX, SIDE_PX};
+use crate::ui::sitemap_view::markers::glyph::{SELECTED_PX, SIDE_PX};
 use crate::ui::sitemap_view::{badge, canvas, mark};
 use crate::ui::theme;
 
@@ -260,15 +260,6 @@ fn a_cone_of_an_unsure_reach_has_a_dashed_edge() {
     assert!(dashes(&shapes, edge).is_empty(), "every reach is known");
     let (_, shapes) = drawn(with_gate(|pose| pose.height_m.cov = 100.0));
     assert!(!dashes(&shapes, edge).is_empty(), "Gate's height is rough");
-}
-
-#[test]
-fn the_selected_camera_has_a_dashed_ring() {
-    let (_, shapes) = drawn(with_gate(|_| {}));
-    let gate = selected_at(&shapes);
-    let ring = dashes(&shapes, theme::palette().accent);
-    let on_ring = |p: &Pos2| (p.distance(gate) - DASHED_R).abs() < 0.5;
-    assert!(ring.iter().flatten().filter(|p| on_ring(p)).count() > 20);
 }
 
 #[test]

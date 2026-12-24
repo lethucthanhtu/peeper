@@ -15,7 +15,7 @@ use super::super::words::num;
 use super::super::{ViewState, edit, place_label};
 use super::aim;
 use crate::i18n::map::badge::{self as say, Word};
-use crate::sitemap::{SitemapMsg, key_of};
+use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
 use crate::ui::map::view::cards::camera::{self, Action, Chips, Fact};
 
@@ -87,11 +87,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
 /// The card's title: the camera's name, with "PTZ" after it when the camera can turn.
 fn title(cx: &Ctx, camera: &CameraKey) -> String {
     let name = cx.name(camera);
-    let turns = cx.state.sitemap.ptz_caps.iter().any(|(id, caps)| {
-        let moves = caps.continuous || caps.presets || caps.absolute || caps.relative;
-        (moves || caps.tap_to_point) && key_of(cx.state, id) == *camera
-    });
-    if turns {
+    if cx.turns(camera) {
         format!("{name} · PTZ")
     } else {
         name

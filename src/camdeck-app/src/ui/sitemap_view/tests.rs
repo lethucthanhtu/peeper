@@ -50,7 +50,7 @@ mod why;
 
 const NAMES: [&str; 3] = ["Gate", "Yard", "Shed"];
 
-fn dev(n: usize) -> DeviceId {
+pub(super) fn dev(n: usize) -> DeviceId {
     DeviceId::new(format!("synthetic-cam-{n}"))
 }
 

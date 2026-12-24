@@ -10,14 +10,15 @@ use eframe::egui::{self, Key};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
+use camdeck_core::caps::PtzCaps;
 use camdeck_geo::{Estimate, Source};
 
 use super::canvas;
 use crate::i18n;
 use crate::state::AppState;
 use crate::story::site::Site;
-use crate::ui::sitemap_view::tests::blind_spot;
 use crate::ui::sitemap_view::tests::iso::{YARD_AT, spatial_map};
+use crate::ui::sitemap_view::tests::{blind_spot, dev};
 use crate::ui::sitemap_view::{ViewState, show};
 use crate::ui::theme;
 
@@ -219,6 +220,28 @@ fn a_camera_mark_is_named_with_its_camera_and_how_sure_its_place_is() {
         .expect("a camera button for Gate");
     let name = gate.accesskit_node().label().unwrap_or_default();
     assert!(name.ends_with(". Position: Fair"), "{name}");
+}
+
+#[test]
+fn a_camera_that_can_turn_is_said_to_be_ptz() {
+    let mut state = spatial_map();
+    let caps = PtzCaps {
+        continuous: true,
+        ..Default::default()
+    };
+    state.sitemap.ptz_caps.insert(dev(0), caps);
+    let h = rig(state);
+    let said = |camera: &str| {
+        let mark = h
+            .query_all_by_label_contains(camera)
+            .find(|n| n.accesskit_node().role() == Role::Button)
+            .expect("a camera button");
+        mark.accesskit_node().label().unwrap_or_default()
+    };
+    let gate = said("Gate");
+    assert!(gate.ends_with(", PTZ. Position: Fair"), "{gate}");
+    let yard = said("Yard");
+    assert!(!yard.contains("PTZ"), "{yard}");
 }
 
 #[test]
