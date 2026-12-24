@@ -1,4 +1,4 @@
-//! Settings, Detection tab: the "Auto-turn to scan" switch of the 2D map (ADR-0088).
+//! Settings, Local detection tab: the "Auto-turn to scan" switch of the 2D map (ADR-0088).
 //!
 //! One row bound to `map.auto_scan` (on by default). A changed copy of the map config goes out as
 //! [`Msg::SetMapConfig`]; switching off also stops a scan the Map began by itself.

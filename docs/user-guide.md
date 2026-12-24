@@ -1500,17 +1500,18 @@ yet, and never in Eco mode.
 - **If a scan fails or is cut short:** This includes a scan ended by Eco mode, by a recording or by
   moving a different camera. Peeper may try that camera again 20 hours or more later, while the Map
   is open. It tries each camera at most three times in all.
-- **To turn this off:** Turn off **Auto-turn to scan** in **Settings > Detection**. It is on by
-  default.
-  - If the Map is scanning with a camera at that moment, the scan stops at once and the camera goes
-    back to its first saved position, as with **Stop scan**. A scan you started yourself goes on.
+- **To turn this off:** Turn off **Auto-turn to scan** in **Settings > Local detection**. It is
+  on by default.
+  - If the Map is scanning with a camera at that moment, the scan stops as with **Stop scan**: the
+    camera ends the step it is in and goes back to its first saved position. A camera that has not
+    moved yet stays where it is. A scan you started yourself goes on.
   - Scans and maps Peeper already has are kept.
   - If Peeper closed or crashed during a scan and a camera was left turned away, Peeper still sends
     it back once when you open the Map.
   - The setting only covers scans the Map starts by itself. A camera can still turn for another
     reason, such as a preset schedule or its own auto-tracking.
   - When you turn the setting on again, a camera whose scan was stopped this way is not scanned by
-    itself again.
+    itself again. Cameras whose turn had not come yet can be scanned the next time you open the Map.
 
 #### Reading the map
 

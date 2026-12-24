@@ -1719,7 +1719,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsMapAutoScan => "Tự xoay để quét",
         Key::SettingsMapAutoScanHint => {
-            "Khi mở bản đồ 2D, camera xoay được sẽ tự xoay để quét rồi quay về vị trí đã lưu. Khi tắt, bản đồ không tự bắt đầu quét; dữ liệu đã quét vẫn được giữ."
+            "Khi mở bản đồ 2D, camera xoay được sẽ tự xoay để quét rồi quay về vị trí đã lưu đầu tiên. Khi tắt, bản đồ không tự bắt đầu quét; dữ liệu đã quét vẫn được giữ. Nếu tắt khi bản đồ đang quét, camera sẽ dừng quét và quay về vị trí đó."
         }
         Key::MapZonesUnplaced => "Chưa có trên bản đồ: {names}",
         Key::MapCameraArea => "Khu vực",

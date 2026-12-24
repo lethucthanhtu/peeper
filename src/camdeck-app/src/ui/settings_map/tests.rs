@@ -101,7 +101,13 @@ fn a_screen_reader_gets_the_position_and_the_hint() {
 fn the_hint_says_the_cameras_return_and_the_data_is_kept() {
     let h = open(true);
     let hint = i18n::t(Key::SettingsMapAutoScanHint);
-    assert!(hint.contains("return to their saved position") && hint.contains("is kept"));
+    for part in [
+        "return to their first saved position",
+        "is kept",
+        "stops it",
+    ] {
+        assert!(hint.contains(part), "{part}");
+    }
     h.get_by_label(hint);
 }
 

@@ -1741,7 +1741,7 @@ pub fn lookup(key: Key) -> &'static str {
         }
         Key::SettingsMapAutoScan => "Auto-turn to scan",
         Key::SettingsMapAutoScanHint => {
-            "While the 2D map is open, PTZ cameras turn by themselves to scan, then return to their saved position. When off, the Map does not start a scan by itself; scan data already collected is kept."
+            "While the 2D map is open, PTZ cameras turn by themselves to scan, then return to their first saved position. When off, the Map does not start a scan by itself; scan data already collected is kept. Turning this off during such a scan stops it and sends the camera to its first saved position."
         }
         Key::MapZonesUnplaced => "Not on the map yet: {names}",
         Key::MapCameraArea => "Area",

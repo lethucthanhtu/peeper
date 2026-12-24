@@ -23,23 +23,26 @@ true: the stage uses `bg_app`, while the toolbar, the rail and the camera list u
 ### Owner decisions (2026-12-24, final)
 
 1. **The switch is on by default.** An update changes nothing for the user.
-2. **Switching off during a scan the Map started stops the camera at once** and returns it to where
-   it was before the scan. Scans the owner started by hand are not affected.
-3. **Switching off story tracking still deletes the story data**, as ADR-0064 says. "Keep the data"
-   holds for this switch, not for that one.
+2. **Switching off during a scan the Map started stops that scan** and returns the camera to its
+   first saved position. Scans the owner started by hand are not affected.
+3. **Switching off story tracking still deletes the story data**, as
+   [ADR-0078](0078-2d-map-automatic-calibration.md) section 6a says. "Keep the data" holds for this
+   switch, not for that one.
 
 ### How it works
 
 - **Config.** `[map] auto_scan`, a boolean, default `true` (`src/camdeck-config/src/model/map.rs`).
   The table is written only when it differs from the default.
-- **Settings.** One row, "Auto-turn to scan", in Settings > Detection
+- **Settings.** One row, "Auto-turn to scan", in Settings > Local detection
   (`src/camdeck-app/src/ui/settings_map.rs`).
 - **The gate.** `auto_scan::start_due` starts nothing while the switch is off. It is the only place
-  where the Map's own pass begins, so there is one check.
+  where the Map's own pass begins, so there is one check. Eco mode is checked there too: it holds
+  the pass back, and the pass begins when Eco mode ends while the Map is still open.
 - **Switching off during a pass** uses the existing Stop path (`sweep::cancel`):
-  - The scan stops, the camera goes home and the remaining cameras are not scanned. This also holds
-    when the Map was closed and the last scan is still running.
-  - A camera that has not moved yet does not move, and gets back the scan record it had before.
+  - The step in progress ends first. Then the camera goes to its first saved position, and the
+    remaining cameras are not scanned. This also holds when the Map was closed and the last scan is
+    still running.
+  - A camera that has not moved yet stays where it is, and gets back the scan record it had before.
   - As after Stop, the map is then built from still pictures.
 - **Going home after a crash is not gated.** A camera that a crash or an exit left turned away is
   still sent home once, the next time the Map is open (`recovery::next`). This is a repair, not a
@@ -53,8 +56,8 @@ true: the stage uses `bg_app`, while the toolbar, the rail and the camera list u
 
 ## Consequences
 
-- "Where it was before the scan" is the camera's first saved position, the same as with Stop.
-  Peeper cannot return a camera to a direction that is not saved.
+- The first saved position may not be where the camera pointed before the scan. Peeper cannot return
+  a camera to a direction that is not saved.
 - A camera whose scan is stopped by the switch is recorded as declined, as with Stop. It does not
   scan by itself again, even after the switch is turned back on. Cameras the pass had not
   reached yet get no record: once the switch is on again, they are due the next time the Map opens.

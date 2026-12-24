@@ -108,7 +108,7 @@ build and an unsigned iOS build, and neither has a recorded test on a real phone
 |---------|---------------|-------------------|-------------|------|
 | Map as released: area sketch and built map ([ADR-0069](adr/0069-every-camera-on-the-site-map.md), [ADR-0071](adr/0071-wall-and-corner-placement.md)) | Released; replaced on `main` by the next row | Not checked | Not yet | Not yet |
 | 2D map on one canvas ([ADR-0070](adr/0070-one-map-screen.md), [ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released), in every build | Not checked | Not yet | Not yet |
-| Automatic look-around of PTZ cameras while the Map is open ([ADR-0078](adr/0078-2d-map-automatic-calibration.md)) | On main (not released); not tested on a real camera | Not checked | Not yet | Not yet |
+| Automatic look-around of PTZ cameras while the Map is open ([ADR-0078](adr/0078-2d-map-automatic-calibration.md); can be switched off, [ADR-0088](adr/0088-map-auto-scan-setting.md)) | On main (not released); not tested on a real camera | Not checked | Not yet | Not yet |
 | 3D build of the map ([ADR-0067](adr/0067-map-placement-cues-and-weighted-solve.md), [ADR-0073](adr/0073-3d-site-map.md)) | Released; dropped from the next release, see below | Not checked | Not yet | Not yet |
 | Walls found automatically for the 2D map | Stopped (2026-12-24), not planned | – | Not planned | Not planned |
 | Set a known distance between two cameras | Released | Not checked | Not yet | Not yet |
@@ -182,7 +182,7 @@ no setting that turns them off.
 
 **The Map moves cameras by itself on `main`.** While the Map is open and the setting is on, it turns
 each PTZ camera that is online, has a saved position and has no scan yet. Turn off **Auto-turn to
-scan** in **Settings > Detection** to prevent this. **Stop** ends the scan that runs, and Peeper
+scan** in **Settings > Local detection** to prevent this. **Stop** ends the scan that runs, and Peeper
 does not start one for that camera by itself again. Eco mode holds the scans back while it is on.
 Even with the setting off, a camera that a crash left turned away is sent back once when you open
 the Map.
