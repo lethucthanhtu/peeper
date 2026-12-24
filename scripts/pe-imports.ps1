@@ -70,6 +70,9 @@ function Test-CamDeckWindowsDll([string]$Name, [int]$Machine) {
 # the same folder (where Windows looks first). Prints one line per binary.
 function Assert-CamDeckShippedImports([string]$Root) {
     $problems = @()
+    # $rel below cuts $Root off each file's full path, so $Root must be spelled the same way: a CI
+    # runner's temp folder arrives as the 8.3 name C:\Users\RUNNER~1.
+    $Root = (Get-Item -LiteralPath $Root).FullName
     $binaries = Get-ChildItem -LiteralPath $Root -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' }
     foreach ($f in $binaries) {
         $imports = Get-CamDeckPeImports $f.FullName

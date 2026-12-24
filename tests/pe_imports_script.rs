@@ -88,6 +88,19 @@ fn passes_a_folder_that_needs_only_windows_dlls() {
     assert!(text(&out.stdout).contains("imports ok: app.exe"));
 }
 
+/// The caller may spell the folder differently from how Windows lists its files: a CI runner's
+/// temp folder is the 8.3 name `C:\Users\RUNNER~1`. A `..` gives the same mismatch on every drive.
+#[test]
+fn names_a_binary_relative_to_a_folder_that_is_not_in_its_full_form() {
+    let dir = stage(None);
+    let sub = dir.path().join("a-sub-folder");
+    std::fs::create_dir(&sub).unwrap();
+    let out = assert_shipped(&sub.join(".."));
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("imports ok: app.exe"), "{stdout}");
+}
+
 #[test]
 fn fails_on_a_vc_runtime_dll_even_when_the_build_pc_has_it() {
     let dir = stage(Some("msvcp140.dll"));
