@@ -1,5 +1,5 @@
-//! A sweep or a build is running: how far it got and Stop. The canvas stays empty until the
-//! map is done; no guess of the result is drawn.
+//! A sweep or a build is running: how far it got and Stop. With no saved map the canvas stays
+//! empty until the map is done; no guess of the result is drawn. A saved map stays beside [`side`].
 
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use eframe::egui::{self, Align, Layout, RichText, accesskit::Live, accesskit::Ro
 use camdeck_sitemap::build::BuildState;
 
 use super::{card, centred, layout, note, title};
-use crate::i18n::map::map2d;
+use crate::i18n::map::{map2d, map2d_sweep};
 use crate::i18n::{self, Key};
 use crate::sitemap::SitemapMsg;
 use crate::state::{AppState, Msg};
@@ -57,42 +57,48 @@ fn progress(state: &AppState, mem: &ViewState) -> Progress {
     }
 }
 
-/// Draws the scanning canvas and the progress card with Stop.
+/// Draws the empty scanning canvas and the progress card with Stop.
 pub(in crate::ui::map::view) fn show(
     ui: &mut egui::Ui,
     state: &AppState,
     mem: &ViewState,
     msgs: &mut Vec<Msg>,
 ) {
-    ui.ctx().request_repaint_after(REPAINT);
-    let now = progress(state, mem);
     layout(
         ui,
         |ui| centred(ui, |ui| drop(note(ui, map2d::scan_canvas()))),
-        |ui| {
-            card(ui, |ui| {
-                title(ui, now.title);
-                match now.bar {
-                    Some((done, of)) => {
-                        count_row(ui, &now.line, done, of);
-                        bar(ui, done, of);
-                    }
-                    None => {
-                        let line = note(ui, &now.line);
-                        ui.ctx()
-                            .accesskit_node_builder(line.id, |node| node.set_live(Live::Polite));
-                    }
-                }
-                if let Some(alerts) = now.alerts {
-                    note(ui, alerts);
-                }
-                ui.add_space(space::XS);
-                if stop(ui).clicked() {
-                    msgs.push(Msg::Sitemap(SitemapMsg::CancelBuild));
-                }
-            });
-        },
+        |ui| side(ui, state, mem, msgs),
     );
+}
+
+/// The progress card with Stop, and what happens to the saved map when there is one.
+pub(crate) fn side(ui: &mut egui::Ui, state: &AppState, mem: &ViewState, msgs: &mut Vec<Msg>) {
+    ui.ctx().request_repaint_after(REPAINT);
+    let now = progress(state, mem);
+    card(ui, |ui| {
+        title(ui, now.title);
+        match now.bar {
+            Some((done, of)) => {
+                count_row(ui, &now.line, done, of);
+                bar(ui, done, of);
+            }
+            None => {
+                let line = note(ui, &now.line);
+                ui.ctx()
+                    .accesskit_node_builder(line.id, |node| node.set_live(Live::Polite));
+            }
+        }
+        if let Some(alerts) = now.alerts {
+            note(ui, alerts);
+        }
+        if state.sitemap.site.is_some() {
+            note(ui, map2d_sweep::kept_while_scanning());
+        }
+        ui.add_space(space::XS);
+        if stop(ui).clicked() {
+            msgs.push(Msg::Sitemap(SitemapMsg::CancelBuild));
+        }
+    });
 }
 
 /// The share of the cameras done, from 0 to 1.

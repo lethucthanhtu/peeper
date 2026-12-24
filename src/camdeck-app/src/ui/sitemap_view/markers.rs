@@ -1,7 +1,7 @@
 //! What you can touch on the map: the cameras (focus, click, drag, arrow keys) and the blind
 //! spots (focus, click). Each has an AccessKit label, so a screen reader hears the same map.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use eframe::egui::{self, Key, Rect, Role, Sense, Vec2};
 
@@ -14,8 +14,8 @@ use camdeck_sitemap::{CameraKey, ViewKey};
 
 use super::canvas::{self, Frame};
 use super::iso::Place;
-use super::{ViewState, badge, mark, place_label, words};
-use crate::i18n::map::map2d_canvas as say;
+use super::{ViewState, badge, mark, place_label, turn_range, words};
+use crate::i18n::map::{map2d_canvas as say, map2d_sweep};
 use crate::i18n::{self, Key as Text};
 use crate::sitemap::zones::Zone;
 use crate::sitemap::{SitemapMsg, key_of};
@@ -55,15 +55,27 @@ pub struct Ctx<'a> {
     pub facings: &'a BTreeMap<ViewKey, Facing>,
     /// Inside or outside, per camera, as both views show it.
     pub places: &'a BTreeMap<CameraKey, Place>,
+    /// The cameras that can turn, worked out once per frame by [`ptz_keys`].
+    pub ptz: &'a BTreeSet<CameraKey>,
+}
+
+/// The cameras that can turn (PTZ).
+pub fn ptz_keys(state: &AppState) -> BTreeSet<CameraKey> {
+    let turns = state.sitemap.ptz_caps.iter().filter(|(_, caps)| {
+        caps.continuous || caps.presets || caps.absolute || caps.relative || caps.tap_to_point
+    });
+    turns.map(|(id, _)| key_of(state, id)).collect()
 }
 
 impl Ctx<'_> {
     /// Whether the camera can turn (PTZ).
     pub fn turns(&self, camera: &CameraKey) -> bool {
-        self.state.sitemap.ptz_caps.iter().any(|(id, caps)| {
-            let moves = caps.continuous || caps.presets || caps.absolute || caps.relative;
-            (moves || caps.tap_to_point) && key_of(self.state, id) == *camera
-        })
+        self.ptz.contains(camera)
+    }
+
+    /// Whether the owner can change the map now: not a read-only one, nor during a scan.
+    pub fn editable(&self) -> bool {
+        !self.state.sitemap.read_only && !self.state.sitemap.is_scanning()
     }
 
     /// Whether the pose of `view` still applies (a missing entry counts as known).
@@ -99,7 +111,8 @@ impl Ctx<'_> {
 pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let (whole, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
-    let entries = legend::entries(cx);
+    let ranges = turn_range::ranges(cx);
+    let entries = legend::entries(cx, !ranges.is_empty());
     let (rect, foot) = framed::split(ui, whole, &entries);
     let cone = |v: &ViewKey, p: &CameraPose| cx.on_map(v, p).then(|| mark::cone(cx, v, p))?;
     let fit = canvas::fitted(rect, cx.site);
@@ -116,7 +129,7 @@ pub fn canvas(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, stories: &Site) 
             // Zoomed in, the cameras and their names stay inside the canvas.
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             let painter = ui.painter_at(rect);
-            canvas::paint(&painter, &frame, cx.site, cone, stories);
+            canvas::paint(&painter, &frame, cx.site, &ranges, cone, stories);
             let to_screen = |p| frame.to_screen(p);
             let selected = mem.zone.as_ref().map(ZoneEdit::area_id);
             let picked = zones::draw(ui, cx.zones, to_screen, selected);
@@ -297,7 +310,7 @@ fn cameras(
 ) -> Vec<Msg> {
     let mut msgs = Vec::new();
     let p = theme::palette();
-    let editable = !cx.state.sitemap.read_only;
+    let editable = cx.editable();
     for (view, pose) in &cx.site.cameras {
         let Ok(position) = badge::position(cx.site, &view.camera, pose) else {
             continue;
@@ -327,7 +340,7 @@ fn cameras(
         let ptz = cx.turns(&view.camera);
         let mut label = mark::label(&name, known, facing);
         if ptz {
-            label.push_str(", PTZ");
+            label.push_str(map2d_sweep::spoken_ptz());
         }
         let spoken = mark::a11y_name(&label, &position);
         set_a11y(ui, &resp, Role::Button, &spoken, Some(&hint));

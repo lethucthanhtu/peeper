@@ -20,6 +20,13 @@ use super::{SitemapEffect, SitemapMsg, SitemapState, distance_edit, live_heading
 use crate::state::{AppState, Effect, PtzCmd};
 use crate::story::preset_slot;
 
+impl SitemapState {
+    /// Whether a PTZ scan or a build runs: the map can be looked at then, not changed.
+    pub(crate) fn is_scanning(&self) -> bool {
+        self.build.is_busy() || self.sweep.is_active()
+    }
+}
+
 /// The canonical key of the physical camera `id` belongs to (ADR-0060).
 pub(crate) fn key_of(state: &AppState, id: &camdeck_core::ids::DeviceId) -> CameraKey {
     CameraKey(state.area_group(id).0.as_str().to_owned())
@@ -143,9 +150,7 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
         SitemapMsg::DaylightDue(ticket) => {
             if !state.sitemap.retry.take(ticket) {
                 Vec::new()
-            } else if (state.sitemap.build.is_busy() || state.sitemap.sweep.is_active())
-                && !state.sitemap.read_only
-            {
+            } else if state.sitemap.is_scanning() && !state.sitemap.read_only {
                 // A build or a sweep is still running: try the next morning instead.
                 wait_for_daylight(&mut state.sitemap)
             } else {
@@ -164,6 +169,16 @@ fn step(state: &mut AppState, m: SitemapMsg, now: Now) -> Vec<Effect> {
         }
         SitemapMsg::Solved(site) => solved(&mut state.sitemap, *site),
         SitemapMsg::Failed(why) => forward(&mut state.sitemap, BuildMsg::Failed(why)),
+        // The map stays on screen during a scan, for viewing only.
+        SitemapMsg::Edit(..)
+        | SitemapMsg::UndoHeading(_)
+        | SitemapMsg::RenameBlindSpot { .. }
+        | SitemapMsg::SetMountFact { .. }
+        | SitemapMsg::SetKnownDistance { .. }
+            if state.sitemap.is_scanning() =>
+        {
+            Vec::new()
+        }
         SitemapMsg::Edit(view, edit) => edit_camera(&mut state.sitemap, view, edit),
         SitemapMsg::UndoHeading(undo) => super::heading_undo::undo(&mut state.sitemap, undo),
         SitemapMsg::RenameBlindSpot { key, name } => {

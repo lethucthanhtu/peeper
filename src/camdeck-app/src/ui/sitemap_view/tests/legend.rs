@@ -9,9 +9,10 @@ use camdeck_sitemap::pose::PoseState;
 use egui_kittest::kittest::Queryable;
 
 use super::iso::spatial_map;
-use super::{blind_spot, empty_site, key, rig, state_with_map};
+use super::{blind_spot, empty_site, key, rig, state_with_map, swept};
 use crate::i18n::map::iso::{self, Word};
 use crate::i18n::map::map2d_canvas as say;
+use crate::i18n::map::map2d_sweep;
 use crate::i18n::{self, Lang};
 use crate::sitemap::{SitemapMsg, update};
 use crate::state::AppState;
@@ -139,4 +140,22 @@ fn inside_and_outside_cameras_each_have_their_entry() {
             iso::t_in(lang, Word::Outside),
         ]
     });
+}
+
+#[test]
+fn a_turning_range_has_an_entry_only_while_it_is_drawn() {
+    lists(
+        || swept(sure(), 0, 1.0),
+        |lang| {
+            vec![
+                say::field_of_view_in(lang),
+                map2d_sweep::sweep_range_in(lang),
+                say::side_unknown_in(lang),
+            ]
+        },
+    );
+    lists(
+        || swept(sure(), 0, 0.3),
+        |lang| vec![say::field_of_view_in(lang), say::side_unknown_in(lang)],
+    );
 }

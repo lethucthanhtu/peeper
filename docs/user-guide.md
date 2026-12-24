@@ -1455,9 +1455,13 @@ yet" and waits.
 - **Scanning:** The card shows how many cameras are done, for example "2 of 4 cameras", and a
   progress bar. Cameras that can turn may look around first (see
   [Cameras that turn by themselves](#cameras-that-turn-by-themselves)). Peeper then takes a few
-  pictures from each camera, places the cameras and draws the map. The map appears when the scan is
-  done. Click **Stop scan** to cancel. A cancelled scan does not start again by itself until a
-  camera goes live that was not live when it started.
+  pictures from each camera, places the cameras and draws the map. With no saved map, the map appears
+  when the scan is done. With a saved map (a **Re-scan**, or a scan after a camera was added), that
+  map stays on the screen while the scan runs, and you can only look at it: zoom and pan work, but
+  moving a camera, placing one by hand, changing a heading, **Undo** and zone edits do not, and an
+  edit that is open on the map ends without saving. The card with **Stop scan** is beside the map
+  and says so. Click **Stop scan** to cancel. A cancelled scan does not start again by itself until
+  a camera goes live that was not live when it started.
 - **Result:** The card says how many cameras were placed, for example "Placed 3 of 4 cameras."
   It also says how many were offline and skipped, had night pictures, gave no picture, or did not
   show enough ground. A camera that gave no picture may need to be opened once in Peeper first.
@@ -1465,7 +1469,9 @@ yet" and waits.
   Peeper builds the map again at 10:00 and says so. Click **Cancel** to drop the retry.
   Closing Peeper drops it too.
 - **Scan stopped:** If the build fails, a red banner says "Scan stopped: the map could not be
-  built." Click **Retry**. If a map was already saved, it stays on the screen under the banner.
+  built." Click **Retry**. If a map was already saved, it stays on the screen under the banner, and a
+  card says "This scan made no new map. The map shown is the last saved one."; a second card,
+  "What happened", appears when the scan counted cameras or has something to tell.
 - **Re-scan:** With a map on the screen, **Re-scan** in the toolbar builds it again.
 
 The pictures this step takes are temporary (see [Privacy](#map-privacy-and-learned-paths)).
@@ -1506,8 +1512,9 @@ The map is drawn in relative coordinates, not on a street map.
   (good) or "~5 m · ±30%" (fair). When the scale is low there is no bar and the map says "Scale
   unknown, scale bar hidden".
 - **Legend:** The legend lists what the map draws: the defined field of view, inside and outside
-  cameras, "Reach unsure" (a dashed cone where the far part is a guess), "Direction unknown" and
-  drawn blind spots. Under the legend, a line says "Up = reference direction · Relative
+  cameras, "Reach unsure" (a dashed cone where the far part is a guess), "Direction unknown",
+  "PTZ sweep range" (only when a wedge is drawn, see **Turning range of a PTZ camera**) and drawn
+  blind spots. Under the legend, a line says "Up = reference direction · Relative
   coordinates": up on the map is the home direction of the camera the map starts from,
   not north.
 - **Cameras:** Each camera is a chip with its name. A "Fair" or "Low" pill shows how sure Peeper is
@@ -1521,6 +1528,12 @@ The map is drawn in relative coordinates, not on a street map.
   compare the picture with that scan. It does this while the Map is open: after Peeper moves the
   camera, when the picture changes suddenly, and otherwise about once a minute or less often. It
   does not do this in Eco mode.
+- **Turning range of a PTZ camera:** When a scan measured how far a camera turns, a light amber
+  wedge with a dashed edge and a hatch lies under its cone. It is measured from the home direction
+  of the camera, so it can reach further to one side, and shows what the camera saw while it
+  turned, edge to edge: its field of view is already inside it. A live heading moves the cone only,
+  not the wedge. When the camera's place or its home direction is only a guess, the wedge has no hatch.
+  When the range is rough or unknown there is no wedge, and the camera card says "Turning range: unknown".
 - **Blind spots:** Places no camera covers are drawn as "Drawn blind spot" boxes. The side panel
   lists them with their size. Type a name in **Name this spot** to keep it.
 
@@ -1539,6 +1552,9 @@ The map is drawn in relative coordinates, not on a street map.
   **Change**, then click the map where the camera looks, or turn the arrow with the arrow keys and
   press Enter. Esc cancels, and **Undo** takes the change back. This changes the map only: the
   camera does not move. For a PTZ camera it is the direction of its home position.
+  **Turning range** (PTZ cameras only) says how far the camera turned in the last scan, for example
+  "about 180°", with how sure that is and **Auto**, or "unknown". It has no
+  **Confirm** or **Change**: it is what the scan measured.
   **Field of view** and **Reach** have no **Confirm** or **Change**: Peeper has no place to save
   your own answer for them. When one of them says **Default**, the value is a usual one for a
   camera, not measured on yours.

@@ -6,7 +6,7 @@ use camdeck_sitemap::model::Placement;
 
 use super::Ctx;
 use crate::i18n::map::iso::{self as iso_say, Word as IsoWord};
-use crate::i18n::map::map2d_canvas as say;
+use crate::i18n::map::{map2d_canvas as say, map2d_sweep};
 use crate::ui::map::view::frame::{Entry, Swatch};
 use crate::ui::sitemap_view::{canvas, mark};
 use crate::ui::theme;
@@ -24,10 +24,11 @@ pub fn chip(side: Placement, shown: bool) -> (Color32, bool) {
     (colour, side == Placement::Inside)
 }
 
-/// The legend of the map in `cx`, in reading order: a whole cone, inside, outside, side unknown,
-/// an unsure reach, an unknown direction, a drawn blind spot. An entry is listed only when the
-/// map draws its mark: a camera whose direction is unknown is grey whatever its side.
-pub fn entries(cx: &Ctx) -> Vec<Entry> {
+/// The legend of the map in `cx`, in reading order: a whole cone, a turning range (`ranges`: one is
+/// drawn), inside, outside, side unknown, an unsure reach, an unknown direction, a drawn blind
+/// spot. An entry is listed only when the map draws its mark: a camera whose direction is unknown
+/// is grey whatever its side.
+pub fn entries(cx: &Ctx, ranges: bool) -> Vec<Entry> {
     let p = theme::palette();
     let on_map: Vec<_> = cx
         .site
@@ -54,6 +55,12 @@ pub fn entries(cx: &Ctx) -> Vec<Entry> {
         out.push(Entry {
             swatch: Swatch::Cone(p.accent),
             words: say::field_of_view(),
+        });
+    }
+    if ranges {
+        out.push(Entry {
+            swatch: Swatch::Sweep(p.warning),
+            words: map2d_sweep::sweep_range(),
         });
     }
     for (side, words) in [

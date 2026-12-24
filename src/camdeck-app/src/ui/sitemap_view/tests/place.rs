@@ -26,6 +26,7 @@ use crate::ui::theme;
 
 mod heading;
 mod placing;
+mod scanning;
 mod ways_out;
 
 const YARD: &str = "Yard: Nothing links it to the other cameras yet";

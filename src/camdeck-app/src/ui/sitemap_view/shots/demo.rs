@@ -24,6 +24,9 @@ pub(super) const SIDE: usize = 3;
 pub(super) const GARDEN: usize = 4;
 pub(super) const KITCHEN: usize = 6;
 
+/// The cameras that turn, and how many degrees a scan saw of each, half on each side of home.
+pub(super) const TURNS: [(usize, f32); 2] = [(GATE, 180.0), (GARDEN, 140.0)];
+
 const OUTDOOR: Cam = Cam {
     vi: "",
     en: "",

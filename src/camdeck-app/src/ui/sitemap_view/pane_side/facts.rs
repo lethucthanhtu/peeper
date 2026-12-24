@@ -1,6 +1,6 @@
 //! The open camera's card: what the map holds about it (where it stands, the way it looks, how
-//! wide and how far it sees, inside or outside), each with the taps that work, then the area it is
-//! in and a known distance to another camera.
+//! wide and how far it sees, how far it turns, inside or outside), each with the taps that work,
+//! then the area it is in and a known distance to another camera.
 
 use camdeck_geo::ConfidenceLabel;
 use camdeck_sitemap::model::{Mount, OwnerEdit, Placement};
@@ -12,9 +12,10 @@ use super::super::badge::{self, Badge};
 use super::super::markers::Ctx;
 use super::super::place::start_heading;
 use super::super::words::num;
-use super::super::{ViewState, edit, place_label};
+use super::super::{ViewState, edit, place_label, turn_range};
 use super::aim;
 use crate::i18n::map::badge::{self as say, Word};
+use crate::i18n::map::map2d_sweep;
 use crate::sitemap::SitemapMsg;
 use crate::state::Msg;
 use crate::ui::map::view::cards::camera::{self, Action, Chips, Fact};
@@ -48,6 +49,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &Ctx, mem: &mut ViewState, msgs: &mut 
             .chain(aim::heading(cx, view, pose))
             .chain([aim::field_of_view(pose)])
             .chain([aim::reach(cx, pose)])
+            .chain(turning(cx, &view.camera))
             .chain([place(cx, &view.camera)])
             .collect(),
         Err(_) => Vec::new(),
@@ -126,6 +128,28 @@ fn position(cx: &Ctx, view: &ViewKey, b: &Badge) -> Row {
     let mut fact = fact(say::t(Word::Position), metres, badge, &b.why);
     fact.actions = actions;
     (fact, effects)
+}
+
+/// "Turning range: about 180° · Fair · Auto" for a PTZ camera, or that it is unknown when the map
+/// draws no wedge for it.
+fn turning(cx: &Ctx, camera: &CameraKey) -> Option<Row> {
+    if !cx.turns(camera) {
+        return None;
+    }
+    let (value, badge, why) = match turn_range::known(cx.site, camera) {
+        Some(range) => (
+            map2d_sweep::about((range.span_deg() / 10.0).round() as u32 * 10),
+            Some((range.label(), Some(Word::Auto))),
+            map2d_sweep::why_range(),
+        ),
+        None => (
+            map2d_sweep::range_unknown().to_owned(),
+            None,
+            map2d_sweep::why_range_unknown(),
+        ),
+    };
+    let fact = fact(map2d_sweep::turning_range(), Some(value), badge, why);
+    Some((fact, Vec::new()))
 }
 
 /// "Indoor / outdoor: Outside · Fair · Auto", why, and the taps: Confirm or Change a guess,

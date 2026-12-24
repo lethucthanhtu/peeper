@@ -12,6 +12,7 @@
 //! - `markers` has the cameras and the blind spots you can focus, click and drag;
 //! - `badge` grades where each camera stands (Good, Fair, Low) and `place_label` names it with
 //!   inside or outside; `tray` lists the cameras that are not on the map yet;
+//! - `turn_range` has the wedge of how far a PTZ camera can turn;
 //! - `place` lets the owner put a camera from the tray on the map by hand;
 //! - `panels` has the empty, building and failed states and the side panel;
 //! - `auto_scan` tells the app that the screen is open, which starts the PTZ scans that are due;
@@ -53,6 +54,7 @@ mod place_label;
 pub(crate) mod result;
 pub(crate) mod sweep;
 mod tray;
+mod turn_range;
 mod words;
 
 pub(crate) use pane_side::placed_line;
@@ -103,6 +105,17 @@ pub struct ViewState {
     iso: iso::IsoState,
     /// The inside-or-outside correction: its popover and its Undo toast.
     pub(crate) correct: crate::ui::map::view::popover::Correct,
+}
+
+impl ViewState {
+    /// Ends every change of the map that is open, for a scan that runs. Nothing is saved or
+    /// undone.
+    pub(crate) fn stop_editing(&mut self) {
+        self.placing = None;
+        self.drag = None;
+        self.zone = None;
+        self.correct = Default::default();
+    }
 }
 
 /// The top of the Map screen before any map is built: the empty-state notes, or the failure
@@ -166,25 +179,27 @@ fn live_cameras(state: &AppState) -> BTreeSet<CameraKey> {
         .collect()
 }
 
-/// The built map: the build in progress, or the map with its zones and its side panel (with no
-/// map yet it falls back to [`prebuild`]).
+/// The built map with its zones and its side panel. While a scan or a build runs, the saved map
+/// stays, for viewing only, beside the progress. With no map yet: the progress, or [`prebuild`].
 pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &Site) -> Vec<Msg> {
     let mut msgs = Vec::new();
-    if state.sitemap.sweep.is_active() {
+    let kept = state.sitemap.site.is_some();
+    if !kept && state.sitemap.sweep.is_active() {
         sweep::progress(ui, state, mem, &mut msgs);
         ui.ctx().request_repaint_after(BUILD_REPAINT);
         return msgs;
     }
     let build = state.sitemap.build.state();
-    if matches!(
-        build,
-        BuildState::Capturing | BuildState::Analysing { .. } | BuildState::Draft
-    ) {
+    if !kept
+        && matches!(
+            build,
+            BuildState::Capturing | BuildState::Analysing { .. } | BuildState::Draft
+        )
+    {
         panels::building(ui, build, &mut msgs);
         ui.ctx().request_repaint_after(BUILD_REPAINT);
         return msgs;
     }
-    let failed = matches!(build, BuildState::Failed(_));
     let Some(site) = state.sitemap.site.as_ref() else {
         if state.sitemap.read_only {
             panels::unreadable(ui);
@@ -192,7 +207,8 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         }
         return prebuild(ui, state, mem);
     };
-    if failed {
+    let scanning = state.sitemap.is_scanning();
+    if !scanning && matches!(build, BuildState::Failed(_)) {
         crate::ui::map::view::cards::failed::over_map(ui, state, &mut msgs);
     }
     if !stories.stories.is_empty() {
@@ -202,6 +218,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
     let (zones, unplaced) = crate::sitemap::zones::zones(state, site);
     let facings = crate::sitemap::facings(&state.sitemap);
     let places = iso::places(state, site, &mut mem.iso);
+    let ptz = markers::ptz_keys(state);
     let cx = markers::Ctx {
         state,
         site,
@@ -210,6 +227,7 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
         unplaced: &unplaced,
         facings: &facings,
         places: &places,
+        ptz: &ptz,
     };
     // Both halves change `mem`, one after the other, inside one layout call.
     let mem = std::cell::RefCell::new(mem);
@@ -222,7 +240,14 @@ pub fn show(ui: &mut egui::Ui, state: &AppState, mem: &mut ViewState, stories: &
             canvas_msgs = pane_canvas::show(ui, &cx, mem, stories);
             place::show(ui, &cx, mem, &mut canvas_msgs);
         },
-        |ui| pane_side::show(ui, &cx, &mut mem.borrow_mut(), stories, &mut side_msgs),
+        |ui| {
+            let mem = &mut mem.borrow_mut();
+            if scanning {
+                crate::ui::map::view::cards::scanning::side(ui, state, mem, &mut side_msgs);
+            } else {
+                pane_side::show(ui, &cx, mem, stories, &mut side_msgs);
+            }
+        },
     );
     msgs.extend(canvas_msgs);
     msgs.extend(side_msgs);

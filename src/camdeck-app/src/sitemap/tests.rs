@@ -20,6 +20,7 @@ mod auto_scan_records;
 mod auto_scan_start;
 mod auto_scan_stop;
 mod auto_scan_window;
+mod busy_edit;
 mod daylight;
 mod distance;
 mod facing;

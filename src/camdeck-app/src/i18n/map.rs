@@ -17,6 +17,7 @@ pub mod map2d_canvas;
 pub mod map2d_cards;
 pub mod map2d_edit;
 pub mod map2d_place;
+pub mod map2d_sweep;
 pub mod map2d_why;
 pub mod pan_range;
 pub mod scale;

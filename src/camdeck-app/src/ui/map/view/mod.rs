@@ -48,6 +48,9 @@ pub(crate) fn show(
     let found = state.sitemap.site.as_ref().map_or_else(Vec::new, |site| {
         zones::suggestions(state, site, crate::i18n::map::suggest_near)
     });
+    if state.sitemap.is_scanning() {
+        site_mem.stop_editing();
+    }
     zone_bar::escape(ui.ctx(), state, &mut site_mem.zone);
     if !sketch::begin(ui, state, sketch_mem, &mut msgs) {
         // Escape closed the map: draw nothing under it that could still react this frame.
@@ -62,9 +65,10 @@ pub(crate) fn show(
         return msgs;
     }
     msgs.extend(sitemap_view::auto_scan::tell(state, tiles, site_mem));
-    // A failed re-scan keeps the saved map on screen, so it counts as a map here.
-    let over_map = map.has_map() || (map == MapState::Failed && state.sitemap.site.is_some());
-    // The area chips belong to a built map; a failed re-scan shows its banner instead.
+    // A running or failed re-scan keeps the saved map on screen, so it counts as a map here.
+    let keeps = matches!(map, MapState::Scanning | MapState::Failed);
+    let over_map = map.has_map() || (keeps && state.sitemap.site.is_some());
+    // The area chips belong to a built map; a re-scan shows its progress or its banner instead.
     if map.has_map() {
         zone_strip::show(ui, state, site_mem);
     }
