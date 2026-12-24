@@ -2,7 +2,7 @@
 
 Current state and next step for the project. Update this file at the end of each wave.
 
-Last update: 2026-12-23.
+Last update: 2026-12-24.
 
 Audit result (2026-12-15): the Peeper account sync bug came back because the account and credential layer has no single owner and no per-item status, not because of the sync engine. The owner decided to keep the engine and rebuild that layer ([ADR-0084](adr/0084-reconcile-sync-state-per-account-and-camera.md)). EZVIZ device keys now sync, `bridge_account` records are added, mobile is out of scope for this wave, and LAN cameras across networks need Tailscale or a VPN.
 
@@ -77,11 +77,7 @@ ADR-0079:
 - 2D map: the owner's inside/outside answer is kept after a restart or a new map build.
 - 2D map: the canvas, the side card, the legend, the scale and the chips are closer to the mockup. The box that looked like a room wall is gone.
 
-The screenshot check against the mockup did not pass for every frame, so ADR-0078 S1 is not done. Still open for S1:
-
-- `e-low`: the camera card has no "Take more photos" or "Place by hand" button. Neither was ever built, and no slice has a design for what they do.
-- `correct` and `correct-done`: the side panel does not explain why the question matters. The popover covers part of a camera name, and the Undo toast is shorter than in the mockup.
-- `e-scan-nomap`: the "What happened" card has a heading and no text.
+The screenshot check of 0.5.60 against the mockup did not pass for every frame. W24 fixed those frames, see below.
 
 Known limits of the 2D map:
 
@@ -92,7 +88,15 @@ Known limits of the 2D map:
 
 ## Done in W24 (not released)
 
-ADR-0078 S4 is built. The check of its frames against the mockup found three faults, which must be fixed before S4 counts as done: the empty map still says that no camera moves; the areas strip shows over a failed re-scan, where ADR-0078 section 1 hides it; and the "What happened" card can be empty after a first scan that fails.
+ADR-0078 S1: every frame of the slice was compared with the mockup in Vietnamese and English. Each one passes, except for the differences listed in [map2d-output-check](design/map2d-output-check.md). The owner has not yet accepted these three:
+
+- A view cone is cut at the edge of the map, as the mockup draws it. M2D-03 asks for cones that are not cut.
+- **Field of view** and **Reach** have no **Confirm** or **Change** (M2D-04). The app has no place to save the owner's answer, and no slice covers it.
+- The empty map has no "Start scan" or "Place by hand" button. The map starts to build by itself.
+
+The check used pictures of a demo map, not the running app or a real camera.
+
+ADR-0078 S4 is built, but not done. The map does not yet show how far a PTZ camera can turn, and a scan hides the saved map until it ends.
 
 - While the Map is open, each PTZ camera that is due scans by itself, one at a time. **Stop** ends the scan, and the camera goes back to its first saved position.
 - After a scan, a live picture is compared with the panorama to confirm that the camera is back. When they cannot be compared, the PTZ scan window says "could not be checked"; the Map screen does not say it.
@@ -110,8 +114,8 @@ The account login is provisionally accepted. Next, in this order:
 
 1. Off-LAN EZVIZ audio: read the 0.5.59 logs from a machine off the LAN and fix the cause.
 2. Sign-in by email code and family share (ADR-0086, not yet written): the owner answered the design questions; a few remain open.
-3. EZVIZ talk off the LAN: waiting for the owner to pick the official EZVIZ SDK or a live probe.
-4. ADR-0078 S6, walls: nothing in the app finds walls in scan pictures yet. A trial on synthetic pictures comes first; the owner then decides how walls are made.
+3. EZVIZ talk off the LAN: the owner chose a live probe. It waits for a time when the owner is at the PC.
+4. ADR-0078 S4: the turning range of PTZ cameras on the map, and the saved map kept on screen during a scan. Then S6, walls: two trials on synthetic pictures are done. Walls are found well there, but a small error in the camera angle gives false walls. The owner decides whether to measure that error on real scans or to stop here.
 5. ADR-0078 S2: the predicted path on the map, with its accuracy gate.
 6. Login follow-ups: a full two-device test, and the small review items that are still open.
 7. A release with the owner's OK.
