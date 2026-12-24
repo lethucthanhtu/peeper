@@ -13,9 +13,9 @@ use super::ptz_routing::serials_match;
 use super::runtime::{Notifier, Runtime};
 use super::tiles::Tiles;
 use crate::detection_area::AreaMsg;
+use crate::ports::tile_offers::AreaOffer;
+use crate::ports::tile_source::TileSource;
 use crate::state::Msg;
-use crate::ui::TileSource;
-use crate::ui::detection_area::AreaOffer;
 
 /// What `dev` offers for its detection area.
 pub(super) fn offer(dev: &dyn Device) -> Option<AreaOffer> {

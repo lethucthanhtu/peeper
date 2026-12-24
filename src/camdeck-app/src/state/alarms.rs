@@ -337,7 +337,7 @@ pub(super) fn autoplay_alarm(state: &mut AppState) -> Vec<Effect> {
     }
     let Some((from_unix, to_unix)) = pb
         .alarm_unix
-        .and_then(|t| crate::ui::playback::event_target(&pb.segments, t))
+        .and_then(|t| crate::ports::playback_seek::event_target(&pb.segments, t))
     else {
         return Vec::new();
     };

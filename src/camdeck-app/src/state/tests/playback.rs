@@ -240,7 +240,7 @@ fn an_alarm_opened_before_the_list_plays_when_the_list_arrives() {
 
 #[test]
 fn an_event_plays_from_a_few_seconds_before_but_never_before_its_recording() {
-    use crate::ui::playback::event_target;
+    use crate::ports::playback_seek::event_target;
     let segs = [(1_700_001_000, 1_700_002_000)];
     assert_eq!(
         event_target(&segs, 1_700_001_200),
@@ -256,7 +256,7 @@ fn an_event_plays_from_a_few_seconds_before_but_never_before_its_recording() {
 
 #[test]
 fn the_lead_in_reaches_back_into_an_adjacent_or_overlapping_segment_only() {
-    use crate::ui::playback::event_target;
+    use crate::ports::playback_seek::event_target;
     // Touching, 1 s apart and overlapping segments are one recording.
     for (segs, end) in [
         ([(1000, 2000), (2000, 3000)], 3000),

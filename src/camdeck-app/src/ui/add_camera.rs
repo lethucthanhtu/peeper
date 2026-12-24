@@ -23,7 +23,9 @@ use eframe::egui::{self, CornerRadius, FontFamily, FontId, Margin, RichText, Sen
 use camdeck_config::model::CameraConfig;
 use camdeck_core::caps::Capabilities;
 use camdeck_core::ids::{CredentialRef, DeviceId, PresetKey, ProviderId};
-use camdeck_core::secret::{SecretError, SecretStore, SecretString};
+#[cfg(test)]
+use camdeck_core::secret::SecretError;
+use camdeck_core::secret::{SecretStore, SecretString};
 use camdeck_core::sync::lock;
 use camdeck_core::traits::{Device, DeviceSpec, DiscoveredDevice};
 use camdeck_lan::device::LanDevice;
@@ -41,6 +43,7 @@ use super::icons::{self, Icon};
 use super::theme::{self, ButtonKind, DialogAction};
 use super::{DialogContext, modal, raw_details};
 use crate::i18n::{self, Key};
+use crate::ports::lan_secret;
 use crate::state::{AppState, CameraView, Msg};
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -264,14 +267,7 @@ pub fn change_secret(
 
 /// Deletes the stored secret of an existing LAN camera. A missing secret is not an error.
 pub fn clear_secret(id: &DeviceId, store: &dyn SecretStore) -> Result<(), FormError> {
-    let uuid = id
-        .as_str()
-        .strip_prefix("lan:")
-        .ok_or_else(|| FormError::Store("not a LAN camera".into()))?;
-    match store.delete(&CredentialRef::lan(uuid)) {
-        Ok(()) | Err(SecretError::NotFound) => Ok(()),
-        Err(e) => Err(store_error(e)),
-    }
+    lan_secret::clear(id, store).map_err(FormError::Store)
 }
 
 /// Messages after a successful [`change_secret`] or [`clear_secret`]: leave the "needs a

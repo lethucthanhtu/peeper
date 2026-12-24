@@ -178,7 +178,7 @@ fn the_state_drops_an_account_whose_sign_in_settled() {
 
 #[test]
 fn only_a_sign_in_the_vendor_asked_a_code_for_waits_for_a_code() {
-    use crate::ui::bridges::replay::{Entry, Ledger, Stage};
+    use crate::ports::replay::{Entry, Ledger, Stage};
     let tmp = tempfile::tempdir().expect("tmp");
     let dir = DataDir::resolve(Some(tmp.path().into()), Path::new("E:\\unused"));
     let stages = [

@@ -11,7 +11,6 @@ mod kittest_tests;
 mod login;
 mod model;
 pub(crate) mod notice;
-pub(crate) mod replay;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -23,9 +22,11 @@ pub use self::login::*;
 pub use self::model::*;
 pub use self::state::*;
 pub use self::view::*;
+pub(crate) use crate::ports::replay;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText};

@@ -13,19 +13,8 @@ use super::modal::{self, ModalSpec};
 use super::theme::{self, space, text};
 use crate::i18n::{self, Key};
 use crate::maintenance::{MaintMsg, StorageView, mask_serial};
+pub use crate::ports::tile_offers::DeviceSheetInfo;
 use crate::state::{AppState, Msg};
-
-/// What the sheet shows about one tile's device.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DeviceSheetInfo {
-    pub model: Option<String>,
-    pub firmware: Option<String>,
-    /// Shown masked; never logged.
-    pub serial: Option<String>,
-    pub wifi_signal: Option<u8>,
-    pub reboot: bool,
-    pub storage: bool,
-}
 
 /// The label / value rows of the info part.
 pub fn info_rows(info: &DeviceSheetInfo) -> Vec<(&'static str, String)> {

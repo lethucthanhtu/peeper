@@ -19,18 +19,10 @@ use super::zoom::TileZoom;
 use crate::detection_area::{AreaMsg, Editor, EditorPhase};
 use crate::gl_upload::TileTextures;
 use crate::i18n::{self, Key};
+pub use crate::ports::tile_offers::AreaOffer;
 use crate::state::{AppState, Msg, PtzCmd};
 
 mod footer;
-
-/// What a tile's camera allows with its detection area.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AreaOffer {
-    /// Shown, not written (ONVIF cell motion).
-    ReadOnly,
-    /// Shown and editable.
-    Editable,
-}
 
 /// Screen rect of cell (`row`, `col`) of a `rows`×`cols` grid over `video`, the screen rect
 /// of the whole picture, seen through `zoom`'s crop. `None` when the cell is out of view.

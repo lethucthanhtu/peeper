@@ -323,7 +323,7 @@ fn a_sign_in_left_in_progress_by_a_crash_is_tried_again() {
     with_account(&mut state, &[], true);
     let mut running = Ledger::default();
     let mut e = entry("ezviz");
-    e.start(crate::ui::bridges::replay::now());
+    e.start(crate::ports::replay::now());
     running.entries.push(e);
     assert!(running.save(rt.data_dir()));
 
@@ -398,7 +398,7 @@ fn an_enabled_bridge_that_is_not_running_is_started_once_then_retried_then_given
     assert_eq!(ledger(&rt)[0].stage, Stage::Failed);
 
     // Each due try fails the same way; the last one opens the dialog, once, and stops.
-    for _ in 0..crate::ui::bridges::replay::MAX_ATTEMPTS + 2 {
+    for _ in 0..crate::ports::replay::MAX_ATTEMPTS + 2 {
         let mut l = Ledger::load(rt.data_dir()).expect("readable");
         l.entries[0].at = 0;
         assert!(l.save(rt.data_dir()));

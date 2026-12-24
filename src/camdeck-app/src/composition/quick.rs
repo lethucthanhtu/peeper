@@ -13,10 +13,10 @@ use super::ptz_routing::serials_match;
 use super::runtime::{Notifier, Runtime};
 use super::tiles::Tiles;
 use crate::cam_settings::CamSettingsMsg;
+use crate::ports::tile_offers::OfferedSettings;
+use crate::ports::tile_source::TileSource;
 use crate::quick::QuickMsg;
 use crate::state::Msg;
-use crate::ui::TileSource;
-use crate::ui::audio::OfferedSettings;
 
 /// The quick controls `dev` offers, in display order.
 pub(super) fn offered(dev: &dyn Device) -> Vec<QuickControl> {
