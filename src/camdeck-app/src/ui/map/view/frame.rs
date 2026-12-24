@@ -1,6 +1,6 @@
-//! The framed canvas of a built 2D map: the ground with its dot grid, and the footer under it
-//! with the legend and the caption. The zoom stack and the scale bar are drawn by the map itself,
-//! which knows the view.
+//! The framed canvas of the 2D map, built or empty: the ground with its dot grid, and the footer
+//! under it with the legend and the caption. The zoom stack and the scale bar are drawn by the map
+//! itself, which knows the view.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2};
 
@@ -8,7 +8,7 @@ use crate::i18n::map::map2d_canvas as say;
 use crate::ui::theme::{self, text};
 
 /// The height of one legend row and of the caption line, pixels.
-const ROW_H: f32 = 18.0;
+pub(crate) const ROW_H: f32 = 18.0;
 /// Space between the map and the footer, pixels.
 const FOOT_GAP: f32 = 8.0;
 /// The width kept free at the right of the footer for the scale bar, pixels.
@@ -19,7 +19,7 @@ const SWATCH_PX: f32 = 12.0;
 const SWATCH_GAP: f32 = 6.0;
 const ENTRY_GAP: f32 = 14.0;
 /// Rounding of the ground, pixels.
-const GROUND_ROUND: u8 = 8;
+pub(crate) const GROUND_ROUND: u8 = 8;
 /// Spacing and radius of the dots of the ground, pixels.
 const DOT_STEP: f32 = 24.0;
 const DOT_R: f32 = 0.8;
